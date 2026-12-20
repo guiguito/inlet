@@ -25,8 +25,8 @@ import { gunzipSync } from 'node:zlib';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-export const DBIP_MONTH = '2026-09';
-export const DBIP_SHA256 = 'cb0578ce59f569f2c933bb40feb820804a334855a60739011b0a89cab1d6e4ed';
+export const DBIP_MONTH = '2026-12';
+export const DBIP_SHA256 = '377db6bea7629904eace4bfc84291d1bf9008bc05c71a1b24af2ffa37b10c521';
 /** Where the API looks when INLET_IP_COUNTRY_DB is unset (BUNDLED_IP_COUNTRY_DB in apps/api/src/lib/country.ts). */
 export const IP_COUNTRY_DB_PATH = path.join(repoRoot, 'apps', 'api', 'ip-country', 'dbip-country-lite.mmdb');
 
