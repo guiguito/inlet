@@ -1,3 +1,5 @@
+import { fileURLToPath } from 'node:url';
+import { readMigrationFiles } from 'drizzle-orm/migrator';
 import { Client } from 'pg';
 import { pino } from 'pino';
 import { startLocalServices } from '../../../../scripts/local-services.mjs';
@@ -22,7 +24,10 @@ export default async function setup(): Promise<void> {
   const existing = await admin.query('select 1 from pg_database where datname = $1', [
     TEST_DATABASE,
   ]);
-  if (existing.rowCount === 0) {
+  // A schema change edits the one baseline in place (DECISIONS 35.2), so a database created from
+  // another baseline is dropped rather than migrated.
+  if (existing.rowCount === 0 || !(await hasCurrentBaseline())) {
+    await admin.query(`drop database if exists ${TEST_DATABASE} with (force)`);
     await admin.query(`create database ${TEST_DATABASE}`);
   }
   await admin.end();
@@ -41,4 +46,19 @@ export default async function setup(): Promise<void> {
   });
   await eventStore.connect();
   await eventStore.close();
+}
+
+/** Whether the test database was created from the baseline of this working tree, by what the migrator compares and by its text. */
+async function hasCurrentBaseline(): Promise<boolean> {
+  const [baseline] = readMigrationFiles({ migrationsFolder: fileURLToPath(new URL('../../drizzle', import.meta.url)) });
+  const client = new Client({ connectionString: TEST_ENV.INLET_DATABASE_URL });
+  await client.connect();
+  try {
+    const applied = await client.query<{ hash: string; created_at: string }>('select hash, created_at from drizzle.inlet_migrations');
+    return applied.rows.length === 1 && applied.rows[0]!.hash === baseline!.hash && Number(applied.rows[0]!.created_at) === baseline!.folderMillis;
+  } catch {
+    return false;
+  } finally {
+    await client.end();
+  }
 }

@@ -12,6 +12,8 @@ import {
   analyticsDatabases,
   configDatabaseMemberships,
   configDatabases,
+  emailDatabaseMemberships,
+  emailDatabases,
 } from '../db/schema.js';
 import { apiError, errors } from '../lib/errors.js';
 import { countProjectAdmins } from './access.js';
@@ -371,6 +373,55 @@ export async function clearConfigDatabaseRole(ctx: AppContext, databaseId: strin
   if (!deleted[0]) throw apiError('not_found', 'That person has no assignment on this config database.');
 }
 
+// --- Email-database memberships (Foundations 10.6, Release 10) ---------------------------
+
+async function emailProjectId(ctx: AppContext, databaseId: string): Promise<string> {
+  const rows = await ctx.db.select({ projectId: emailDatabases.projectId }).from(emailDatabases).where(eq(emailDatabases.id, databaseId)).limit(1);
+  const projectId = rows[0]?.projectId;
+  if (!projectId) throw apiError('email_database_not_found', 'That email database does not exist.');
+  return projectId;
+}
+
+export async function listEmailDatabaseMembers(ctx: AppContext, databaseId: string): Promise<MemberView[]> {
+  const projectId = await emailProjectId(ctx, databaseId);
+  const projectRoles = new Map((await listProjectMembers(ctx, projectId)).map((member) => [member.userId, member]));
+  const overrides = await ctx.db
+    .select({
+      userId: users.id,
+      email: users.email,
+      displayName: users.displayName,
+      role: emailDatabaseMemberships.role,
+      createdAt: emailDatabaseMemberships.createdAt,
+    })
+    .from(emailDatabaseMemberships)
+    .innerJoin(users, eq(users.id, emailDatabaseMemberships.userId))
+    .where(eq(emailDatabaseMemberships.emailDatabaseId, databaseId));
+  return mergeMembers(projectRoles, overrides);
+}
+
+export async function setEmailDatabaseRole(ctx: AppContext, databaseId: string, userId: string, role: Role): Promise<MemberView> {
+  const projectId = await emailProjectId(ctx, databaseId);
+  await assertOverridable(ctx, projectId, userId);
+  await ctx.db
+    .insert(emailDatabaseMemberships)
+    .values({ emailDatabaseId: databaseId, userId, role })
+    .onConflictDoUpdate({
+      target: [emailDatabaseMemberships.emailDatabaseId, emailDatabaseMemberships.userId],
+      set: { role, updatedAt: new Date() },
+    });
+  const updated = (await listEmailDatabaseMembers(ctx, databaseId)).find((member) => member.userId === userId);
+  if (!updated) throw apiError('internal_error', 'The assignment could not be read back.');
+  return updated;
+}
+
+export async function clearEmailDatabaseRole(ctx: AppContext, databaseId: string, userId: string): Promise<void> {
+  const deleted = await ctx.db
+    .delete(emailDatabaseMemberships)
+    .where(and(eq(emailDatabaseMemberships.emailDatabaseId, databaseId), eq(emailDatabaseMemberships.userId, userId)))
+    .returning({ userId: emailDatabaseMemberships.userId });
+  if (!deleted[0]) throw apiError('not_found', 'That person has no assignment on this email database.');
+}
+
 /** FR-071A and "has an account", shared by every database type. */
 async function assertOverridable(ctx: AppContext, projectId: string, userId: string): Promise<void> {
   const projectRole = await ctx.db
@@ -502,5 +553,10 @@ async function clearDatabaseOverrides(
   await ctx.db.execute(
     sql`delete from config_database_memberships where user_id = ${userId}
         and config_database_id in (select id from config_databases where project_id = ${projectId})`,
+  );
+  // And its email databases.
+  await ctx.db.execute(
+    sql`delete from email_database_memberships where user_id = ${userId}
+        and email_database_id in (select id from email_databases where project_id = ${projectId})`,
   );
 }

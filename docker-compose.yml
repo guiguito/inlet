@@ -145,6 +145,10 @@ services:
       # origin here is somewhere this container can be made to send a request.
       INLET_SLACK_WEBHOOK_ORIGINS: ${INLET_SLACK_WEBHOOK_ORIGINS:-https://hooks.slack.com}
 
+      # Foundations FD-035: encrypts the credentials of mail providers and webhooks in PostgreSQL.
+      # Needed only to store one. Generate with: openssl rand -base64 32
+      INLET_ENCRYPTION_KEY: ${INLET_ENCRYPTION_KEY:-}
+
       # Set INLET_CLAMAV_HOST=clamav in .env to turn scanning on, and start the
       # clamav service with its profile.
       INLET_CLAMAV_HOST: ${INLET_CLAMAV_HOST:-}

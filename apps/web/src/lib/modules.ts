@@ -1,32 +1,34 @@
 import { useQueries } from '@tanstack/react-query';
-import { BugIcon, ChartLineIcon, MessageSquareTextIcon, SlidersHorizontalIcon, type LucideIcon } from 'lucide-react';
+import { BugIcon, ChartLineIcon, MailIcon, MessageSquareTextIcon, SlidersHorizontalIcon, type LucideIcon } from 'lucide-react';
 import { api } from '@/lib/api';
 
 /**
- * The four database types (FD-001), once: the words, icon, hue and address each one has
- * wherever it is listed. The hue is the `--feedback`, `--crash`, `--analytics` or
- * `--config` token; it is never shown without the icon and the name.
+ * The five database types (FD-001), once: the words, icon, hue and address each one has
+ * wherever it is listed. The hue is the `--feedback`, `--crash`, `--analytics`, `--config` or
+ * `--email` token; it is never shown without the icon and the name.
  */
-export type ModuleKey = 'feedback' | 'crash' | 'analytics' | 'config';
+export type ModuleKey = 'feedback' | 'crash' | 'analytics' | 'config' | 'email';
 
 export const MODULES: Record<ModuleKey, { label: string; icon: LucideIcon; text: string; tint: string; href: (id: string) => string }> = {
   feedback: { label: 'Feedback', icon: MessageSquareTextIcon, text: 'text-feedback', tint: 'bg-feedback/12', href: (id) => `/databases/${id}` },
   crash: { label: 'Crash reports', icon: BugIcon, text: 'text-crash', tint: 'bg-crash/12', href: (id) => `/crash-databases/${id}` },
   analytics: { label: 'Analytics', icon: ChartLineIcon, text: 'text-analytics', tint: 'bg-analytics/12', href: (id) => `/analytics-databases/${id}` },
   config: { label: 'Remote config', icon: SlidersHorizontalIcon, text: 'text-config', tint: 'bg-config/12', href: (id) => `/config-databases/${id}` },
+  email: { label: 'Email', icon: MailIcon, text: 'text-email', tint: 'bg-email/12', href: (id) => `/email-databases/${id}` },
 };
 
 export const MODULE_KEYS = Object.keys(MODULES) as ModuleKey[];
 
 export type DatabaseEntry = { id: string; name: string; module: ModuleKey };
 
-/** The four lists of one project, under the query keys the project page already uses. */
+/** The five lists of one project, under the query keys the project page already uses. */
 export function databaseQueries(projectId: string, enabled = true) {
   return [
     { queryKey: ['databases', projectId], queryFn: () => api.listDatabases(projectId), enabled },
     { queryKey: ['crash-databases', projectId], queryFn: () => api.listCrashDatabases(projectId), enabled },
     { queryKey: ['analytics-databases', projectId], queryFn: () => api.listAnalyticsDatabases(projectId), enabled },
     { queryKey: ['config-databases', projectId], queryFn: () => api.listConfigDatabases(projectId), enabled },
+    { queryKey: ['email-databases', projectId], queryFn: () => api.listEmailDatabases(projectId), enabled },
   ] as const;
 }
 

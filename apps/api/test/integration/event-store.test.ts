@@ -20,7 +20,7 @@ import { TEST_CLICKHOUSE_DATABASE, TEST_ENV } from '../setup/config.js';
  * either shows up here.
  */
 
-const BASE_CAPABILITIES = ['feedback', 'crash', 'mcp', 'config'];
+const BASE_CAPABILITIES = ['feedback', 'crash', 'mcp', 'config', 'email'];
 const UNREACHABLE = 'http://inlet:inlet@127.0.0.1:1';
 
 function expectApiError(fn: () => unknown, code: string): ApiError {

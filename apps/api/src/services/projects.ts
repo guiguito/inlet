@@ -16,6 +16,8 @@ import { apiError, errors } from '../lib/errors.js';
 import { attachmentKeysForDatabase, attachmentKeysForProject } from './attachments.js';
 import { logoKeysForDatabase, logoKeysForProject } from './hosted-forms.js';
 import { enqueuePurge } from './purge.js';
+import { recordEmailRemoval } from './email/removals.js';
+import { assertNoEmailSendingInProgress } from './email/sendings.js';
 import { countProjectAdmins, type Principal } from './access.js';
 
 /**
@@ -138,6 +140,7 @@ export async function deleteProject(
       union all select id from crash_databases where project_id = ${projectId}
       union all select id from analytics_databases where project_id = ${projectId}
       union all select id from config_databases where project_id = ${projectId}
+      union all select id from email_databases where project_id = ${projectId}
     `);
     // UX Analytics AN-004, FD-005: the project's analytics databases leave rows in the event
     // store and the key-scoped tables, which the removal worker deletes from these records.
@@ -146,6 +149,10 @@ export async function deleteProject(
       select key from analytics_databases where project_id = ${projectId}
       on conflict do nothing
     `);
+    // Email EM-005, EM-004: a sending in progress stops this as it stops the deletion of its
+    // database; then the storage keys and the rows a worker removes.
+    await recordEmailRemoval(tx, sql`select id from email_databases where project_id = ${projectId}`);
+    await assertNoEmailSendingInProgress(tx, sql`select id from email_databases where project_id = ${projectId}`);
     const deleted = await tx
       .delete(projects)
       .where(eq(projects.id, projectId))
@@ -288,7 +295,7 @@ export async function deleteFeedbackDatabase(
 
 /**
  * Slack settings and queued deliveries are keyed on a database ID of any type
- * (`fdb_`, `cdb_`, `adb_` or `cfg_`) and so carry no foreign key since Release 6; they are removed here,
+ * (`fdb_`, `cdb_`, `adb_`, `cfg_` or `eml_`) and so carry no foreign key since Release 6; they are removed here,
  * in the deleting transaction, instead of by cascade. `databaseIds` is a subquery
  * yielding the IDs about to disappear.
  */

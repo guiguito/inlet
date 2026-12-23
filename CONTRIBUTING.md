@@ -123,10 +123,10 @@ the PRD can catch up.
 installation, PostgreSQL and ClickHouse each have exactly one migration that creates the
 whole schema, and every deployment is reinstalled from scratch when it changes: there is no
 upgrade path, backfill or compatibility shim to write. For PostgreSQL, change
-`apps/api/src/db/schema.ts`, delete `apps/api/drizzle/`, and run `npx drizzle-kit generate --name
-initial_schema` in `apps/api` to regenerate `0000_initial_schema.sql`, its snapshot and the
-journal. Then
-drop your local databases (below). The rule and its end are in
+`apps/api/src/db/schema.ts` (or `schema-email.ts`) and run `npm run db:generate`, which regenerates
+`apps/api/drizzle/` whole and partitions `email_message_events`, which drizzle-kit cannot express
+(`apps/api/src/db/baseline.ts`). The test suites recreate their own databases when the baseline
+changed; drop your development database yourself (below). The rule and its end are in
 [DECISIONS.md](docs/DECISIONS.md) §35.
 
 **The ClickHouse baseline is written by hand.** Drizzle manages PostgreSQL only. The event

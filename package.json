@@ -2,7 +2,7 @@
   "name": "inlet",
   "version": "0.1.0",
   "private": true,
-  "description": "Inlet \u2014 the self-hosted place your apps report to: feedback, crash reports, analytics and remote config",
+  "description": "Inlet \u2014 the self-hosted place your apps report to: feedback, crash reports, analytics, remote config and email",
   "license": "MIT",
   "author": "Guilhem Duch\u00e9",
   "repository": {

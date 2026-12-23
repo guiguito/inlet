@@ -10,7 +10,7 @@ import { cn } from '@/lib/utils';
 type Entry = { key: string; label: string; context: string; to: string; icon: LucideIcon; tone: string };
 
 /**
- * ponytail: four list requests per project, made when the palette first opens, for the open
+ * ponytail: five list requests per project, made when the palette first opens, for the open
  * project and the next 24, and the palette says so when there are more. An aggregate endpoint is the upgrade if a deployment outgrows that.
  */
 const PROJECTS_SEARCHED = 25;

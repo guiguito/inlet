@@ -260,3 +260,162 @@ What Release 10 leaves ready, and no more than this:
 ## Seams for later pieces
 
 Each piece appends what the next ones build on: modules, functions, tables, conventions.
+
+### From piece 1
+
+`@inlet/shared/email` (`packages/shared/src/email/`). Pure, and synchronous.
+
+- **Content.** `contentSchema` (every language), `editionSchema` (one), `blocksSchema`. They refuse a
+  wrong shape and put content in canonical form; mistakes in it are for `compileContent`. A route that
+  takes Markdown calls `markdownToBlocks` and stores `blocks` whatever `problems` it returns: a line it
+  could not read is kept as a `broken` block. Call `stampPlainText(next, before)` on every save, or
+  pre-flight cannot tell that a hand-written part is older than its body.
+- **Compile, then render.** `compileContent(edition, {kind, language, brand, sender, …})` answers a
+  template or problems. The template is JSON: store it as the content version, one per language, with the
+  brand and sender in it. `renderTemplate(template, values, {trackedLinks})` answers a message or
+  problems. Store `RENDERER_VERSION` with the batch and raise it when bytes change.
+- **Values** are flat, by tag: `first_name`, `attr.plan`, `value.order`, `tag` and `list` as arrays of
+  names and list keys, `unsubscribe_url`. A message keeps those of `template.reads`, and
+  `template.withoutFallback` names what pre-flight counts empty recipients for. The links of Inlet's own
+  are values too; a missing one refuses the message, whatever its kind.
+- **Kinds.** `transactional`, `service`, `marketing`, `confirmation`. A confirmation is sent on the
+  transactional stream but compiled as its own kind, for `confirm_url`. Templates with declared values
+  pass `values: [keys]`; those of the purpose `flow` pass `values: 'any'`.
+- **Known names.** Pass `attributes` and `lists` to have unknown ones refused; leave them out for inline
+  content sent before any contact has the attribute.
+- **Links.** `template.links[i]` is `{address, trackable}`; give tracked addresses by the same `i`.
+- **Images.** Pass `images: {[address]: {width, height}}` for media, so that small ones are not enlarged.
+- **Checks.** `checkContent(content, options)` gives the content rows of EM-440 and the templates that
+  compiled. The rows of the connection, the domain, the sender and the audience belong to their services.
+- **People.** `normalizeAddress` gives `address` to send to and `key` to compare and hash. `attributesSchema`,
+  `attributesPatchSchema` with `mergeAttributes`, `tagsSchema` with `tagKey`, `languageSchema`,
+  `timezoneSchema`.
+- **Words.** `wordsFor(language)` for pages, `fillWords` for their places (escape afterwards),
+  `languageDirection`, `formatDate`, `formatList`. `confirmationContent()` is what a new list holds;
+  `alreadySubscribedEdition(language, list)` is of the kind `service`.
+- **Not here.** Encoding headers (the From name included) is the adapter's.
+- **In the interface**, import it with the screen that needs it: the parser and the 18 languages weigh
+  about 87 KB gzipped, Zod aside.
+
+### From piece 2
+
+`docs/DECISIONS.md` 37.2 has the reasons.
+
+**Schema** (`apps/api/src/db/schema-email.ts`, re-exported by `schema.ts`). After a change run
+`npm run db:generate`: it rewrites the one baseline and partitions `email_message_events`
+(`src/db/baseline.ts`). The test suites recreate their database when the baseline changed. A new table
+goes into `TABLES` of the test harness and gets a row in `fillEmailDatabase` (`test/setup/email.ts`),
+which the deletion test checks. A read that must stay fast at 26 million messages gets a row in
+`test/integration/email-schema.test.ts`, which checks that an index gives it in order.
+
+- **Newest first** is `order by created_at desc, id desc` over an ascending index. Never write `.desc()`
+  in an index: drizzle-kit adds `NULLS LAST`, which no such query matches.
+- **Partial indexes** serve only a query that repeats their predicate, as the test does.
+
+| Table | Purpose, and what its columns do not say |
+| --- | --- |
+| `emailDatabases` | `key`: the event store's integer. `signingSecret`: never select it into an answer. Null key ceilings follow the operator's default: read them with `effectiveEmailKeyLimits`, the retention with `effectiveEmailRetention`. `guard*Percent`: EM-260. `linkDomain` counts only once `linkDomainVerifiedAt` is set. `releasedHoldLabel`: mail leaves while `INLET_EMAIL_HOLD` is unset or equal to it |
+| `emailDatabaseMemberships` | As for the other types |
+| `emailDatabaseRemovals` | Deleted databases still to empty. Piece 11 deletes the event store's rows of `databaseKey`, then the record |
+| `emailPendingErasures` | Contacts whose rows leave the event store: `erasure`, or `withdrawal` for individual opens and clicks. Rows recorded before `createdAt` are concerned |
+| `emailContacts` | `address` and `addressNormalized` are `address` and `key` of `normalizeAddress`. `addressHash`: EM-057's. A lookup in `formerAddressHashes` must repeat `former_address_hashes <> '{}'` to use its index. By last message: `order by last_message_at desc nulls last, id desc`. Counting a million for EM-007 takes a tenth of a second or more: not on every upsert |
+| `emailContactTags` | `tagNormalized` is `tagKey(tag)`; `emailDatabaseId` is for listing tags |
+| `emailAttributeKeys` | At most 500 keys, with `attributeType` of what was seen |
+| `emailLists` | `name` and `description` are in the default language, `translations` the others. `confirmationDraft` and `confirmationVersionId` null: Inlet's own words. `alsoSubscribeTo`: list IDs |
+| `emailSubscriptions` | `since`: when it entered its state. `reconfirmationAt`: EM-032's one in 30 days |
+| `emailListDaily` | Gained and lost per list and UTC day, for the Overview; upsert it with every change of a subscription |
+| `emailConsentRecords` | Append-only. `listId` null: the tracking choice. State `removed`: the team took the contact off |
+| `emailConfirmations` | One row per confirmation asked for; `secretHash` is replaced when a message that waited gets a fresh link |
+| `emailSuppressions` | In force while `liftedAt` is null; `order by reason` gives the strongest. A lifted row stays (EM-236) |
+| `emailOptOuts` | `subject` is a list ID or a suppression reason. Leaving everything is `unsubscribed_all` |
+| `emailImports` | `fileKey`, `refusalsKey`: object storage, null once deleted. `processedLines`: where a restart goes on |
+| `emailSegments` | `definition`: piece 6 types it |
+| `emailMedia`, `emailBrands` | `publicKey` is the address `/m/{key}`. A brand's logo and icon are media, set null when deleted |
+| `emailTemplates`, `emailTemplateVersions` | `draft` and `content` are `EmailTemplateContent`. A version names its `contentVersionId` |
+| `emailContentVersions` | Immutable, never deleted before the database. `compiled[variant][language]`, variant `''` when there is one. `hash` unique per database: insert, on conflict read |
+| `emailLinks` | One per link of a version, language and variant; `position` is the index in `template.links`. The ID is what a tracked address carries |
+| `emailConnections` | `provider` is text. `providerResources`: what setting up created, named at deletion. `pausedUntil` null while paused: until someone resumes. `usageDay`, `usageCount`: the quota. `eventsRefused`, `eventsUnmatched`: EM-231 and EM-233 ask that both be counted. `suppressionsReadAt`: the daily read of EM-236 |
+| `emailSenders` | `sample`: the one of the test connection |
+| `emailStreamAssignments` | Three rows a database. Its two references refuse deleting a connection or a sender in use |
+| `emailDomains` | `pausedAt`: the pause of a domain, apart from its verification |
+| `emailWarmups` | `volumes` computed at the start; `day` is an index from 1, `daySent` counts every stream; one open per domain |
+| `emailIncidents` | One open per database, kind and `subject` |
+| `emailMessages` | The queue and the log. `priority` 0 critical, 1 transactional, 2 service, 3 marketing. `notBefore` is always set and decides when it may leave; `scheduledAt` is what was asked. `waitReason` `automatic_held` with state `pending`: EM-153. `connectionId` set before the attempt binds a diagnostic to its connection. `address` null exactly when `addressRemoved`. Content is in `contentVersionId`, or `inlineContent`; `contentRemovedAt` when it went. Its age is `coalesce(last_attempt_at, state_at)`, since a skipped message was never attempted, and for `storeContent: false` `coalesce(scheduled_at, created_at)`, which a backoff does not move |
+| `emailAttachments` | `storageKey` is always the message's own object: copy a media file |
+| `emailIdempotencyKeys` | `answer`: returned again as it was |
+| `emailSendBatches` | Written before the call. `outcome` null: no answer yet; `resolveAt`: when to act on it. Delete settled ones after some days, or SES makes one a message. `request` holds no address and no contact ID: an erasure does not look there |
+| `emailMessageEvents` | Partitioned on `recordedAt`, never set by hand. Without `messageId` for what is counted in total: a click has its link, an opening `contentVersionId`, `language` and `variant`. Delete a message's events with it: the copy reads the rest from the message. `count` above 1: several counted together past 60 a minute. `copiedToEventStore` false until copied, store or not; `copiedToAnalytics` null until Release 11 |
+| `emailProviderEvents` | Key `(connectionId, eventId)`. The row goes after seven days, matched or not, or the table grows by a row an event; an erasure empties `payload` sooner |
+| `emailCounters` | One row per sending, step, wave, variant, day, stream, test or not, and `dimension` with its `value`. Sum one dimension, never two. Upsert in primary-key order, or two workers deadlock |
+| `emailRecipients` | EM-142's fact, for issues, campaigns and flow steps only |
+| `emailKeyReach` | The different people a key reached in a UTC day, by `purpose`: insert, then count. `automatic` is a limit of the database, so count distinct `addressHash` over its keys, and on conflict set `reachedAt`, or a person reached again in another hour is missing from that hour |
+| `emailActivity` | Through `recordEmailActivity` only |
+| `emailWebhookEndpoints`, `emailWebhookDeliveries` | The delivery's `id` is the `Inlet-Webhook-Id`. `contactId` and `addressHash` let an erasure find it: set both, the second for an address that is no contact or whose contact goes |
+
+- **The four large tables** (`emailMessages`, `emailMessageEvents`, `emailSendBatches`,
+  `emailProviderEvents`) have no foreign key. A transaction that inserts into one first locks the
+  database: `select … from email_databases where id = … for key share`, which answers nothing once it
+  is deleted. Whoever deletes messages deletes their attachments and queues the files.
+- **They hold rows of databases that are gone**, for minutes. Whatever reads one without having read the
+  database joins `email_databases`: above all the claim, the batches due in `resolveAt`, the provider
+  events due and the copy to the event store. Otherwise a deleted database sends once more.
+- **Placeholders** typed `unknown`: `segments.definition`, `imports.mapping`, `connections.capabilities`,
+  `sendBatches.request`, `providerEvents.payload`. The piece that writes one types it there.
+
+**Functions** (`apps/api/src/services/email/`)
+
+- `databases.ts`: `createEmailDatabase`, `updateEmailDatabase(ctx, id, principal, patch)`,
+  `effectiveEmailRetention(database, limits)`, `effectiveEmailKeyLimits(database, limits)`,
+  `emailDeletionImpact`, `deleteEmailDatabase`, `TEST_MAIL_DOMAIN`.
+- `activity.ts`: `recordEmailActivity(tx, {databaseId, kind, principal | null, subjectId?, details?})`
+  answers the entry's ID. Add your kinds to `EMAIL_ACTIVITY_KINDS`, and to the list in `docs/API.md`.
+- `sendings.ts`: `emailSendingsInProgress(db, databaseIds)` and `assertNoEmailSendingInProgress`.
+  Release 11 changes the first and nothing else.
+- `removals.ts`: `recordEmailRemoval(tx, databaseIds)` queues every storage key of the databases: a
+  new column holding one is added there. `runEmailRemovals(ctx)` empties the large tables, each in the order of its index that starts with the
+  database (`LARGE_TABLES`).
+- `partitions.ts`: `ensureEventPartitions(db, now)`, `eventPartitionName(month)`.
+- `worker.ts`: `startEmailWorker(ctx)` runs `passes` on timers, wired in `server.ts` with its shutdown.
+  Add a pass there.
+
+**Secrets** (FD-035). `services/secrets.ts`: `sealSecret(ctx, column, rowId, secret)` gives what to store,
+`openSecret(ctx, column, rowId, stored)` the secret; `column` is a key of `SECRET_COLUMNS`
+(`connectionCredential`, `connectionSigningSecret`, `webhookSecret`, `webhookPreviousSecret`), where a new
+column is added so that a rotation reaches it. The row's ID and the column are authenticated: create the ID before
+sealing, and to move a secret to another column (a rotated webhook secret) open it and seal it again.
+`secretHint(secret)` in `lib/secrets.ts` is all an answer carries. `openSecret` throws
+`SecretUnreadableError` when no key opens it: a connection shows as failing. Tests pass
+`INLET_ENCRYPTION_KEY: TEST_ENCRYPTION_KEYS[0]` to `createHarness`.
+
+**Logs.** `serializeError` (`app.ts`) prints a failed query without its values, in routes and workers, as
+long as the error is logged under the key `err`. Nothing else may put an address in a log line.
+
+**Access** (`services/access.ts`): `requireEmailDatabase(db, principal, id, role)`,
+`emailDatabaseRoleOf`, `listAccessibleEmailDatabaseIds`. Start each route with
+`requireManagementPrincipal`, which refuses a publishable key. What 7.2 withholds from a key whatever
+its role answers `insufficient_scope`: "Only a signed-in Admin can …".
+
+**Limits** (`ctx.env.limits`, all `email*`): declared and documented; each piece enforces its own.
+Declared for Releases 11 and 12: `emailNewslettersMax`, `emailActiveFlowsMax`,
+`emailPublicSubscribePerMinute`. The five connections and the confirmation limits are fixed by the PRD
+and are no operator limits. Error codes of 7.3 are all in `ERROR_STATUS`.
+
+**MCP**: `apps/mcp/src/email-tools.ts`, `registerEmailTools(server, client)`; call your own register
+function from it, and reuse `json`, `guard` and `emailDatabaseId`. A tool is an email tool by the word
+`email` or `newsletter` in its name (`email-listing.ts`), which decides whether it is listed. Update the
+count in `docs/MCP.md` and `README.md`.
+
+**Web**: `apps/web/src/pages/email-database.tsx`. Add a group to `TABS` before Settings, and render it;
+the first one is where the page opens, so `e2e/ui/email.spec.ts` and `navigation.spec.ts` then open
+Settings themselves. Panels of Settings go into its `panels`. `useUpdate` and `Problem` are there to reuse.
+Query keys `['email-database', id]`, `['email-databases', projectId]`. The accent is `--email`, by
+`AppShell module="email"`.
+
+**Left for later pieces**
+- The deletion dialog tells people to export suppressions and opt-outs first; the link to that export
+  comes with piece 6 or 13.
+- What is tracked is in the API and not yet in the interface (piece 15, Tracking and consent).
+- Slack: settings and a test message exist, no kind is announced yet. Piece 12 adds the kinds to
+  `deliveryKindEnum` and their source columns to `notification_deliveries` (FD-006: the activity entry or
+  the incident), each with a cascade.
+- The activity has a route and a tool, and no screen (piece 15 or 16).

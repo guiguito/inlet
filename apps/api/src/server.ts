@@ -1,5 +1,5 @@
 import { pino } from 'pino';
-import { buildApp } from './app.js';
+import { buildApp, serializeError } from './app.js';
 import type { AppContext } from './context.js';
 import { createEventStore } from './db/clickhouse.js';
 import { createDb } from './db/index.js';
@@ -14,11 +14,14 @@ import { startNotificationWorker } from './services/notifications.js';
 import { startCrashRetentionWorker } from './services/crashes.js';
 import { startAnalyticsWorker } from './services/analytics-worker.js';
 import { startConfigWorker } from './services/config-worker.js';
+import { startEmailWorker } from './services/email/worker.js';
+import { rotateStoredSecrets } from './services/secrets.js';
 
 /** Process entry point for the bundled deployment. */
 const env = loadEnv();
 const log = pino({
   level: env.INLET_LOG_LEVEL,
+  serializers: { err: serializeError },
   // Never log a secret, an invitation token or an intent token (section 12.1).
   redact: {
     paths: [
@@ -69,6 +72,8 @@ if (scanner.configured && !(await scanner.ping(log))) {
 
 await bootstrapAdmin(ctx);
 await deleteExpiredSessions(db);
+// Foundations FD-035: with two keys configured, what the old one protects moves to the new one.
+await rotateStoredSecrets(ctx);
 
 const app = await buildApp(ctx);
 const stopPurgeWorker = startPurgeWorker(ctx);
@@ -78,6 +83,8 @@ const stopCrashRetentionWorker = startCrashRetentionWorker(ctx);
 const stopAnalyticsWorker = startAnalyticsWorker(ctx);
 // Remote Config: reach counts (RC-071), the fetch's credential last-used times (RC-047), reach retention (RC-004).
 const stopConfigWorker = startConfigWorker(ctx);
+// Email: month partitions, and the rows of deleted databases (services/email/worker.ts).
+const stopEmailWorker = startEmailWorker(ctx);
 
 let shuttingDown = false;
 const shutdown = async (signal: string): Promise<void> => {
@@ -96,6 +103,7 @@ const shutdown = async (signal: string): Promise<void> => {
   // After the app, so the last batches' counters are in memory when it writes them.
   await stopAnalyticsWorker();
   await stopConfigWorker();
+  await stopEmailWorker();
   storage.destroy();
   await eventStore?.close();
   await pool.end();

@@ -16,8 +16,13 @@ import {
   analyticsDatabases,
   configDatabaseMemberships,
   configDatabases,
+  emailDatabaseMemberships,
+  emailDatabases,
 } from '../db/schema.js';
 import { apiError, errors } from '../lib/errors.js';
+import type { Principal } from './access.js';
+import { actorOf } from './config-databases.js';
+import { recordEmailActivity } from './email/activity.js';
 import { hashPassword, randomToken, sha256 } from '../lib/crypto.js';
 
 /**
@@ -41,14 +46,17 @@ export type InvitationScope =
   /** FD-007: the fourth scope, Release 8. */
   | { kind: 'analyticsDatabase'; analyticsDatabaseId: string }
   /** Foundations 10.6: the fifth scope, Release 9. */
-  | { kind: 'configDatabase'; configDatabaseId: string };
+  | { kind: 'configDatabase'; configDatabaseId: string }
+  /** Foundations 10.6: the sixth scope, Release 10. */
+  | { kind: 'emailDatabase'; emailDatabaseId: string };
 
-export type InvitationScopeName = 'project' | 'feedback_database' | 'crash_database' | 'analytics_database' | 'config_database';
+export type InvitationScopeName = 'project' | 'feedback_database' | 'crash_database' | 'analytics_database' | 'config_database' | 'email_database';
 
 function scopeOfRow(row: InvitationRow): InvitationScopeName {
   if (row.projectId) return 'project';
   if (row.analyticsDatabaseId) return 'analytics_database';
   if (row.configDatabaseId) return 'config_database';
+  if (row.emailDatabaseId) return 'email_database';
   return row.crashDatabaseId ? 'crash_database' : 'feedback_database';
 }
 
@@ -61,6 +69,7 @@ export type InvitationView = {
   crashDatabaseId: string | null;
   analyticsDatabaseId: string | null;
   configDatabaseId: string | null;
+  emailDatabaseId: string | null;
   /** What the invitation grants access to, for a listing that reads without a join. */
   scopeName: string;
   status: 'pending' | 'redeemed' | 'revoked' | 'expired';
@@ -111,6 +120,11 @@ async function assertAssignable(db: Db, scope: InvitationScope, role: Role): Pro
     if (!rows[0]) throw apiError('config_database_not_found', 'That config database does not exist.');
     return;
   }
+  if (scope.kind === 'emailDatabase') {
+    const rows = await db.select({ id: emailDatabases.id }).from(emailDatabases).where(eq(emailDatabases.id, scope.emailDatabaseId)).limit(1);
+    if (!rows[0]) throw apiError('email_database_not_found', 'That email database does not exist.');
+    return;
+  }
   const rows = await db
     .select({ projectId: feedbackDatabases.projectId })
     .from(feedbackDatabases)
@@ -125,32 +139,45 @@ export async function createInvitation(
   ctx: AppContext,
   scope: InvitationScope,
   role: Role,
-  createdBy: string | null,
+  principal: Principal,
 ): Promise<{ invitation: InvitationView; token: string }> {
   await assertAssignable(ctx.db, scope, role);
 
   const token = randomToken();
-  const inserted = await ctx.db
-    .insert(invitations)
-    .values({
-      id: newId('invitation'),
-      tokenHash: sha256(token),
-      role,
-      createdBy,
-      expiresAt: new Date(Date.now() + INVITATION_TTL_DAYS * 86_400_000),
-      ...(scope.kind === 'project'
-        ? { projectId: scope.projectId }
-        : scope.kind === 'crashDatabase'
-          ? { crashDatabaseId: scope.crashDatabaseId }
-          : scope.kind === 'analyticsDatabase'
-            ? { analyticsDatabaseId: scope.analyticsDatabaseId }
-            : scope.kind === 'configDatabase'
-              ? { configDatabaseId: scope.configDatabaseId }
-              : { feedbackDatabaseId: scope.feedbackDatabaseId }),
-    })
-    .returning();
-
-  const row = inserted[0];
+  const actor = actorOf(principal);
+  const row = await ctx.db.transaction(async (tx) => {
+    const [inserted] = await tx
+      .insert(invitations)
+      .values({
+        id: newId('invitation'),
+        tokenHash: sha256(token),
+        role,
+        createdBy: actor.userId,
+        createdByCredentialId: actor.credentialId,
+        expiresAt: new Date(Date.now() + INVITATION_TTL_DAYS * 86_400_000),
+        ...(scope.kind === 'project'
+          ? { projectId: scope.projectId }
+          : scope.kind === 'crashDatabase'
+            ? { crashDatabaseId: scope.crashDatabaseId }
+            : scope.kind === 'analyticsDatabase'
+              ? { analyticsDatabaseId: scope.analyticsDatabaseId }
+              : scope.kind === 'configDatabase'
+                ? { configDatabaseId: scope.configDatabaseId }
+                : scope.kind === 'emailDatabase'
+                  ? { emailDatabaseId: scope.emailDatabaseId }
+                  : { feedbackDatabaseId: scope.feedbackDatabaseId }),
+      })
+      .returning();
+    // Email EM-150: a key can invite a person, and a person may do what the key may not, so the
+    // activity of every email database the invitation opens names who made it.
+    if (scope.kind === 'emailDatabase' || (scope.kind === 'project' && principal.kind === 'credential')) {
+      const opened = scope.kind === 'emailDatabase' ? eq(emailDatabases.id, scope.emailDatabaseId) : eq(emailDatabases.projectId, scope.projectId);
+      for (const { id } of await tx.select({ id: emailDatabases.id }).from(emailDatabases).where(opened)) {
+        await recordEmailActivity(tx, { databaseId: id, kind: 'member_invited', principal, details: { role, scope: scope.kind === 'project' ? 'project' : 'database' } });
+      }
+    }
+    return inserted;
+  });
   if (!row) throw apiError('internal_error', 'The invitation could not be created.');
   return { invitation: await toView(ctx.db, row), token };
 }
@@ -226,6 +253,7 @@ export type RedeemResult = {
   crashDatabaseId: string | null;
   analyticsDatabaseId: string | null;
   configDatabaseId: string | null;
+  emailDatabaseId: string | null;
 };
 
 /**
@@ -310,7 +338,7 @@ async function grantRole(
         target: [projectMemberships.projectId, projectMemberships.userId],
         set: { role: row.role, updatedAt: new Date() },
       });
-    return { projectId: row.projectId, feedbackDatabaseId: null, crashDatabaseId: null, analyticsDatabaseId: null, configDatabaseId: null };
+    return { projectId: row.projectId, feedbackDatabaseId: null, crashDatabaseId: null, analyticsDatabaseId: null, configDatabaseId: null, emailDatabaseId: null };
   }
 
   if (row.crashDatabaseId) {
@@ -324,7 +352,7 @@ async function grantRole(
         target: [crashDatabaseMemberships.crashDatabaseId, crashDatabaseMemberships.userId],
         set: { role: row.role, updatedAt: new Date() },
       });
-    return { projectId, feedbackDatabaseId: null, crashDatabaseId: row.crashDatabaseId, analyticsDatabaseId: null, configDatabaseId: null };
+    return { projectId, feedbackDatabaseId: null, crashDatabaseId: row.crashDatabaseId, analyticsDatabaseId: null, configDatabaseId: null, emailDatabaseId: null };
   }
 
   if (row.analyticsDatabaseId) {
@@ -338,7 +366,7 @@ async function grantRole(
         target: [analyticsDatabaseMemberships.analyticsDatabaseId, analyticsDatabaseMemberships.userId],
         set: { role: row.role, updatedAt: new Date() },
       });
-    return { projectId, feedbackDatabaseId: null, crashDatabaseId: null, analyticsDatabaseId: row.analyticsDatabaseId, configDatabaseId: null };
+    return { projectId, feedbackDatabaseId: null, crashDatabaseId: null, analyticsDatabaseId: row.analyticsDatabaseId, configDatabaseId: null, emailDatabaseId: null };
   }
 
   if (row.configDatabaseId) {
@@ -352,7 +380,21 @@ async function grantRole(
         target: [configDatabaseMemberships.configDatabaseId, configDatabaseMemberships.userId],
         set: { role: row.role, updatedAt: new Date() },
       });
-    return { projectId, feedbackDatabaseId: null, crashDatabaseId: null, analyticsDatabaseId: null, configDatabaseId: row.configDatabaseId };
+    return { projectId, feedbackDatabaseId: null, crashDatabaseId: null, analyticsDatabaseId: null, configDatabaseId: row.configDatabaseId, emailDatabaseId: null };
+  }
+
+  if (row.emailDatabaseId) {
+    const emailRows = await tx.select({ projectId: emailDatabases.projectId }).from(emailDatabases).where(eq(emailDatabases.id, row.emailDatabaseId)).limit(1);
+    const projectId = emailRows[0]?.projectId;
+    if (!projectId) throw apiError('email_database_not_found', 'That email database no longer exists.');
+    await tx
+      .insert(emailDatabaseMemberships)
+      .values({ emailDatabaseId: row.emailDatabaseId, userId, role: row.role })
+      .onConflictDoUpdate({
+        target: [emailDatabaseMemberships.emailDatabaseId, emailDatabaseMemberships.userId],
+        set: { role: row.role, updatedAt: new Date() },
+      });
+    return { projectId, feedbackDatabaseId: null, crashDatabaseId: null, analyticsDatabaseId: null, configDatabaseId: null, emailDatabaseId: row.emailDatabaseId };
   }
 
   if (!row.feedbackDatabaseId) {
@@ -378,7 +420,7 @@ async function grantRole(
       set: { role: row.role, updatedAt: new Date() },
     });
 
-  return { projectId, feedbackDatabaseId: row.feedbackDatabaseId, crashDatabaseId: null, analyticsDatabaseId: null, configDatabaseId: null };
+  return { projectId, feedbackDatabaseId: row.feedbackDatabaseId, crashDatabaseId: null, analyticsDatabaseId: null, configDatabaseId: null, emailDatabaseId: null };
 }
 
 async function requireRedeemable(db: Db, token: string): Promise<InvitationRow> {
@@ -417,11 +459,13 @@ function scopeCondition(scope: InvitationScope) {
       isNull(invitations.crashDatabaseId),
       isNull(invitations.analyticsDatabaseId),
       isNull(invitations.configDatabaseId),
+      isNull(invitations.emailDatabaseId),
     );
   }
   if (scope.kind === 'crashDatabase') return eq(invitations.crashDatabaseId, scope.crashDatabaseId);
   if (scope.kind === 'analyticsDatabase') return eq(invitations.analyticsDatabaseId, scope.analyticsDatabaseId);
   if (scope.kind === 'configDatabase') return eq(invitations.configDatabaseId, scope.configDatabaseId);
+  if (scope.kind === 'emailDatabase') return eq(invitations.emailDatabaseId, scope.emailDatabaseId);
   return eq(invitations.feedbackDatabaseId, scope.feedbackDatabaseId);
 }
 
@@ -469,6 +513,16 @@ async function scopeNames(
     return { scopeName: configRows[0]?.database ?? 'a config database', projectName: configRows[0]?.project ?? 'a project' };
   }
 
+  if (row.emailDatabaseId) {
+    const emailRows = await db
+      .select({ database: emailDatabases.name, project: projects.name })
+      .from(emailDatabases)
+      .innerJoin(projects, eq(projects.id, emailDatabases.projectId))
+      .where(eq(emailDatabases.id, row.emailDatabaseId))
+      .limit(1);
+    return { scopeName: emailRows[0]?.database ?? 'an email database', projectName: emailRows[0]?.project ?? 'a project' };
+  }
+
   const rows = await db
     .select({ database: feedbackDatabases.name, project: projects.name })
     .from(feedbackDatabases)
@@ -500,6 +554,7 @@ async function toView(db: Db, row: InvitationRow): Promise<InvitationView> {
     crashDatabaseId: row.crashDatabaseId,
     analyticsDatabaseId: row.analyticsDatabaseId,
     configDatabaseId: row.configDatabaseId,
+    emailDatabaseId: row.emailDatabaseId,
     scopeName: named.scopeName,
     status: invitationStatus(row),
     createdAt: row.createdAt,

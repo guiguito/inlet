@@ -10,6 +10,7 @@ import { CrashDatabasePage } from '@/pages/crash-database';
 import { CrashGroupPage } from '@/pages/crash-group';
 import { AnalyticsDatabasePage } from '@/pages/analytics-database';
 import { ConfigDatabasePage } from '@/pages/config-database';
+import { EmailDatabasePage } from '@/pages/email-database';
 import { SubmissionPage } from '@/pages/submission';
 import { BuilderPage } from '@/pages/builder';
 import { InvitationPage } from '@/pages/invitation';
@@ -87,6 +88,8 @@ function AuthenticatedRoutes() {
       <Route path="/analytics-databases/:databaseId" element={<AnalyticsDatabasePage user={user} />} />
       {/* Release 9: config databases, the fourth type (FD-001, FD-003). */}
       <Route path="/config-databases/:databaseId" element={<ConfigDatabasePage user={user} />} />
+      {/* Release 10: email databases, the fifth type (FD-001, FD-003). */}
+      <Route path="/email-databases/:databaseId" element={<EmailDatabasePage user={user} />} />
       <Route
         path="/databases/:databaseId/submissions/:submissionId"
         element={<SubmissionPage user={user} />}

@@ -1,4 +1,5 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { expect, test, type APIRequestContext } from '@playwright/test';
 import { createServer } from '../../apps/mcp/src/app.js';
@@ -119,6 +120,9 @@ test.describe('the MCP server', () => {
       // Every tool the section 9.6 matrix marks for a secret server key.
       expect(names).toEqual(
         [
+          // Email EM-155: only these two of its tools, since the project has no email database.
+          'create_email_database',
+          'list_email_databases',
           'create_feedback_database',
           'create_submission_intent',
           'delete_feedback_database',
@@ -322,6 +326,21 @@ test.describe('the MCP server', () => {
       expect(form.pages).toHaveLength(1);
     } finally {
       await session.close();
+    }
+  });
+
+  test('over stdio, one process lists the email tools as soon as the project has an email database (Email EM-155)', async ({ request }) => {
+    const f = await fixture(request, 'MCP email list');
+    const client = new Client({ name: 'inlet-mcp-test', version: '0.1.0' });
+    await client.connect(new StdioClientTransport({ command: 'node', args: ['apps/mcp/dist/server.js'], env: { PATH: process.env.PATH ?? '', INLET_URL: E2E.baseUrl, INLET_SECRET_KEY: f.secretKey } }));
+    const emailTools = async () => (await client.listTools()).tools.map((tool) => tool.name).filter((name) => /email/.test(name)).sort();
+    try {
+      expect(await emailTools()).toEqual(['create_email_database', 'list_email_databases']);
+      const created = await client.callTool({ name: 'create_email_database', arguments: { projectId: f.projectId, name: 'Harbour mail' } });
+      expect(textOf(created)).toContain('List the tools again');
+      expect(await emailTools()).toEqual(expect.arrayContaining(['get_email_database', 'update_email_database', 'delete_email_database', 'list_email_activity']));
+    } finally {
+      await client.close();
     }
   });
 

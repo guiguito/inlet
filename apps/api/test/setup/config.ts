@@ -17,6 +17,9 @@ export const TEST_CLICKHOUSE_DATABASE = TEST_DATABASE;
 export const ADMIN_EMAIL = 'admin@inlet.test';
 export const ADMIN_PASSWORD = 'inlet-test-password';
 
+/** Two keys for INLET_ENCRYPTION_KEY, which is unset in TEST_ENV: a test that stores a credential passes one to `createHarness`. */
+export const TEST_ENCRYPTION_KEYS = ['q83vEjRWeJCrze8SNFZ4kKvN7xI0VniQ7rvM3f4BIzQ=', 'Zp4y0s8Gk1vXb7QeTn3uJ5hRw2mCaFdL9oYxKtNiV6E='] as const;
+
 export const TEST_ENV = {
   NODE_ENV: 'test',
   INLET_LOG_LEVEL: 'silent',

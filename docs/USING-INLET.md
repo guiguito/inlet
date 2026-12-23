@@ -38,6 +38,9 @@ application instead of answers from a person. They sit beside the feedback datab
 the project page, share its API keys and access rules, and are described in
 [Crash reports](#crash-reports). And it can hold **analytics databases**, which count how
 an application is used from the events it sends; see [Analytics databases](#analytics-databases).
+And it can hold **email databases**, one per product or brand: the people it writes to, the
+lists they agreed to be on, and the mail sent to them. This capability is being built; a new
+database starts on a test connection that delivers nothing.
 And it can hold **config databases**, its apps' remote configuration: **parameters**, each a
 value with a default, and **conditions** that decide who gets another value (a version range,
 a platform, a list of user IDs, 10% of installations). You edit a draft, review it and

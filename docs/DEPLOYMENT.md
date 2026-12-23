@@ -136,6 +136,30 @@ Every setting is an environment variable. Two are required and have no default.
 | `INLET_S3_FORCE_PATH_STYLE` | `true` | `true` for RustFS and most self-hosted stores. `false` for AWS S3 virtual-hosted style. |
 | `INLET_S3_CREATE_BUCKET` | `true` | Creates the bucket if absent. Set `false` if the credentials are not allowed to. |
 
+### Encryption of stored credentials
+
+| Variable | Default | Notes |
+| --- | --- | --- |
+| `INLET_ENCRYPTION_KEY` | — | Encrypts, in PostgreSQL, the credentials Inlet presents to outside services: the key of a mail provider, the secret of an outbound webhook. 32 random bytes in base64: `openssl rand -base64 32`. Unset, Inlet runs, and refuses to store such a credential with `encryption_key_missing`. |
+
+An email database needs no key until you connect a mail provider to it. A key that is not 32
+bytes, or is an example or a passphrase, stops the server at startup.
+
+**Keep it apart from the database's backups**, or a stolen backup gives the credentials away,
+and keep it: without it those credentials cannot be read, and an Admin enters them again.
+Nothing else is lost, and unsubscribe links go on working, since they do not depend on it.
+
+To **rotate** it, set the new key, a comma, and the old one, and restart:
+
+```
+INLET_ENCRYPTION_KEY=<new key>,<old key>
+```
+
+At start Inlet encrypts again, with the first, what the second protects, and logs `stored secrets
+are now encrypted with the first key`. Then remove the old key and restart. If the log says that
+some stored secrets cannot be read, it names them, and the key they were stored with is missing:
+put it back.
+
 ### Limits and lifecycles
 
 | Variable | Default | Notes |
@@ -147,10 +171,12 @@ Every setting is an environment variable. Two are required and have no default.
 ### Operator limits
 
 The limits of the collection routes, the bounds of crash retention, the analytics
-limits and storage settings, and the Remote Config refresh interval and fetch limits are platform defaults that people using Inlet cannot change.
+limits and storage settings, the Remote Config refresh interval and fetch limits, and the limits of Email are platform defaults that people using Inlet cannot change.
 You, the operator, can, through the variables below (Foundations FD-032). A value outside the hard limits stops the server at
 startup with a message naming the variable, as does a set of retention bounds whose
-minimum, default and maximum are out of order. Leave a variable unset to keep its default.
+minimum, default and maximum are out of order. Leave a variable unset to keep its default. With the
+bundled `docker-compose.yml`, name the ones you set under `environment` of the `inlet` service too: `.env`
+fills in the variables that file names, and passes no other to the container.
 
 The feedback limits apply both to the API collection routes and to the hosted form
 routes, since they are the same operations reached two ways. Every rate limit is counted
@@ -204,6 +230,36 @@ in memory on the API process (see Health and observability).
 | `INLET_LIMIT_CONFIG_PER_KEY_HOUR` | `9000000` | 1,000 to 1,000,000,000 | Config fetches per key per hour |
 | `INLET_LIMIT_CONFIG_PER_INSTALLATION_5M` | `30` | 5 to 100,000 | Config fetches per installation per 5 minutes |
 | `INLET_LIMIT_CONFIG_PER_ADDRESS_PER_MINUTE` | `6000` | 60 to 1,000,000 | Config fetch requests per client address per minute, applied only behind a trusted proxy |
+| `INLET_EMAIL_CONTACTS_MAX` | `1000000` | 100 to 10,000,000 | Contacts in one email database |
+| `INLET_EMAIL_LISTS_MAX` | `100` | 1 to 1,000 | Lists in one email database |
+| `INLET_EMAIL_SEGMENTS_MAX` | `200` | 1 to 2,000 | Segments in one email database |
+| `INLET_EMAIL_NEWSLETTERS_MAX` | `50` | 1 to 1,000 | Newsletters in one email database (from Release 11) |
+| `INLET_EMAIL_ACTIVE_FLOWS_MAX` | `100` | 1 to 1,000 | Active flows in one email database (from Release 12) |
+| `INLET_LIMIT_EMAIL_SEND_PER_KEY_MINUTE` | `600` | 10 to 100,000 | Transactional messages per key per minute |
+| `INLET_LIMIT_EMAIL_SEND_PER_KEY_HOUR` | `20000` | 10 to 1,000,000 | Transactional messages per key per hour |
+| `INLET_EMAIL_KEY_ADDRESSES_PER_DAY_DEFAULT` | `10000` | 1 to 10,000,000 | Different addresses a key reaches in a day, per email database, until an Admin changes it |
+| `INLET_EMAIL_KEY_ADDRESSES_PER_DAY_MAX` | `1000000` | 1 to 10,000,000 | The most an Admin may set there |
+| `INLET_EMAIL_KEY_CRITICAL_ADDRESSES_PER_DAY_DEFAULT` | `2000` | 1 to 10,000,000 | Further addresses a day for messages marked critical, until an Admin changes it |
+| `INLET_EMAIL_KEY_CRITICAL_ADDRESSES_PER_DAY_MAX` | `1000000` | 1 to 10,000,000 | The most an Admin may set there |
+| `INLET_EMAIL_AUTOMATIC_PER_HOUR_DEFAULT` | `100` | 1 to 1,000,000 | People an hour who receive an automatic message because of a key’s calls, while key sending is off, until an Admin changes it |
+| `INLET_EMAIL_AUTOMATIC_PER_HOUR_MAX` | `100000` | 1 to 1,000,000 | The most an Admin may set there |
+| `INLET_EMAIL_AUTOMATIC_PER_DAY_DEFAULT` | `500` | 1 to 10,000,000 | The same in a day |
+| `INLET_EMAIL_AUTOMATIC_PER_DAY_MAX` | `1000000` | 1 to 10,000,000 | The most an Admin may set there |
+| `INLET_EMAIL_MESSAGE_MONTHS_MIN` | `1` | 1 to 120 | Shortest retention of messages a team may set, in months |
+| `INLET_EMAIL_MESSAGE_MONTHS_MAX` | `60` | 1 to 120 | Longest retention of messages |
+| `INLET_EMAIL_MESSAGE_MONTHS_DEFAULT` | `13` | 1 to 120 | Retention of messages in a new email database |
+| `INLET_EMAIL_CONTENT_DAYS_MIN` | `0` | 0 to 3,650 | Shortest retention of the content and values of messages, in days; 0 deletes them once the outcome is known |
+| `INLET_EMAIL_CONTENT_DAYS_MAX` | `365` | 0 to 3,650 | Longest retention of content |
+| `INLET_EMAIL_CONTENT_DAYS_DEFAULT` | `30` | 0 to 3,650 | Retention of content in a new email database; never longer than its messages’ |
+| `INLET_EMAIL_EVENT_DAYS_MIN` | `30` | 7 to 3,650 | Shortest retention of message events in PostgreSQL, in days |
+| `INLET_EMAIL_EVENT_DAYS_MAX` | `395` | 7 to 3,650 | Longest retention of message events in PostgreSQL |
+| `INLET_EMAIL_EVENT_DAYS_DEFAULT` | `90` | 7 to 3,650 | Retention of message events in a new email database |
+| `INLET_EMAIL_EVENT_STORE_DAYS` | `395` | 30 to 3,650 | Days the event store keeps its copy of message events, for every email database; without ClickHouse there is no copy |
+| `INLET_LIMIT_EMAIL_SUBSCRIBE_PER_ADDRESS_PER_MINUTE` | `10` | 1 to 100,000 | Subscribe forms sent per client address per minute, applied only behind a trusted proxy |
+| `INLET_LIMIT_EMAIL_PREFERENCES_PER_ADDRESS_PER_MINUTE` | `60` | 1 to 100,000 | Preference and unsubscribe pages per client address per minute, applied only behind a trusted proxy. One-click unsubscribes are never limited |
+| `INLET_LIMIT_EMAIL_FAILURES_PER_MINUTE` | `60` | 1 to 100,000 | Requests per minute whose token or provider signature is wrong; valid ones are never limited |
+| `INLET_LIMIT_EMAIL_EVENTS_PER_MESSAGE_PER_MINUTE` | `60` | 1 to 100,000 | Clicks and opens of one message stored one by one in a minute; the rest are counted together, and none is refused |
+| `INLET_LIMIT_EMAIL_EVENTS_PER_LINK_PER_MINUTE` | `6000` | 60 to 10,000,000 | The same for one link, every recipient together |
 
 Narrowing the retention bounds rewrites nobody's setting. A crash database whose stored
 cap or age now falls outside them is enforced at the nearest bound, and its retention
@@ -216,7 +272,9 @@ lateness must not exceed the default maximum age, or the server refuses to start
 refresh interval follows the same rules: its triple keeps MIN ≤ DEFAULT ≤ MAX, and narrowing
 the bounds rewrites no database; each reports, and is fetched at, its interval at the
 nearest bound. The fetch limits are enforced by the fetch route; see [The config
-fetch](#the-config-fetch).
+fetch](#the-config-fetch). Email's three retention triples follow the same rules, and each
+`INLET_EMAIL_*_DEFAULT` must not exceed its `_MAX`. A database whose Admin set no limit of
+its own follows your default as you change it.
 
 ### The config fetch
 
@@ -749,6 +807,7 @@ different.
 | Object storage | Screenshot files and hosted form logos | Responses survive with broken screenshot links |
 | ClickHouse, with analytics | Analytics events and the installation records derived from them | Charts, funnels and cohorts start again from empty; everything else is untouched. See [Analytics → Backups](#backups) |
 | `INLET_SESSION_SECRET` | Nothing, but it signs sessions | Everyone is signed out |
+| `INLET_ENCRYPTION_KEY` | Nothing, but it opens the credentials stored in PostgreSQL | Mail provider keys and webhook secrets are entered again. See [Encryption of stored credentials](#encryption-of-stored-credentials) |
 
 Back up PostgreSQL with `pg_dump`:
 
@@ -776,7 +835,7 @@ GET /v1/health
 
 Returns 200 when the process is up and can reach PostgreSQL. Use it as your container
 health check and your load balancer probe. Its `capabilities` list always includes `config`,
-which the SDK's config module checks before its first fetch, and includes `analytics`
+which the SDK's config module checks before its first fetch, and `email`, and includes `analytics`
 once the analytics event store has answered and been migrated since Inlet started, and
 keeps it through a later ClickHouse outage, which never fails the probe.
 
@@ -798,7 +857,9 @@ objects after a deletion, one delivers Slack notifications with backoff, one run
 the crash-report retention pass at start and then hourly, evicting reports past a crash
 database's age limit or cap in bounded steps, one runs the analytics passes, and one writes
 the config fetch counts to PostgreSQL every ten seconds (and, every minute, when each key last
-fetched) and deletes counts older than 30 days daily. All are idempotent and safe across
+fetched) and deletes counts older than 30 days daily. One prepares the monthly partitions of
+`email_message_events` at start and daily, and removes in batches the messages of a deleted email
+database, which can take minutes for millions of them. All are idempotent and safe across
 restarts. A shutdown waits for the Slack work in flight before closing the database pool.
 
 Crash ingest is rate limited per key and per crash fingerprint in memory on the API
@@ -811,6 +872,7 @@ story; a second instance would need a shared store, which is documented in
 Before you point real people at it:
 
 - [ ] `INLET_SESSION_SECRET` is random and at least 32 characters, and not the example
+- [ ] `INLET_ENCRYPTION_KEY`, if you set one, is stored apart from the database's backups
 - [ ] TLS terminates in front of Inlet
 - [ ] `INLET_PUBLIC_URL` is the external HTTPS address
 - [ ] `INLET_TRUSTED_PROXIES` matches your actual proxy, and is not `true` on an

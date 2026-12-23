@@ -719,6 +719,30 @@
                   "config_version_limit",
                   "config_not_published",
                   "setting_out_of_bounds",
+                  "email_database_not_found",
+                  "email_database_inaccessible",
+                  "invalid_email_address",
+                  "user_id_taken",
+                  "contact_conflict",
+                  "address_change_required",
+                  "contact_unsubscribed",
+                  "recipient_suppressed",
+                  "segment_invalid",
+                  "segment_in_use",
+                  "list_in_use",
+                  "idempotency_key_reused",
+                  "content_invalid",
+                  "preflight_failed",
+                  "recipient_count_mismatch",
+                  "key_sending_disabled",
+                  "email_sending_in_progress",
+                  "sending_state_conflict",
+                  "stale_revision",
+                  "connection_not_ready",
+                  "domain_not_verified",
+                  "provider_refused",
+                  "encryption_key_missing",
+                  "email_limit_reached",
                   "slack_delivery_failed",
                   "rate_limit_exceeded",
                   "internal_error"
@@ -1718,7 +1742,8 @@
               "feedback_database",
               "crash_database",
               "analytics_database",
-              "config_database"
+              "config_database",
+              "email_database"
             ]
           },
           "projectId": {
@@ -1746,6 +1771,12 @@
             ]
           },
           "configDatabaseId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "emailDatabaseId": {
             "type": [
               "string",
               "null"
@@ -1798,6 +1829,7 @@
           "crashDatabaseId",
           "analyticsDatabaseId",
           "configDatabaseId",
+          "emailDatabaseId",
           "scopeName",
           "status",
           "createdAt",
@@ -1825,7 +1857,8 @@
               "feedback_database",
               "crash_database",
               "analytics_database",
-              "config_database"
+              "config_database",
+              "email_database"
             ]
           },
           "scopeName": {
@@ -3891,6 +3924,30 @@
                   "config_version_limit",
                   "config_not_published",
                   "setting_out_of_bounds",
+                  "email_database_not_found",
+                  "email_database_inaccessible",
+                  "invalid_email_address",
+                  "user_id_taken",
+                  "contact_conflict",
+                  "address_change_required",
+                  "contact_unsubscribed",
+                  "recipient_suppressed",
+                  "segment_invalid",
+                  "segment_in_use",
+                  "list_in_use",
+                  "idempotency_key_reused",
+                  "content_invalid",
+                  "preflight_failed",
+                  "recipient_count_mismatch",
+                  "key_sending_disabled",
+                  "email_sending_in_progress",
+                  "sending_state_conflict",
+                  "stale_revision",
+                  "connection_not_ready",
+                  "domain_not_verified",
+                  "provider_refused",
+                  "encryption_key_missing",
+                  "email_limit_reached",
                   "slack_delivery_failed",
                   "rate_limit_exceeded",
                   "internal_error"
@@ -4974,7 +5031,8 @@
               "feedback_database",
               "crash_database",
               "analytics_database",
-              "config_database"
+              "config_database",
+              "email_database"
             ]
           },
           "projectId": {
@@ -5002,6 +5060,12 @@
             ]
           },
           "configDatabaseId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "emailDatabaseId": {
             "type": [
               "string",
               "null"
@@ -5066,6 +5130,7 @@
           "crashDatabaseId",
           "analyticsDatabaseId",
           "configDatabaseId",
+          "emailDatabaseId",
           "scopeName",
           "status",
           "createdAt",
@@ -5094,7 +5159,8 @@
               "feedback_database",
               "crash_database",
               "analytics_database",
-              "config_database"
+              "config_database",
+              "email_database"
             ]
           },
           "scopeName": {
@@ -11642,7 +11708,8 @@
                         "feedback_database",
                         "crash_database",
                         "analytics_database",
-                        "config_database"
+                        "config_database",
+                        "email_database"
                       ]
                     },
                     "projectId": {
@@ -11670,6 +11737,12 @@
                       ]
                     },
                     "configDatabaseId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "emailDatabaseId": {
                       "type": [
                         "string",
                         "null"
@@ -11742,6 +11815,7 @@
                     "crashDatabaseId",
                     "analyticsDatabaseId",
                     "configDatabaseId",
+                    "emailDatabaseId",
                     "scopeName",
                     "status",
                     "createdAt",
@@ -12009,7 +12083,8 @@
                         "feedback_database",
                         "crash_database",
                         "analytics_database",
-                        "config_database"
+                        "config_database",
+                        "email_database"
                       ]
                     },
                     "projectId": {
@@ -12037,6 +12112,12 @@
                       ]
                     },
                     "configDatabaseId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "emailDatabaseId": {
                       "type": [
                         "string",
                         "null"
@@ -12109,6 +12190,7 @@
                     "crashDatabaseId",
                     "analyticsDatabaseId",
                     "configDatabaseId",
+                    "emailDatabaseId",
                     "scopeName",
                     "status",
                     "createdAt",
@@ -12622,7 +12704,8 @@
                         "feedback_database",
                         "crash_database",
                         "analytics_database",
-                        "config_database"
+                        "config_database",
+                        "email_database"
                       ]
                     },
                     "projectId": {
@@ -12650,6 +12733,12 @@
                       ]
                     },
                     "configDatabaseId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "emailDatabaseId": {
                       "type": [
                         "string",
                         "null"
@@ -12722,6 +12811,7 @@
                     "crashDatabaseId",
                     "analyticsDatabaseId",
                     "configDatabaseId",
+                    "emailDatabaseId",
                     "scopeName",
                     "status",
                     "createdAt",
@@ -13235,7 +13325,8 @@
                         "feedback_database",
                         "crash_database",
                         "analytics_database",
-                        "config_database"
+                        "config_database",
+                        "email_database"
                       ]
                     },
                     "projectId": {
@@ -13263,6 +13354,12 @@
                       ]
                     },
                     "configDatabaseId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "emailDatabaseId": {
                       "type": [
                         "string",
                         "null"
@@ -13335,6 +13432,7 @@
                     "crashDatabaseId",
                     "analyticsDatabaseId",
                     "configDatabaseId",
+                    "emailDatabaseId",
                     "scopeName",
                     "status",
                     "createdAt",
@@ -13848,7 +13946,8 @@
                         "feedback_database",
                         "crash_database",
                         "analytics_database",
-                        "config_database"
+                        "config_database",
+                        "email_database"
                       ]
                     },
                     "projectId": {
@@ -13876,6 +13975,12 @@
                       ]
                     },
                     "configDatabaseId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "emailDatabaseId": {
                       "type": [
                         "string",
                         "null"
@@ -13948,6 +14053,7 @@
                     "crashDatabaseId",
                     "analyticsDatabaseId",
                     "configDatabaseId",
+                    "emailDatabaseId",
                     "scopeName",
                     "status",
                     "createdAt",
@@ -14009,6 +14115,627 @@
     "/v1/config-databases/{databaseId}/invitations/{invitationId}/revoke": {
       "post": {
         "summary": "Revoke an unredeemed config-database invitation",
+        "tags": [
+          "Access"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "path",
+            "name": "databaseId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "path",
+            "name": "invitationId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Invitation"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/email-databases/{databaseId}/members": {
+      "get": {
+        "summary": "List who can reach one email database",
+        "tags": [
+          "Access"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "path",
+            "name": "databaseId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Member"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/email-databases/{databaseId}/members/{userId}": {
+      "put": {
+        "summary": "Assign a role on one email database",
+        "tags": [
+          "Access"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "role": {
+                    "type": "string",
+                    "enum": [
+                      "admin",
+                      "creator",
+                      "viewer"
+                    ]
+                  }
+                },
+                "required": [
+                  "role"
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "path",
+            "name": "databaseId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "path",
+            "name": "userId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Member"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Clear an email-database assignment",
+        "tags": [
+          "Access"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "path",
+            "name": "databaseId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "path",
+            "name": "userId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/email-databases/{databaseId}/invitations": {
+      "get": {
+        "summary": "List an email database’s invitations",
+        "tags": [
+          "Access"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "path",
+            "name": "databaseId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Invitation"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Invite someone to one email database",
+        "tags": [
+          "Access"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "role": {
+                    "type": "string",
+                    "enum": [
+                      "admin",
+                      "creator",
+                      "viewer"
+                    ]
+                  }
+                },
+                "required": [
+                  "role"
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "path",
+            "name": "databaseId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "role": {
+                      "type": "string",
+                      "enum": [
+                        "admin",
+                        "creator",
+                        "viewer"
+                      ]
+                    },
+                    "scope": {
+                      "type": "string",
+                      "enum": [
+                        "project",
+                        "feedback_database",
+                        "crash_database",
+                        "analytics_database",
+                        "config_database",
+                        "email_database"
+                      ]
+                    },
+                    "projectId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "feedbackDatabaseId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "crashDatabaseId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "analyticsDatabaseId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "configDatabaseId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "emailDatabaseId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "scopeName": {
+                      "type": "string",
+                      "description": "The name of what the invitation grants access to."
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "pending",
+                        "redeemed",
+                        "revoked",
+                        "expired"
+                      ]
+                    },
+                    "createdAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "expiresAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "redeemedAt": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "redeemedByEmail": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "revokedAt": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "token": {
+                      "type": "string",
+                      "description": "The single-use token. Returned once, at creation."
+                    },
+                    "url": {
+                      "type": "string",
+                      "description": "The link to send. Built from INLET_PUBLIC_URL."
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "role",
+                    "scope",
+                    "projectId",
+                    "feedbackDatabaseId",
+                    "crashDatabaseId",
+                    "analyticsDatabaseId",
+                    "configDatabaseId",
+                    "emailDatabaseId",
+                    "scopeName",
+                    "status",
+                    "createdAt",
+                    "expiresAt",
+                    "redeemedAt",
+                    "redeemedByEmail",
+                    "revokedAt",
+                    "token",
+                    "url"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/email-databases/{databaseId}/invitations/{invitationId}/revoke": {
+      "post": {
+        "summary": "Revoke an unredeemed email-database invitation",
         "tags": [
           "Access"
         ],
@@ -39672,6 +40399,2195 @@
       }
     },
     "/v1/config-databases/{databaseId}/slack-notifications/test": {
+      "post": {
+        "summary": "Send a test message to Slack",
+        "tags": [
+          "Slack notifications"
+        ],
+        "description": "Delivers a sample message immediately using the saved settings and reports what Slack said. The content is placeholder text, never a real response, so testing an integration never exposes a respondent.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "path",
+            "name": "databaseId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "delivered": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    }
+                  },
+                  "required": [
+                    "delivered"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/email-databases": {
+      "get": {
+        "summary": "List the email databases of a project",
+        "tags": [
+          "Email databases"
+        ],
+        "description": "The ones the caller can read, newest first.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "path",
+            "name": "projectId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "description": "Stable public identifier, prefixed eml_ (EM-001)."
+                      },
+                      "projectId": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "type": {
+                        "type": "string",
+                        "description": "Foundations FD-001: the database type, fixed at creation.",
+                        "enum": [
+                          "email"
+                        ]
+                      },
+                      "timezone": {
+                        "type": "string",
+                        "description": "IANA name: the default of schedules, and of a contact without one."
+                      },
+                      "defaultLanguage": {
+                        "type": "string",
+                        "description": "Canonical BCP 47."
+                      },
+                      "tracking": {
+                        "type": "object",
+                        "properties": {
+                          "clicks": {
+                            "type": "string",
+                            "enum": [
+                              "off",
+                              "total",
+                              "individual"
+                            ]
+                          },
+                          "opens": {
+                            "type": "string",
+                            "enum": [
+                              "off",
+                              "total",
+                              "individual"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "clicks",
+                          "opens"
+                        ],
+                        "additionalProperties": false,
+                        "description": "EM-250: for marketing and service messages."
+                      },
+                      "retention": {
+                        "type": "object",
+                        "properties": {
+                          "messageMonths": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991,
+                            "description": "How long messages are kept."
+                          },
+                          "contentDays": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991,
+                            "description": "How long the content and values of a message are kept, from its last attempt; never longer than the message."
+                          },
+                          "eventDays": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991,
+                            "description": "How long the events behind them are kept in PostgreSQL."
+                          }
+                        },
+                        "required": [
+                          "messageMonths",
+                          "contentDays",
+                          "eventDays"
+                        ],
+                        "additionalProperties": false,
+                        "description": "EM-140: in force, the stored values at the deployment’s current bounds."
+                      },
+                      "retentionBounds": {
+                        "type": "object",
+                        "properties": {
+                          "messageMonths": {
+                            "type": "object",
+                            "properties": {
+                              "min": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              "max": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              }
+                            },
+                            "required": [
+                              "min",
+                              "max"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "contentDays": {
+                            "type": "object",
+                            "properties": {
+                              "min": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              "max": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              }
+                            },
+                            "required": [
+                              "min",
+                              "max"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "eventDays": {
+                            "type": "object",
+                            "properties": {
+                              "min": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              "max": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              }
+                            },
+                            "required": [
+                              "min",
+                              "max"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "messageMonths",
+                          "contentDays",
+                          "eventDays"
+                        ],
+                        "additionalProperties": false,
+                        "description": "FD-032: the bounds on this deployment."
+                      },
+                      "keySending": {
+                        "type": "boolean",
+                        "description": "EM-150: whether an API key, and so MCP, may cause mail to many people."
+                      },
+                      "keyLimits": {
+                        "type": "object",
+                        "properties": {
+                          "addressesPerDay": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991,
+                            "description": "EM-079: different addresses a key reaches in a day through the transactional route."
+                          },
+                          "criticalAddressesPerDay": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991,
+                            "description": "EM-079: further addresses a day that messages marked `critical` may reach."
+                          },
+                          "automaticPerHour": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991,
+                            "description": "EM-153: people who receive an automatic message in an hour because of calls made with a key, all keys together, while key sending is off."
+                          },
+                          "automaticPerDay": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991,
+                            "description": "EM-153: the same in a day."
+                          }
+                        },
+                        "required": [
+                          "addressesPerDay",
+                          "criticalAddressesPerDay",
+                          "automaticPerHour",
+                          "automaticPerDay"
+                        ],
+                        "additionalProperties": false,
+                        "description": "In force: the database’s own, or the deployment’s default."
+                      },
+                      "keyLimitMaximums": {
+                        "type": "object",
+                        "properties": {
+                          "addressesPerDay": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991,
+                            "description": "EM-079: different addresses a key reaches in a day through the transactional route."
+                          },
+                          "criticalAddressesPerDay": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991,
+                            "description": "EM-079: further addresses a day that messages marked `critical` may reach."
+                          },
+                          "automaticPerHour": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991,
+                            "description": "EM-153: people who receive an automatic message in an hour because of calls made with a key, all keys together, while key sending is off."
+                          },
+                          "automaticPerDay": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991,
+                            "description": "EM-153: the same in a day."
+                          }
+                        },
+                        "required": [
+                          "addressesPerDay",
+                          "criticalAddressesPerDay",
+                          "automaticPerHour",
+                          "automaticPerDay"
+                        ],
+                        "additionalProperties": false,
+                        "description": "FD-032: the most an Admin may set on this deployment."
+                      },
+                      "createdAt": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "updatedAt": {
+                        "type": "string",
+                        "format": "date-time"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "projectId",
+                      "name",
+                      "type",
+                      "timezone",
+                      "defaultLanguage",
+                      "tracking",
+                      "retention",
+                      "retentionBounds",
+                      "keySending",
+                      "keyLimits",
+                      "keyLimitMaximums",
+                      "createdAt",
+                      "updatedAt"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Create an email database",
+        "tags": [
+          "Email databases"
+        ],
+        "description": "EM-001. Creator or Admin. It works at once: every stream (transactional, service, marketing) goes through a test connection that delivers nothing, with a sample sender, and it holds one public list, \"Product updates\", with double opt-in. It needs no mail provider, no ClickHouse and no `INLET_ENCRYPTION_KEY`.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "timezone": {
+                    "description": "An IANA name, UTC when left out.",
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "defaultLanguage": {
+                    "description": "A BCP 47 code, `en` when left out.",
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 35
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "path",
+            "name": "projectId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "description": "Stable public identifier, prefixed eml_ (EM-001)."
+                    },
+                    "projectId": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string",
+                      "description": "Foundations FD-001: the database type, fixed at creation.",
+                      "enum": [
+                        "email"
+                      ]
+                    },
+                    "timezone": {
+                      "type": "string",
+                      "description": "IANA name: the default of schedules, and of a contact without one."
+                    },
+                    "defaultLanguage": {
+                      "type": "string",
+                      "description": "Canonical BCP 47."
+                    },
+                    "tracking": {
+                      "type": "object",
+                      "properties": {
+                        "clicks": {
+                          "type": "string",
+                          "enum": [
+                            "off",
+                            "total",
+                            "individual"
+                          ]
+                        },
+                        "opens": {
+                          "type": "string",
+                          "enum": [
+                            "off",
+                            "total",
+                            "individual"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "clicks",
+                        "opens"
+                      ],
+                      "additionalProperties": false,
+                      "description": "EM-250: for marketing and service messages."
+                    },
+                    "retention": {
+                      "type": "object",
+                      "properties": {
+                        "messageMonths": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991,
+                          "description": "How long messages are kept."
+                        },
+                        "contentDays": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991,
+                          "description": "How long the content and values of a message are kept, from its last attempt; never longer than the message."
+                        },
+                        "eventDays": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991,
+                          "description": "How long the events behind them are kept in PostgreSQL."
+                        }
+                      },
+                      "required": [
+                        "messageMonths",
+                        "contentDays",
+                        "eventDays"
+                      ],
+                      "additionalProperties": false,
+                      "description": "EM-140: in force, the stored values at the deployment’s current bounds."
+                    },
+                    "retentionBounds": {
+                      "type": "object",
+                      "properties": {
+                        "messageMonths": {
+                          "type": "object",
+                          "properties": {
+                            "min": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "max": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "min",
+                            "max"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "contentDays": {
+                          "type": "object",
+                          "properties": {
+                            "min": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "max": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "min",
+                            "max"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "eventDays": {
+                          "type": "object",
+                          "properties": {
+                            "min": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "max": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "min",
+                            "max"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "messageMonths",
+                        "contentDays",
+                        "eventDays"
+                      ],
+                      "additionalProperties": false,
+                      "description": "FD-032: the bounds on this deployment."
+                    },
+                    "keySending": {
+                      "type": "boolean",
+                      "description": "EM-150: whether an API key, and so MCP, may cause mail to many people."
+                    },
+                    "keyLimits": {
+                      "type": "object",
+                      "properties": {
+                        "addressesPerDay": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991,
+                          "description": "EM-079: different addresses a key reaches in a day through the transactional route."
+                        },
+                        "criticalAddressesPerDay": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991,
+                          "description": "EM-079: further addresses a day that messages marked `critical` may reach."
+                        },
+                        "automaticPerHour": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991,
+                          "description": "EM-153: people who receive an automatic message in an hour because of calls made with a key, all keys together, while key sending is off."
+                        },
+                        "automaticPerDay": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991,
+                          "description": "EM-153: the same in a day."
+                        }
+                      },
+                      "required": [
+                        "addressesPerDay",
+                        "criticalAddressesPerDay",
+                        "automaticPerHour",
+                        "automaticPerDay"
+                      ],
+                      "additionalProperties": false,
+                      "description": "In force: the database’s own, or the deployment’s default."
+                    },
+                    "keyLimitMaximums": {
+                      "type": "object",
+                      "properties": {
+                        "addressesPerDay": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991,
+                          "description": "EM-079: different addresses a key reaches in a day through the transactional route."
+                        },
+                        "criticalAddressesPerDay": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991,
+                          "description": "EM-079: further addresses a day that messages marked `critical` may reach."
+                        },
+                        "automaticPerHour": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991,
+                          "description": "EM-153: people who receive an automatic message in an hour because of calls made with a key, all keys together, while key sending is off."
+                        },
+                        "automaticPerDay": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991,
+                          "description": "EM-153: the same in a day."
+                        }
+                      },
+                      "required": [
+                        "addressesPerDay",
+                        "criticalAddressesPerDay",
+                        "automaticPerHour",
+                        "automaticPerDay"
+                      ],
+                      "additionalProperties": false,
+                      "description": "FD-032: the most an Admin may set on this deployment."
+                    },
+                    "createdAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "updatedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "projectId",
+                    "name",
+                    "type",
+                    "timezone",
+                    "defaultLanguage",
+                    "tracking",
+                    "retention",
+                    "retentionBounds",
+                    "keySending",
+                    "keyLimits",
+                    "keyLimitMaximums",
+                    "createdAt",
+                    "updatedAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/email-databases/{databaseId}": {
+      "get": {
+        "summary": "Read an email database",
+        "tags": [
+          "Email databases"
+        ],
+        "description": "Viewer or above. Its settings in force, and their bounds on this deployment.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "path",
+            "name": "databaseId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "description": "Stable public identifier, prefixed eml_ (EM-001)."
+                    },
+                    "projectId": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string",
+                      "description": "Foundations FD-001: the database type, fixed at creation.",
+                      "enum": [
+                        "email"
+                      ]
+                    },
+                    "timezone": {
+                      "type": "string",
+                      "description": "IANA name: the default of schedules, and of a contact without one."
+                    },
+                    "defaultLanguage": {
+                      "type": "string",
+                      "description": "Canonical BCP 47."
+                    },
+                    "tracking": {
+                      "type": "object",
+                      "properties": {
+                        "clicks": {
+                          "type": "string",
+                          "enum": [
+                            "off",
+                            "total",
+                            "individual"
+                          ]
+                        },
+                        "opens": {
+                          "type": "string",
+                          "enum": [
+                            "off",
+                            "total",
+                            "individual"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "clicks",
+                        "opens"
+                      ],
+                      "additionalProperties": false,
+                      "description": "EM-250: for marketing and service messages."
+                    },
+                    "retention": {
+                      "type": "object",
+                      "properties": {
+                        "messageMonths": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991,
+                          "description": "How long messages are kept."
+                        },
+                        "contentDays": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991,
+                          "description": "How long the content and values of a message are kept, from its last attempt; never longer than the message."
+                        },
+                        "eventDays": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991,
+                          "description": "How long the events behind them are kept in PostgreSQL."
+                        }
+                      },
+                      "required": [
+                        "messageMonths",
+                        "contentDays",
+                        "eventDays"
+                      ],
+                      "additionalProperties": false,
+                      "description": "EM-140: in force, the stored values at the deployment’s current bounds."
+                    },
+                    "retentionBounds": {
+                      "type": "object",
+                      "properties": {
+                        "messageMonths": {
+                          "type": "object",
+                          "properties": {
+                            "min": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "max": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "min",
+                            "max"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "contentDays": {
+                          "type": "object",
+                          "properties": {
+                            "min": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "max": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "min",
+                            "max"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "eventDays": {
+                          "type": "object",
+                          "properties": {
+                            "min": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "max": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "min",
+                            "max"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "messageMonths",
+                        "contentDays",
+                        "eventDays"
+                      ],
+                      "additionalProperties": false,
+                      "description": "FD-032: the bounds on this deployment."
+                    },
+                    "keySending": {
+                      "type": "boolean",
+                      "description": "EM-150: whether an API key, and so MCP, may cause mail to many people."
+                    },
+                    "keyLimits": {
+                      "type": "object",
+                      "properties": {
+                        "addressesPerDay": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991,
+                          "description": "EM-079: different addresses a key reaches in a day through the transactional route."
+                        },
+                        "criticalAddressesPerDay": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991,
+                          "description": "EM-079: further addresses a day that messages marked `critical` may reach."
+                        },
+                        "automaticPerHour": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991,
+                          "description": "EM-153: people who receive an automatic message in an hour because of calls made with a key, all keys together, while key sending is off."
+                        },
+                        "automaticPerDay": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991,
+                          "description": "EM-153: the same in a day."
+                        }
+                      },
+                      "required": [
+                        "addressesPerDay",
+                        "criticalAddressesPerDay",
+                        "automaticPerHour",
+                        "automaticPerDay"
+                      ],
+                      "additionalProperties": false,
+                      "description": "In force: the database’s own, or the deployment’s default."
+                    },
+                    "keyLimitMaximums": {
+                      "type": "object",
+                      "properties": {
+                        "addressesPerDay": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991,
+                          "description": "EM-079: different addresses a key reaches in a day through the transactional route."
+                        },
+                        "criticalAddressesPerDay": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991,
+                          "description": "EM-079: further addresses a day that messages marked `critical` may reach."
+                        },
+                        "automaticPerHour": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991,
+                          "description": "EM-153: people who receive an automatic message in an hour because of calls made with a key, all keys together, while key sending is off."
+                        },
+                        "automaticPerDay": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991,
+                          "description": "EM-153: the same in a day."
+                        }
+                      },
+                      "required": [
+                        "addressesPerDay",
+                        "criticalAddressesPerDay",
+                        "automaticPerHour",
+                        "automaticPerDay"
+                      ],
+                      "additionalProperties": false,
+                      "description": "FD-032: the most an Admin may set on this deployment."
+                    },
+                    "createdAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "updatedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "projectId",
+                    "name",
+                    "type",
+                    "timezone",
+                    "defaultLanguage",
+                    "tracking",
+                    "retention",
+                    "retentionBounds",
+                    "keySending",
+                    "keyLimits",
+                    "keyLimitMaximums",
+                    "createdAt",
+                    "updatedAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "summary": "Rename an email database or change its settings",
+        "tags": [
+          "Email databases"
+        ],
+        "description": "EM-003. Send only what changes. A name takes a Creator or Admin; everything else an Admin of the database or the project. An API key may change the timezone, the language and the retention, turn key sending off and lower a limit; it is refused with `insufficient_scope` for what is tracked, turning key sending on and raising a limit. Repeating a setting as it is changes nothing and is never refused. Changes of tracking, retention, key sending and limits are recorded in the activity.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "description": "Creator or Admin. Everything else needs an Admin.",
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "timezone": {
+                    "description": "An IANA name, UTC when left out.",
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "defaultLanguage": {
+                    "description": "A BCP 47 code, `en` when left out.",
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 35
+                  },
+                  "tracking": {
+                    "description": "A signed-in Admin only.",
+                    "type": "object",
+                    "properties": {
+                      "clicks": {
+                        "type": "string",
+                        "enum": [
+                          "off",
+                          "total",
+                          "individual"
+                        ]
+                      },
+                      "opens": {
+                        "type": "string",
+                        "enum": [
+                          "off",
+                          "total",
+                          "individual"
+                        ]
+                      }
+                    }
+                  },
+                  "retention": {
+                    "description": "Within `retentionBounds`, else `setting_out_of_bounds`.",
+                    "type": "object",
+                    "properties": {
+                      "messageMonths": {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      "contentDays": {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      "eventDays": {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      }
+                    }
+                  },
+                  "keySending": {
+                    "description": "A key may turn it off; only a signed-in Admin turns it on.",
+                    "type": "boolean"
+                  },
+                  "keyLimits": {
+                    "description": "A key may lower one; only a signed-in Admin raises one, to `keyLimitMaximums` at most. Null returns to the deployment’s default.",
+                    "type": "object",
+                    "properties": {
+                      "addressesPerDay": {
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "criticalAddressesPerDay": {
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "automaticPerHour": {
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "automaticPerDay": {
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "path",
+            "name": "databaseId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "description": "Stable public identifier, prefixed eml_ (EM-001)."
+                    },
+                    "projectId": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string",
+                      "description": "Foundations FD-001: the database type, fixed at creation.",
+                      "enum": [
+                        "email"
+                      ]
+                    },
+                    "timezone": {
+                      "type": "string",
+                      "description": "IANA name: the default of schedules, and of a contact without one."
+                    },
+                    "defaultLanguage": {
+                      "type": "string",
+                      "description": "Canonical BCP 47."
+                    },
+                    "tracking": {
+                      "type": "object",
+                      "properties": {
+                        "clicks": {
+                          "type": "string",
+                          "enum": [
+                            "off",
+                            "total",
+                            "individual"
+                          ]
+                        },
+                        "opens": {
+                          "type": "string",
+                          "enum": [
+                            "off",
+                            "total",
+                            "individual"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "clicks",
+                        "opens"
+                      ],
+                      "additionalProperties": false,
+                      "description": "EM-250: for marketing and service messages."
+                    },
+                    "retention": {
+                      "type": "object",
+                      "properties": {
+                        "messageMonths": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991,
+                          "description": "How long messages are kept."
+                        },
+                        "contentDays": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991,
+                          "description": "How long the content and values of a message are kept, from its last attempt; never longer than the message."
+                        },
+                        "eventDays": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991,
+                          "description": "How long the events behind them are kept in PostgreSQL."
+                        }
+                      },
+                      "required": [
+                        "messageMonths",
+                        "contentDays",
+                        "eventDays"
+                      ],
+                      "additionalProperties": false,
+                      "description": "EM-140: in force, the stored values at the deployment’s current bounds."
+                    },
+                    "retentionBounds": {
+                      "type": "object",
+                      "properties": {
+                        "messageMonths": {
+                          "type": "object",
+                          "properties": {
+                            "min": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "max": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "min",
+                            "max"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "contentDays": {
+                          "type": "object",
+                          "properties": {
+                            "min": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "max": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "min",
+                            "max"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "eventDays": {
+                          "type": "object",
+                          "properties": {
+                            "min": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "max": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "min",
+                            "max"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "messageMonths",
+                        "contentDays",
+                        "eventDays"
+                      ],
+                      "additionalProperties": false,
+                      "description": "FD-032: the bounds on this deployment."
+                    },
+                    "keySending": {
+                      "type": "boolean",
+                      "description": "EM-150: whether an API key, and so MCP, may cause mail to many people."
+                    },
+                    "keyLimits": {
+                      "type": "object",
+                      "properties": {
+                        "addressesPerDay": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991,
+                          "description": "EM-079: different addresses a key reaches in a day through the transactional route."
+                        },
+                        "criticalAddressesPerDay": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991,
+                          "description": "EM-079: further addresses a day that messages marked `critical` may reach."
+                        },
+                        "automaticPerHour": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991,
+                          "description": "EM-153: people who receive an automatic message in an hour because of calls made with a key, all keys together, while key sending is off."
+                        },
+                        "automaticPerDay": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991,
+                          "description": "EM-153: the same in a day."
+                        }
+                      },
+                      "required": [
+                        "addressesPerDay",
+                        "criticalAddressesPerDay",
+                        "automaticPerHour",
+                        "automaticPerDay"
+                      ],
+                      "additionalProperties": false,
+                      "description": "In force: the database’s own, or the deployment’s default."
+                    },
+                    "keyLimitMaximums": {
+                      "type": "object",
+                      "properties": {
+                        "addressesPerDay": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991,
+                          "description": "EM-079: different addresses a key reaches in a day through the transactional route."
+                        },
+                        "criticalAddressesPerDay": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991,
+                          "description": "EM-079: further addresses a day that messages marked `critical` may reach."
+                        },
+                        "automaticPerHour": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991,
+                          "description": "EM-153: people who receive an automatic message in an hour because of calls made with a key, all keys together, while key sending is off."
+                        },
+                        "automaticPerDay": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991,
+                          "description": "EM-153: the same in a day."
+                        }
+                      },
+                      "required": [
+                        "addressesPerDay",
+                        "criticalAddressesPerDay",
+                        "automaticPerHour",
+                        "automaticPerDay"
+                      ],
+                      "additionalProperties": false,
+                      "description": "FD-032: the most an Admin may set on this deployment."
+                    },
+                    "createdAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "updatedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "projectId",
+                    "name",
+                    "type",
+                    "timezone",
+                    "defaultLanguage",
+                    "tracking",
+                    "retention",
+                    "retentionBounds",
+                    "keySending",
+                    "keyLimits",
+                    "keyLimitMaximums",
+                    "createdAt",
+                    "updatedAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Permanently delete an email database",
+        "tags": [
+          "Email databases"
+        ],
+        "description": "EM-004. Database or project Admin. Refused with `email_sending_in_progress` while a sending is in progress. Nothing of it can be read from then on, and its public pages and links stop resolving at once; its files, its messages and their events are erased from storage in the minutes that follow. Nothing is deleted at the mail provider. As for the other types, the HTTP route takes no confirmation; the interface and the MCP tool `delete_email_database` ask for the exact name (FD-022).",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "path",
+            "name": "databaseId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "deleted": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    }
+                  },
+                  "required": [
+                    "deleted"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/email-databases/{databaseId}/activity": {
+      "get": {
+        "summary": "List the activity",
+        "tags": [
+          "Email databases"
+        ],
+        "description": "EM-120. Viewer or above. What people, keys and Inlet did in this email database, newest first, with the actor, the time and the counts, and never an address. 50 a page by default; pass `nextCursor` back as `cursor`.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,9}$"
+            },
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "description": "The `nextCursor` of the previous page."
+          },
+          {
+            "schema": {
+              "default": 50,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            },
+            "in": "query",
+            "name": "limit",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "path",
+            "name": "databaseId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "activity": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "tracking_changed",
+                              "retention_changed",
+                              "key_sending_changed",
+                              "key_limits_changed",
+                              "member_invited"
+                            ]
+                          },
+                          "actor": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "user",
+                                      "key"
+                                    ]
+                                  },
+                                  "id": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "description": "Null once the account or the key is gone.",
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "id",
+                                  "name"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Null when Inlet itself acted."
+                          },
+                          "subjectId": {
+                            "description": "The ID of what was acted on.",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "details": {
+                            "type": "object",
+                            "propertyNames": {
+                              "type": "string"
+                            },
+                            "additionalProperties": {},
+                            "description": "Counts, and settings before and after. Never an address."
+                          },
+                          "createdAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "kind",
+                          "actor",
+                          "subjectId",
+                          "details",
+                          "createdAt"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "nextCursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "activity",
+                    "nextCursor"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/email-databases/{databaseId}/deletion-impact": {
+      "get": {
+        "summary": "What deleting this email database would remove",
+        "tags": [
+          "Email databases"
+        ],
+        "description": "EM-004 to EM-006, FD-008. Database or project Admin.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "path",
+            "name": "databaseId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "contacts": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "subscribedContacts": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991,
+                      "description": "Contacts subscribed to at least one list."
+                    },
+                    "messages": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991,
+                      "description": "Messages kept."
+                    },
+                    "sendingsInProgress": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991,
+                      "description": "EM-005: above 0, deletion is refused with `email_sending_in_progress`."
+                    },
+                    "unsubscribeLinksUntil": {
+                      "description": "EM-005: marketing was sent in the last 60 days, and several countries require its unsubscribe links to work until this day; null otherwise.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "remainsAtProvider": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "connection": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "connection",
+                          "kind",
+                          "name"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "EM-006: domains, webhooks and queues that stay at the mail provider, to be removed there."
+                    },
+                    "notice": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "contacts",
+                    "subscribedContacts",
+                    "messages",
+                    "sendingsInProgress",
+                    "unsubscribeLinksUntil",
+                    "remainsAtProvider",
+                    "notice"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/email-databases/{databaseId}/slack-notifications": {
+      "get": {
+        "summary": "Read the Slack notification settings",
+        "tags": [
+          "Slack notifications"
+        ],
+        "description": "The webhook URL is never returned. `webhookUrlMasked` carries the host and last four characters so an operator can confirm which webhook is saved.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "path",
+            "name": "databaseId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SlackNotifications"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "summary": "Change the Slack notification settings",
+        "tags": [
+          "Slack notifications"
+        ],
+        "description": "Every field is optional; only what is sent changes. Setting `webhookUrl` requires a signed-in session rather than an API key. Sending `webhookUrl: null` clears it and switches notifications off.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "description": "Cannot be true without a webhook URL.",
+                    "type": "boolean"
+                  },
+                  "webhookUrl": {
+                    "description": "Write-only. Null clears it and switches notifications off. Never returned by any endpoint.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "contentLevel": {
+                    "description": "How much of a response the message carries. \"link_only\" sends no answer content at all; \"answers\" includes the answers but withholds a collected email address; \"answers_with_email\" includes it. Slack keeps its own copy of whatever is sent.",
+                    "type": "string",
+                    "enum": [
+                      "link_only",
+                      "answers",
+                      "answers_with_email"
+                    ]
+                  },
+                  "messageTitle": {
+                    "description": "Replaces the default heading. May contain Slack mention syntax.",
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 120
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "channel": {
+                    "description": "Legacy custom integration webhooks only; Slack app webhooks ignore it.",
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 80,
+                        "pattern": "^[#@][^\\s<>|]+$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "username": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 80
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "iconEmoji": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 60,
+                        "pattern": "^:[a-z0-9_+-]+:$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "path",
+            "name": "databaseId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SlackNotifications"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/email-databases/{databaseId}/slack-notifications/test": {
       "post": {
         "summary": "Send a test message to Slack",
         "tags": [

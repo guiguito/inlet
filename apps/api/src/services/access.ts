@@ -8,6 +8,8 @@ import {
   configDatabases,
   crashDatabaseMemberships,
   crashDatabases,
+  emailDatabaseMemberships,
+  emailDatabases,
   feedbackDatabaseMemberships,
   feedbackDatabases,
   projectCredentials,
@@ -16,6 +18,7 @@ import {
   type AnalyticsDatabaseRow,
   type ConfigDatabaseRow,
   type CrashDatabaseRow,
+  type EmailDatabaseRow,
   type FeedbackDatabaseRow,
   type ProjectCredentialRow,
   type ProjectRow,
@@ -445,6 +448,66 @@ export async function listAccessibleConfigDatabaseIds(db: Db, principal: Princip
     .select({ id: configDatabaseMemberships.configDatabaseId })
     .from(configDatabaseMemberships)
     .where(eq(configDatabaseMemberships.userId, principal.userId));
+  return [...new Set([...viaProject, ...viaDatabase].map((row) => row.id))];
+}
+
+// --- Email databases (Release 10): the sixth scope (Foundations 10.6) ------------------
+//
+// The same questions again, asked of the email tables. There is no client function: no route
+// of an email database accepts a publishable key (EM-013).
+
+export type EmailDatabaseAccess = { database: EmailDatabaseRow; project: ProjectRow; role: Role };
+
+const emailDatabaseNotFound = () => apiError('email_database_not_found', 'That email database does not exist.');
+
+/** FD-007: project Admin wins, then the email-database assignment, then the project role. */
+export async function emailDatabaseRoleOf(db: Db, principal: Principal, database: EmailDatabaseRow): Promise<Role | null> {
+  const projectRole = await projectRoleOf(db, principal, database.projectId);
+  if (principal.kind === 'credential') return projectRole;
+  if (projectRole === 'admin') return 'admin';
+
+  const rows = await db
+    .select({ role: emailDatabaseMemberships.role })
+    .from(emailDatabaseMemberships)
+    .where(and(eq(emailDatabaseMemberships.emailDatabaseId, database.id), eq(emailDatabaseMemberships.userId, principal.userId)))
+    .limit(1);
+  return effectiveRole(projectRole, rows[0]?.role ?? null);
+}
+
+/** The role column of Email PRD 7.2; what a key may not do whatever its role is the caller's to check. */
+export async function requireEmailDatabase(db: Db, principal: Principal, databaseId: string, required: Role): Promise<EmailDatabaseAccess> {
+  const [found] = await db
+    .select({ database: emailDatabases, project: projects })
+    .from(emailDatabases)
+    .innerJoin(projects, eq(projects.id, emailDatabases.projectId))
+    .where(eq(emailDatabases.id, databaseId))
+    .limit(1);
+  if (!found) throw emailDatabaseNotFound();
+
+  const role = await emailDatabaseRoleOf(db, principal, found.database);
+  if (role === null) throw emailDatabaseNotFound();
+  if (!roleAtLeast(role, required)) {
+    throw errors.forbidden(`This action needs the ${required} role on this email database.`);
+  }
+  return { database: found.database, project: found.project, role };
+}
+
+/** Email databases the principal can at least view, for listing endpoints. */
+export async function listAccessibleEmailDatabaseIds(db: Db, principal: Principal): Promise<string[]> {
+  if (principal.kind === 'credential') {
+    if (principal.credential.type !== 'secret') return [];
+    const rows = await db.select({ id: emailDatabases.id }).from(emailDatabases).where(eq(emailDatabases.projectId, principal.credential.projectId));
+    return rows.map((row) => row.id);
+  }
+  const viaProject = await db
+    .select({ id: emailDatabases.id })
+    .from(emailDatabases)
+    .innerJoin(projectMemberships, eq(projectMemberships.projectId, emailDatabases.projectId))
+    .where(eq(projectMemberships.userId, principal.userId));
+  const viaDatabase = await db
+    .select({ id: emailDatabaseMemberships.emailDatabaseId })
+    .from(emailDatabaseMemberships)
+    .where(eq(emailDatabaseMemberships.userId, principal.userId));
   return [...new Set([...viaProject, ...viaDatabase].map((row) => row.id))];
 }
 

@@ -1,6 +1,8 @@
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { DrizzleQueryError } from 'drizzle-orm';
+import { stdSerializers } from 'pino';
 import Fastify, { type FastifyError, type FastifyInstance } from 'fastify';
 import cookie from '@fastify/cookie';
 import multipart from '@fastify/multipart';
@@ -48,8 +50,9 @@ import { configRoutes } from './routes/config.js';
 import { configDraftRoutes } from './routes/config-draft.js';
 import { configPublishRoutes } from './routes/config-publish.js';
 import { configFetchRoutes } from './routes/config-fetch.js';
+import { emailDatabaseRoutes } from './routes/email/databases.js';
 import { erasureRoutes } from './routes/erasures.js';
-import { requireAnalyticsDatabase, requireConfigDatabase, requireCrashDatabase } from './services/access.js';
+import { requireAnalyticsDatabase, requireConfigDatabase, requireCrashDatabase, requireEmailDatabase } from './services/access.js';
 import { mcpRoutes } from './routes/mcp.js';
 import { projectRoutes } from './routes/projects.js';
 import { attachmentRoutes, submissionRoutes } from './routes/submissions.js';
@@ -64,7 +67,7 @@ import { openapiDocument } from './openapi.js';
 export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
   const app = Fastify({
     // AN-019, CR-015: one request serializer for every route.
-    loggerInstance: ctx.log.child({}, { serializers: { req: serializeRequest } }),
+    loggerInstance: ctx.log.child({}, { serializers: { req: serializeRequest, err: serializeError } }),
     // FR-062C: the deployment decides which proxies may report the client address.
     // A hop count is valid at runtime but missing from Fastify's option type.
     trustProxy: ctx.env.trustProxy as boolean | string | string[],
@@ -118,7 +121,8 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
         // UX Analytics 9.4), and still through a later outage: failing or shrinking the probe then
         // would restart the container, or make an SDK think the deployment lost the capability.
         // 'config' unconditionally: Remote Config needs no optional service (RC-049, FD-009).
-        const capabilities = ['feedback', 'crash', 'mcp', 'config'];
+        // 'email' likewise: an email database works on PostgreSQL alone (Email EM-002).
+        const capabilities = ['feedback', 'crash', 'mcp', 'config', 'email'];
         if (ctx.eventStore?.readySinceStart) capabilities.push('analytics');
         return { status: 'ok', capabilities };
       });
@@ -185,6 +189,16 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
         }),
         { prefix: '/config-databases' },
       );
+      // Email, Release 10: email databases (EM-001 to EM-006, EM-120).
+      await v1.register(emailDatabaseRoutes(ctx));
+      // And a fifth time for email databases (EM-121). Their messages carry no content either (EM-122).
+      await v1.register(
+        slackNotificationRoutes(ctx, async (principal, databaseId) => {
+          const { database } = await requireEmailDatabase(ctx.db, principal, databaseId, 'creator');
+          return { name: database.name };
+        }),
+        { prefix: '/email-databases' },
+      );
     },
     { prefix: '/v1' },
   );
@@ -212,6 +226,21 @@ export function serializeRequest(request: {
   routeOptions?: { url?: string };
 }): { method: string; route: string } {
   return { method: request.method, route: request.routeOptions?.url ?? '(no route)' };
+}
+
+/**
+ * An error as it reaches the log, from a route or a worker. A failed query names the query and what
+ * PostgreSQL said, and not the values it was given: Drizzle puts them all in its message, and
+ * PostgreSQL the whole row in `detail`, where an email address, a session or the signing secret of
+ * an email database would be printed (Foundations 12.1, Email PRD section 11).
+ */
+export function serializeError(error: Error): object {
+  if (error instanceof DrizzleQueryError) {
+    const cause = error.cause && (serializeError(error.cause) as { message?: string });
+    return { type: 'DrizzleQueryError', message: `Failed query: ${cause?.message ?? 'no answer'}`, query: error.query, cause, stack: error.stack?.split(error.message).at(-1) };
+  }
+  const { detail, where, internalQuery, ...rest } = stdSerializers.err(error) as Record<string, unknown>;
+  return rest;
 }
 
 /** OpenAPI 3.1 generated from the same Zod schemas the routes validate against. */

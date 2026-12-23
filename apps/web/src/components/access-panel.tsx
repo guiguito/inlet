@@ -48,7 +48,9 @@ export type AccessScope =
   /** FD-007: an analytics database; the API calls route on the `adb_` prefix. */
   | { kind: 'analyticsDatabase'; databaseId: string; name: string }
   /** Foundations 10.6: a config database; the API calls route on the `cfg_` prefix. */
-  | { kind: 'configDatabase'; databaseId: string; name: string };
+  | { kind: 'configDatabase'; databaseId: string; name: string }
+  /** Foundations 10.6: an email database; the API calls route on the `eml_` prefix. */
+  | { kind: 'emailDatabase'; databaseId: string; name: string };
 
 const SCOPE_NOUN: Record<AccessScope['kind'], string> = {
   project: 'project',
@@ -56,6 +58,7 @@ const SCOPE_NOUN: Record<AccessScope['kind'], string> = {
   crashDatabase: 'crash database',
   analyticsDatabase: 'analytics database',
   configDatabase: 'config database',
+  emailDatabase: 'email database',
 };
 
 const ROLE_HELP: Record<Role, string> = {

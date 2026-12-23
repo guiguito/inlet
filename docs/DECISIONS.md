@@ -37,6 +37,7 @@ places where the PRD deliberately left the decision to technical design.
 25. [Release 7: the feedback SDK](#25-release-7-the-feedback-sdk)
 26. [`inlet-sdk` 0.1.2: what the first external integration found](#26-inlet-sdk-012-what-the-first-external-integration-found)
 27. [Remote MCP](#27-remote-mcp)
+37. [Release 10: Email](#37-release-10-email)
 
 ---
 
@@ -6613,3 +6614,186 @@ runtime, so they choose it. Every runtime is still there, one click away.
 Hanken Grotesk and JetBrains Mono replace Geist, bundled from Fontsource as Geist was. Mona
 Sans was tried first and dropped: its tabular figures switch to a different, slab-like drawing,
 which made every table and count look set in a second typeface.
+
+## 37. Release 10: Email
+
+December 2026. Email databases, built in the pieces of `docs/plans/email-release-10.md`; each has its
+section here.
+
+### 37.1 The content contract
+
+Everything a message is made of before it is anyone's: the schema of a content, Markdown both ways, tags
+and conditions, the compiler, the checks and Inlet's own words. It is pure code in
+`packages/shared/src/email/`, imported as `@inlet/shared/email`, so that the interface converts and
+validates with what the server sends with. `docs/EMAIL.md` describes it to those who write; this is why
+it is so.
+
+**The text of a block is stored as Markdown.** `{type: 'text', text: 'Hello **you**'}`, and not a tree of
+styled runs. The two views of EM-400 then differ only in how blocks are delimited, and one rule makes that
+lossless: a line of a text that would read as a block is written with one more backslash, which reading
+removes. Rejected: a tree of runs, which needs an editor library to type in, a second grammar to convert,
+and is what an agent writes wrong.
+
+**Structure is paired before it is parsed.** One pass matches every fence and condition with what closes
+it, then blocks are built. A recursive parser that backs out of an unclosed fence doubles its work with
+each one, and a body is 512 KiB of whatever somebody sends. A line that is no block becomes a `broken`
+block, which holds what was typed, compiles to a problem and is written back as it was: EM-407 keeps
+drafts that have problems, and dropping the line, or turning it into text, would lose or send it.
+
+**Tags are parsed once, and masked.** A scan of the source gives marks: where each tag stands and what it
+means. Every other parser, of Markdown or of HTML, then reads a copy in which each mark is as many inert
+characters, so offsets agree and a quote inside a fallback confuses nobody. Rendering concatenates a
+compiled list of literals, values, addresses and conditions. It never looks for braces, which is why no
+value can be read as a tag (EM-411).
+
+**The place decides the escaping, at compile time.** Each value carries `html`, `text`, `url`, `mailto`
+or `tel`, and a subject is put on one line as a whole, whether a value or the content broke it. A whole
+address is a part of its own, with the attribute around it: when its value is refused, the attribute goes
+with it and the link is text. A tag in the domain of an address is refused, since encoding makes a value
+harmless as a component and not as the place a link leads to.
+
+**Author HTML is refused or sent as written, never cleaned.** A sanitiser's output is safe if the next
+parser reads it as the sanitiser did, which is where such libraries keep breaking. Here nothing is
+rewritten, so the question does not arise: the tokenizer of parse5, which follows the WHATWG standard
+state by state, says what every tag and attribute is. Elements that change how the rest is read (scripts,
+foreign content, `noscript`, `template`) are refused in every case, so tokens alone decide and no tree is
+needed. A condition must open and close in the same text or the same attribute, so that no choice of
+branches changes how what follows is read, and a bare `<` is written `&lt;`, since a value or an empty
+branch could complete it. A test renders thousands of random documents under hostile values and looks for
+a script in what a browser would build. The raw HTML block is an allowlist on the same reading, balanced
+so that it cannot close the table around it.
+
+What the tokenizer drops is refused too, since the source is what is sent: a tag that never ends, and in
+the raw HTML block an attribute written twice. Two blocks that each left a quote open once made an
+attribute, `onmouseover` included, of a first name. For the same reason "is this value quoted" follows
+HTML's own list of spaces and names, and not a regular expression's: `title=` then a no-break space is an
+unquoted value, and `<p ="` begins a name.
+
+**parse5 is the one new dependency.** MIT, no Node.js import, one dependency of its own (`entities`).
+Rejected: regular expressions; `htmlparser2`, four dependencies, whose reading differs from a browser's by
+design; DOMPurify, which needs a DOM the server does not have. Its `Tokenizer` is exported but marked
+internal: the lockfile pins it, and the tests of `email-html.test.ts` would show a change.
+
+**A link is a position.** Links of the content are numbered in `template.links`, with whether each may be
+tracked, and `renderTemplate` takes replacements by number. It ignores one for a link that may not be
+tracked, so EM-252 does not depend on the caller. The links of the footer are not in the list at all.
+
+**Addresses and languages use the platform.** `URL` converts an international domain (UTS #46) in Node.js
+and browsers alike, and `Intl` knows languages, regions and timezones. Rejected: a punycode library and
+tables of codes.
+
+**Contrast is computed, not checked.** Every text colour is the brand's where it reaches 4.5:1 on what is
+behind it, else black or white, whichever reads: the rule of hosted forms (FR-139) for all text. An accent
+too pale for a link leaves it in the text colour, underlined.
+
+**The footer is Inlet's in `blocks` and `text`, the author's in `html`** (EM-402). So pre-flight reads the
+HTML for its unsubscribe link in the text a reader sees and outside any condition, not in the source,
+where a comment would satisfy it.
+
+**What the PRD left open.** Do not track is `{untracked}` after a link and `data-untracked` in HTML. A tag
+name alone in a test is false for empty text and for `false`, and true for `0`. `contains` on `tag` and
+`list` means membership. `>` and `<` compare numbers, or dates. A mailbox takes the unquoted characters of
+RFC 5322 only, which also keeps `,` and `<` out of a `To` header. Chinese is written in simplified
+characters, Portuguese as in Brazil, and both serve every region of theirs.
+
+### 37.2 Email databases
+
+The fifth type follows the config databases of 34.2 where it can: the access functions, the shared Slack
+plugin, the interface's shell. This is what differs.
+
+**Four tables have no foreign key, and a worker empties them.** Deleting a database deletes its row, and
+everything else by cascade. Measured on 300,000 messages with three events each and 200,000 contacts, on a
+busy laptop: a cascade through messages and events took 14 s, about 45 µs a message, which is 10 to 20
+minutes for the 26 million messages of the reference workload at 13 months. No proxy waits for that. Without them the
+same deletion takes 2.5 s, contacts included. So `email_messages`, `email_message_events`,
+`email_send_batches` and `email_provider_events` are emptied afterwards in batches of 5,000, at about
+200,000 rows a second, by the way analytics databases already go (AN-004): the deleting transaction leaves a
+record, and nothing can read a row whose database is gone. The record is kept for a day after the tables are
+empty, because a transaction that began before the deletion may still commit a row. Rejected: cascading and
+asking operators to raise their timeouts; a partition of messages for each database, which makes every
+creation a change of schema; marking a database deleted and filtering every query.
+
+Consequences: no message has a foreign key to its contact either, so deleting a contact is an update the
+service makes, which it must make anyway to remove the address; and whoever inserts a message locks the
+database's row first.
+
+**Indexes were measured too.** A message that went through its states (queued, sending, accepted, delivered:
+four versions of its row) costs 1.2 KB with its indexes, 0.9 KB compacted, and an event 285 bytes, against
+0.8 KB and 0.2 KB estimated (Email PRD 9.3): the reference workload is about 39 GB. The
+address and the provider's ID have hash indexes, 35 bytes a row instead of 130 and 89, because both are only
+ever compared whole. Searching 200,000 contacts by a part of a name takes 45 to 65 ms without an index, so
+there is no trigram extension to ask an operator for.
+
+**No index is declared descending.** drizzle-kit writes `.desc()` as `DESC NULLS LAST`, and `order by
+created_at desc` means nulls first, so PostgreSQL does not use the one for the other, `not null` or not. On
+two million messages the first page of the log read the whole table: 150 ms with everything in memory,
+against 0.05 ms from an ascending index read backwards, which also takes half the space, since times arrive
+in order. `email-schema.test.ts` keeps the hot reads on their index. The log's filters by state and by
+stream have partial indexes of the values that can be rare: looking for a failed message where none failed
+would otherwise read every message.
+
+**`email_message_events` is partitioned on the time Inlet recorded the event**, not the provider's. A late or
+badly dated event then falls in the current month, and is not dropped with an old one. A month is created as
+a table, filled with what the default partition caught, and attached: `CREATE TABLE … PARTITION OF` fails
+when the default partition holds a row of that month. That partition is locked first, or an event being
+written there meanwhile would make attaching fail. drizzle-kit cannot say `PARTITION BY`, so
+`npm run db:generate` regenerates the baseline whole and rewrites one statement, and fails if it does not
+find it. When the schema has not changed it puts the previous files back, because the migrator goes by the
+time in the journal and would run the same baseline again on a database that has it. Rejected: a second migration, which 35.2 rules out, and a hand-edited baseline, which the next
+generation would undo.
+
+**Counters are rows of one dimension**, with a column for each outcome: the total of a sending, and the same
+messages by language, recipient domain, sending domain, link or label. Rejected: a row for each combination,
+which multiplies domains by links; and a row for each outcome, whose keys outweigh its counts.
+
+**An opt-out has no "everything".** Hub 9.1 lists a list, everything, or a suppression reason. Leaving
+everything is the suppression `unsubscribed_all` (EM-043), so a second name for it could only disagree.
+
+**A lifted suppression keeps its row**, with the time of the lift: that is how a provider's older entry is
+known to be older (EM-236).
+
+**The guard's percentages, the hold and the link domain have their columns; the frequency cap, quiet hours,
+the linked analytics database, replies and the welcome message do not.** Those come with the releases that
+give them a meaning.
+
+**A stored secret names its key and is bound to its place.** AES-256-GCM, with the table, column and row
+authenticated: a ciphertext copied over another connection's does not open. The value carries a fingerprint
+of its key, so a rotation knows what is left without trying each. `INLET_ENCRYPTION_KEY` refuses text and
+counting sequences besides wrong lengths: 32 random bytes are readable text once in 10^10, and every example
+and passphrase is, with the line break `echo` adds too. Rejected: deriving a key from any passphrase, which accepts a weak one in silence; and a
+list of known examples, which is always one short. A secret no key opens is a warning at start and not a
+refusal to start: a wrong key must not stop receipts that need none.
+
+**A key that repeats a setting is not changing it.** The rows of 7.2 are checked on what a request would
+change, so an agent that sends back the settings it read is not refused for one it left alone, and the
+activity records only changes. Nor is a limit stored that repeats the operator's default, which would stop
+following it.
+
+**A failed query is logged without its values.** Drizzle's message holds every parameter and PostgreSQL's
+`detail` the whole row, so one refused insert printed an address and the database's signing secret.
+`serializeError` (`app.ts`) turns every error into its log line, for routes and workers, and leaves the query
+and PostgreSQL's words. Rejected: catching in each route, as the erasure and config fetch routes do, which
+every new route would have to remember.
+
+**A project is not deleted while one of its email databases is sending** (`email_sending_in_progress`). EM-005
+says it of the database; without this, deleting the project was the way round it.
+
+**The activity names the key behind an invitation** (EM-150) in every email database the invitation opens: its
+own, or all of the project's for an invitation to the project made by a key. `invitations` now records the
+credential that created one, as Foundations 10.2 says.
+
+**The list of MCP tools is decided in the server, by wrapping one handler** (EM-155). `McpServer` computes the
+list; its handler is wrapped as it is installed, and leaves out the email tools while the project has no
+email database, which costs two requests a listing. Rejected: `tool.disable()`, which is one state for a
+stdio process that serves many listings and refuses the call as well; registering tools late, which the
+endpoint, a new server for each request, would do from another place than stdio. A tool that was not listed
+can still be called, and the API answers for it. When the project cannot be read, everything is listed: an
+outage must not look like a missing capability.
+
+**Magenta is the fifth hue**: `oklch(0.49 0.18 340)` in the light theme and `oklch(0.735 0.16 342)` in the dark
+one. Contrast as text, on the page and on a card: 6.8 and 6.9, 7.1 and 6.6. It was chosen by distance from the
+four hues, the brand's teal, and the destructive and success colours (OKLab, times 100): at least 12.9 in the
+light theme, from violet, and 10.7 in the dark one, no closer than the closest two of the four were already
+(11.4 and 10.8). Rejected: olive (7 to 10 from ochre and success) and cyan (6 from teal). No hue is left apart
+from teal, violet and red under every colour-vision deficiency: magenta meets teal for deuteranopes in the light
+theme, as violet met blue. The icon and the name are always there for that.

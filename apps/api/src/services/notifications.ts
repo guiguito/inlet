@@ -721,8 +721,10 @@ export async function sendTestMessage(
 
   // Foundations §23: an analytics database announces data-health incidents only, so its test
   // is one of those, with example figures, rather than the feedback sample; a config
-  // database's is a sample publish.
-  const message = databaseId.startsWith('cfg_')
+  // database's is a sample publish, an email database's says what it will announce.
+  const message = databaseId.startsWith('eml_')
+    ? emailTestMessage(ctx, databaseId, databaseName, settings)
+    : databaseId.startsWith('cfg_')
     ? configTestMessage(ctx, databaseId, databaseName, settings)
     : databaseId.startsWith('adb_')
     ? buildAnalyticsSlackMessage({
@@ -777,6 +779,21 @@ function configTestMessage(ctx: AppContext, databaseId: string, databaseName: st
     // The heading is not escaped (it is the operator's), so the database name in the default one is.
     settings: { ...settings, messageTitle: settings.messageTitle?.trim() || `Test message from Inlet · ${escapeSlackText(databaseName)}` },
   });
+}
+
+/** Email EM-121, EM-122: what the real messages will be about, with no address and no figure. */
+function emailTestMessage(ctx: AppContext, databaseId: string, databaseName: string, settings: SlackNotificationRow): SlackMessage {
+  const name = escapeSlackText(databaseName);
+  const heading = settings.messageTitle?.trim() || `Test message from Inlet · ${name}`;
+  const url = `${ctx.env.INLET_PUBLIC_URL.replace(/\/$/, '')}/email-databases/${databaseId}`;
+  const text = `*${heading}*\n${name}: messages arrive here when a mail connection, a domain or a webhook needs attention, or a key nears its daily limit. Never for one message or one contact.\n<${url}|Open in Inlet>`;
+  return {
+    text: heading,
+    blocks: [{ type: 'section', text: { type: 'mrkdwn', text } }],
+    ...(settings.channel ? { channel: settings.channel } : {}),
+    ...(settings.username ? { username: settings.username } : {}),
+    ...(settings.iconEmoji ? { icon_emoji: settings.iconEmoji } : {}),
+  };
 }
 
 /** FR-168: the feedback sample, placeholder text and never a real submission. */

@@ -20,6 +20,7 @@ Everything is under `/v1`. Requests and responses are JSON unless stated otherwi
 - [Crash reports](#crash-reports)
 - [Analytics databases](#analytics-databases)
 - [Config databases](#config-databases)
+- [Email databases](#email-databases)
 - [Erasing an installation or user ID](#erasing-an-installation-or-user-id)
 - [Errors](#errors)
 - [Limits](#limits)
@@ -63,7 +64,8 @@ Revocation destroys the value and refuses every later request.
 Every request combines a credential with a database ID that belongs to that credential's
 project. A key pointed at another project's database gets `feedback_database_inaccessible`
 (or `crash_database_inaccessible`, `analytics_database_inaccessible`,
-`config_database_inaccessible` for the other types).
+`config_database_inaccessible` for the other types). An email database takes no publishable
+key at all.
 
 ## The client feedback flow
 
@@ -82,7 +84,7 @@ another origin, and these routes authenticate with a publishable key only.
 The exception is exactly these four routes, `GET /v1/health` and crash ingest. **Reading
 collected responses is not among them**, nor is anything a secret key reads, nor the
 management interface, nor the hosted form routes. `GET /v1/health` lists what a deployment
-serves in its `capabilities`: `feedback`, `crash`, `mcp` and `config` always, and
+serves in its `capabilities`: `feedback`, `crash`, `mcp`, `config` and `email` always, and
 `analytics` while its event store is configured and ready.
 
 ### 1. Read the published form
@@ -2903,6 +2905,116 @@ The draft and publishing routes answer every code above but `config_database_ina
 which only the fetch route answers. The fetch also answers `invalid_api_key` (for a
 revoked key too), `malformed_json`, `payload_too_large` and `rate_limit_exceeded`.
 
+## Email databases
+
+An email database holds the people a product writes to, the lists they agreed to be on, and every
+message sent to them (Email PRD). It is being built; what is below works. It needs PostgreSQL only,
+and no mail provider to start: a new one works on a test connection that delivers nothing.
+
+**No route of an email database accepts a publishable key** (`403 insufficient_scope`): an address
+accepted from a client could subscribe a stranger. Call it from your backend with a secret server
+key, or signed in.
+
+```
+POST /v1/projects/prj_5waxfxyby3st/email-databases
+Authorization: Bearer isk_…
+
+{ "name": "Harbour", "timezone": "Europe/Paris", "defaultLanguage": "fr" }
+```
+
+```json
+{
+  "id": "eml_3vq8n2mx7kcd",
+  "projectId": "prj_5waxfxyby3st",
+  "name": "Harbour",
+  "type": "email",
+  "timezone": "Europe/Paris",
+  "defaultLanguage": "fr",
+  "tracking": { "clicks": "total", "opens": "off" },
+  "retention": { "messageMonths": 13, "contentDays": 30, "eventDays": 90 },
+  "retentionBounds": {
+    "messageMonths": { "min": 1, "max": 60 },
+    "contentDays": { "min": 0, "max": 365 },
+    "eventDays": { "min": 30, "max": 395 }
+  },
+  "keySending": false,
+  "keyLimits": { "addressesPerDay": 10000, "criticalAddressesPerDay": 2000, "automaticPerHour": 100, "automaticPerDay": 500 },
+  "keyLimitMaximums": { "addressesPerDay": 1000000, "criticalAddressesPerDay": 1000000, "automaticPerHour": 100000, "automaticPerDay": 1000000 },
+  "createdAt": "2026-12-23T10:00:00.000Z",
+  "updatedAt": "2026-12-23T10:00:00.000Z"
+}
+```
+
+It starts with one public list, "Product updates", with double opt-in, and with a sample sender on
+the test connection for each stream: transactional, service and marketing. `timezone` is an IANA
+name, `UTC` when left out; `defaultLanguage` a BCP 47 code, `en` when left out, stored in its
+canonical form (`pt-br` becomes `pt-BR`).
+
+```
+GET    /v1/projects/{projectId}/email-databases      the ones you can read, newest first
+POST   /v1/projects/{projectId}/email-databases      {name, timezone?, defaultLanguage?}
+GET    /v1/email-databases/{id}
+PATCH  /v1/email-databases/{id}                      any of the settings below
+GET    /v1/email-databases/{id}/activity             ?cursor=&limit= → {activity, nextCursor}
+GET    /v1/email-databases/{id}/deletion-impact
+DELETE /v1/email-databases/{id}
+GET|PUT|DELETE /v1/email-databases/{id}/members[/{userId}]
+GET|POST       /v1/email-databases/{id}/invitations, …/invitations/{invitationId}/revoke
+GET|PATCH      /v1/email-databases/{id}/slack-notifications, POST …/slack-notifications/test
+```
+
+### The settings
+
+Send only what changes. A name takes a Creator or Admin, everything else an Admin of the database
+or the project. What a request repeats as it is counts as no change and is never refused.
+
+| Setting | What it is | With a secret key |
+| --- | --- | --- |
+| `name`, `timezone`, `defaultLanguage` | The timezone and language are used where a contact has none | Yes |
+| `retention.messageMonths` | How long messages are kept | Yes |
+| `retention.contentDays` | How long their content and values are kept, from the last attempt; never longer than the messages | Yes |
+| `retention.eventDays` | How long deliveries, clicks and the like are kept one by one in PostgreSQL. Reports keep their figures | Yes |
+| `tracking.clicks`, `tracking.opens` | `off`, `total` (counted, tied to nobody) or `individual` (for people who agreed), for marketing and service messages | No |
+| `keySending` | Whether a key, and an agent through MCP, may cause mail to many people | Off only |
+| `keyLimits.addressesPerDay`, `.criticalAddressesPerDay` | Different addresses a key reaches in a day through the transactional route, and further ones for messages marked critical | Lower only |
+| `keyLimits.automaticPerHour`, `.automaticPerDay` | People who receive an automatic message because of calls made with a key, all keys together, while key sending is off | Lower only |
+
+A retention or a limit outside its bounds is `400 setting_out_of_bounds`, with the path and the
+bounds. `null` returns a key limit to the deployment's default. What a key may not do is `403
+insufficient_scope`.
+
+### Activity
+
+Each entry has an `id`, a `kind`, an `actor` (`{kind: "user" | "key", id, name}`, `null` when Inlet
+itself acted), a `subjectId`, `details` and a time. The kinds so far: `tracking_changed`,
+`retention_changed` and `key_limits_changed` (`details.before` and `.after`), `key_sending_changed`
+(`details.keySending`) and `member_invited` (`details.role`, `details.scope`: an invitation to this
+database, or one to the project made by a key). No entry holds an address. It is kept for the life
+of the database.
+
+### Deletion
+
+The impact counts contacts, those subscribed to a list and messages. `sendingsInProgress` above 0
+means deletion is refused with `409 email_sending_in_progress`. `unsubscribeLinksUntil` is a date when
+marketing was sent in the last 60 days, since several countries require its unsubscribe links to work
+until then, and `remainsAtProvider`, the domains, webhooks and queues that stay at your mail
+provider. Deleting a project is refused in the same way while one of its email databases is sending.
+
+Nothing of a deleted database can be read, and its links stop working, when the request answers. Its
+messages and their events are then erased from storage in batches, which takes minutes when there
+are millions of them. The HTTP route takes no confirmation, as for the other types; the interface and
+the MCP tool ask for the exact name.
+
+### Email errors
+
+| Code | Status | When |
+| --- | --- | --- |
+| `email_database_not_found` | 404 | No such email database, or none you can reach. |
+| `setting_out_of_bounds` | 400 | A retention or a key limit outside the deployment's bounds, which the message names. |
+| `timezone_invalid` | 400 | A timezone that does not exist. |
+| `email_sending_in_progress` | 409 | Deleting while a sending is in progress. Pause or stop it first. |
+| `encryption_key_missing` | 409 | Storing a credential on a deployment without `INLET_ENCRYPTION_KEY`. |
+
 ## Erasing an installation or user ID
 
 To honour a person's request to delete their data, a project Admin — or a database Admin, for
@@ -3052,6 +3164,7 @@ The codes you are most likely to handle:
 | `batch_too_large`, `too_many_events` | 413, 400 | An analytics batch over 256 KiB, or of more than 100 events. |
 | `malformed_json` | 400 | The body is not JSON, or an analytics batch is not `{sentAt, events}`. |
 | `config_database_not_found`, `config_database_inaccessible` | 404, 403 | No such config database, or the fetch named one of another project. The other config codes are in [Config errors](#config-errors). |
+| `email_database_not_found` | 404 | No such email database, or none you can reach. The other email codes are in [Email errors](#email-errors). |
 | `stale_draft_revision` | 409 | A form or config publish against a draft revision that is no longer the latest: read the draft again. |
 
 ## Limits
@@ -3087,7 +3200,7 @@ submission-intent creation, uploads and finalization are all throttled. The publ
 form routes carry their own limits, applied per requesting address and per slug. A
 throttled request returns `429 rate_limit_exceeded`. The deployment operator may move the
 limits of the collection routes, the crash retention bounds, the analytics limits and
-storage settings, and the config refresh interval's bounds and fetch limits, within hard limits (see
+storage settings, the config refresh interval's bounds and fetch limits, and the limits of Email, within hard limits (see
 "Operator limits" in [DEPLOYMENT.md](DEPLOYMENT.md)).
 
 ## MCP over HTTP
@@ -3175,4 +3288,11 @@ cross-origin request are all refused.
 | Publish, roll back, unpublish a config | No | Yes | Creator or Admin |
 | Edit a config version | No | No | Not supported |
 | Read a config database's reach | No | Yes | Viewer or above |
+| List and read email databases and their activity | No | Yes | Viewer or above |
+| Create, rename an email database | No | Yes | Creator or Admin |
+| Change an email database's timezone, language or retention | No | Yes | Database or project Admin |
+| Change what an email database tracks | No | No | Database or project Admin |
+| Turn key sending on, raise a key limit | No | No | Database or project Admin |
+| Turn key sending off, lower a key limit | No | Yes | Database or project Admin |
+| Read an email database's deletion impact, delete it | No | Yes | Database or project Admin |
 | Connect an MCP client to `/v1/mcp` | No | Yes | No |

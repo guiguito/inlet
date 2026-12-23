@@ -9,8 +9,8 @@
 
 **Hear it. Catch it. Count it. Change it.**
 
-The self-hosted place your apps report to: user feedback, crash reports, product analytics
-and remote config, in one server and one SDK, joined per user, and run by your coding agent
+The self-hosted place your apps report to: user feedback, crash reports, product analytics,
+remote config and email, in one server and one SDK, joined per user, and run by your coding agent
 over MCP.
 
 [Quick start](#quick-start) ·
@@ -85,7 +85,7 @@ The same loop, asked in plain words to an agent connected to Inlet:
 <sub>An example session. Every step is one of Inlet's
 [MCP tools](docs/MCP.md).</sub>
 
-## Four modules, one SDK
+## Five modules, one server
 
 | | What it does | What it needs |
 | --- | --- | --- |
@@ -93,8 +93,10 @@ The same loop, asked in plain words to an agent connected to Inlet:
 | **Crash reports** | Content-free reports grouped by fingerprint, so a crash loop is one line. Regressions per release, and one Slack message per new bug, not a thousand. | PostgreSQL |
 | **Analytics** | The events your code names: active users, trends split by version or experiment, closed and open funnels with their trend, cohort retention, per-person profiles, crash-free sessions per version. Exact, never sampled. | ClickHouse, shipped in the same compose file and off until you enable it |
 | **Remote config** | Typed flags, limits and JSON, with conditions, stable percentage rollouts and splits, published as reviewed, numbered versions you can roll back. The rules stay on your server. | PostgreSQL |
+| **Email** | *Being built.* The people your product writes to, the lists they agreed to be on, and every message sent to them, through the mail provider you choose. A new email database works on a test connection that delivers nothing. | PostgreSQL, S3, and an account at a mail provider to deliver |
 
-`inlet-sdk` has zero runtime dependencies and one entry per runtime for every module:
+`inlet-sdk` has zero runtime dependencies and one entry per runtime for every module but Email,
+which only your backend may call:
 browsers, Electron, React Native and Node.
 
 ```ts
@@ -199,13 +201,13 @@ runtime, and [docs/API.md](docs/API.md) to call the HTTP API directly instead.
 | Remote config and flags | Reviewed versions, rollouts, splits | Yes | Feature flags | LaunchDarkly, Unleash |
 | One identity across all of it | Yes | Partly | Yes | No |
 | Electron and Node | Yes | No | Node | Varies |
-| An agent that reads and acts | MCP, 123 tools | — | MCP | Varies |
+| An agent that reads and acts | MCP, 129 tools | — | MCP | Varies |
 | What you run | One container, PostgreSQL, S3; ClickHouse for analytics | Nothing | Nothing, or ClickHouse, Kafka, Redis and PostgreSQL | Several products |
 | Price | Free, MIT | Free | Free tier, then usage | Several bills |
 
 Choose PostHog or Amplitude if you need session replay, paths and statistical tests;
 Sentry if crashes are your main problem and you need symbolication; LaunchDarkly if you need
-approvals and streaming flags. Choose Inlet when you want the four joined, on your own server,
+approvals and streaming flags. Choose Inlet when you want them joined, on your own server,
 and operable by an agent.
 
 ## Built to be trusted

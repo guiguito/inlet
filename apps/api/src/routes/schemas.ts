@@ -271,12 +271,13 @@ export const createInvitationBodySchema = z.object({ role: z.enum(ROLES) });
 export const invitationSchema = z.object({
   id: z.string(),
   role: z.enum(ROLES),
-  scope: z.enum(['project', 'feedback_database', 'crash_database', 'analytics_database', 'config_database']),
+  scope: z.enum(['project', 'feedback_database', 'crash_database', 'analytics_database', 'config_database', 'email_database']),
   projectId: z.string().nullable(),
   feedbackDatabaseId: z.string().nullable(),
   crashDatabaseId: z.string().nullable(),
   analyticsDatabaseId: z.string().nullable(),
   configDatabaseId: z.string().nullable(),
+  emailDatabaseId: z.string().nullable(),
   scopeName: z.string().describe('The name of what the invitation grants access to.'),
   status: z.enum(['pending', 'redeemed', 'revoked', 'expired']),
   createdAt: z.date(),
@@ -293,7 +294,7 @@ export const invitationWithLinkSchema = invitationSchema.extend({
 
 export const invitationPreviewSchema = z.object({
   role: z.enum(ROLES),
-  scope: z.enum(['project', 'feedback_database', 'crash_database', 'analytics_database', 'config_database']),
+  scope: z.enum(['project', 'feedback_database', 'crash_database', 'analytics_database', 'config_database', 'email_database']),
   scopeName: z.string(),
   projectName: z.string(),
   expiresAt: z.date(),

@@ -96,12 +96,13 @@ export function ProjectPage({ user }: { user: CurrentUser }) {
             </TabsList>
 
             <TabsContent value="databases">
-              {/* FD-001, FD-003: the four types side by side, each under its own heading. */}
+              {/* FD-001, FD-003: the five types side by side, each under its own heading. */}
               <div className="grid items-start gap-5 min-[88rem]:grid-cols-2">
                 <FeedbackDatabases projectId={projectId} />
                 <CrashDatabases projectId={projectId} />
                 <AnalyticsDatabases projectId={projectId} />
                 <ConfigDatabases projectId={projectId} />
+                <EmailDatabases projectId={projectId} />
               </div>
             </TabsContent>
             <TabsContent value="keys">
@@ -307,6 +308,46 @@ function ConfigDatabases({ projectId }: { projectId: string }) {
         create={(name) => api.createConfigDatabase(projectId, name)}
         invalidate={[['config-databases', projectId]]}
         opens={(id) => `/config-databases/${id}`}
+      />
+    </DatabaseSection>
+  );
+}
+
+/** Email PRD 8.1: the project's email databases. */
+function EmailDatabases({ projectId }: { projectId: string }) {
+  const [creating, setCreating] = useState(false);
+  const databases = useQuery({ queryKey: ['email-databases', projectId], queryFn: () => api.listEmailDatabases(projectId) });
+  return (
+    <DatabaseSection
+      module="email"
+      heading="Email databases"
+      description="Each one holds the people a product writes to, the lists they agreed to be on, and every message sent to them, through the mail provider you choose."
+      empty="No email databases yet."
+      createLabel="New email database"
+      onCreate={() => setCreating(true)}
+      query={databases}
+      columns={[{ label: 'Timezone', cell: (database) => database.timezone }]}
+    >
+      <CreateNamedDialog
+        open={creating}
+        onOpenChange={setCreating}
+        id="email-database-name"
+        title="New email database"
+        description="One per product or brand. It starts on a test connection that delivers nothing, so you can try everything before you connect a mail provider."
+        placeholder="Harbour"
+        failure="The email database could not be created."
+        create={async (name) => {
+          const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+          try {
+            return await api.createEmailDatabase(projectId, { name, timezone });
+          } catch (error) {
+            // A zone this server has no name for yet: it starts in UTC, and Settings changes it.
+            if (error instanceof ApiError && error.code === 'timezone_invalid') return api.createEmailDatabase(projectId, { name });
+            throw error;
+          }
+        }}
+        invalidate={[['email-databases', projectId]]}
+        opens={(id) => `/email-databases/${id}`}
       />
     </DatabaseSection>
   );
