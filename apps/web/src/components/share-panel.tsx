@@ -165,7 +165,7 @@ export function SharePanel({ databaseId }: { databaseId: string }) {
 
           <CopyField label="Link to share" value={saved.url} />
 
-          <div className="flex flex-wrap items-end gap-2">
+          <div className="flex flex-wrap items-start gap-2 sm:[&>button]:mt-5 sm:[&>a]:mt-5">
             <div className="min-w-56 flex-1 space-y-1.5">
               <Label htmlFor="hosted-slug">Custom address</Label>
               <Input
@@ -194,7 +194,7 @@ export function SharePanel({ databaseId }: { databaseId: string }) {
         </CardContent>
       </Card>
 
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <div className="space-y-4">
           <Card>
             <CardHeader>
@@ -409,7 +409,7 @@ export function SharePanel({ databaseId }: { databaseId: string }) {
           </div>
         </div>
 
-        <Card className="lg:sticky lg:top-4 lg:self-start">
+        <Card className="lg:sticky lg:top-19 lg:self-start">
           <CardHeader>
             <CardTitle>Preview</CardTitle>
             <CardDescription>
@@ -421,7 +421,7 @@ export function SharePanel({ databaseId }: { databaseId: string }) {
               key={previewKey}
               title="Hosted form preview"
               src={`/f/${saved.slug}?embed=1`}
-              className="h-[32rem] w-full rounded-md border bg-white"
+              className="h-[min(44rem,calc(100dvh-14rem))] w-full rounded-md border bg-white"
             />
           </CardContent>
         </Card>

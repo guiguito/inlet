@@ -4,7 +4,8 @@ import { cn } from '@/lib/utils';
 export function Card({ className, ...props }: React.ComponentProps<'div'>) {
   return (
     <div
-      className={cn('rounded-lg border bg-card text-card-foreground shadow-xs', className)}
+      data-slot="card"
+      className={cn('min-w-0 rounded-lg border bg-card text-card-foreground shadow-xs', className)}
       {...props}
     />
   );
@@ -15,15 +16,15 @@ export function CardHeader({ className, ...props }: React.ComponentProps<'div'>)
 }
 
 export function CardTitle({ className, ...props }: React.ComponentProps<'h3'>) {
-  return <h3 className={cn('text-base font-semibold leading-tight', className)} {...props} />;
+  return <h3 className={cn('text-[15px] font-semibold leading-tight', className)} {...props} />;
 }
 
 export function CardDescription({ className, ...props }: React.ComponentProps<'p'>) {
-  return <p className={cn('text-sm text-muted-foreground', className)} {...props} />;
+  return <p className={cn('max-w-[84ch] text-[13px] leading-relaxed text-muted-foreground', className)} {...props} />;
 }
 
 export function CardContent({ className, ...props }: React.ComponentProps<'div'>) {
-  return <div className={cn('p-5 pt-0', className)} {...props} />;
+  return <div data-slot="card-content" className={cn('min-w-0 p-5 pt-0', className)} {...props} />;
 }
 
 export function CardFooter({ className, ...props }: React.ComponentProps<'div'>) {

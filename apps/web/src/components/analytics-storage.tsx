@@ -58,7 +58,7 @@ export function StoragePanel({ databaseId, databaseName, unreachable }: { databa
   }, [hash, storage.isLoading]);
 
   return (
-    <div className="mt-4 max-w-3xl space-y-4">
+    <div className="settings space-y-4">
       {storage.isLoading ? (
         <Skeleton className="h-48" />
       ) : forbidden ? (

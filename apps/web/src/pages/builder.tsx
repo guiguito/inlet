@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Link, useParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -28,6 +28,8 @@ import {
   ElementEditor,
   newElement,
 } from '@/components/builder/element-editor';
+import { FormPageView } from '@/renderer/form-renderer';
+import '@/renderer/renderer.css';
 import { EmptyState } from '@/components/empty-state';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -56,6 +58,7 @@ type SaveState = 'idle' | 'pending' | 'saving' | 'saved' | 'error';
 
 export function BuilderPage({ user }: { user: CurrentUser }) {
   const { databaseId = '' } = useParams();
+  const wide = useWide();
   const queryClient = useQueryClient();
 
   const [definition, setDefinition] = useState<FormDefinition | null>(null);
@@ -179,6 +182,8 @@ export function BuilderPage({ user }: { user: CurrentUser }) {
   return (
     <AppShell
       user={user}
+      module="feedback"
+      projectId={database.data?.projectId}
       crumbs={[
         { label: 'Projects', to: '/' },
         {
@@ -222,7 +227,7 @@ export function BuilderPage({ user }: { user: CurrentUser }) {
           }
         />
       ) : (
-        <div className="grid gap-6 lg:grid-cols-[16rem_1fr]">
+        <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[15rem_minmax(0,1fr)] lg:gap-8 min-[88rem]:grid-cols-[14rem_minmax(0,1fr)_21rem] 2xl:grid-cols-[15rem_minmax(0,1fr)_26rem]">
           <PageRail
             pages={definition.pages}
             activePageId={activePage?.id ?? null}
@@ -295,11 +300,50 @@ export function BuilderPage({ user }: { user: CurrentUser }) {
               />
             )}
           </div>
+
+          {activePage && wide ? <LivePreview page={activePage} position={definition.pages.indexOf(activePage) + 1} total={definition.pages.length} /> : null}
         </div>
       )}
     </AppShell>
   );
 }
+
+/** The width at which the page has room for a third column. */
+const WIDE = '(min-width: 88rem)';
+
+function useWide(): boolean {
+  return useSyncExternalStore(
+    (changed) => {
+      const media = window.matchMedia(WIDE);
+      media.addEventListener('change', changed);
+      return () => media.removeEventListener('change', changed);
+    },
+    () => window.matchMedia(WIDE).matches,
+  );
+}
+
+/**
+ * The page being edited, drawn by the reference renderer as it is typed. A picture, not a
+ * form: it is inert, and Preview runs the published version for real.
+ */
+function LivePreview({ page, position, total }: { page: FormPage; position: number; total: number }) {
+  return (
+    <section aria-label="Live preview" className="sticky top-19 space-y-2">
+      <p className="text-xs font-medium text-muted-foreground">
+        What people see, page {position} of {total}
+      </p>
+      <div inert className="inlet-renderer max-h-[calc(100dvh-8rem)] overflow-y-auto rounded-lg border p-6 shadow-xs">
+        {page.elements.length > 0 ? (
+          <FormPageView page={page} answers={{}} errors={{}} serverErrors={{}} uploading={{}} onAnswer={noop} onUpload={noop} onRemoveFile={noop} />
+        ) : (
+          <p className="text-sm opacity-70">This page is empty.</p>
+        )}
+      </div>
+    </section>
+  );
+}
+
+const noop = () => undefined;
 
 function SaveIndicator({ state, revision }: { state: SaveState; revision: number }) {
   const text: Record<SaveState, string> = {
@@ -342,14 +386,14 @@ function PageRail({
   onRemove: (index: number) => void;
 }) {
   return (
-    <div className="space-y-2 lg:sticky lg:top-20 lg:self-start">
+    <div className="space-y-2 lg:sticky lg:top-19 lg:self-start">
       <p className="px-1 text-xs font-medium text-muted-foreground">Pages</p>
       <ul className="space-y-1">
         {pages.map((page, index) => (
           <li key={page.id}>
             <div
               className={cn(
-                'flex items-center gap-1 rounded-md border px-2 py-1.5 text-sm transition-colors',
+                'group flex items-center gap-1 rounded-md border px-2 py-1.5 text-sm transition-colors',
                 page.id === activePageId
                   ? 'border-primary/50 bg-primary/8'
                   : 'border-transparent hover:bg-accent',
@@ -445,8 +489,8 @@ function PageEditor({
 
   return (
     <div className="space-y-3">
-      <div className="flex items-center justify-between gap-3">
-        <p className="text-sm text-muted-foreground">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="min-w-0 flex-1 basis-56 text-sm text-muted-foreground">
           Content and questions in one ordered list, so text can sit before, between or after
           questions.
         </p>

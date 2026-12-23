@@ -14,6 +14,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
+import { cn } from '@/lib/utils';
 import { formatBytes, formatDateTime, pluralize } from '@/lib/format';
 
 /**
@@ -61,6 +62,8 @@ export function SubmissionPage({ user }: { user: CurrentUser }) {
   return (
     <AppShell
       user={user}
+      module="feedback"
+      projectId={database.data?.projectId}
       crumbs={[
         { label: 'Projects', to: '/' },
         {
@@ -100,7 +103,7 @@ export function SubmissionPage({ user }: { user: CurrentUser }) {
                     All responses
                   </Link>
                 </Button>
-                <Button variant="destructive" size="sm" onClick={() => setDeleting(true)}>
+                <Button variant="destructive-outline" size="sm" onClick={() => setDeleting(true)}>
                   <TrashIcon />
                   Delete
                 </Button>
@@ -108,9 +111,18 @@ export function SubmissionPage({ user }: { user: CurrentUser }) {
             }
           />
 
-          <div className="grid gap-4 lg:grid-cols-[minmax(0,22rem)_1fr]">
+          {/* The screenshot leads, the answers sit beside it, and what the machine knows has its
+              own column where the page is wide enough, below them where it is not. */}
+          <div
+            className={cn(
+              'grid items-start gap-5',
+              submission.data.attachments.length > 0
+                ? 'lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] 2xl:grid-cols-[minmax(0,26rem)_minmax(0,1fr)_23rem]'
+                : 'xl:grid-cols-[minmax(0,1fr)_23rem]',
+            )}
+          >
             {submission.data.attachments.length > 0 ? (
-              <div className="space-y-3">
+              <div className="order-2 space-y-3 lg:order-none">
                 {submission.data.attachments.map((file) => (
                   <Card key={file.id} className="overflow-hidden">
                     <a
@@ -139,7 +151,7 @@ export function SubmissionPage({ user }: { user: CurrentUser }) {
               </div>
             ) : null}
 
-            <div className="space-y-4">
+            <div className="order-1 min-w-0 lg:order-none">
               <Card>
                 <CardHeader>
                   <CardTitle>Answers</CardTitle>
@@ -152,7 +164,9 @@ export function SubmissionPage({ user }: { user: CurrentUser }) {
                   />
                 </CardContent>
               </Card>
+            </div>
 
+            <div className={cn('order-3 min-w-0 lg:order-none', submission.data.attachments.length > 0 && 'lg:col-span-2 2xl:col-span-1')}>
               <Card>
                 <CardHeader>
                   <CardTitle>Metadata</CardTitle>

@@ -149,13 +149,13 @@ test.describe('crash reports', () => {
     await signIn(page);
     await page.goto(`/projects/${f.projectId}`);
     await expect(page.getByRole('heading', { name: 'Crash databases' })).toBeVisible();
-    await page.getByRole('link', { name: f.name }).click();
+    await page.getByRole('main').getByRole('link', { name: f.name }).click();
     await expect(page.getByRole('heading', { name: f.name })).toBeVisible();
 
     // FD-003: from a feedback database, the switcher reaches the crash database.
     await page.goto(`/databases/${feedbackId}`);
     await page.getByTestId('database-switcher').click();
-    await expect(page.getByText('Crash reports', { exact: true })).toBeVisible();
+    await expect(page.getByRole('menu').getByText('Crash reports', { exact: true })).toBeVisible();
     await page.getByRole('menuitem', { name: f.name }).click();
     await expect(page.getByRole('heading', { name: f.name })).toBeVisible();
 

@@ -2,8 +2,7 @@ import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, type InvitationPreview } from '@/lib/api';
-import { Wordmark } from '@/components/logo';
-import { ThemeToggle } from '@/components/theme-toggle';
+import { EntryFrame } from '@/components/entry-frame';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -50,17 +49,7 @@ export function InvitationPage() {
   });
 
   return (
-    <div className="grid min-h-dvh place-items-center px-4 py-10">
-      <div className="absolute right-4 top-4">
-        <ThemeToggle />
-      </div>
-
-      <div className="w-full max-w-md space-y-6">
-        <div className="flex flex-col items-center gap-2 text-center">
-          <Wordmark className="text-lg" />
-          <p className="text-sm text-muted-foreground">The self-hosted feedback collector</p>
-        </div>
-
+    <EntryFrame>
         {preview.isLoading ? (
           <Skeleton className="h-64" />
         ) : preview.error ? (
@@ -100,8 +89,7 @@ export function InvitationPage() {
             onSubmit={() => redeem.mutate()}
           />
         ) : null}
-      </div>
-    </div>
+    </EntryFrame>
   );
 }
 

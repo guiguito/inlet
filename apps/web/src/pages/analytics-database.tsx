@@ -13,14 +13,15 @@ import { OverviewPanel } from '@/components/analytics-overview';
 import { EventNameNotice, StoragePanel } from '@/components/analytics-storage';
 import { UsersPanel } from '@/components/analytics-users';
 import { erasureApi } from '@/lib/erasure';
-import { AppShell } from '@/components/app-shell';
+import { AppShell, BLEED, PageHeader } from '@/components/app-shell';
+import { RuntimeSnippets } from '@/components/code-block';
+import { SETTINGS_LAYOUT } from '@/components/page-parts';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { CopyField } from '@/components/copy-field';
 import { DatabaseSwitcher } from '@/components/database-switcher';
 import { CountryAttribution } from '@/components/country-attribution';
 import { EmptyState } from '@/components/empty-state';
 import { NotifyPanel } from '@/components/notify-panel';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -88,6 +89,8 @@ export function AnalyticsDatabasePage({ user }: { user: CurrentUser }) {
   return (
     <AppShell
       user={user}
+      module="analytics"
+      projectId={database.data?.projectId}
       crumbs={[{ label: 'Projects', to: '/' }, { label: database.data?.name ?? 'Analytics database' }]}
       {...(database.data
         ? {
@@ -116,21 +119,15 @@ export function AnalyticsDatabasePage({ user }: { user: CurrentUser }) {
         />
       ) : database.data ? (
         <>
-          <div className="space-y-1.5">
-            <h1 className="text-xl font-semibold tracking-tight">{database.data.name}</h1>
-            <div className="flex flex-wrap items-center gap-2 text-[13px] text-muted-foreground">
-              <Badge variant="outline">Analytics</Badge>
-              <span>{database.data.timezone}</span>
-            </div>
-          </div>
+          <PageHeader module="analytics" title={database.data.name} className="mb-3" meta={<span>Days counted in {database.data.timezone}</span>} />
           {database.data.eventStore === 'unavailable' ? (
-            <p role="status" data-testid="event-store-unreachable" className="mt-4 rounded-md border border-destructive/40 px-3 py-2 text-sm">
+            <p role="status" data-testid="event-store-unreachable" className="mb-3 rounded-md border border-destructive/40 bg-destructive/8 px-4 py-3 text-sm">
               {EVENT_STORE_UNREACHABLE}
             </p>
           ) : null}
 
-          <Tabs className="mt-6" value={tab.value} onValueChange={(next) => show(next)}>
-            <TabsList>
+          <Tabs value={tab.value} onValueChange={(next) => show(next)}>
+            <TabsList look="line" className={BLEED}>
               {TABS.map((entry) => (
                 <TabsTrigger key={entry.value} value={entry.value}>
                   {entry.label}
@@ -144,8 +141,13 @@ export function AnalyticsDatabasePage({ user }: { user: CurrentUser }) {
                 ) : entry.value === 'users' ? (
                   <UsersPanel databaseId={databaseId} unreachable={EVENT_STORE_UNREACHABLE} eraseIn={role === 'admin' ? database.data.projectId : undefined} />
                 ) : (
-                  <Tabs value={panel ?? entry.panels[0].value} onValueChange={(next) => show(entry.value, next)}>
-                    <TabsList>
+                  <Tabs
+                    value={panel ?? entry.panels[0].value}
+                    onValueChange={(next) => show(entry.value, next)}
+                    orientation={entry.value === 'settings' ? 'vertical' : 'horizontal'}
+                    className={entry.value === 'settings' ? SETTINGS_LAYOUT : undefined}
+                  >
+                    <TabsList look={entry.value === 'settings' ? 'side' : 'segmented'}>
                       {entry.panels.map((sub) => (
                         <TabsTrigger key={sub.value} value={sub.value}>
                           {sub.label}
@@ -153,7 +155,7 @@ export function AnalyticsDatabasePage({ user }: { user: CurrentUser }) {
                       ))}
                     </TabsList>
                     {entry.panels.map((sub) => (
-                      <TabsContent key={sub.value} value={sub.value}>
+                      <TabsContent key={sub.value} value={sub.value} className={entry.value === 'settings' ? 'mt-0' : 'mt-5'}>
                         {sub.value === 'overview' ? (
                           <OverviewPanel databaseId={databaseId} timezone={database.data.timezone} unreachable={EVENT_STORE_UNREACHABLE} />
                         ) : sub.value === 'events' ? (
@@ -226,7 +228,7 @@ function GeneralSettings({
   const count = (value: number | null, noun: string) => (value === null ? `an unknown number of ${noun}s` : pluralize(value, noun));
 
   return (
-    <div className="max-w-2xl space-y-4">
+    <div className="settings space-y-4">
       <Card>
         <CardHeader>
           <CardTitle>Name</CardTitle>
@@ -292,7 +294,7 @@ function GeneralSettings({
           <CardDescription>Every event, installation, funnel and cohort goes with it.</CardDescription>
         </CardHeader>
         <CardContent>
-          <Button variant="destructive" onClick={() => setDeleting(true)}>
+          <Button variant="destructive-outline" onClick={() => setDeleting(true)}>
             <TrashIcon />
             Delete
           </Button>
@@ -367,8 +369,8 @@ function CollectPanel({ databaseId, projectId }: { databaseId: string; projectId
   });
 
   return (
-    <div className="mt-4 max-w-3xl space-y-4">
-      <Card>
+    <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(20rem,26rem)_minmax(0,1fr)]">
+      <Card className="xl:sticky xl:top-19">
         <CardHeader>
           <CardTitle>What your app needs</CardTitle>
           <CardDescription>This analytics database ID and a publishable client key of the project. Both are safe to ship in an application.</CardDescription>
@@ -381,7 +383,7 @@ function CollectPanel({ databaseId, projectId }: { databaseId: string; projectId
             <div className="space-y-2 rounded-md border border-dashed p-4 text-sm text-muted-foreground">
               <p>This project has no publishable client key yet.</p>
               <Button variant="outline" size="sm" asChild>
-                <Link to={`/projects/${projectId}`}>Create one in API keys</Link>
+                <Link to={`/projects/${projectId}?tab=keys`}>Create one in API keys</Link>
               </Button>
             </div>
           ) : null}
@@ -398,26 +400,19 @@ function CollectPanel({ databaseId, projectId }: { databaseId: string; projectId
         </CardContent>
       </Card>
 
-      <EventNameNotice databaseId={databaseId} dataHealthHref={`/analytics-databases/${databaseId}?tab=settings&panel=storage#data-health`} />
-      <LiveFeed databaseId={databaseId} />
-
-      <Card>
-        <CardHeader>
-          <CardTitle>Send events with inlet-sdk</CardTitle>
-          <CardDescription>{ANALYTICS_CONSENT_NOTE}</CardDescription>
-        </CardHeader>
-      </Card>
-      {snippets.map((snippet) => (
-        <Card key={snippet.runtime}>
+      <div className="min-w-0 space-y-5">
+        <EventNameNotice databaseId={databaseId} dataHealthHref={`/analytics-databases/${databaseId}?tab=settings&panel=storage#data-health`} />
+        <LiveFeed databaseId={databaseId} />
+        <Card>
           <CardHeader>
-            <CardTitle>{snippet.runtime}</CardTitle>
-            {snippet.note ? <CardDescription>{snippet.note}</CardDescription> : null}
+            <CardTitle>Send events with inlet-sdk</CardTitle>
+            <CardDescription>{ANALYTICS_CONSENT_NOTE}</CardDescription>
           </CardHeader>
           <CardContent>
-            <pre className="overflow-x-auto rounded-md border bg-muted/40 p-4 font-mono text-xs leading-relaxed">{snippet.code}</pre>
+            <RuntimeSnippets snippets={snippets} />
           </CardContent>
         </Card>
-      ))}
+      </div>
     </div>
   );
 }
@@ -469,6 +464,7 @@ function LiveFeed({ databaseId }: { databaseId: string }) {
             {feed.isLoading ? 'Loading.' : 'No events yet. Send a test event, or start your app with the snippet below.'}
           </p>
         ) : (
+          <div className="max-h-96 overflow-y-auto" tabIndex={0} role="region" aria-label="Latest events">
           <Table data-testid="live-feed">
             <TableHeader>
               <TableRow>
@@ -493,6 +489,7 @@ function LiveFeed({ databaseId }: { databaseId: string }) {
               ))}
             </TableBody>
           </Table>
+          </div>
         )}
       </CardContent>
     </Card>

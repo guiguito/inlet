@@ -6,7 +6,8 @@ import { toast } from 'sonner';
 import type { Role } from '@inlet/shared';
 import { api, ApiError, type ConfigDatabase, type CurrentUser } from '@/lib/api';
 import { AccessPanel } from '@/components/access-panel';
-import { AppShell } from '@/components/app-shell';
+import { AppShell, BLEED, PageHeader } from '@/components/app-shell';
+import { SETTINGS_LAYOUT } from '@/components/page-parts';
 import { HistoryTab } from '@/components/config/history-tab';
 import { IntegrateTab } from '@/components/config/integrate-tab';
 import { ParametersTab } from '@/components/config/parameters-tab';
@@ -15,7 +16,6 @@ import { CountryAttribution } from '@/components/country-attribution';
 import { DatabaseSwitcher } from '@/components/database-switcher';
 import { EmptyState } from '@/components/empty-state';
 import { NotifyPanel } from '@/components/notify-panel';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -69,6 +69,8 @@ export function ConfigDatabasePage({ user }: { user: CurrentUser }) {
   return (
     <AppShell
       user={user}
+      module="config"
+      projectId={database.data?.projectId}
       crumbs={[{ label: 'Projects', to: '/' }, { label: database.data?.name ?? 'Config database' }]}
       {...(database.data
         ? {
@@ -97,18 +99,17 @@ export function ConfigDatabasePage({ user }: { user: CurrentUser }) {
         />
       ) : database.data ? (
         <>
-          <div className="space-y-1.5">
-            <h1 className="text-xl font-semibold tracking-tight">{database.data.name}</h1>
-            <div className="flex flex-wrap items-center gap-2 text-[13px] text-muted-foreground">
-              <Badge variant="outline">Remote config</Badge>
-              <span data-testid="active-version">
-                {database.data.activeVersion === null ? 'Nothing published' : `Version ${database.data.activeVersion} active`}
-              </span>
-            </div>
-          </div>
+          <PageHeader
+            module="config"
+            title={database.data.name}
+            className="mb-3"
+            meta={
+              <span data-testid="active-version">{database.data.activeVersion === null ? 'Nothing published' : `Version ${database.data.activeVersion} active`}</span>
+            }
+          />
 
-          <Tabs className="mt-6" value={tab.value} onValueChange={(next) => show(next)}>
-            <TabsList>
+          <Tabs value={tab.value} onValueChange={(next) => show(next)}>
+            <TabsList look="line" className={BLEED}>
               {TABS.map((entry) => (
                 <TabsTrigger key={entry.value} value={entry.value}>
                   {entry.label}
@@ -124,8 +125,8 @@ export function ConfigDatabasePage({ user }: { user: CurrentUser }) {
                 ) : entry.value === 'integrate' ? (
                   <IntegrateTab database={database.data} />
                 ) : (
-                <Tabs value={panel} onValueChange={(next) => show(entry.value, next)}>
-                  <TabsList>
+                <Tabs orientation="vertical" className={SETTINGS_LAYOUT} value={panel} onValueChange={(next) => show(entry.value, next)}>
+                  <TabsList look="side">
                     {entry.panels.map((sub) => (
                       <TabsTrigger key={sub.value} value={sub.value}>
                         {sub.label}
@@ -133,7 +134,7 @@ export function ConfigDatabasePage({ user }: { user: CurrentUser }) {
                     ))}
                   </TabsList>
                   {entry.panels.map((sub) => (
-                    <TabsContent key={sub.value} value={sub.value}>
+                    <TabsContent key={sub.value} value={sub.value} className="mt-0">
                       {sub.value === 'general' ? (
                         <GeneralSettings database={database.data} role={role} />
                       ) : sub.value === 'delivery' ? (
@@ -188,7 +189,7 @@ function GeneralSettings({ database, role }: { database: ConfigDatabase; role: R
   });
 
   return (
-    <div className="max-w-2xl space-y-4">
+    <div className="settings space-y-4">
       <Card>
         <CardHeader>
           <CardTitle>Name</CardTitle>
@@ -223,7 +224,7 @@ function GeneralSettings({ database, role }: { database: ConfigDatabase; role: R
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <Button variant="destructive" onClick={() => setDeleting(true)}>
+            <Button variant="destructive-outline" onClick={() => setDeleting(true)}>
               <TrashIcon />
               Delete
             </Button>
@@ -288,7 +289,7 @@ function DeliverySettings({ database, role }: { database: ConfigDatabase; role: 
   const failed = (error: Error) => toast.error(error instanceof ApiError ? error.message : 'The change did not complete.');
 
   return (
-    <div className="max-w-2xl space-y-4">
+    <div className="settings space-y-4">
       <Card>
         <CardHeader>
           <CardTitle>Refresh interval</CardTitle>

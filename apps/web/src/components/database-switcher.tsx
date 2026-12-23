@@ -1,8 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { useQuery } from '@tanstack/react-query';
-import { CheckIcon, ChevronsUpDownIcon, FolderIcon } from 'lucide-react';
-import { api } from '@/lib/api';
+import { CheckIcon, ChevronsUpDownIcon, FolderIcon, LayoutGridIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -12,14 +10,12 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { MODULES, useProjectDatabases } from '@/lib/modules';
 
 /**
- * FR-188: the header's project and feedback database context, as a switcher rather
- * than a breadcrumb.
- *
- * A breadcrumb only walks back up, so moving between two feedback databases in the
- * same project meant going home and back down. This shows where you are and moves
- * sideways in one click, which is the traffic an operator actually has.
+ * FR-188, FD-003: the header's project and database context, as a switcher rather than a
+ * breadcrumb. A breadcrumb only walks back up; this shows where you are and moves sideways,
+ * to a database of any type, in one click, including where the sidebar is hidden.
  */
 export function DatabaseSwitcher({
   projectId,
@@ -32,116 +28,54 @@ export function DatabaseSwitcher({
   databaseId: string;
   databaseName: string;
 }) {
-  // Only fetched once the menu is opened: the header renders on every page and the
-  // list is only needed by someone who is actually switching.
   const [open, setOpen] = useState(false);
-  const siblings = useQuery({
-    queryKey: ['databases', projectId],
-    queryFn: () => api.listDatabases(projectId),
-    enabled: open,
-  });
-  // FD-003: the switcher moves between databases of every type without going back to
-  // the project. Crash databases are listed under their own heading.
-  const crashSiblings = useQuery({
-    queryKey: ['crash-databases', projectId],
-    queryFn: () => api.listCrashDatabases(projectId),
-    enabled: open,
-  });
-  const analyticsSiblings = useQuery({
-    queryKey: ['analytics-databases', projectId],
-    queryFn: () => api.listAnalyticsDatabases(projectId),
-    enabled: open,
-  });
-  const configSiblings = useQuery({
-    queryKey: ['config-databases', projectId],
-    queryFn: () => api.listConfigDatabases(projectId),
-    enabled: open,
-  });
-  const typesShown = [siblings, crashSiblings, analyticsSiblings, configSiblings].filter((query) => (query.data?.length ?? 0) > 0).length;
+  const { groups, isLoading } = useProjectDatabases(projectId, open);
 
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
-        <Button
-          variant="ghost"
-          className="h-8 min-w-0 gap-2 px-2 font-normal"
-          data-testid="database-switcher"
-        >
-          <span className="truncate text-muted-foreground">{projectName}</span>
-          <span aria-hidden="true" className="text-border">
+        <Button variant="ghost" className="-ml-2 h-8 max-w-full min-w-0 shrink gap-2 px-2 font-normal" data-testid="database-switcher">
+          <span className="hidden truncate text-muted-foreground sm:inline">{projectName}</span>
+          <span aria-hidden="true" className="hidden text-muted-foreground/60 sm:inline">
             /
           </span>
           <span className="truncate font-medium">{databaseName}</span>
-          <ChevronsUpDownIcon className="text-muted-foreground" />
+          <ChevronsUpDownIcon className="size-3.5 text-muted-foreground" />
         </Button>
       </DropdownMenuTrigger>
 
-      <DropdownMenuContent align="start" className="min-w-56">
+      <DropdownMenuContent align="start" className="min-w-64">
         <DropdownMenuLabel className="truncate">{projectName}</DropdownMenuLabel>
-        {(siblings.data?.length ?? 0) > 0 && typesShown > 1 ? (
-          <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Feedback</DropdownMenuLabel>
-        ) : null}
-        {siblings.data?.map((sibling) => (
-          <DropdownMenuItem key={sibling.id} asChild>
-            <Link to={`/databases/${sibling.id}`}>
-              {sibling.id === databaseId ? (
-                <CheckIcon />
-              ) : (
-                <span aria-hidden="true" className="size-4" />
-              )}
-              <span className="truncate">{sibling.name}</span>
-            </Link>
-          </DropdownMenuItem>
-        ))}
-        {(crashSiblings.data?.length ?? 0) > 0 ? (
-          <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Crash reports</DropdownMenuLabel>
-        ) : null}
-        {crashSiblings.data?.map((sibling) => (
-          <DropdownMenuItem key={sibling.id} asChild>
-            <Link to={`/crash-databases/${sibling.id}`}>
-              {sibling.id === databaseId ? (
-                <CheckIcon />
-              ) : (
-                <span aria-hidden="true" className="size-4" />
-              )}
-              <span className="truncate">{sibling.name}</span>
-            </Link>
-          </DropdownMenuItem>
-        ))}
-        {(analyticsSiblings.data?.length ?? 0) > 0 ? (
-          <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Analytics</DropdownMenuLabel>
-        ) : null}
-        {analyticsSiblings.data?.map((sibling) => (
-          <DropdownMenuItem key={sibling.id} asChild>
-            <Link to={`/analytics-databases/${sibling.id}`}>
-              {sibling.id === databaseId ? <CheckIcon /> : <span aria-hidden="true" className="size-4" />}
-              <span className="truncate">{sibling.name}</span>
-            </Link>
-          </DropdownMenuItem>
-        ))}
-        {(configSiblings.data?.length ?? 0) > 0 ? (
-          <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Remote config</DropdownMenuLabel>
-        ) : null}
-        {configSiblings.data?.map((sibling) => (
-          <DropdownMenuItem key={sibling.id} asChild>
-            <Link to={`/config-databases/${sibling.id}`}>
-              {sibling.id === databaseId ? <CheckIcon /> : <span aria-hidden="true" className="size-4" />}
-              <span className="truncate">{sibling.name}</span>
-            </Link>
-          </DropdownMenuItem>
-        ))}
-        {siblings.isLoading || crashSiblings.isLoading || analyticsSiblings.isLoading || configSiblings.isLoading ? (
-          <DropdownMenuItem disabled>Loading</DropdownMenuItem>
-        ) : null}
+        {groups.map(({ module, databases }) => {
+          const { icon: Icon, label, text } = MODULES[module];
+          return (
+            <div key={module}>
+              {groups.length > 1 ? <DropdownMenuLabel className="pt-2 font-normal">{label}</DropdownMenuLabel> : null}
+              {databases.map((sibling) => (
+                <DropdownMenuItem key={sibling.id} asChild>
+                  <Link to={MODULES[module].href(sibling.id)}>
+                    <Icon className={text} />
+                    <span className="min-w-0 flex-1 truncate">{sibling.name}</span>
+                    {sibling.id === databaseId ? <CheckIcon className="text-muted-foreground" /> : null}
+                  </Link>
+                </DropdownMenuItem>
+              ))}
+            </div>
+          );
+        })}
+        {isLoading ? <DropdownMenuItem disabled>Loading</DropdownMenuItem> : null}
         <DropdownMenuSeparator />
         <DropdownMenuItem asChild>
           <Link to={`/projects/${projectId}`}>
-            <FolderIcon />
+            <FolderIcon className="text-muted-foreground" />
             All of this project
           </Link>
         </DropdownMenuItem>
         <DropdownMenuItem asChild>
-          <Link to="/">Every project</Link>
+          <Link to="/">
+            <LayoutGridIcon className="text-muted-foreground" />
+            Every project
+          </Link>
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

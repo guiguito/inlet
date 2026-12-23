@@ -126,7 +126,7 @@ export function ElementEditor({
           </ul>
         ) : null}
 
-        <p className="font-mono text-[11px] text-muted-foreground/70">{element.id}</p>
+        <p className="font-mono text-[11px] text-muted-foreground">{element.id}</p>
       </CardContent>
     </Card>
   );

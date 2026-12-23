@@ -1,8 +1,7 @@
 import { useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  DatabaseIcon,
   KeyRoundIcon,
   MoreHorizontalIcon,
   PlusIcon,
@@ -14,7 +13,7 @@ import { toast } from 'sonner';
 import { api, ApiError, type Credential, type CurrentUser } from '@/lib/api';
 import { formerTimezoneName } from '@/lib/timezones';
 import { AccessPanel } from '@/components/access-panel';
-import { AppShell, PageHeader } from '@/components/app-shell';
+import { AppShell, BLEED, PageHeader } from '@/components/app-shell';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { CopyField } from '@/components/copy-field';
 import { EmptyState } from '@/components/empty-state';
@@ -44,13 +43,19 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { formatRelative, pluralize } from '@/lib/format';
+import { MODULES, type ModuleKey } from '@/lib/modules';
+import { cn } from '@/lib/utils';
+
+const TABS = ['databases', 'keys', 'access', 'settings'];
 
 /**
- * A project: its feedback databases, its credentials, and its settings
+ * A project: its databases, its credentials, and its settings
  * (FR-012, FR-013, FR-020, FR-080 to FR-085).
  */
 export function ProjectPage({ user }: { user: CurrentUser }) {
   const { projectId = '' } = useParams();
+  const [params, setParams] = useSearchParams();
+  const tab = TABS.includes(params.get('tab') ?? '') ? params.get('tab')! : 'databases';
   const project = useQuery({
     queryKey: ['project', projectId],
     queryFn: () => api.getProject(projectId),
@@ -59,6 +64,7 @@ export function ProjectPage({ user }: { user: CurrentUser }) {
   return (
     <AppShell
       user={user}
+      projectId={project.error ? undefined : projectId}
       crumbs={[
         { label: 'Projects', to: '/' },
         { label: project.data?.name ?? 'Project' },
@@ -80,9 +86,9 @@ export function ProjectPage({ user }: { user: CurrentUser }) {
         />
       ) : project.data ? (
         <>
-          <PageHeader title={project.data.name} description={`Project ${project.data.id}`} />
-          <Tabs defaultValue="databases">
-            <TabsList>
+          <PageHeader title={project.data.name} className="mb-3" meta={<span className="font-mono text-xs">{project.data.id}</span>} />
+          <Tabs value={tab} onValueChange={(next) => setParams(next === 'databases' ? {} : { tab: next })}>
+            <TabsList look="line" className={BLEED}>
               <TabsTrigger value="databases">Databases</TabsTrigger>
               <TabsTrigger value="keys">API keys</TabsTrigger>
               <TabsTrigger value="access">Access</TabsTrigger>
@@ -90,26 +96,12 @@ export function ProjectPage({ user }: { user: CurrentUser }) {
             </TabsList>
 
             <TabsContent value="databases">
-              <div className="space-y-10">
-                <section className="space-y-3">
-                  <h2 className="text-base font-semibold">Feedback databases</h2>
-                  <DatabasesTab projectId={projectId} />
-                </section>
-                {/* FD-001, FD-003: a second database type under its own heading. */}
-                <section className="space-y-3">
-                  <h2 className="text-base font-semibold">Crash databases</h2>
-                  <CrashDatabasesSection projectId={projectId} />
-                </section>
-                {/* FD-001, FD-003, UX Analytics 8.1: the third type, under its own heading. */}
-                <section className="space-y-3">
-                  <h2 className="text-base font-semibold">Analytics databases</h2>
-                  <AnalyticsDatabasesSection projectId={projectId} />
-                </section>
-                {/* FD-001, FD-003, Remote Config 8.1: the fourth type, under its own heading. */}
-                <section className="space-y-3">
-                  <h2 className="text-base font-semibold">Config databases</h2>
-                  <ConfigDatabasesSection projectId={projectId} />
-                </section>
+              {/* FD-001, FD-003: the four types side by side, each under its own heading. */}
+              <div className="grid items-start gap-5 min-[88rem]:grid-cols-2">
+                <FeedbackDatabases projectId={projectId} />
+                <CrashDatabases projectId={projectId} />
+                <AnalyticsDatabases projectId={projectId} />
+                <ConfigDatabases projectId={projectId} />
               </div>
             </TabsContent>
             <TabsContent value="keys">
@@ -131,303 +123,192 @@ export function ProjectPage({ user }: { user: CurrentUser }) {
   );
 }
 
-function DatabasesTab({ projectId }: { projectId: string }) {
-  const [creating, setCreating] = useState(false);
-  const databases = useQuery({
-    queryKey: ['databases', projectId],
-    queryFn: () => api.listDatabases(projectId),
-  });
-
+/** One database type of the project: what it is for, its databases, and the way to add one. */
+function DatabaseSection<T extends { id: string; name: string; createdAt: string }>({
+  module,
+  heading,
+  description,
+  empty,
+  createLabel,
+  onCreate,
+  query,
+  columns,
+  children,
+}: {
+  module: ModuleKey;
+  heading: string;
+  description: string;
+  empty: string;
+  createLabel: string;
+  onCreate: () => void;
+  query: { data?: T[] | undefined; isLoading: boolean; error: Error | null };
+  columns: { label: string; numeric?: boolean; cell: (database: T) => React.ReactNode }[];
+  children: React.ReactNode;
+}) {
+  const { icon: Icon, text, tint, href } = MODULES[module];
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between gap-3">
-        <p className="text-sm text-muted-foreground">
-          Each feedback database is one form and the responses it collects.
-        </p>
-        <Button onClick={() => setCreating(true)}>
+    <Card>
+      <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 p-5">
+        <div className="flex min-w-0 flex-1 basis-72 gap-3.5">
+          <span className={cn('grid size-9 shrink-0 place-items-center rounded-md', tint, text)} aria-hidden="true">
+            <Icon className="size-[18px]" />
+          </span>
+          <div className="space-y-1">
+            <h2 className="text-[15px] font-semibold leading-tight">{heading}</h2>
+            <p className="max-w-[60ch] text-[13px] leading-relaxed text-muted-foreground">{description}</p>
+          </div>
+        </div>
+        <Button variant="outline" size="sm" onClick={onCreate}>
           <PlusIcon />
-          New feedback database
+          {createLabel}
         </Button>
       </div>
-
-      {databases.isLoading ? (
-        <Skeleton className="h-32" />
-      ) : databases.data && databases.data.length > 0 ? (
-        <Card>
+      <div className="border-t">
+        {query.isLoading ? (
+          <Skeleton className="m-5 h-16" />
+        ) : query.error ? (
+          <p className="p-5 text-sm text-destructive">{query.error instanceof ApiError ? query.error.message : 'These databases could not be loaded. Try reloading the page.'}</p>
+        ) : query.data && query.data.length > 0 ? (
           <Table>
             <TableHeader>
               <TableRow>
                 <TableHead>Name</TableHead>
-                <TableHead>Form</TableHead>
-                <TableHead className="text-right">Responses</TableHead>
-                <TableHead>Created</TableHead>
+                {columns.map((column) => (
+                  <TableHead key={column.label} className={column.numeric ? 'text-right' : undefined}>
+                    {column.label}
+                  </TableHead>
+                ))}
+                <TableHead className="hidden text-right sm:table-cell">Created</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {databases.data.map((database) => (
-                <TableRow key={database.id}>
+              {query.data.map((database) => (
+                <TableRow key={database.id} className="relative">
                   <TableCell>
-                    <Link
-                      to={`/databases/${database.id}`}
-                      className="font-medium hover:text-primary"
-                    >
+                    {/* The link covers its row, so the whole row opens the database. */}
+                    <Link to={href(database.id)} className="font-medium after:absolute after:inset-0">
                       {database.name}
                     </Link>
-                    <p className="font-mono text-xs text-muted-foreground">{database.id}</p>
                   </TableCell>
-                  <TableCell>
-                    {database.activeFormVersion === null ? (
-                      <Badge variant="outline">Unpublished</Badge>
-                    ) : (
-                      <Badge variant="primary">Version {database.activeFormVersion}</Badge>
-                    )}
-                  </TableCell>
-                  <TableCell className="numeric text-right">{database.submissionCount}</TableCell>
-                  <TableCell className="numeric text-muted-foreground">
-                    {formatRelative(database.createdAt)}
-                  </TableCell>
+                  {columns.map((column) => (
+                    <TableCell key={column.label} className={column.numeric ? 'numeric text-right' : 'text-muted-foreground'}>
+                      {column.cell(database)}
+                    </TableCell>
+                  ))}
+                  <TableCell className="numeric hidden whitespace-nowrap text-right text-muted-foreground sm:table-cell">{formatRelative(database.createdAt)}</TableCell>
                 </TableRow>
               ))}
             </TableBody>
           </Table>
-        </Card>
-      ) : (
-        <EmptyState
-          icon={<DatabaseIcon />}
-          title="No feedback databases yet"
-          description="Create one, build its form, then publish it to start collecting."
-          action={
-            <Button onClick={() => setCreating(true)}>
-              <PlusIcon />
-              Create a feedback database
-            </Button>
-          }
-        />
-      )}
-
-      <CreateDatabaseDialog projectId={projectId} open={creating} onOpenChange={setCreating} />
-    </div>
+        ) : (
+          <p className="p-5 text-sm text-muted-foreground">{empty}</p>
+        )}
+      </div>
+      {children}
+    </Card>
   );
 }
 
-/** Release 6: the project's crash databases, listed beside its feedback databases. */
-function CrashDatabasesSection({ projectId }: { projectId: string }) {
+function FeedbackDatabases({ projectId }: { projectId: string }) {
   const [creating, setCreating] = useState(false);
-  const [name, setName] = useState('');
-  const navigate = useNavigate();
-  const queryClient = useQueryClient();
-  const databases = useQuery({
-    queryKey: ['crash-databases', projectId],
-    queryFn: () => api.listCrashDatabases(projectId),
-  });
-  const create = useMutation({
-    mutationFn: () => api.createCrashDatabase(projectId, name.trim()),
-    onSuccess: async (database) => {
-      await queryClient.invalidateQueries({ queryKey: ['crash-databases', projectId] });
-      setName('');
-      setCreating(false);
-      await navigate(`/crash-databases/${database.id}?tab=collect`);
-    },
-    onError: (error) =>
-      toast.error(error instanceof ApiError ? error.message : 'The crash database could not be created.'),
-  });
-
+  const databases = useQuery({ queryKey: ['databases', projectId], queryFn: () => api.listDatabases(projectId) });
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between gap-3">
-        <p className="text-sm text-muted-foreground">
-          A crash database receives failure reports from one application and groups them, so a
-          crash loop is one line here and one message in Slack.
-        </p>
-        <Button variant="outline" onClick={() => setCreating(true)}>
-          <PlusIcon />
-          New crash database
-        </Button>
-      </div>
-
-      {databases.isLoading ? (
-        <Skeleton className="h-24" />
-      ) : databases.data && databases.data.length > 0 ? (
-        <Card>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Name</TableHead>
-                <TableHead className="text-right">Groups</TableHead>
-                <TableHead className="text-right">Reports kept</TableHead>
-                <TableHead>Created</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {databases.data.map((database) => (
-                <TableRow key={database.id}>
-                  <TableCell>
-                    <Link to={`/crash-databases/${database.id}`} className="font-medium hover:text-primary">
-                      {database.name}
-                    </Link>
-                    <p className="font-mono text-xs text-muted-foreground">{database.id}</p>
-                  </TableCell>
-                  <TableCell className="numeric text-right">{database.groupCount}</TableCell>
-                  <TableCell className="numeric text-right">{database.reportCount}</TableCell>
-                  <TableCell className="numeric text-muted-foreground">{formatRelative(database.createdAt)}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </Card>
-      ) : (
-        <p className="text-sm text-muted-foreground">No crash databases yet.</p>
-      )}
-
-      <Dialog open={creating} onOpenChange={setCreating}>
-        <DialogContent>
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              create.mutate();
-            }}
-          >
-            <DialogHeader>
-              <DialogTitle>New crash database</DialogTitle>
-              <DialogDescription>
-                One per application. Your project’s publishable key already lets it report; the
-                Collect tab has the snippet.
-              </DialogDescription>
-            </DialogHeader>
-            <div className="my-5 space-y-1.5">
-              <Label htmlFor="crash-database-name">Name</Label>
-              <Input
-                id="crash-database-name"
-                value={name}
-                autoFocus
-                required
-                maxLength={200}
-                placeholder="Desktop app"
-                onChange={(event) => setName(event.target.value)}
-              />
-            </div>
-            <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setCreating(false)}>
-                Cancel
-              </Button>
-              <Button type="submit" disabled={create.isPending || name.trim().length === 0}>
-                {create.isPending ? 'Creating' : 'Create'}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-    </div>
+    <DatabaseSection
+      module="feedback"
+      heading="Feedback databases"
+      description="Each one is a form and the responses it collects, from your app or a shared link."
+      empty="No feedback databases yet. Create one, build its form, then publish it to start collecting."
+      createLabel="New feedback database"
+      onCreate={() => setCreating(true)}
+      query={databases}
+      columns={[
+        {
+          label: 'Form',
+          cell: (database) =>
+            database.activeFormVersion === null ? <Badge variant="outline">Unpublished</Badge> : <Badge>Version {database.activeFormVersion}</Badge>,
+        },
+        { label: 'Responses', numeric: true, cell: (database) => database.submissionCount.toLocaleString() },
+      ]}
+    >
+      <CreateNamedDialog
+        open={creating}
+        onOpenChange={setCreating}
+        id="database-name"
+        title="New feedback database"
+        description="This creates one form. You go straight to the builder."
+        placeholder="In-app feedback"
+        submitLabel="Create and open the builder"
+        failure="The feedback database could not be created."
+        create={(name) => api.createDatabase(projectId, name)}
+        invalidate={[['databases', projectId], ['project', projectId]]}
+        opens={(id) => `/databases/${id}/builder`}
+      />
+    </DatabaseSection>
   );
 }
 
-/** Remote Config 8.1: the project's config databases, listed beside the other types. */
-function ConfigDatabasesSection({ projectId }: { projectId: string }) {
+/** Release 6: the project's crash databases. */
+function CrashDatabases({ projectId }: { projectId: string }) {
   const [creating, setCreating] = useState(false);
-  const [name, setName] = useState('');
-  const navigate = useNavigate();
-  const queryClient = useQueryClient();
-  const databases = useQuery({
-    queryKey: ['config-databases', projectId],
-    queryFn: () => api.listConfigDatabases(projectId),
-  });
-  const create = useMutation({
-    mutationFn: () => api.createConfigDatabase(projectId, name.trim()),
-    onSuccess: async (database) => {
-      await queryClient.invalidateQueries({ queryKey: ['config-databases', projectId] });
-      setName('');
-      setCreating(false);
-      await navigate(`/config-databases/${database.id}`);
-    },
-    onError: (error) => toast.error(error instanceof ApiError ? error.message : 'The config database could not be created.'),
-  });
-
+  const databases = useQuery({ queryKey: ['crash-databases', projectId], queryFn: () => api.listCrashDatabases(projectId) });
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between gap-3">
-        <p className="text-sm text-muted-foreground">
-          A config database holds the values a product’s apps fetch at launch, and who gets which:
-          feature switches, limits and copy, changed without shipping a release.
-        </p>
-        <Button variant="outline" onClick={() => setCreating(true)}>
-          <PlusIcon />
-          New config database
-        </Button>
-      </div>
+    <DatabaseSection
+      module="crash"
+      heading="Crash databases"
+      description="Each one receives failure reports from one application and groups them, so a crash loop is one line here and one message in Slack."
+      empty="No crash databases yet."
+      createLabel="New crash database"
+      onCreate={() => setCreating(true)}
+      query={databases}
+      columns={[
+        { label: 'Groups', numeric: true, cell: (database) => database.groupCount.toLocaleString() },
+        { label: 'Reports kept', numeric: true, cell: (database) => database.reportCount.toLocaleString() },
+      ]}
+    >
+      <CreateNamedDialog
+        open={creating}
+        onOpenChange={setCreating}
+        id="crash-database-name"
+        title="New crash database"
+        description="One per application. Your project’s publishable key already lets it report; the Collect tab has the snippet."
+        placeholder="Desktop app"
+        failure="The crash database could not be created."
+        create={(name) => api.createCrashDatabase(projectId, name)}
+        invalidate={[['crash-databases', projectId]]}
+        opens={(id) => `/crash-databases/${id}?tab=collect`}
+      />
+    </DatabaseSection>
+  );
+}
 
-      {databases.isLoading ? (
-        <Skeleton className="h-24" />
-      ) : databases.data && databases.data.length > 0 ? (
-        <Card>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Name</TableHead>
-                <TableHead>Active version</TableHead>
-                <TableHead>Created</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {databases.data.map((database) => (
-                <TableRow key={database.id}>
-                  <TableCell>
-                    <Link to={`/config-databases/${database.id}`} className="font-medium hover:text-primary">
-                      {database.name}
-                    </Link>
-                    <p className="font-mono text-xs text-muted-foreground">{database.id}</p>
-                  </TableCell>
-                  <TableCell className="numeric text-muted-foreground">
-                    {database.activeVersion === null ? 'Nothing published' : `Version ${database.activeVersion}`}
-                  </TableCell>
-                  <TableCell className="numeric text-muted-foreground">{formatRelative(database.createdAt)}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </Card>
-      ) : (
-        <p className="text-sm text-muted-foreground">No config databases yet.</p>
-      )}
-
-      <Dialog open={creating} onOpenChange={setCreating}>
-        <DialogContent>
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              create.mutate();
-            }}
-          >
-            <DialogHeader>
-              <DialogTitle>New config database</DialogTitle>
-              <DialogDescription>
-                One per product, which may ship several apps. Your project’s publishable key already lets
-                them fetch from it.
-              </DialogDescription>
-            </DialogHeader>
-            <div className="my-5 space-y-1.5">
-              <Label htmlFor="config-database-name">Name</Label>
-              <Input
-                id="config-database-name"
-                value={name}
-                autoFocus
-                required
-                maxLength={200}
-                placeholder="Mobile app"
-                onChange={(event) => setName(event.target.value)}
-              />
-            </div>
-            <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setCreating(false)}>
-                Cancel
-              </Button>
-              <Button type="submit" disabled={create.isPending || name.trim().length === 0}>
-                {create.isPending ? 'Creating' : 'Create'}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-    </div>
+/** Remote Config 8.1: the project's config databases. */
+function ConfigDatabases({ projectId }: { projectId: string }) {
+  const [creating, setCreating] = useState(false);
+  const databases = useQuery({ queryKey: ['config-databases', projectId], queryFn: () => api.listConfigDatabases(projectId) });
+  return (
+    <DatabaseSection
+      module="config"
+      heading="Config databases"
+      description="Each one holds the values a product’s apps fetch at launch, and who gets which: switches, limits and copy, changed without shipping a release."
+      empty="No config databases yet."
+      createLabel="New config database"
+      onCreate={() => setCreating(true)}
+      query={databases}
+      columns={[{ label: 'Active version', cell: (database) => (database.activeVersion === null ? 'Nothing published' : `Version ${database.activeVersion}`) }]}
+    >
+      <CreateNamedDialog
+        open={creating}
+        onOpenChange={setCreating}
+        id="config-database-name"
+        title="New config database"
+        description="One per product, which may ship several apps. Your project’s publishable key already lets them fetch from it."
+        placeholder="Mobile app"
+        failure="The config database could not be created."
+        create={(name) => api.createConfigDatabase(projectId, name)}
+        invalidate={[['config-databases', projectId]]}
+        opens={(id) => `/config-databases/${id}`}
+      />
+    </DatabaseSection>
   );
 }
 
@@ -436,60 +317,93 @@ function ConfigDatabasesSection({ projectId }: { projectId: string }) {
  * timezone, proposed from the browser and confirmed by the person (AN-002), because it
  * decides every day, week and month the database reports and can never change.
  */
-function AnalyticsDatabasesSection({ projectId }: { projectId: string }) {
+function AnalyticsDatabases({ projectId }: { projectId: string }) {
   const [creating, setCreating] = useState(false);
-  const databases = useQuery({
-    queryKey: ['analytics-databases', projectId],
-    queryFn: () => api.listAnalyticsDatabases(projectId),
+  const databases = useQuery({ queryKey: ['analytics-databases', projectId], queryFn: () => api.listAnalyticsDatabases(projectId) });
+  return (
+    <DatabaseSection
+      module="analytics"
+      heading="Analytics databases"
+      description="Each one counts how a product is used: active installations, funnels and retention, from the events its apps send."
+      empty="No analytics databases yet."
+      createLabel="New analytics database"
+      onCreate={() => setCreating(true)}
+      query={databases}
+      columns={[{ label: 'Reporting timezone', cell: (database) => database.timezone }]}
+    >
+      {creating ? <CreateAnalyticsDatabaseDialog projectId={projectId} onClose={() => setCreating(false)} /> : null}
+    </DatabaseSection>
+  );
+}
+
+/** A database that needs only a name; the analytics one also asks for its timezone. */
+function CreateNamedDialog({
+  open,
+  onOpenChange,
+  id,
+  title,
+  description,
+  placeholder,
+  submitLabel = 'Create',
+  failure,
+  create: createDatabase,
+  invalidate,
+  opens,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  id: string;
+  title: string;
+  description: string;
+  placeholder: string;
+  submitLabel?: string;
+  failure: string;
+  create: (name: string) => Promise<{ id: string }>;
+  invalidate: string[][];
+  opens: (id: string) => string;
+}) {
+  const [name, setName] = useState('');
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const create = useMutation({
+    mutationFn: () => createDatabase(name.trim()),
+    onSuccess: async (database) => {
+      for (const queryKey of invalidate) await queryClient.invalidateQueries({ queryKey });
+      setName('');
+      onOpenChange(false);
+      await navigate(opens(database.id));
+    },
+    onError: (error) => toast.error(error instanceof ApiError ? error.message : failure),
   });
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between gap-3">
-        <p className="text-sm text-muted-foreground">
-          An analytics database counts how a product is used: active installations, funnels and
-          retention, from the events its apps send.
-        </p>
-        <Button variant="outline" onClick={() => setCreating(true)}>
-          <PlusIcon />
-          New analytics database
-        </Button>
-      </div>
-
-      {databases.isLoading ? (
-        <Skeleton className="h-24" />
-      ) : databases.data && databases.data.length > 0 ? (
-        <Card>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Name</TableHead>
-                <TableHead>Reporting timezone</TableHead>
-                <TableHead>Created</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {databases.data.map((database) => (
-                <TableRow key={database.id}>
-                  <TableCell>
-                    <Link to={`/analytics-databases/${database.id}`} className="font-medium hover:text-primary">
-                      {database.name}
-                    </Link>
-                    <p className="font-mono text-xs text-muted-foreground">{database.id}</p>
-                  </TableCell>
-                  <TableCell className="text-muted-foreground">{database.timezone}</TableCell>
-                  <TableCell className="numeric text-muted-foreground">{formatRelative(database.createdAt)}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </Card>
-      ) : (
-        <p className="text-sm text-muted-foreground">No analytics databases yet.</p>
-      )}
-
-      {creating ? <CreateAnalyticsDatabaseDialog projectId={projectId} onClose={() => setCreating(false)} /> : null}
-    </div>
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            create.mutate();
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>{title}</DialogTitle>
+            <DialogDescription>{description}</DialogDescription>
+          </DialogHeader>
+          <div className="my-5 space-y-1.5">
+            <Label htmlFor={id}>Name</Label>
+            <Input id={id} value={name} autoFocus required maxLength={200} placeholder={placeholder} onChange={(event) => setName(event.target.value)} />
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={create.isPending || name.trim().length === 0}>
+              {create.isPending ? 'Creating' : submitLabel}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -635,77 +549,6 @@ function CreateAnalyticsDatabaseDialog({ projectId, onClose }: { projectId: stri
   );
 }
 
-function CreateDatabaseDialog({
-  projectId,
-  open,
-  onOpenChange,
-}: {
-  projectId: string;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-}) {
-  const [name, setName] = useState('');
-  const navigate = useNavigate();
-  const queryClient = useQueryClient();
-
-  const create = useMutation({
-    mutationFn: () => api.createDatabase(projectId, name.trim()),
-    onSuccess: async (database) => {
-      await queryClient.invalidateQueries({ queryKey: ['databases', projectId] });
-      await queryClient.invalidateQueries({ queryKey: ['project', projectId] });
-      setName('');
-      onOpenChange(false);
-      await navigate(`/databases/${database.id}/builder`);
-    },
-    onError: (error) =>
-      toast.error(
-        error instanceof ApiError ? error.message : 'The feedback database could not be created.',
-      ),
-  });
-
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            create.mutate();
-          }}
-        >
-          <DialogHeader>
-            <DialogTitle>New feedback database</DialogTitle>
-            <DialogDescription>
-              This creates one form. You go straight to the builder.
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="my-5 space-y-1.5">
-            <Label htmlFor="database-name">Name</Label>
-            <Input
-              id="database-name"
-              value={name}
-              autoFocus
-              required
-              maxLength={200}
-              placeholder="In-app feedback"
-              onChange={(event) => setName(event.target.value)}
-            />
-          </div>
-
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={create.isPending || name.trim().length === 0}>
-              {create.isPending ? 'Creating' : 'Create and open the builder'}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
 function CredentialsTab({ projectId }: { projectId: string }) {
   const [creating, setCreating] = useState(false);
   const [revealed, setRevealed] = useState<{ secret: string; type: string } | null>(null);
@@ -743,7 +586,7 @@ function CredentialsTab({ projectId }: { projectId: string }) {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="max-w-2xl space-y-1 text-sm text-muted-foreground">
+        <div className="grid max-w-5xl flex-1 gap-x-10 gap-y-2 text-sm leading-relaxed text-muted-foreground md:grid-cols-2">
           <p>
             A <strong className="font-medium text-foreground">publishable client key</strong> is
             safe to ship in a browser or mobile app. It can read the published form, open a
@@ -768,9 +611,9 @@ function CredentialsTab({ projectId }: { projectId: string }) {
             <TableHeader>
               <TableRow>
                 <TableHead>Label</TableHead>
-                <TableHead>Type</TableHead>
+                <TableHead className="hidden sm:table-cell">Type</TableHead>
                 <TableHead>Key</TableHead>
-                <TableHead>Last used</TableHead>
+                <TableHead className="hidden sm:table-cell">Last used</TableHead>
                 <TableHead className="w-10" />
               </TableRow>
             </TableHeader>
@@ -790,12 +633,12 @@ function CredentialsTab({ projectId }: { projectId: string }) {
                       </Badge>
                     ) : null}
                   </TableCell>
-                  <TableCell>
+                  <TableCell className="hidden sm:table-cell">
                     <Badge variant={credential.type === 'secret' ? 'primary' : 'default'}>
                       {credential.type === 'secret' ? 'Secret server' : 'Publishable client'}
                     </Badge>
                   </TableCell>
-                  <TableCell className="max-w-64">
+                  <TableCell className="w-[40%] min-w-44">
                     {credential.revokedAt ? (
                       <span className="text-sm text-muted-foreground">Destroyed on revoke</span>
                     ) : credential.key ? (
@@ -808,7 +651,7 @@ function CredentialsTab({ projectId }: { projectId: string }) {
                       </code>
                     )}
                   </TableCell>
-                  <TableCell className="numeric text-muted-foreground">
+                  <TableCell className="numeric hidden text-muted-foreground sm:table-cell">
                     {credential.lastUsedAt ? formatRelative(credential.lastUsedAt) : 'Never'}
                   </TableCell>
                   <TableCell>
@@ -1027,7 +870,7 @@ function SettingsTab({ projectId, name }: { projectId: string; name: string }) {
   );
 
   return (
-    <div className="max-w-2xl space-y-4">
+    <div className="settings space-y-4">
       <Card>
         <CardHeader>
           <CardTitle>Name</CardTitle>
@@ -1065,12 +908,12 @@ function SettingsTab({ projectId, name }: { projectId: string; name: string }) {
         <CardHeader>
           <CardTitle>Delete this project</CardTitle>
           <CardDescription>
-            This removes every feedback database, form version, response, screenshot and API key it
-            contains. It cannot be undone.
+            This removes every database it contains, with its responses, crash reports, events and
+            config versions, and every API key. It cannot be undone.
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <Button variant="destructive" onClick={() => setDeleting(true)}>
+          <Button variant="destructive-outline" onClick={() => setDeleting(true)}>
             <TrashIcon />
             Delete project
           </Button>

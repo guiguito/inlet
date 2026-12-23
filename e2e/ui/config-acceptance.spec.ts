@@ -312,6 +312,8 @@ test('journey 5.1: a Creator creates and publishes, the Integrate tab’s Node s
   await expect(page.getByText(databaseId, { exact: true })).toBeVisible();
   await expect(page.getByText(key, { exact: true })).toBeVisible();
   for (const runtime of ['Browser', 'React Native', 'Electron main', 'Electron renderer', 'Node server', 'Node device', 'Any other runtime']) {
+    // One snippet at a time, chosen by runtime.
+    await page.getByRole('tab', { name: runtime, exact: true }).click();
     await expect(page.getByTestId(`config-snippet-${runtime}`)).toBeVisible();
   }
   await expect(page.getByTestId('config-defaults-ts')).toContainText('new_checkout: false');
@@ -322,6 +324,7 @@ test('journey 5.1: a Creator creates and publishes, the Integrate tab’s Node s
     await expect(page.getByRole('button', { name: 'Copied' })).toBeVisible();
     return page.evaluate(() => navigator.clipboard.readText());
   };
+  await page.getByRole('tab', { name: 'Node device', exact: true }).click();
   const snippet = await copy('the Node device snippet');
   const defaults = await copy('the defaults');
   expect(snippet).toContain(`publishableKey: '${key}'`);

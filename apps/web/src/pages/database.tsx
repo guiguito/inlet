@@ -16,7 +16,9 @@ import { toast } from 'sonner';
 import type { FormDefinition } from '@inlet/shared';
 import { api, ApiError, type CurrentUser, type FormVersion, type SubmissionFilter, type SubmissionSummary } from '@/lib/api';
 import { AccessPanel } from '@/components/access-panel';
-import { AppShell } from '@/components/app-shell';
+import { AppShell, BLEED, PageHeader } from '@/components/app-shell';
+import { CodeBlock } from '@/components/code-block';
+import { SETTINGS_LAYOUT, StateDot } from '@/components/page-parts';
 import { answerSummary } from '@/components/answer-view';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { CopyField } from '@/components/copy-field';
@@ -151,6 +153,8 @@ export function DatabasePage({ user }: { user: CurrentUser }) {
   return (
     <AppShell
       user={user}
+      module="feedback"
+      projectId={database.data?.projectId}
       crumbs={[{ label: 'Projects', to: '/' }, { label: database.data?.name ?? 'Feedback database' }]}
       {...(database.data
         ? {
@@ -183,57 +187,44 @@ export function DatabasePage({ user }: { user: CurrentUser }) {
         />
       ) : database.data ? (
         <>
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="space-y-1.5">
-              <h1 className="text-xl font-semibold tracking-tight">{database.data.name}</h1>
-              <div className="flex flex-wrap items-center gap-2 text-[13px] text-muted-foreground">
+          <PageHeader
+            module="feedback"
+            title={database.data.name}
+            className="mb-3"
+            meta={
+              <>
                 {database.data.activeFormVersion === null ? (
                   <>
-                    <span className="inline-flex items-center gap-1.5">
-                      <span aria-hidden="true" className="size-1.5 rounded-full bg-muted-foreground/50" />
-                      Not collecting
-                    </span>
-                    <span aria-hidden="true" className="text-border">
-                      ·
-                    </span>
+                    <StateDot tone="off">Not collecting</StateDot>
                     <span>No published version</span>
                   </>
                 ) : (
                   <>
-                    <span className="inline-flex items-center gap-1.5">
-                      <span aria-hidden="true" className="size-1.5 rounded-full bg-success" />
-                      Collecting
-                    </span>
-                    <span aria-hidden="true" className="text-border">
-                      ·
-                    </span>
+                    <StateDot tone="on">Collecting</StateDot>
                     <span className="numeric">Version {database.data.activeFormVersion} live</span>
                   </>
                 )}
-                <span aria-hidden="true" className="text-border">
-                  ·
-                </span>
-                <span className="numeric">
-                  {pluralize(database.data.submissionCount, 'response')}
-                </span>
-              </div>
-            </div>
-            <div className="flex items-center gap-2">
-              <Button variant="outline" asChild>
-                <Link to={`/databases/${databaseId}/builder`}>
-                  <PencilRulerIcon />
-                  Open the builder
-                </Link>
-              </Button>
-              <Button onClick={() => show('collect', 'link')}>
-                <Link2Icon />
-                Share the form
-              </Button>
-            </div>
-          </div>
+                <span className="numeric">{pluralize(database.data.submissionCount, 'response')}</span>
+              </>
+            }
+            actions={
+              <>
+                <Button variant="outline" asChild>
+                  <Link to={`/databases/${databaseId}/builder`}>
+                    <PencilRulerIcon />
+                    Open the builder
+                  </Link>
+                </Button>
+                <Button onClick={() => show('collect', 'link')}>
+                  <Link2Icon />
+                  Share the form
+                </Button>
+              </>
+            }
+          />
 
-          <Tabs className="mt-6" value={tab} onValueChange={(next) => show(next)}>
-            <TabsList>
+          <Tabs value={tab} onValueChange={(next) => show(next)}>
+            <TabsList look="line" className={BLEED}>
               {TABS.map((entry) => (
                 <TabsTrigger key={entry.value} value={entry.value}>
                   {entry.label}
@@ -306,16 +297,22 @@ function PanelTabs({
   show: (tab: string, panel?: string) => void;
   children: React.ReactNode;
 }) {
+  const side = tab === 'settings';
   return (
-    <Tabs value={panel} onValueChange={(next) => show(tab, next)}>
-      <TabsList>
+    <Tabs
+      value={panel}
+      onValueChange={(next) => show(tab, next)}
+      orientation={side ? 'vertical' : 'horizontal'}
+      className={side ? SETTINGS_LAYOUT : undefined}
+    >
+      <TabsList look={side ? 'side' : 'segmented'}>
         {panelsFor(tab).map((entry) => (
           <TabsTrigger key={entry.value} value={entry.value}>
             {entry.label}
           </TabsTrigger>
         ))}
       </TabsList>
-      {children}
+      {side ? <div className="min-w-0 [&>[role=tabpanel]]:mt-0">{children}</div> : children}
     </Tabs>
   );
 }
@@ -397,7 +394,7 @@ function ResponsesTab({ databaseId }: { databaseId: string }) {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1" data-testid="response-filters">
+        <div className="flex flex-wrap items-center gap-0.5 rounded-lg bg-secondary p-1" data-testid="response-filters">
           <FilterChip active={filter === 'all'} onClick={() => narrow('all')}>
             All
           </FilterChip>
@@ -412,7 +409,7 @@ function ResponsesTab({ databaseId }: { databaseId: string }) {
           </FilterChip>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button variant="outline" size="sm" className="text-[13px]">
@@ -480,7 +477,7 @@ function ResponsesTab({ databaseId }: { databaseId: string }) {
               })}
         />
       ) : (
-        <ul className="divide-y" data-testid="response-list">
+        <ul className="divide-y overflow-hidden rounded-lg border bg-card" data-testid="response-list">
           {showing.map((submission) => (
             <ResponseRow
               key={submission.id}
@@ -537,7 +534,7 @@ function FilterChip({
       className={cn(
         'inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[13px] font-medium transition-colors',
         'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
-        active ? 'bg-secondary text-foreground' : 'text-muted-foreground hover:text-foreground',
+        active ? 'bg-card text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground',
       )}
     >
       {children}
@@ -562,26 +559,29 @@ function ResponseRow({
     <li>
       <Link
         to={`/databases/${databaseId}/submissions/${submission.id}`}
-        className="flex items-center gap-3.5 rounded-md px-3 py-3 transition-colors hover:bg-muted/50"
+        className="relative flex flex-wrap items-center gap-x-4 gap-y-1.5 py-3.5 pl-7 pr-5 transition-colors hover:bg-muted/60 focus-visible:-outline-offset-2 sm:flex-nowrap"
       >
         {/* The dot is decoration; the state it stands for is announced as text, since
             a screen reader gets nothing from a coloured circle. */}
         {unread ? <span className="sr-only">Unread. </span> : null}
         <span
           aria-hidden="true"
-          className={cn('size-1.5 shrink-0 rounded-full', unread ? 'bg-primary' : 'bg-transparent')}
+          className={cn('absolute left-3 top-1/2 size-2 -translate-y-1/2 rounded-full', unread ? 'bg-primary' : 'bg-transparent')}
         />
 
+        {/* A fixed column, so every response starts reading at the same place. */}
         {chip ? (
-          <Badge variant="default" className="shrink-0 gap-1.5 px-2.5 py-1">
-            {chip.emoji ? <span aria-hidden="true">{chip.emoji}</span> : null}
-            {chip.label}
-          </Badge>
+          <span className="flex shrink-0 sm:w-32">
+            <Badge variant="default" className="max-w-full gap-1.5 px-2.5 py-1">
+              {chip.emoji ? <span aria-hidden="true">{chip.emoji}</span> : null}
+              <span className="truncate">{chip.label}</span>
+            </Badge>
+          </span>
         ) : null}
 
         <p
           className={cn(
-            'min-w-0 flex-1 truncate text-[15px]',
+            'order-last line-clamp-2 min-w-0 basis-full text-[15px] sm:order-none sm:line-clamp-1 sm:flex-1 sm:basis-0',
             unread ? 'font-medium' : 'font-normal',
           )}
         >
@@ -589,7 +589,7 @@ function ResponseRow({
         </p>
 
         {submission.firstAttachmentId ? (
-          <span className="flex w-[74px] shrink-0 items-center gap-1.5">
+          <span className="flex shrink-0 items-center gap-1.5 sm:w-[74px]">
             <img
               // Twice the rendered width, so it stays sharp on a dense display and
               // still costs a fraction of the stored screenshot.
@@ -607,10 +607,10 @@ function ResponseRow({
             ) : null}
           </span>
         ) : (
-          <span aria-hidden="true" className="w-[74px] shrink-0" />
+          <span aria-hidden="true" className="hidden w-[74px] shrink-0 sm:block" />
         )}
 
-        <span className="numeric w-32 shrink-0 whitespace-nowrap text-right text-[13px] text-muted-foreground">
+        <span className="numeric ml-auto shrink-0 whitespace-nowrap text-right sm:w-40 text-[13px] text-muted-foreground">
           {formatDateTime(submission.createdAt)}
         </span>
       </Link>
@@ -631,8 +631,8 @@ function IntegrateTab({ databaseId, projectId }: { databaseId: string; projectId
   const origin = window.location.origin;
 
   return (
-    <div className="max-w-3xl space-y-4">
-      <Card>
+    <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(20rem,26rem)_minmax(0,1fr)]">
+      <Card className="xl:sticky xl:top-19 xl:row-span-2">
         <CardHeader>
           <CardTitle>What your app needs</CardTitle>
           <CardDescription>
@@ -648,7 +648,7 @@ function IntegrateTab({ databaseId, projectId }: { databaseId: string; projectId
             <div className="space-y-2 rounded-md border border-dashed p-4 text-sm text-muted-foreground">
               <p>This project has no publishable client key yet.</p>
               <Button variant="outline" size="sm" asChild>
-                <Link to={`/projects/${projectId}`}>Create one in API keys</Link>
+                <Link to={`/projects/${projectId}?tab=keys`}>Create one in API keys</Link>
               </Button>
             </div>
           )}
@@ -664,8 +664,9 @@ function IntegrateTab({ databaseId, projectId }: { databaseId: string; projectId
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
-          <pre className="overflow-x-auto rounded-md border bg-muted/40 p-4 font-mono text-xs leading-relaxed">
-{`npm install inlet-sdk
+          <CodeBlock
+            label="the SDK snippet"
+            code={`npm install inlet-sdk
 
 import * as feedback from 'inlet-sdk/feedback/browser';
 
@@ -682,7 +683,7 @@ if (session.ok) {
   form.next();                     // validates with this server's own rules
   await form.submit();             // retried safely if the network drops
 }`}
-          </pre>
+          />
           <p className="text-xs text-muted-foreground">
             Node, Electron, React and React Native entries exist too; on React Native, import{' '}
             <code className="font-mono">inlet-sdk/feedback/react-native</code> and pass{' '}
@@ -701,8 +702,9 @@ if (session.ok) {
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
-          <pre className="overflow-x-auto rounded-md border bg-muted/40 p-4 font-mono text-xs leading-relaxed">
-{`BASE=${origin}
+          <CodeBlock
+            label="the API snippet"
+            code={`BASE=${origin}
 KEY=${key}
 DB=${databaseId}
 
@@ -726,7 +728,7 @@ curl -s -X POST "$BASE/v1/feedback-databases/$DB/submission-intents/$INTENT/subm
   -H "X-Inlet-Intent-Token: $TOKEN" \\
   -H 'content-type: application/json' \\
   -d '{"formVersion":1,"answers":{"el_xxxxxxxxxxxx":{"value":"It works"}}}'`}
-          </pre>
+          />
 
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" size="sm" asChild>
@@ -808,8 +810,8 @@ function VersionsTab({ databaseId }: { databaseId: string }) {
   const active = versions.data.find((version) => version.active);
 
   return (
-    <div className="max-w-3xl space-y-4">
-      <p className="text-sm text-muted-foreground">
+    <div className="space-y-4">
+      <p className="max-w-[80ch] text-sm text-muted-foreground">
         Published versions are immutable. Submissions keep the version they were made against, so
         older responses stay readable exactly as they were answered.
       </p>
@@ -932,7 +934,7 @@ function SettingsTab({
   });
 
   return (
-    <div className="max-w-2xl space-y-4">
+    <div className="settings space-y-4">
       <Card>
         <CardHeader>
           <CardTitle>Name</CardTitle>
@@ -975,7 +977,7 @@ function SettingsTab({
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <Button variant="destructive" onClick={() => setDeleting(true)}>
+          <Button variant="destructive-outline" onClick={() => setDeleting(true)}>
             <TrashIcon />
             Delete feedback database
           </Button>

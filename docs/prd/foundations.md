@@ -373,23 +373,25 @@ One self-hosted server and one SDK for your apps' feedback, crash reports, analy
 **Differentiators:** one identity across the four modules; self-hosted, with everything but analytics on PostgreSQL alone; exact numbers, never sampled; versioned forms and reviewed, versioned config that never break what was collected or shipped; and MCP access so an agent can read and act on everything the interface can.
 ### 20.4 Logo Brief
 *The first mark was a rounded rectangle with a gap in its left edge and an arrow entering through it. It was replaced for two reasons: an arrow entering a box is the universal sign-in glyph and was near-identical to a stock icon library's, and the gap — the only part carrying the idea — closed up below 20 pixels, which is exactly where a favicon lives.*
-- **Mark:** the depth contours of a bay narrowing inland — three nested lines that stop at the open mouth. The inlet is the shape the contours describe, not an object placed inside a frame.
-- **Construction:** single stroke weight, monochrome, no gradients, no shadows, in a 32-unit box.
-- **Reduction:** all three contours above 20 pixels. At 16 pixels the innermost line closes up against the second, so the favicon carries two contours at a heavier stroke. The two forms are the same mark and must be kept in step.
-- **Wordmark:** lowercase "inlet" in the UI typeface, set to the right of the mark, optically aligned to the outer contour.
-- **Variants:** mark alone, mark plus wordmark, and a one-color inverse for dark backgrounds. Nothing else.
-- **Extension:** the same path may be redrawn at any size as a background element — a watermark in an empty state, a band behind a hosted form's header. This reuse is why nested contours were chosen over a single solid shape, which is more robust at small sizes but cannot carry a graphic language.
+*The second mark, the depth contours of a bay as three nested lines, was replaced in December 2026: it needed a second drawing below 20 pixels, and at every size it read as a letter U before it read as water.*
+- **Mark:** a channel cut into a block of coast from its open edge, and what came in through it held at the head as a dot. Read as a letter, it is an "i".
+- **Construction:** one solid shape and one dot in a 32-unit box. No strokes, no gradients, no shadows. The block is ink; the dot takes the accent.
+- **Reduction:** none. The same two shapes serve every size down to 16 pixels, so the favicon and the interface carry one drawing, kept in step.
+- **Wordmark:** lowercase "inlet" in the UI typeface, set to the right of the mark.
+- **Variants:** mark alone, mark plus wordmark, and the inverse for dark backgrounds, where the block is light. Nothing else.
+- **Extension:** the same shapes may be redrawn at any size and cropped, until the block reads as a coastline: the sign-in and invitation pages do.
 ### 20.5 Design Choices
 The respondent-facing form is rendered by the client application, so the brand lives in the management UI, documentation, and the reference renderer. The reference renderer ships unbranded and themeable.
-- **Palette:** zinc neutrals from shadcn/ui with one warm accent. Feedback tools cluster on purple and blue; a warm accent stands apart and the mark carries the water metaphor instead of the color.
-- **Accent tokens:** light mode `#C2410C`, dark mode `#FB923C`. Used for primary actions, active states, and the mark. Never for body text.
-- **Semantic colors:** shadcn defaults for destructive, success, and warning. No custom semantic palette.
-- **Type:** Geist for interface text, Geist Mono for IDs, keys, JSON, and code. Both are the shadcn defaults.
-- **Radius:** 0.5rem, the shadcn default. Squarer than consumer tools, softer than terminals.
+- **Palette:** one ink, four channels. Neutrals are sea-grey, and every primary action is ink rather than a color. The accent is teal for Inlet itself and, inside a database, the hue of its type: ochre for feedback, coral for crash reports, blue for analytics, violet for remote config.
+- **Accent:** selection, focus, charts and the mark's dot. It says which kind of evidence is on screen, and never says it alone: the type's icon and name are always beside it. Every hue has its own light and dark value, at 4.5:1 or better as text. The tokens are in `apps/web/src/index.css`.
+- **Semantic colors:** one each for destructive, success, and warning, always with words. Chart series take a fixed order of hues checked as a set for color-vision deficiency, and a chart never has two vertical axes.
+- **Type:** Hanken Grotesk for interface text, JetBrains Mono for IDs, keys, JSON, and code. Both are served by the deployment, never by a third party.
+- **Radius:** 0.5rem for controls, 0.75rem for panels.
 - **Dark mode:** first-class, not an afterthought. Every screen is designed in both modes.
 - **Density:** compact tables for tabular data. The responses list is deliberately not a table — see section 24 of the Feedback Collection PRD. Submission detail leads with the screenshot, answers beside it, metadata below.
 - **Motion:** none beyond shadcn component transitions.
-- **Navigation:** at most four tabs on any one screen. A fifth is a sign that configuration is being listed beside work; group it and give the group its own sub-navigation.
+- **Navigation:** a sidebar holds the project and its databases of every type, so a sideways move is one click from any page; Go to (Cmd or Ctrl and K) finds any project or database by name or ID. A page has at most four tabs. A fifth is a sign that configuration is being listed beside work; group it and give the group its own sub-navigation, which never looks like the tabs above it.
+- **Width:** pages use the whole window. Extra width buys columns, such as results beside their definition or metadata beside the answers, never longer lines of prose or stretched form fields. Every page works at 390 pixels without scrolling sideways.
 ### 20.6 Voice
 - Second person, present tense, plain words. "Your form is published." not "Form publication successful!"
 - No exclamation marks anywhere in the product.

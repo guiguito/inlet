@@ -3,12 +3,14 @@ import { Link } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { FolderPlusIcon, InboxIcon, PlusIcon } from 'lucide-react';
 import { toast } from 'sonner';
-import { api, ApiError, type CurrentUser } from '@/lib/api';
+import { api, ApiError, type CurrentUser, type Project } from '@/lib/api';
+import { MODULES, useProjectDatabases } from '@/lib/modules';
+import { cn } from '@/lib/utils';
 import { AppShell, PageHeader } from '@/components/app-shell';
 import { EmptyState } from '@/components/empty-state';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
+import { Card } from '@/components/ui/card';
 import {
   Dialog,
   DialogContent,
@@ -31,7 +33,7 @@ export function ProjectsPage({ user }: { user: CurrentUser }) {
     <AppShell user={user} crumbs={[{ label: 'Projects' }]}>
       <PageHeader
         title="Projects"
-        description="A project holds your feedback databases and the API keys that reach them."
+        description="A project holds your databases and the API keys that reach them."
         actions={
           <Button onClick={() => setCreating(true)}>
             <PlusIcon />
@@ -41,9 +43,9 @@ export function ProjectsPage({ user }: { user: CurrentUser }) {
       />
 
       {projects.isLoading ? (
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Skeleton className="h-24" />
-          <Skeleton className="h-24" />
+        <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
+          <Skeleton className="h-44" />
+          <Skeleton className="h-44" />
         </div>
       ) : projects.error ? (
         <EmptyState
@@ -53,32 +55,16 @@ export function ProjectsPage({ user }: { user: CurrentUser }) {
           }
         />
       ) : projects.data && projects.data.length > 0 ? (
-        <ul className="grid gap-3 sm:grid-cols-2">
-          {projects.data.map((project) => (
-            <li key={project.id}>
-              <Card className="transition-colors hover:border-primary/40">
-                <CardContent className="p-5">
-                  <Link to={`/projects/${project.id}`} className="block space-y-3">
-                    <div className="flex items-start justify-between gap-3">
-                      <h2 className="font-medium leading-tight">{project.name}</h2>
-                      <Badge variant="muted">{project.role}</Badge>
-                    </div>
-                    <p className="text-sm text-muted-foreground">
-                      {pluralize(project.feedbackDatabaseCount, 'feedback database')}
-                      <span aria-hidden="true"> · </span>
-                      <span className="numeric">created {formatRelative(project.createdAt)}</span>
-                    </p>
-                  </Link>
-                </CardContent>
-              </Card>
-            </li>
+        <ul className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
+          {projects.data.map((project, index) => (
+            <ProjectPanel key={project.id} project={project} preview={index < PROJECTS_PREVIEWED} />
           ))}
         </ul>
       ) : (
         <EmptyState
           icon={<InboxIcon />}
           title="No projects yet"
-          description="Create a project, add a feedback database, then build its form."
+          description="Create a project, then add a database for feedback, crashes, analytics or remote config."
           action={
             <Button onClick={() => setCreating(true)}>
               <FolderPlusIcon />
@@ -90,6 +76,56 @@ export function ProjectsPage({ user }: { user: CurrentUser }) {
 
       <CreateProjectDialog open={creating} onOpenChange={setCreating} />
     </AppShell>
+  );
+}
+
+/**
+ * ponytail: a panel lists its databases with four requests, so only the first projects do;
+ * the rest show their name and open as before. An aggregate endpoint is the upgrade.
+ */
+const PROJECTS_PREVIEWED = 12;
+
+/** A project with a way straight into each of its databases, which is where the work is. */
+function ProjectPanel({ project, preview }: { project: Project; preview: boolean }) {
+  const { groups, isLoading } = useProjectDatabases(project.id, preview);
+  return (
+    <li>
+      <Card className="flex h-full flex-col">
+        <Link to={`/projects/${project.id}`} className="group flex items-start justify-between gap-3 rounded-t-lg p-5 pb-4 transition-colors hover:bg-muted/60 focus-visible:-outline-offset-2">
+          <span className="min-w-0 space-y-1">
+            <h2 className="truncate text-base font-semibold leading-tight">{project.name}</h2>
+            <span className="numeric block text-[13px] text-muted-foreground">Created {formatRelative(project.createdAt)}</span>
+          </span>
+          <Badge variant="muted" className="capitalize">
+            {project.role}
+          </Badge>
+        </Link>
+        <div className="flex-1 border-t p-2">
+          {isLoading ? (
+            <Skeleton className="m-1 h-16" />
+          ) : groups.length > 0 ? (
+            <ul className="grid gap-px sm:grid-cols-2">
+              {groups.flatMap(({ module, databases }) => {
+                const { icon: Icon, label, text, href } = MODULES[module];
+                return databases.map((database) => (
+                  <li key={database.id} className="min-w-0">
+                    <Link to={href(database.id)} className="flex items-center gap-2.5 rounded-md px-3 py-2 text-sm transition-colors hover:bg-accent">
+                      <Icon className={cn('size-4 shrink-0', text)} aria-hidden="true" />
+                      <span className="sr-only">{label}: </span>
+                      <span className="truncate">{database.name}</span>
+                    </Link>
+                  </li>
+                ));
+              })}
+            </ul>
+          ) : (
+            <p className="px-3 py-2 text-[13px] text-muted-foreground">
+              {preview ? 'No databases yet. Open the project to add one.' : pluralize(project.feedbackDatabaseCount, 'feedback database')}
+            </p>
+          )}
+        </div>
+      </Card>
+    </li>
   );
 }
 

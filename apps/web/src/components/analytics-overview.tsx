@@ -36,7 +36,7 @@ const PRESET_LABELS: Record<(typeof ANALYTICS_RANGE_PRESETS)[number], string> = 
   thisYear: 'This year',
 };
 const CLIENT_PLATFORMS = ANALYTICS_PLATFORMS.filter((platform) => platform !== 'server');
-const SELECT = 'h-9 rounded-md border border-input bg-transparent px-2 text-sm shadow-xs focus-visible:outline-2 focus-visible:outline-ring';
+const SELECT = 'select-native';
 
 const DEFAULT_QUERY: AnalyticsOverviewQuery = { range: { preset: 'last30Days' }, apps: [], platforms: [], unit: 'installation' };
 
@@ -62,7 +62,7 @@ export function OverviewPanel({ databaseId, timezone, unreachable }: { databaseI
   const empty = data?.notices.some((notice) => notice.code === 'no_events') ?? false;
 
   return (
-    <div className="mt-4 space-y-4" data-testid="overview">
+    <div className="space-y-5" data-testid="overview">
       <FilterBar query={query} update={update} timezone={timezone} apps={apps.data?.values ?? []} />
 
       {overview.error ? (
@@ -95,7 +95,7 @@ export function OverviewPanel({ databaseId, timezone, unreachable }: { databaseI
             ))}
           <Figures data={data} />
           <DailyActive data={data} />
-          <div className="grid gap-4 lg:grid-cols-3">
+          <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
             <ShareTable title="App version" rows={data.shares.appVersion} testId="share-app-version" />
             <ShareTable title="Platform" rows={data.shares.platform} testId="share-platform" />
             <ShareTable
@@ -105,7 +105,7 @@ export function OverviewPanel({ databaseId, timezone, unreachable }: { databaseI
               note={<CountryAttribution className="mt-3" />}
             />
           </div>
-          <div className="grid gap-4 lg:grid-cols-2">
+          <div className="grid gap-5 xl:grid-cols-2">
             <TopEvents data={data} />
             <CrashFreeTable data={data} />
           </div>
@@ -145,7 +145,7 @@ function FilterBar({
   ];
 
   return (
-    <section className="space-y-2" aria-label="Filters">
+    <section className="flex flex-wrap items-end justify-between gap-x-8 gap-y-3" aria-label="Filters">
       <div className="flex flex-wrap items-end gap-3">
         <label className="space-y-1 text-[13px]">
           <span className="block font-medium">Range</span>
@@ -263,11 +263,11 @@ function Figures({ data }: { data: AnalyticsOverview }) {
     },
   ];
   return (
-    <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" aria-label="Figures" data-testid="overview-figures">
+    <ul className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border bg-border shadow-xs md:grid-cols-3 xl:grid-cols-4 min-[108rem]:grid-cols-6" aria-label="Figures" data-testid="overview-figures">
       {cards.map((card) => (
-        <li key={card.label} className="rounded-lg border p-3" data-testid="figure">
-          <p className="text-[13px] text-muted-foreground">{card.label}</p>
-          <p className="numeric text-2xl font-semibold tracking-tight" data-testid="figure-value">
+        <li key={card.label} className="flex flex-col gap-0.5 bg-card px-4 py-3.5" data-testid="figure">
+          <p className="text-[13px] leading-snug text-muted-foreground">{card.label}</p>
+          <p className="numeric text-[22px] font-semibold leading-tight tracking-[-0.01em]" data-testid="figure-value">
             {card.figure.value === null ? (card.empty ? <span className="block text-sm font-normal leading-snug">{card.empty}</span> : 'No data') : card.kind === 'ratio' ? percent(card.figure.value) : integer(card.figure.value)}
           </p>
           {card.note ? <p className="text-xs text-muted-foreground">{card.note}</p> : null}
@@ -311,7 +311,7 @@ function ShareTable({ title, rows, testId, note }: { title: string; rows: Analyt
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-base">{title}</CardTitle>
+        <CardTitle>{title}</CardTitle>
         <CardDescription>Installations active in the last 7 days, each once, by its latest {title.toLowerCase()}.</CardDescription>
       </CardHeader>
       <CardContent>
@@ -332,7 +332,7 @@ function ShareTable({ title, rows, testId, note }: { title: string; rows: Analyt
                   <TableCell className="text-[13px]">{row.other ? 'Other' : row.value === '' ? 'Unknown' : row.value}</TableCell>
                   <TableCell className="text-right">
                     <div className="flex items-center justify-end gap-2">
-                      <span className="hidden h-1.5 w-12 overflow-hidden rounded bg-muted sm:inline-block" aria-hidden="true">
+                      <span className="hidden h-1.5 w-20 overflow-hidden rounded-full bg-secondary sm:inline-block" aria-hidden="true">
                         <span className="block h-full bg-primary" style={{ width: `${Math.max(1, row.share * 100)}%` }} />
                       </span>
                       <span className="numeric w-12">{percent(row.share)}</span>
@@ -355,7 +355,7 @@ function TopEvents({ data }: { data: AnalyticsOverview }) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-base">Top events, last 24 hours</CardTitle>
+        <CardTitle>Top events, last 24 hours</CardTitle>
         <CardDescription>
           The ten events with the most occurrences, hidden ones left out
           {data.topEvents.computedAt ? `, as of ${formatDateTime(data.topEvents.computedAt)}` : ''}.
@@ -407,7 +407,7 @@ function CrashFreeTable({ data }: { data: AnalyticsOverview }) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-base">Crash-free sessions by app version</CardTitle>
+        <CardTitle>Crash-free sessions by app version</CardTitle>
         <CardDescription>The five versions with the most sessions in the range. A version is not measured when none of its sessions reported a crash module.</CardDescription>
       </CardHeader>
       <CardContent>

@@ -168,7 +168,7 @@ export function AccessPanel({
   const past = (invitations.data ?? []).filter((entry) => entry.status !== 'pending');
 
   return (
-    <div className="max-w-4xl space-y-4">
+    <div className="space-y-4">
       <Card>
         <CardHeader className="flex-row items-start justify-between gap-3 space-y-0">
           <div className="space-y-1.5">
