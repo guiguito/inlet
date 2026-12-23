@@ -115,7 +115,7 @@ export function HistoryTab({ database, role }: { database: ConfigDatabase; role:
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3 rounded-lg border bg-card px-4 py-3">
-        <div className="min-w-0 flex-1 space-y-0.5">
+        <div className="min-w-0 flex-1 basis-60 space-y-0.5">
           <p className="text-sm font-medium" data-testid="history-state">
             {database.activeVersion === null ? 'Nothing is published. Apps use their in-app defaults.' : `Version ${database.activeVersion} is active.`}
           </p>
@@ -132,7 +132,7 @@ export function HistoryTab({ database, role }: { database: ConfigDatabase; role:
           </a>
         </Button>
         {canEdit && database.activeVersion !== null ? (
-          <Button variant="destructive" onClick={() => setDialog({ kind: 'unpublish' })}>
+          <Button variant="destructive-outline" onClick={() => setDialog({ kind: 'unpublish' })}>
             Unpublish
           </Button>
         ) : null}

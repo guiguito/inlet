@@ -80,8 +80,8 @@ export function ParametersTab({ database, role, view, onView }: { database: Conf
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-3 rounded-lg border bg-card px-4 py-3">
-        <div className="min-w-0 flex-1 space-y-0.5">
+      <div className="flex flex-wrap items-center gap-3 rounded-lg border bg-card px-5 py-3.5 shadow-xs">
+        <div className="min-w-0 flex-1 basis-60 space-y-0.5">
           <p className="text-sm font-medium" data-testid="draft-changes">
             {data.changes === 0 ? 'No unpublished changes' : `${pluralize(data.changes, 'change')} not published`}
           </p>
@@ -131,7 +131,7 @@ export function ParametersTab({ database, role, view, onView }: { database: Conf
       ) : (
         <>
           <div className="flex flex-wrap items-center gap-2">
-            <div role="radiogroup" aria-label="View" className="inline-flex h-9 items-center gap-1 rounded-lg bg-muted p-1">
+            <div role="radiogroup" aria-label="View" className="inline-flex h-9 items-center gap-0.5 rounded-lg bg-secondary p-1">
               {(['parameters', 'conditions'] as const).map((value) => (
                 <button
                   key={value}
@@ -140,9 +140,9 @@ export function ParametersTab({ database, role, view, onView }: { database: Conf
                   aria-checked={view === value}
                   onClick={() => onView(value)}
                   className={cn(
-                    'rounded-md px-3 py-1 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground',
+                    'h-7 rounded-md px-3 text-[13px] font-medium text-muted-foreground transition-colors hover:text-foreground',
                     'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
-                    view === value && 'bg-background text-foreground shadow-xs',
+                    view === value && 'bg-card text-foreground shadow-xs',
                   )}
                 >
                   {value === 'parameters' ? `Parameters (${data.template.parameters.length})` : `Conditions (${data.template.conditions.length})`}

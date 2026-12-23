@@ -1,7 +1,11 @@
-<!-- The Inlet mark: the depth contours of a bay narrowing inland. Two contours at a
-     heavier weight, because the third closes up at this size. See components/logo.tsx. -->
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none"
-     stroke="#C2410C" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
-  <path d="M3.5 4v10c0 6.9 5.6 12.5 12.5 12.5S28.5 20.9 28.5 14V4" />
-  <path d="M11 4v11a5 5 0 0 0 10 0V4" />
+<!-- The Inlet mark: a channel cut into a block of coast, and what came in through it.
+     The same paths as components/logo.tsx. Keep the two in step. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <style>
+    .coast { fill: #12222a }
+    .dot { fill: #35c4bb }
+    @media (prefers-color-scheme: dark) { .coast { fill: #eef4f5 } .dot { fill: #0f8580 } }
+  </style>
+  <path class="coast" d="M8 1h16a7 7 0 0 1 7 7v16a7 7 0 0 1-7 7h-.6C20.6 29.6 19 27.4 19 24.4V17a3 3 0 0 0-6 0v7.4c0 3-1.6 5.2-4.4 6.6H8a7 7 0 0 1-7-7V8a7 7 0 0 1 7-7Z"/>
+  <circle class="dot" cx="16" cy="8.4" r="3.4"/>
 </svg>

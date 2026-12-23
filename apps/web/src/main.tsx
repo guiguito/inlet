@@ -1,4 +1,4 @@
-import { StrictMode } from 'react';
+import { StrictMode, type CSSProperties } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { BrowserRouter } from 'react-router';
@@ -38,7 +38,20 @@ createRoot(root).render(
       <BrowserRouter>
         <App />
         {/* Motion stays limited to component transitions (PRD section 20.5). */}
-        <Toaster position="bottom-right" closeButton richColors={false} />
+        <Toaster
+          position="bottom-right"
+          closeButton
+          richColors={false}
+          style={
+            {
+              '--normal-bg': 'var(--popover)',
+              '--normal-text': 'var(--popover-foreground)',
+              '--normal-border': 'var(--border)',
+              '--border-radius': 'var(--radius)',
+              fontFamily: 'inherit',
+            } as CSSProperties
+          }
+        />
       </BrowserRouter>
     </QueryClientProvider>
   </StrictMode>,

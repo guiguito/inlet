@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeftIcon, TrashIcon } from 'lucide-react';
@@ -6,7 +6,7 @@ import { toast } from 'sonner';
 import { api, ApiError, type CrashReport, type CrashStateChange, type CurrentUser } from '@/lib/api';
 import { profilesApi } from '@/lib/analytics-profiles';
 import { UsageProfileLinks } from '@/components/usage-profile-link';
-import { AppShell } from '@/components/app-shell';
+import { AppShell, PageHeader } from '@/components/app-shell';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { CrashTimelineChart, type TimelineRange } from '@/components/crash-timeline';
 import { DatabaseSwitcher } from '@/components/database-switcher';
@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { cn } from '@/lib/utils';
 import { formatDateTime, formatRelative, pluralize } from '@/lib/format';
 import { ResolveDialog, StateBadge, groupTitle } from '@/pages/crash-database';
 
@@ -76,6 +77,8 @@ export function CrashGroupPage({ user }: { user: CurrentUser }) {
   return (
     <AppShell
       user={user}
+      module="crash"
+      projectId={database.data?.projectId}
       crumbs={[
         { label: 'Projects', to: '/' },
         { label: database.data?.name ?? 'Crash database', to: `/crash-databases/${databaseId}` },
@@ -110,18 +113,29 @@ export function CrashGroupPage({ user }: { user: CurrentUser }) {
           }
         />
       ) : (
-        <div className="space-y-6">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="min-w-0 space-y-1.5">
-              <h1 className="truncate text-xl font-semibold tracking-tight">{groupTitle(g)}</h1>
-              <div className="flex flex-wrap items-center gap-2 text-[13px] text-muted-foreground">
-                <StateBadge group={g} />
-                <Badge variant="muted">{g.kind}</Badge>
+        <div className="flex flex-col gap-5">
+          <Link to={`/crash-databases/${databaseId}`} className="-mb-2 inline-flex items-center self-start gap-1.5 text-[13px] text-muted-foreground transition-colors hover:text-foreground">
+            <ArrowLeftIcon className="size-3.5" aria-hidden="true" />
+            All groups
+          </Link>
+          <PageHeader
+            title={groupTitle(g)}
+            className="mb-0"
+            meta={
+              <>
+                <span className="inline-flex flex-wrap items-center gap-2">
+                  <StateBadge group={g} />
+                  <Badge variant="muted">{g.kind}</Badge>
+                </span>
                 {g.resolvedInRelease ? <span>resolved in {g.resolvedInRelease}</span> : null}
-                {g.sampleMessage ? <span className="truncate" title="The message of the first report; the SDK may have redacted it before sending.">{g.sampleMessage}</span> : null}
-              </div>
-            </div>
-            {canChange ? (
+                {g.sampleMessage ? (
+                  <span className="break-words font-mono text-xs" title="The message of the first report; the SDK may have redacted it before sending.">
+                    {g.sampleMessage}
+                  </span>
+                ) : null}
+              </>
+            }
+            actions={canChange ? (
               <div className="flex flex-wrap items-center gap-2">
                 {g.state !== 'resolved' ? <Button onClick={() => setResolving(true)}>Resolve</Button> : null}
                 {g.state !== 'ignored' ? (
@@ -141,9 +155,9 @@ export function CrashGroupPage({ user }: { user: CurrentUser }) {
                 ) : null}
               </div>
             ) : null}
-          </div>
+          />
 
-          <dl className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
+          <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border bg-border shadow-xs sm:grid-cols-3 xl:grid-cols-6">
             {(
               [
                 ['Reports', String(g.count)],
@@ -154,20 +168,21 @@ export function CrashGroupPage({ user }: { user: CurrentUser }) {
                 ['Last release', g.lastRelease ?? '—'],
               ] as const
             ).map(([label, value]) => (
-              <div key={label} className="rounded-md border p-3">
-                <dt className="text-xs text-muted-foreground">{label}</dt>
-                <dd className="numeric mt-1 text-sm font-medium">{value}</dd>
+              <div key={label} className="bg-card px-4 py-3.5">
+                <dt className="text-[13px] text-muted-foreground">{label}</dt>
+                <dd className="numeric mt-0.5 truncate text-lg font-semibold leading-tight" title={value}>{value}</dd>
               </div>
             ))}
           </dl>
 
+          <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_24rem]">
           <Card>
-            <CardContent className="pt-6">
+            <CardContent className="pt-5">
               <CrashTimelineChart timeline={g.timeline} range={range} onRangeChange={setRange} title="This group" showNewGroups={false} />
             </CardContent>
           </Card>
 
-          <div className="grid gap-4 md:grid-cols-2">
+          <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-1">
             <Card>
               <CardHeader>
                 <CardTitle>By release</CardTitle>
@@ -203,6 +218,7 @@ export function CrashGroupPage({ user }: { user: CurrentUser }) {
               </CardContent>
             </Card>
           </div>
+          </div>
 
           <Card>
             <CardHeader>
@@ -229,7 +245,8 @@ export function CrashGroupPage({ user }: { user: CurrentUser }) {
                   </TableHeader>
                   <TableBody>
                     {reports.data!.reports.map((report) => (
-                      <TableRow key={report.id} data-testid="crash-report-row">
+                      <Fragment key={report.id}>
+                      <TableRow data-testid="crash-report-row" data-state={openReport === report.id ? 'selected' : undefined}>
                         <TableCell className="numeric" title={report.clockSkew ? 'The client clock was off; the received time is used.' : undefined}>
                           {formatDateTime(report.receivedAt)}
                           {report.clockSkew ? <Badge variant="outline" className="ml-2">clock skew</Badge> : null}
@@ -240,19 +257,26 @@ export function CrashGroupPage({ user }: { user: CurrentUser }) {
                         </TableCell>
                         <TableCell className="font-mono text-xs text-muted-foreground">{report.userId ?? '—'}</TableCell>
                         <TableCell className="text-right">
-                          <Button size="sm" variant="ghost" onClick={() => setOpenReport(openReport === report.id ? null : report.id)}>
+                          <Button size="sm" variant="ghost" aria-expanded={openReport === report.id} onClick={() => setOpenReport(openReport === report.id ? null : report.id)}>
                             {openReport === report.id ? 'Hide' : 'Open'}
                           </Button>
                         </TableCell>
                       </TableRow>
+                      {/* A report opens where it was asked for, not below the list. */}
+                      {openReport === report.id ? (
+                        <tr className="border-b">
+                          <td colSpan={5} className="p-0">
+                            <ReportView report={report} />
+                          </td>
+                        </tr>
+                      ) : null}
+                      </Fragment>
                     ))}
                   </TableBody>
                 </Table>
               )}
             </CardContent>
           </Card>
-
-          {openReport ? <ReportView report={reports.data!.reports.find((r) => r.id === openReport)!} /> : null}
 
           <ResolveDialog
             open={resolving}
@@ -289,37 +313,35 @@ function ReportView({ report }: { report: CrashReport }) {
   const { databaseId } = useParams();
   const e = report.envelope;
   return (
-    <Card data-testid="crash-report-view">
-      <CardHeader>
+    <div className="space-y-4 px-5 py-5" data-testid="crash-report-view">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
-            <CardTitle>
+            <h3 className="text-[15px] font-semibold leading-tight">
               {e.exception?.type ?? e.native?.fault ?? e.exit?.reason ?? report.kind}
               {e.exception ? <span className="ml-2 font-normal text-muted-foreground">{e.exception.handled ? 'handled' : 'unhandled'}</span> : null}
-            </CardTitle>
-            <CardDescription className="font-mono text-xs">{report.id} · event {report.eventId}</CardDescription>
+            </h3>
+            <p className="mt-1 break-all font-mono text-xs text-muted-foreground">{report.id} · event {report.eventId}</p>
           </div>
           <Button size="sm" variant="outline" onClick={() => setRaw(!raw)}>
             {raw ? 'Readable' : 'Raw JSON'}
           </Button>
         </div>
-      </CardHeader>
-      <CardContent className="space-y-4">
+      <div className="space-y-5">
         {raw ? (
-          <pre className="overflow-x-auto rounded-md border bg-muted/40 p-4 font-mono text-xs leading-relaxed">{JSON.stringify(e, null, 2)}</pre>
+          <pre className="overflow-x-auto rounded-md border bg-rail p-4 font-mono text-xs leading-relaxed">{JSON.stringify(e, null, 2)}</pre>
         ) : (
           <>
             {e.exception ? (
               <div className="space-y-2">
-                <p className="text-sm">
+                <p className="text-[15px]">
                   {e.exception.message}
                   {e.exception.message.endsWith('<redacted>') ? (
                     <span className="ml-2 text-xs text-muted-foreground">(redacted by the SDK before sending)</span>
                   ) : null}
                 </p>
-                <ol className="rounded-md border bg-muted/40 p-3 font-mono text-xs leading-relaxed">
+                <ol className="rounded-md border bg-rail p-3 font-mono text-[12.5px] leading-relaxed">
                   {e.exception.frames.map((frame, index) => (
-                    <li key={index} className={frame.inApp ? 'text-foreground' : 'text-muted-foreground'}>
+                    <li key={index} className={cn('break-all', frame.inApp ? 'font-medium text-foreground' : 'text-muted-foreground')}>
                       {frame.function ?? '<anonymous>'}
                       {frame.file ? ` (${frame.file}${frame.line !== undefined ? `:${frame.line}${frame.col !== undefined ? `:${frame.col}` : ''}` : ''})` : ''}
                       {frame.inApp ? '' : '  [external]'}
@@ -329,6 +351,7 @@ function ReportView({ report }: { report: CrashReport }) {
                 </ol>
               </div>
             ) : null}
+            <div className="grid gap-x-10 gap-y-5 lg:grid-cols-2 2xl:grid-cols-3">
             {e.native ? <KeyValues title="Native crash" entries={Object.entries(e.native)} /> : null}
             {e.exit ? <KeyValues title="Exit" entries={Object.entries(e.exit)} /> : null}
             <KeyValues
@@ -371,16 +394,17 @@ function ReportView({ report }: { report: CrashReport }) {
               </div>
             ) : null}
             {e.tags && Object.keys(e.tags).length > 0 ? <KeyValues title="Tags" entries={Object.entries(e.tags)} /> : null}
+            </div>
             {e.context && Object.keys(e.context).length > 0 ? (
               <div className="space-y-1">
                 <p className="text-xs font-medium text-muted-foreground">Context (integrator-supplied, unreviewed)</p>
-                <pre className="overflow-x-auto rounded-md border bg-muted/40 p-3 font-mono text-xs leading-relaxed">{JSON.stringify(e.context, null, 2)}</pre>
+                <pre className="overflow-x-auto rounded-md border bg-rail p-3 font-mono text-xs leading-relaxed">{JSON.stringify(e.context, null, 2)}</pre>
               </div>
             ) : null}
           </>
         )}
-      </CardContent>
-    </Card>
+      </div>
+    </div>
   );
 }
 

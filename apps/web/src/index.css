@@ -1,88 +1,143 @@
 @import 'tailwindcss';
 @import 'tw-animate-css';
 
-@import '@fontsource-variable/geist/index.css';
-@import '@fontsource-variable/geist-mono/index.css';
+@import '@fontsource-variable/hanken-grotesk/index.css';
+@import '@fontsource-variable/jetbrains-mono/index.css';
 
 @custom-variant dark (&:is(.dark *));
 
 /**
- * Design tokens (PRD section 20.5).
+ * Design tokens (PRD section 20.5, apps/web/DESIGN.md).
  *
- * Zinc neutrals from shadcn/ui with one warm accent. Feedback tools cluster on
- * purple and blue; the warm accent stands apart and the mark carries the water
- * metaphor instead of the colour. The accent is used for primary actions, active
- * states and the mark, never for body text.
- *
- * Radius is the shadcn default 0.5rem: squarer than consumer tools, softer than
- * terminals.
+ * One ink, four channels. Surfaces are sea-grey neutrals and every primary action is ink.
+ * `--primary` is the accent: teal for Inlet itself, and the hue of the database type being
+ * read otherwise (`data-module` on the root, set by the shell), so selection, charts and
+ * the mark's dot always say which kind of evidence is on screen. Each hue is also written
+ * in words wherever it appears.
  */
 :root {
   --radius: 0.5rem;
 
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.1408 0.0044 285.82);
+  --rail: oklch(0.966 0.005 215);
+  --background: oklch(0.992 0.002 215);
+  --foreground: oklch(0.225 0.018 235);
 
   --card: oklch(1 0 0);
-  --card-foreground: oklch(0.1408 0.0044 285.82);
+  --card-foreground: var(--foreground);
   --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.1408 0.0044 285.82);
+  --popover-foreground: var(--foreground);
 
-  /* #C2410C */
-  --primary: oklch(0.5534 0.1739 38.4);
-  --primary-foreground: oklch(0.9851 0 0);
+  --feedback: oklch(0.522 0.112 68);
+  --crash: oklch(0.537 0.182 32);
+  --analytics: oklch(0.52 0.17 256);
+  --config: oklch(0.53 0.18 300);
+  --brand: oklch(0.51 0.088 192);
 
-  --secondary: oklch(0.967 0.0015 286.38);
-  --secondary-foreground: oklch(0.21 0.0059 285.885);
-  --muted: oklch(0.967 0.0015 286.38);
-  --muted-foreground: oklch(0.552 0.0159 285.938);
-  --accent: oklch(0.967 0.0015 286.38);
-  --accent-foreground: oklch(0.21 0.0059 285.885);
+  --primary: var(--brand);
+  --primary-foreground: oklch(0.99 0.003 215);
 
-  --destructive: oklch(0.577 0.245 27.325);
-  --destructive-foreground: oklch(0.9851 0 0);
-  --success: oklch(0.548 0.152 148.5);
-  --warning: oklch(0.681 0.162 75.834);
+  --secondary: oklch(0.945 0.007 215);
+  --secondary-foreground: var(--foreground);
+  --muted: oklch(0.957 0.006 215);
+  --muted-foreground: oklch(0.49 0.018 230);
+  --accent: oklch(0.945 0.007 215);
+  --accent-foreground: var(--foreground);
 
-  --border: oklch(0.92 0.004 286.32);
-  --input: oklch(0.92 0.004 286.32);
-  --ring: oklch(0.5534 0.1739 38.4);
+  --destructive: oklch(0.53 0.2 25);
+  --destructive-foreground: oklch(0.99 0.003 25);
+  --success: oklch(0.55 0.13 155);
+  --warning: oklch(0.66 0.14 75);
+
+  --border: oklch(0.905 0.008 215);
+  --input: oklch(0.85 0.012 215);
+  /* Chart series, in fixed order: hues checked as a set for colour-vision deficiency on this surface. */
+  --series-1: #257de0;
+  --series-2: #f47230;
+  --series-3: #00b894;
+  --series-4: #f2a600;
+  --series-5: #ee7fac;
+  --series-6: #008a17;
+  --series-7: #6a4ce2;
+  --series-8: #ec4647;
+  --series-9: var(--foreground);
+  --series-10: var(--muted-foreground);
+  --series-other: color-mix(in oklch, var(--muted-foreground) 60%, transparent);
+
+  --ring: var(--primary);
+  /* On the mark's ink block, so lighter than the accent on paper. */
+  --logo-dot: oklch(from var(--primary) 0.79 c h);
+  --shadow-color: 215 30% 20%;
 }
 
 /* Dark mode is first-class, not an afterthought: every screen is designed in both. */
 .dark {
-  --background: oklch(0.1408 0.0044 285.82);
-  --foreground: oklch(0.9851 0 0);
+  --rail: oklch(0.172 0.012 235);
+  --background: oklch(0.205 0.013 235);
+  --foreground: oklch(0.955 0.005 215);
 
-  --card: oklch(0.21 0.0059 285.885);
-  --card-foreground: oklch(0.9851 0 0);
-  --popover: oklch(0.21 0.0059 285.885);
-  --popover-foreground: oklch(0.9851 0 0);
+  --card: oklch(0.235 0.014 235);
+  --popover: oklch(0.262 0.015 235);
 
-  /* #FB923C */
-  --primary: oklch(0.7576 0.159 55.93);
-  --primary-foreground: oklch(0.1408 0.0044 285.82);
+  --feedback: oklch(0.81 0.125 75);
+  --crash: oklch(0.745 0.15 35);
+  --analytics: oklch(0.745 0.125 252);
+  --config: oklch(0.765 0.125 302);
+  --brand: oklch(0.8 0.1 190);
 
-  --secondary: oklch(0.274 0.006 286.033);
-  --secondary-foreground: oklch(0.9851 0 0);
-  --muted: oklch(0.274 0.006 286.033);
-  --muted-foreground: oklch(0.705 0.015 286.067);
-  --accent: oklch(0.274 0.006 286.033);
-  --accent-foreground: oklch(0.9851 0 0);
+  --primary-foreground: oklch(0.205 0.013 235);
 
-  --destructive: oklch(0.704 0.191 22.216);
-  --destructive-foreground: oklch(0.1408 0.0044 285.82);
-  --success: oklch(0.696 0.17 148.5);
-  --warning: oklch(0.769 0.188 70.08);
+  --secondary: oklch(0.3 0.015 235);
+  --muted: oklch(0.275 0.014 235);
+  --muted-foreground: oklch(0.725 0.014 220);
+  --accent: oklch(0.3 0.015 235);
 
-  --border: oklch(1 0 0 / 12%);
-  --input: oklch(1 0 0 / 16%);
-  --ring: oklch(0.7576 0.159 55.93);
+  --destructive: oklch(0.71 0.17 23);
+  --destructive-foreground: oklch(0.2 0.02 25);
+  --success: oklch(0.77 0.14 158);
+  --warning: oklch(0.81 0.14 78);
+
+  --border: oklch(0.955 0.02 215 / 11%);
+  --input: oklch(0.955 0.02 215 / 20%);
+  /* Chart series, in fixed order: hues checked as a set for colour-vision deficiency on this surface. */
+  --series-1: #338ced;
+  --series-2: #e76624;
+  --series-3: #00a888;
+  --series-4: #d28e05;
+  --series-5: #e24d8b;
+  --series-6: #0aac23;
+  --series-7: #9887ef;
+  --series-8: #eb6263;
+  --series-9: var(--foreground);
+  --series-10: var(--muted-foreground);
+  --series-other: color-mix(in oklch, var(--muted-foreground) 60%, transparent);
+
+  --logo-dot: oklch(from var(--primary) 0.56 calc(c * 1.2) h);
+  --shadow-color: 220 50% 3%;
+}
+
+[data-module='feedback'] {
+  --primary: var(--feedback);
+}
+[data-module='crash'] {
+  --primary: var(--crash);
+}
+[data-module='analytics'] {
+  --primary: var(--analytics);
+}
+[data-module='config'] {
+  --primary: var(--config);
 }
 
 @theme inline {
-  --font-sans: 'Geist Variable', ui-sans-serif, system-ui, sans-serif;
-  --font-mono: 'Geist Mono Variable', ui-monospace, 'SF Mono', Menlo, monospace;
+  --font-sans: 'Hanken Grotesk Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', ui-monospace, 'SF Mono', Menlo, monospace;
+
+  --color-rail: var(--rail);
+  --color-feedback: var(--feedback);
+  --color-crash: var(--crash);
+  --color-analytics: var(--analytics);
+  --color-config: var(--config);
+  --color-brand: var(--brand);
 
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -108,7 +163,11 @@
 
   --radius-sm: calc(var(--radius) - 2px);
   --radius-md: var(--radius);
-  --radius-lg: calc(var(--radius) + 2px);
+  --radius-lg: calc(var(--radius) + 4px);
+
+  --shadow-xs: 0 1px 2px hsl(var(--shadow-color) / 0.05);
+  --shadow-md: 0 4px 12px -2px hsl(var(--shadow-color) / 0.12), 0 2px 4px -2px hsl(var(--shadow-color) / 0.08);
+  --shadow-lg: 0 24px 48px -12px hsl(var(--shadow-color) / 0.28), 0 6px 16px -6px hsl(var(--shadow-color) / 0.14);
 }
 
 @layer base {
@@ -116,9 +175,40 @@
     @apply border-border outline-ring/40;
   }
 
+  html {
+    scrollbar-color: color-mix(in oklch, var(--muted-foreground) 45%, transparent) transparent;
+    accent-color: var(--primary);
+  }
+
   body {
     @apply bg-background text-foreground font-sans antialiased;
-    font-feature-settings: 'cv11', 'ss01';
+    caret-color: var(--primary);
+  }
+
+  ::selection {
+    background: color-mix(in oklch, var(--primary) 24%, transparent);
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+
+  a {
+    text-underline-offset: 0.2em;
+  }
+
+  code,
+  pre {
+    font-variant-ligatures: none;
+  }
+
+  button:not(:disabled),
+  [role='menuitem'],
+  [role='option'],
+  summary {
+    cursor: pointer;
   }
 
   /* Section 12.5: focus must always be visible for keyboard navigation. */
@@ -130,4 +220,74 @@
   .numeric {
     font-variant-numeric: tabular-nums;
   }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+@layer components {
+  /* A native select dressed as the Radix trigger; the browser still draws its list. */
+  .select-native {
+    @apply h-9 max-w-full appearance-none rounded-md border border-input bg-card pl-3 pr-8 text-sm shadow-xs transition-colors;
+    @apply hover:border-muted-foreground/50 focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-ring;
+    @apply disabled:cursor-not-allowed disabled:opacity-50;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%237b8a90' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-position: right 0.5rem center;
+    background-repeat: no-repeat;
+    background-size: 1rem;
+  }
+  .select-native option {
+    background: var(--popover);
+    color: var(--popover-foreground);
+  }
+}
+
+/* Outside the layers, so these win over the padding utilities the panels carry themselves. */
+/*
+ * Settings read across the page: what a setting is on the left, its control on the right.
+ * The panels stay ordinary cards, so one used elsewhere (a dialog, a profile) is unchanged.
+ */
+.settings {
+  container-type: inline-size;
+}
+@container (min-width: 56rem) {
+  .settings > [data-slot='card'] {
+    display: grid;
+    grid-template-columns: minmax(16rem, 22rem) minmax(0, 1fr);
+    column-gap: 1.5rem;
+  }
+  .settings > [data-slot='card'] > [data-slot='card-content'] {
+    max-width: 48rem;
+    padding-top: 1.25rem;
+  }
+}
+
+/* A table inside a panel's or dialog's own padding lines up with the text above it. */
+:is([data-slot='card-content']:not(.p-0), [data-slot='dialog-content']) [data-slot='table'] tr > :first-child {
+  padding-left: 0;
+}
+:is([data-slot='card-content']:not(.p-0), [data-slot='dialog-content']) [data-slot='table'] tr > :last-child {
+  padding-right: 0;
+}
+
+/* A shade at the edge a table still scrolls towards; it leaves when the end is reached. */
+.scroll-hint {
+  /* Inside the panel's rounded corners. */
+  border-radius: calc(var(--radius) + 3px);
+  --shade: color-mix(in oklch, var(--foreground) 14%, transparent);
+  background:
+    linear-gradient(to right, var(--card) 40%, transparent) left / 2.5rem 100% no-repeat local,
+    linear-gradient(to left, var(--card) 40%, transparent) right / 2.5rem 100% no-repeat local,
+    linear-gradient(to right, var(--shade), transparent) left / 0.75rem 100% no-repeat scroll,
+    linear-gradient(to left, var(--shade), transparent) right / 0.75rem 100% no-repeat scroll;
+}
+[data-slot='dialog-content'] .scroll-hint {
+  --card: var(--popover);
 }

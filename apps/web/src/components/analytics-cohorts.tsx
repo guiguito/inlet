@@ -74,7 +74,7 @@ export function CohortsPanel({ databaseId, role, unreachable }: { databaseId: st
 function CohortList({ databaseId, canSave, onOpen }: { databaseId: string; canSave: boolean; onOpen: (cohort: string) => void }) {
   const cohorts = useQuery({ queryKey: ['analytics-cohorts', databaseId], queryFn: () => cohortsApi.list(databaseId) });
   return (
-    <Card className="mt-4">
+    <Card>
       <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
         <div className="space-y-1.5">
           <CardTitle>Cohorts</CardTitle>
@@ -134,11 +134,10 @@ function CohortList({ databaseId, canSave, onOpen }: { databaseId: string; canSa
 
 function SavedCohortEditor(props: { databaseId: string; cohortId: string; canSave: boolean; unreachable: string; onBack: () => void }) {
   const saved = useQuery({ queryKey: ['analytics-cohort', props.databaseId, props.cohortId], queryFn: () => cohortsApi.get(props.databaseId, props.cohortId) });
-  if (saved.isLoading) return <Skeleton className="mt-4 h-64" />;
+  if (saved.isLoading) return <Skeleton className="h-64" />;
   if (saved.error || !saved.data) {
     return (
       <EmptyState
-        className="mt-4"
         title="This cohort could not be loaded"
         description={saved.error instanceof ApiError ? saved.error.message : 'Try reloading the page.'}
         action={
@@ -239,7 +238,7 @@ function CohortEditor({
   const rangeValue = range === null ? 'default' : 'from' in range ? 'custom' : range.preset;
 
   return (
-    <Card className="mt-4">
+    <Card>
       <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
         <div className="space-y-1.5">
           <Button variant="ghost" size="sm" className="-ml-2" onClick={onBack}>
@@ -284,7 +283,9 @@ function CohortEditor({
           </Button>
         </div>
       </CardHeader>
-      <CardContent className="space-y-5">
+      <CardContent className="@container">
+        <div className="grid grid-cols-1 items-start gap-6 @7xl:grid-cols-[21rem_minmax(0,1fr)] @7xl:gap-8">
+        <div className="grid min-w-0 items-start gap-4 @3xl:grid-cols-2 @7xl:grid-cols-1">
         <section className="space-y-2 rounded-md border p-3" aria-label="Cohort start">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-[13px] font-medium">Start</span>
@@ -405,7 +406,12 @@ function CohortEditor({
           {WEB_NOTE}
         </p>
 
+        </div>
+
+        <div className="min-w-0 space-y-4">
         {run ? <CohortResults databaseId={databaseId} run={run} unreachable={unreachable} /> : <p className="text-sm text-muted-foreground">Choose an event for the start and the return to run the cohort.</p>}
+        </div>
+        </div>
       </CardContent>
       {saved && !standard ? (
         <ConfirmDialog
@@ -478,12 +484,12 @@ function CohortTable({ answer }: { answer: CohortAnswer }) {
     `${percent(share)}: ${returned.toLocaleString()} of ${members.toLocaleString()} ${unit} returned${incomplete ? ', incomplete: the period has not ended' : ''}${covered ? '' : ', not fully covered: it begins before the oldest event kept'}`;
   return (
     <div className="space-y-2">
-      <div className="overflow-x-auto rounded-md border">
+      <div className="relative overflow-x-auto rounded-md border">
         <table className="w-full text-sm" data-testid="cohort-table">
           <caption className="sr-only">
             Cohort table: each row is a {period.toLowerCase()} of starts, its size, and the share of its {unit} that returned in each later {period.toLowerCase()}.
           </caption>
-          <thead className="bg-muted/40 text-left text-[13px]">
+          <thead className="bg-rail text-left text-xs text-muted-foreground">
             <tr>
               <th scope="col" className="px-3 py-2 font-medium">
                 Cohort

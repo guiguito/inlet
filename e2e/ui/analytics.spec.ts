@@ -157,12 +157,15 @@ test('Collect shows the ID, the keys and consent-first snippets, and a test even
   await expect(page.getByText(key).first()).toBeVisible();
   // AN-186: every snippet starts disabled and is turned on in the consent callback.
   for (const runtime of ['Browser', 'React Native', 'Electron main', 'Electron renderer', 'Node server']) {
-    await expect(page.getByText(runtime, { exact: true })).toBeVisible();
+    await page.getByRole('tab', { name: runtime, exact: true }).click();
+    await expect(page.getByRole('tabpanel', { name: runtime, exact: true }).locator('pre')).toContainText('inlet');
   }
+  await page.getByRole('tab', { name: 'Browser', exact: true }).click();
   await expect(page.getByText('generally requires consent in the European Union')).toBeVisible();
   await expect(page.getByText('enabled: false').first()).toBeVisible();
   await expect(page.getByText('setEnabled(true)').first()).toBeVisible();
   // The renderer sends nothing without the preload bridge, so its snippet shows it.
+  await page.getByRole('tab', { name: 'Electron renderer', exact: true }).click();
   await expect(page.getByText("contextBridge.exposeInMainWorld('inletAnalytics'", { exact: false })).toBeVisible();
   await expect(page.getByTestId('live-feed-empty')).toBeVisible();
 

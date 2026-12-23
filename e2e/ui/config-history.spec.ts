@@ -132,6 +132,7 @@ test('History: compare, roll back, copy to draft, Integrate, and unpublish', asy
     await expect(browserSnippet).toContainText(value);
   }
   for (const runtime of ['React Native', 'Electron main', 'Electron renderer', 'Node server', 'Node device', 'Any other runtime']) {
+    await page.getByRole('tab', { name: runtime, exact: true }).click();
     await expect(page.getByTestId(`config-snippet-${runtime}`)).toBeVisible();
   }
   const ts = await (await request.get(`${base}/export?source=active&format=ts`)).text();

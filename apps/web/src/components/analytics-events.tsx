@@ -20,6 +20,7 @@ import {
 } from '@inlet/shared';
 import { api, ApiError, type AnalyticsCatalogEntry, type AnalyticsTrendDefinition } from '@/lib/api';
 import { formatDateTime } from '@/lib/format';
+import { cn } from '@/lib/utils';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { EmptyState } from '@/components/empty-state';
 import { CountryAttribution } from '@/components/country-attribution';
@@ -106,7 +107,7 @@ export function queryErrorSentence(error: unknown, unreachable: string): string 
   return 'The chart could not be loaded; try again.';
 }
 
-export const SELECT = 'h-9 rounded-md border border-input bg-transparent px-2 text-sm shadow-xs focus-visible:outline-2 focus-visible:outline-ring';
+export const SELECT = 'select-native';
 
 /** A filter row is kept in the address as it is typed; only complete filters are sent. */
 function draftFilters(list: unknown): AnalyticsFilter[] {
@@ -165,7 +166,7 @@ export function EventsPanel({ databaseId, role, unreachable }: { databaseId: str
     });
 
   return (
-    <div className="mt-4 space-y-4">
+    <div className="space-y-4">
       {chartParam ? (
         <ChartBuilder
           databaseId={databaseId}
@@ -251,12 +252,12 @@ function Catalog({ databaseId, onOpen, onDetails }: { databaseId: string; onOpen
           </div>
         </div>
         {categories.length > 0 ? (
-          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Category">
-            <Button size="sm" variant={category === null ? 'secondary' : 'ghost'} aria-pressed={category === null} onClick={() => setCategory(null)}>
+          <div className="flex max-w-full flex-wrap gap-0.5 self-start rounded-lg bg-secondary p-1" role="group" aria-label="Category">
+            <Button size="sm" variant="ghost" className={cn('h-7', category === null ? 'bg-card shadow-xs hover:bg-card' : 'text-muted-foreground')} aria-pressed={category === null} onClick={() => setCategory(null)}>
               All categories
             </Button>
             {categories.map((value) => (
-              <Button key={value} size="sm" variant={category === value ? 'secondary' : 'ghost'} aria-pressed={category === value} onClick={() => setCategory(category === value ? null : value)}>
+              <Button key={value} size="sm" variant="ghost" className={cn('h-7', category === value ? 'bg-card shadow-xs hover:bg-card' : 'text-muted-foreground')} aria-pressed={category === value} onClick={() => setCategory(category === value ? null : value)}>
                 {value}
               </Button>
             ))}
@@ -399,7 +400,9 @@ function ChartBuilder({
           </Button>
         </div>
       </CardHeader>
-      <CardContent className="space-y-5">
+      <CardContent className="@container">
+        <div className="grid grid-cols-1 items-start gap-6 @5xl:grid-cols-[21rem_minmax(0,1fr)] @5xl:gap-8">
+        <div className="min-w-0 space-y-4">
         <section className="space-y-3" aria-label="Series">
           {chart.series.map((series, index) => (
             <div key={index} className="space-y-2 rounded-md border p-3" data-testid="series-row">
@@ -496,6 +499,9 @@ function ChartBuilder({
           <SplitControl split={chart.split} disabled={chart.series.length > 1} onChange={(split) => update({ split })} />
         </section>
 
+        </div>
+
+        <div className="min-w-0 space-y-4">
         {trend.error ? (
           <p role="status" className="rounded-md border border-destructive/40 px-3 py-2 text-sm" data-testid="trend-error">
             {queryErrorSentence(trend.error, unreachable)}
@@ -506,8 +512,10 @@ function ChartBuilder({
             {chart.split?.field === 'country' ? <CountryAttribution /> : null}
           </>
         ) : (
-          <Skeleton className="h-60" />
+          <Skeleton className="h-72" />
         )}
+        </div>
+        </div>
       </CardContent>
     </Card>
   );

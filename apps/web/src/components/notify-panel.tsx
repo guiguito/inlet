@@ -149,7 +149,7 @@ export function NotifyPanel({
   ) as SlackNotificationsPatch;
 
   return (
-    <div className="max-w-3xl space-y-4">
+    <div className="settings space-y-4">
       <Card>
         <CardHeader>
           <CardTitle>Connect Slack</CardTitle>
@@ -275,7 +275,7 @@ export function NotifyPanel({
             ))}
           </RadioGroup>
 
-          <p className="rounded-md border border-amber-500/40 bg-amber-500/5 p-3 text-xs text-muted-foreground">
+          <p className="rounded-md border border-warning/50 bg-warning/8 p-3 text-xs text-muted-foreground">
             Slack keeps its own copy. Deleting a response in Inlet does not remove a message
             already delivered to your channel.
           </p>

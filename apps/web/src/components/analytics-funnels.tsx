@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeftIcon, DownloadIcon, Loader2Icon, PlusIcon, SaveIcon, TrashIcon, XIcon } from 'lucide-react';
+import { ArrowDownIcon, ArrowLeftIcon, DownloadIcon, Loader2Icon, PlusIcon, SaveIcon, TrashIcon, XIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   ANALYTICS_RANGE_PRESETS,
@@ -89,7 +89,7 @@ export function FunnelsPanel({ databaseId, role, unreachable }: { databaseId: st
 function FunnelList({ databaseId, canSave, onOpen }: { databaseId: string; canSave: boolean; onOpen: (funnel: string) => void }) {
   const funnels = useQuery({ queryKey: ['analytics-funnels', databaseId], queryFn: () => funnelsApi.list(databaseId) });
   return (
-    <Card className="mt-4">
+    <Card>
       <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
         <div className="space-y-1.5">
           <CardTitle>Funnels</CardTitle>
@@ -145,11 +145,10 @@ function FunnelList({ databaseId, canSave, onOpen }: { databaseId: string; canSa
 
 function SavedFunnelEditor(props: { databaseId: string; funnelId: string; canSave: boolean; unreachable: string; onBack: () => void }) {
   const saved = useQuery({ queryKey: ['analytics-funnel', props.databaseId, props.funnelId], queryFn: () => funnelsApi.get(props.databaseId, props.funnelId) });
-  if (saved.isLoading) return <Skeleton className="mt-4 h-64" />;
+  if (saved.isLoading) return <Skeleton className="h-64" />;
   if (saved.error || !saved.data) {
     return (
       <EmptyState
-        className="mt-4"
         title="This funnel could not be loaded"
         description={saved.error instanceof ApiError ? saved.error.message : 'Try reloading the page.'}
         action={
@@ -236,7 +235,7 @@ function FunnelEditor({
   const custom = 'from' in range;
 
   return (
-    <Card className="mt-4">
+    <Card>
       <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
         <div className="space-y-1.5">
           <Button variant="ghost" size="sm" className="-ml-2" onClick={onBack}>
@@ -272,7 +271,9 @@ function FunnelEditor({
           </Button>
         </div>
       </CardHeader>
-      <CardContent className="space-y-5">
+      <CardContent className="@container">
+        <div className="grid grid-cols-1 items-start gap-6 @5xl:grid-cols-[21rem_minmax(0,1fr)] @5xl:gap-8">
+        <div className="min-w-0 space-y-4">
         <section className="space-y-3" aria-label="Steps">
           {draft.steps.map((step, index) => (
             <div key={index} className="space-y-2 rounded-md border p-3" data-testid="funnel-step-row">
@@ -405,8 +406,13 @@ function FunnelEditor({
           </label>
         </section>
 
+        </div>
+
+        <div className="min-w-0 space-y-4">
         {run ? <FunnelResults databaseId={databaseId} run={run} unreachable={unreachable} onDropped={setDropped} /> : <p className="text-sm text-muted-foreground">Choose an event for every step to run the funnel.</p>}
         {run && dropped !== null ? <DroppedUnits databaseId={databaseId} run={run} step={dropped} onClose={() => setDropped(null)} unreachable={unreachable} /> : null}
+        </div>
+        </div>
       </CardContent>
       {saved ? (
         <ConfirmDialog
@@ -486,13 +492,13 @@ function StepBars({ result, onDropped }: { result: FunnelResult; onDropped?: (st
     <ol className="space-y-2" aria-hidden="true" data-testid="funnel-bars">
       {result.steps.map((step) => (
         <li key={step.index} className="space-y-1">
-          {step.index > 1 ? <p className="pl-2 text-xs text-muted-foreground">↓ median {duration(step.medianSeconds)}</p> : null}
+          {step.index > 1 ? <p className="flex items-center gap-1.5 py-0.5 text-xs text-muted-foreground"><ArrowDownIcon className="size-3.5" />median {duration(step.medianSeconds)}</p> : null}
           <div className="flex flex-wrap items-center gap-3 text-sm">
-            <span className="w-44 truncate font-mono text-xs">{step.label ?? step.event}</span>
-            <span className="relative h-6 min-w-40 flex-1 rounded bg-muted">
-              <span className="absolute inset-y-0 left-0 rounded bg-primary/70" style={{ width: `${Math.max(0.5, (step.shareOfEntered ?? 0) * 100)}%` }} />
+            <span className="w-36 truncate font-mono text-xs">{step.label ?? step.event}</span>
+            <span className="relative h-8 min-w-40 flex-1 overflow-hidden rounded-md bg-secondary">
+              <span className="absolute inset-y-0 left-0 rounded-r-md bg-primary" style={{ width: `${Math.max(0.5, (step.shareOfEntered ?? 0) * 100)}%` }} />
             </span>
-            <span className="numeric w-72 text-xs">
+            <span className="numeric w-64 text-xs">
               {step.reached.toLocaleString()} · {percent(step.shareOfEntered)} of entries{step.index > 1 ? ` · ${percent(step.shareOfPrevious)} of previous` : ''}
             </span>
           </div>
@@ -504,10 +510,10 @@ function StepBars({ result, onDropped }: { result: FunnelResult; onDropped?: (st
 
 function StepsTable({ result, open, caption, onDropped }: { result: FunnelResult; open: boolean; caption: string; onDropped?: (step: number) => void }) {
   return (
-    <div className="overflow-x-auto rounded-md border">
+    <div className="relative overflow-x-auto rounded-md border">
       <table className="w-full text-sm" data-testid="funnel-steps-table">
         <caption className="sr-only">{caption}</caption>
-        <thead className="bg-muted/40 text-left text-[13px]">
+        <thead className="bg-rail text-left text-xs text-muted-foreground">
           <tr>
             <th scope="col" className="px-3 py-2 font-medium">
               Step
@@ -553,7 +559,7 @@ function StepsTable({ result, open, caption, onDropped }: { result: FunnelResult
                 {step.dropped === null ? (
                   '—'
                 ) : onDropped && step.dropped > 0 ? (
-                  <button type="button" className="underline underline-offset-4" onClick={() => onDropped(step.index)}>
+                  <button type="button" className="whitespace-nowrap underline underline-offset-4" onClick={() => onDropped(step.index)}>
                     See who dropped ({step.dropped.toLocaleString()})
                   </button>
                 ) : (
@@ -584,10 +590,10 @@ function StepsView({ answer, onDropped }: { answer: FunnelStepsAnswer; onDropped
             {answer.split?.key ? ` ${answer.split.key}` : ''}
             {answer.split?.descriptive ? <Badge variant="outline" className="ml-2">Descriptive</Badge> : null}
           </h3>
-          <div className="overflow-x-auto rounded-md border">
+          <div className="relative overflow-x-auto rounded-md border">
             <table className="w-full text-sm" data-testid="funnel-split-table">
               <caption className="sr-only">Conversion per split value</caption>
-              <thead className="bg-muted/40 text-left text-[13px]">
+              <thead className="bg-rail text-left text-xs text-muted-foreground">
                 <tr>
                   <th scope="col" className="px-3 py-2 font-medium">
                     Value
@@ -689,10 +695,10 @@ function TrendView({ answer }: { answer: FunnelTrendAnswer }) {
       {charts.map((chart, index) => (
         <TrendChart key={index} answer={chart} />
       ))}
-      <div className="overflow-x-auto rounded-md border">
+      <div className="relative overflow-x-auto rounded-md border">
         <table className="w-full text-sm" data-testid="funnel-groups-table">
           <caption className="sr-only">Entries and conversion per group</caption>
-          <thead className="bg-muted/40 text-left text-[13px]">
+          <thead className="bg-rail text-left text-xs text-muted-foreground">
             <tr>
               <th scope="col" className="px-3 py-2 font-medium">
                 Entered in

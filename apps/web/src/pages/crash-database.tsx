@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { BugIcon, DownloadIcon, ExternalLinkIcon, SendIcon, TrashIcon } from 'lucide-react';
+import { BugIcon, CodeXmlIcon, DownloadIcon, ExternalLinkIcon, SendIcon, TrashIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   api,
@@ -14,7 +14,9 @@ import {
   type CurrentUser,
 } from '@/lib/api';
 import { AccessPanel } from '@/components/access-panel';
-import { AppShell } from '@/components/app-shell';
+import { AppShell, BLEED, PageHeader } from '@/components/app-shell';
+import { CodeBlock, RuntimeSnippets } from '@/components/code-block';
+import { SETTINGS_LAYOUT } from '@/components/page-parts';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { CopyField } from '@/components/copy-field';
 import { CrashTimelineChart, Sparkline, type TimelineRange } from '@/components/crash-timeline';
@@ -31,6 +33,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { cn } from '@/lib/utils';
 import { formatDateTime, formatRelative, pluralize } from '@/lib/format';
 
 /**
@@ -87,6 +90,8 @@ export function CrashDatabasePage({ user }: { user: CurrentUser }) {
   return (
     <AppShell
       user={user}
+      module="crash"
+      projectId={database.data?.projectId}
       crumbs={[{ label: 'Projects', to: '/' }, { label: database.data?.name ?? 'Crash database' }]}
       {...(database.data
         ? {
@@ -115,32 +120,31 @@ export function CrashDatabasePage({ user }: { user: CurrentUser }) {
         />
       ) : database.data ? (
         <>
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="space-y-1.5">
-              <h1 className="text-xl font-semibold tracking-tight">{database.data.name}</h1>
-              <div className="flex flex-wrap items-center gap-2 text-[13px] text-muted-foreground">
-                <Badge variant="outline">Crash reports</Badge>
+          <PageHeader
+            module="crash"
+            title={database.data.name}
+            className="mb-3"
+            meta={
+              <>
                 <span className="numeric">{pluralize(database.data.groupCount, 'group')}</span>
-                <span aria-hidden="true" className="text-border">·</span>
                 <span className="numeric">{pluralize(database.data.reportCount, 'report')} kept</span>
                 {database.data.dropped24h.rateLimited + database.data.dropped24h.evicted > 0 ? (
-                  <>
-                    <span aria-hidden="true" className="text-border">·</span>
-                    <span className="numeric" title="Reports refused for rate limiting or removed by retention in the last 24 hours (CR-004)">
-                      {database.data.dropped24h.rateLimited} rate limited, {database.data.dropped24h.evicted} evicted, last 24 h
-                    </span>
-                  </>
+                  <span className="numeric" title="Reports refused for rate limiting or removed by retention in the last 24 hours (CR-004)">
+                    {database.data.dropped24h.rateLimited} rate limited, {database.data.dropped24h.evicted} evicted, last 24 h
+                  </span>
                 ) : null}
-              </div>
-            </div>
-            <Button variant="outline" onClick={() => show('collect')}>
-              <ExternalLinkIcon />
-              Set up the SDK
-            </Button>
-          </div>
+              </>
+            }
+            actions={
+              <Button variant="outline" onClick={() => show('collect')}>
+                <CodeXmlIcon />
+                Set up the SDK
+              </Button>
+            }
+          />
 
-          <Tabs className="mt-6" value={tab} onValueChange={(next) => show(next)}>
-            <TabsList>
+          <Tabs value={tab} onValueChange={(next) => show(next)}>
+            <TabsList look="line" className={BLEED}>
               {TABS.map((entry) => (
                 <TabsTrigger key={entry.value} value={entry.value}>
                   {entry.label}
@@ -158,24 +162,24 @@ export function CrashDatabasePage({ user }: { user: CurrentUser }) {
               <CollectTab databaseId={databaseId} projectId={database.data.projectId} />
             </TabsContent>
             <TabsContent value="settings">
-              <Tabs value={panel} onValueChange={(next) => show('settings', next)}>
-                <TabsList>
+              <Tabs orientation="vertical" className={SETTINGS_LAYOUT} value={panel} onValueChange={(next) => show('settings', next)}>
+                <TabsList look="side">
                   {settingsPanels.map((entry) => (
                     <TabsTrigger key={entry.value} value={entry.value}>
                       {entry.label}
                     </TabsTrigger>
                   ))}
                 </TabsList>
-                <TabsContent value="general">
+                <TabsContent value="general" className="mt-0">
                   <GeneralSettings databaseId={databaseId} projectId={database.data.projectId} name={database.data.name} />
                 </TabsContent>
-                <TabsContent value="retention">
+                <TabsContent value="retention" className="mt-0">
                   <RetentionSettings databaseId={databaseId} />
                 </TabsContent>
-                <TabsContent value="notifications">
+                <TabsContent value="notifications" className="mt-0">
                   <NotifyPanel databaseId={databaseId} hideContentLevel />
                 </TabsContent>
-                <TabsContent value="access">
+                <TabsContent value="access" className="mt-0">
                   <AccessPanel scope={{ kind: 'crashDatabase', databaseId, name: database.data.name }} currentUserId={user.id} />
                 </TabsContent>
               </Tabs>
@@ -190,6 +194,8 @@ export function CrashDatabasePage({ user }: { user: CurrentUser }) {
 // --- Groups (CR-040, CR-044, CR-048, CR-049) ---------------------------------------
 
 const ANY = '__any__';
+const SEGMENTS = 'flex max-w-full flex-wrap gap-0.5 rounded-lg bg-secondary p-1';
+const segment = (on: boolean) => cn('h-7', on ? 'bg-card shadow-xs hover:bg-card' : 'text-muted-foreground');
 
 function GroupsTab({ databaseId }: { databaseId: string }) {
   const [params, setParams] = useSearchParams();
@@ -266,7 +272,7 @@ function GroupsTab({ databaseId }: { databaseId: string }) {
   return (
     <div className="space-y-5">
       <Card>
-        <CardContent className="pt-6">
+        <CardContent className="pt-5">
           <CrashTimelineChart timeline={stats.data} range={range} onRangeChange={setRange} title="This crash database" />
         </CardContent>
       </Card>
@@ -294,12 +300,14 @@ function GroupsTab({ databaseId }: { databaseId: string }) {
       ) : null}
 
       <div className="flex flex-wrap items-center gap-2">
-        <div className="flex gap-1" role="group" aria-label="State">
+        <Input className="w-full sm:w-56" placeholder="Search type, frame or message" aria-label="Search" value={query} onChange={(event) => setQuery(event.target.value)} />
+        <div className={SEGMENTS} role="group" aria-label="State">
           {([undefined, 'open', 'resolved', 'ignored'] as const).map((state) => (
             <Button
               key={state ?? 'all'}
               size="sm"
-              variant={filters.state === state ? 'secondary' : 'ghost'}
+              variant="ghost"
+              className={segment(filters.state === state)}
               aria-pressed={filters.state === state}
               onClick={() => setFilter('state', state)}
             >
@@ -308,7 +316,7 @@ function GroupsTab({ databaseId }: { databaseId: string }) {
           ))}
         </div>
         <Select value={filters.release ?? ANY} onValueChange={(value) => setFilter('release', value)}>
-          <SelectTrigger className="w-40" aria-label="Release">
+          <SelectTrigger className="w-36" aria-label="Release">
             <SelectValue placeholder="Any release" />
           </SelectTrigger>
           <SelectContent>
@@ -321,7 +329,7 @@ function GroupsTab({ databaseId }: { databaseId: string }) {
           </SelectContent>
         </Select>
         <Select value={filters.os ?? ANY} onValueChange={(value) => setFilter('os', value)}>
-          <SelectTrigger className="w-40" aria-label="Operating system">
+          <SelectTrigger className="w-36" aria-label="Operating system">
             <SelectValue placeholder="Any system" />
           </SelectTrigger>
           <SelectContent>
@@ -335,20 +343,19 @@ function GroupsTab({ databaseId }: { databaseId: string }) {
         </Select>
         {/* Section 8.1: chips for the kinds this database has seen. */}
         {withCurrent(seen.data?.kinds, filters.kind).length > 0 ? (
-          <div className="flex flex-wrap gap-1" role="group" aria-label="Kind">
-            <Button size="sm" variant={filters.kind ? 'ghost' : 'secondary'} aria-pressed={!filters.kind} onClick={() => setFilter('kind', undefined)}>
+          <div className={SEGMENTS} role="group" aria-label="Kind">
+            <Button size="sm" variant="ghost" className={segment(!filters.kind)} aria-pressed={!filters.kind} onClick={() => setFilter('kind', undefined)}>
               All kinds
             </Button>
             {withCurrent(seen.data?.kinds, filters.kind).map((kind) => (
-              <Button key={kind} size="sm" variant={filters.kind === kind ? 'secondary' : 'ghost'} aria-pressed={filters.kind === kind} onClick={() => setFilter('kind', kind)}>
+              <Button key={kind} size="sm" variant="ghost" className={segment(filters.kind === kind)} aria-pressed={filters.kind === kind} onClick={() => setFilter('kind', kind)}>
                 {kind}
               </Button>
             ))}
           </div>
         ) : null}
-        <Input className="w-56" placeholder="Search type, frame or message" aria-label="Search" value={query} onChange={(event) => setQuery(event.target.value)} />
         <Select value={sort} onValueChange={(value) => setFilter('sort', value)}>
-          <SelectTrigger className="w-40" aria-label="Sort">
+          <SelectTrigger className="w-36" aria-label="Sort">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -586,7 +593,7 @@ function ReleasesTab({ databaseId, onFilterRelease }: { databaseId: string; onFi
                   </span>
                 ) : null}
               </TableCell>
-              <TableCell className="numeric text-muted-foreground">{formatDateTime(release.firstSeenAt)}</TableCell>
+              <TableCell className="numeric whitespace-nowrap text-muted-foreground">{formatDateTime(release.firstSeenAt)}</TableCell>
               <TableCell className="numeric text-right">{release.reports}</TableCell>
               <TableCell className="numeric text-right">{release.groups}</TableCell>
               <TableCell className="numeric text-right">{release.newGroups}</TableCell>
@@ -635,8 +642,8 @@ ${options(release)}
 });`;
 
   return (
-    <div className="max-w-3xl space-y-4">
-      <Card>
+    <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(20rem,26rem)_minmax(0,1fr)]">
+      <Card className="xl:sticky xl:top-19 xl:row-span-2">
         <CardHeader>
           <CardTitle>What your app needs</CardTitle>
           <CardDescription>A publishable client key and this crash database ID. Both are safe to ship in an application.</CardDescription>
@@ -649,7 +656,7 @@ ${options(release)}
             <div className="space-y-2 rounded-md border border-dashed p-4 text-sm text-muted-foreground">
               <p>This project has no publishable client key yet.</p>
               <Button variant="outline" size="sm" asChild>
-                <Link to={`/projects/${projectId}`}>Create one in API keys</Link>
+                <Link to={`/projects/${projectId}?tab=keys`}>Create one in API keys</Link>
               </Button>
             </div>
           )}
@@ -665,33 +672,32 @@ ${options(release)}
         </CardContent>
       </Card>
 
-      {(
-        [
-          ['Node', `${init('node', 'app.getVersion()')}\n\ncrash.installNodeHandlers();`],
-          ['Browser', `${init('browser', "'1.0.0'")}\n\ncrash.installBrowserHandlers();`],
-          [
-            'Electron main',
-            `import { installElectronMain } from 'inlet-sdk/crash/electron';\n\n// Initialises the client itself, with the release, app roots and a queue\n// under userData. Await it inside app.whenReady().\nawait installElectronMain({\n${options("app.getVersion()")}\n});`,
-          ],
-          [
-            'Electron renderer',
-            `import { installElectronRenderer } from 'inlet-sdk/crash/electron-renderer';\n\n// Its own entry, with no Node imports, so a renderer bundler can take it.\n// Every capture routes through the main process over IPC; a renderer holds\n// no key and no queue.\nconst crash = installElectronRenderer();`,
-          ],
-          [
-            'React Native',
-            `import AsyncStorage from '@react-native-async-storage/async-storage';\nimport { AppState, Platform } from 'react-native';\nimport * as crash from 'inlet-sdk/crash/react-native';\n\n// React Native 0.74 or later. The modules are passed in; the entry imports nothing.\ncrash.init({\n${options("'1.0.0'")}\n  Platform,\n  storage: AsyncStorage,\n});\n\n// ErrorUtils is React Native's global. The handler it replaces still runs.\ncrash.installReactNativeHandlers({ ErrorUtils, AppState });`,
-          ],
-        ] as const
-      ).map(([label, snippet]) => (
-        <Card key={label}>
-          <CardHeader>
-            <CardTitle>{label}</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <pre className="overflow-x-auto rounded-md border bg-muted/40 p-4 font-mono text-xs leading-relaxed">{snippet}</pre>
-          </CardContent>
-        </Card>
-      ))}
+      <Card>
+        <CardHeader>
+          <CardTitle>Report with inlet-sdk</CardTitle>
+          <CardDescription>Choose where your application runs. The snippet carries this server, your key and this database.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <RuntimeSnippets
+            snippets={[
+          { runtime: 'Node', code: `${init('node', 'app.getVersion()')}\n\ncrash.installNodeHandlers();` },
+          { runtime: 'Browser', code: `${init('browser', "'1.0.0'")}\n\ncrash.installBrowserHandlers();` },
+          {
+            runtime: 'Electron main',
+            code: `import { installElectronMain } from 'inlet-sdk/crash/electron';\n\n// Initialises the client itself, with the release, app roots and a queue\n// under userData. Await it inside app.whenReady().\nawait installElectronMain({\n${options("app.getVersion()")}\n});`,
+          },
+          {
+            runtime: 'Electron renderer',
+            code: `import { installElectronRenderer } from 'inlet-sdk/crash/electron-renderer';\n\n// Its own entry, with no Node imports, so a renderer bundler can take it.\n// Every capture routes through the main process over IPC; a renderer holds\n// no key and no queue.\nconst crash = installElectronRenderer();`,
+          },
+          {
+            runtime: 'React Native',
+            code: `import AsyncStorage from '@react-native-async-storage/async-storage';\nimport { AppState, Platform } from 'react-native';\nimport * as crash from 'inlet-sdk/crash/react-native';\n\n// React Native 0.74 or later. The modules are passed in; the entry imports nothing.\ncrash.init({\n${options("'1.0.0'")}\n  Platform,\n  storage: AsyncStorage,\n});\n\n// ErrorUtils is React Native's global. The handler it replaces still runs.\ncrash.installReactNativeHandlers({ ErrorUtils, AppState });`,
+          },
+            ]}
+          />
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader>
@@ -699,15 +705,16 @@ ${options(release)}
           <CardDescription>The SDK is a convenience. Any client can send the JSON envelope of the API reference.</CardDescription>
         </CardHeader>
         <CardContent>
-          <pre className="overflow-x-auto rounded-md border bg-muted/40 p-4 font-mono text-xs leading-relaxed">
-{`curl -s -X POST "${origin}/v1/crash-databases/${databaseId}/reports" \\
+          <CodeBlock
+            label="the request"
+            code={`curl -s -X POST "${origin}/v1/crash-databases/${databaseId}/reports" \\
   -H "Authorization: Bearer ${key}" \\
   -H 'content-type: application/json' \\
   -d '{"eventId":"'$(uuidgen)'","timestamp":"'$(date -u +%FT%TZ)'",
        "sdk":{"name":"curl","version":"1"},"kind":"exception","release":{"version":"1.0.0"},
        "exception":{"type":"TypeError","message":"boom","handled":false,
                     "frames":[{"function":"main","file":"app.js","inApp":true}]}}'`}
-          </pre>
+          />
           <Button variant="outline" size="sm" className="mt-3" asChild>
             <a href="/docs" target="_blank" rel="noreferrer">
               <ExternalLinkIcon />
@@ -749,7 +756,7 @@ function GeneralSettings({ databaseId, projectId, name }: { databaseId: string; 
   });
 
   return (
-    <div className="max-w-2xl space-y-4">
+    <div className="settings space-y-4">
       <Card>
         <CardHeader>
           <CardTitle>Name</CardTitle>
@@ -777,7 +784,7 @@ function GeneralSettings({ databaseId, projectId, name }: { databaseId: string; 
           <CardDescription>Every group, report, release and timeline goes with it. Export the groups first if you want the history.</CardDescription>
         </CardHeader>
         <CardContent>
-          <Button variant="destructive" onClick={() => setDeleting(true)}>
+          <Button variant="destructive-outline" onClick={() => setDeleting(true)}>
             <TrashIcon />
             Delete
           </Button>
@@ -846,16 +853,17 @@ function RetentionSettings({ databaseId }: { databaseId: string }) {
     onError: (error) => toast.error(error instanceof ApiError ? error.message : 'The retention setting was not saved.'),
   });
 
-  if (retention.isLoading || !retention.data) return <Skeleton className="h-48 max-w-2xl" />;
+  if (retention.isLoading || !retention.data) return <Skeleton className="h-48" />;
   const bounds = retention.data.bounds;
 
   return (
-    <Card className="max-w-2xl">
+    <div className="settings">
+    <Card>
       <CardHeader>
         <CardTitle>Retention</CardTitle>
         <CardDescription>
           How many reports this database keeps, and for how long. Groups, their counts and their timelines are never subject to retention; only the
-          individual reports behind them expire (CR-002, CR-082).
+          individual reports behind them expire.
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -910,6 +918,7 @@ function RetentionSettings({ databaseId }: { databaseId: string }) {
         </form>
       </CardContent>
     </Card>
+    </div>
   );
 }
 

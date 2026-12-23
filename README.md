@@ -1,6 +1,9 @@
 <div align="center">
 
-<img src="apps/web/public/favicon.svg" width="64" height="64" alt="">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
+  <img src="docs/logo-light.svg" width="64" height="64" alt="">
+</picture>
 
 # Inlet
 
@@ -18,8 +21,8 @@ over MCP.
 [MCP](docs/MCP.md) ·
 [Decisions](docs/DECISIONS.md)
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-C2410C.svg)](LICENSE)
-[![npm: inlet-sdk](https://img.shields.io/npm/v/inlet-sdk?label=inlet-sdk&color=C2410C)](https://www.npmjs.com/package/inlet-sdk)
+[![License: MIT](https://img.shields.io/badge/License-MIT-0F766E.svg)](LICENSE)
+[![npm: inlet-sdk](https://img.shields.io/npm/v/inlet-sdk?label=inlet-sdk&color=0F766E)](https://www.npmjs.com/package/inlet-sdk)
 [![CI](https://github.com/guiguito/inlet/actions/workflows/ci.yml/badge.svg)](https://github.com/guiguito/inlet/actions/workflows/ci.yml)
 [![Coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fguiguito%2Finlet%2Fbadges%2Fcoverage.json)](https://github.com/guiguito/inlet/actions/workflows/ci.yml)
 [![Tests](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fguiguito%2Finlet%2Fbadges%2Ftests.json)](https://github.com/guiguito/inlet/actions/workflows/ci.yml)
@@ -79,7 +82,7 @@ The same loop, asked in plain words to an agent connected to Inlet:
 > Only Android installations on 1.5.0 are affected, and `new_checkout` is a live parameter, so
 > they switch at their next fetch, without a restart.
 
-<sub>An example session on the demo data in these screenshots. Every step is one of Inlet's
+<sub>An example session. Every step is one of Inlet's
 [MCP tools](docs/MCP.md).</sub>
 
 ## Four modules, one SDK

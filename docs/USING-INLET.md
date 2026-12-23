@@ -49,6 +49,16 @@ access control: anyone with the publishable key can ask for any user's values. S
 Access is granted at either the project or the database level, so you can let someone read
 one form's responses, or edit one config, without seeing the rest of the project.
 
+### Moving around
+
+The sidebar lists the open project's databases of every type; click one to go to it. **Go to**,
+at the top of the sidebar or with Cmd+K (Ctrl+K on Windows and Linux), finds any project or
+database you can open, by name or by ID. On a phone, or once you hide the sidebar, the switcher
+at the top of a database page does the same for the current project.
+
+The accent color follows the type of the open database: ochre for feedback, coral for crash
+reports, blue for analytics, violet for remote config.
+
 ## Your first form in five minutes
 
 1. Sign in. **New project**, give it a name.
@@ -401,7 +411,7 @@ withdrawing consent (`setEnabled(false, { forget: true })`).
 
 - **The database ID and the project's publishable keys**, each with a copy button. Both are
   safe to ship inside an app; a publishable key can send events and do nothing else.
-- **A snippet per runtime**: browser, React Native, Electron main and renderer, and a Node
+- **A snippet per runtime**, one at a time: browser, React Native, Electron main and renderer, and a Node
   server, each consent-first as above.
 - **Send a test event.** One click sends a `test_event` through the same path your app
   uses, from a test installation that counts in no installation, active, session or

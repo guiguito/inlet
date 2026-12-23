@@ -91,7 +91,7 @@ function ProfileSearch({ databaseId, unreachable }: { databaseId: string; unreac
   });
 
   return (
-    <div className="mt-4 space-y-4" data-testid="users-panel">
+    <div className="space-y-5" data-testid="users-panel">
       <form className="flex flex-wrap items-end gap-2" onSubmit={submit} role="search">
         <div className="min-w-72 flex-1 space-y-1.5">
           <Label htmlFor="profile-search">Installation ID or user ID</Label>
@@ -114,7 +114,7 @@ function ProfileSearch({ databaseId, unreachable }: { databaseId: string; unreac
               <Label htmlFor={`profile-filter-${key}`} className="text-xs text-muted-foreground">
                 {label}
               </Label>
-              <Input id={`profile-filter-${key}`} className="h-8 w-36" defaultValue={filters[key]} onBlur={(event) => update({ [key]: event.target.value.trim() })} onKeyDown={(event) => event.key === 'Enter' && update({ [key]: event.currentTarget.value.trim() })} />
+              <Input id={`profile-filter-${key}`} className="h-8 w-36" placeholder="Any" defaultValue={filters[key]} onBlur={(event) => update({ [key]: event.target.value.trim() })} onKeyDown={(event) => event.key === 'Enter' && update({ [key]: event.currentTarget.value.trim() })} />
             </div>
           ))}
         </div>
@@ -157,7 +157,9 @@ function ProfileSearch({ databaseId, unreachable }: { databaseId: string; unreac
           {list.data.installations.length === 0 && list.data.users.length === 0 ? (
             <EmptyState title={q ? 'No profile matches' : 'No installation yet'} description={q ? 'Check the ID, or search by at least six of its first characters.' : 'Installations appear here once they send events.'} />
           ) : list.data.installations.length > 0 ? (
-            <InstallationTable databaseId={databaseId} rows={list.data.installations} caption={q ? 'Matching installations' : 'Recently seen installations, newest first'} />
+            <Card>
+              <InstallationTable databaseId={databaseId} rows={list.data.installations} caption={q ? 'Matching installations' : 'Recently seen installations, newest first'} />
+            </Card>
           ) : null}
           {list.data.truncated ? <p className="text-xs text-muted-foreground">More profiles match; type more of the ID.</p> : null}
           {q ? null : (
@@ -203,7 +205,7 @@ function InstallationTable({ databaseId, rows, caption, userColumn = true }: { d
         {rows.map((row) => (
           <TableRow key={row.installationId}>
             <TableCell>
-              <Link className="font-mono text-xs underline underline-offset-4" to={profileHref(databaseId, { kind: 'installation', id: row.installationId })}>
+              <Link className="whitespace-nowrap font-mono text-xs underline underline-offset-4" to={profileHref(databaseId, { kind: 'installation', id: row.installationId })}>
                 {row.installationId}
               </Link>{' '}
               <Flags server={row.server} ephemeral={row.ephemeral} />
@@ -212,7 +214,7 @@ function InstallationTable({ databaseId, rows, caption, userColumn = true }: { d
             <TableCell>{[row.platform, row.platformVersion].filter(Boolean).join(' ') || '—'}</TableCell>
             <TableCell>{row.appVersion ?? '—'}</TableCell>
             <TableCell>{row.country ?? '—'}</TableCell>
-            <TableCell className="numeric">{when(row.lastSeen ?? row.lastEvent)}</TableCell>
+            <TableCell className="numeric whitespace-nowrap">{when(row.lastSeen ?? row.lastEvent)}</TableCell>
           </TableRow>
         ))}
       </TableBody>
@@ -237,7 +239,7 @@ function ProfileView({ databaseId, subject, unreachable, eraseIn }: { databaseId
   });
 
   return (
-    <div className="mt-4 space-y-4" data-testid="profile-view">
+    <div className="space-y-5" data-testid="profile-view">
       <Button variant="ghost" size="sm" onClick={back}>
         <ArrowLeftIcon /> Users
       </Button>
@@ -254,7 +256,7 @@ function ProfileView({ databaseId, subject, unreachable, eraseIn }: { databaseId
       ) : profile.data ? (
         <>
           <ProfileHeader databaseId={databaseId} subject={subject} profile={profile.data} eraseIn={eraseIn} />
-          <div className="grid gap-4 lg:grid-cols-2">
+          <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-2">
             {profile.data.kind === 'installation' ? <ContextCard profile={profile.data} /> : <UserInstallations databaseId={databaseId} profile={profile.data} />}
             <CountsCard profile={profile.data} />
           </div>
@@ -315,7 +317,7 @@ function ProfileHeader({ databaseId, subject, profile, eraseIn }: { databaseId: 
         {eraseIn ? (
           <Dialog onOpenChange={(open) => (open ? undefined : void queryClient.invalidateQueries({ queryKey: ['analytics-profile', databaseId] }))}>
             <DialogTrigger asChild>
-              <Button variant="destructive" size="sm">
+              <Button variant="destructive-outline" size="sm">
                 <EraserIcon /> Erase
               </Button>
             </DialogTrigger>
@@ -460,12 +462,12 @@ function CountsCard({ profile }: { profile: InstallationProfile | UserProfile })
           ))}
         </dl>
         {/* The drawing is for sight; the list after it gives every active day as text. */}
-        <div aria-hidden="true" className="grid grid-flow-col grid-rows-7 gap-[3px] overflow-x-auto" data-testid="activity-calendar">
+        <div aria-hidden="true" className="grid auto-cols-max grid-flow-col grid-rows-7 justify-start gap-[3px] overflow-x-auto" data-testid="activity-calendar">
           {days.map((day) => (
             <span
               key={day.day}
               title={day.inWindow ? `${day.day}: ${pluralize(day.events, 'event')}` : undefined}
-              className="size-2.5 rounded-[2px]"
+              className="size-3 rounded-[3px]"
               style={{
                 background: !day.inWindow ? 'transparent' : day.events === 0 ? 'var(--muted)' : `color-mix(in oklab, var(--primary) ${Math.round(30 + (70 * day.events) / max)}%, transparent)`,
               }}
@@ -490,7 +492,7 @@ function CountsCard({ profile }: { profile: InstallationProfile | UserProfile })
 
 function LinksCards({ links }: { links: ProfileLinks }) {
   return (
-    <div className="grid gap-4 lg:grid-cols-2">
+    <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-2">
       <Card data-testid="profile-crash-links">
         <CardHeader>
           <CardTitle>Crash groups</CardTitle>

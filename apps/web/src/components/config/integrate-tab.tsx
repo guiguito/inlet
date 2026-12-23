@@ -1,9 +1,8 @@
-import { useState } from 'react';
 import { Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
-import { CheckIcon, CopyIcon } from 'lucide-react';
 import { api, ApiError, type ConfigDatabase } from '@/lib/api';
 import { CONFIG_CONSENT_NOTE, configSnippets } from '@/lib/config-snippets';
+import { CodeBlock, RuntimeSnippets } from '@/components/code-block';
 import { CopyField } from '@/components/copy-field';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -35,7 +34,8 @@ export function IntegrateTab({ database }: { database: ConfigDatabase }) {
   const last24 = reach.data?.summary.last24Hours;
 
   return (
-    <div className="max-w-3xl space-y-4">
+    <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(20rem,26rem)_minmax(0,1fr)]">
+      <div className="space-y-5 xl:sticky xl:top-19">
       <Card>
         <CardHeader>
           <CardTitle>What your app needs</CardTitle>
@@ -49,7 +49,7 @@ export function IntegrateTab({ database }: { database: ConfigDatabase }) {
             <div className="space-y-2 rounded-md border border-dashed p-4 text-sm text-muted-foreground">
               <p>This project has no publishable client key yet.</p>
               <Button variant="outline" size="sm" asChild>
-                <Link to={`/projects/${database.projectId}`}>Create one in API keys</Link>
+                <Link to={`/projects/${database.projectId}?tab=keys`}>Create one in API keys</Link>
               </Button>
             </div>
           ) : credentials.error instanceof ApiError && (credentials.error.status === 403 || credentials.error.status === 404) ? (
@@ -88,6 +88,20 @@ export function IntegrateTab({ database }: { database: ConfigDatabase }) {
           <p className="mt-1 text-[13px] text-muted-foreground">{reach.data?.notice ?? 'These are fetches, not devices.'}</p>
         </CardContent>
       </Card>
+      </div>
+
+      <div className="min-w-0 space-y-5">
+      <Card>
+        <CardHeader>
+          <CardTitle>Read values with inlet-sdk</CardTitle>
+          <CardDescription>
+            {CONFIG_CONSENT_NOTE} The <code className="font-mono">inlet-sdk</code> README’s “Remote config” section has every option.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <RuntimeSnippets snippets={snippets} testIdPrefix="config-snippet-" />
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader>
@@ -109,49 +123,7 @@ export function IntegrateTab({ database }: { database: ConfigDatabase }) {
           )}
         </CardContent>
       </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle>Read values with inlet-sdk</CardTitle>
-          <CardDescription>
-            {CONFIG_CONSENT_NOTE} The <code className="font-mono">inlet-sdk</code> README’s “Remote config” section has every option.
-          </CardDescription>
-        </CardHeader>
-      </Card>
-      {snippets.map((snippet) => (
-        <Card key={snippet.runtime}>
-          <CardHeader>
-            <CardTitle>{snippet.runtime}</CardTitle>
-            {snippet.note ? <CardDescription>{snippet.note}</CardDescription> : null}
-          </CardHeader>
-          <CardContent>
-            <CodeBlock code={snippet.code} label={`the ${snippet.runtime} snippet`} testId={`config-snippet-${snippet.runtime}`} />
-          </CardContent>
-        </Card>
-      ))}
-    </div>
-  );
-}
-
-function CodeBlock({ code, label, testId }: { code: string; label: string; testId: string }) {
-  const [copied, setCopied] = useState(false);
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(code);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
-    } catch {
-      // Clipboard access can be refused; the code stays selectable either way.
-    }
-  };
-  return (
-    <div className="relative">
-      <pre data-testid={testId} className="overflow-x-auto rounded-md border bg-muted/40 p-4 pr-12 font-mono text-xs leading-relaxed">
-        {code}
-      </pre>
-      <Button type="button" variant="outline" size="icon-sm" className="absolute right-2 top-2" onClick={copy} aria-label={copied ? 'Copied' : `Copy ${label}`}>
-        {copied ? <CheckIcon className="text-success" /> : <CopyIcon />}
-      </Button>
+      </div>
     </div>
   );
 }

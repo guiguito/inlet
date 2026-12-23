@@ -24,14 +24,14 @@ export function AnswerList({
       {questions.map((question) => {
         const answer = answers[question.id];
         return (
-          <div key={question.id} className="grid gap-1 py-3 sm:grid-cols-[minmax(0,14rem)_1fr] sm:gap-6">
-            <dt className="text-sm text-muted-foreground">
+          <div key={question.id} className="space-y-1.5 py-4 first:pt-0 last:pb-0">
+            <dt className="text-[13px] text-muted-foreground">
               {question.label}
               {question.required ? null : (
-                <span className="ml-1.5 text-xs text-muted-foreground/70">optional</span>
+                <span className="ml-1.5 text-xs text-muted-foreground">optional</span>
               )}
             </dt>
-            <dd className="text-sm">
+            <dd className="text-[15px] leading-relaxed">
               <AnswerValue
                 question={question}
                 answer={answer}
@@ -54,7 +54,7 @@ function AnswerValue({
   answer: StoredAnswer | undefined;
   attachments: SubmissionAttachment[];
 }) {
-  if (!answer) return <span className="text-muted-foreground/60">Not answered</span>;
+  if (!answer) return <span className="text-muted-foreground">Not answered</span>;
 
   if (answer.type === 'choice' && question.type === 'choice') {
     return (
@@ -82,12 +82,12 @@ function AnswerValue({
   }
 
   if (answer.type === 'text') {
-    return <p className="whitespace-pre-wrap break-words">{answer.value}</p>;
+    return <p className="max-w-[75ch] whitespace-pre-wrap break-words">{answer.value}</p>;
   }
 
   if (answer.type === 'screenshot') {
     if (attachments.length === 0) {
-      return <span className="text-muted-foreground/60">No screenshot</span>;
+      return <span className="text-muted-foreground">No screenshot</span>;
     }
     return (
       <div className="flex flex-wrap gap-2">
@@ -113,7 +113,7 @@ function AnswerValue({
     );
   }
 
-  return <span className="text-muted-foreground/60">Not answered</span>;
+  return <span className="text-muted-foreground">Not answered</span>;
 }
 
 /**

@@ -6570,3 +6570,46 @@ and config modules still wait until `/v1/health` lists `analytics` or `config`.
 
 `inlet-sdk` 0.5.0 carries the change. The PRDs were rewritten in the same change to describe
 the product as it is; this file and `docs/plans/` remain the record of how it got here.
+
+## 36. The interface redesign
+
+December 23, 2026. The interface was a 1152-pixel column of stacked cards with pill tabs inside
+pill tabs, whatever the screen. It was rebuilt on the same addresses, tab names and API. The
+rules it follows are Foundations 20.4 and 20.5; this section records the choices behind them.
+
+### 36.1 One accent per database type
+
+Every primary action is ink, and `--primary` is the accent. The shell writes the open
+database's type to `data-module` on the root element, and `index.css` maps it to a hue. The
+attribute sits on the root rather than on a wrapper because dialogs and menus are portalled to
+the body. Rejected: one brand color everywhere, which said nothing about where you are, on a
+product whose work is moving between four kinds of evidence.
+
+### 36.2 A sidebar beside the switcher
+
+The sidebar lists the project's databases of every type (FD-003). The switcher in the header
+stays: it is the sideways move where the sidebar is hidden, on a phone or by choice. Without a
+project on screen, the sidebar keeps the one last opened, from `localStorage`. The lists share
+their query keys with the project page, so the sidebar costs no request there.
+
+Go to and the project list read the four database lists of each project, bounded at 25 and 12
+projects. Go to always includes the open project and says when it left some out. An endpoint that lists databases across projects is the upgrade if a deployment
+outgrows that.
+
+### 36.3 Charts measure their panel
+
+The charts were a fixed drawing scaled into its box, so a wide panel gave them blank sides and
+larger text. They now read their width and draw to it (`lib/chart.ts`). The crash timeline drew
+new groups as a line on a second, hidden scale over the report bars, where a crossing meant
+nothing; they are now a row of bars of their own under the same days. Still no chart library.
+
+### 36.4 One snippet at a time
+
+The Collect and Integrate pages listed every runtime's snippet down the page. A reader has one
+runtime, so they choose it. Every runtime is still there, one click away.
+
+### 36.5 Fonts
+
+Hanken Grotesk and JetBrains Mono replace Geist, bundled from Fontsource as Geist was. Mona
+Sans was tried first and dropped: its tabular figures switch to a different, slab-like drawing,
+which made every table and count look set in a second typeface.
