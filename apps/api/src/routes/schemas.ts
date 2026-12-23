@@ -69,6 +69,8 @@ export const errorResponseSchema = z
           z.object({
             questionId: z.string().optional(),
             path: z.string().optional(),
+            line: z.int().optional().describe('Email `content_invalid` (EM-407): the place in the text at `path`, counted from 1.'),
+            column: z.int().optional(),
             code: z.string(),
             message: z.string(),
             // Remote Config `config_template_invalid` (RC-015, RC-016, RC-019): what the problem concerns.

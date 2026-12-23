@@ -10,7 +10,7 @@
     "start": "node dist/server.js",
     "db:generate": "tsx src/db/baseline.ts",
     "db:migrate": "tsx --env-file-if-exists=../../.env src/db/migrate.ts",
-    "openapi": "tsx --env-file-if-exists=../../.env src/openapi-dump.ts",
+    "openapi": "tsx src/openapi-dump.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "test:unit": "vitest run test/unit",

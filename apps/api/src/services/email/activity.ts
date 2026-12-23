@@ -9,7 +9,7 @@ import { actorOf } from '../config-databases.js';
  * The activity log of an email database (EM-120). Every piece adds the kinds of what it records;
  * the list is what `GET /activity` can answer and what the interface has words for.
  */
-export const EMAIL_ACTIVITY_KINDS = ['tracking_changed', 'retention_changed', 'key_sending_changed', 'key_limits_changed', 'member_invited'] as const;
+export const EMAIL_ACTIVITY_KINDS = ['tracking_changed', 'retention_changed', 'key_sending_changed', 'key_limits_changed', 'member_invited', 'contacts_batch', 'contact_deleted', 'list_deleted', 'suppression_lifted'] as const;
 
 export type EmailActivityKind = (typeof EMAIL_ACTIVITY_KINDS)[number];
 

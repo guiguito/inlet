@@ -6797,3 +6797,143 @@ light theme, from violet, and 10.7 in the dark one, no closer than the closest t
 (11.4 and 10.8). Rejected: olive (7 to 10 from ochre and success) and cyan (6 from teal). No hue is left apart
 from teal, violet and red under every colour-vision deficiency: magenta meets teal for deuteranopes in the light
 theme, as violet met blue. The icon and the name are always there for that.
+
+### 37.3 People
+
+**What stops an address is in one table.** `email_opt_outs` has a row, by keyed hash, for each list an address
+left and each reason it is suppressed for, contact or not, erased or not. Every writer goes through
+`subscriptionChanged` or `suppressAddress`, so "may this address receive this" reads that table, the
+subscription and the marketing pause, and nothing else. `email_suppressions` is what people read: when, why, by
+whom. Rejected: asking both tables, where an erased address is in one only and each caller would have to
+remember it.
+
+**One SQL expression answers for one address and for 200,000** (`refusalSql`). The queue gives it a list of
+messages, a segment gives it a table. Counting an audience of 200,000 contacts took 0.5 s at the median and 1.2 s at worst.
+Rejected: a function in TypeScript for one and a query for many, which is two rules that drift.
+
+**An address is locked before a contact exists.** An unsubscribe through an old link and the creation of a
+contact at that address touch no common row, so each could miss the other and leave a person subscribed who
+had just left. Both take a lock named by the address's hash (`contacts-transaction.ts`), then the contact's
+row. Taking that lock out makes two tests fail, which hold one transaction open while the other runs. What
+is left, two contacts taking one user ID, a constraint catches and the work runs again. Rejected:
+serializable transactions, which would retry imports against each other for nothing.
+
+**The day's figures of a list are written last.** Every subscriber of a list adds to one row a day. Written with
+each change, two people joining the same two lists in opposite orders waited for each other: twelve at once took
+40 seconds and ten of them failed. `contactTransaction` now keeps the figures and writes them before it ends, in
+the order of the lists. Rejected: sorting the lists of a request, since "Also subscribe to" adds others on the way.
+
+**Leaving everything is not a reason like the others.** A bounce, a complaint and a manual suppression change no
+subscription. `unsubscribed_all` ends them all, on the contact who has the address or had it; otherwise lifting it by
+rejoining one list would bring the others back. So `suppressAddress` does not accept it, by its type, and
+`recordLeftEverything` is what a team's record or a file calls.
+
+**The rules are checked against a second writing of them.** `email-consent-model.test.ts` plays random sequences of
+everything that can happen to four addresses on the server and on a model written from the PRD, and compares them
+after each step. It found that a team's record at a former address left the subscriptions in place, that a provider's
+list brought back a lifted complaint after a change of address, and that a reason come back without a contact was
+not shown.
+
+**The unsubscribe that stops is the person's; every other writer asks `subscribe`.** `personJoins` is the only
+function that forgets an opt-out, and only a public page calls it. `subscriptionChanged` writes and records,
+and decides nothing: a mistake in it cannot bring anyone back, since the opt-out would still be there.
+
+**A single request is all or nothing, a batch is not.** EM-024 says that a batch writes the contact and refuses
+the subscription. For one contact an error with half the work done would have to be explained in each answer.
+
+**Reads that may carry an address are `POST`.** Hub 7.1 lists `/contacts` for listing. A search text is often an
+address, and a query string is in every proxy's log, which `serializeRequest` does not reach. So
+`/contacts/search` and `/suppressions/search`, and cursors in the body as well.
+
+**A refusal of tracking is treated as an unsubscribe.** EM-014 puts the choice "under EM-032", so nobody but
+the person turns `refused` into `granted`. It is not an opt-out: deleting the contact forgets it, and a new
+one starts at `unknown`, which is counted in total only.
+
+**A list that asks nothing does not open one that asks.** "Also subscribe to" from a list with single opt-in to
+one with double opt-in leaves the second `pending` and asks for its confirmation; in a batch it is left out.
+EM-036 lets the confirmation cover the lists named, and here there was none.
+
+**A complaint follows a person who has moved.** EM-023 copies complaints when the address changes. One about a
+message sent before arrives after, for the old address: the kept hash of that address finds the contact, and
+the present address is suppressed as well. A hard bounce is about the mailbox and stays with it. An entry
+that a provider's list repeats every day follows nobody a second time: it may have been lifted there since. Once somebody
+else holds the old address, what comes for it is theirs alone, except an unsubscribe link, which names its contact.
+
+**The limit on contacts is counted once.** Counting a million rows takes a tenth of a second, so each process
+counts a database once, adds and subtracts, and counts again when it reaches the limit, every ten seconds at
+most. Contacts being created during a count can pass the limit by as many. Rejected: a counter in the
+database's row, which every import would queue for; a trigger, for the same reason.
+
+**Search has no index.** On 200,000 contacts with a page and a total, over HTTP: 107 to 126 ms at the median and
+192 ms at worst for a text, 22 to 72 ms for the filters alone, against a budget of 300 ms. A parallel scan of
+12,000 pages, whatever the text. A trigram index would need an extension from the operator and cost every write.
+
+### 37.4 Templates, brands and media
+
+**An SVG is drawn in a process of its own, which is killed after ten seconds.** librsvg opens no file and no
+address for a drawing given as bytes, refuses entities and stops at 500,000 references; a test confirms
+each. Time is what it does not bound: 4 MB of ordinary paths kept it busy for 17 seconds, and neither it nor
+libvips can be interrupted in the middle of a tile. In the API's process that is one of the four threads
+that images, passwords and file reads share. So the drawing runs in a Node.js process with an empty environment,
+one at a time. Memory is the other thing librsvg does not bound: 500 bytes of nested groups fill 2 GB on the
+way. On Linux the process therefore asks to be the first the kernel ends when memory runs out: in a container
+of 400 MB the API was the one killed without that, and lives with it. Rejected: sharp's own `timeout`, which is
+looked at between tiles; limits on the number of elements, since one path was enough; `ulimit`, since
+Node.js reserves gigabytes it never uses; a worker thread, which cannot be stopped while native code runs.
+At most twenty drawings wait, since each holds a request.
+
+**No side is longer than 16,383 pixels**, the most WebP allows and so what screenshots have always had. 25
+megapixels alone let through a PNG of 39 KB, one pixel wide and 20 million long, that the encoder, which writes
+row by row, needed 25 seconds for, on one of those four threads.
+
+**What an SVG may not hold is refused, not dropped.** librsvg would leave out a picture from elsewhere, an
+embedded GIF or WebP, and HTML in a `foreignObject`, and draw text in another font or, in our image, which has
+none, not at all. A logo that lost its name is found in the inbox. The text before the root element is cut off, so no DOCTYPE, encoding or style sheet reaches the parser.
+
+**An SVG is drawn at twice its size**, up to 1,200 pixels. A drawing has no pixels of its own, and most
+logos declare 100 to 200, which looks soft on every telephone.
+
+**An animated GIF is copied block by block**: its screen, colours, timings, frames and repetition. EM-430
+asks for it as it is and without metadata, and encoding it again changes its colours and its timing. The
+size counted is the one its header declares, or a frame's own when it claims more: libvips answers that of the
+frames, which let a screen of 4,000 pixels square with 900 frames pass as 40 by 30.
+
+**Media is not under `/v1`** and has no ceiling per address, for the reason Email PRD 7.1 gives for tracked
+images. Nothing is limited in its place: a key is 256 random bits, and a miss costs one read of an index.
+
+**Where a file is used is searched when it is asked**, in the text of drafts, versions and frozen contents,
+by its random key. A table of uses would have to be written by everything that saves content, and one writer
+that forgot it would call a used file unused. "Sent" means that the template, list or sending which a
+frozen content belongs to has a message, or a counter, which stays when retention has taken the messages: it
+may warn for a version that nobody received, never the reverse, except for content given in the request of
+one message, which is not searched.
+
+**A template version keeps two contents**: the author's, to edit and compare, and the content version, which is
+what is sent. Publishing and restoring go through one function, `freezeContent`, which knows nothing of
+templates. The version's hash covers what it is frozen for, the renderer, the compiled content, the sender
+and the tracking, so "an update is available" is one comparison: compile the published content again and
+look at the hash. Rejected: comparing the times of changes, which offers an update after a brand was
+changed and changed back, and misses a new layout.
+
+**Restoring publishes**, as the matrix of 7.2 has it, and as a config rollback does. The draft follows only
+when it had nothing unpublished. Restoring the published version is therefore the "update" that EM-453
+asks to be offered, and it needs no route of its own.
+
+**The last save sent again is accepted on the revision it had.** An autosave whose answer was lost would
+otherwise show a conflict with oneself. Only that one, by the same person: any other save on an old revision is
+refused, even when it asks for what is stored already. Its answer would hand over the new revision, and the
+next save of an editor still showing the old text would erase a colleague's.
+
+**The purpose of a template does not change.** It decides the tags that are allowed and what a published
+version may be used for. Rejected: checking again at each change, for something a copy does.
+
+**A preview's links lead to `preview.invalid`**, a name that cannot exist (RFC 2606). Rejected: `#`, which the
+compiler refuses as an address, so previews would need a way round the code that sends; and real pages in
+a harmless mode, which piece 10 would have to keep harmless.
+
+**The values of one message may add 4 MB to it.** Forty thousand times one tag and a value of 10,000
+characters are 400 MB, from a request a Viewer may make. The renderer refuses it, so the transactional
+route is covered too.
+
+**Starters exist in four languages**, English, French, German and Spanish: those their author could write
+without a translation showing. They wait for the reading by a fluent person that EM-455 asks for.

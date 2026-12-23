@@ -2,6 +2,7 @@ import { and, desc, eq, gt, gte, sql } from 'drizzle-orm';
 import { newId } from '@inlet/shared';
 import { canonicalLanguage, canonicalTimezone } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
+import type { Db } from '../../db/index.js';
 import {
   emailConnections,
   emailCounters,
@@ -324,6 +325,16 @@ async function remainsAtProvider(ctx: AppContext, databaseId: string): Promise<{
  * cascade but the notification rows, deleted here, and the four large tables, left to the worker
  * with the storage keys and the event store's copy (services/email/removals.ts).
  */
+/**
+ * Keeps an email database in place for a transaction that will write under it. Take it before any other
+ * lock: its deletion takes this one first, and then those of its rows, so the other order waits for ever.
+ * `no key update` also lets one such transaction through at a time.
+ */
+export async function lockEmailDatabase(tx: Db, databaseId: string, strength: 'key share' | 'no key update' = 'key share'): Promise<void> {
+  const locked = await tx.execute(sql`select id from email_databases where id = ${databaseId} for ${sql.raw(strength)}`);
+  if (locked.rows.length === 0) throw apiError('email_database_not_found', 'That email database does not exist.');
+}
+
 export async function deleteEmailDatabase(ctx: AppContext, databaseId: string): Promise<void> {
   const ids = sql`select ${databaseId}`;
   await ctx.db.transaction(async (tx) => {

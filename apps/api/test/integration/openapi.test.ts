@@ -77,6 +77,12 @@ describe('the OpenAPI document', () => {
     for (const path of expected) expect(Object.keys(document.paths)).toContain(path);
   });
 
+  it('defines every schema it refers to, the recursive ones too', () => {
+    const { schemas } = document.components as unknown as { schemas: Record<string, unknown> };
+    const referred = new Set([...JSON.stringify(document).matchAll(/"#\/components\/schemas\/([^"]+)"/g)].map(([, name]) => name!));
+    expect([...referred].filter((name) => !Object.hasOwn(schemas, name))).toEqual([]);
+  });
+
   it('hides the health check and the document itself', () => {
     expect(Object.keys(document.paths)).not.toContain('/v1/health');
     expect(Object.keys(document.paths)).not.toContain('/openapi.json');

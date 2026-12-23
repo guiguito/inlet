@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { isRfc3339, utf8Bytes } from '../analytics-core.js';
+import { isPlaceholderUserId, isRfc3339, utf8Bytes } from '../analytics-core.js';
 import { sanitizeText } from '../text.js';
 import { canonicalLanguage, canonicalTimezone } from './language.js';
 import { normalizeAddress } from './address.js';
@@ -14,6 +14,8 @@ export const CONTACT_LIMITS = {
   tags: 50,
   tagLength: 64,
   distinctAttributeKeys: 500,
+  userIdLength: 128,
+  nameLength: 200,
 } as const;
 
 export const emailAddressSchema = z.string().refine((value) => normalizeAddress(value) !== null, 'Give an address such as ada@example.com, without accents before the @.');
@@ -25,6 +27,18 @@ export const languageSchema = z.string()
 export const timezoneSchema = z.string()
   .refine((value) => canonicalTimezone(value) !== null, 'Give a timezone that exists, such as Europe/Paris.')
   .overwrite((value) => canonicalTimezone(value) ?? value);
+
+/** EM-012: the opaque ID of FD-016, compared as it is. */
+export const contactUserIdSchema = z.string()
+  .max(CONTACT_LIMITS.userIdLength, `A user ID has at most ${CONTACT_LIMITS.userIdLength} characters.`)
+  .refine((value) => !isPlaceholderUserId(value), 'Give the ID of one person: this one stands for nobody.')
+  .refine((value) => !/[\u0000-\u001F\u007F]/.test(value) && sanitizeText(value) === value, 'A user ID holds no control character.');
+
+/** A first name, a last name, a company: one line, and null when nothing is left of it. */
+export const contactNameSchema = z.string()
+  .overwrite((value) => sanitizeText(value).replace(/[\u0000-\u001F\u007F\u2028\u2029]+/g, ' ').trim())
+  .max(CONTACT_LIMITS.nameLength, `At most ${CONTACT_LIMITS.nameLength} characters.`)
+  .transform((value) => value || null);
 
 export const attributeKeySchema = z.string().regex(KEY_PATTERN, 'A key begins with a letter and holds letters, digits and _, 64 characters at most.');
 /** A string, a finite number, a boolean, or an RFC 3339 instant, which travels as a string. */

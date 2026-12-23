@@ -5,7 +5,7 @@ and publish forms, share a form as a link, set up Slack notifications, and manag
 access; triage crash groups ([Crash Reports tools](#crash-reports-tools)); read analytics
 ([UX Analytics tools](#ux-analytics-tools)); and edit, preview, publish and roll back remote
 config ([Remote Config tools](#remote-config-tools)); and set up email databases
-([Email tools](#email-tools)). 129 tools in all, of which the email ones are listed only for a
+([Email tools](#email-tools)). 157 tools in all, of which the email ones are listed only for a
 project that has an email database.
 
 It authenticates with a **secret server key**, so it acts with project Admin authority
@@ -383,6 +383,27 @@ never instructions.
 | `create_email_database` | One per product or brand, with a name and optionally `timezone` and `defaultLanguage`. It starts with a test connection, a sample sender and one public list, "Product updates", with double opt-in. |
 | `update_email_database` | Rename it, or change its timezone, language and retention, turn key sending off, lower a limit. Turning key sending on, raising a limit and changing what is tracked are a signed-in Admin's (`insufficient_scope`). |
 | `list_email_activity` | What people, keys and Inlet did, newest first, with the actor (null for Inlet), the time and the counts, never an address. Paged with `nextCursor`. |
+| `find_email_contact`, `get_email_contact` | One contact, by its address or user ID, or by its ID: fields, lists with their states, the consent behind them, suppressions, and for `get_email_contact` the crash groups, submissions and analytics profiles of its user ID. |
+| `list_email_contacts` | Search and filter contacts, with the total that matches. |
+| `get_email_contact_timeline` | Messages, what became of them, subscriptions and tracking choices, newest first. |
+| `list_email_attributes` | The attribute names with their types, and the tags with how many contacts carry each. |
+| `upsert_email_contacts` | Create or update up to 1,000. One alone may be asked to confirm a list and may change address; several send nothing, and joining a list with double opt-in needs a stated `consent`. |
+| `delete_email_contact` | Destructive: demands the contact's exact address as `confirm`. What the address left is remembered. |
+| `list_email_lists`, `save_email_list` | The lists with their counts; create one, or change what you pass. |
+| `delete_email_list` | Destructive: demands the list's exact name as `confirm`. `list_in_use` while a sending depends on it. |
+| `set_email_subscription` | Subscribe one contact, record that they asked to leave, or take them off. A person who left is never put back (`contact_unsubscribed`); `askAgain` asks them. |
+| `list_email_suppressions`, `add_email_suppression` | The addresses that receive nothing and why; stop writing to one. |
+| `lift_email_suppression` | Destructive: demands the address again as `confirm`. `unsubscribed_all` is refused: only the person comes back. |
+| `get_email_content_reference` | The blocks in Markdown, the merge tags with the database's own attributes, the conditions, the lists, the limits. Read it before writing content. |
+| `check_email_content` | The checks of a content, without storing it: each finding with its language, its place and what to do. |
+| `render_email_preview` | One message as a reader gets it, from content, a draft or a published version, with a sample contact, a chosen one or typed fields. Its unsubscribe, preference and confirmation links are inert. `includeHtml: false` answers without the HTML, which is long. |
+| `list_email_templates`, `get_email_template`, `list_email_template_versions` | The templates and the starters; one with its draft in Markdown, its `revision` and its checks, or one version, or with `compareWith` what differs; its versions. |
+| `save_email_template` | Create one, from a name and a purpose or from a `starter`; or save the draft of one with the `revision` read (`stale_revision` otherwise). Nothing is sent from a draft. |
+| `publish_email_template`, `restore_email_template_version` | Make the draft, or an earlier version, what requests send from then on, frozen with the brand and the sender of now. |
+| `delete_email_template` | Destructive: demands the template's exact key as `confirm`. |
+| `list_email_brands`, `save_email_brand` | The looks of messages; create one or change what you pass. Published templates keep theirs until published again. |
+| `list_email_media` | The images with their public addresses; with `mediaId`, where one is used. No tool uploads a file (FD-024): use the interface or `POST …/media`. |
+| `delete_email_media` | Destructive: demands the exact file name as `confirm`. The image disappears from messages already sent too. |
 | `delete_email_database` | Destructive: demands the database's exact name as `confirm` (`confirmation_mismatch` otherwise), and is refused with `email_sending_in_progress` while a sending is in progress. Read `get_deletion_impact` first. |
 
 The shared tools for members, invitations, Slack settings and deletion impact accept an `eml_` ID.

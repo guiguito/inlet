@@ -2983,13 +2983,124 @@ A retention or a limit outside its bounds is `400 setting_out_of_bounds`, with t
 bounds. `null` returns a key limit to the deployment's default. What a key may not do is `403
 insufficient_scope`.
 
+### Contacts, lists and suppressions
+
+[`docs/EMAIL.md`](EMAIL.md#contacts) explains them with examples.
+
+```
+POST   …/contacts                         one contact, by address or userId → {outcome, contact, subscriptions}
+POST   …/contacts/batch                   {contacts: [up to 1,000]} → {results, counts}
+POST   …/contacts/search                  {search?, list?, subscription?, tag?, language?, suppression?, source?,
+                                           sort?: "created" | "lastMessage", limit?, cursor?} → {contacts, total, nextCursor}
+POST   …/contacts/find                    {address} or {userId} or {contactId} → the contact
+GET    …/contacts/{contactId}             with its subscriptions, consent and suppressions
+PATCH  …/contacts/{contactId}             what changes; `address` is its new address
+DELETE …/contacts/{contactId}
+GET    …/contacts/{contactId}/timeline    ?cursor=&limit= → {timeline, nextCursor}
+GET    …/contacts/{contactId}/links       crash groups, submissions and analytics profiles of its user ID
+GET    …/attributes                       {attributes: [{key, types, firstSeenAt}]}
+GET    …/tags                             ?cursor=&limit= → {tags: [{tag, contacts}], nextCursor}
+
+GET    …/lists                            {lists}, each with its counts
+POST   …/lists                            {name, key?, description?, translations?, senderId?, public?, doubleOptIn?, alsoSubscribeTo?}
+GET    …/lists/{listId}                   with usedBy
+PATCH  …/lists/{listId}                   what changes, the key excepted
+DELETE …/lists/{listId}                   ?confirm=<exact name>
+POST   …/lists/{listId}/subscriptions     {contactId | address | userId, state?, consent?, askAgain?} → {contactId, listId, listKey, state}
+
+POST   …/suppressions                     {address, reason?: "manual" | "unsubscribed_all", note?} → {added, inForce}
+POST   …/suppressions/search              {search?, reason?, limit?, cursor?} → {suppressions, total, nextCursor}
+POST   …/suppressions/remove              {address, reason, confirm?} → {inForce}
+```
+
+**An address or a user ID is in a body, never in a path or a query**, so searching is a `POST` that changes
+nothing. A cursor of these searches may hold an address too: send it back in the body.
+
+**A single request is all or nothing.** When one part is refused, a subscription included, nothing is
+written. **A batch is the other way round**: each contact stands alone, and one that cannot join a list is
+written all the same, with the reason beside that list:
+
+```json
+{ "results": [
+    { "index": 0, "outcome": "created", "contactId": "ctc_7h2k9m4q1x0b",
+      "subscriptions": [ { "listId": "lst_…", "listKey": "news", "state": "unsubscribed",
+                           "error": { "code": "contact_unsubscribed", "message": "…" } } ] },
+    { "index": 1, "outcome": "refused", "error": { "code": "invalid_email_address", "message": "…" } } ],
+  "counts": { "created": 1, "updated": 0, "unchanged": 0, "refused": 1 } }
+```
+
+Joining a list with double opt-in in a batch needs `consent` for each contact, since a batch sends no
+confirmation. A batch holds at most 24 MB, which the proxy settings of [DEPLOYMENT.md](DEPLOYMENT.md) let
+through: check yours if a large one is refused with an answer that is not Inlet's.
+
+A search for part of a text looks in the address, the name, the company and the user ID. `total` counts every
+contact the filters match, not only the page.
+
+### Content, templates, brands and media
+
+[`docs/EMAIL.md`](EMAIL.md) explains content with examples: blocks, tags, conditions, the checks.
+
+```
+POST   …/content/check        {content, kind?, senderId?, brandId?, values?} → {sendable, checks}
+POST   …/content/render       {content | templateId, version?, language?, contactId? | contact?, values?, …} → one message
+POST   …/content/convert      {markdown} or {blocks} → {blocks, markdown, problems}
+GET    …/content/reference    the blocks, the tags with your attributes, the conditions, the lists
+
+GET    …/templates            {templates, starters}
+POST   …/templates            {name, purpose, key?, content?, values?, tracking?} or {starter}
+GET    …/templates/{idOrKey}
+PATCH  …/templates/{idOrKey}  {revision, …what changes}
+DELETE …/templates/{idOrKey}  ?confirm=<key> for a transactional template
+POST   …/templates/{idOrKey}/publish                      {revision} → {version, created, template}
+GET    …/templates/{idOrKey}/versions[/{number}]
+GET    …/templates/{idOrKey}/compare                      ?from=1&to=2, or to=draft, the default
+POST   …/templates/{idOrKey}/versions/{number}/restore    → {version, created, template}
+
+GET|POST         …/brands
+GET|PATCH|DELETE …/brands/{brandId}
+
+GET    …/media                ?q=&cursor=&limit= → {media, nextCursor}
+POST   …/media                multipart: file, alternativeText?
+GET    …/media/{mediaId}      with usedIn, sent, warning
+PATCH  …/media/{mediaId}      {filename?, alternativeText?}
+DELETE …/media/{mediaId}      ?confirm=<file name> when messages already sent show it
+GET    /m/{key}               the file itself: public, outside /v1
+```
+
+`…` is `/v1/email-databases/{id}`. A Viewer reads, checks, converts and previews; a Creator, an Admin or a
+secret key does the rest.
+
+**Content** is an object by language, `{"en": {"format": "blocks", "subject", "preheader", "blocks" |
+"markdown", "plainText"?}}`; the formats `html` and `text` hold `html` or `text`. Give a body as `blocks` or
+as `markdown`; `?body=markdown` on the template routes answers in Markdown. A request of content holds at
+most 4 MB.
+
+**Saving never refuses a mistake in the content**, only a shape that is wrong (`validation_failed`). The
+template comes back with `sendable` and `checks`, whose findings give the language, the path, the line and the
+column. Publishing refuses it with `content_invalid`, each problem in `details`:
+
+```json
+{ "error": { "code": "content_invalid", "message": "This content cannot be sent: one problem has to be corrected first.",
+  "details": [ { "path": "en.subject", "line": 1, "column": 6, "code": "tags", "message": "frist_name is not a tag. …" } ] } }
+```
+
+A save on an older `revision` is `409 stale_revision`. Your own last save sent again is not, so an autosave
+whose answer was lost can be repeated. Publishing or restoring what is published already answers `created: false`.
+
+**Files are public.** `GET /m/{key}` needs no credential and is outside the rate limit per address, because
+mail companies fetch images for all their users from a few addresses. It serves `image/png`, `image/jpeg` or
+`image/gif`, `immutable` for a year, with `nosniff` and a policy under which nothing runs. A deleted file
+answers `404`; a proxy or a mail client may keep its copy.
+
 ### Activity
 
 Each entry has an `id`, a `kind`, an `actor` (`{kind: "user" | "key", id, name}`, `null` when Inlet
 itself acted), a `subjectId`, `details` and a time. The kinds so far: `tracking_changed`,
 `retention_changed` and `key_limits_changed` (`details.before` and `.after`), `key_sending_changed`
 (`details.keySending`) and `member_invited` (`details.role`, `details.scope`: an invitation to this
-database, or one to the project made by a key). No entry holds an address. It is kept for the life
+database, or one to the project made by a key); `contacts_batch`
+(`details` counts those created, updated, unchanged and refused), `contact_deleted`, `list_deleted`
+(`details` has its name and its counts) and `suppression_lifted` (`details.reason`). No entry holds an address. It is kept for the life
 of the database.
 
 ### Deletion
@@ -3012,8 +3123,21 @@ the MCP tool ask for the exact name.
 | `email_database_not_found` | 404 | No such email database, or none you can reach. |
 | `setting_out_of_bounds` | 400 | A retention or a key limit outside the deployment's bounds, which the message names. |
 | `timezone_invalid` | 400 | A timezone that does not exist. |
+| `invalid_email_address` | 400 | Not an address a provider can deliver to. |
+| `user_id_taken` | 409 | Another contact holds the user ID; `details` gives its ID. `moveUserId: true` takes it. |
+| `contact_conflict` | 409 | The address and the user ID, or the contact and its new address, belong to two contacts, both named. |
+| `address_change_required` | 409 | The user ID belongs to a contact with another address. `changeAddress: true` if it is a change. |
+| `contact_unsubscribed` | 409 | The person left the list or everything, or refused tracking. Only they come back. |
+| `recipient_suppressed` | 409 | Subscribing an address that receives nothing; `details` gives the reason. |
+| `list_in_use` | 409 | Deleting a list a sending depends on. |
+| `email_limit_reached` | 409 | One contact, list or attribute name too many; the message names the limit. |
 | `email_sending_in_progress` | 409 | Deleting while a sending is in progress. Pause or stop it first. |
 | `encryption_key_missing` | 409 | Storing a credential on a deployment without `INLET_ENCRYPTION_KEY`. |
+| `content_invalid` | 400 | Content that cannot be published, previewed or sent, with the place of each problem. |
+| `stale_revision` | 409 | A save or a publication on an older revision of a draft. Nothing was changed. |
+| `confirmation_mismatch` | 400 | Deleting a transactional template without its key, or a file that sent messages show without its name. |
+| `name_conflict` | 409 | Another template has this key. |
+| `not_found` | 404 | No such template, version, brand, file, sender or contact in this email database. |
 
 ## Erasing an installation or user ID
 
@@ -3291,6 +3415,12 @@ cross-origin request are all refused.
 | List and read email databases and their activity | No | Yes | Viewer or above |
 | Create, rename an email database | No | Yes | Creator or Admin |
 | Change an email database's timezone, language or retention | No | Yes | Database or project Admin |
+| Read email contacts, lists, tags, attributes and suppressions | No | Yes | Viewer or above |
+| Create or change a contact, a list or a subscription; delete a list; add a suppression | No | Yes | Creator or Admin |
+| Delete a contact; lift a suppression | No | Yes | Database or project Admin |
+| Read, check, convert and preview email content, templates, brands and media | No | Yes | Viewer or above |
+| Create, edit, delete an email template, a brand or a file; publish or restore a template | No | Yes | Creator or Admin |
+| Read a file at `/m/{key}` | Yes | Yes | Not applicable: no credential |
 | Change what an email database tracks | No | No | Database or project Admin |
 | Turn key sending on, raise a key limit | No | No | Database or project Admin |
 | Turn key sending off, lower a key limit | No | Yes | Database or project Admin |

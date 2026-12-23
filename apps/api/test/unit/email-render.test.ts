@@ -380,6 +380,19 @@ describe('EM-407: problems', () => {
   });
 });
 
+describe('what values may add to a message', () => {
+  it.each([
+    ['a text', '{{value.a}}', 'x'.repeat(10_000)],
+    ['a part of an address, nine times longer once encoded', '[l](https://a.example/{{value.a}})', '\u20AC'.repeat(1_200)],
+    ['a whole address', '[l]({{value.a}})', `https://a.example/${'x'.repeat(10_000)}`],
+  ])('is bounded for %s repeated thousands of times', (_, source, value) => {
+    const template = compile(edition({ subject: 's', blocks: [{ type: 'text', text: `${source} `.repeat(4_000) }] }));
+    const result = renderTemplate(template, { 'value.a': value });
+    expect(result).toMatchObject({ ok: false, problems: [{ code: 'html_too_large', path: 'value.a' }] });
+    expect(renderTemplate(template, { 'value.a': 'https://a.example/' }).ok).toBe(true);
+  });
+});
+
 describe('speed', () => {
   it('renders well over 300 messages a second on one core', () => {
     const template = compile(edition({

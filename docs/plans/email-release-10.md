@@ -140,10 +140,10 @@ A piece that departs from one says so in its report and in `docs/DECISIONS.md` s
 
 | # | Piece | Scope | Needs | Status |
 | --- | --- | --- | --- | --- |
-| 1 | Content contract | Shared, pure: content schema, blocks and Markdown both ways, tags, conditions, compiler, plain text, content checks; the words of the 18 languages; addresses, languages, attributes | — | |
-| 2 | Email databases | Every table; encryption; the fifth access scope; create, read, settings, delete with impact; activity; operator limits; error codes; memberships, invitations, notification settings; project page, switcher, hue, shell with Settings; MCP database tools and the tool list of EM-155; `/v1/health` | — | |
-| 3 | People | Contacts, tags, attributes, upsert, batch, address change; lists, subscriptions, consent, opt-outs; suppressions; timeline; MCP | 1, 2 | |
-| 4 | Templates, brands, media | Content routes (check, render, convert, reference), templates with versions and starters, brands, media and `/m/{key}`; MCP | 1, 2 | |
+| 1 | Content contract | Shared, pure: content schema, blocks and Markdown both ways, tags, conditions, compiler, plain text, content checks; the words of the 18 languages; addresses, languages, attributes | — | verified |
+| 2 | Email databases | Every table; encryption; the fifth access scope; create, read, settings, delete with impact; activity; operator limits; error codes; memberships, invitations, notification settings; project page, switcher, hue, shell with Settings; MCP database tools and the tool list of EM-155; `/v1/health` | — | verified |
+| 3 | People | Contacts, tags, attributes, upsert, batch, address change; lists, subscriptions, consent, opt-outs; suppressions; timeline; MCP | 1, 2 | verified |
+| 4 | Templates, brands, media | Content routes (check, render, convert, reference), templates with versions and starters, brands, media and `/m/{key}`; MCP | 1, 2 | verified |
 | 5 | Delivery core | Adapter contract and its suite, registry, test adapter; connections, streams, senders; content versions; the queue, attempts, batches, outcomes, pacing; provider events and states; counters; the transactional route, idempotency, attachments, ceilings; the log; test messages; pre-flight; MCP | 3, 4 | |
 | 6 | Segments, bulk, import, export | Definitions, SQL, preview, engagement rules; bulk actions; CSV import with mapping and statuses; streamed exports; MCP | 3 | |
 | 7 | Amazon SES | The adapter, its events through SQS, set-up, domains, suppression list, checks; live test | 5 | |
@@ -171,7 +171,7 @@ Pieces 1 and 2 run together, then 3 and 4, then 5 with 6; 7 to 10 and 12 follow 
 | EM-001 to EM-007 (databases, settings, deletion, limits) | 2; the sample sender and test connection rows in 2, their behaviour in 5; limits by the piece that creates each record. Linked analytics database, cap, quiet hours: R11 |
 | EM-010 to EM-016, EM-020, EM-021, EM-023 (contacts) | 3; screens 14. Flows and custom events on the timeline: R11, R12 |
 | EM-017, EM-018, EM-019, EM-022, EM-024 (import, search by segment, bulk) | 6 (search and filters without a segment in 3); the confirmations a batch may ask for in 10 |
-| EM-030 to EM-037 (lists, subscriptions, consent) | 3; the confirmation message and link of EM-033 and EM-035 in 10 |
+| EM-030 to EM-037 (lists, subscriptions, consent) | 3; the confirmation message, its link and limits (EM-032, EM-033, EM-035) and the deletion of subscriptions left `pending` for 30 days in 10 |
 | EM-040 to EM-046 (preference centre, unsubscribe, public pages) | 10; the headers of EM-041 in 5 |
 | EM-050 to EM-057 (suppressions, opt-outs) | 3; bounces and complaints that suppress in 5; the CSV of EM-056 in 6; the provider's list in 7, 8, 9 |
 | EM-060 to EM-064, EM-068 (segments) | 6. EM-065 to EM-067 (signal rules): R12 |
@@ -419,3 +419,167 @@ Query keys `['email-database', id]`, `['email-databases', projectId]`. The accen
   `deliveryKindEnum` and their source columns to `notification_deliveries` (FD-006: the activity entry or
   the incident), each with a cascade.
 - The activity has a route and a tool, and no screen (piece 15 or 16).
+
+### From piece 3
+
+`docs/DECISIONS.md` 37.3 has the reasons. One column added: `email_consent_records.via_list_id` (EM-036).
+
+**The rules of every write about people** (`services/email/contacts-transaction.ts`). Run it in
+`contactTransaction(ctx, work)`, which runs again after a lost race, so `work` must do nothing outside the
+transaction; `countDay` throws in any other. **Locks go in one order**, or two writers deadlock and each loses
+a second:
+
+1. one address (`lockAddress`), when it may have no contact yet. One address a transaction: a file, or a batch of
+   provider events, is one transaction an address, in no matter which order;
+2. the contacts' rows, in one statement ordered by ID (`lockHolders` does it), before anything of theirs, their
+   suppressions included. The functions below that take a `contact` expect its row locked;
+3. rows of messages, of the contact held: a worker that holds messages first and then takes a contact is the
+   other way round. Let it commit between the two, as the claim does;
+4. figures that many people share, last and in the order of their keys: `email_list_daily` is written so by
+   `contactTransaction` itself, and `email_counters` must be too.
+
+A deletion of a list or of the database runs against that order, and the retry settles it. What deletes the
+database during a write answers `email_database_not_found`.
+
+`test/integration/email-consent-model.test.ts` plays random sequences against a small model of the rules. A piece
+that adds a way to subscribe, to leave or to suppress adds it there as a step (`INLET_MODEL_SEQUENCES=500` for more).
+
+**May this be sent?** (`suppressions.ts`)
+
+- `refusalsFor(db, database, recipients)`: for messages at hand, in their order, one query; null means yes.
+  `Recipient` is four columns of a message and `addressNormalized`. This is the check of EM-054 and EM-228, for one
+  or for a batch. Marketing and service are judged on the contact's present address. A message whose address
+  was removed answers `contact_deleted`.
+- `refusalSql({databaseId, addressHash, contactId, pausedUntil, stream, critical, listId})`: the same as an SQL
+  expression over your rows, null when it may leave, for a segment, an audience or an insert that stages.
+  `readRefusal(code)` turns it into `{reason, suppression?}`; `reason` is `state_reason` of EM-091. The frequency
+  cap and quiet hours (Release 11) are added in it.
+- `addressHash(database, {key})`: the only place that computes EM-057's hash.
+- `suppressAddress(tx, database, {address, reason, source, note?, messageId?, connectionId?, actor?, enteredAt?})`:
+  bounces and complaints (piece 5), a provider's list (7 to 9), a CSV (6). It keeps the hash
+  alone of an address known by nothing else (EM-057), and answers whether it was new. **Always pass `enteredAt`
+  for an entry read from a provider's list**: without it, a daily read would bring back what an Admin lifted.
+  Lifting a reason known by its hash alone leaves no trace of the lift, so there the provider's own entry has to be
+  removed with it, or the next read adds it again.
+  It does not take `unsubscribed_all`, which ends subscriptions too: that is `recordLeftEverything(tx, database,
+  address, proof, note?)` in `subscriptions.ts`, for a CSV or an import (6). **A complaint on a message
+  of a list** also calls `personLeaves` with the source `complaint`.
+- `lockHolders(tx, databaseId, hash, alsoId?)`: the contact an address belongs to, or belonged to.
+- `likePattern`, `writeCursor`, `readCursor`: for other lists of people. Keep the time in a cursor as PostgreSQL's text.
+
+**Subscriptions** (`subscriptions.ts`)
+
+- `subscriptionListeners`: add a function to it to hear of every change in its transaction, with `from`, `to`,
+  the `proof` (whose `actor.credentialId` is the key that caused it, EM-153) and `many` (EM-024: start no welcome
+  and no flow). Webhooks (12) send `subscription.ended` when `from` was not null: an address that takes back its
+  opt-outs goes from null to `unsubscribed`.
+- `subscribe(tx, {database, contact, list, proof, consent?, askAgain?, many?})`: everyone but the person. It
+  throws `contact_unsubscribed`, `recipient_suppressed`, or `validation_failed` for a consent not stated. A
+  subscribe form passes `askAgain: true`.
+- For the public pages (10): `personJoins` (confirming, joining, undoing; pass `alone: true` for an undo and in the
+  preference centre, where nothing else may change, EM-040), `personLeaves`, `leaveEverything`
+  (answers the lists it ended, for an undo), and `leaveByLink(tx, database, {contactId, addressHash, listId}, proof)`,
+  which does all of EM-042 but the token. A `Proof` holds the wording, the page and the reason (EM-044).
+- `chooseTracking(tx, contact, choice, proof)` in `consent.ts`.
+
+**For piece 10 to fill**
+
+- `requestConfirmation` (`subscriptions-confirmation.ts`): the row, the message and the limits of EM-032 and
+  EM-035. It does nothing yet, so `askAgain` may be repeated at will and a `pending` contact waits. `returning`
+  says the person had left. Its caller checked the suppressions.
+- `forgetIndividualTracking` (`consent.ts`), called when a `granted` is withdrawn.
+- Deleting a `pending` subscription after 30 days, with the contact a form created (EM-035): a pass of the worker,
+  through `subscriptionChanged` with `to: null`.
+- **A link sent to a former address may leave, and must not join.** Whoever reads that mailbox now may be somebody
+  else. Compare the hash in the token with the contact's `addressHash` before `personJoins` or `chooseTracking`.
+- Before it confirms, the page must find the subscription still `pending` or the confirmation `returning`: a
+  team may have taken the contact off meanwhile. A change of address deletes the unused confirmations and cancels
+  the confirmation messages still queued.
+
+**Contacts** (`contacts.ts`, `contacts-read.ts`)
+
+- An import (6) calls `writeContact(tx, ctx, database, input, {proof, many: true})` for each line, `input` parsed by
+  `contactUpsertSchema`, `proof` with the source `import`, `importId` and the stated consent in `placement` and in
+  each subscription's `consent`. 1,000 lines take one to two seconds, a transaction each.
+- `contactFilterSchema` and `contactsMatching(db, databaseId, filter)`: the condition over `email_contacts` of the
+  list, for a bulk action or an export of what a filter matches. A segment joins it here.
+- `removeContact(tx, contact)`, then `contactsRemoved(databaseId, n)`: deletion, in bulk too. It writes `skipped`
+  and `canceled` states itself (as does a change of address), on messages `pending` or `queued`: **piece 5 replaces
+  those statements by its own in `states.ts`**, with the counters. A message in `sending` loses its address and its
+  content like the others: the worker must take an address that is null for `contact_deleted`.
+- `contactTimeline`: a source added to its `union all` appears on the timeline (custom events in Release 11,
+  flow steps in 12). `readContact` is the page of a contact.
+- Not deleted with a contact: its webhook deliveries (EM-021 does not name them), which go with their log.
+
+**Lists** (`lists.ts`): `findList(db, databaseId, idOrKey)`. `listUses` is the seam of `list_in_use`: Release 11
+changes it alone, as `emailSendingsInProgress`.
+
+**Routes and tools.** Whatever names an address is a `POST` with a body, searches and cursors included.
+`contactRefSchema` names a contact in a body. MCP: `email-people-tools.ts`; `data()` puts the notice of EM-156
+before an answer.
+
+### From piece 4
+
+`docs/DECISIONS.md` 37.4 has the reasons. The column `email_senders.show_postal_address` is gone: every message
+shows the address when there is one (EM-077, EM-245).
+
+**Content** (`apps/api/src/services/email/content.ts`): everything between the pure compiler and a database.
+
+- `contentInputSchema`: content in a request, `markdown` accepted in place of `blocks`. Then
+  `stampContent(next, before)` on every save. Give the route `bodyLimit: CONTENT_BODY_LIMIT`.
+  `contentBodySchema`, `contentSchemaOut`, `presentContent(content, 'markdown')` and `checksSchema` in
+  `routes/email/content.ts` are the shapes of routes.
+- `checkEmailContent(ctx, db, database, content, {kind, senderId?, brandId?, values?})`: the content rows of
+  pre-flight with the database's attributes, lists, images, sender and brand. Piece 5 adds its rows to `checks`.
+- `compileContext(…)`: what `compileContent` needs, for inline content. It refuses unknown attributes; drop
+  `attributes` and `lists` from it to accept them (EM-070's inline content).
+- **`freezeContent(ctx, tx, database, {sendingKind, sendingId, kind, content, senderId?, brandId?, values?, tracking?})`**
+  answers the ID of a content version, with its `email_links`, or throws `content_invalid`. Idempotent. The
+  one way to write `email_content_versions`: a confirmation message (piece 10) passes `sendingKind` and `kind`
+  `confirmation` and its list's ID. It has no variants: Release 11 adds them to its input. A transaction that
+  locks anything else first takes `lockEmailDatabase(tx, databaseId)` (`databases.ts`) before it: the deletion of
+  the database locks it first, and the other order ends in a deadlock. `findTemplate(…, true)` does it.
+- `contentInvalid(message, problems, language?)`: the error, for what `renderTemplate` refuses too.
+- `readContactValues(db, databaseId, contactId)` and `contactTemplateValues(contact)`: a contact's fields by
+  tag. **For piece 5 to unify** with its own reading of contacts, in bulk.
+- `previewContent`: `renderTemplate` with inert links (EM-092). The log (EM-092's page) must do as it does.
+
+**Templates** (`services/email/templates.ts`)
+
+- The key changes at once when it is saved, not when the template is published, and requests that use the old one
+  are then refused. The interface (piece 16) saves it on purpose and does not autosave it.
+- `findTemplate(db, databaseId, idOrKey)`, then `findTemplateVersion(db, template, number?)` gives
+  `{version, frozen}`: the content with its declared `values`, and the content version. Without a number, the
+  published one, or `not_found` naming the key when there is none.
+- **The transactional route** (piece 5): check the request's values against `version.content.values` (required,
+  type), send from `frozen.id`, and set `email_templates.last_used_at`, which the deletion quotes. When the
+  request names another sender than the default, call `freezeContent` with `version.content.content`, the
+  sender, `sendingKind: 'transactional'`, the template's ID and `templateCompile(purpose, version.content)`:
+  the same pair answers the same row afterwards. Refuse a template whose purpose is not `transactional`.
+- A template that asks to be counted has `trackClicks` or `trackOpens` at `total` in its content version.
+- A sender's change shows as `updateAvailable` on templates by itself. Deleting the default sender of a stream
+  is refused by its foreign key.
+- Release 12: a flow that uses a template refuses its deletion, in `deleteTemplate`.
+
+**Brands** (`brands.ts`): `loadBrand(ctx, db, database, named, ofSender)`, which `compileContext` calls. A brand named
+and gone is `not_found`; a sender's gone meanwhile is the default look.
+
+**Media** (`media.ts`, `media-images.ts`): `uploadMedia`, `processMedia(bytes)`. An attachment taken from the
+library is copied to a key of its own. `usesOf` lists what may show a file: something new that holds
+content, such as an issue, is added there. It calls a file sent when what a content version was frozen for has a
+message or a row in `email_counters`: piece 5 counts under the template's ID, which stays when the messages go.
+
+**A null character** in an ID, a search or a cursor is answered `400 validation_failed` on every route, by the error
+handler. Text that is stored still goes through `sanitizeText`, which removes it.
+
+**Public addresses**: `emailPublicUrl(ctx, database, path)` (`public-url.ts`). Build every public address of
+an email database with it. It uses the link domain once `linkDomainVerifiedAt` is set, so piece 9 only sets
+that, and its proxy must forward `/m/`. Addresses already written in a content keep their host.
+
+**The interface** (piece 16): say beside the button that a file added is public. Autosave with `PATCH
+…/templates/{id}` and the `revision` of the last answer. Show `html` in `<iframe sandbox srcdoc>`; loading the
+images of a preview is a request to whatever host they are on.
+
+**Left out**: the newsletter of a template (Release 11), the survey starter (Release 12), a preview of a brand
+not saved yet, starters in the other fourteen languages. Publishing a template writes no activity entry,
+since EM-120 does not list it: the version has its author and its time.

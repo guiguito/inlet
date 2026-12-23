@@ -20,6 +20,7 @@ const READS: [string, string, SQL][] = [
   ['a contact’s messages (EM-020)', 'email_messages_contact_idx', messages(sql`contact_id = 'ctc_1'`)],
   ['contacts by creation (EM-019)', 'email_contacts_created_idx', sql`select id from email_contacts where email_database_id = ${D} ${newest}`],
   ['contacts by last message (EM-019)', 'email_contacts_last_message_idx', sql`select id from email_contacts where email_database_id = ${D} order by last_message_at desc nulls last, id desc limit 50`],
+  ['the tags of a database (EM-019)', 'email_contact_tags_tag_idx', sql`select tag_normalized, min(tag), count(*) from email_contact_tags where email_database_id = ${D} group by tag_normalized order by tag_normalized limit 50`],
   ['the activity (EM-120)', 'email_activity_db_idx', sql`select id from email_activity where email_database_id = ${D} order by id desc limit 50`],
   ['suppressions (EM-056)', 'email_suppressions_created_idx', sql`select reason from email_suppressions where email_database_id = ${D} order by created_at desc limit 50`],
   ['imports (EM-017)', 'email_imports_db_idx', sql`select id from email_imports where email_database_id = ${D} order by created_at desc limit 50`],

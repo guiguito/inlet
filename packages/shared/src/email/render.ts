@@ -43,6 +43,9 @@ export interface RenderOptions {
   trackedLinks?: Readonly<Record<number, string>> | undefined;
 }
 
+/** What the values may add to one message: a long one repeated ten thousand times would exhaust memory. */
+const VALUES_MAX = 4_000_000;
+
 export type RenderResult = { ok: true; message: RenderedMessage } | { ok: false; problems: ContentProblem[] };
 
 function escapeValue(text: string, as: Escape): string {
@@ -68,8 +71,17 @@ export function renderTemplate(template: CompiledTemplate, values: TemplateValue
   const get = (ref: string): TagValue => (Object.hasOwn(template.constants, ref) ? template.constants[ref] : Object.hasOwn(values, ref) ? values[ref] : undefined);
   const strict = template.kind === 'transactional' || template.kind === 'confirmation';
   let path = '';
-  const refuse = (code: 'address_missing' | 'address_refused', ref: string, message: string) => {
+  let added = 0;
+  const refuse = (code: 'address_missing' | 'address_refused' | 'html_too_large', ref: string, message: string) => {
     if (!problems.some((one) => one.path === ref)) problems.push({ code, path: ref, message: `${message} It is used in the ${path}.` });
+  };
+
+  /** What a value adds, until all of them have added too much. */
+  const bounded = (ref: string, text: string): string => {
+    added += text.length;
+    if (added <= VALUES_MAX) return text;
+    refuse('html_too_large', ref, `${ref} and the other values make the message too large.`);
+    return '';
   };
 
   const address = (ref: string, fallback: string | undefined): string | null => {
@@ -88,12 +100,12 @@ export function renderTemplate(template: CompiledTemplate, values: TemplateValue
       else if ('value' in part) {
         const text = valueText(get(part.value)) || (part.fallback ?? '');
         if (text === '' && isLinkTag(part.value)) refuse('address_missing', part.value, `${part.value} has no address.`);
-        out += escapeValue(text, part.as);
+        out += bounded(part.value, escapeValue(text, part.as));
       } else if ('address' in part) {
         const safe = address(part.address, part.fallback);
         // Without its address a link is its text. The space keeps the attributes around it apart.
         if (safe === null) out += part.in === 'html' ? ' ' : '';
-        else out += part.before + (part.in === 'html' ? escapeHtml(safe) : safe) + part.after;
+        else out += part.before + bounded(part.address, part.in === 'html' ? escapeHtml(safe) : safe) + part.after;
       } else if ('link' in part) {
         const tracked = template.links[part.link]?.trackable ? options.trackedLinks?.[part.link] : undefined;
         out += tracked === undefined ? run(part.parts) : part.in === 'html' ? escapeHtml(tracked) : tracked;

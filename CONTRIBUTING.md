@@ -236,7 +236,8 @@ host's loopback. Run the client on another machine to keep its CPU out of the fi
 npm run openapi
 ```
 
-Commit the result alongside a route or schema change.
+Commit the result alongside a route or schema change. It reads nothing of your `.env`, so it is the same
+on every machine.
 
 ## Publishing `inlet-sdk`
 

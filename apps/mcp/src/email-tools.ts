@@ -2,6 +2,8 @@ import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { InletClient, InletError } from './client.js';
+import { registerEmailContentTools } from './email-content-tools.js';
+import { registerEmailPeopleTools } from './email-people-tools.js';
 
 /**
  * The Email tool surface (Email PRD 8.3, EM-154 to EM-156): the database tools of piece 2. Later
@@ -143,4 +145,8 @@ export function registerEmailTools(server: McpServer, client: InletClient): void
         return json(await client.request('DELETE', `/v1/email-databases/${id}`));
       }),
   );
+
+  registerEmailPeopleTools(server, client);
+
+  registerEmailContentTools(server, client);
 }

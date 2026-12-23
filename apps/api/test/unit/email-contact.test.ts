@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { attributesPatchSchema, attributesSchema, attributeType, brandSchema, DEFAULT_BRAND, mergeAttributes, normalizeAddress, senderSchema, tagsSchema } from '@inlet/shared/email';
+import { attributesPatchSchema, attributesSchema, attributeType, brandSchema, contactNameSchema, contactUserIdSchema, DEFAULT_BRAND, mergeAttributes, normalizeAddress, senderSchema, tagsSchema } from '@inlet/shared/email';
 
 describe('EM-011: addresses', () => {
   it.each([
@@ -20,6 +20,19 @@ describe('EM-011: addresses', () => {
 
   it('accepts 254 characters', () => {
     expect(normalizeAddress(`${'a'.repeat(242)}@example.com`)?.address).toHaveLength(254);
+  });
+});
+
+describe('EM-012, EM-010: user IDs and names', () => {
+  it('takes an opaque ID as it is, and refuses one that stands for nobody or could not be stored', () => {
+    for (const id of ['u1', ' u 1 ', 'é'.repeat(128)]) expect(contactUserIdSchema.parse(id)).toBe(id);
+    for (const id of ['', ' ', 'NULL', '0', 'anonymous', '00000000-0000-0000-0000-000000000000', 'x'.repeat(129), 'a\u0000b', 'a\nb', 'a\uD800b']) expect(contactUserIdSchema.safeParse(id).success, JSON.stringify(id)).toBe(false);
+  });
+
+  it('keeps a name on one line, and none when nothing is left', () => {
+    expect(contactNameSchema.parse('  Ada\r\nBcc: x\u2028y ')).toBe('Ada Bcc: x y');
+    expect(contactNameSchema.parse(' \n ')).toBeNull();
+    expect(contactNameSchema.safeParse('x'.repeat(201)).success).toBe(false);
   });
 });
 

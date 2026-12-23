@@ -50,7 +50,14 @@ import { configRoutes } from './routes/config.js';
 import { configDraftRoutes } from './routes/config-draft.js';
 import { configPublishRoutes } from './routes/config-publish.js';
 import { configFetchRoutes } from './routes/config-fetch.js';
+import { emailBrandRoutes } from './routes/email/brands.js';
+import { emailContentRoutes } from './routes/email/content.js';
+import { emailContactRoutes } from './routes/email/contacts.js';
 import { emailDatabaseRoutes } from './routes/email/databases.js';
+import { emailListRoutes } from './routes/email/lists.js';
+import { emailSuppressionRoutes } from './routes/email/suppressions.js';
+import { emailMediaRoutes, publicMediaRoute } from './routes/email/media.js';
+import { emailTemplateRoutes } from './routes/email/templates.js';
 import { erasureRoutes } from './routes/erasures.js';
 import { requireAnalyticsDatabase, requireConfigDatabase, requireCrashDatabase, requireEmailDatabase } from './services/access.js';
 import { mcpRoutes } from './routes/mcp.js';
@@ -191,6 +198,15 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
       );
       // Email, Release 10: email databases (EM-001 to EM-006, EM-120).
       await v1.register(emailDatabaseRoutes(ctx));
+      // Contacts, lists with their subscriptions, and suppressions (EM-010 to EM-037, EM-050 to EM-057).
+      await v1.register(emailContactRoutes(ctx));
+      await v1.register(emailListRoutes(ctx));
+      await v1.register(emailSuppressionRoutes(ctx));
+      // Content, templates, brands and media (EM-400 to EM-441).
+      await v1.register(emailContentRoutes(ctx));
+      await v1.register(emailTemplateRoutes(ctx));
+      await v1.register(emailBrandRoutes(ctx));
+      await v1.register(emailMediaRoutes(ctx));
       // And a fifth time for email databases (EM-121). Their messages carry no content either (EM-122).
       await v1.register(
         slackNotificationRoutes(ctx, async (principal, databaseId) => {
@@ -203,6 +219,8 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
     { prefix: '/v1' },
   );
 
+  // The files messages show, at an address without a credential (EM-431).
+  await app.register(publicMediaRoute(ctx));
   await registerSpa(app, ctx);
 
   return app;
@@ -403,6 +421,12 @@ function registerErrorHandler(app: FastifyInstance): void {
       });
     }
 
+    // U+0000, in text or in jsonb: the one character PostgreSQL stores nowhere. A schema that keeps text
+    // removes it (`sanitizeText`); in an ID, a search or a cursor it finds nothing, on every route.
+    if (error instanceof DrizzleQueryError && ['22021', '22P05'].includes((error.cause as { code?: string } | undefined)?.code ?? '')) {
+      return reply.code(400).send({ error: { code: 'validation_failed', message: 'The request holds a null character (U+0000), which stands in no text. Remove it.' } });
+    }
+
     const mapped = mapFrameworkError(error as FastifyError);
     if (mapped) return reply.code(statusForErrorCode(mapped.code)).send({ error: mapped });
 
@@ -436,7 +460,7 @@ function mapFrameworkError(
     case 'FST_REQ_FILE_TOO_LARGE':
       return {
         code: 'file_too_large',
-        message: `A screenshot may be at most ${Math.floor(LIMITS.imageMaxSourceBytes / (1024 * 1024))} MB.`,
+        message: `A file may be at most ${Math.floor(LIMITS.imageMaxSourceBytes / (1024 * 1024))} MB.`,
       };
     case 'FST_ERR_CTP_INVALID_MEDIA_TYPE':
       return {

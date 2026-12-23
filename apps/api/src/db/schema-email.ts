@@ -376,6 +376,8 @@ export const emailConsentRecords = pgTable(
       .notNull()
       .references(() => emailContacts.id, { onDelete: 'cascade' }),
     listId: text('list_id'),
+    /** EM-036: the list whose "Also subscribe to" added this one. */
+    viaListId: text('via_list_id'),
     state: emailConsentStateEnum('state').notNull(),
     source: emailSourceEnum('source').notNull(),
     /** Where on a public page, or what a request stated ("where" of EM-033, EM-018). */
@@ -763,9 +765,8 @@ export const emailSenders = pgTable(
     /** Normalised, to find its domain's row, its pause and its warm-up. */
     fromDomain: text('from_domain').notNull(),
     replyTo: text('reply_to'),
+    /** EM-077, EM-245: every message shows it when there is one; a marketing message must have it. */
     postalAddress: text('postal_address'),
-    /** EM-077: whether a transactional message shows it. Marketing and service always do. */
-    showPostalAddress: boolean('show_postal_address').notNull().default(false),
     brandId: text('brand_id').references(() => emailBrands.id, { onDelete: 'set null' }),
     /** EM-201: the sample sender serves the test connection only. */
     sample: boolean('sample').notNull().default(false),

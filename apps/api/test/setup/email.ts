@@ -61,3 +61,26 @@ export async function emailRowCounts(db: Db): Promise<Record<string, number>> {
   for (const { name } of tables.rows) counts[name] = Number((await db.execute<{ n: string }>(sql`select count(*) as n from ${sql.identifier(name)}`)).rows[0]!.n);
   return counts;
 }
+
+type Answer = { statusCode: number; body: string; json: () => any };
+type Call = (method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, body?: unknown) => Promise<Answer>;
+
+/** What tests of an email database do all the time, through `call`, which adds the database's path. */
+export function emailPeople(call: Call) {
+  const ok = async (response: Promise<Answer>) => {
+    const answer = await response;
+    if (answer.statusCode >= 300) throw new Error(`${answer.statusCode}: ${answer.body}`);
+    return answer.json();
+  };
+  return {
+    upsert: (contact: Record<string, unknown>) => ok(call('POST', '/contacts', contact)),
+    batch: (contacts: Record<string, unknown>[]) => ok(call('POST', '/contacts/batch', { contacts })),
+    find: (who: Record<string, unknown>) => ok(call('POST', '/contacts/find', who)),
+    search: (filter: Record<string, unknown> = {}) => ok(call('POST', '/contacts/search', filter)),
+    list: (list: Record<string, unknown>) => ok(call('POST', '/lists', list)),
+    lists: async () => (await ok(call('GET', '/lists'))).lists,
+    subscribe: (listId: string, change: Record<string, unknown>) => ok(call('POST', `/lists/${listId}/subscriptions`, change)),
+    suppressions: (filter: Record<string, unknown> = {}) => ok(call('POST', '/suppressions/search', filter)),
+    activity: async () => (await ok(call('GET', '/activity'))).activity,
+  };
+}

@@ -71,7 +71,8 @@ const cleanButton = <T extends Button>(button: T): T => {
 };
 const blockList: z.ZodType<Block[]> = z.lazy(() => z.array(blockSchema));
 
-const blockSchema: z.ZodType<Block> = z.discriminatedUnion('type', [
+/** One block. Exported so that the API's document can name it: a block holds blocks. */
+export const blockSchema: z.ZodType<Block> = z.discriminatedUnion('type', [
   z.object({ type: z.literal('heading'), level: z.union([z.literal(1), z.literal(2), z.literal(3)]), text: oneLine }),
   z.object({ type: z.literal('text'), text: lines }),
   z.object({ type: z.literal('image'), src: oneLine, alt: oneLine, href: oneLine.optional(), untracked: z.boolean().optional() }).overwrite(flag),

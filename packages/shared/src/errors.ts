@@ -215,6 +215,9 @@ export type ErrorDetail = {
   questionId?: string;
   /** Dotted request path when the problem is with a request field. */
   path?: string;
+  /** Where in the text at `path`, counted from 1, when the problem is with email content (EM-407). */
+  line?: number;
+  column?: number;
   code: string;
   message: string;
 };

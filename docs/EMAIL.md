@@ -157,6 +157,41 @@ The `:::html` block takes less: text, tables, images and links with inline style
 no negative margin, no attribute twice, and every element it opens closed, so that it cannot change the
 message around it.
 
+### Images
+
+Add an image to the library of the email database, and write the address it gets. In the examples of this
+guide, `BASE` is your deployment, `EMAIL` the ID of an email database and `KEY` a secret server key:
+
+```bash
+BASE=https://inlet.example.com  EMAIL=eml_…  KEY=isk_…
+
+curl -s -X POST "$BASE/v1/email-databases/$EMAIL/media" -H "Authorization: Bearer $KEY" \
+  -F file=@harbour.jpg -F 'alternativeText=The harbour at dawn'
+# { "id": "med_…", "url": "https://inlet.example.com/m/Zk3…", "width": 1200, "height": 675, … }
+```
+
+```text
+![The harbour at dawn](https://inlet.example.com/m/Zk3…)
+```
+
+**A file added to the library is public.** It is shown to whoever has its address, without signing in,
+since a mail client signs in nowhere. Nobody can guess the address.
+
+| You send, at most 10 MB, 25 megapixels and 16,383 pixels on a side | It is stored as |
+| --- | --- |
+| PNG, JPEG | The same, no wider than 1,200 pixels |
+| WebP, which Outlook does not show | JPEG, or PNG when it is transparent |
+| SVG | A PNG drawn at twice the size it declares, so that it is sharp on every screen |
+| Animated GIF | The same frames at the same size |
+
+Metadata, such as where a photo was taken, is removed. An SVG must stand by itself: one with text (its
+font is not on the server: convert it to outlines), HTML, entities, or a picture that is not a PNG or JPEG
+embedded in it is refused, and so is one that takes more than ten seconds to draw. SVG files are drawn one
+at a time: when twenty are waiting, the next is answered `rate_limit_exceeded`. Only a GIF may be animated.
+
+An image from another site works too, by its whole address. Reading a file of the library says where it is
+used. Deleting one that messages already sent show makes it disappear from them, so that asks for its name.
+
 ### Checks
 
 Content is checked when it is saved and before it is sent. Each check passes, warns or fails, and says
@@ -184,3 +219,190 @@ Hebrew and other scripts are laid out from right to left.
 
 The words are in `packages/shared/src/email/words/`, one file per language. A missing string does not
 build. To withdraw a language, remove its line from `WORDS` in `words.ts`.
+
+## Templates
+
+A template is content saved under a key, which your backend names. Create one from a starter, publish it,
+and see it as a reader will:
+
+```bash
+API="$BASE/v1/email-databases/$EMAIL"; AUTH="Authorization: Bearer $KEY"; JSON='content-type: application/json'
+
+curl -s -X POST "$API/templates" -H "$AUTH" -H "$JSON" -d '{"starter": "receipt"}'
+curl -s -X POST "$API/templates/receipt/publish" -H "$AUTH" -H "$JSON" -d '{"revision": 0}'
+curl -s -X POST "$API/content/render" -H "$AUTH" -H "$JSON" \
+  -d '{"templateId": "receipt", "version": 1, "values": {"order": "B-7", "total": "12.00 EUR"}}'
+```
+
+**A draft and versions.** You edit a draft, and nothing sends from it. Publishing makes a version that
+never changes, and the latest published one is what is sent. Any version can be read, previewed, compared
+and restored, which publishes it again as a new version.
+
+**A revision protects your work.** Every save sends the `revision` it read. When somebody saved since, it is
+refused with `stale_revision` and nothing is lost: read the template again and keep a copy of your text.
+The name, the description and the key are saved with the draft and change at once: requests that use the old
+key are refused from then on.
+A draft with problems is saved all the same, and says where each is. It cannot be published.
+
+**Values.** A template for transactional messages declares what a request gives it: a key, a type
+(`string`, `number`, `boolean`, `instant`), whether it is required, and an example, which previews use.
+`{{value.order}}` reads the value `order`. A tag that no value declares is a problem.
+
+**The purpose** (`transactional`, `campaign`, `newsletter`, `flow`) is chosen once. It decides which tags
+mean something, and only a transactional template has values and its own tracking: `clicks` and `opens`,
+counted in total and off by default. Campaigns and newsletters are sent from Release 11, flows from
+Release 12; their templates can be prepared now.
+
+**Deleting** a transactional template asks for its key. Requests that name it are refused afterwards.
+Messages already sent or waiting keep their content.
+
+### Starters
+
+`product-launch`, `founder-note`, `targeted-offer`, `win-back`, `weekly-digest`, `receipt`,
+`security-alert`, `welcome` and `bug-fixed`. They are written in English, French, German and Spanish, and
+created in the default language of the email database; in another language you get the English text to
+translate. Replace their facts and their `example.com` addresses.
+
+### Previews
+
+`POST …/content/render` takes `content`, or `templateId` with an optional `version`, and answers the
+subject, the preheader, the HTML and the plain text of one message, made by the code that sends. Fill it
+with a contact (`contactId`), with fields you type (`contact`), or with neither: a sample contact named Ada
+Lovelace. `emptyValues` lists the tags that stay empty for that reader.
+
+The links that act for a reader, to unsubscribe, to confirm, to change preferences, lead nowhere in a
+preview, so that nobody can answer in someone's place.
+
+## Brands
+
+A brand is the look of your messages. A name is enough to begin:
+
+```bash
+curl -s -X POST "$API/brands" -H "$AUTH" -H "$JSON" -d '{
+  "name": "Harbour",
+  "logoMediaId": "med_…",
+  "light": {"accent": "#0F766E", "background": "#F4F4F5", "surface": "#FFFFFF", "text": "#18181B"},
+  "footerText": {"en": "Made by the sea in Brest."},
+  "links": [{"kind": "website", "url": "https://harbour.example"}]
+}'
+```
+
+It also holds an icon for public pages, the colours of dark screens (`dark`), `typeface` (`sans`, `serif`,
+`mono`), `headerAlign` (`start`, `center`), `cornerRadius` (`sharp`, `soft`, `round`) and `sentWithInlet`,
+off by default. A colour that could not be read on what is behind it is replaced by black or white where it
+colours text. The footer text and the links stand under marketing and service messages, not under receipts.
+
+Preview one with `brandId` in `/content/render`. A message takes the brand of its sender.
+
+**Changing a brand changes nothing you published.** Drafts and previews show the new look at once. A
+template that was published says `updateAvailable`; restore its published version to send with the new look,
+or publish your draft. The same goes for a change of the sender.
+
+## Contacts
+
+One person is one contact, at one address. A backend creates it, or updates it, with one request:
+
+```bash
+curl -s -X POST "$API/contacts" -H "$AUTH" -H "$JSON" -d '{
+  "address": "ada@example.com",
+  "userId": "user_1842",
+  "firstName": "Ada",
+  "language": "fr",
+  "attributes": {"plan": "pro", "seats": 5, "renews_at": "2027-03-01T00:00:00Z"},
+  "tags": {"add": ["beta"]},
+  "subscriptions": [{"list": "product-updates"}]
+}'
+```
+
+The answer holds the contact, `outcome` (`created`, `updated` or `unchanged`) and, for each list named, the
+state it is in now: here `pending`, since the list "Product updates" asks the person to confirm. The same
+request can be sent again: what is already so stays so.
+
+- **A field you leave out does not change.** `null` clears it. Attributes merge key by key, and `null`
+  removes one. `tags` takes `add` and `remove`, or `set` to replace them all.
+- **`userId` is your own ID of the person**, the one you give the SDK. It ties the contact to their crash
+  reports, their submissions and their usage profile, and one contact at most holds it.
+- **Subscriptions, and the choice about tracking, change only when you name them.**
+- **An address goes in a body, never in a URL**, so that no proxy writes it to a log. That is why searching is
+  `POST /contacts/search` and finding one person `POST /contacts/find`.
+
+`POST /contacts/batch` takes up to 1,000 of these in `{"contacts": [...]}`. Each succeeds or fails alone, and
+the answer says which. A batch sends no message to anybody.
+
+An attribute is a text of 500 characters at most, a number, `true` or `false`, or a date with its time. A
+contact holds 100 of them and 50 tags; a database, 500 different attribute names.
+
+### When a person changes address
+
+The user ID says it is the same person. Sending their user ID with another address is refused with
+`address_change_required`, because it is as often a mistake as a change. Say which:
+
+```json
+{ "userId": "user_1842", "address": "ada@new.example", "changeAddress": true }
+```
+
+What the person had left or complained about follows them to the new address, so changing it is no way
+round an unsubscribe. Lists that ask for a confirmation wait for the new address to confirm. If another
+contact has that address, the answer is `contact_conflict` with both IDs: contacts are not merged. Decide
+which to keep, or give one the user ID with `moveUserId: true`.
+
+## Lists and consent
+
+A list is something a person agrees to receive. Every marketing message is sent under one list, and
+unsubscribing leaves that list.
+
+| Setting | What it does |
+| --- | --- |
+| `key` | What your code and your conditions call the list. It cannot change |
+| `name`, `description`, `translations` | What people read in the preference centre, in each language you write |
+| `public` | Anyone can join it in the preference centre. Otherwise only you add people, and they can leave |
+| `doubleOptIn` | On unless you turn it off. The person confirms by a message, which proves that the address is theirs |
+| `alsoSubscribeTo` | Other lists that new subscribers of this one join at the same time |
+| `senderId` | Who its messages come from |
+
+A contact on a list is in one of three states: `pending` until they confirm, `subscribed`, or `unsubscribed`.
+To change one contact:
+
+```bash
+curl -s -X POST "$API/lists/lst_…/subscriptions" -H "$AUTH" -H "$JSON" \
+  -d '{"address": "ada@example.com", "state": "subscribed", "consent": "Ticked at checkout, address confirmed by link"}'
+```
+
+`consent` says where the person already agreed and confirmed. It is kept as the proof, and no confirmation
+is sent. Without it, a list with double opt-in answers `pending`.
+
+**Only the person undoes their own unsubscribe.** A request, a batch or a key that tries is answered
+`contact_unsubscribed`, even after the contact was deleted and created again. `askAgain: true` asks them.
+
+| `state` | Use it when | Can you put them back? |
+| --- | --- | --- |
+| `unsubscribed` | The person asked you to stop | No, only they can |
+| `removed` | You added them by mistake | Yes |
+
+Every change is recorded with when, how and by whom, in `consent` when you read the contact. That is what to
+show if somebody asks why they received a message.
+
+## Addresses you must not write to
+
+A suppression stops mail to an address, whatever the list and whether or not it is a contact. When there are
+several reasons, the strongest applies.
+
+| Reason | How it comes | Marketing | Service | Transactional | Critical |
+| --- | --- | --- | --- | --- | --- |
+| `hard_bounce` | The address does not exist, or refused for good | Stopped | Stopped | Stopped | Stopped |
+| `complaint` | The person reported a message as spam | Stopped | Stopped | Stopped | Sent |
+| `manual` | Your team decided | Stopped | Stopped | Stopped | Sent |
+| `unsubscribed_all` | The person left everything | Stopped | Stopped | Sent | Sent |
+
+```bash
+curl -s -X POST "$API/suppressions" -H "$AUTH" -H "$JSON" -d '{"address": "ada@example.com", "note": "Asked by phone"}'
+curl -s -X POST "$API/suppressions/search" -H "$AUTH" -H "$JSON" -d '{"reason": "complaint"}'
+curl -s -X POST "$API/suppressions/remove" -H "$AUTH" -H "$JSON" -d '{"address": "ada@example.com", "reason": "manual"}'
+```
+
+An Admin lifts a suppression, one reason at a time. Lifting `hard_bounce` or `complaint` needs the address
+again in `confirm`: writing to an address that refused, or to a person who complained, harms the delivery of
+all your other mail. Nobody lifts `unsubscribed_all` but the person.
+
+**Deleting a contact does not delete these.** Inlet remembers what an address left and why it is suppressed,
+so that creating it again cannot subscribe it. To forget a person entirely, erase the address.

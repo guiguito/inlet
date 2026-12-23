@@ -50,17 +50,17 @@ This page specifies what is written and how it is published. The first half is t
 - **EM-416:** The plain-text part shall be derived from the blocks, with headings, lists, buttons and link addresses readable, and may be written by hand per edition. A hand-written part stays as it is when the body changes, and pre-flight says that it does.
 
 ### 3.3 Templates and Brands
-- **EM-420:** A template shall have an ID prefixed `tpl_`, a key for use by a backend, a name, a description, a purpose — campaign, newsletter, flow or transactional —, a format, content in each language, and for transactional ones the values it expects with their types, whether each is required, and an example. It may belong to one newsletter.
-- **EM-421:** Saving a template shall create a draft; publishing shall create an immutable version. A transactional request uses the published version unless it names one, so that an edit in progress never reaches a customer. Any version can be read, compared, previewed and restored.
+- **EM-420:** A template shall have an ID prefixed `tpl_`, a key for use by a backend, a name, a description, a purpose — campaign, newsletter, flow or transactional —, a format, content in each language, and for transactional ones the values it expects with their types, whether each is required, and an example. It may belong to one newsletter. The purpose is chosen at creation and does not change. The key, the name and the description are not part of a version: changing them takes effect at once.
+- **EM-421:** Saving a template shall create a draft; publishing shall create an immutable version. A transactional request uses the published version unless it names one, so that an edit in progress never reaches a customer. Any version can be read, compared, previewed and restored. Restoring publishes the version's content as a new version; the draft follows when it had no unpublished change and is kept otherwise.
 - **EM-422:** Using a template in an issue, a campaign or a flow step shall copy its content. Later changes to either leave the other as it is. An issue, a campaign or a sent message can be saved as a template.
-- **EM-423:** A new email database shall offer starter templates in its default language, added when chosen: a product launch, a plain note from the founder, a targeted offer, a win-back, a weekly digest, a receipt, a security alert, a welcome, a "your bug is fixed" note and, from Release 12, a one-question survey.
+- **EM-423:** A new email database shall offer starter templates in its default language, added when chosen: a product launch, a plain note from the founder, a targeted offer, a win-back, a weekly digest, a receipt, a security alert, a welcome, a "your bug is fixed" note and, from Release 12, a one-question survey. A starter that is not written in the default language is added in English, to translate.
 - **EM-424:** Deleting a template a flow or a recent transactional request uses shall say so. Templates a flow uses cannot be deleted until it is replaced there; a transactional template asks for its key.
 - **EM-425:** A brand shall have a name, a logo, an icon, an accent, background, surface and text colours for light and dark, a type choice (sans, serif or mono), a header alignment, a corner radius, links to a website and social profiles, a footer text per language, and whether messages say they were sent with Inlet, off by default. Senders and newsletters use a brand. Every one of these fields is editable and visible in messages and pages.
 
 ### 3.4 Media
-- **EM-430:** Media shall be uploaded to object storage through the platform's pipeline: PNG, JPEG, WebP, GIF or SVG, up to 10 MB, validated by content, scanned where the deployment scans, and stripped of metadata. Images are re-encoded no wider than 1,200 pixels, WebP as PNG or JPEG since Outlook does not show it, an SVG drawn to PNG, and an animated GIF kept as it is.
+- **EM-430:** Media shall be uploaded to object storage through the platform's pipeline: PNG, JPEG, WebP, GIF or SVG, up to 10 MB, validated by content, scanned where the deployment scans, and stripped of metadata. Images are re-encoded no wider than 1,200 pixels, WebP as PNG or JPEG since Outlook does not show it, an SVG drawn to PNG, and an animated GIF kept as it is. An image has at most 25 megapixels and 16,383 pixels on a side. Only a GIF may be animated. An SVG is drawn at twice the size it declares; one that holds text, HTML, entities, or a picture other than an embedded PNG or JPEG is refused, as is one that takes more than ten seconds to draw.
 - **EM-431:** Media shall be served from an unguessable address on the link domain, without a credential, cached for long and never executable. The interface shall say that a file added to a message is public.
-- **EM-432:** The library shall list, search and show where each file is used. Deleting a file used by something sent warns that it will disappear from those messages. Alternative text is kept per file and per use.
+- **EM-432:** The library shall list, search and show where each file is used. Deleting a file used by something sent warns that it will disappear from those messages. Alternative text is kept per file and per use. Content given in the request of a single message is not searched.
 - **EM-433:** Image addresses in messages shall always be absolute. An image from another host is allowed, with a pre-flight warning when its address is plain HTTP.
 
 ### 3.5 Checks, Previews and Tests
@@ -132,7 +132,7 @@ This page specifies what is written and how it is published. The first half is t
 ## 4. API Contract Direction
 Under `/v1/email-databases/{id}`:
 - `/content/check`, `/content/render`, `/content/convert` (between blocks and Markdown), `/content/reference`
-- `/templates`, `/templates/{templateId}`, `/publish`, `/versions`, `/versions/{number}/restore`
+- `/templates`, `/templates/{templateId}`, `/publish`, `/versions`, `/versions/{number}/restore`, `/compare`
 - `/brands`, `/media`
 - `/newsletters`, `/newsletters/{newsletterId}`, `/report`
 - `/newsletters/{newsletterId}/issues`, `/issues/{issueId}`, `/duplicate`, `/publish-web`

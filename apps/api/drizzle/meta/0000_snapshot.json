@@ -1,5 +1,5 @@
 {
-  "id": "9175718a-15e1-4171-bb54-cc32121f63f0",
+  "id": "fc73b669-1711-4c27-a72c-d6d87d440077",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -6448,6 +6448,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "via_list_id": {
+          "name": "via_list_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "state": {
           "name": "state",
           "type": "inlet_email_consent_state",
@@ -10601,13 +10607,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
-        },
-        "show_postal_address": {
-          "name": "show_postal_address",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
         },
         "brand_id": {
           "name": "brand_id",

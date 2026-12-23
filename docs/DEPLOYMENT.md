@@ -364,13 +364,14 @@ location / {
     proxy_set_header   Host $host;
     proxy_set_header   X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header   X-Forwarded-Proto $scheme;
-    client_max_body_size 12m;   # screenshots are accepted up to 10 MB
+    client_max_body_size 25m;   # a batch of email contacts holds up to 24 MB, a screenshot 10 MB
 }
 ```
 
 That `client_max_body_size` matters. The default of 1 MB rejects most phone
 screenshots before they reach Inlet, and the respondent sees a proxy error rather than
-Inlet's own message.
+Inlet's own message. 25 MB is just above the most Inlet takes in one request, so whatever is
+too large is refused by Inlet, which says why.
 
 **Name the proxy, for analytics too.** Behind a trusted proxy, analytics ingest applies a
 generous ceiling of 6,000 requests a minute per client address
@@ -382,6 +383,10 @@ proxy is also what makes Inlet believe a country header (below).
 
 The config fetch has a ceiling of its own, `INLET_LIMIT_CONFIG_PER_ADDRESS_PER_MINUTE`, under
 the same rule ([The config fetch](#the-config-fetch)).
+
+**Email needs the proxy to pass `/m/`** besides the interface and `/v1`: the images of messages are served
+there, to anyone who has their address. Put no sign-in in front of it, and leave its `Cache-Control` as it
+is, so that a CDN or the proxy can keep the files. The location above passes everything already.
 
 **Do not add CORS headers at the proxy.** Inlet sets them itself, on crash ingest, analytics
 ingest and the config fetch (`POST` only), the four feedback collection routes and `/v1/health`, so that the
@@ -454,7 +459,7 @@ docker compose --profile malware-scanning up -d
 Then set `INLET_CLAMAV_HOST=clamav`. Give it a few minutes on first start — it
 downloads virus definitions before it accepts connections.
 
-An infected upload is refused with `malware_detected` and never stored. If the scanner
+The images added to an email database are scanned in the same way. An infected upload is refused with `malware_detected` and never stored. If the scanner
 is unreachable, the default is to accept the upload and record `scanStatus: "error"` on
 it; set `INLET_MALWARE_SCAN_REQUIRED=true` to refuse instead.
 
@@ -804,7 +809,7 @@ different.
 | | Holds | Lose it and |
 | --- | --- | --- |
 | PostgreSQL | Accounts, projects, forms and every version, responses, crash reports, config drafts, versions and reach counts, API key hashes, settings | Everything is gone |
-| Object storage | Screenshot files and hosted form logos | Responses survive with broken screenshot links |
+| Object storage | Screenshot files, hosted form logos and the images of email messages | Responses survive with broken screenshot links, and messages already sent lose their images |
 | ClickHouse, with analytics | Analytics events and the installation records derived from them | Charts, funnels and cohorts start again from empty; everything else is untouched. See [Analytics → Backups](#backups) |
 | `INLET_SESSION_SECRET` | Nothing, but it signs sessions | Everyone is signed out |
 | `INLET_ENCRYPTION_KEY` | Nothing, but it opens the credentials stored in PostgreSQL | Mail provider keys and webhook secrets are entered again. See [Encryption of stored credentials](#encryption-of-stored-credentials) |
