@@ -29,6 +29,10 @@
     "./config-check": {
       "types": "./dist/config-check.d.ts",
       "default": "./dist/config-check.js"
+    },
+    "./email": {
+      "types": "./dist/email/index.d.ts",
+      "default": "./dist/email/index.js"
     }
   },
   "scripts": {
@@ -37,6 +41,7 @@
   },
   "dependencies": {
     "ajv": "^8.20.0",
+    "parse5": "^8.1.1",
     "zod": "^4.5.4"
   },
   "devDependencies": {
