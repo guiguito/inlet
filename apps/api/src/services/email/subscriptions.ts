@@ -97,9 +97,12 @@ const leftMessage = (contact: EmailContactRow, list: EmailListRow) =>
  *
  * `consent` says where the person already agreed, and so replaces the confirmation. `askAgain`
  * asks a person who left to confirm; a subscribe form always passes it (EM-032).
+ *
+ * For an import of what an export wrote: `alone` joins this list and none it brings, since the file says
+ * itself which others the contact is on, and `since` is when they subscribed.
  */
-export async function subscribe(tx: Db, input: People & { proof: Proof; consent?: string | undefined; askAgain?: boolean | undefined; many?: boolean }): Promise<SubscriptionState> {
-  const { contact, list, proof, consent, askAgain = false, many = false, database } = input;
+export async function subscribe(tx: Db, input: People & { proof: Proof; consent?: string | undefined; askAgain?: boolean | undefined; many?: boolean; alone?: boolean; since?: Date }): Promise<SubscriptionState> {
+  const { contact, list, proof, consent, askAgain = false, many = false, alone = false, since, database } = input;
   const state = await stateOf(tx, contact.id, list.id);
   if (state === 'subscribed') return state;
   const optOuts = await optOutsOf(tx, database.id, contact.addressHash);
@@ -122,7 +125,8 @@ export async function subscribe(tx: Db, input: People & { proof: Proof; consent?
     await requestConfirmation(tx, { database, contact, list, proof, returning: false });
     return 'pending';
   }
-  await becomesSubscribed(tx, { database, contact, list, proof, confirmed: consent !== undefined, many });
+  if (alone) await subscriptionChanged(tx, { database, contact, list, to: 'subscribed', proof, many, ...(since ? { since } : {}) });
+  else await becomesSubscribed(tx, { database, contact, list, proof, confirmed: consent !== undefined, many });
   return 'subscribed';
 }
 
@@ -175,7 +179,7 @@ export async function personJoins(tx: Db, input: People & { proof: Proof; alone?
 }
 
 /** The person leaves one list: on a page, in their mail client, by a complaint, or by a request the team records (EM-031). */
-export async function personLeaves(tx: Db, input: People & { proof: Proof; many?: boolean }): Promise<boolean> {
+export async function personLeaves(tx: Db, input: People & { proof: Proof; many?: boolean; since?: Date }): Promise<boolean> {
   return subscriptionChanged(tx, { ...input, to: 'unsubscribed' });
 }
 

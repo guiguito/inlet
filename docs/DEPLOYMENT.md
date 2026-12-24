@@ -235,8 +235,8 @@ in memory on the API process (see Health and observability).
 | `INLET_EMAIL_SEGMENTS_MAX` | `200` | 1 to 2,000 | Segments in one email database |
 | `INLET_EMAIL_NEWSLETTERS_MAX` | `50` | 1 to 1,000 | Newsletters in one email database (from Release 11) |
 | `INLET_EMAIL_ACTIVE_FLOWS_MAX` | `100` | 1 to 1,000 | Active flows in one email database (from Release 12) |
-| `INLET_LIMIT_EMAIL_SEND_PER_KEY_MINUTE` | `600` | 10 to 100,000 | Transactional messages per key per minute |
-| `INLET_LIMIT_EMAIL_SEND_PER_KEY_HOUR` | `20000` | 10 to 1,000,000 | Transactional messages per key per hour |
+| `INLET_LIMIT_EMAIL_SEND_PER_KEY_MINUTE` | `600` | 10 to 100,000 | Transactional messages per key per minute, over all its email databases |
+| `INLET_LIMIT_EMAIL_SEND_PER_KEY_HOUR` | `20000` | 10 to 1,000,000 | Transactional messages per key per hour, over all its email databases |
 | `INLET_EMAIL_KEY_ADDRESSES_PER_DAY_DEFAULT` | `10000` | 1 to 10,000,000 | Different addresses a key reaches in a day, per email database, until an Admin changes it |
 | `INLET_EMAIL_KEY_ADDRESSES_PER_DAY_MAX` | `1000000` | 1 to 10,000,000 | The most an Admin may set there |
 | `INLET_EMAIL_KEY_CRITICAL_ADDRESSES_PER_DAY_DEFAULT` | `2000` | 1 to 10,000,000 | Further addresses a day for messages marked critical, until an Admin changes it |
@@ -364,13 +364,13 @@ location / {
     proxy_set_header   Host $host;
     proxy_set_header   X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header   X-Forwarded-Proto $scheme;
-    client_max_body_size 25m;   # a batch of email contacts holds up to 24 MB, a screenshot 10 MB
+    client_max_body_size 52m;   # an import of email contacts holds up to 50 MB, a batch of them 24 MB, a screenshot 10 MB
 }
 ```
 
 That `client_max_body_size` matters. The default of 1 MB rejects most phone
 screenshots before they reach Inlet, and the respondent sees a proxy error rather than
-Inlet's own message. 25 MB is just above the most Inlet takes in one request, so whatever is
+Inlet's own message. 52 MB is just above the most Inlet takes in one request, so whatever is
 too large is refused by Inlet, which says why.
 
 **Name the proxy, for analytics too.** Behind a trusted proxy, analytics ingest applies a
@@ -387,6 +387,10 @@ the same rule ([The config fetch](#the-config-fetch)).
 **Email needs the proxy to pass `/m/`** besides the interface and `/v1`: the images of messages are served
 there, to anyone who has their address. Put no sign-in in front of it, and leave its `Cache-Control` as it
 is, so that a CDN or the proxy can keep the files. The location above passes everything already.
+
+A mail provider that reports deliveries and bounces by webhook posts them to `/v1/email-provider-events/`. Put no sign-in,
+IP filter or bot check in front of it, and do not rewrite the body: Inlet checks the provider's signature over the exact bytes.
+The provider must be able to reach that address from the internet.
 
 **Do not add CORS headers at the proxy.** Inlet sets them itself, on crash ingest, analytics
 ingest and the config fetch (`POST` only), the four feedback collection routes and `/v1/health`, so that the
@@ -426,11 +430,14 @@ INLET_S3_REGION=auto
 INLET_S3_FORCE_PATH_STYLE=true
 ```
 
-Inlet installs one lifecycle rule on the bucket, to expire uploads that were never
+Inlet installs two lifecycle rules on the bucket. One expires uploads that were never
 attached to a submission. It is filtered by object *tag*, not by key prefix. If your
 provider does not support tag-filtered lifecycle rules, Inlet says so at startup
 rather than pretending: unreferenced uploads would otherwise accumulate forever, and
-you should then expire them yourself.
+you should then expire them yourself. The other drops, after a day, the parts of a large
+upload that never ended, such as a file of contacts whose server was stopped: they hold
+addresses, and no list of objects shows them. If your provider refuses that rule, set the same
+one yourself.
 
 ## The first account
 
@@ -459,7 +466,7 @@ docker compose --profile malware-scanning up -d
 Then set `INLET_CLAMAV_HOST=clamav`. Give it a few minutes on first start — it
 downloads virus definitions before it accepts connections.
 
-The images added to an email database are scanned in the same way. An infected upload is refused with `malware_detected` and never stored. If the scanner
+The images added to an email database and the attachments of messages are scanned in the same way. An infected upload is refused with `malware_detected` and never stored. If the scanner
 is unreachable, the default is to accept the upload and record `scanStatus: "error"` on
 it; set `INLET_MALWARE_SCAN_REQUIRED=true` to refuse instead.
 
@@ -610,7 +617,7 @@ ClickHouse holds the analytics events and what derives from them; PostgreSQL hol
 analytics databases themselves, their event names, funnels and cohorts. Back up both.
 
 ClickHouse backs itself up with `BACKUP DATABASE`. Into the bundled RustFS, under a prefix
-of the bucket Inlet already uses (its lifecycle rule only touches pending uploads):
+of the bucket Inlet already uses (its lifecycle rules only touch pending and unfinished uploads):
 
 ```bash
 docker compose exec clickhouse clickhouse-client --query "
@@ -864,8 +871,15 @@ database's age limit or cap in bounded steps, one runs the analytics passes, and
 the config fetch counts to PostgreSQL every ten seconds (and, every minute, when each key last
 fetched) and deletes counts older than 30 days daily. One prepares the monthly partitions of
 `email_message_events` at start and daily, and removes in batches the messages of a deleted email
-database, which can take minutes for millions of them. All are idempotent and safe across
-restarts. A shutdown waits for the Slack work in flight before closing the database pool.
+database, which can take minutes for millions of them. The email workers send the queue, read what providers report,
+check each connection every 15 minutes, and settle messages whose outcome is not known. All are idempotent and safe across
+restarts. A shutdown waits for the Slack work in flight, and for the email messages being handed to a provider, before
+closing the database pool. A call to a provider lasts 10 seconds at most, so give the container more than Docker's default
+of 10 seconds to stop: the Compose file sets `stop_grace_period: 30s`. If it is killed before, no message is lost: those whose answer was not
+written are `unknown` until the provider's events or a repeat under the same key settle them.
+
+The rate toward each mail provider is paced in memory too: run one API container, or the rate is exceeded and the provider
+answers "slow down", which delays messages without losing them.
 
 Crash ingest is rate limited per key and per crash fingerprint in memory on the API
 process. With one API container, which is what this guide deploys, that is the whole

@@ -28,6 +28,7 @@ import { contactTransaction, countDay, lockAddress } from './contacts-transactio
 import { findList } from './lists.js';
 import { personLeaves, subscribe, subscriptionChanged, takeBackOptOuts, takeOff, type SubscriptionState } from './subscriptions.js';
 import { requestConfirmation } from './subscriptions-confirmation.js';
+import { followContact, forgetRecipient } from './states.js';
 import { addressHash, optOutsOf, putInForce, readAddress } from './suppressions.js';
 
 /** Contacts: created, changed, moved to another address and deleted (EM-010 to EM-016, EM-021, EM-023, EM-024). */
@@ -210,6 +211,10 @@ async function change(tx: Db, database: EmailDatabaseRow, before: EmailContactRo
   return { outcome: changed ? 'updated' : 'unchanged', contactId: contact.id, subscriptions };
 }
 
+/** The same changes to one contact whose row the caller holds: a bulk action. */
+export const changeContact = (tx: Db, database: EmailDatabaseRow, contact: EmailContactRow, changes: { tags?: Changes['tags']; subscriptions?: (Pick<SubscriptionRequest, 'state' | 'consent'> & { list: string })[] }, by: { proof: Proof; many: boolean }): Promise<WrittenContact> =>
+  change(tx, database, contact, undefined, changes, by, undefined);
+
 type SubscriptionRequest = z.infer<typeof subscriptionRequestSchema>;
 
 /** EM-031 to EM-033: one line of `subscriptions`, or the request of the route that changes one. */
@@ -345,12 +350,7 @@ async function moveAddress(tx: Db, database: EmailDatabaseRow, before: EmailCont
   await takeBackOptOuts(tx, database, contact);
 
   await tx.delete(emailConfirmations).where(and(eq(emailConfirmations.contactId, contact.id), sql`${emailConfirmations.usedAt} is null`));
-  await tx.execute(sql`
-    update email_messages set state = 'canceled', state_reason = 'address_changed', state_at = now()
-    where contact_id = ${contact.id} and sending_kind = 'confirmation' and state in ('pending', 'queued')`);
-  await tx.execute(sql`
-    update email_messages set address = ${next.address}, address_normalized = ${next.key}, recipient_domain = ${next.key.split('@').at(-1)}
-    where contact_id = ${contact.id} and stream <> 'transactional' and state in ('pending', 'queued')`);
+  await followContact(tx, contact.id, next);
 
   const { reason } = await optOutsOf(tx, database.id, hash);
   const toConfirm = await tx
@@ -416,18 +416,7 @@ export async function deleteContact(ctx: AppContext, database: EmailDatabaseRow,
 
 /** One contact, whose row the caller holds. A bulk deletion calls it for each, then `contactsRemoved`. */
 export async function removeContact(tx: Db, contact: EmailContactRow): Promise<void> {
-  const messages = sql`select id from email_messages where contact_id = ${contact.id}`;
-  await tx.execute(sql`with gone as (delete from email_attachments where message_id in (${messages}) returning storage_key) insert into storage_purge_queue (storage_key) select storage_key from gone`);
-  await tx.execute(sql`update email_message_events set diagnostic = null where message_id in (${messages}) and diagnostic is not null`);
-  await tx.execute(sql`update email_provider_events set payload = null where message_id in (${messages}) and payload is not null`);
-  await tx.execute(sql`
-    update email_messages set
-      state_reason = case when state in ('pending', 'queued') then 'contact_deleted' else state_reason end,
-      state_at = case when state in ('pending', 'queued') then now() else state_at end,
-      state = case when state in ('pending', 'queued') then 'skipped' else state end,
-      contact_id = null, address = null, address_normalized = null, address_removed = true, recipient_name = null,
-      inline_content = null, values = null, subject = null, diagnostic = null, content_removed_at = coalesce(content_removed_at, now())
-    where contact_id = ${contact.id}`);
+  await forgetRecipient(tx, contact.id);
   const subscribed = await tx.select({ listId: emailSubscriptions.listId }).from(emailSubscriptions).where(and(eq(emailSubscriptions.contactId, contact.id), eq(emailSubscriptions.state, 'subscribed')));
   for (const { listId } of subscribed) countDay(tx, listId, 'removed');
   await tx.delete(emailContacts).where(eq(emailContacts.id, contact.id));

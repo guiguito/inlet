@@ -2,7 +2,9 @@ import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { InletClient, InletError } from './client.js';
+import { registerEmailAudienceTools } from './email-audience-tools.js';
 import { registerEmailContentTools } from './email-content-tools.js';
+import { registerEmailMessageTools } from './email-message-tools.js';
 import { registerEmailPeopleTools } from './email-people-tools.js';
 
 /**
@@ -147,6 +149,9 @@ export function registerEmailTools(server: McpServer, client: InletClient): void
   );
 
   registerEmailPeopleTools(server, client);
+  registerEmailAudienceTools(server, client);
 
   registerEmailContentTools(server, client);
+
+  registerEmailMessageTools(server, client);
 }

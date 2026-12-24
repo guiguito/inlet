@@ -1,0 +1,135 @@
+import { and, eq } from 'drizzle-orm';
+import { newId } from '@inlet/shared';
+import type { NormalizedAddress, TemplateValues } from '@inlet/shared/email';
+import type { AppContext } from '../../context.js';
+import type { Db } from '../../db/index.js';
+import { emailConnections, emailLists, emailStreamAssignments, type EmailDatabaseRow, type EmailMessageRow } from '../../db/schema.js';
+import type { Principal } from '../access.js';
+import { actorOf } from '../config-databases.js';
+import { apiError } from '../../lib/errors.js';
+import { lockEmailDatabase, TEST_MAIL_DOMAIN } from './databases.js';
+import { countKeyReach } from './key-ceilings.js';
+import { isSimulated } from './provider-clients.js';
+import { createMessage } from './states.js';
+import { addressHash, refusalsFor, type Refusal } from './suppressions.js';
+
+/**
+ * EM-150, plan "One way in": the only function that puts a message in the queue, in the transaction of
+ * what caused it. It records whose call did, and applies what holds whatever the route: suppression
+ * (EM-054), and the ceilings on what a key may reach (EM-079).
+ *
+ * Release 11 adds EM-153's here, for the automatic messages a key's call causes: none exists before it.
+ */
+
+type Kind = EmailMessageRow['sendingKind'];
+
+export type NewMessage = {
+  /** Given when something had to know it first, as the files of its attachments do. */
+  id?: string;
+  /** Whose call caused it. Null for the person's own act on a public page, and for Inlet (EM-153). */
+  causedBy: Principal | null;
+  to: NormalizedAddress;
+  recipientName?: string | null;
+  contactId: string | null;
+  sendingKind: Kind;
+  sendingId?: string | null;
+  stream: EmailMessageRow['stream'];
+  listId?: string | null;
+  labels?: string[];
+  critical?: boolean;
+  language: string | null;
+  templateId?: string | null;
+  templateVersion?: number | null;
+  /** One of the two: a frozen version, or content of this message alone. */
+  content: { versionId: string } | { inline: NonNullable<EmailMessageRow['inlineContent']> };
+  /** What the content reads and no more (EM-222), without `email` and the links, which are added when it leaves. */
+  values: TemplateValues;
+  /** The subject as rendered, for the log. Not kept when the content is not. */
+  subject?: string | null;
+  storeContent?: boolean;
+  senderId?: string | null;
+  senderAddress: string;
+  replyTo?: string | null;
+  /** Null: at once. */
+  sendAt?: Date | null;
+  /** Bound to one connection, for a diagnostic or a test. Otherwise its stream's, when it leaves (EM-201). */
+  connectionId?: string;
+  resendOf?: string | null;
+};
+
+const PRIORITY = { transactional: 1, service: 2, marketing: 3 } as const;
+
+/**
+ * Answers the message and, when nothing may be sent to this address, why: it is then in the log as
+ * `skipped` (EM-074), and it is for the caller to say so once its transaction has committed. Throws
+ * `rate_limit_exceeded` at a key's ceiling. Call `nudgeDelivery` after the commit.
+ */
+export async function queueMessage(ctx: AppContext, tx: Db, database: EmailDatabaseRow, message: NewMessage): Promise<{ id: string; state: 'queued' | 'skipped'; refusal: Refusal | null }> {
+  await lockEmailDatabase(tx, database.id);
+  const { to, stream, critical = false, listId = null } = message;
+  const [refusal = null] = await refusalsFor(tx, database, [{ contactId: message.contactId, stream, critical, listId, addressNormalized: to.key }]);
+  const actor = message.causedBy ? actorOf(message.causedBy) : { userId: null, credentialId: null };
+  // A test goes to members alone and has a limit of its own (EM-152).
+  const counts = message.sendingKind !== 'test' && message.sendingKind !== 'diagnostic';
+  if (!refusal && counts && stream === 'transactional' && actor.credentialId) await countKeyReach(ctx, tx, database, actor.credentialId, addressHash(database, to), critical);
+
+  const [connection] = message.connectionId
+    ? await tx.select({ provider: emailConnections.provider }).from(emailConnections).where(eq(emailConnections.id, message.connectionId))
+    : await tx
+        .select({ provider: emailConnections.provider })
+        .from(emailStreamAssignments)
+        .innerJoin(emailConnections, eq(emailConnections.id, emailStreamAssignments.connectionId))
+        .where(and(eq(emailStreamAssignments.emailDatabaseId, database.id), eq(emailStreamAssignments.stream, stream)));
+  const senderDomain = message.senderAddress.split('@').at(-1)!.toLowerCase();
+  // EM-201, whoever froze it: a template published, or a message sent, before its stream had a connection of its own.
+  if (senderDomain === TEST_MAIL_DOMAIN && connection && !isSimulated(connection)) {
+    throw apiError('validation_failed', 'This would leave from the sample sender, which serves the test connection only. Publish the template again with a sender of yours, or send a new message.', [{ path: 'senderId', code: 'sample_sender', message: 'Use a sender on a domain of yours.' }]);
+  }
+  // The name of the list is its own at the time, as the rest of the message is (EM-453).
+  const [list] = listId ? await tx.select({ name: emailLists.name }).from(emailLists).where(eq(emailLists.id, listId)) : [];
+
+  const id = message.id ?? newId('emailMessage');
+  const state = refusal ? 'skipped' : 'queued';
+  const storeContent = message.storeContent ?? true;
+  const now = new Date();
+  await createMessage(tx, {
+    id,
+    emailDatabaseId: database.id,
+    contactId: message.contactId,
+    address: to.address,
+    addressNormalized: to.key,
+    recipientName: message.recipientName ?? null,
+    recipientDomain: to.key.split('@').at(-1)!,
+    sendingKind: message.sendingKind,
+    sendingId: message.sendingId ?? null,
+    stream,
+    listId,
+    labels: message.labels ?? [],
+    critical,
+    causedByUserId: actor.userId,
+    causedByCredentialId: actor.credentialId,
+    resendOf: message.resendOf ?? null,
+    language: message.language,
+    templateId: message.templateId ?? null,
+    templateVersion: message.templateVersion ?? null,
+    contentVersionId: 'versionId' in message.content ? message.content.versionId : null,
+    inlineContent: 'inline' in message.content ? message.content.inline : null,
+    values: { ...message.values, ...(list && !('list_name' in message.values) ? { list_name: list.name } : {}) },
+    subject: storeContent ? (message.subject ?? null) : null,
+    storeContent,
+    senderId: message.senderId ?? null,
+    senderDomain,
+    replyTo: message.replyTo ?? null,
+    // A diagnostic has somebody waiting for it, as a security alert does.
+    priority: critical || message.sendingKind === 'diagnostic' ? 0 : PRIORITY[stream],
+    scheduledAt: message.sendAt ?? null,
+    notBefore: message.sendAt ?? now,
+    connectionId: message.connectionId ?? null,
+    onTestConnection: connection ? isSimulated(connection) : false,
+    state,
+    stateReason: refusal?.reason ?? null,
+    stateAt: now,
+    createdAt: now,
+  });
+  return { id, state, refusal };
+}

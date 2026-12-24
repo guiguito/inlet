@@ -19,8 +19,11 @@ import {
   uuid,
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
-import type { BrandColors, CompiledTemplate, Content, Sender, TemplateValues } from '@inlet/shared/email';
+import type { BrandColors, CompiledTemplate, Content, SegmentDefinition, Sender, TemplateValues } from '@inlet/shared/email';
 import { projects, users } from './schema.js';
+import type { Separator } from '../services/email/import-csv.js';
+import type { ImportCounts, ImportPlan } from '../services/email/import-map.js';
+import type { Capabilities } from '../services/email/providers/contract.js';
 import { cornerRadiusEnum, deliveryStatusEnum, roleEnum, scanStatusEnum, typefaceEnum } from './schema-enums.js';
 
 // ---------------------------------------------------------------------------
@@ -493,19 +496,21 @@ export const emailImports = pgTable(
     emailDatabaseId: databaseId(),
     kind: emailImportKindEnum('kind').notNull(),
     state: emailImportStateEnum('state').notNull().default('uploaded'),
-    /** Object storage keys, null once deleted. */
+    /** Object storage key, null once deleted. */
     fileKey: text('file_key'),
-    refusalsKey: text('refusals_key'),
     filename: text('filename'),
     bytes: bigint('bytes', { mode: 'number' }).notNull(),
-    /** Column index to field, attribute, tags or nothing, the separator, and the mapping of statuses. */
-    mapping: jsonb('mapping').$type<unknown>(),
+    separator: text('separator').$type<Separator>().notNull().default(','),
+    /** `ImportPlan` of services/email/import-map.ts: what each column is, the statuses, the separator. Null until it is started. */
+    mapping: jsonb('mapping').$type<ImportPlan>(),
     listId: text('list_id'),
     /** EM-018: where the consent comes from, copied to every consent record. */
     statedConsent: text('stated_consent'),
-    /** created, updated, unchanged, refused, leftAlone, and what a kind adds. */
-    counts: jsonb('counts').$type<Record<string, number>>().notNull().default({}),
-    /** The last line whose contact is written: where a restart goes on. */
+    /** The records of the file, its header included, counted when it was uploaded. */
+    records: integer('records').notNull().default(0),
+    /** `ImportCounts` of services/email/import-map.ts. Written with each line, in its transaction. */
+    counts: jsonb('counts').$type<ImportCounts>().notNull().default({ created: 0, updated: 0, unchanged: 0, refused: 0, leftAlone: 0 }),
+    /** The line of the file last dealt with, in the transaction that wrote its contact: where a restart goes on. */
     processedLines: integer('processed_lines').notNull().default(0),
     leaseExpiresAt: time('lease_expires_at'),
     error: text('error'),
@@ -522,6 +527,26 @@ export const emailImports = pgTable(
   ],
 );
 
+/** EM-017: what was refused or left out, by line. Never the address or what the line holds: only where and why. Goes with the file. */
+export const emailImportProblems = pgTable(
+  'email_import_problems',
+  {
+    importId: text('import_id')
+      .notNull()
+      .references(() => emailImports.id, { onDelete: 'cascade' }),
+    line: integer('line').notNull(),
+    /** Several in one line. */
+    position: smallint('position').notNull(),
+    /** Whether the whole line was refused, or the contact written without this. */
+    refused: boolean('refused').notNull(),
+    /** The column, by its name in the file; empty when it concerns the line. */
+    columnName: text('column_name').notNull().default(''),
+    code: text('code').notNull(),
+    message: text('message').notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.importId, table.line, table.position] })],
+);
+
 /** EM-060 to EM-063, EM-068. */
 export const emailSegments = pgTable(
   'email_segments',
@@ -530,8 +555,8 @@ export const emailSegments = pgTable(
     emailDatabaseId: databaseId(),
     name: text('name').notNull(),
     description: text('description').notNull().default(''),
-    /** Groups of rules; its type comes to @inlet/shared/email with piece 6. */
-    definition: jsonb('definition').$type<unknown>().notNull(),
+    /** As `checkSegment` answered it, and checked again at each use. */
+    definition: jsonb('definition').$type<SegmentDefinition>().notNull(),
     createdAt,
     updatedAt,
   },
@@ -721,7 +746,7 @@ export const emailConnections = pgTable(
     signingSecretEncrypted: text('signing_secret_encrypted'),
     signingSecretHint: text('signing_secret_hint'),
     /** EM-212: the adapter's record, refreshed by a check. */
-    capabilities: jsonb('capabilities').$type<unknown>().notNull().default({}),
+    capabilities: jsonb('capabilities').$type<Capabilities | Record<string, never>>().notNull().default({}),
     state: emailConnectionStateEnum('state').notNull().default('failing'),
     /** Codes and words of why it is limited, paused or failing. */
     stateReasons: jsonb('state_reasons').$type<{ code: string; message: string }[]>().notNull().default([]),
@@ -939,8 +964,8 @@ export const emailMessages = pgTable(
     templateId: text('template_id'),
     templateVersion: integer('template_version'),
     contentVersionId: text('content_version_id'),
-    /** EM-070's inline content, compiled, which has no version: it goes with the message. */
-    inlineContent: jsonb('inline_content').$type<CompiledTemplate>(),
+    /** EM-070's inline content, compiled, and its sender as it was: it has no version and goes with the message. */
+    inlineContent: jsonb('inline_content').$type<{ template: CompiledTemplate; sender: Sender }>(),
     /** What the content reads, and no more (EM-222). */
     values: jsonb('values').$type<TemplateValues>(),
     /** The subject as sent, for the log; goes with the content. */
@@ -978,6 +1003,10 @@ export const emailMessages = pgTable(
     leaseExpiresAt: time('lease_expires_at'),
     batchId: text('batch_id'),
     batchPosition: smallint('batch_position'),
+    /** EM-223: a batch it was in was refused whole, so it leaves by itself. */
+    sendAlone: boolean('send_alone').notNull().default(false),
+    /** EM-224: a critical message sent once more after an unknown outcome, which happens once. */
+    repeatedAt: time('repeated_at'),
     providerMessageId: text('provider_message_id'),
     /** EM-251: decided when it is rendered. */
     trackedIndividually: boolean('tracked_individually').notNull().default(false),
@@ -989,6 +1018,9 @@ export const emailMessages = pgTable(
     complainedAt: time('complained_at'),
     firstOpenedAt: time('first_opened_at'),
     firstClickedAt: time('first_clicked_at'),
+    /** EM-064: of a message tracked individually, the last time a person, and not a machine, did. A segment reads these: events go sooner than messages. */
+    lastOpenedAt: time('last_opened_at'),
+    lastClickedAt: time('last_clicked_at'),
     unsubscribedAt: time('unsubscribed_at'),
     goalReachedAt: time('goal_reached_at'),
     createdAt,
@@ -1003,6 +1035,10 @@ export const emailMessages = pgTable(
     index('email_messages_stream_idx').on(table.emailDatabaseId, table.stream, table.createdAt, table.id).where(sql`${table.stream} <> 'transactional'`),
     // A contact's messages (EM-020), and the search by user ID through its contact.
     index('email_messages_contact_idx').on(table.contactId, table.createdAt).where(sql`${table.contactId} is not null`),
+    // EM-064: what a contact who accepts individual tracking received, opened and clicked, read for each contact of a segment.
+    index('email_messages_tracked_idx').on(table.contactId, table.acceptedAt).where(sql`${table.trackedIndividually}`),
+    index('email_messages_opened_idx').on(table.contactId, table.lastOpenedAt).where(sql`${table.lastOpenedAt} is not null`),
+    index('email_messages_clicked_idx').on(table.contactId, table.lastClickedAt).where(sql`${table.lastClickedAt} is not null`),
     // The log by address, EM-035's bound on confirmations, the erasure of an address. A hash index
     // here and for the provider's ID: both are only ever compared whole, at a quarter of the size.
     index('email_messages_address_idx').using('hash', table.addressNormalized),
@@ -1014,6 +1050,9 @@ export const emailMessages = pgTable(
     index('email_messages_labels_idx').using('gin', table.labels).where(sql`${table.labels} <> '{}'`),
     // The claim (EM-227): per database, the due rows of each priority, in the order drawn.
     index('email_messages_queue_idx').on(table.emailDatabaseId, table.priority, table.notBefore, table.place).where(sql`${table.state} = 'queued'`),
+    // The few bound to a connection before they leave, a test or a diagnostic: a connection without a stream finds
+    // that it has none without reading the queue of another.
+    index('email_messages_bound_idx').on(table.connectionId, table.priority, table.notBefore, table.place).where(sql`${table.state} = 'queued' and ${table.connectionId} is not null`),
     // The leases that ended (EM-224).
     index('email_messages_lease_idx').on(table.leaseExpiresAt).where(sql`${table.state} = 'sending'`),
     // The release of a wave (Release 11), and the automatic messages held for a person (EM-153).
@@ -1065,6 +1104,18 @@ export const emailIdempotencyKeys = pgTable(
   (table) => [primaryKey({ columns: [table.emailDatabaseId, table.key] }), index('email_idempotency_keys_expiry_idx').on(table.expiresAt)],
 );
 
+/**
+ * EM-222: what the bytes of a batch depend on beside its messages and their content versions, which
+ * hold the sender. `messages` is in the order sent: the headers added to each, by name, and how its
+ * links and opens are counted.
+ */
+export type EmailBatchRequest = {
+  renderer: number;
+  /** The public address links and pages are built on, `https://mail.example.com`. */
+  linkBase: string;
+  messages: { headers: string[]; clicks: 'off' | 'total' | 'individual'; opens: 'off' | 'total' | 'individual' }[];
+};
+
 /** EM-222, EM-224, EM-225: written before the call; `outcome` null until an answer is recorded. */
 export const emailSendBatches = pgTable(
   'email_send_batches',
@@ -1074,14 +1125,14 @@ export const emailSendBatches = pgTable(
     connectionId: text('connection_id').notNull(),
     /** In the order sent; `email_messages.batch_position` is the index. */
     messageIds: text('message_ids').array().notNull(),
-    /** Null for a provider without one. */
+    /** Null for a provider without one, and once the key can no longer be used (EM-224). */
     idempotencyKey: text('idempotency_key'),
     /**
      * What the bytes depend on beside the messages and their content: renderer version, link host,
      * sender, headers, tracking of each message. Never an address or a contact's ID, which an
      * erasure would have to look for here: a header made from them is made again.
      */
-    request: jsonb('request').$type<unknown>().notNull(),
+    request: jsonb('request').$type<EmailBatchRequest>().notNull(),
     requestHash: text('request_hash').notNull(),
     attempts: smallint('attempts').notNull().default(1),
     firstAttemptAt: timestamp('first_attempt_at', { withTimezone: true }).notNull().defaultNow(),

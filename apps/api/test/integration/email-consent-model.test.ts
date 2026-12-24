@@ -4,6 +4,7 @@ import { normalizeAddress } from '@inlet/shared/email';
 import { emailContacts, emailDatabases, emailLists, type EmailDatabaseRow, type EmailListRow } from '../../src/db/schema.js';
 import type { Proof } from '../../src/services/email/consent.js';
 import { contactTransaction } from '../../src/services/email/contacts-transaction.js';
+import { runImports } from '../../src/services/email/imports.js';
 import { leaveByLink, leaveEverything, personJoins, personLeaves } from '../../src/services/email/subscriptions.js';
 import { addressHash, readRefusal, refusalsFor, refusalSql, suppressAddress, type Recipient } from '../../src/services/email/suppressions.js';
 import { createHarness, type Harness } from '../setup/harness.js';
@@ -33,6 +34,7 @@ type Person = { at: number; before: number[]; userId: string | null; subs: Recor
 type List = { id: string; key: string; doubleOptIn: boolean; also: string[] };
 type Wish = { list: string; state: State | 'removed'; consent?: string; askAgain?: boolean };
 type Write = { at?: number; userId?: string; changeAddress?: boolean; moveUserId?: boolean; subscriptions: Wish[] };
+type Line = { at: number; userId?: string; states: Record<string, State>; reasons: string[] };
 
 class Refused extends Error {
   constructor(readonly code: string) {
@@ -160,6 +162,30 @@ class Model {
     })];
   }
 
+  /** EM-018, EM-024: a line of a file, which says itself which lists the contact is on, and brings no others. Answers what it left alone. */
+  importLine({ at, states, reasons, userId }: Line, id: () => string): string[] {
+    this.write({ at, ...(userId === undefined ? {} : { userId }), subscriptions: [] }, true, id);
+    const person = this.holder(at)!;
+    const left: string[] = [];
+    for (const [list, state] of Object.entries(states)) {
+      const held = person.subs[list];
+      const reason = this.reason(at);
+      if (held === state) continue;
+      if (state === 'unsubscribed') this.leave(person, list);
+      else if (state === 'pending') {
+        if (held === undefined && reason === null) person.subs[list] = 'pending';
+      } else if (reason !== null && reason !== 'unsubscribed_all') left.push('recipient_suppressed');
+      else if (held === 'unsubscribed' || reason !== null) left.push('contact_unsubscribed');
+      else person.subs[list] = 'subscribed';
+    }
+    for (const reason of reasons) {
+      if (this.out[at]!.includes(reason)) continue;
+      if (reason === 'unsubscribed_all') this.leaveAll(person);
+      else this.add(at, reason);
+    }
+    return ['ok', ...left];
+  }
+
   /** EM-051 and EM-228, in words. */
   refusal(at: number, person: Person | null, stream: Recipient['stream'], critical: boolean, list: string | null): string | null {
     const reason = this.reason(at);
@@ -241,8 +267,8 @@ describe('consent, against a model of its rules', () => {
       const who = model.people.length > 0 ? pick(model.people) : null;
       const at = Math.floor(next() * ADDRESSES.length);
       const list = pick(model.lists);
-      const kind = pick(['write', 'write', 'write', 'batch', 'patch', 'patch', 'patch', 'delete', 'joins', 'joins', 'leaves', 'leaves', 'leaves all', 'link', 'link', 'reported', 'provider', 'suppress', 'lift', 'lift', 'pause', 'list']);
-      if (kind === 'write' || (who === null && !['link', 'reported', 'suppress', 'lift', 'list', 'provider', 'batch'].includes(kind))) {
+      const kind = pick(['write', 'write', 'write', 'batch', 'patch', 'patch', 'patch', 'delete', 'joins', 'joins', 'leaves', 'leaves', 'leaves all', 'link', 'link', 'reported', 'provider', 'suppress', 'lift', 'lift', 'pause', 'list', 'import', 'import', 'bulk']);
+      if (kind === 'write' || (who === null && !['link', 'reported', 'suppress', 'lift', 'list', 'provider', 'batch', 'import'].includes(kind))) {
         const input = { ...change(), ...(chance(0.3) ? { changeAddress: true } : chance(0.3) ? { moveUserId: true } : {}) };
         if (input.at === undefined) input.userId ??= pick(USERS);
         return ['write', input, () => call('POST', '/contacts', body(input)), () => model.write(input, false, () => '')];
@@ -254,6 +280,27 @@ describe('consent, against a model of its rules', () => {
           return item.error ? [item.error.code] : ['ok', ...item.subscriptions.map((one: { error?: { code: string } }) => one.error?.code ?? 'ok')];
         };
         return ['batch', input, server, () => model.write(input, true, () => '')];
+      }
+      if (kind === 'import') {
+        const line: Line = { at, ...(chance(0.2) ? { userId: pick(USERS) } : {}), states: Object.fromEntries(model.lists.filter(() => chance(0.5)).map(({ id }) => [id, pick(['subscribed', 'subscribed', 'unsubscribed', 'pending'] as const)])), reasons: chance(0.2) ? [pick(REASONS)] : [] };
+        const server = async () => {
+          const lists = Object.entries(line.states);
+          const url = `/v1/email-databases/${databaseId}/imports`;
+          const { id } = (await asAdmin(h, 'POST', url, { csv: `address,userId,suppressions${lists.map(([list]) => `,${list}`).join('')}\n${pick(ADDRESSES[at]!)},${line.userId ?? ''},${line.reasons.join(' ')}${lists.map(([, state]) => `,${state}`).join('')}\n` })).json();
+          await asAdmin(h, 'POST', `${url}/${id}/start`, { consent: 'Old tool', columns: [{ column: 0, to: 'address' }, { column: 1, to: 'userId' }, { column: 2, to: 'suppressions' }, ...lists.map(([list], i) => ({ column: 3 + i, to: 'list', list }))] });
+          await runImports(h.ctx);
+          const { problems } = (await asAdmin(h, 'GET', `${url}/${id}/problems`)).json() as { problems: { refused: boolean; code: string }[] };
+          return problems[0]?.refused ? [problems[0].code] : ['ok', ...problems.map(({ code }) => code)];
+        };
+        return ['import', line, server, () => model.importLine(line, () => '')];
+      }
+      if (kind === 'bulk') {
+        const action = pick(['subscribe', 'unsubscribe', 'take_off'] as const);
+        const server = async () => {
+          const answer = (await asAdmin(h, 'POST', `/v1/email-databases/${databaseId}/contacts/bulk`, { contactIds: [who!.id], action: { do: action, list: list.id, ...(action === 'subscribe' ? { consent: 'Old tool' } : {}) }, confirmContactCount: 1 })).json();
+          return [answer.refusals[0]?.code ?? 'ok'];
+        };
+        return ['bulk', [who!.id, action, list.key], server, () => model.wish(who!, { list: list.id, state: ({ subscribe: 'subscribed', unsubscribe: 'unsubscribed', take_off: 'removed' } as const)[action], consent: 'Old tool' }, true)];
       }
       if (kind === 'patch') {
         const input = { ...change(), at, ...(chance(0.3) ? { moveUserId: true } : {}) };

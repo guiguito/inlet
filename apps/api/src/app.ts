@@ -56,8 +56,15 @@ import { emailContactRoutes } from './routes/email/contacts.js';
 import { emailDatabaseRoutes } from './routes/email/databases.js';
 import { emailListRoutes } from './routes/email/lists.js';
 import { emailSuppressionRoutes } from './routes/email/suppressions.js';
+import { emailSegmentRoutes } from './routes/email/segments.js';
+import { emailBulkRoutes } from './routes/email/bulk.js';
+import { emailExportRoutes } from './routes/email/exports.js';
+import { emailImportRoutes } from './routes/email/imports.js';
 import { emailMediaRoutes, publicMediaRoute } from './routes/email/media.js';
 import { emailTemplateRoutes } from './routes/email/templates.js';
+import { emailConnectionRoutes } from './routes/email/connections.js';
+import { emailMessageRoutes } from './routes/email/messages.js';
+import { emailProviderEventRoutes } from './routes/email/provider-events.js';
 import { erasureRoutes } from './routes/erasures.js';
 import { requireAnalyticsDatabase, requireConfigDatabase, requireCrashDatabase, requireEmailDatabase } from './services/access.js';
 import { mcpRoutes } from './routes/mcp.js';
@@ -202,11 +209,20 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
       await v1.register(emailContactRoutes(ctx));
       await v1.register(emailListRoutes(ctx));
       await v1.register(emailSuppressionRoutes(ctx));
+      // Segments, what is done to many contacts at once, imports and exports (EM-060 to EM-068, EM-022, EM-017, EM-143).
+      await v1.register(emailSegmentRoutes(ctx));
+      await v1.register(emailBulkRoutes(ctx));
+      await v1.register(emailImportRoutes(ctx));
+      await v1.register(emailExportRoutes(ctx));
       // Content, templates, brands and media (EM-400 to EM-441).
       await v1.register(emailContentRoutes(ctx));
       await v1.register(emailTemplateRoutes(ctx));
       await v1.register(emailBrandRoutes(ctx));
       await v1.register(emailMediaRoutes(ctx));
+      // Connections, streams and senders, messages and their log, and what providers report (EM-070 to EM-094, EM-200 to EM-235).
+      await v1.register(emailConnectionRoutes(ctx));
+      await v1.register(emailMessageRoutes(ctx));
+      await v1.register(emailProviderEventRoutes(ctx));
       // And a fifth time for email databases (EM-121). Their messages carry no content either (EM-122).
       await v1.register(
         slackNotificationRoutes(ctx, async (principal, databaseId) => {

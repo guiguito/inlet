@@ -2991,7 +2991,7 @@ insufficient_scope`.
 POST   …/contacts                         one contact, by address or userId → {outcome, contact, subscriptions}
 POST   …/contacts/batch                   {contacts: [up to 1,000]} → {results, counts}
 POST   …/contacts/search                  {search?, list?, subscription?, tag?, language?, suppression?, source?,
-                                           sort?: "created" | "lastMessage", limit?, cursor?} → {contacts, total, nextCursor}
+                                           segment?, sort?: "created" | "lastMessage", limit?, cursor?} → {contacts, total, nextCursor}
 POST   …/contacts/find                    {address} or {userId} or {contactId} → the contact
 GET    …/contacts/{contactId}             with its subscriptions, consent and suppressions
 PATCH  …/contacts/{contactId}             what changes; `address` is its new address
@@ -3032,6 +3032,57 @@ written all the same, with the reason beside that list:
 Joining a list with double opt-in in a batch needs `consent` for each contact, since a batch sends no
 confirmation. A batch holds at most 24 MB, which the proxy settings of [DEPLOYMENT.md](DEPLOYMENT.md) let
 through: check yours if a large one is refused with an answer that is not Inlet's.
+
+### Segments, bulk changes, imports and exports
+
+[`docs/EMAIL.md`](EMAIL.md#segments) explains them with examples, and lists the fields and operators of a segment.
+
+```
+GET    …/segments                         {segments}, each with its definition and problems
+POST   …/segments                         {name, description?, definition}
+GET|PATCH|DELETE …/segments/{segmentId}
+POST   …/segments/{segmentId}/duplicate
+POST   …/segments/preview                 {segmentId} or {definition} → {total, contacts, tracking}
+
+POST   …/contacts/bulk                    {contactIds | filter, action, confirmContactCount?, cursor?}
+                                          → {contacts, started, changed, unchanged, refused, refusals, nextCursor}
+
+POST   …/imports                          ?kind=contacts|suppressions&separator=   multipart: file, or {csv} → the import, with preview
+POST   …/imports/{importId}/start         {columns?, list?, consent?, statuses?, reason?, tags?, trackingConsent?, header?} → 202
+GET    …/imports                          ?cursor=&limit= → {imports, nextCursor}
+GET    …/imports/{importId}               state, records, processed, counts
+GET    …/imports/{importId}/problems      ?cursor=&limit= → {problems: [{line, refused, column, code, message}], nextCursor}
+
+GET    …/export/{what}                    contacts | suppressions | messages | templates   ?format=csv|json, filters → a file
+POST   …/export/{what}                    {limit?, cursor?, …filters} → {items, nextCursor}
+GET    …/contacts/{contactId}/export      all that is held of one contact, as JSON
+```
+
+A Viewer reads and exports. A Creator, an Admin or a secret key does the rest, and deleting in bulk takes an Admin or a key.
+
+**A bulk change is confirmed by its number.** Without `confirmContactCount` it answers `contacts` and changes nothing. With
+another number than the present one it is refused with `409 recipient_count_mismatch`, whose `details[0].message` is the
+right one. It then changes 500 contacts a request: send the same body with `cursor` until `nextCursor` is null. The cursor is
+for the same user or key, and `400 validation_failed` once the segment or the list it was confirmed with has changed. Sent
+twice, it changes nobody twice, nor more contacts than were confirmed.
+
+**A definition that is wrong is `400 segment_invalid`**, with each mistake in `details`:
+
+```json
+{ "error": { "code": "segment_invalid", "message": "This segment cannot be used: No contact has had an attribute named plna. …",
+  "details": [ { "path": "groups.0.rules.0.key", "code": "segment_invalid", "message": "No contact has had an attribute named plna. …" } ] } }
+```
+
+It is checked each time it is used, in a search, a bulk change or an export as well: a segment whose list was deleted answers
+the same. A count that takes more than 20 seconds is stopped with `503 query_limit_exceeded`.
+
+**A filter an export does not know is `400 validation_failed`**: ignored, it would give everybody. The filters are for
+`contacts`, `sending` is for `messages`, and `subscription` needs `list`.
+
+An export is streamed. If it fails half-way the connection breaks, so a JSON file that does not parse, or a download your
+client reports as incomplete, is not the whole.
+
+### Searching
 
 A search for part of a text looks in the address, the name, the company and the user ID. `total` counts every
 contact the filters match, not only the page.
@@ -3092,6 +3143,49 @@ mail companies fetch images for all their users from a few addresses. It serves 
 `image/gif`, `immutable` for a year, with `nosniff` and a policy under which nothing runs. A deleted file
 answers `404`; a proxy or a mail client may keep its copy.
 
+### Messages, connections and senders
+
+[`docs/EMAIL.md`](EMAIL.md#sending-one-message) explains them with examples: the states, the idempotency key, the test addresses.
+
+```
+POST   …/messages                         {to, template | content, values?, …} + Idempotency-Key → 202 {id, state, scheduledAt, unusedValues}
+POST   …/messages/search                  {address?, userId?, contactId?, messageId?, sendingId?, stream?, state?, label?, …} → {messages, nextCursor}
+GET    …/messages/{messageId}             its state, why, what it waits for, its attachments and its events
+GET    …/messages/{messageId}/events      {events}
+GET    …/messages/{messageId}/content     {removedAt, notStored, content}, its links inert
+POST   …/messages/{messageId}/cancel
+POST   …/messages/{messageId}/resend      + Idempotency-Key → 202 {id, state, scheduledAt, unusedValues}
+GET    …/labels                           {labels: [{label, messages}]}
+POST   …/tests                            {to: [up to 5], template | content, …} → 202 {messages}
+POST   …/preflight                        {content, kind?, senderId?, brandId?, …} → {sendable, checks}
+
+GET    …/providers                        the providers, with the fields and permissions each asks for
+GET    …/connections                      {connections}
+POST   …/connections                      {name, provider, settings} → the connection, checked
+GET|PATCH|DELETE …/connections/{connectionId}
+POST   …/connections/{connectionId}/check | pause | resume
+POST   …/connections/{connectionId}/setup-events   {create?} → {resources, template, created}
+POST   …/connections/{connectionId}/diagnostic     {userId? | email?} → 202 {messageId}
+GET    …/streams                          {streams}
+PUT    …/streams/{stream}                 {connectionId?, defaultSenderId?}   stream: transactional | service | marketing
+GET|POST         …/senders
+GET|PATCH|DELETE …/senders/{senderId}
+
+POST   /v1/email-provider-events/{connectionId}    for the mail provider only: no credential, a signature
+```
+
+`202` means that the message waits in the queue; read it to know what became of it. `unusedValues` names the keys of
+`values` that the content does not read and its template does not declare, such as one that is misspelt. A request with attachments holds
+at most about 18 MB, since base64 adds a third to the 10 MB they may total.
+
+**Repeat a send with the same `Idempotency-Key`** when you do not know whether it arrived: for 24 hours it answers the
+first answer. It works in the same way on `resend`.
+
+An address in a search goes in the body, never in a URL, so that no log keeps it.
+
+**The route for provider events** accepts only what the provider signed with the secret of that connection. Anything else is
+refused and counted in `eventsRefused`; it changes nothing.
+
 ### Activity
 
 Each entry has an `id`, a `kind`, an `actor` (`{kind: "user" | "key", id, name}`, `null` when Inlet
@@ -3100,7 +3194,12 @@ itself acted), a `subjectId`, `details` and a time. The kinds so far: `tracking_
 (`details.keySending`) and `member_invited` (`details.role`, `details.scope`: an invitation to this
 database, or one to the project made by a key); `contacts_batch`
 (`details` counts those created, updated, unchanged and refused), `contact_deleted`, `list_deleted`
-(`details` has its name and its counts) and `suppression_lifted` (`details.reason`). No entry holds an address. It is kept for the life
+(`details` has its name and its counts) and `suppression_lifted` (`details.reason`); `contacts_bulk` (`details` has the action, how
+many contacts it was confirmed for, its figures, and `finished`, false while its cursor has not been followed to the end), with
+the list as subject; `import_finished` and `import_failed`, with the import as subject and its figures; `connection_added`, `connection_changed`,
+`connection_deleted`, `connection_paused` and `connection_resumed`, with the connection as subject; `stream_assigned`;
+`sender_created`, `sender_changed` and `sender_deleted`; `test_sent` and `diagnostic_sent`. A transactional message has no
+entry: the message log has it, with who caused it. No entry holds an address. It is kept for the life
 of the database.
 
 ### Deletion
@@ -3128,9 +3227,22 @@ the MCP tool ask for the exact name.
 | `contact_conflict` | 409 | The address and the user ID, or the contact and its new address, belong to two contacts, both named. |
 | `address_change_required` | 409 | The user ID belongs to a contact with another address. `changeAddress: true` if it is a change. |
 | `contact_unsubscribed` | 409 | The person left the list or everything, or refused tracking. Only they come back. |
-| `recipient_suppressed` | 409 | Subscribing an address that receives nothing; `details` gives the reason. |
+| `recipient_suppressed` | 409 | Subscribing, or writing to, an address that receives nothing; `details` gives the reason. |
+| `idempotency_key_reused` | 409 | The `Idempotency-Key` was used within 24 hours with another request. |
+| `connection_not_ready` | 409 | The connection of the stream does not work, or was paused with no known end. Nothing was queued. |
+| `domain_not_verified` | 409 | The domain of a sender is not verified on the connection. The message names what is concerned. |
+| `provider_refused` | 502 | The mail provider refused what was asked of it, with its words. |
+| `rate_limit_exceeded` | 429 | Too many messages, or different addresses today, for this key. `Retry-After` says when. |
+| `payload_too_large` | 413 | Attachments of more than 10 MB together. |
+| `malware_detected` | 400 | An attachment that the malware scanner refuses. |
 | `list_in_use` | 409 | Deleting a list a sending depends on. |
-| `email_limit_reached` | 409 | One contact, list or attribute name too many; the message names the limit. |
+| `segment_invalid` | 400 | A segment with an unknown field, operator or value, an empty key, no rule, or something this database does not have. `details` gives each path. |
+| `segment_in_use` | 409 | Deleting a segment a scheduled sending or a flow uses. |
+| `recipient_count_mismatch` | 409 | A bulk change confirmed with a number that is not the present one, which `details` gives. |
+| `query_limit_exceeded` | 503 | A segment that took more than 20 seconds. |
+| `file_too_large` | 413 | An import of more than 50 MB. |
+| `sending_state_conflict` | 409 | Starting an import that was started already; canceling a message that has left; sending again one that cannot be; deleting a connection or a sender in use. |
+| `email_limit_reached` | 409 | One contact, list, attribute name or connection too many, or the day's 50 tests used up; the message names the limit. |
 | `email_sending_in_progress` | 409 | Deleting while a sending is in progress. Pause or stop it first. |
 | `encryption_key_missing` | 409 | Storing a credential on a deployment without `INLET_ENCRYPTION_KEY`. |
 | `content_invalid` | 400 | Content that cannot be published, previewed or sent, with the place of each problem. |
@@ -3421,6 +3533,11 @@ cross-origin request are all refused.
 | Read, check, convert and preview email content, templates, brands and media | No | Yes | Viewer or above |
 | Create, edit, delete an email template, a brand or a file; publish or restore a template | No | Yes | Creator or Admin |
 | Read a file at `/m/{key}` | Yes | Yes | Not applicable: no credential |
+| Send, cancel or send again a transactional email message; send a test or a diagnostic | No | Yes | Creator or Admin |
+| Read the email message log, labels and senders; run the pre-flight | No | Yes | Viewer or above |
+| Read, check and pause email connections; read the streams | No | Yes | Creator or Admin |
+| Create, change, delete an email sender | No | No | Creator or Admin |
+| Add, change, resume, delete an email connection; assign a stream | No | No | Database or project Admin |
 | Change what an email database tracks | No | No | Database or project Admin |
 | Turn key sending on, raise a key limit | No | No | Database or project Admin |
 | Turn key sending off, lower a key limit | No | Yes | Database or project Admin |

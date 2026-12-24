@@ -57,6 +57,7 @@ const TABLES = [
   'email_brands',
   'email_media',
   'email_segments',
+  'email_import_problems',
   'email_imports',
   'email_opt_outs',
   'email_suppressions',

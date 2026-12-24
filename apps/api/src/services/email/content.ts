@@ -45,6 +45,7 @@ import {
 import { canonicalJson, sha256 } from '../../lib/crypto.js';
 import { apiError } from '../../lib/errors.js';
 import { loadBrand } from './brands.js';
+import { inertLinks } from './outgoing.js';
 
 /**
  * Content between the pure compiler of `@inlet/shared/email` and a database: what a check, a preview,
@@ -152,6 +153,12 @@ export function contentInvalid(message: string, problems: readonly (ContentProbl
   })));
 }
 
+/** Content that fails a check of EM-440, with each failure. */
+export function notSendable(checks: ContentCheckResult['checks']) {
+  const problems = checks.flatMap(({ check, findings }) => findings.filter((one) => one.status === 'failure').map((one) => ({ ...one, code: check })));
+  return contentInvalid(`This content cannot be sent: ${problems.length === 1 ? 'one problem has' : `${problems.length} problems have`} to be corrected first.`, problems);
+}
+
 // --- Freezing -------------------------------------------------------------------------------
 
 export interface FreezeInput extends CompileWith {
@@ -174,10 +181,7 @@ export interface FrozenContent {
  */
 export async function compileForFreezing(ctx: AppContext, db: Db, database: EmailDatabaseRow, input: FreezeInput): Promise<FrozenContent> {
   const { checks, sendable, templates, sender } = await checkEmailContent(ctx, db, database, input.content, input);
-  if (!sendable) {
-    const problems = checks.flatMap(({ check, findings }) => findings.filter((one) => one.status === 'failure').map((one) => ({ ...one, code: check })));
-    throw contentInvalid(`This content cannot be sent: ${problems.length === 1 ? 'one problem has' : `${problems.length} problems have`} to be corrected first.`, problems);
-  }
+  if (!sendable) throw notSendable(checks);
   const hash = sha256(canonicalJson({
     sendingKind: input.sendingKind, sendingId: input.sendingId, renderer: RENDERER_VERSION, defaultLanguage: database.defaultLanguage,
     compiled: templates, sender, tracking: input.tracking ?? null,
@@ -261,10 +265,6 @@ export async function readContactValues(db: Db, databaseId: string, contactId: s
 // --- Preview --------------------------------------------------------------------------------
 
 export const SAMPLE_CONTACT: ContactValues & { email: string } = { firstName: 'Ada', lastName: 'Lovelace', company: 'Analytical Engines', email: 'ada@example.com' };
-
-/** EM-092: where Inlet's own links lead in a preview. `.invalid` never exists (RFC 2606), so a press does nothing. */
-const inertLinks = (): Record<string, string> =>
-  Object.fromEntries(Object.entries(MERGE_TAGS).filter(([, tag]) => tag.link).map(([name]) => [name, `https://preview.invalid/${name.replace(/_url$/, '')}`]));
 
 export interface PreviewInput extends CompileWith {
   /** A content to compile now, or the templates of a published version, which are what is sent. */

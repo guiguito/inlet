@@ -6937,3 +6937,271 @@ route is covered too.
 
 **Starters exist in four languages**, English, French, German and Spanish: those their author could write
 without a translation showing. They wait for the reading by a fluent person that EM-455 asks for.
+
+### 37.5 The delivery core
+
+**Three short transactions for a message, and no lock while a provider is called.** Claim: a lease of two minutes, taken
+with `for update skip locked`. Attempt: everything is looked at again (EM-228), and the batch, its key and the hash of the
+request are written. Answer: the outcomes. So `sending` holds two situations, told apart by `batch_id`: null means claimed
+and never attempted, and such a message may still be canceled, skipped or given back; set means that the provider may have
+it. An expired lease gives back the first and puts the second in doubt. A test kills a sending process 108 times at
+random moments and checks at the provider that no message was lost and none left twice. Rejected: one transaction around the
+call, which holds a connection to PostgreSQL for as long as the provider is slow; a job queue such as pg-boss, whose retry is
+exactly what must not happen after a call without an answer.
+
+**A message without an answer is `unknown` at once**, not after a wait. It is what is true, and an event may settle it at any
+time. With a provider that remembers keys, the same request is then sent again under the same key: the batch keeps what the
+render depends on, and the hash proves that the bytes are the same. If they are not, it is not sent. Rejected: rendering
+again without a proof, since a key used with another body is refused by one provider and ignored by the next.
+
+**An outage counts as ten failures, however many calls it cut.** Thirty-two calls may be under way when a provider disappears. Those that
+fail after the pause has begun say nothing new, and do not lengthen it: the first try comes after 30 seconds, and only a try that fails
+doubles the wait. Counting each of them made the first try wait ten minutes.
+
+**Events are ranked, and never compared by time.** Hard bounce, soft bounce, delivered, failed, accepted: the higher one stays,
+whatever arrives first, since the clocks of providers and the order of queues prove nothing. A test applies every order of
+every set of events and expects one state. An event of a message that is `queued` again after an attempt settles it too:
+the provider had it after all.
+
+**Counters are a function of the row.** `figuresOf(message)` says which figures a message counts in; each change writes the
+difference between before and after. So nothing is counted twice when an event is repeated, and a recount from the log gives the
+same figures, which a test does. Rejected: an increment beside each change of state, where one forgotten path is a wrong report
+for ever; counting when a report is read, which 9.3 excludes at a million messages.
+
+**The names in counters are bounded.** Recipient domains and labels are written by whoever sends, and each would be a row a day.
+A sending counts by name the first 100 domains it meets besides 16 large mailbox providers, and an email database its first 200
+labels; the rest are counted together under an empty name, so totals stay right. Labels are bounded over the whole database, because
+their report adds up the templates: one is told apart in all of them or in none. Rejected: refusing a message for its label.
+
+**Two lanes for each connection**, one for transactional messages and one for the rest, that share one budget of rate. The bulk
+lane never takes the last tenth of the rate or of the daily quota, and a receipt never waits behind a batch. With 100,000
+marketing messages queued, on an idle laptop, half the receipts were handed over within 69 ms and the slowest in 124 ms, while marketing
+left at 466 messages a second with a provider that answers in 50 ms; in batches of 100 with a provider that takes 150 ms, 253 ms, 360 ms
+and 535 a second. With the machine saturated by other work, the slowest took 1.5 s and marketing fell to 289 a second. The rate is kept in memory, as one API container is what we deploy; the quota is in PostgreSQL.
+
+**`connection_not_ready` is for a pause whose end is not known.** During an outage or once a quota is used up, a message is taken
+and waits, because the caller has nothing better to do and would lose it. When a person paused the connection, or the
+credential is refused, only somebody's action helps, and the caller must hear of it.
+
+**The provider decides through a contract**, one of seven outcomes for each message, and the queue never knows a provider's name;
+a test looks for the names. The same suite of tests runs on every adapter. An event of a type an adapter does not know is
+`informational`, so that a provider's novelty is never read as a bounce.
+
+**A domain that receivers refuse for its authentication is paused, and its recipients are not suppressed.** It is tried again each
+hour with one message, or at once when its records are found right. Otherwise a mistake in DNS would suppress a whole list. The one
+message is taken by moving the end of the pause (`tryDomain`), so that neither the other lane nor the next claim sends a second.
+
+**Values stand in for the fields of the contact.** `values.first_name` is used in place of the contact's: the request is about
+this message. A value no tag reads and no template declares is taken, so that a backend may send one object to several
+templates, and the answer names it in `unusedValues`: an optional value whose key is misspelt would otherwise show its fallback and
+nobody would know. A value that a tag needs and nobody gave refuses the message.
+
+**The critical ceiling begins where the ordinary one ends.** Critical messages use the ordinary allowance first, then 2,000 more
+addresses. Counting them apart would let a key reach 12,000 with nothing critical in 10,000 of them.
+
+**A message whose secret content expires is canceled** with `content_expired`: 24 hours after it was asked, a sign-in link must not
+leave, and there is nothing left to send.
+
+**What may have left is never said not to have.** A critical message on its way out a second time can still be refused, by a hard
+bounce or because its contact was deleted. It goes back to `unknown`, not to `skipped`, which would say that nobody received it and
+would leave the events of its first attempt unread. For the same reason it can no longer be canceled. One rule, in `writeMessages`.
+
+**One message, one connection or one email database never holds the others.** A file that is gone fails its message; object storage
+that does not answer makes only messages with files wait; a lane waits for an answer or for a new message, whichever comes first;
+batches in doubt are rendered again beside the queue. The files in memory are 30 MB at most for all lanes: two hundred invoices of
+5 MB, claimed at once, took a gigabyte. A provider's words are cleaned before they are written, since one byte PostgreSQL refuses
+would lose the answers written in the same transaction, and put messages that had been accepted in doubt.
+
+**Finding what is due does not read the queue of another connection.** Every email database keeps its test connection, which has no
+stream once a provider is connected. Asking the queue "is anything mine?" for it read every row due: 1.7 s each second with 300,000
+of them. Streams are looked up first, and the few messages bound to a connection have an index of their own.
+
+**A quota counts what the provider took.** Messages it sent back (a 429, a pause, a refusal) are taken off again. While a quota of
+any 24 hours stays used up, the same pause is prolonged at each check, and so announced once.
+
+**A provider's words are shown without the links they quote.** Filters answer with the address they dislike, and that address may
+unsubscribe or confirm (EM-092).
+
+**The rate of a key is over all its email databases**, since a key can create one. The number of different addresses is for each, as
+EM-079 says; a new database has only the test connection until a person assigns another.
+
+**Tests leave in the lane of transactional messages, through the connection of the stream their content is for.** A person waits
+for them, and what they test is that connection. The 50 of a day are counted from the activity, so no table is needed.
+
+**Transactional messages are not in the activity.** The log has each of them with who caused it; one entry a message would bury
+what the activity is for.
+
+**The events of the test connection live in memory**, as a provider's would live elsewhere. A restart in the second between a
+message and its event leaves it `accepted`.
+
+**Errors of adapters are logged by their name and code only.** Their text quotes the request, and with it an address.
+
+### 37.6 Segments, bulk actions, imports and exports
+
+**A segment is one SQL condition, compared with a second evaluator.** `segment-sql.ts` turns a definition into a
+condition over `email_contacts`, so a count, a page of contacts, a bulk action and an export are the same rule, and
+an audience will be too. `email-segments.test.ts` evaluates random definitions on random contacts in PostgreSQL and
+in 60 lines of TypeScript written from the PRD, which share no code. Rejected: evaluating in Node.js, which EM-067
+excludes; a table of who is in which segment, which is wrong as soon as time passes.
+
+**"Missing" is one idea: a negation is exactly the contrary of what it negates.** `not_equals`, `not_contains` and
+`not_exists` are written `not coalesce(…, false)`, and every other rule is false without a value. An attribute of
+another type is missing for a comparison: `"3"` is not equal to 3, so `not_equals 3` holds for it.
+
+**What could hold for everyone by mistake is refused, not only what is unknown.** Every object of a definition is
+strict, so `lits` in place of `list` is a mistake and not a wider rule. `not_equals` with a language, a domain or an
+address that cannot exist, an attribute no contact ever had, a sending that was never sent and a list that has gone
+are refused too: each would select everyone. So are `not_contains` with a character the field cannot hold, such as the
+`@` of a domain, and a negation with a type the attribute never had, `not_equals "3"` where every contact has a number.
+Names are compared as they are stored, without the space a paste brings. It costs one thing: a segment on an attribute
+cannot be saved before the first contact that has it. A tag nobody carries is not refused, since "not tagged veteran" is
+asked before the first veteran.
+
+**A segment is checked at each use.** A list is stored by its ID, so another list created later under the same key
+is not taken for it (EM-037), and one that has gone makes the segment `segment_invalid` in a search, a bulk action
+and an export. Rejected: cleaning segments when a list is deleted, since removing the rule widens the segment.
+
+**`last_opened_at` and `last_clicked_at` were added to the message.** "Clicked in the last 30 days" is about when
+people clicked. The message had the first time only, so somebody who opened an old message again yesterday read as
+"did not open". Events have it, but are kept 90 days against 13 months, carry no contact, and reading them for each
+message of each contact took 16 s for 40,000 contacts with 130 messages. With the two columns and three partial
+indexes, which hold only messages tracked individually, the same count takes 0.5 to 0.9 s. A machine moves neither.
+
+**"Did not" asks whether we could have known.** It holds for a contact who accepts individual tracking today and
+whom a message tracked individually reached in the window. Their present choice counts beside the message's, so
+from a refusal on nothing individual is read, whatever has not been deleted yet.
+
+Measured on 200,000 contacts, 268,000 tags, 300,000 subscriptions, 5.4 million recipients and 6.8 million messages, on
+a busy laptop, PostgreSQL with its default 128 MB:
+
+| Count | Time | Budget (hub 9.3) |
+| --- | --- | --- |
+| One attribute, or a part of a name | 20 to 35 ms | 1 s |
+| Pro, on a list, with one tag or without another | 250 to 380 ms | 1 s |
+| Fifty rules, `any`, none true, so that all are evaluated | 0.9 to 1.2 s | |
+| `received` or `not_received`, in 2 days, 7 days or ever | 0.1 to 0.8 s | 5 s |
+| `clicked` or `opened`, 30 days | 40 to 70 ms | 5 s |
+| `not_opened`, 30 days | 0.5 to 0.9 s | 5 s |
+
+The plan of the last one: the messages tracked individually in the window give the contacts, and for each of these
+one probe of `email_messages_opened_idx` on `(contact_id, last_opened_at)`. With sequential scans forbidden, as 26
+million messages would make the planner choose, it takes 0.5 s from `email_messages_tracked_idx`. A statement stops
+after 20 seconds with `query_limit_exceeded`.
+
+**A bulk action is a cursor, not a job.** Each request changes 500 contacts, one transaction each, and answers where
+it is. Nothing runs when nobody asks, so there is no job to watch, to cancel or to resume after a restart, and the
+interface shows progress by asking for the next batch. The cursor is signed with the database's secret over the
+request it belongs to: the number was confirmed for that filter and that action only. It goes by time of creation and
+ID, so contacts that leave the filter as they are changed are not skipped, and contacts created since are not reached.
+It is signed over what the words mean too: who confirmed, the ID of each list and the definition of the segment. Without
+that, a segment edited during a deletion deleted other people. The activity's entry holds the figures of the run, so one left
+half-way shows it, and how many were changed is added there and nowhere else: a cursor sent back twice, whose answer was
+lost, changes nobody twice, never more in all than were confirmed, and nothing once the run has ended. Rejected: a job table with a worker; one request for all, which a proxy cuts at a minute; one transaction
+for a batch, which would hold the counters of a list against everybody else.
+
+**The count is refused with `recipient_count_mismatch`**, the code of EM-151, since it says the same: this is not the
+number you confirmed. And consent is asked for every subscription in bulk, not only on a list with double opt-in:
+EM-022 says that it follows EM-018.
+
+**An import writes each line and its own progress in one transaction.** The line written last, the figures and the
+problems move with the contact or not at all, and the update names the line it moves from: a second worker, or one
+that wakes up after its lease, finds another line there and its contact is not written. So there is nothing to count
+again after a crash. That commit does not wait for the disk (`synchronous_commit`): if the server's crash loses it, it
+loses both, and the line is written again. Rejected: checkpoints each hundred lines, which count the lines between
+two checkpoints as "unchanged" the second time; many contacts in a transaction, against the lock order of 37.3, for little:
+of the 19 statements of a line, 2.3 ms in all, `begin` and `commit` are 0.14 ms, and the day's figures of the list, held for a
+hundred lines, would make everybody who leaves that list wait. Killing the worker 252 times and PostgreSQL 181 times
+during 8,000 lines left the same rows, figures and refusals as a run nobody disturbed.
+
+200,000 lines of 230 bytes, 46 MB, each with six fields, two tags, three attributes and a subscription: 513 s, 390 lines a second, with
+other suites running on the machine. The process held 241 MB before and 243 MB at its peak. Uploading the same file took 1.2 s and
+36 MB more; exporting the 200,000 contacts, 83 MB of CSV, 11 s and 90 MB more.
+
+**The parser is our own**, 200 lines without a dependency. It holds one record and one chunk. A quote left open is
+reported at the line it began on, and reading goes on at the next line; parsers that stop, or that read the rest of the
+file as one value, lose thousands of contacts to one character. Tests cut random files at every place and compare.
+
+**Only UTF-8 is read.** A file in Windows-1252, 1250 or Mac Roman is valid in each of the three, and the wrong one
+turns "Zoé" into something plausible. The refusal names the line and what Excel calls the right format.
+
+**Refusals are rows, without what they refused.** `email_import_problems` holds the line, the column and the reason. A
+file in object storage cannot be appended to, so a list kept there would be lost or doubled by a restart; and a row that
+quotes no address leaves an erasure less to look for. The person has the file, and the line in it.
+
+**A language, a timezone or an attribute that cannot be read is left out and said**; anything that identifies the person
+or says what they agreed to refuses the line. EM-014 says it of the first two; an attribute is of the same kind. A status
+nobody explained refuses its line, because it may be an opt-out.
+
+**`unsubscribed` without a list leaves everything.** The file does not say what they left, and the only mistake that
+matters is to write to them.
+
+**What a file says of who left is never passed over.** `list` for the whole file and a column for the same list are refused
+together: the first subscribed those whose column said `unsubscribed`. A column named "status" is one even when none of its
+words is known, and the import then does not start until they are explained: left out in silence, "Désabonné" was
+subscribed with the others. ✓ and ✗ are words. A name or a tag too long is left out rather than costing the opt-out of its line.
+
+**A CSV is neutralised where Excel cuts it, not only where we do.** With a semicolon as its separator, as in most of
+Europe, Excel cuts a comma-separated line at each `;`, tab and line break of a value, within quotes or not, so that
+`Acme;=1+1` runs. An apostrophe goes before each place, one more where there are some already, and the import takes one away:
+any text comes back. The three columns that are not imported are named `contact.…`: an attribute cannot have a dot in its
+key, and one named `source` was overwritten with `user` for everybody when the file came back.
+
+**A filter that would be none is refused in an export**, as in a bulk action: `subscription` without its list, a filter
+misspelt, one of `contacts` on `suppressions`. The file would hold more people than the person believes.
+
+**The export is written for the import.** Each cell is reversible: an apostrophe before a formula, and one more before a
+text that already begins with apostrophes and a formula; an attribute that is a text and looks like a number or a word of
+JSON between quotes; tags as a JSON list when one holds a separator. Lists take three columns, for the state, since when and
+the proof. A test imports an export of hostile values back and compares every table about people row by row, then into a new
+database. What does not travel is what belongs to the database: IDs, how each contact came, when it was last written to. In a
+new database, each consent record begins with what the person importing stated, as EM-018 asks, followed by the proof it had.
+`pending` travels as it is: nobody is asked again.
+
+**Suppressions and opt-outs are one file**, since they answer one question (EM-005). An opt-out of an address that was
+deleted has no address any more; the JSON counts them. Rejected: exporting the keyed hashes, which are of no use without the
+database's secret.
+
+**Exports read page by page, without a snapshot.** One transaction for the whole would keep PostgreSQL from cleaning up for as
+long as somebody's connection is slow.
+
+### 37.14 The interface: People
+
+**One parameter says what is open.** `?tab=people&panel=contacts&open=ctc_…`: the prefix of the ID says whether it is a
+contact, a list, a segment or an import, over whichever panel led there, so that Back returns to it. Rejected: a
+route per screen, since every other database page keeps its place in the query.
+
+**A search is not in the address of the page.** It is often somebody's address, and a page's URL reaches the log of the
+proxy on a reload. It is kept in memory for the way back from a contact. The filters are in the URL. For the same reason the
+CSV export, a plain link, follows the filters and not the search, and its menu says so.
+
+**The page that adds a contact looks for it first.** `POST /contacts` updates an address it knows. In a form called
+"Add", that would overwrite somebody's name in silence.
+
+**The words of a conflict are the interface's.** The API answers a program: "send `moveUserId: true`". `errorText` says the
+same to a person for the few codes concerned, and the other contact is a link with its address.
+
+**A bulk action is asked for its number as soon as it can be read**, and the number is on the button. The dialog asks for
+the batches one after the other and keeps the last cursor, so "Go on" repeats the batch whose answer was lost.
+When the segment or the list changed on the way, it does not offer to go on: the rest is a new question.
+
+**Leaving a field commits nothing.** A tag typed without Enter became a chip when the field lost the focus: the page moved
+under the pointer, and the press that had left the field was lost. What is typed is now counted when the form is
+sent (`tagsOf`).
+
+**A segment is edited as text and read back by `readSegment`.** The check of the server runs in the page, so a mistake is
+at its rule while it is typed; what only the server knows comes back with the same paths. A rule the form cannot give
+back exactly, such as `one_of` with `"3"` and `3`, is shown as it was written and kept. Rejected: converting it, which would
+change whom it selects. Goals are not offered, since none exists before Release 11.
+
+**The words of a `status` column moved to `@inlet/shared/email`** (`import-statuses.ts`), unchanged. The page shows what each
+word means before the start, and a second table would drift.
+
+**Everybody would be subscribed: said before the start, with the columns that are not read.** A column whose name may say who
+left ("State", "Left on", "Désabonné") gets a stronger sentence. The name is a hint, not a decision.
+
+**The code of People loads when it is shown.** `LazyPanel` wraps it, and answers a chunk that an upgrade removed with a
+button to reload. `packages/shared` now declares `sideEffects`, without which one import of the segment check brought
+the compiler and the HTML parser. The page every user loads went from 298.5 to 298.0 KB gzipped; People is 40 KB.
+
+**Tables scroll in their panel on a phone**, as elsewhere, except the one where columns are mapped: its choices must be seen, so the
+samples went under the name of the column.

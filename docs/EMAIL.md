@@ -300,6 +300,9 @@ or publish your draft. The same goes for a change of the sender.
 
 ## Contacts
 
+Everything from here to "Exporting" is also on screen, under **People** in the email database:
+[USING-INLET.md](USING-INLET.md#email-databases) walks through it. This part is for code.
+
 One person is one contact, at one address. A backend creates it, or updates it, with one request:
 
 ```bash
@@ -406,3 +409,389 @@ all your other mail. Nobody lifts `unsubscribed_all` but the person.
 
 **Deleting a contact does not delete these.** Inlet remembers what an address left and why it is suppressed,
 so that creating it again cannot subscribe it. To forget a person entirely, erase the address.
+
+## Segments
+
+A segment is a saved question about contacts, answered when it is used. This one is "Pro customers on the beta
+list who have not clicked in 90 days":
+
+```bash
+curl -s -X POST "$API/segments/preview" -H "$AUTH" -H "$JSON" -d '{
+  "definition": {
+    "match": "all",
+    "groups": [{
+      "match": "all",
+      "rules": [
+        {"field": "attribute", "key": "plan", "operator": "equals", "value": "pro"},
+        {"field": "list", "list": "beta", "operator": "equals", "value": "subscribed"},
+        {"field": "engagement", "operator": "not_clicked", "days": 90}
+      ]
+    }]
+  }
+}'
+# {"total": 214, "contacts": [the 25 newest], "tracking": {"contacts": 9800, "acceptTracking": 2140, "rules": [{"path": "groups.0.rules.2", "contacts": 1904}]}}
+```
+
+`POST /segments` with a `name` and the same `definition` saves it. Its ID then goes in the `segment` filter of a
+contact search, a bulk change or an export. A segment has 1 to 5 groups of 1 to 10 rules; `match` says whether
+`all` or `any` of them must hold.
+
+| `field` | Operators |
+| --- | --- |
+| `address`, `addressDomain`, `firstName`, `lastName`, `company`, `language`, `timezone` | `equals`, `not_equals`, `one_of`, `contains`, `not_contains`, `starts_with`, `ends_with`, `exists`, `not_exists` |
+| `attribute`, with its `key` | The same; `greater`, `greater_or_equal`, `less`, `less_or_equal` with a number; `before`, `after`, `within_last`, `more_than_ago` with a time |
+| `tag` | `equals` (carries it), `not_equals`, `one_of`, `exists`, `not_exists` |
+| `list`, with the `list` | `equals`, `not_equals`, `one_of` with `pending`, `subscribed`, `unsubscribed`; `exists`, `not_exists` |
+| `subscribedAt`, with the `list`; `createdAt` | `before`, `after`, `within_last`, `more_than_ago` |
+| `source` | `equals`, `not_equals`, `one_of` with `user`, `key`, `import`, `bulk`, `public_page` |
+| `trackingChoice` | `equals`, `not_equals`, `one_of` with `unknown`, `granted`, `refused` |
+| `userId` | `exists`, `not_exists` |
+| `engagement` | `received`, `not_received`, with `days` or ever; `clicked`, `not_clicked`, `opened`, `not_opened`, `reached_goal`, with `days`. `list` and `sending` narrow it |
+
+`one_of` takes an array in `value`. `before` and `after` take a time, `2026-12-24T09:00:00Z`, or a day.
+`within_last` and `more_than_ago` take `days` in place of `value`.
+
+- **What is missing matches nothing**, except `not_equals`, `not_contains` and `not_exists`. "Company is not
+  Acme" therefore includes those without a company.
+- **Text ignores case; a number compares with a number only.** `"3"` and `3` are two values. `fr` does not equal
+  `fr-CA`: use `starts_with`.
+- **A mistake is refused, never read as "everyone".** `segment_invalid` gives the place of each one,
+  `groups.0.rules.2.key`. An attribute no contact ever had, or a list that does not exist, is a mistake. So is
+  "does not contain" with what the field can never hold, such as `@acme.com` in a domain, and "is not `"3"`" for an
+  attribute that has only ever held numbers.
+- **Spaces around a name are ignored**, as when a contact is saved. An attribute is compared as it is.
+- **A segment whose list is deleted stops working** until you correct it. `problems` in `GET /segments` says so.
+
+**Opens and clicks are known of few people**: those who accepted individual tracking. `not_clicked` holds only for
+somebody who received a message that could tell, so the others match neither `clicked` nor `not_clicked`, and
+`tracking.rules` counts whom a rule can judge. Ask for no more days than messages are kept (13 months by
+default). `received` needs nobody's agreement and has no limit in time.
+
+## Changing many contacts at once
+
+First ask how many, then say that number again:
+
+```bash
+curl -s -X POST "$API/contacts/bulk" -H "$AUTH" -H "$JSON" \
+  -d '{"filter": {"tag": "beta"}, "action": {"do": "add_tags", "tags": ["veteran"]}}'
+# {"contacts": 1203, "started": false, …}        nothing has changed yet
+
+curl -s -X POST "$API/contacts/bulk" -H "$AUTH" -H "$JSON" \
+  -d '{"filter": {"tag": "beta"}, "action": {"do": "add_tags", "tags": ["veteran"]}, "confirmContactCount": 1203}'
+# {"contacts": 1203, "started": true, "changed": 500, "unchanged": 0, "refused": 0, "nextCursor": "eyJ…"}
+```
+
+Up to 500 contacts change by request. Send the same body again with `cursor` until `nextCursor` is null. Stop
+half-way and the rest is untouched: the activity shows how far it went, and the cursor goes on from there. When an
+answer was lost, send the same cursor again.
+
+The number holds for the whole run: contacts created since are left alone, and never more are changed than you
+confirmed. The cursor works for the user or the key that confirmed. If the segment or the list is changed meanwhile, it is
+refused: ask for the number again.
+
+| `action.do` | With | What it does |
+| --- | --- | --- |
+| `add_tags`, `remove_tags` | `tags` | |
+| `subscribe` | `list`, `consent` | `consent` says where these people agreed, and is kept on each. Nobody is asked to confirm |
+| `unsubscribe` | `list` | Records that they asked to leave: only they can come back |
+| `take_off` | `list` | Corrects a mistake of yours: you can put them back |
+| `delete` | | For an Admin. What each one left is remembered |
+
+`contactIds`, up to 1,000, takes the place of `filter` for a selection. A person who left the list or is suppressed
+is counted in `refused` and stays as they are.
+
+## Importing contacts
+
+A CSV file, in two steps. The upload writes nothing, and says what it understood:
+
+```bash
+curl -s -X POST "$API/imports" -H "$AUTH" -F file=@people.csv
+# {"id": "imp_…", "state": "uploaded", "records": 4813, "separator": ";",
+#  "preview": {"rows": [the first ones],
+#              "columns": [{"column": 0, "name": "E-mail", "samples": ["ada@example.com", …], "proposed": {"column": 0, "to": "address"}},
+#                          {"column": 1, "name": "Seats", "samples": ["5"], "proposed": null}]}}
+
+curl -s -X POST "$API/imports/imp_…/start" -H "$AUTH" -H "$JSON" -d '{
+  "columns": [{"column": 0, "to": "address"}, {"column": 1, "to": "attribute", "key": "seats", "type": "number"}],
+  "list": "product-updates",
+  "consent": "Sign-up form of shop.example, 2024 to 2026",
+  "tags": ["import-december"]
+}'
+curl -s "$API/imports/imp_…" -H "$AUTH"            # how far it is, and its figures
+curl -s "$API/imports/imp_…/problems" -H "$AUTH"   # the line and the reason of each refusal
+```
+
+The file is in UTF-8, 50 MB and a million lines at most, with commas, semicolons or tabs; Excel calls it "CSV UTF-8". Another encoding is
+refused, since its accents cannot be guessed. The import runs in the background, a few hundred contacts a second, and a
+restart of the server neither loses a line nor counts one twice.
+
+| `to` | What the column holds |
+| --- | --- |
+| `address`, `userId`, `firstName`, `lastName`, `company`, `language`, `timezone` | That field |
+| `attribute`, with `key` and `type` | `text`, `number`, `boolean`, `instant` (a time or a day), or `typed`, as an export writes it |
+| `tags` | Several, separated by commas or semicolons. They are added |
+| `status` | What another tool calls their state on `list`: see below |
+| `list`, with `list` | Their state on that list: `subscribed`, `unsubscribed` or `pending`. Several lists take a column each |
+| `listSince`, `listConsent`, with `list` | Since when, and where they agreed |
+| `tracking`, `trackingConsent` | `granted` or `refused`, and where they answered. The import states a `trackingConsent` for all |
+| `suppressions`, `marketingPausedUntil`, `createdAt` | As an export writes them |
+
+- **`consent` is needed as soon as somebody may be subscribed.** It is kept as the proof on each of them, so say
+  where they agreed, not "import".
+- **Nobody who left comes back.** They are written, not subscribed, and counted in `leftAlone`; so are suppressed
+  addresses, and people who refused individual tracking.
+- **An empty cell changes nothing**, an address is never changed, and no message is sent.
+- **A name too long, a tag, a language or an attribute that cannot be read is left out**, the contact is written, and
+  `problems` says so with `refused: false`.
+- **Say who is on a list once**: with `list` for the whole file, or with a column of the file. Both for one list are refused.
+
+**Bring the opt-outs with the contacts.** Map the column in which your former tool keeps the state of each person to
+`status`. The usual words are known: `active`, `unsubscribed`, `cleaned`, `bounced`, `complained`, `pending`. For others, say
+what they mean: `"statuses": {"archived": "ignore", "parti": "unsubscribed"}`. The meanings are `subscribed`,
+`unsubscribed`, `pending`, the four reasons of a suppression, and `ignore`. A line whose status has no meaning is refused,
+and so is the start of an import when none of the first ones has. Look at `proposed` before you start: a column it calls
+`null`, such as "Left on", is not read, and everybody in the file would be subscribed.
+Without a `list`, `unsubscribed` leaves everything.
+
+A file of addresses that must not be written to is imported with `POST /imports?kind=suppressions`. Its columns are `address`,
+`status` (the reason; `manual` for all without it), `note`, `createdAt` and `leftList`, the key of the list a person left.
+An entry older than the day an Admin lifted it is not added again.
+
+The file and the refusals are deleted seven days after the import. Its figures stay.
+
+## Exporting
+
+```bash
+curl -s "$API/export/contacts?format=csv" -H "$AUTH" -o contacts.csv
+curl -s "$API/export/suppressions?format=csv" -H "$AUTH" -o suppressions.csv
+curl -s "$API/export/messages?sending=tpl_…&format=json" -H "$AUTH" -o receipts.json
+curl -s "$API/export/templates?format=json" -H "$AUTH" -o templates.json
+curl -s "$API/contacts/ctc_…/export" -H "$AUTH" -o ada.json
+```
+
+- **Contacts** come with their tags, attributes, lists, choice about tracking and suppressions, and the consent behind
+  each: every record in JSON, the one that counts in CSV. `list`, `tag`, `segment` and the other filters of the search apply; one that
+  is misspelt is refused, since the file would hold everybody.
+- **Suppressions** hold everybody who must not be written to, and who left which list. Take this file to any tool that
+  writes to these people next. An address deleted since is remembered by a keyed hash only, which no file can turn back
+  into an address; `withoutAddress` in the JSON counts them.
+- **Messages** are those of one sending: the ID of a template, or of a list for its confirmations. Never their content.
+- **One contact** is a single JSON document with all that is held of a person, for when they ask.
+
+**Moving to another database, or bringing back a file you kept.** Create the lists with the same keys, import
+`contacts.csv`, then `suppressions.csv` with `kind=suppressions`. The columns are recognised, so starting takes only the two
+statements: `{"consent": "…", "trackingConsent": "…"}`. Everything above comes back as it was, types of attributes, dates and
+several lists included. What belongs to the old database does not: `contact.id`, `contact.source` and
+`contact.lastMessageAt` are for reading, and each proof is kept as text under your `consent`. Imported where it came from,
+the file changes nothing.
+
+In the CSV, what a spreadsheet would run as a formula begins with an apostrophe, `'=1+1`; the import takes it
+away. It is there inside a cell too, after a semicolon or a line break, `Acme;'=1+1`: where the separator is a semicolon, as in
+most of Europe, Excel cuts the line there. The JSON has every value as it is. An attribute that is a text but looks like a number is written
+between quotes, `"3"`, and one that is a number is not.
+
+## Sending one message
+
+A receipt, a reset link, a security alert: one message to one person, because of something they did. Your
+backend sends it with one request. With the `receipt` template published above:
+
+```bash
+curl -s -X POST "$API/messages" -H "$AUTH" -H "$JSON" -H "Idempotency-Key: receipt-A-1042" -d '{
+  "to": "delivered@test.inlet",
+  "template": "receipt",
+  "values": {
+    "order": "A-1042", "item": "Team plan", "total": "45.00 EUR",
+    "paid_on": "December 24, 2026", "receipt_url": "https://shop.example/receipts/A-1042"
+  },
+  "labels": ["receipt"]
+}'
+# { "id": "msg_…", "state": "queued", "scheduledAt": null, "unusedValues": [] }
+
+curl -s "$API/messages/msg_…" -H "$AUTH"
+# { "state": "delivered", "events": [{ "type": "accepted", … }, { "type": "delivered", … }], … }
+```
+
+This works on a new email database, before you connect a provider: see "The test connection" below.
+
+The answer is `202` when the message is in the queue. It does not wait for the mail provider. Everything that
+can be wrong with the request is refused at once: a value that is missing or of another type, an unknown
+template, content that cannot be rendered. Nothing is replaced by a default. A value the content does not read is
+taken, so that one object can serve several templates, and `unusedValues` names it in case its key is misspelt.
+
+| Field | What it does |
+| --- | --- |
+| `to`, `name` | One address, which need not be a contact, and the name beside it |
+| `template` or `content` | The key of a published transactional template, or the content of this message alone |
+| `values` | What `{{value.key}}` reads. When the address is a contact, its own fields are there too, and a value with the name of a field or an attribute stands in for it |
+| `language` | Left out: the contact's, else the default |
+| `senderId`, `replyTo` | Left out: the default sender of transactional messages |
+| `sendAt` | A time at most 30 days ahead |
+| `attachments` | Ten at most, 10 MB in all: `{"filename", "contentType", "content"}` with the bytes in base64, or `{"mediaId"}`. Programs and scripts are refused |
+| `labels` | Ten at most, to find and count messages by |
+| `critical` | For a message the person needs whatever they asked before. See below |
+| `storeContent` | `false` for a message that holds a secret, such as a sign-in link |
+
+**Send an `Idempotency-Key`, always.** When a request times out you cannot know whether it arrived. Repeated
+with the same key within 24 hours, it answers the first answer and sends nothing more. The same key with
+another body is refused with `idempotency_key_reused`. Make the key from what the message is about, such as the
+order, and not from the attempt.
+
+**`storeContent: false`** deletes the content, the values and the attachments as soon as the message was
+accepted, failed or was canceled, and after 24 hours in any case. The log says that it was not kept, and the
+message cannot be sent again.
+
+**`critical: true`** is for a security alert. It reaches an address that complained or that your team
+suppressed, though never one that does not exist. If the provider gives no answer, it may be sent twice,
+because a missing alert is worse than a second one. Sending marketing as critical, or as transactional, breaks
+the law in many countries.
+
+### When nothing leaves
+
+| You get | Because |
+| --- | --- |
+| `409 recipient_suppressed` | The address must not be written to. `details` has the reason, and the log has the refusal |
+| `409 connection_not_ready` | The connection does not work, or was paused with no known end. During an outage or once a daily quota is used up, messages are taken and wait |
+| `202`, and the message stays `queued` with `waitingFor: {"reason": "domain"}` | The provider does not take mail from the domain of the sender, which is not verified there. `diagnostic` has its words. Nothing is lost: one message tries again each hour, and all leave once it is taken |
+| `429 rate_limit_exceeded` | Too many messages a minute or an hour, or the key has reached its number of different addresses today. The message names which, and `Retry-After` says how long to wait |
+
+A key writes to at most 10,000 different addresses a day, and to 2,000 further ones with critical messages. An
+Admin raises that in the settings, and the team is told before it is reached. It is there because a key that
+loops over this route is the one way to write to many people that Inlet cannot recognise.
+
+### The message log
+
+Every message is in one log, whatever sent it.
+
+```bash
+curl -s -X POST "$API/messages/search" -H "$AUTH" -H "$JSON" -d '{"address": "ada@example.com"}'
+curl -s "$API/messages/msg_…/content" -H "$AUTH"
+curl -s -X POST "$API/messages/msg_…/cancel" -H "$AUTH"
+curl -s -X POST "$API/messages/msg_…/resend" -H "$AUTH"
+```
+
+| State | What it means |
+| --- | --- |
+| `queued` | It waits. `waitingFor` says for what: its time, a retry, the connection, its domain, the quota, its turn |
+| `sending` | It is being handed to the provider |
+| `accepted` | The provider has it |
+| `delivered` | The recipient's server took it |
+| `bounced` | The recipient's server refused it, for good (`hard`) or for now (`soft`) |
+| `failed` | The provider refused it, or every retry failed. `diagnostic` has its words |
+| `unknown` | It may have left: the provider gave no answer. An event settles it when one comes |
+| `skipped` | It was not sent, and `reason` says why |
+| `canceled` | It was withdrawn before it left |
+
+The content is shown as it was sent, except that the links which act for the recipient lead nowhere, so that
+nobody can unsubscribe or confirm in their place. It is deleted after the retention you chose, and its record
+stays.
+
+### Tests
+
+`POST …/tests` sends a message to yourself before others get it: up to five addresses, `[Test]` before the
+subject, links that work and change nothing, no place in any report. It takes a `template`, whose draft is
+sent, or `content`. A signed-in person can send one to anybody, a key only to members of the project, 50 a day
+in all.
+
+`POST …/preflight` with a `content` and its `kind` says whether it could leave: the connection, the public
+address of the deployment, the domain, the sender, then every check of the content.
+
+## Connections, streams and senders
+
+A **connection** is an account at a mail provider. A **stream** is what a message is for: `transactional`,
+`service` (about the person's use of the product) or `marketing`. Each stream uses one connection and has one
+default **sender**.
+
+### The test connection
+
+Every email database starts on a connection that accepts each message and delivers none. It behaves as a
+provider does, and these addresses make it do what you want to see:
+
+| Address | What happens |
+| --- | --- |
+| `delivered@test.inlet`, and any address not listed here | Delivered |
+| `bounced@test.inlet` | A hard bounce, which suppresses the address |
+| `soft@test.inlet` | A soft bounce |
+| `complained@test.inlet` | Delivered, then reported as spam, which suppresses the address |
+| `delayed@test.inlet` | Delayed, then delivered |
+| `failed@test.inlet` | Accepted, then given up by the provider |
+| `unknown@test.inlet` | No answer |
+
+Write `bounced+1@test.inlet`, `bounced+2@test.inlet` and so on for as many of each as you need. What goes
+through it is marked as a test and counted apart.
+
+### Connecting a provider
+
+A signed-in Admin does it, since a credential outlives the key that would set it. `GET …/providers` lists the
+providers with their settings, the permissions each feature needs and the smallest policy that grants them.
+`POST …/connections` adds one and checks it. The deployment must have `INLET_ENCRYPTION_KEY`: the credential is
+stored encrypted, and no answer ever holds it.
+
+| State | What it means |
+| --- | --- |
+| `ready` | It sends |
+| `limited` | It sends, within the limits `reasons` gives, such as a sandbox |
+| `paused` | By a person, until an Admin resumes it; or by the provider, until `pausedUntil` or until a check finds that it works |
+| `failing` | The credential or a setting does not work |
+
+It is checked every 15 minutes. While it is paused or failing nothing is lost: messages wait in their order.
+Inlet never sends through another connection instead.
+
+To use it, assign it to a stream:
+
+```
+PUT …/streams/transactional   { "connectionId": "ecn_…", "defaultSenderId": "snd_…" }
+```
+
+This is refused with `domain_not_verified`, naming the senders, while the domain of the default sender, of a
+published template or of a waiting message is not verified on that connection. Leaving the test connection
+takes three steps, in this order: make a sender of yours the default of the stream (`defaultSenderId` alone),
+publish its templates again so that they take that sender, then assign the connection. Marketing and service messages are refused on a connection that cannot report
+bounces, or whose provider tracks readers itself. Use another connection, or at least another domain, for
+marketing: its reputation is then its own.
+
+Send a **diagnostic message** to see it work: `POST …/connections/{id}/diagnostic` writes to you, or to another
+member of the project. Its page answers both questions of a set-up: does mail leave, and do events come back.
+
+### Senders
+
+A sender has a From name and address, a reply-to address, a postal address and a brand. Its address is on one of
+your sending domains. Any name works: it is encoded, so that a comma or a quote cannot break the header. A
+marketing message needs a postal address. Changing a sender changes nothing that was published or waits.
+
+## How the queue behaves
+
+You need none of this to send. It explains what you see when something goes wrong.
+
+**Order.** Critical messages leave first, then transactional, then service, then marketing. A tenth of the
+connection's rate and of its daily quota is kept for transactional messages, so a receipt leaves within seconds
+while a campaign is being sent.
+
+**The last check.** Just before a message is handed over, Inlet looks again: is the address suppressed, is the
+contact still there, still subscribed, is their marketing paused? An unsubscribe stops everything that has not
+been handed over.
+
+**When the provider says "not now"**, the message waits from 30 seconds to an hour, longer each time, and fails
+after 12 attempts or 24 hours; a critical one after an hour.
+
+**When the provider says nothing**, the message may have left. What follows depends on the provider:
+
+| | The provider remembers a request by its key | It does not |
+| --- | --- | --- |
+| At once | `unknown` | `unknown` |
+| Then | The same request is sent again under the same key, until there is an answer or the key expires. The provider sends nothing twice | Inlet waits an hour for an event |
+| If nothing comes | It stays `unknown` | It stays `unknown` |
+| A critical message | The same, and once more when the key is of no use any more | Is sent once more after five minutes |
+
+A marketing or service message in doubt is never sent again by itself, because some people would get it twice.
+
+**When the provider is down**, ten failures in a row pause the connection. One message at a time is then tried,
+after 30 seconds and less and less often, until one is accepted. Everything else waits.
+
+**When the server stops**, calls under way are finished and written. If the process is killed, the next one
+continues: what had not been attempted leaves, and what had no answer is treated as above.
+
+**What events do.** A hard bounce or a complaint suppresses the address, whatever the message was. A soft bounce
+does not, unless five in a row come over seven days or more. An out-of-office reply changes nothing. When a
+recipient's server refuses mail because your domain is not authenticated, that domain is paused and nobody is
+suppressed: check its DNS records. A paused domain is tried again with one message after an hour, and its other
+messages say `waitingFor: domain` until that one is accepted.

@@ -9,20 +9,25 @@ import { actorOf } from '../config-databases.js';
  * The activity log of an email database (EM-120). Every piece adds the kinds of what it records;
  * the list is what `GET /activity` can answer and what the interface has words for.
  */
-export const EMAIL_ACTIVITY_KINDS = ['tracking_changed', 'retention_changed', 'key_sending_changed', 'key_limits_changed', 'member_invited', 'contacts_batch', 'contact_deleted', 'list_deleted', 'suppression_lifted'] as const;
+export const EMAIL_ACTIVITY_KINDS = [
+  'tracking_changed', 'retention_changed', 'key_sending_changed', 'key_limits_changed', 'member_invited', 'contacts_batch', 'contact_deleted', 'list_deleted', 'suppression_lifted',
+  'connection_added', 'connection_changed', 'connection_deleted', 'connection_paused', 'connection_resumed', 'stream_assigned', 'sender_created', 'sender_changed', 'sender_deleted', 'test_sent', 'diagnostic_sent',
+  'contacts_bulk', 'import_finished', 'import_failed',
+] as const;
 
 export type EmailActivityKind = (typeof EMAIL_ACTIVITY_KINDS)[number];
 
 /**
  * Called in the transaction of what it records. `principal` null means Inlet itself: the guard, a
  * worker. `details` holds counts, and settings before and after; never an address (EM-120).
- * Returns the entry's ID, which a notification can be sourced from (EM-123).
+ * `actor` in its place for who started what a worker finished. Returns the entry's ID, which a
+ * notification can be sourced from (EM-123).
  */
 export async function recordEmailActivity(
   tx: Db,
-  entry: { databaseId: string; kind: EmailActivityKind; principal: Principal | null; subjectId?: string; details?: Record<string, unknown> },
+  entry: { databaseId: string; kind: EmailActivityKind; principal: Principal | null; actor?: ReturnType<typeof actorOf>; subjectId?: string; details?: Record<string, unknown> },
 ): Promise<number> {
-  const actor = entry.principal ? actorOf(entry.principal) : { userId: null, credentialId: null };
+  const actor = entry.actor ?? (entry.principal ? actorOf(entry.principal) : { userId: null, credentialId: null });
   const [row] = await tx
     .insert(emailActivity)
     .values({

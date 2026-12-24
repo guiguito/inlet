@@ -47,8 +47,7 @@ export async function recordEmailRemoval(tx: Db, databaseIds: SQL): Promise<void
     insert into storage_purge_queue (storage_key)
     select storage_key from email_media where email_database_id in (${databaseIds})
     union all select storage_key from email_attachments where email_database_id in (${databaseIds})
-    union all select file_key from email_imports where email_database_id in (${databaseIds}) and file_key is not null
-    union all select refusals_key from email_imports where email_database_id in (${databaseIds}) and refusals_key is not null`);
+    union all select file_key from email_imports where email_database_id in (${databaseIds}) and file_key is not null`);
 }
 
 /**

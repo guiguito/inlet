@@ -104,6 +104,8 @@ services:
   inlet:
     build: .
     restart: unless-stopped
+    # A stop waits for the calls to mail providers under way, 10 seconds each at most; Docker's default would cut them.
+    stop_grace_period: 30s
     depends_on:
       postgres:
         condition: service_healthy

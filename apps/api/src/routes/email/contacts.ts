@@ -27,7 +27,7 @@ const reason = z.enum(emailSuppressionReasonEnum.enumValues);
 const source = z.enum(emailSourceEnum.enumValues);
 const subscriptionState = z.enum(emailSubscriptionStateEnum.enumValues);
 
-const contactSchema = z.object({
+export const contactSchema = z.object({
   id: z.string().describe('Prefixed ctc_.'),
   address: z.string(),
   userId: z.string().nullable(),
@@ -164,15 +164,15 @@ export function emailContactRoutes(ctx: AppContext): FastifyPluginAsyncZod {
           summary: 'List and search contacts',
           description: 'EM-019. Viewer or above. Newest first, or by last message with those never written to at the end. `total` counts what the filters match. A `POST` that changes nothing: a search may hold an address, which must not reach a log in a query string.',
           params: databaseIdParam,
-          body: contactFilterSchema.extend({ sort: z.enum(['created', 'lastMessage']).default('created'), limit, cursor }).refine((body) => body.subscription === undefined || body.list !== undefined, { path: ['list'], message: 'Name the list whose subscription this is.' }),
-          response: { 200: z.object({ contacts: z.array(contactSchema), total: z.int(), nextCursor: z.string().nullable() }), ...errorsFor(400, 401, 403, 404) },
+          body: contactFilterSchema.extend({ sort: z.enum(['created', 'lastMessage']).default('created'), limit, cursor }),
+          response: { 200: z.object({ contacts: z.array(contactSchema), total: z.int(), nextCursor: z.string().nullable() }), ...errorsFor(400, 401, 403, 404, 503) },
         },
       },
       async (request) => {
         const principal = await requireManagementPrincipal(ctx, request);
         const { database } = await requireEmailDatabase(ctx.db, principal, request.params.databaseId, 'viewer');
         const { sort, limit: size, cursor: from, ...filter } = request.body;
-        return searchContacts(ctx, database.id, filter, { sort, limit: size, cursor: from });
+        return searchContacts(ctx, database, filter, { sort, limit: size, cursor: from });
       },
     );
 

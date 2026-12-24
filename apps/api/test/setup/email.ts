@@ -12,7 +12,7 @@ export async function fillEmailDatabase(db: Db, id: string, suffix = 'a'): Promi
   const one = async (query: ReturnType<typeof sql>) => (await db.execute<{ id: string }>(query)).rows[0]!.id;
   const list = await one(sql`select id from email_lists where email_database_id = ${id}`);
   const connection = await one(sql`select id from email_connections where email_database_id = ${id}`);
-  const storageKeys = [`email/${id}/logo.png`, `email/${id}/receipt.pdf`, `email/${id}/import.csv`, `email/${id}/refusals.csv`];
+  const storageKeys = [`email/${id}/logo.png`, `email/${id}/receipt.pdf`, `email/${id}/import.csv`];
   const statements = [
     sql`insert into email_contacts (id, email_database_id, address, address_normalized, address_hash, former_address_hashes, user_id, source) values (${contactId}, ${id}, 'Ada@example.com', 'ada@example.com', 'hash-ada', '{hash-old}', 'user-1', 'user')`,
     sql`insert into email_contact_tags (contact_id, tag_normalized, tag, email_database_id) values (${contactId}, 'beta', 'Beta', ${id})`,
@@ -23,7 +23,8 @@ export async function fillEmailDatabase(db: Db, id: string, suffix = 'a'): Promi
     sql`insert into email_confirmations (contact_id, list_id, secret_hash, expires_at, source) values (${contactId}, ${list}, ${at('secret')}, now(), 'public_page')`,
     sql`insert into email_suppressions (email_database_id, address_normalized, reason, address, address_hash, source) values (${id}, 'bob@example.com', 'manual', 'bob@example.com', 'hash-bob', 'user')`,
     sql`insert into email_opt_outs (email_database_id, address_hash, subject, source) values (${id}, 'hash-bob', 'manual', 'user')`,
-    sql`insert into email_imports (id, email_database_id, kind, file_key, refusals_key, bytes, actor_user_id) values (${at('imp')}, ${id}, 'contacts', ${storageKeys[2]}, ${storageKeys[3]}, 10, 'usr_1')`,
+    sql`insert into email_imports (id, email_database_id, kind, file_key, bytes, actor_user_id) values (${at('imp')}, ${id}, 'contacts', ${storageKeys[2]}, 10, 'usr_1')`,
+    sql`insert into email_import_problems (import_id, line, position, refused, code, message) values (${at('imp')}, 2, 0, true, 'invalid_email_address', 'That is not an address.')`,
     sql`insert into email_segments (id, email_database_id, name, definition) values (${at('seg')}, ${id}, 'Pro', '{}')`,
     sql`insert into email_media (id, email_database_id, public_key, storage_key, filename, media_type, bytes, width, height) values (${at('med')}, ${id}, ${at('key')}, ${storageKeys[0]}, 'logo.png', 'image/png', 10, 1, 1)`,
     sql`insert into email_brands (id, email_database_id, name, logo_media_id, light, dark) values (${at('brd')}, ${id}, 'Harbour', ${at('med')}, '{}', '{}')`,

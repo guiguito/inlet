@@ -19,8 +19,10 @@ import {
 import type { Principal } from '../access.js';
 import { usageProfilesOfUser } from '../analytics-profiles.js';
 import { findIdentityLinks } from '../identity-links.js';
+import { apiError } from '../../lib/errors.js';
 import { contactNotFound } from './contacts.js';
 import { findList } from './lists.js';
+import { boundedRead, savedSegmentSql } from './segment-sql.js';
 import { grouped, likePattern, readCursor, suppressionsOf, writeCursor } from './suppressions.js';
 
 /** Reading contacts: search and filters (EM-019), one contact and its timeline (EM-020), tags and attributes (EM-015). */
@@ -35,13 +37,21 @@ export const contactFilterSchema = z.object({
   language: languageSchema.optional().describe('`fr` also finds `fr-CA`.'),
   suppression: z.enum([...emailSuppressionReasonEnum.enumValues, 'any', 'none']).optional().describe('Suppressed for this reason, for any, or for none.'),
   source: z.enum(emailSourceEnum.enumValues).optional().describe('How the contact was created.'),
+  segment: z.string().min(1).max(64).optional().describe('The ID of a segment the contact is in.'),
 });
 export type ContactFilter = z.infer<typeof contactFilterSchema>;
 
 const FIELDS = sql`lower(concat_ws(E'\n', ${emailContacts.address}, concat_ws(' ', ${emailContacts.firstName}, ${emailContacts.lastName}), ${emailContacts.company}, ${emailContacts.userId}))`;
 
-/** EM-019 as one condition over `email_contacts`, for the list, its count and whatever acts on what a filter matches. */
-export async function contactsMatching(db: Db, databaseId: string, filter: ContactFilter): Promise<SQL> {
+/**
+ * EM-019 as one condition over `email_contacts`, for the list, its count and whatever acts on what a
+ * filter matches. With a segment, read it in `boundedRead`; `now` fixes the segment's windows for a run
+ * of several reads.
+ */
+export async function contactsMatching(ctx: AppContext, db: Db, database: EmailDatabaseRow, filter: ContactFilter, now = new Date(ctx.now())): Promise<SQL> {
+  const databaseId = database.id;
+  // Alone it would be no condition at all, and everyone would match.
+  if (filter.subscription !== undefined && filter.list === undefined) throw apiError('validation_failed', 'Name in `list` the list whose subscription this is.', [{ path: 'list', code: 'required', message: 'list is required with subscription.' }]);
   const list = filter.list === undefined ? undefined : await findList(db, databaseId, filter.list);
   const suppressed = (reason?: string) =>
     sql`exists (select 1 from email_suppressions s where s.email_database_id = ${databaseId} and s.address_normalized = ${emailContacts.addressNormalized} and s.lifted_at is null${reason === undefined ? sql`` : sql` and s.reason = ${reason}`})`;
@@ -53,29 +63,35 @@ export async function contactsMatching(db: Db, databaseId: string, filter: Conta
     filter.language === undefined ? undefined : sql`(${emailContacts.language} = ${filter.language} or starts_with(${emailContacts.language}, ${`${filter.language}-`}))`,
     filter.source && eq(emailContacts.source, filter.source),
     filter.suppression && (filter.suppression === 'none' ? sql`not ${suppressed()}` : suppressed(filter.suppression === 'any' ? undefined : filter.suppression)),
+    filter.segment === undefined ? undefined : await savedSegmentSql(db, ctx.env.limits, database, filter.segment, now),
   )!;
 }
 
 export type ContactSort = 'created' | 'lastMessage';
 
 /** Newest first. Contacts never written to come last when sorted by their last message. */
-export async function searchContacts(ctx: AppContext, databaseId: string, filter: ContactFilter, page: { sort: ContactSort; cursor?: string | undefined; limit: number }) {
-  const matching = await contactsMatching(ctx.db, databaseId, filter);
+export const searchContacts = (ctx: AppContext, database: EmailDatabaseRow, filter: ContactFilter, page: ContactPage) =>
+  filter.segment === undefined ? searchIn(ctx, ctx.db, database, filter, page) : boundedRead(ctx, (tx) => searchIn(ctx, tx, database, filter, page));
+
+type ContactPage = { sort: ContactSort; cursor?: string | undefined; limit: number };
+
+async function searchIn(ctx: AppContext, db: Db, database: EmailDatabaseRow, filter: ContactFilter, page: ContactPage) {
+  const matching = await contactsMatching(ctx, db, database, filter);
   const column = page.sort === 'created' ? emailContacts.createdAt : emailContacts.lastMessageAt;
   const after = readCursor(page.cursor, 2);
   // Each order is that of its index, read backwards.
   const order = page.sort === 'created' ? sql`${column} desc, ${emailContacts.id} desc` : sql`${column} desc nulls last, ${emailContacts.id} desc`;
   const read = (where: SQL | undefined, limit: number) =>
-    ctx.db.select({ contact: emailContacts, at: sql<string | null>`${column}::text` }).from(emailContacts).where(and(matching, where)).orderBy(order).limit(limit);
+    db.select({ contact: emailContacts, at: sql<string | null>`${column}::text` }).from(emailContacts).where(and(matching, where)).orderBy(order).limit(limit);
   const wanted = page.limit + 1;
   const inNulls = after !== undefined && after[0] === null;
   const rows = inNulls ? [] : await read(and(page.sort === 'created' ? undefined : isNotNull(column), after && sql`(${column}, ${emailContacts.id}) < (${after[0]}::timestamptz, ${after[1]})`), wanted);
   // Those never written to are a second read: a row comparison finds no null, and an `or` would walk the index from its start.
   if (page.sort === 'lastMessage' && rows.length < wanted) rows.push(...(await read(and(isNull(column), inNulls ? sql`${emailContacts.id} < ${after[1]}` : undefined), wanted - rows.length)));
-  const total = await ctx.db.$count(emailContacts, matching);
+  const total = await db.$count(emailContacts, matching);
   const shown = rows.slice(0, page.limit);
   const last = shown.at(-1);
-  return { contacts: await withTags(ctx.db, databaseId, shown.map((row) => row.contact)), total, nextCursor: rows.length > page.limit && last ? writeCursor(last.at, last.contact.id) : null };
+  return { contacts: await withTags(db, database.id, shown.map((row) => row.contact)), total, nextCursor: rows.length > page.limit && last ? writeCursor(last.at, last.contact.id) : null };
 }
 
 /** What every answer about a contact holds: its fields, its tags and the strongest suppression in force. */

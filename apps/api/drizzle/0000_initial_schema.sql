@@ -874,19 +874,31 @@ CREATE TABLE "email_idempotency_keys" (
 	CONSTRAINT "email_idempotency_keys_email_database_id_key_pk" PRIMARY KEY("email_database_id","key")
 );
 --> statement-breakpoint
+CREATE TABLE "email_import_problems" (
+	"import_id" text NOT NULL,
+	"line" integer NOT NULL,
+	"position" smallint NOT NULL,
+	"refused" boolean NOT NULL,
+	"column_name" text DEFAULT '' NOT NULL,
+	"code" text NOT NULL,
+	"message" text NOT NULL,
+	CONSTRAINT "email_import_problems_import_id_line_position_pk" PRIMARY KEY("import_id","line","position")
+);
+--> statement-breakpoint
 CREATE TABLE "email_imports" (
 	"id" text PRIMARY KEY NOT NULL,
 	"email_database_id" text NOT NULL,
 	"kind" "inlet_email_import_kind" NOT NULL,
 	"state" "inlet_email_import_state" DEFAULT 'uploaded' NOT NULL,
 	"file_key" text,
-	"refusals_key" text,
 	"filename" text,
 	"bytes" bigint NOT NULL,
+	"separator" text DEFAULT ',' NOT NULL,
 	"mapping" jsonb,
 	"list_id" text,
 	"stated_consent" text,
-	"counts" jsonb DEFAULT '{}'::jsonb NOT NULL,
+	"records" integer DEFAULT 0 NOT NULL,
+	"counts" jsonb DEFAULT '{"created":0,"updated":0,"unchanged":0,"refused":0,"leftAlone":0}'::jsonb NOT NULL,
 	"processed_lines" integer DEFAULT 0 NOT NULL,
 	"lease_expires_at" timestamp with time zone,
 	"error" text,
@@ -1047,6 +1059,8 @@ CREATE TABLE "email_messages" (
 	"lease_expires_at" timestamp with time zone,
 	"batch_id" text,
 	"batch_position" smallint,
+	"send_alone" boolean DEFAULT false NOT NULL,
+	"repeated_at" timestamp with time zone,
 	"provider_message_id" text,
 	"tracked_individually" boolean DEFAULT false NOT NULL,
 	"accepted_at" timestamp with time zone,
@@ -1056,6 +1070,8 @@ CREATE TABLE "email_messages" (
 	"complained_at" timestamp with time zone,
 	"first_opened_at" timestamp with time zone,
 	"first_clicked_at" timestamp with time zone,
+	"last_opened_at" timestamp with time zone,
+	"last_clicked_at" timestamp with time zone,
 	"unsubscribed_at" timestamp with time zone,
 	"goal_reached_at" timestamp with time zone,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
@@ -1371,6 +1387,7 @@ ALTER TABLE "email_databases" ADD CONSTRAINT "email_databases_created_by_users_i
 ALTER TABLE "email_domains" ADD CONSTRAINT "email_domains_email_database_id_email_databases_id_fk" FOREIGN KEY ("email_database_id") REFERENCES "public"."email_databases"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "email_domains" ADD CONSTRAINT "email_domains_connection_id_email_connections_id_fk" FOREIGN KEY ("connection_id") REFERENCES "public"."email_connections"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "email_idempotency_keys" ADD CONSTRAINT "email_idempotency_keys_email_database_id_email_databases_id_fk" FOREIGN KEY ("email_database_id") REFERENCES "public"."email_databases"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "email_import_problems" ADD CONSTRAINT "email_import_problems_import_id_email_imports_id_fk" FOREIGN KEY ("import_id") REFERENCES "public"."email_imports"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "email_imports" ADD CONSTRAINT "email_imports_email_database_id_email_databases_id_fk" FOREIGN KEY ("email_database_id") REFERENCES "public"."email_databases"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "email_incidents" ADD CONSTRAINT "email_incidents_email_database_id_email_databases_id_fk" FOREIGN KEY ("email_database_id") REFERENCES "public"."email_databases"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "email_key_reach" ADD CONSTRAINT "email_key_reach_email_database_id_email_databases_id_fk" FOREIGN KEY ("email_database_id") REFERENCES "public"."email_databases"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
@@ -1497,11 +1514,15 @@ CREATE INDEX "email_messages_log_idx" ON "email_messages" USING btree ("email_da
 CREATE INDEX "email_messages_state_idx" ON "email_messages" USING btree ("email_database_id","state","created_at","id") WHERE "email_messages"."state" in ('accepted', 'bounced', 'failed', 'unknown', 'canceled', 'skipped');--> statement-breakpoint
 CREATE INDEX "email_messages_stream_idx" ON "email_messages" USING btree ("email_database_id","stream","created_at","id") WHERE "email_messages"."stream" <> 'transactional';--> statement-breakpoint
 CREATE INDEX "email_messages_contact_idx" ON "email_messages" USING btree ("contact_id","created_at") WHERE "email_messages"."contact_id" is not null;--> statement-breakpoint
+CREATE INDEX "email_messages_tracked_idx" ON "email_messages" USING btree ("contact_id","accepted_at") WHERE "email_messages"."tracked_individually";--> statement-breakpoint
+CREATE INDEX "email_messages_opened_idx" ON "email_messages" USING btree ("contact_id","last_opened_at") WHERE "email_messages"."last_opened_at" is not null;--> statement-breakpoint
+CREATE INDEX "email_messages_clicked_idx" ON "email_messages" USING btree ("contact_id","last_clicked_at") WHERE "email_messages"."last_clicked_at" is not null;--> statement-breakpoint
 CREATE INDEX "email_messages_address_idx" ON "email_messages" USING hash ("address_normalized");--> statement-breakpoint
 CREATE INDEX "email_messages_sending_idx" ON "email_messages" USING btree ("sending_id","created_at") WHERE "email_messages"."sending_id" is not null;--> statement-breakpoint
 CREATE INDEX "email_messages_provider_idx" ON "email_messages" USING hash ("provider_message_id");--> statement-breakpoint
 CREATE INDEX "email_messages_labels_idx" ON "email_messages" USING gin ("labels") WHERE "email_messages"."labels" <> '{}';--> statement-breakpoint
 CREATE INDEX "email_messages_queue_idx" ON "email_messages" USING btree ("email_database_id","priority","not_before","place") WHERE "email_messages"."state" = 'queued';--> statement-breakpoint
+CREATE INDEX "email_messages_bound_idx" ON "email_messages" USING btree ("connection_id","priority","not_before","place") WHERE "email_messages"."state" = 'queued' and "email_messages"."connection_id" is not null;--> statement-breakpoint
 CREATE INDEX "email_messages_lease_idx" ON "email_messages" USING btree ("lease_expires_at") WHERE "email_messages"."state" = 'sending';--> statement-breakpoint
 CREATE INDEX "email_messages_pending_idx" ON "email_messages" USING btree ("email_database_id","sending_id","wave","place") WHERE "email_messages"."state" = 'pending';--> statement-breakpoint
 CREATE INDEX "email_messages_content_idx" ON "email_messages" USING btree ("email_database_id",coalesce("last_attempt_at", "state_at")) WHERE "email_messages"."content_removed_at" is null and "email_messages"."state" not in ('pending', 'queued', 'sending');--> statement-breakpoint

@@ -68,8 +68,10 @@ export class InletClient {
     method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
     path: string,
     body?: unknown,
+    /** Such as `idempotency-key`. */
+    headers?: Record<string, string>,
   ): Promise<T> {
-    const raw = await this.raw(method, path, body);
+    const raw = await this.raw(method, path, body, headers);
     const text = await raw.text();
     const parsed: unknown = text.length > 0 ? safeJson(text) : null;
 

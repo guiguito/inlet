@@ -1,5 +1,5 @@
 {
-  "id": "fc73b669-1711-4c27-a72c-d6d87d440077",
+  "id": "05f16c13-8b0f-4da0-8847-e3ce65910c59",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -8136,6 +8136,85 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.email_import_problems": {
+      "name": "email_import_problems",
+      "schema": "",
+      "columns": {
+        "import_id": {
+          "name": "import_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "line": {
+          "name": "line",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "position": {
+          "name": "position",
+          "type": "smallint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "refused": {
+          "name": "refused",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "column_name": {
+          "name": "column_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "code": {
+          "name": "code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "message": {
+          "name": "message",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "email_import_problems_import_id_email_imports_id_fk": {
+          "name": "email_import_problems_import_id_email_imports_id_fk",
+          "tableFrom": "email_import_problems",
+          "tableTo": "email_imports",
+          "columnsFrom": [
+            "import_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "email_import_problems_import_id_line_position_pk": {
+          "name": "email_import_problems_import_id_line_position_pk",
+          "columns": [
+            "import_id",
+            "line",
+            "position"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.email_imports": {
       "name": "email_imports",
       "schema": "",
@@ -8173,12 +8252,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "refusals_key": {
-          "name": "refusals_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "filename": {
           "name": "filename",
           "type": "text",
@@ -8190,6 +8263,13 @@
           "type": "bigint",
           "primaryKey": false,
           "notNull": true
+        },
+        "separator": {
+          "name": "separator",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "','"
         },
         "mapping": {
           "name": "mapping",
@@ -8209,12 +8289,19 @@
           "primaryKey": false,
           "notNull": false
         },
+        "records": {
+          "name": "records",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
         "counts": {
           "name": "counts",
           "type": "jsonb",
           "primaryKey": false,
           "notNull": true,
-          "default": "'{}'::jsonb"
+          "default": "'{\"created\":0,\"updated\":0,\"unchanged\":0,\"refused\":0,\"leftAlone\":0}'::jsonb"
         },
         "processed_lines": {
           "name": "processed_lines",
@@ -9515,6 +9602,19 @@
           "primaryKey": false,
           "notNull": false
         },
+        "send_alone": {
+          "name": "send_alone",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "repeated_at": {
+          "name": "repeated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "provider_message_id": {
           "name": "provider_message_id",
           "type": "text",
@@ -9567,6 +9667,18 @@
         },
         "first_clicked_at": {
           "name": "first_clicked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "last_opened_at": {
+          "name": "last_opened_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "last_clicked_at": {
+          "name": "last_clicked_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
@@ -9709,6 +9821,72 @@
           "method": "btree",
           "with": {}
         },
+        "email_messages_tracked_idx": {
+          "name": "email_messages_tracked_idx",
+          "columns": [
+            {
+              "expression": "contact_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "accepted_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"email_messages\".\"tracked_individually\"",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "email_messages_opened_idx": {
+          "name": "email_messages_opened_idx",
+          "columns": [
+            {
+              "expression": "contact_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "last_opened_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"email_messages\".\"last_opened_at\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "email_messages_clicked_idx": {
+          "name": "email_messages_clicked_idx",
+          "columns": [
+            {
+              "expression": "contact_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "last_clicked_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"email_messages\".\"last_clicked_at\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "email_messages_address_idx": {
           "name": "email_messages_address_idx",
           "columns": [
@@ -9807,6 +9985,40 @@
           ],
           "isUnique": false,
           "where": "\"email_messages\".\"state\" = 'queued'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "email_messages_bound_idx": {
+          "name": "email_messages_bound_idx",
+          "columns": [
+            {
+              "expression": "connection_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "priority",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "not_before",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "place",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"email_messages\".\"state\" = 'queued' and \"email_messages\".\"connection_id\" is not null",
           "concurrently": false,
           "method": "btree",
           "with": {}
