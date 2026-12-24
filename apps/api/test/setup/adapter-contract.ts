@@ -33,6 +33,8 @@ export type AdapterFixture = {
   situations: Partial<Record<Situation, () => void | Promise<void>>>;
   /** How many calls reached the provider since the last time it was asked. */
   callsSeen: () => number;
+  /** For a queue that hides for a while what it gave: ends that while. */
+  reappears?: () => void;
   events: EventCase[];
   /** A post as the provider makes it, for a webhook. `at` is when it was signed, `secret` with what. */
   webhook?: { sign: (payloads: unknown[], options: { at: Date; secret: string }) => Omit<EventRequest, 'now'>; secret: string };
@@ -207,9 +209,11 @@ export function adapterContract(name: string, open: () => AdapterFixture | Promi
       await client.send([contractMessage(1)], options(fixture.adapter.assumed));
       const first = await client.pullEvents(AbortSignal.timeout(10_000));
       expect(first.events.length).toBeGreaterThan(0);
+      fixture.reappears?.();
       const again = await client.pullEvents(AbortSignal.timeout(10_000));
       expect(again.events.map(({ eventId }) => eventId)).toEqual(first.events.map(({ eventId }) => eventId));
       await again.done();
+      fixture.reappears?.();
       expect((await client.pullEvents(AbortSignal.timeout(10_000))).events).toEqual([]);
     });
   });

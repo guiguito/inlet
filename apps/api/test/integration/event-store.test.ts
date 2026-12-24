@@ -111,7 +111,7 @@ describe('the event store, configured and ready', () => {
       expect(recorded).toEqual([{ version: 1, name: '0001_events' }]);
       const tables = await scratch.query<{ name: string }>('SELECT name FROM system.tables WHERE database = {database:String} ORDER BY name', { database });
       expect(tables.map((t) => t.name)).toEqual([
-        'analytics_erasure_targets', 'events', 'events_ingest', 'events_mv', 'inlet_migrations', 'installation_first', 'installation_first_mv',
+        'analytics_erasure_targets', 'email_events', 'events', 'events_ingest', 'events_mv', 'inlet_migrations', 'installation_first', 'installation_first_mv',
         'installation_index', 'installation_index_mv', 'installation_users', 'installation_users_mv', 'installations', 'installations_mv',
         'session_rollup', 'session_rollup_mv', 'user_first', 'user_first_mv', 'version_first', 'version_first_mv',
       ]);

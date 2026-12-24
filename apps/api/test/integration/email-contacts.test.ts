@@ -319,6 +319,17 @@ describe('email contacts', () => {
       });
       const reader = await member('reader@example.com', 'viewer', `/v1/email-databases/${database.id}`);
       expect((await reader('GET', url)).json()).toMatchObject({ userId: 'u1', crashGroups: [], submissions: [], profiles: [] });
+      // The other way round (hub 8.1): only the email databases the asker may open, whatever they may open besides, and never the address.
+      const second = (await asAdmin(h, 'POST', `/v1/projects/${projectId}/email-databases`, { name: 'Another' })).json().id as string;
+      const twin = (await asAdmin(h, 'POST', `/v1/email-databases/${second}/contacts`, { address: 'ada@work.example', userId: 'u1' })).json().contact.id as string;
+      const back = `/v1/projects/${projectId}/email-contacts?userId=u1`;
+      const here = { emailDatabaseId: database.id, emailDatabaseName: expect.any(String), contactId: contact.id };
+      expect((await asAdmin(h, 'GET', back)).json()).toEqual({ contacts: [{ emailDatabaseId: second, emailDatabaseName: 'Another', contactId: twin }, here] });
+      expect((await reader('GET', back)).json()).toEqual({ contacts: [here] });
+      expect((await asAdmin(h, 'GET', back.replace('u1', 'U1'))).json()).toEqual({ contacts: [] });
+      expect((await asAdmin(h, 'GET', back.replace(projectId, await createProject(h, 'Elsewhere')))).json()).toEqual({ contacts: [] });
+      expect((await withKey(h.app, publishable, 'GET', back)).statusCode).toBe(403);
+      expect((await h.app.inject({ method: 'GET', url: back })).statusCode).toBe(401);
       const { contact: anonymous } = await people.upsert({ address: 'bob@example.com' });
       expect((await call('GET', `/contacts/${anonymous.id}/links`)).json()).toMatchObject({ userId: null, crashGroups: [], profiles: [] });
     });
@@ -424,9 +435,9 @@ describe('email contacts', () => {
     expect([refused.isError, refused.text]).toEqual([true, expect.stringContaining('contact_unsubscribed')]);
     expect((await tool('upsert_email_contacts', { contacts: [{ address: 'b@example.com' }, { address: 'nope' }] })).value().counts).toMatchObject({ created: 1, refused: 1 });
     expect((await tool('list_email_contacts', { search: 'ada' })).value()).toMatchObject({ total: 1, contacts: [{ id: contactId }] });
-    expect((await tool('get_email_contact_timeline', { contactId })).value().timeline).toHaveLength(2);
+    expect((await tool('get_email_contact_timeline', { contactId })).value().timeline).toHaveLength(3);
     expect((await tool('add_email_suppression', { address: 'b@example.com' })).value()).toEqual({ added: true, inForce: 'manual' });
-    expect((await tool('lift_email_suppression', { address: 'b@example.com', reason: 'manual', confirm: 'b@example.com' })).value()).toEqual({ inForce: null });
+    expect((await tool('lift_email_suppression', { address: 'b@example.com', reason: 'manual', confirm: 'b@example.com' })).value()).toEqual({ inForce: null, removedAtProvider: [] });
     expect((await tool('delete_email_contact', { contactId, confirm: 'ada@example.com' })).value()).toEqual({ deleted: true });
   });
 

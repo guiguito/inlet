@@ -14,6 +14,7 @@ import { startNotificationWorker } from './services/notifications.js';
 import { startCrashRetentionWorker } from './services/crashes.js';
 import { startAnalyticsWorker } from './services/analytics-worker.js';
 import { startConfigWorker } from './services/config-worker.js';
+import { beginHold } from './services/email/hold.js';
 import { startEmailWorker } from './services/email/worker.js';
 import { rotateStoredSecrets } from './services/secrets.js';
 
@@ -74,6 +75,9 @@ await bootstrapAdmin(ctx);
 await deleteExpiredSessions(db);
 // Foundations FD-035: with two keys configured, what the old one protects moves to the new one.
 await rotateStoredSecrets(ctx);
+
+// Email PRD section 11, before a request or a worker: what this database holds when it was restored from a backup.
+await beginHold(ctx);
 
 const app = await buildApp(ctx);
 const stopPurgeWorker = startPurgeWorker(ctx);

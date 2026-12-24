@@ -182,6 +182,8 @@ export class EventStore {
       const result = await this.reader.query({
         query: sql,
         query_params: params,
+        // Past 4 KB they go in the body: a list of erased people does not fit an address.
+        use_multipart_params_auto: true,
         clickhouse_settings: settings,
         format: 'JSONEachRow',
         abort_signal: abort,

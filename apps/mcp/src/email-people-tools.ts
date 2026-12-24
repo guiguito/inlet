@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { InletError, type InletClient } from './client.js';
+import { content } from './email-content-tools.js';
 import { emailDatabaseId, guard, json } from './email-tools.js';
 
 /**
@@ -130,7 +131,7 @@ export function registerEmailPeopleTools(server: McpServer, client: InletClient)
     {
       title: 'Create or update contacts',
       description:
-        'Up to 1,000. Each is found by address or userId, or created. A field left out stays, null clears it. Subscriptions change only when named. One contact alone may join a list with double opt-in, and is then asked to confirm; it may change its address (changeAddress) and ask a person who left to confirm (askAgain); any refusal writes nothing. Several contacts are written one by one, each succeeding or failing alone: no message is sent, no address changes, and joining a list with double opt-in needs `consent`. A person who left a list is never put back: contact_unsubscribed.',
+        'Up to 1,000. Each is found by address or userId, or created. A field left out stays, null clears it. Subscriptions change only when named. One contact alone may join a list with double opt-in, and is then asked to confirm; it may change its address (changeAddress) and ask a person who left to confirm (askAgain); any refusal writes nothing. Several contacts are written one by one, each succeeding or failing alone: no message is sent, no address changes, and joining a list with double opt-in needs `consent`, or bulk_edit_email_contacts afterwards to ask them all. A person who left a list is never put back: contact_unsubscribed.',
       inputSchema: { emailDatabaseId, contacts: z.array(contact).min(1).max(1_000) },
       annotations: writes,
     },
@@ -159,8 +160,13 @@ export function registerEmailPeopleTools(server: McpServer, client: InletClient)
 
   server.registerTool(
     'list_email_lists',
-    { title: 'List the lists', description: 'What contacts can subscribe to: each list with its key, its words, whether it is public and asks for a confirmation (doubleOptIn), the lists its new subscribers also join, and how many contacts are subscribed, pending and unsubscribed.', inputSchema: { emailDatabaseId }, annotations: reads },
-    async ({ emailDatabaseId: id }) => guard(async () => data(await client.request('GET', at(id, '/lists')))),
+    { title: 'List the lists', description: 'What contacts can subscribe to: each list with its key, its words, whether it is public and asks for a confirmation (doubleOptIn), the lists its new subscribers also join, and how many contacts are subscribed, pending and unsubscribed. With listId, that list alone with `confirmation`, the message that asks people to confirm: its draft in every language, its revision and checks, and whether it has changes that are not published.', inputSchema: { emailDatabaseId, listId: listId.optional() }, annotations: reads },
+    async ({ emailDatabaseId: id, listId: one }) =>
+      guard(async () => {
+        if (one === undefined) return data(await client.request('GET', at(id, '/lists')));
+        const [list, confirmation] = await Promise.all([client.request<object>('GET', at(id, `/lists/${one}`)), client.request('GET', at(id, `/lists/${one}/confirmation?body=markdown`))]);
+        return data({ ...list, confirmation });
+      }),
   );
 
   server.registerTool(
@@ -168,7 +174,7 @@ export function registerEmailPeopleTools(server: McpServer, client: InletClient)
     {
       title: 'Create or change a list',
       description:
-        'Without listId, creates one: `name` is needed, and it is private with double opt-in unless you say otherwise. With listId, changes only what is passed; the key cannot change. Turning doubleOptIn off loses the proof that an address belongs to the person: ask the user first. Changes apply to those who join from now on.',
+        'Without listId, creates one: `name` is needed, and it is private with double opt-in unless you say otherwise. With listId, changes only what is passed; the key cannot change. Turning doubleOptIn off loses the proof that an address belongs to the person: ask the user first. Changes apply to those who join from now on. `confirmation` saves the draft of the message that asks people to confirm, which nobody receives until publish_email_list_message: read it with list_email_lists first.',
       inputSchema: {
         emailDatabaseId,
         listId: listId.optional(),
@@ -180,14 +186,32 @@ export function registerEmailPeopleTools(server: McpServer, client: InletClient)
         public: z.boolean().optional().describe('Shown in the preference centre, where anyone can join it.'),
         doubleOptIn: z.boolean().optional(),
         alsoSubscribeTo: z.array(z.string()).optional().describe('IDs or keys of lists that new subscribers of this one join too.'),
+        confirmation: z
+          .object({ revision: z.int().describe('The one you read; 0 for a new list. stale_revision when somebody saved since.'), content: content.nullable().describe('Every language, since what is left out is removed. The body must hold a link or a button to {{confirm_url}}. Null: Inlet’s own words.') })
+          .optional(),
       },
       annotations: writes,
     },
-    async ({ emailDatabaseId: id, listId: one, key, ...body }) =>
+    async ({ emailDatabaseId: id, listId: one, key, confirmation, ...body }) =>
       guard(async () => {
         if (one !== undefined && key !== undefined) throw new InletError(400, 'validation_failed', 'The key of a list cannot change. Leave it out.');
-        return data(one === undefined ? await client.request('POST', at(id, '/lists'), { key, ...body }) : await client.request('PATCH', at(id, `/lists/${one}`), body));
+        const changes = Object.values(body).some((value) => value !== undefined);
+        const list = one === undefined ? await client.request<{ id: string }>('POST', at(id, '/lists'), { key, ...body }) : changes || !confirmation ? await client.request<{ id: string }>('PATCH', at(id, `/lists/${one}`), body) : { id: one };
+        if (!confirmation) return data(list);
+        return data({ ...list, confirmation: await client.request('PUT', at(id, `/lists/${one ?? list.id}/confirmation?body=markdown`), confirmation) });
       }),
+  );
+
+  server.registerTool(
+    'publish_email_list_message',
+    {
+      title: 'Publish the confirmation message of a list',
+      description:
+        'From then on, everybody who joins the list receives the draft, frozen with the brand and the sender of now. It concerns many people, so it needs key sending: key_sending_disabled otherwise, with the page where a person can publish. Show the user the message first (render_email_preview with the kind confirmation), and pass the revision you showed.',
+      inputSchema: { emailDatabaseId, listId, revision: z.int() },
+      annotations: destroys,
+    },
+    async ({ emailDatabaseId: id, listId: one, revision }) => guard(async () => json(await client.request('POST', at(id, `/lists/${one}/confirmation/publish?body=markdown`), { revision }))),
   );
 
   server.registerTool(
@@ -242,14 +266,14 @@ export function registerEmailPeopleTools(server: McpServer, client: InletClient)
     {
       title: 'Lift a suppression',
       description:
-        'Lifts one reason; the answer’s inForce says what still stops the address. Lifting hard_bounce or complaint can harm the team’s reputation: ask the user first. unsubscribed_all cannot be lifted: only the person comes back. Pass the address again as confirm.',
-      inputSchema: { emailDatabaseId, address: z.string(), reason: suppressionReason, confirm: z.string().describe('The address, repeated.') },
+        'Lifts one reason; the answer’s inForce says what still stops the address. Lifting hard_bounce or complaint can harm the team’s reputation: ask the user first. unsubscribed_all cannot be lifted: only the person comes back. Pass the address again as confirm. The mail provider may hold the address on a list of its own and go on refusing it: atProvider true removes it there too, for every application of the account.',
+      inputSchema: { emailDatabaseId, address: z.string(), reason: suppressionReason, confirm: z.string().describe('The address, repeated.'), atProvider: z.boolean().optional().describe('Needed, true or false, when the address is known from the provider’s list alone.') },
       annotations: destroys,
     },
-    async ({ emailDatabaseId: id, address, reason, confirm }) =>
+    async ({ emailDatabaseId: id, address, reason, confirm, atProvider }) =>
       guard(async () => {
         if (confirm.trim().toLowerCase() !== address.trim().toLowerCase()) throw mismatch('The address', address.trim(), confirm);
-        return json(await client.request('POST', at(id, '/suppressions/remove'), { address, reason, confirm }));
+        return json(await client.request('POST', at(id, '/suppressions/remove'), { address, reason, confirm, ...(atProvider === undefined ? {} : { atProvider }) }));
       }),
   );
 }

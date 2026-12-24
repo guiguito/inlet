@@ -19,9 +19,13 @@ import {
 import type { AppContext } from '../../context.js';
 import { requireEmailDatabase } from '../../services/access.js';
 import { checkEmailContent, CONTENT_BODY_LIMIT, contentInputSchema, contentReference, previewContent } from '../../services/email/content.js';
+import { draftBrand } from '../../services/email/brands.js';
+import { findList } from '../../services/email/lists.js';
+import { listWords } from '../../services/email/subscriptions-confirmation.js';
 import { exampleValues, findTemplate, findTemplateVersion, templateCompile } from '../../services/email/templates.js';
 import { requireManagementPrincipal } from '../../services/principal.js';
 import { databaseIdParam, errorsFor } from '../schemas.js';
+import { brandDraftSchema } from './brands.js';
 
 /** `/content/…` (EM-400, EM-407, EM-410, EM-440, EM-441): nothing here stores anything, so a Viewer may call it. */
 
@@ -101,6 +105,8 @@ const renderBody = z
     templateId: z.string().max(64).optional().describe('In place of `content`: a template, by its ID or key.'),
     version: z.int().min(1).max(2_147_483_647).optional().describe('With `templateId`: a published version, shown exactly as it is sent. Left out: the draft.'),
     ...using,
+    brand: brandDraftSchema.optional().describe('In place of `brandId`: a look that is not saved yet, in the shape of `POST …/brands`.'),
+    listId: z.string().max(64).optional().describe('With `kind: confirmation`: the list it is for, whose name and sender it shows.'),
     language: languageSchema.optional().describe('The edition to show. Left out: the one the contact would receive.'),
     contactId: z.string().max(64).optional().describe('Fill the tags with this contact’s fields.'),
     contact: z
@@ -120,8 +126,10 @@ const renderBody = z
     const wrong = (path: string, message: string) => context.addIssue({ code: 'custom', path: [path], message });
     if ((body.content === undefined) === (body.templateId === undefined)) wrong('content', 'Send either content or templateId.');
     if (body.version !== undefined && body.templateId === undefined) wrong('version', 'A version belongs to a template: send templateId.');
-    if (body.version !== undefined && (body.senderId ?? body.brandId) !== undefined) wrong('version', 'A version is shown with the sender and the brand it was published with.');
+    if (body.version !== undefined && (body.senderId ?? body.brandId ?? body.brand) !== undefined) wrong('version', 'A version is shown with the sender and the brand it was published with.');
     if (body.templateId !== undefined && body.kind !== undefined) wrong('kind', 'The purpose of the template decides the kind.');
+    if (body.brandId !== undefined && body.brand !== undefined) wrong('brand', 'Send either brandId or brand.');
+    if (body.listId !== undefined && body.kind !== 'confirmation') wrong('listId', 'Only a confirmation is for a list.');
     if (body.contactId !== undefined && body.contact !== undefined) wrong('contact', 'Send either contactId or contact.');
   });
 
@@ -198,7 +206,13 @@ export function emailContentRoutes(ctx: AppContext): FastifyPluginAsyncZod {
       async (request) => {
         const principal = await requireManagementPrincipal(ctx, request);
         const { database } = await requireEmailDatabase(ctx.db, principal, request.params.databaseId, 'viewer');
-        const { content, templateId, version, kind = 'transactional', values = {}, ...rest } = request.body;
+        const { content, templateId, version, kind = 'transactional', values = {}, brand: draft, listId, ...asked } = request.body;
+        const list = listId === undefined ? null : await findList(ctx.db, database.id, listId);
+        const rest = {
+          ...asked,
+          ...(draft ? { brand: await draftBrand(ctx, database, draft) } : {}),
+          ...(list ? { listSenderId: list.senderId, listName: listWords(database, list, asked.language ?? database.defaultLanguage).name } : {}),
+        };
         if (templateId === undefined) return previewContent(ctx, database, { ...rest, kind, source: { content: content! }, given: values });
         const template = await findTemplate(ctx.db, database.id, templateId);
         if (version === undefined) {

@@ -25,6 +25,7 @@ export const ja: Words = {
     doneBody: '今後、{list}をお届けします。',
     expiredTitle: 'このリンクは使用できません。',
     expiredBody: '有効期限が切れているか、すでに使用されています。新しいリンクを受け取るには、もう一度登録してください。',
+    expiredAgain: '新しいリンクを受け取る',
   },
   alreadySubscribedMessage: {
     subject: '{list}にはすでに登録されています',

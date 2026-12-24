@@ -4,6 +4,7 @@ import { sha256 } from '../../lib/crypto.js';
 import { openSecret } from '../secrets.js';
 import type { Capabilities, ProviderAccount, ProviderClient, Reason } from './providers/contract.js';
 import { adapterOf } from './providers/registry.js';
+import { emailPublicUrl } from './public-url.js';
 
 /** Between a connection's row and its adapter: its client, what it can do, and whether it can carry a stream. */
 
@@ -18,6 +19,9 @@ const clientsOf = (ctx: AppContext): Clients => {
 
 export const CREDENTIAL_UNREADABLE: Reason = { code: 'credential_unreadable', message: 'The key of this deployment (INLET_ENCRYPTION_KEY) no longer opens this credential. Put the earlier key back, or enter the credential again.' };
 
+/** EM-293. On the deployment's own address, which stays when a link domain changes. */
+export const eventAddressOf = (ctx: AppContext, connectionId: string): string => emailPublicUrl(ctx, { linkDomain: null, linkDomainVerifiedAt: null }, `/v1/email-provider-events/${connectionId}`);
+
 /** The settings and secrets of a connection, for its adapter. Throws `SecretUnreadableError`. */
 export function accountOf(ctx: AppContext, connection: Pick<EmailConnectionRow, 'id' | 'settings' | 'credentialEncrypted' | 'signingSecretEncrypted'>): ProviderAccount {
   return {
@@ -25,6 +29,7 @@ export function accountOf(ctx: AppContext, connection: Pick<EmailConnectionRow, 
     settings: connection.settings,
     credential: connection.credentialEncrypted ? (JSON.parse(openSecret(ctx, 'connectionCredential', connection.id, connection.credentialEncrypted)) as Record<string, string>) : {},
     signingSecret: connection.signingSecretEncrypted ? openSecret(ctx, 'connectionSigningSecret', connection.id, connection.signingSecretEncrypted) : null,
+    eventAddress: eventAddressOf(ctx, connection.id),
   };
 }
 
@@ -34,7 +39,7 @@ export function clientOf(ctx: AppContext, connection: EmailConnectionRow): Provi
   const made = sha256(JSON.stringify([connection.provider, connection.settings, connection.credentialEncrypted, connection.signingSecretEncrypted]));
   const found = known.get(connection.id);
   if (found?.made === made) return found.client;
-  const client = adapterOf(connection.provider).connect(accountOf(ctx, connection));
+  const client = adapterOf(connection.provider).connect(accountOf(ctx, connection), ctx.env);
   found?.client.close?.();
   known.set(connection.id, { made, client });
   return client;

@@ -53,7 +53,7 @@ export async function recordEmailRemoval(tx: Db, databaseIds: SQL): Promise<void
 /**
  * The worker's pass: empties the large tables of every deleted database, and forgets a database
  * once nothing is left. While an event store is configured the record stays for the pass that
- * deletes that store's copy (piece 11), which deletes it after.
+ * deletes that store's copy (`event-store.ts`), which deletes it after.
  */
 export async function runEmailRemovals(ctx: AppContext, stopping: () => boolean = () => false): Promise<number> {
   const due = await ctx.db.execute<{ email_database_id: string }>(sql`select email_database_id from email_database_removals order by recorded_at`);

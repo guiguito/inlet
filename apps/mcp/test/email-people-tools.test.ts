@@ -46,7 +46,7 @@ describe('the people tools', () => {
     const { client } = await connect();
     const tools = new Map((await client.listTools()).tools.map((tool) => [tool.name, tool]));
     for (const name of ['find_email_contact', 'list_email_contacts', 'get_email_contact', 'get_email_contact_timeline', 'list_email_attributes', 'list_email_lists', 'list_email_suppressions']) expect(tools.get(name)?.annotations?.readOnlyHint, name).toBe(true);
-    for (const name of ['delete_email_contact', 'delete_email_list', 'lift_email_suppression']) expect(tools.get(name)?.annotations?.destructiveHint, name).toBe(true);
+    for (const name of ['delete_email_contact', 'delete_email_list', 'lift_email_suppression', 'publish_email_list_message']) expect(tools.get(name)?.annotations?.destructiveHint, name).toBe(true);
     for (const name of ['upsert_email_contacts', 'save_email_list', 'set_email_subscription', 'add_email_suppression']) expect(tools.get(name)?.annotations, name).toMatchObject({ readOnlyHint: false, destructiveHint: false });
   });
 
@@ -101,5 +101,19 @@ describe('the people tools', () => {
       { method: 'PATCH', path: at('/lists/lst_1'), body: { description: 'x' } },
     ]);
     expect((await call('save_email_list', { listId: 'lst_1', key: 'other' })).isError).toBe(true);
+  });
+
+  it('write the confirmation message of a list as a draft, and publish what was read (EM-464, EM-150)', async () => {
+    const { calls, call } = await connect();
+    const content = { en: { subject: 'One more step', markdown: '[CTA: Yes -> {{confirm_url}}]' } };
+    await call('list_email_lists', { listId: 'lst_1' });
+    await call('save_email_list', { listId: 'lst_1', confirmation: { revision: 3, content } });
+    await call('publish_email_list_message', { listId: 'lst_1', revision: 4 });
+    expect(calls).toEqual([
+      { method: 'GET', path: at('/lists/lst_1') },
+      { method: 'GET', path: at('/lists/lst_1/confirmation?body=markdown') },
+      { method: 'PUT', path: at('/lists/lst_1/confirmation?body=markdown'), body: { revision: 3, content } },
+      { method: 'POST', path: at('/lists/lst_1/confirmation/publish?body=markdown'), body: { revision: 4 } },
+    ]);
   });
 });

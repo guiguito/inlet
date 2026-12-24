@@ -66,8 +66,8 @@ export function registerEmailMessageTools(server: McpServer, client: InletClient
 
   server.registerTool(
     'resend_email_message',
-    { title: 'Send a transactional message again', description: 'A new message with the same content to the same address, that names the first. The person receives it again if the first arrived: read the message before. Refused while the first has no outcome yet, and once its content is deleted.', inputSchema: { emailDatabaseId, messageId, idempotencyKey }, annotations: sends },
-    async ({ emailDatabaseId: id, messageId: one, idempotencyKey: key }) => guard(async () => json(await client.request('POST', at(id, `/messages/${one}/resend`), undefined, keyed(key)))),
+    { title: 'Send a transactional message again', description: 'A new message with the same content to the same address, that names the first. The person receives it again if the first arrived: read the message before. Refused while the first has no outcome yet, and once its content is deleted. One that is `unknown` may have left: confirmation_mismatch until you pass mayReceiveTwice, which is for a person to decide. After a restore from a backup, only a signed-in person can.', inputSchema: { emailDatabaseId, messageId, mayReceiveTwice: z.boolean().optional().describe('The person accepts that a message in doubt may arrive twice.'), idempotencyKey }, annotations: sends },
+    async ({ emailDatabaseId: id, messageId: one, mayReceiveTwice, idempotencyKey: key }) => guard(async () => json(await client.request('POST', at(id, `/messages/${one}/resend`), mayReceiveTwice === undefined ? undefined : { mayReceiveTwice }, keyed(key)))),
   );
 
   server.registerTool(

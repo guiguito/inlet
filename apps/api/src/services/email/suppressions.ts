@@ -10,7 +10,7 @@ import type { Principal } from '../access.js';
 import { actorOf } from '../config-databases.js';
 import { recordEmailActivity } from './activity.js';
 import type { EmailSource, Proof } from './consent.js';
-import { contactTransaction, lockAddress } from './contacts-transaction.js';
+import { announce, contactTransaction, lockAddress } from './contacts-transaction.js';
 
 /**
  * Suppressions and opt-outs (EM-050 to EM-057), and the one answer to "may this address receive
@@ -52,7 +52,8 @@ export async function lockHolders(tx: Db, databaseId: string, hash: string, also
   return found.filter((contact) => contact.id === alsoId || contact.addressHash === hash || !held);
 }
 
-const heldAddress = (databaseId: string, hash: string): SQL =>
+/** Contacts who have this address, or had it. */
+export const heldAddress = (databaseId: string, hash: string): SQL =>
   sql`(${emailContacts.emailDatabaseId} = ${databaseId} and (${emailContacts.addressHash} = ${hash} or (${emailContacts.formerAddressHashes} <> '{}' and ${emailContacts.formerAddressHashes} @> array[${hash}]::text[])))`;
 
 /** What an address left or is suppressed for: list IDs and reasons. */
@@ -129,6 +130,11 @@ export async function writeSuppression(tx: Db, database: EmailDatabaseRow, input
       createdAt: new Date(),
     },
   ]);
+  const [contact] = isContact ? await tx.select({ id: emailContacts.id, userId: emailContacts.userId }).from(emailContacts).where(and(eq(emailContacts.emailDatabaseId, database.id), eq(emailContacts.addressNormalized, input.address.key))) : [];
+  announce(tx, database.id, {
+    event: 'contact.suppressed', occurredAt: new Date(), person: { contactId: contact?.id ?? null, address: input.address.address, addressKey: input.address.key, userId: contact?.userId ?? null },
+    data: { reason: input.reason, source: input.source, messageId: input.messageId ?? null },
+  });
   return true;
 }
 
@@ -164,11 +170,10 @@ export async function endSuppression(tx: Db, databaseId: string, address: { key:
   return lifted.length > 0 || forgotten.length > 0;
 }
 
-/**
- * EM-055: an Admin lifts one reason. The caller has checked the role. It works for an address known
- * by its hash alone, after an erasure. Answers the reason that stays in force.
- */
-export async function liftSuppression(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, input: { address: string; reason: SuppressionReason; confirm?: string | undefined }): Promise<SuppressionReason | null> {
+export type LiftInput = { address: string; reason: SuppressionReason; confirm?: string | undefined };
+
+/** What a lift asks of the person, before anything is touched. Answers the address. */
+export function assertLiftable(input: LiftInput): NormalizedAddress {
   const address = readAddress(input.address);
   if (input.reason === 'unsubscribed_all') {
     throw apiError('contact_unsubscribed', 'This person left everything. Only they can return, from their preference centre or by confirming.');
@@ -181,13 +186,29 @@ export async function liftSuppression(ctx: AppContext, database: EmailDatabaseRo
         : 'This person reported a message as spam. Writing to them again harms your reputation unless they asked for it. To lift it, repeat the address as `confirm`.',
     );
   }
+  return address;
+}
+
+export const notSuppressed = (reason: SuppressionReason) => apiError('not_found', `That address is not suppressed for the reason ${reason}.`);
+
+/** By its hash, contact or not. */
+export async function isSuppressedFor(db: Db, database: EmailDatabaseRow, address: NormalizedAddress, reason: SuppressionReason): Promise<boolean> {
+  const found = await db.select({ subject: emailOptOuts.subject }).from(emailOptOuts).where(and(eq(emailOptOuts.emailDatabaseId, database.id), eq(emailOptOuts.addressHash, addressHash(database, address)), eq(emailOptOuts.subject, reason)));
+  return found.length > 0;
+}
+
+/**
+ * EM-055: an Admin lifts one reason. The caller has checked the role. It works for an address known
+ * by its hash alone, after an erasure. Answers the reason that stays in force. `liftEverywhere`
+ * (`provider-suppressions.ts`) also asks the provider.
+ */
+export async function liftSuppression(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, input: LiftInput): Promise<SuppressionReason | null> {
+  const address = assertLiftable(input);
   return contactTransaction(ctx, async (tx) => {
     const hash = addressHash(database, address);
     await lockAddress(tx, hash);
     await lockHolders(tx, database.id, hash);
-    if (!(await endSuppression(tx, database.id, { key: address.key, hash }, input.reason, actorOf(principal)))) {
-      throw apiError('not_found', `That address is not suppressed for the reason ${input.reason}.`);
-    }
+    if (!(await endSuppression(tx, database.id, { key: address.key, hash }, input.reason, actorOf(principal)))) throw notSuppressed(input.reason);
     await recordEmailActivity(tx, { databaseId: database.id, kind: 'suppression_lifted', principal, details: { reason: input.reason } });
     return (await optOutsOf(tx, database.id, hash)).reason;
   });
@@ -298,11 +319,19 @@ export async function searchSuppressions(ctx: AppContext, databaseId: string, fi
     .orderBy(sql`${emailSuppressions.createdAt} desc, ${emailSuppressions.addressNormalized} desc, ${emailSuppressions.reason} desc`)
     .limit(page.limit + 1);
   const total = await ctx.db.$count(emailSuppressions, matching);
+  // Not on every page, since it reads all the opt-outs. A reason in force without its row: erased, or on a provider's list and never met here.
+  // `except` reads each side once, whatever the planner believes of their sizes; `not exists` took minutes for 200,000.
+  const byHashOnly = page.cursor !== undefined ? null : Number((await ctx.db.execute<{ n: string }>(sql`
+    select count(*) as n from (
+      select address_hash from email_opt_outs where email_database_id = ${databaseId} and subject = any(${sql.param([...SUPPRESSION_REASONS])}::text[])
+      except select address_hash from email_suppressions where email_database_id = ${databaseId} and lifted_at is null
+    ) unnamed`)).rows[0]!.n);
   const shown = rows.slice(0, page.limit);
   const last = shown.at(-1);
   return {
     suppressions: shown.map(({ suppression, contactId, strongest }) => ({ ...suppression, contactId, inForce: suppression.reason === strongest })),
     total,
+    byHashOnly,
     nextCursor: rows.length > page.limit && last ? writeCursor(last.at, last.suppression.addressNormalized, last.suppression.reason) : null,
   };
 }

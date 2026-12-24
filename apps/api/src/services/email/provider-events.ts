@@ -6,14 +6,14 @@ import type { Db } from '../../db/index.js';
 import { emailConnections, emailDatabases, emailMessages, emailOptOuts, emailProviderEvents, type EmailConnectionRow, type EmailDatabaseRow, type EmailProviderEventRow } from '../../db/schema.js';
 import { BucketedCounters } from '../../lib/buckets.js';
 import { ApiError, apiError } from '../../lib/errors.js';
-import { pauseDomain } from './connection-state.js';
+import { refusedForAuthentication } from './connection-state.js';
 import { contactTransaction, lockAddress } from './contacts-transaction.js';
 import { lockEmailDatabase } from './databases.js';
 import { eventsBack } from './notices.js';
 import { capabilitiesOf, clientOf, errorName } from './provider-clients.js';
-import type { EventRequest, ProviderEvent, ReceivedEvent } from './providers/contract.js';
+import { PROVIDER_EVENTS, type EventRequest, type ProviderEvent, type ReceivedEvent } from './providers/contract.js';
 import { withoutLinkTokens } from './public-tokens.js';
-import { addsOutcome, afterEvent, lockMessages, recordMessageEvents, writeMessages, type Evidence, type MessageEvent, type MessageFacts, type MessagePatch } from './states.js';
+import { addsOutcome, afterEvent, eventTime, lockMessages, recordMessageEvents, writeMessages, type Evidence, type MessageEvent, type MessageFacts, type MessagePatch } from './states.js';
 import { leaveByLink } from './subscriptions.js';
 import { addressHash, lockHolders, suppressAddress } from './suppressions.js';
 
@@ -35,9 +35,11 @@ export async function storeEvents(ctx: AppContext, connection: Pick<EmailConnect
   const clean = (value: unknown): unknown => JSON.parse(JSON.stringify(value ?? null), (_, part: unknown) => (typeof part === 'string' ? sanitizeText(part) : part));
   return ctx.db.transaction(async (tx) => {
     await lockEmailDatabase(tx, connection.emailDatabaseId);
+    // In one order: two requests that bring the same events would otherwise wait for each other.
+    const inOrder = [...events].sort((a, b) => (a.eventId < b.eventId ? -1 : 1));
     const stored = await tx
       .insert(emailProviderEvents)
-      .values(events.map(({ eventId, payload }) => ({ connectionId: connection.id, emailDatabaseId: connection.emailDatabaseId, eventId: eventId.slice(0, 500), payload: clean(payload) })))
+      .values(inOrder.map(({ eventId, payload }) => ({ connectionId: connection.id, emailDatabaseId: connection.emailDatabaseId, eventId: eventId.slice(0, 500), payload: clean(payload) })))
       .onConflictDoNothing()
       .returning({ eventId: emailProviderEvents.eventId });
     // Shown as an age, so ten seconds are near enough, and a busy webhook does not queue for this row.
@@ -78,9 +80,34 @@ export async function receiveEvents(ctx: AppContext, connectionId: string, reque
 
 /**
  * EM-264: a refusal that names authentication (RFC 7372, and what Outlook and Gmail add) is about how the
- * domain is set up, and says nothing of the person: it suppresses nobody and stops the domain.
+ * domain is set up, and says nothing of the person: it suppresses nobody, and `refusedForAuthentication` says what it stops.
  */
-export const isAuthenticationRefusal = (diagnostic: string | null): boolean => /\b5\.7\.(?:2[0-6]|515)\b/.test(diagnostic ?? '');
+export function isAuthenticationRefusal(diagnostic: string | null): boolean {
+  const words = diagnostic ?? '';
+  const statuses = words.match(ENHANCED_STATUS) ?? [];
+  if (statuses.some((status) => AUTHENTICATION_STATUS.test(status)) || YAHOO_AUTHENTICATION.test(words)) return true;
+  // Many servers have one code for every policy, and name this one in words.
+  return AUTHENTICATION_WORDS.test(words) && statuses.every((status) => GENERAL_STATUS.test(status));
+}
+/** RFC 3463, and no part of a network address. */
+const ENHANCED_STATUS = /(?<![\d.])[45]\.\d{1,3}\.\d{1,3}(?![\d.]*\d)/g;
+/** 20 to 27 of RFC 7372 and 7505; 24 to 27, 30, 32 and 40 of Gmail, which first refuses for a time (4.7); 509 and 515 of Microsoft. */
+const AUTHENTICATION_STATUS = /^[45]\.7\.(?:2[0-7]|30|32|40|509|515)$/;
+const GENERAL_STATUS = /^[45]\.(?:[035]\.0|7\.[01])$/;
+/** Not where it says that they passed, nor in the name of a rule of a spam filter. */
+const AUTHENTICATION_WORDS = /\b(?:SPF|DKIM|DMARC)\b(?!\s*[=:]\s*pass)/i;
+/** What Yahoo answers to mail that fails DMARC. Its other refusals for policy have other words. */
+const YAHOO_AUTHENTICATION = /5\.7\.9 Message not accepted for policy reasons/i;
+
+/** An SMTP reply code or an enhanced status of a refusal (RFC 3463), and no part of an address, a date or a longer number. */
+const REFUSAL_STATUS = /(?<![\w.])[45](?:\d\d|\.\d{1,3}\.\d{1,3})(?![\w.]*\d)/;
+
+/**
+ * EM-230: a bounce of undetermined class counts as soft. Only one without an SMTP status stays `undetermined`: it
+ * says nothing, and is information once the message is known to have been delivered (EM-234, `afterEvent`).
+ */
+export const bounceClassOf = ({ bounceClass = 'undetermined', diagnostic }: Pick<ProviderEvent, 'bounceClass' | 'diagnostic'>): NonNullable<ProviderEvent['bounceClass']> =>
+  bounceClass === 'undetermined' && REFUSAL_STATUS.test(diagnostic ?? '') ? 'soft' : bounceClass;
 
 type Matched = { row: EmailProviderEventRow; event: ProviderEvent; evidence: Evidence; message: Pick<MessageFacts, 'id' | 'contactId' | 'address' | 'addressNormalized' | 'senderDomain' | 'listId' | 'storeContent'>; connection: EmailConnectionRow; database: EmailDatabaseRow };
 
@@ -129,6 +156,15 @@ async function match(ctx: AppContext, rows: readonly EmailProviderEventRow[]): P
   const connections = new Map(found.map((one) => [one.connection.id, one]));
   const done: EmailProviderEventRow[] = [];
   const read: { row: EmailProviderEventRow; event: ProviderEvent; at: (typeof found)[number] }[] = [];
+  // One whose credential cannot be opened now, as when Inlet was started without its key: its events wait, and are tried again in a minute.
+  const clients = new Map(found.flatMap(({ connection }) => {
+    try {
+      return [[connection.id, clientOf(ctx, connection)] as const];
+    } catch (error) {
+      ctx.log.warn({ error: errorName(error), connectionId: connection.id }, 'a mail connection cannot be opened, its events wait');
+      return [];
+    }
+  }));
   for (const row of rows) {
     const at = connections.get(row.connectionId);
     // Its connection was deleted, or its payload erased: nobody can read it any more.
@@ -136,21 +172,24 @@ async function match(ctx: AppContext, rows: readonly EmailProviderEventRow[]): P
       done.push(row);
       continue;
     }
+    const client = clients.get(row.connectionId);
+    if (!client) continue;
     try {
-      read.push({ row, at, event: clientOf(ctx, at.connection).interpretEvent(row.payload) });
+      read.push({ row, at, event: client.interpretEvent(row.payload) });
     } catch (error) {
-      ctx.log.warn({ error: errorName(error), connectionId: row.connectionId }, 'a provider event was not understood, it is kept and changes nothing');
+      ctx.log.warn({ error: errorName(error), connectionId: row.connectionId }, 'a provider event was not understood, it changes nothing');
       done.push(row);
     }
   }
 
   const references = [...new Set(read.flatMap(({ event }) => event.reference ?? []))];
   const providerIds = [...new Set(read.flatMap(({ event }) => event.providerMessageId ?? []))];
-  const columns = { id: emailMessages.id, databaseId: emailMessages.emailDatabaseId, contactId: emailMessages.contactId, address: emailMessages.address, addressNormalized: emailMessages.addressNormalized, senderDomain: emailMessages.senderDomain, listId: emailMessages.listId, storeContent: emailMessages.storeContent, providerMessageId: emailMessages.providerMessageId };
+  const columns = { id: emailMessages.id, databaseId: emailMessages.emailDatabaseId, contactId: emailMessages.contactId, address: emailMessages.address, addressNormalized: emailMessages.addressNormalized, senderDomain: emailMessages.senderDomain, listId: emailMessages.listId, storeContent: emailMessages.storeContent, providerMessageId: emailMessages.providerMessageId, recipientDomain: emailMessages.recipientDomain, stateReason: emailMessages.stateReason, deliveredAt: emailMessages.deliveredAt };
   const byReference = new Map((references.length === 0 ? [] : await ctx.db.select(columns).from(emailMessages).where(inArray(emailMessages.id, references))).map((message) => [message.id, message]));
   const byProviderId = providerIds.length === 0 ? [] : await ctx.db.select(columns).from(emailMessages).where(inArray(emailMessages.providerMessageId, providerIds));
 
   const matched: Matched[] = [];
+  const refused = new Map<string, { domain: Parameters<typeof refusedForAuthentication>[1]; recipientDomains: Set<string> }>();
   for (const { row, event, at } of read) {
     // Only a message of the connection's own database: whoever holds an account proves nothing about another's.
     const mine = (message: { databaseId: string } | undefined) => message?.databaseId === at.database.id;
@@ -163,16 +202,24 @@ async function match(ctx: AppContext, rows: readonly EmailProviderEventRow[]): P
       const refusal = (event.type === 'bounced' || event.type === 'failed') && isAuthenticationRefusal(event.diagnostic);
       const evidence: Evidence = {
         type: refusal ? 'failed' : event.type, at: event.occurredAt, diagnostic: event.diagnostic === null ? null : withoutLinkTokens(event.diagnostic).slice(0, 2_000), providerMessageId: event.providerMessageId,
-        ...(refusal ? { reason: 'authentication' } : {}), ...(event.bounceClass ? { bounceClass: event.bounceClass } : {}), ...(event.countsAsBounce ? { countsAsBounce: true } : {}),
+        ...(refusal ? { reason: 'authentication' } : {}), ...(event.type === 'bounced' ? { bounceClass: bounceClassOf(event) } : {}), ...(event.countsAsBounce ? { countsAsBounce: true } : {}),
       };
-      if (refusal) {
-        await ctx.db.transaction((tx) => pauseDomain(tx, { databaseId: at.database.id, connectionId: at.connection.id, name: message.senderDomain }, { code: 'authentication', message: `A recipient’s server refused mail from ${message.senderDomain} because it is not authenticated. Check its SPF, DKIM and DMARC records.` }, null));
+      // News repeated of a message it is known of says nothing new. One that was delivered was not refused: whoever got it knows where its bounces go, and could send one.
+      if (refusal && message.stateReason !== 'authentication' && message.deliveredAt === null) {
+        const of = `${at.connection.id} ${message.senderDomain}`;
+        const one = refused.get(of) ?? { domain: { databaseId: at.database.id, connectionId: at.connection.id, name: message.senderDomain }, recipientDomains: new Set<string>() };
+        refused.set(of, { ...one, recipientDomains: one.recipientDomains.add(message.recipientDomain) });
       }
       matched.push({ row, event, evidence, message, connection: at.connection, database: at.database });
     } else if (event.type === 'informational') done.push(row);
+    // Its message is recorded before it leaves (EM-225), so one that is not here is of another email database on the same account, or gone: nothing here says to whom. It is counted when its week is over.
+    else if (event.reference !== null) await ctx.db.update(emailProviderEvents).set({ payload: null, nextAttemptAt: new Date(Date.now() + 2 * EVENT_DAYS * 86_400_000) }).where(isOneOf([row]));
     else await ctx.db.update(emailProviderEvents).set({ nextAttemptAt: nextTry(row.attempts) }).where(isOneOf([row]));
   }
-  if (done.length > 0) await ctx.db.update(emailProviderEvents).set({ processedAt: new Date() }).where(isOneOf(done));
+  // Before the messages are marked, and doing it twice changes nothing: a crash in between forgets no pause.
+  for (const { domain, recipientDomains } of refused.values()) await ctx.db.transaction((tx) => refusedForAuthentication(tx, domain, recipientDomains));
+  // EM-146: whatever they name is with no message, where an erasure would find it.
+  if (done.length > 0) await ctx.db.update(emailProviderEvents).set({ processedAt: new Date(), payload: null }).where(isOneOf(done));
   return matched;
 }
 
@@ -197,10 +244,12 @@ async function applyToMessages(tx: Db, databaseId: string, events: readonly Matc
   const held = new Map((await lockMessages(tx, [...new Set(events.map(({ message }) => message.id))])).map((message) => [message.id, { before: message, now: message, patch: {} as MessagePatch }]));
   const history: MessageEvent[] = [];
   const added = new Set<Matched>();
-  for (const one of [...events].sort((a, b) => a.evidence.at.getTime() - b.evidence.at.getTime())) {
+  // Of one instant, as they follow each other: what is told in the same second was not told in the order of its rows.
+  for (const one of [...events].sort((a, b) => a.evidence.at.getTime() - b.evidence.at.getTime() || PROVIDER_EVENTS.indexOf(a.event.type) - PROVIDER_EVENTS.indexOf(b.event.type))) {
     const { evidence, message: { id }, row } = one;
     const message = held.get(id);
     if (!message) continue;
+    const occurredAt = eventTime(message.now, evidence.at);
     const patch = afterEvent(message.now, evidence);
     if (patch) {
       Object.assign(message.patch, patch);
@@ -208,8 +257,10 @@ async function applyToMessages(tx: Db, databaseId: string, events: readonly Matc
     }
     const outcome = addsOutcome(patch);
     if (outcome) added.add(one);
-    if (outcome || evidence.type === 'delayed' || evidence.type === 'informational') {
-      history.push({ emailDatabaseId: databaseId, messageId: id, type: evidence.type, occurredAt: evidence.at, bounceClass: evidence.type === 'bounced' ? (evidence.bounceClass ?? 'undetermined') : null, diagnostic: message.now.addressRemoved ? null : evidence.diagnostic, providerEventId: row.eventId });
+    // After a delivery, a bounce that says nothing is kept as what it is.
+    const type = evidence.type === 'bounced' && evidence.bounceClass === 'undetermined' && message.now.deliveredAt !== null ? 'informational' : evidence.type;
+    if (outcome || type === 'delayed' || type === 'informational') {
+      history.push({ emailDatabaseId: databaseId, messageId: id, type, occurredAt, bounceClass: type === 'bounced' ? (evidence.bounceClass ?? 'undetermined') : null, diagnostic: message.now.addressRemoved ? null : evidence.diagnostic, providerEventId: row.eventId });
     }
   }
   // EM-057: the event itself names somebody who was deleted.
@@ -252,7 +303,8 @@ async function applyToPerson(ctx: AppContext, one: Matched): Promise<void> {
       if (message.listId) await leaveByLink(tx, database, { contactId: message.contactId ?? '', addressHash: hash, listId: message.listId }, { source: 'complaint', actor: { userId: null, credentialId: null }, messageId: message.id });
     } else if (evidence.type === 'suppressed') await suppress(event.suppressedFor ?? 'hard_bounce', 'provider');
     else if (evidence.bounceClass === 'hard') await suppress('hard_bounce', 'bounce');
-    else if (await keepsBouncing(tx, database.id, address.key)) await suppress('hard_bounce', 'bounce', `${SOFT_BOUNCES} soft bounces in a row over ${SOFT_DAYS} days or more, and nothing delivered between them.`);
+    // One that says nothing counts from the next message on: the news of its delivery may still be on its way.
+    else if (await keepsBouncing(tx, database.id, address.key, evidence.bounceClass === 'undetermined' ? message.id : null)) await suppress('hard_bounce', 'bounce', `${SOFT_BOUNCES} soft bounces in a row over ${SOFT_DAYS} days or more, and nothing delivered between them.`);
   });
 }
 
@@ -260,10 +312,10 @@ const SOFT_BOUNCES = 5;
 const SOFT_DAYS = 7;
 
 /** EM-052: the last five answers for an address are soft bounces, at least seven days from first to last. */
-async function keepsBouncing(tx: Db, databaseId: string, addressKey: string): Promise<boolean> {
+async function keepsBouncing(tx: Db, databaseId: string, addressKey: string, without: string | null): Promise<boolean> {
   const rows = await tx.execute<{ bounced: boolean; at: string }>(sql`
     select bounced_at is not null as bounced, coalesce(bounced_at, delivered_at)::text as at from email_messages
-    where address_normalized = ${addressKey} and email_database_id = ${databaseId} and (bounced_at is not null or delivered_at is not null) and state_reason is distinct from 'provider_list'
+    where address_normalized = ${addressKey} and email_database_id = ${databaseId} and (bounced_at is not null or delivered_at is not null) and state_reason is distinct from 'provider_list' and id is distinct from ${without}
     order by coalesce(bounced_at, delivered_at) desc limit 100`);
   const deliveredAt = rows.rows.findIndex(({ bounced }) => !bounced);
   const bounces = deliveredAt === -1 ? rows.rows : rows.rows.slice(0, deliveredAt);

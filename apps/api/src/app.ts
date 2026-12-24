@@ -63,10 +63,18 @@ import { emailImportRoutes } from './routes/email/imports.js';
 import { emailMediaRoutes, publicMediaRoute } from './routes/email/media.js';
 import { emailTemplateRoutes } from './routes/email/templates.js';
 import { emailConnectionRoutes } from './routes/email/connections.js';
+import { emailDomainRoutes } from './routes/email/domains.js';
 import { emailMessageRoutes } from './routes/email/messages.js';
 import { emailProviderEventRoutes } from './routes/email/provider-events.js';
+import { emailWebhookRoutes } from './routes/email/webhooks.js';
+import { emailReportRoutes } from './routes/email/reports.js';
+import { emailDeliverabilityRoutes } from './routes/email/deliverability.js';
+import { publicEmailRoutes } from './public-email/routes.js';
+import { linkDomainAnswerRoute, onlyLinksOnLinkDomains } from './public-email/link-domain.js';
+import { LINK_PATHS } from './services/email/link-domain.js';
 import { erasureRoutes } from './routes/erasures.js';
 import { requireAnalyticsDatabase, requireConfigDatabase, requireCrashDatabase, requireEmailDatabase } from './services/access.js';
+import { heldDatabases } from './services/email/hold.js';
 import { mcpRoutes } from './routes/mcp.js';
 import { projectRoutes } from './routes/projects.js';
 import { attachmentRoutes, submissionRoutes } from './routes/submissions.js';
@@ -82,13 +90,14 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
   const app = Fastify({
     // AN-019, CR-015: one request serializer for every route.
     loggerInstance: ctx.log.child({}, { serializers: { req: serializeRequest, err: serializeError } }),
-    // FR-062C: the deployment decides which proxies may report the client address.
-    // A hop count is valid at runtime but missing from Fastify's option type.
-    trustProxy: ctx.env.trustProxy as boolean | string | string[],
+    // FR-062C: the deployment decides which proxies may report the client address. A hop count is
+    // given as a function: Fastify 5.12 takes a number and then trusts nobody.
+    trustProxy: hopsOrList(ctx.env.trustProxy),
     bodyLimit: 1024 * 1024,
     // Remote Config RC-010: a parameter key of up to 128 characters is a path segment of the
-    // draft routes; the router's default of 100 would answer 414 before the route is reached.
-    routerOptions: { maxParamLength: 256 },
+    // draft routes; the router's default of 100 would answer 414 before the route is reached. The
+    // token of a public email link has 236 (EM-042), and more when a mail program glues words to it.
+    routerOptions: { maxParamLength: 8_192 },
   });
 
   app.setValidatorCompiler(validatorCompiler);
@@ -122,6 +131,7 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
     });
   }
 
+  onlyLinksOnLinkDomains(app, ctx.env.linkDomains);
   registerCrossOriginCollection(app);
   await registerDocs(app, ctx);
   registerErrorHandler(app);
@@ -138,7 +148,9 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
         // 'email' likewise: an email database works on PostgreSQL alone (Email EM-002).
         const capabilities = ['feedback', 'crash', 'mcp', 'config', 'email'];
         if (ctx.eventStore?.readySinceStart) capabilities.push('analytics');
-        return { status: 'ok', capabilities };
+        // Email PRD section 11: a restored deployment that nobody has released sends nothing, which a monitor should say.
+        const held = await heldDatabases(ctx);
+        return { status: 'ok', capabilities, ...(held === null ? {} : { heldEmailDatabases: held }) };
       });
 
       await v1.register(authRoutes(ctx), { prefix: '/auth' });
@@ -221,8 +233,15 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
       await v1.register(emailMediaRoutes(ctx));
       // Connections, streams and senders, messages and their log, and what providers report (EM-070 to EM-094, EM-200 to EM-235).
       await v1.register(emailConnectionRoutes(ctx));
+      // Sending domains, the inspector and the link domain (EM-240 to EM-246, EM-273).
+      await v1.register(emailDomainRoutes(ctx));
       await v1.register(emailMessageRoutes(ctx));
       await v1.register(emailProviderEventRoutes(ctx));
+      // Outbound webhooks (EM-130 to EM-132, Foundations FD-034).
+      await v1.register(emailWebhookRoutes(ctx));
+      // Reports and the Overview, deliverability, sending limits and warm-up (EM-100 to EM-108, EM-260 to EM-272).
+      await v1.register(emailReportRoutes(ctx));
+      await v1.register(emailDeliverabilityRoutes(ctx));
       // And a fifth time for email databases (EM-121). Their messages carry no content either (EM-122).
       await v1.register(
         slackNotificationRoutes(ctx, async (principal, databaseId) => {
@@ -237,9 +256,16 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
 
   // The files messages show, at an address without a credential (EM-431).
   await app.register(publicMediaRoute(ctx));
+  // The pages and the tracked links that messages lead to (EM-035, EM-040 to EM-046, EM-250 to EM-255).
+  await app.register(publicEmailRoutes(ctx));
+  await app.register(linkDomainAnswerRoute(ctx));
   await registerSpa(app, ctx);
 
   return app;
+}
+
+function hopsOrList(trust: boolean | number | string[]): boolean | string[] | ((address: string, hop: number) => boolean) {
+  return typeof trust === 'number' ? (_address, hop) => hop < trust : trust;
 }
 
 /**
@@ -644,7 +670,9 @@ async function registerSpa(app: FastifyInstance, ctx: AppContext): Promise<void>
     const isApiPath =
       request.url.startsWith('/v1/') ||
       request.url.startsWith('/openapi') ||
-      request.url.startsWith('/docs');
+      request.url.startsWith('/docs') ||
+      // Email EM-246: these answer on link domains, where the interface is never shown.
+      LINK_PATHS.some((prefix) => request.url.startsWith(prefix));
 
     // Only a navigation falls through to the single-page app. A missing script or
     // stylesheet must be a real 404: answering it with index.html turns a stale asset

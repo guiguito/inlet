@@ -5,7 +5,8 @@ import type { AppContext } from '../../context.js';
 import { emailConnectionStateEnum, emailStreamEnum } from '../../db/schema.js';
 import { apiError } from '../../lib/errors.js';
 import { requireEmailDatabase, type Principal } from '../../services/access.js';
-import { addConnection, assignStream, changeConnection, checkConnection, deleteConnection, findConnection, listAssignments, listConnections, pauseConnection, readConnection, resumeConnection, setUpEvents, streamView } from '../../services/email/connections.js';
+import { addConnection, assignStream, changeConnection, checkConnection, deleteConnection, findConnection, listAssignments, listConnections, pauseConnection, readConnection, resumeConnection, setUpEvents, streamView, WAITING_COUNTED } from '../../services/email/connections.js';
+import { askForSuppressions } from '../../services/email/provider-suppressions.js';
 import { providerForms } from '../../services/email/provider-settings.js';
 import { createSender, deleteSender, listSenders, readSender, updateSender } from '../../services/email/senders.js';
 import { sendDiagnostic } from '../../services/email/test-messages.js';
@@ -24,7 +25,7 @@ const connectionSchema = z.object({
   name: z.string(),
   provider: z.string(),
   test: z.boolean().describe('The test connection: it accepts every message and delivers none.'),
-  state: z.enum(emailConnectionStateEnum.enumValues).describe('`limited` sends, with the limits in `reasons`. `paused` and `failing` send nothing, and messages wait.'),
+  state: z.enum(emailConnectionStateEnum.enumValues).describe('`limited` sends, with the limits in `reasons`. `paused` and `failing` send nothing: what was accepted waits. A new request is refused with `connection_not_ready`, unless `pausedUntil` says when it goes on.'),
   reasons: z.array(reasonSchema),
   pausedBy: z.enum(['person', 'provider']).nullable(),
   pausedUntil: z.date().nullable().describe('When it goes on by itself; null while it waits for a person or for a check.'),
@@ -35,11 +36,13 @@ const connectionSchema = z.object({
   capabilities: z.looseObject({}).describe('EM-212: what this account can do, as the last check found it.'),
   transactionalOnly: z.array(reasonSchema).describe('Why it cannot carry the marketing and service streams; empty when it can.'),
   usageToday: z.int().describe('Messages counted toward the daily quota.'),
+  waiting: z.int().describe(`Messages due that wait to leave through it, whatever holds them. Counted up to ${WAITING_COUNTED.toLocaleString('en-US')}: one more means that there are more.`),
   eventAddress: z.string().nullable().describe('Where the provider posts its events, when it posts them.'),
   lastCheckAt: z.date().nullable(),
   lastEventAt: z.date().nullable(),
   eventsRefused: z.int().describe('Events that did not prove where they came from.'),
   eventsUnmatched: z.int().describe('Events dropped after seven days without their message.'),
+  suppressionList: z.object({ readAt: z.date().nullable(), nextAt: z.date().nullable().describe('Null: within half a minute, whole.'), problem: z.string().nullable() }).nullable().describe('EM-236: the provider’s own list, whose hard bounces and complaints are read each day. Null on the test connection.'),
   createdAt: z.date(),
   updatedAt: z.date(),
 });
@@ -49,14 +52,16 @@ const settingsSchema = z
   .describe('The fields of the provider’s form (`GET …/providers`), the credential among them. Encrypted where the form says so, and never answered.');
 
 const fieldSchema = z.object({
-  name: z.string(), label: z.string(), help: z.string().optional(), kind: z.enum(['text', 'number', 'checkbox', 'select']), store: z.enum(['settings', 'credential', 'signingSecret']), required: z.boolean().optional(), unless: z.string().optional(),
-  options: z.array(z.object({ value: z.string(), label: z.string() })).optional(), pattern: z.string().optional(), min: z.number().optional(), max: z.number().optional(), placeholder: z.string().optional(),
+  name: z.string(), label: z.string(), help: z.string().optional(), kind: z.enum(['text', 'number', 'checkbox', 'select']), store: z.enum(['settings', 'credential', 'signingSecret']), required: z.boolean().optional(), unless: z.string().optional(), bySetUp: z.boolean().optional().describe('`setup-events` fills it in: leave it out of a new connection, unless events are set up already.'),
+  options: z.array(z.object({ value: z.string(), label: z.string() })).optional().describe('Every choice of a `select`. For a `text`, proposals: others are accepted.'), pattern: z.string().optional(), min: z.number().optional(), max: z.number().optional(), placeholder: z.string().optional(),
 });
 const formSchema = z.object({
   provider: z.string(), name: z.string(), notes: z.array(z.string()), fields: z.array(fieldSchema),
-  permissions: z.array(z.object({ feature: z.string(), permissions: z.array(z.string()) })).describe('What each feature needs of the credential.'),
+  credentialSteps: z.array(z.string()).describe('How to get a credential at the provider, in order.'),
+  permissions: z.array(z.object({ feature: z.string(), permissions: z.array(z.string()), policy: z.string().optional().describe('The smallest policy for this feature alone, ready to copy.') })).describe('What each feature needs of the credential.'),
   policy: z.string().nullable().describe('The smallest policy that covers them, ready to copy.'),
   eventAddressHelp: z.string().nullable(),
+  domainHelp: z.string().describe('How to verify a domain at the provider itself, for a credential that may not.'),
 });
 
 const assignmentSchema = z.object({ stream, connectionId: z.string(), defaultSenderId: z.string(), updatedAt: z.date() });
@@ -92,10 +97,10 @@ export function emailConnectionRoutes(ctx: AppContext): FastifyPluginAsyncZod {
 
     app.get(
       `${base}/providers`,
-      { schema: { tags, summary: 'List the mail providers', description: 'EM-200, EM-216. Creator or Admin. Each with the form of its settings, the permissions its credential needs and the smallest policy that grants them.', params: databaseIdParam, response: { 200: z.object({ providers: z.array(formSchema) }), ...errorsFor(401, 403, 404) } } },
+      { schema: { tags, summary: 'List the mail providers', description: 'EM-200, EM-216. Creator or Admin. Each with the form of its settings, the permissions its credential needs and the smallest policy that grants them.', params: databaseIdParam, response: { 200: z.object({ providers: z.array(formSchema), canStoreCredentials: z.boolean().describe('False while the deployment has no INLET_ENCRYPTION_KEY: a credential would be refused with `encryption_key_missing`.') }), ...errorsFor(401, 403, 404) } } },
       async (request) => {
         await access(request, 'creator');
-        return { providers: providerForms(ctx) };
+        return { providers: providerForms(ctx), canStoreCredentials: ctx.env.encryptionKeys.length > 0 };
       },
     );
 
@@ -207,7 +212,7 @@ export function emailConnectionRoutes(ctx: AppContext): FastifyPluginAsyncZod {
           description: 'EM-283, EM-293. A signed-in Admin. Without `create`, answers the names of what would be created at the provider and, where there is one, a template that does the same. With `create: true`, creates it. `provider_refused` carries the provider’s words.',
           params: connectionParam,
           body: z.object({ create: z.boolean().default(false) }).default({ create: false }),
-          response: { 200: z.object({ resources: z.array(resourceSchema), template: z.string().nullable(), created: z.boolean() }), ...errorsFor(400, 401, 403, 404, 502) },
+          response: { 200: z.object({ resources: z.array(resourceSchema), template: z.string().nullable(), templateSteps: z.array(z.string()).optional().describe('How to use the template at the provider.'), created: z.boolean() }), ...errorsFor(400, 401, 403, 404, 502) },
         },
       },
       async (request) => {
@@ -232,6 +237,16 @@ export function emailConnectionRoutes(ctx: AppContext): FastifyPluginAsyncZod {
       async (request, reply) => {
         const { principal, database } = await access(request, 'creator');
         return reply.code(202).send(await sendDiagnostic(ctx, database, principal, request.params.connectionId, request.body));
+      },
+    );
+
+    app.post(
+      `${base}/connections/:connectionId/import-suppressions`,
+      { schema: { tags, summary: 'Read the provider’s suppression list again', description: 'EM-056, EM-236. Creator or Admin. The whole list, within half a minute; what is new is read each day besides, and a new connection is read at once. Hard bounces and complaints are taken in, with the source `provider`. An address that is no contact, and to which this email database never wrote, is kept as a keyed hash only. `suppressionList` of the connection says when it was read, or what is wrong.', params: connectionParam, response: { 202: z.object({ started: z.literal(true) }), ...errorsFor(400, 401, 403, 404) } } },
+      async (request, reply) => {
+        const { database } = await access(request, 'creator');
+        await askForSuppressions(ctx, database, request.params.connectionId);
+        return reply.code(202).send({ started: true as const });
       },
     );
 

@@ -256,6 +256,8 @@ Release 12; their templates can be prepared now.
 **Deleting** a transactional template asks for its key. Requests that name it are refused afterwards.
 Messages already sent or waiting keep their content.
 
+In the interface: **Messages → Templates and media**. [Using Inlet](USING-INLET.md#writing-a-message) shows the editor.
+
 ### Starters
 
 `product-launch`, `founder-note`, `targeted-offer`, `win-back`, `weekly-digest`, `receipt`,
@@ -269,6 +271,9 @@ translate. Replace their facts and their `example.com` addresses.
 subject, the preheader, the HTML and the plain text of one message, made by the code that sends. Fill it
 with a contact (`contactId`), with fields you type (`contact`), or with neither: a sample contact named Ada
 Lovelace. `emptyValues` lists the tags that stay empty for that reader.
+
+A look can be tried before it is saved: `brand` takes what `POST …/brands` takes, in place of `brandId`, and stores nothing. With
+`"kind": "confirmation"`, `listId` shows the message with the name and the sender of that list.
 
 The links that act for a reader, to unsubscribe, to confirm, to change preferences, lead nowhere in a
 preview, so that nobody can answer in someone's place.
@@ -372,7 +377,8 @@ curl -s -X POST "$API/lists/lst_…/subscriptions" -H "$AUTH" -H "$JSON" \
 ```
 
 `consent` says where the person already agreed and confirmed. It is kept as the proof, and no confirmation
-is sent. Without it, a list with double opt-in answers `pending`.
+is sent. Without it, a list with double opt-in answers `pending`, and Inlet sends the person a message that asks
+them to confirm ([below](#asking-people-to-confirm)).
 
 **Only the person undoes their own unsubscribe.** A request, a batch or a key that tries is answered
 `contact_unsubscribed`, even after the contact was deleted and created again. `askAgain: true` asks them.
@@ -384,6 +390,89 @@ is sent. Without it, a list with double opt-in answers `pending`.
 
 Every change is recorded with when, how and by whom, in `consent` when you read the contact. That is what to
 show if somebody asks why they received a message.
+
+### Asking people to confirm
+
+Subscribe one person to a list with double opt-in, and they receive a message with a button. It opens a page,
+and pressing Confirm there subscribes them. Opening the link does nothing by itself, since mail scanners open
+every link.
+
+- **The link works once, for seven days** from when the message left. An expired page offers to send another.
+- **An address is asked at most once an hour and three times a day**, whoever asks and for whatever list, even if the
+  contact was deleted and made again. Beyond that, the answer is the same and nothing is sent. Somebody who joins several lists at once gets one message, for
+  the first; the page that follows leads them to their preferences, where they accept the others.
+- **`askAgain` asks a person who left to come back**, once in 30 days for each list.
+- **Nobody confirmed after 30 days?** The subscription is removed. So is the contact, when a subscribe form created
+  it and it holds nothing else.
+- **It leaves as a transactional message**, from the default address of that stream, with the From name, the reply-to
+  address and the brand of the list's sender.
+
+Inlet writes this message in 18 languages. To write your own, save a draft and publish it:
+
+```bash
+curl -s "$API/lists/lst_…/confirmation?body=markdown" -H "$AUTH"        # what is sent now, and its revision
+curl -s -X PUT "$API/lists/lst_…/confirmation" -H "$AUTH" -H "$JSON" -d '{"revision": 0, "content": {
+  "en": {"subject": "One more step for {{list_name}}", "markdown": "Hello {{first_name | \"there\"}}\n\n[CTA: Yes, subscribe me -> {{confirm_url}}]"}}}'
+curl -s -X POST "$API/lists/lst_…/confirmation/publish" -H "$AUTH" -H "$JSON" -d '{"revision": 1}'
+```
+
+It must hold `{{confirm_url}}`. What you leave out of `content` is removed, and `"content": null` goes back to
+Inlet's words. A key may write the draft; it publishes only where key sending is on, since the message reaches
+everybody who joins.
+
+**Asking many people at once** is a sending to many, so it states its number. In `/contacts/batch`, in a bulk
+`subscribe` and at the start of an import, `sendConfirmations: true` takes the place of `consent`. The first
+request is refused with `recipient_count_mismatch` and the number of people who would receive a message (a bulk
+action answers it as `recipients`). Repeat it as `confirmRecipientCount`. Those already subscribed, who left, who are
+suppressed or who were asked in the last hour are not in the number. A key needs key sending for it.
+
+## What your readers can do
+
+Every marketing message ends with two links, and service messages with the second. Both open pages that Inlet
+serves, in the reader's language and with your brand. They need no account, no cookie and no JavaScript.
+
+| Page | What the reader does there |
+| --- | --- |
+| **Unsubscribe** | Leaves the list of that message with one press, says why if they want to, and undoes it. Mail apps show an Unsubscribe button of their own, which leaves without opening a page |
+| **Preferences** | Joins or leaves each public list, leaves a private one, leaves everything, pauses for 30 or 90 days, changes their first name and language, and allows or refuses individual tracking |
+
+Write the names and descriptions of your lists for this page: `description` and `translations` are what people read.
+The brand is that of the list's sender, as it is now, and not as it was when the message left.
+
+**These links never expire.** They work after you delete the message, the contact or the list, and after the person
+has changed address. A link sent to an address the contact no longer has can still leave, and shows nothing about
+them. Only deleting the email database stops them.
+
+**Whoever holds the link acts for the reader**, as with every newsletter: a person who forwards your message forwards
+theirs. In a test message the pages open and change nothing.
+
+An unsubscribe counts for the message whose link was used, once, with its reason. Undone at once, it is not counted.
+
+## Counting opens and clicks
+
+Two settings of the email database, one for clicks and one for opens, each `off`, `total` or `individual`. A signed-in
+Admin changes them. Clicks start at `total` and opens at `off`.
+
+| Setting | What a message holds | What you know |
+| --- | --- | --- |
+| `off` | Your own links | Nothing |
+| `total` | The same tracked links for every reader of an edition | How many clicks, on which link. Not who |
+| `individual` | Links of their own for contacts who agreed, the shared ones for everybody else | Also who clicked, among those who agreed |
+
+- **Nobody is tracked one by one without having agreed.** The question is on the preferences page, or you state where they
+  agreed with `tracking` on the contact. When a person withdraws, their opens and clicks are deleted at once, and
+  links they already have count in total. The totals stay.
+- **Receipts are not counted**, unless their template asks for it with `tracking`, and then in total.
+- **Some links are never tracked**: those that hold a merge tag, those marked `{untracked}`, `mailto:` and `tel:`, and Inlet's
+  own.
+- **Machines are counted apart**: mail scanners, previews, and the proxies of Apple Mail and Gmail, which load images
+  whether or not anybody reads. For a person tracked individually, a click within ten seconds of delivery and a burst over
+  more than half of the links count as a machine's too. So a reader who is that quick does not show as having clicked: scanners
+  follow links in the first seconds, and few people do.
+
+A tracked link leads to `/e/l/…` on your deployment, which redirects to the address you wrote and to no other. It works for
+as long as the email database exists, and **not while Inlet is down**. If you cannot accept that, choose `off`. Inlet keeps no
+network address and no browser name of whoever clicks.
 
 ## Addresses you must not write to
 
@@ -407,8 +496,17 @@ An Admin lifts a suppression, one reason at a time. Lifting `hard_bounce` or `co
 again in `confirm`: writing to an address that refused, or to a person who complained, harms the delivery of
 all your other mail. Nobody lifts `unsubscribed_all` but the person.
 
+**Your mail provider has a list of its own**, and refuses the addresses on it whatever Inlet says. Inlet reads it when a connection is added and then
+each day, and takes in its hard bounces and complaints with the source `provider`. `POST …/connections/{id}/import-suppressions` reads all of it again.
+
+- The list is of the whole account, so it may name people other applications wrote to. An address that is no contact, and to which this
+  email database never wrote, is kept as a keyed hash only: it is refused, and shown nowhere. A search answers how many there are in `byHashOnly`.
+- What you lift here does not come back with the next reading, unless the provider entered it again since. To remove it there too, add
+  `"atProvider": true` to the lift. It then counts for every application of the account. When the provider refuses, nothing is lifted.
+- For an address known by its hash alone, `atProvider` has to be `true` or `false`: lifted here only, the provider would still refuse it.
+
 **Deleting a contact does not delete these.** Inlet remembers what an address left and why it is suppressed,
-so that creating it again cannot subscribe it. To forget a person entirely, erase the address.
+so that creating it again cannot subscribe it. To forget a person entirely, [erase them](#forgetting-a-person).
 
 ## Segments
 
@@ -492,7 +590,7 @@ refused: ask for the number again.
 | `action.do` | With | What it does |
 | --- | --- | --- |
 | `add_tags`, `remove_tags` | `tags` | |
-| `subscribe` | `list`, `consent` | `consent` says where these people agreed, and is kept on each. Nobody is asked to confirm |
+| `subscribe` | `list`, `consent` | `consent` says where these people agreed, and is kept on each. With `sendConfirmations` in its place, [each is asked](#asking-people-to-confirm) |
 | `unsubscribe` | `list` | Records that they asked to leave: only they can come back |
 | `take_off` | `list` | Corrects a mistake of yours: you can put them back |
 | `delete` | | For an Admin. What each one left is remembered |
@@ -536,7 +634,7 @@ restart of the server neither loses a line nor counts one twice.
 | `tracking`, `trackingConsent` | `granted` or `refused`, and where they answered. The import states a `trackingConsent` for all |
 | `suppressions`, `marketingPausedUntil`, `createdAt` | As an export writes them |
 
-- **`consent` is needed as soon as somebody may be subscribed.** It is kept as the proof on each of them, so say
+- **`consent`, or `sendConfirmations`, is needed as soon as somebody may be subscribed.** It is kept as the proof on each of them, so say
   where they agreed, not "import".
 - **Nobody who left comes back.** They are written, not subscribed, and counted in `leftAlone`; so are suppressed
   addresses, and people who refused individual tracking.
@@ -577,6 +675,8 @@ curl -s "$API/contacts/ctc_…/export" -H "$AUTH" -o ada.json
   into an address; `withoutAddress` in the JSON counts them.
 - **Messages** are those of one sending: the ID of a template, or of a list for its confirmations. Never their content.
 - **One contact** is a single JSON document with all that is held of a person, for when they ask.
+- **A report** is `…/export/report?kind=transactional&sending=tpl_…`: a line for the whole, then one for each day, language, recipient
+  domain, label and link.
 
 **Moving to another database, or bringing back a file you kept.** Create the lists with the same keys, import
 `contacts.csv`, then `suppressions.csv` with `kind=suppressions`. The columns are recognised, so starting takes only the two
@@ -660,29 +760,31 @@ loops over this route is the one way to write to many people that Inlet cannot r
 
 ### The message log
 
-Every message is in one log, whatever sent it.
+Every message is in one log, whatever sent it. In the interface: **Messages → Log**, and **Messages → Transactional → Code samples** has the
+requests of this page with your own IDs in them.
 
 ```bash
 curl -s -X POST "$API/messages/search" -H "$AUTH" -H "$JSON" -d '{"address": "ada@example.com"}'
 curl -s "$API/messages/msg_…/content" -H "$AUTH"
 curl -s -X POST "$API/messages/msg_…/cancel" -H "$AUTH"
 curl -s -X POST "$API/messages/msg_…/resend" -H "$AUTH"
+curl -s -X POST "$API/messages/msg_…/resend" -H "$AUTH" -H "$JSON" -d '{"mayReceiveTwice": true}'   # one that is unknown
 ```
 
 | State | What it means |
 | --- | --- |
-| `queued` | It waits. `waitingFor` says for what: its time, a retry, the connection, its domain, the quota, its turn |
+| `queued` | It waits. `waitingFor` says for what: its time, a retry, the connection, its domain, the quota, its turn, or the release after a [restore](#after-a-backup-is-restored) |
 | `sending` | It is being handed to the provider |
 | `accepted` | The provider has it |
 | `delivered` | The recipient's server took it |
 | `bounced` | The recipient's server refused it, for good (`hard`) or for now (`soft`) |
 | `failed` | The provider refused it, or every retry failed. `diagnostic` has its words |
-| `unknown` | It may have left: the provider gave no answer. An event settles it when one comes |
+| `unknown` | It may have left: the provider gave no answer, or a backup brought the message back. An event settles it when one comes. Sending it again needs `mayReceiveTwice` |
 | `skipped` | It was not sent, and `reason` says why |
 | `canceled` | It was withdrawn before it left |
 
 The content is shown as it was sent, except that the links which act for the recipient lead nowhere, so that
-nobody can unsubscribe or confirm in their place. It is deleted after the retention you chose, and its record
+nobody can unsubscribe or confirm in their place. It is deleted after the [retention](#how-long-things-are-kept) you chose, and its record
 stays.
 
 ### Tests
@@ -696,6 +798,9 @@ in all.
 address of the deployment, the domain, the sender, then every check of the content.
 
 ## Connections, streams and senders
+
+> In the interface: **Delivery**. Its first page lists the steps from the test connection to a real message, and [Using Inlet](USING-INLET.md#sending-real-mail)
+> walks through them. What follows is the same through the API.
 
 A **connection** is an account at a mail provider. A **stream** is what a message is for: `transactional`,
 `service` (about the person's use of the product) or `marketing`. Each stream uses one connection and has one
@@ -722,7 +827,8 @@ through it is marked as a test and counted apart.
 ### Connecting a provider
 
 A signed-in Admin does it, since a credential outlives the key that would set it. `GET …/providers` lists the
-providers with their settings, the permissions each feature needs and the smallest policy that grants them.
+providers with their settings, how to get a credential there (`credentialSteps`), the permissions each feature needs and the smallest policy that grants them, and says in `canStoreCredentials`
+whether the deployment has the key described next.
 `POST …/connections` adds one and checks it. The deployment must have `INLET_ENCRYPTION_KEY`: the credential is
 stored encrypted, and no answer ever holds it.
 
@@ -730,10 +836,11 @@ stored encrypted, and no answer ever holds it.
 | --- | --- |
 | `ready` | It sends |
 | `limited` | It sends, within the limits `reasons` gives, such as a sandbox |
-| `paused` | By a person, until an Admin resumes it; or by the provider, until `pausedUntil` or until a check finds that it works |
+| `paused` | By a person, until an Admin resumes it; or by the provider, until `pausedUntil` or until it works again. When messages were refused while the account looks well, one is tried every 15 minutes and the others follow once it is taken; a check you ask for ends the pause at once |
 | `failing` | The credential or a setting does not work |
 
-It is checked every 15 minutes. While it is paused or failing nothing is lost: messages wait in their order.
+It is checked every 15 minutes. While it is paused or failing, what was accepted before waits in its order: `waiting` says how many. **A new
+request is refused** with `connection_not_ready`, receipts included, unless `pausedUntil` gives the time it goes on: then it is taken and waits too.
 Inlet never sends through another connection instead.
 
 To use it, assign it to a stream:
@@ -752,11 +859,477 @@ marketing: its reputation is then its own.
 Send a **diagnostic message** to see it work: `POST …/connections/{id}/diagnostic` writes to you, or to another
 member of the project. Its page answers both questions of a set-up: does mail leave, and do events come back.
 
+### Amazon SES
+
+```bash
+# As a signed-in Admin. Your sending domain is added afterwards.
+curl -s -X POST "$API/connections" -b "$COOKIE" -H "$JSON" -d '{"name": "SES", "provider": "ses",
+  "settings": {"region": "eu-west-1", "accessKeyId": "AKIA…", "secretAccessKey": "…"}}'
+# { "id": "ecn_…", "state": "limited", "reasons": [{ "code": "sandbox", … }, { "code": "no_events", … }], … }
+
+# What would be created, and a CloudFormation template that creates the same. Nothing changes yet.
+curl -s -X POST "$API/connections/ecn_…/setup-events" -b "$COOKIE" -H "$JSON" -d '{}'
+# Creates it, and stores where events arrive.
+curl -s -X POST "$API/connections/ecn_…/setup-events" -b "$COOKIE" -H "$JSON" -d '{"create": true}'
+```
+
+**The key.** In IAM, create a user with the policy that `GET …/providers` gives, and an access key for it. The policy also
+comes in parts, one for each feature under `permissions`, and Inlet works with fewer: with the part "Sending" alone it sends
+one message a second, and `reasons` names what it cannot check. Two parts are needed once or not at all: "Set up events" can be
+left to the template, and "Domains" to the SES console (see [Sending domains](#sending-domains)). The SMTP password that SES gives is another thing, and does not work here.
+
+**The sandbox.** A new account sends 200 messages a day, to verified addresses only. Ask for production access on the
+Account dashboard of the SES console, for the region you use. Until then a message to anybody else is `failed`, and
+`success@simulator.amazonses.com` is a good address to try: it counts in no quota.
+
+**Events.** SES publishes to an SNS topic, which feeds an SQS queue, which Inlet reads. All three are named `inlet-` and the ID
+of the connection. Nothing of Inlet has to be reachable from outside, and a stop of up to 14 days loses nothing. Doing it again
+repairs what somebody changed. With the template, copy its two outputs, `ConfigurationSet` and `QueueAddress`, into the settings
+`configurationSet` and `queueUrl`. The queue belongs to the AWS account that sends, and must serve this connection alone: Inlet deletes what it reads there, and counts in
+`eventsRefused` what was no event of its own.
+
+| `reasons` | What to do |
+| --- | --- |
+| `sandbox` | Ask for production access |
+| `no_events`, `no_event_destination`, `queue_not_subscribed`, `queue_missing`, `events_incomplete`, `queue_region` | Set up events again. Until then the connection carries transactional messages only |
+| `missing_permission` | Add to the policy the permission it names, or accept that Inlet does not know |
+| `configuration_set_missing` | Set up events again: SES refuses every message that names a set it does not have |
+| `credential_refused`, `access_denied` | Replace the key, or correct its policy |
+| `under_review`, `account_shutdown`, `sending_paused` | AWS has restricted the account, or somebody has paused it. The SES console says why |
+| `provider_tracking`, `list_management` | SES would track readers, or replace the unsubscribe links. The message says where to turn it off |
+| `account_shared` | Nothing: another connection of this deployment uses the same account, and they share its quota and reputation |
+
+**What to know of SES.** It has no way to repeat a request safely, so when it gives no answer a marketing message stays `unknown`
+until an event settles it, and is not sent again (see [How the queue behaves](#how-the-queue-behaves)). It refuses files
+such as `.exe` and `.js`. An address on the account's own suppression list is `bounced`, and suppressed here for the reason the list
+gives. An out-of-office reply changes nothing, even when SES reports it as a bounce it could not classify: the history of the
+message then shows it as `informational`.
+
+### Resend
+
+```bash
+# As a signed-in Admin. The answer says what the account can do and what is missing.
+curl -s -X POST "$API/connections" -b "$COOKIE" -H "$JSON" \
+  -d '{"name": "Resend", "provider": "resend", "settings": {"apiKey": "re_…", "dailyLimit": 100, "monthlyLimit": 3000}}'
+# { "id": "ecn_…", "state": "limited", "reasons": [{ "code": "webhook_missing", … }], … }
+
+# Creates the webhook at Resend and stores its signing secret.
+curl -s -X POST "$API/connections/ecn_…/setup-events" -b "$COOKIE" -H "$JSON" -d '{"create": true}'
+```
+
+| The API key has | Inlet can |
+| --- | --- |
+| Sending access | Send. You add the webhook in Resend yourself, with the `eventAddress` of the connection and the events the form lists, and copy its signing secret into `signingSecret` |
+| Full access | Also create the webhook, add domains and read their records, read the suppression list, read whether tracking is off, and recover the events missed while Inlet was down |
+
+- **Your webhooks stay yours.** Inlet changes the one it created, known by its ID, and no other. It deletes none. If you
+  already made one for the address of the connection, Inlet uses it as it is.
+- **Tracking must be off** on the domains you send marketing and service messages from: Resend's own would follow people
+  who did not agree. Inlet reads it with full access, every quarter of an hour, and lets no such message leave from a domain it has
+  not read yet: adding one checks the connection again. With a key that may only send, confirm it with `trackingOff`.
+- **Other applications on the same account.** Resend tells the webhook about their messages too. Inlet keeps for seven days
+  that something happened to a message it does not know, and never to whom.
+- **Limits.** Enter those of your plan, since Resend does not say them. When the daily quota is used up, messages wait
+  until midnight UTC. At the monthly limit they wait too, and one message a day is tried, because Resend does not say when the month
+  renews: once it leaves, the others follow. If your plan goes on past its quota and bills the excess, Inlet still stops at the limit you entered.
+- **The rate**, ten calls a second at first, and the quotas are of the whole Resend team. Another application that uses it takes
+  its part.
+- **Where data is.** Resend keeps account data in the United States whatever region sends the mail.
+- **To try it** without a domain, Resend takes mail from `onboarding@resend.dev` to `delivered@resend.dev`,
+  `bounced@resend.dev`, `complained@resend.dev` and `suppressed@resend.dev`. They count toward your quota.
+
+| `reasons` says | What to do |
+| --- | --- |
+| `sending_only` | Nothing, or give the connection a key with full access |
+| `webhook_missing`, `webhook_address`, `webhook_disabled`, `webhook_events_missing`, `signing_secret_missing` | Set up the events again. Resend turns off a webhook that fails for days |
+| `signing_secret_wrong` | The secret was copied wrong, or replaced in Resend. Set up the events again, or copy it from Resend |
+| `provider_tracking` | Turn off open and click tracking on the domain it names, in Resend |
+| `no_verified_domain` | Add a domain. Until then Resend writes to the owner of the account only |
+| `daily_quota_used`, `monthly_quota_used` | Wait, or raise the plan and then the limit here, and resume |
+| `credential_refused`, `account_refused` | The key was deleted, or Resend stopped the account: its words are in the message |
+
+### Sending domains
+
+Mail leaves from a domain of yours, which you prove by creating DNS records. Add it, create what the answer lists at your DNS
+provider, and check it:
+
+```bash
+curl -s -X POST "$API/domains" -H "$AUTH" -H "$JSON" -d '{"connectionId": "ecn_…", "domain": "mail.example.com"}'
+# { "id": "edm_…", "state": "pending",
+#   "records": [{ "type": "CNAME", "name": "abc._domainkey.mail.example.com", "relativeName": "abc._domainkey.mail",
+#                 "value": "abc.dkim.amazonses.com", "purpose": "DKIM", "verified": false }, …],
+#   "dns": { "proposedDmarc": { "type": "TXT", "name": "_dmarc.mail.example.com", "value": "v=DMARC1; p=none" }, … }, … }
+
+curl -s -X POST "$API/domains/edm_…/check" -H "$AUTH"
+# { "state": "verified", "readyForBulk": true, … }
+```
+
+- **`name` or `relativeName`?** Some registrars add the domain to what you type. If yours does, paste `relativeName`; otherwise the
+  whole `name`. A record that ends up as `abc._domainkey.mail.example.com.example.com` is this mistake.
+- **A name of its own**, such as `mail.example.com`, keeps the reputation of what you send apart from that of your main domain.
+- **A domain the account has already** is brought in in the same way. `GET …/connections/{id}/domains` lists them.
+- **You need not wait.** Inlet looks again after a minute, then two, four and so on up to six hours, and daily once the domain is
+  verified. One that stops being verified opens an incident, and your Slack channel is told.
+
+| `state` | What it means |
+| --- | --- |
+| `pending` | The provider has not found the records yet |
+| `verified` | You can send from it. `reason` may still name something to improve |
+| `partial` | Some records are right, and not enough of them |
+| `failed` | The provider gave up, or no longer finds them. `reason` says what to correct |
+
+**What public DNS says** stands beside it, in `dns`. Each of these has a status, the record as published, and a sentence on what to do.
+`missing` is a record that is not there; `unknown` is a lookup that failed, about which nothing is claimed.
+
+| Record | What it is for | Of a score of 100 |
+| --- | --- | --- |
+| DKIM | Proves that a message was signed for your domain and not changed | 35 |
+| SPF | Lists who may send with the domain bounces go to | 20 |
+| DMARC | Says what a receiver does with mail that proves neither | 20 with `p=none`, 40 with `quarantine` or `reject` |
+| Return path | The host bounces go to. One under your domain makes SPF speak for you | — |
+| BIMI | A logo beside your messages, in some mail programs. Optional | 5 |
+
+`readyForBulk` is true when the provider has verified the domain, and SPF, DKIM and DMARC pass. Large mailbox providers ask for all
+three of whoever writes to many people, so a marketing or service sending to 1,000 people or more is refused without a DMARC record. When you
+have none, create the one in `proposedDmarc`. It asks receivers to do nothing yet. Add `; rua=mailto:you@example.com` to be sent
+reports, and once they show that all your own mail passes, write `p=quarantine`.
+
+**A return path of your own.** Amazon SES sends bounces to a domain of its own unless you choose one. `PUT …/domains/{id}/return-path` with
+`{"host": "bounce.mail.example.com"}` sets it, and its records join the list. The host must be under the domain and serve nothing else.
+
+**When the credential may not manage domains**, the domain is recorded all the same, and `howToVerify` says what to do at the
+provider. Public DNS is still checked. Then create a sender on it and send a diagnostic message through the connection: once the provider has taken it, the domain is
+verified here too. Verify the domain and not one address at the provider: Amazon SES also takes mail from a single verified address, which
+says nothing of the others on that domain.
+
+**Deleting a domain** forgets it here. The provider keeps it, since other applications of the same account may send with it; delete it
+there if none does. A domain that a sender uses is not deleted.
+
+**Inspect any domain**, your own or not, with `POST …/inspect-domain` and `{"domain": "example.com"}`. Nothing is sent to the domain itself. A DKIM key can only be
+looked for by the name of its selector: for a domain that is not yours, pass `selectors`, the `s=` in the `DKIM-Signature` of one of its messages. Names of private
+networks, such as `db.internal`, are refused, and each caller may ask 60 times a minute.
+
+The verdicts follow the standards that receivers follow. SPF ([RFC 7208](https://www.rfc-editor.org/rfc/rfc7208)): one record, no mistake in it, ten lookups at most, two names at most that
+lead nowhere, and no way for anybody at all to pass, not even through an `include`. DMARC ([RFC 9989](https://www.rfc-editor.org/rfc/rfc9989)): the record of the domain itself, or else
+that of the organisation's domain above it, whose `sp` then counts.
+
+#### When a domain is paused
+
+| `paused.streams` | Why | What waits | What ends it |
+| --- | --- | --- | --- |
+| `all` | The provider refuses to send from it | Everything from this domain on this connection | A check that finds it verified again, a message the provider takes (one is tried each hour), or a person |
+| `marketing_and_service` | Receivers refuse its mail because it is not authenticated, as Outlook does with `5.7.515` and Gmail with `5.7.26` | Marketing and service messages. **Transactional messages go on** | A check that finds SPF, DKIM and DMARC right, or a person |
+
+The second needs one refusal from a large mailbox provider, or refusals from three different receivers within an hour, where all the names under one domain, as
+`a.example.com` and `b.example.com`, are one receiver. One small server's
+refusal only opens an incident: anybody can own a server that refuses, and it must not stop your receipts. Nobody is suppressed for such a refusal, since it says nothing of
+the person. When the records were right all along, Inlet believes them after an hour, and after two, four and up to 24 hours each time it happens again within a week.
+`POST …/domains/{id}/resume`, for a signed-in Creator or Admin, ends any pause at once.
+
+### A link domain of your own
+
+Links, unsubscribe pages and images lead to the address of your Inlet. With a link domain they lead to a host of yours, such as
+`links.example.com`, which filters and readers trust more when it belongs to the same domain as the sender.
+
+1. The operator lists it in `INLET_EMAIL_LINK_DOMAINS` and has the reverse proxy serve it ([Deployment](DEPLOYMENT.md#link-domains-for-email)).
+2. You create the DNS record that `GET …/link-domain` shows.
+3. A signed-in Admin chooses it with `PUT …/link-domain` and `{"domain": "links.example.com"}`. Inlet asks the host over HTTPS whether this very deployment
+   answers there. `problem` says what is wrong, and `POST …/link-domain/check` asks again.
+
+It is used from the first check that succeeds, for messages that leave from then on. **Links already sent keep the host they were sent with**, so an
+old link domain must go on answering for as long as people may open those messages. On a link domain only `/e/` and `/m/` answer; the interface and the API do not.
+
+**Inlet looks at it again every day.** When it no longer finds itself there, twice in a row, it opens an incident, tells your Slack channel, and lets the links of new messages lead to
+the address of your Inlet (`INLET_PUBLIC_URL`). It looks again after a minute, then two, four and so on up to every hour, and uses the link domain again as soon as it is back. A message
+already sent cannot be changed: its links, the one to unsubscribe among them, work again only when the host does, so repair it even if you no longer want it.
+
+- Where readers cannot open `INLET_PUBLIC_URL`, because it is on a private network or without HTTPS, links stay on the link domain, and the pre-flight refuses marketing and
+  service messages until it answers.
+- A batch that is sent again because its answer was lost keeps the host it was first sent with, since the provider recognises it by its exact content.
+
 ### Senders
 
 A sender has a From name and address, a reply-to address, a postal address and a brand. Its address is on one of
 your sending domains. Any name works: it is encoded, so that a comma or a quote cannot break the header. A
 marketing message needs a postal address. Changing a sender changes nothing that was published or waits.
+
+## Reports
+
+```bash
+# What became of the receipts of the last 30 days: a template by its ID.
+curl -s "$API/reports/transactional/tpl_…" -H "$AUTH"
+# { "name": "Receipt", "range": { "from": "2026-11-25", "to": "2026-12-24", "timezone": "Europe/Paris" },
+#   "figures": { "accepted": 4102, "delivered": 4020, "bouncedHard": 40, "clicks": 312, "machineClicks": 58, "opens": null, … },
+#   "rates": { "delivery": { "value": 0.98, "count": 4020, "of": 4102, "basis": "accepted",
+#                            "says": "4,020 of 4,102 accepted messages were delivered: 98%." }, … },
+#   "days": […], "languages": […], "recipientDomains": […], "links": […], "labels": […] }
+
+curl -s "$API/reports/transactional" -H "$AUTH"            # every template, the most used first
+curl -s "$API/reports/label/order?preset=last7Days" -H "$AUTH"
+curl -s "$API/reports/confirmation/lst_…" -H "$AUTH"       # how the confirmations of a list went
+curl -s "$API/overview?preset=thisMonth" -H "$AUTH"        # the whole, against the days before, and what needs you
+```
+
+**What each figure counts.** A message counts once for every outcome it had: one that was delivered and then reported as spam is in both, so
+`delivered` never falls because of what came later. A figure is on the day it happened. `skipped` never left; `bouncedSuppressed` was
+refused by the provider's own list, and is in no rate.
+
+| Rate | Is a share of |
+| --- | --- |
+| `delivery`, `bounce`, `hardBounce` | Messages the provider accepted |
+| `failed`, `unknown` | Messages that were attempted |
+| `complaint`, `unsubscribe` | Messages that were delivered |
+| `clicksPerDelivered`, `opensPerDelivered` | Nothing: they are clicks and opens for each delivered message, and may be above 1 |
+| `click`, `open` | Delivered messages whose readers accept individual tracking |
+
+Each says so by itself, in `basis` and in a sentence, `says`, that you can show as it is. `value` is null when there is nothing to divide by, and when more happened in the
+range than left in it: twelve people who unsubscribe today from yesterday's newsletter are no share of the three receipts of today. Read a sending whole, with `?preset=all`, to judge it.
+
+**Null is not zero.** `clicks` is null where nobody counts them: a transactional template is not tracked unless you ask, and a click counted in total belongs to no
+recipient domain and no label. Clicks by scanners and mail proxies are in `machineClicks` and in no rate.
+
+**The days are yours**: those of the timezone of the email database, 23 or 25 hours long when its clocks change. Changing the timezone moves
+nothing that was counted before.
+
+**The figures stay** when messages and their events are deleted, and after the template itself is. The first 100 recipient domains of a sending are told apart, beside
+the large mailbox providers, and the first 200 labels of the email database; the rest is counted together under an empty name.
+
+**The test connection is apart.** Its messages are in no figure above. `?test=true` reads them, and `messagesOnTheOtherSide` says that there are some.
+
+### With the event store
+
+When the deployment runs ClickHouse, as for analytics, every event is copied to it within seconds, and these answer too:
+
+```bash
+curl -s "$API/reports/transactional/tpl_…/hours?preset=today" -H "$AUTH"
+curl -s "$API/reports/transactional/tpl_…/time-to-click" -H "$AUTH"
+curl -s "$API/history/sendings" -H "$AUTH"                                  # side by side, over 13 months
+curl -s "$API/history/recipient-domains?domain=gmail.com&interval=week" -H "$AUTH"
+```
+
+Without it they answer `409 analytics_not_enabled`, with what would enable it, and everything else on this page works. While it is away they answer `503 analytics_unavailable`; sending and reports go
+on, and the copy catches up afterwards. `history.since` is when the detail begins, `history.behindSince` since when the copy is late.
+
+**The detail has what was reported, when it was**, so its sums may differ a little from the report's, which is right: the report also counts as delivered a message that only a click or a complaint proves to have arrived,
+and counts once a message that bounced softly and then for good.
+
+**The copy names nobody.** It holds no address, name or user ID: a person is the ID of their contact, which is random. Deleting a contact leaves that ID there, and nothing tells any more whose it was. Erasing them deletes the
+rows, so [erase](#forgetting-a-person), and do not only delete, a person who asks to be forgotten: once the contact is gone Inlet cannot find its rows again.
+
+## Keeping your mail welcome
+
+```bash
+curl -s "$API/deliverability" -H "$AUTH"
+# { "overall": { "score": 78, "level": "watch", "messages": 41200, "causes": [
+#     { "signal": "complaints", "penalty": 22, "count": 44, "of": 40100,
+#       "message": "44 of 40,100 delivered messages were reported as spam: 0.11%.", "todo": "Write only to people who asked for it, …" }] },
+#   "domains": […], "guard": {…}, "ledger": […], "incidents": […], "notSeen": [{ "provider": "Gmail", … }] }
+```
+
+### The score
+
+It starts at 100, for each sending domain and for the whole, over 30 days and every stream. Each line below is taken off once, at its worst step.
+
+| What | From | Takes off |
+| --- | --- | --- |
+| Complaints, of delivered messages | above 0.05%, 0.1%, 0.3% | 6, 22, 45 |
+| Hard bounces, of accepted messages | 1%, 2%, 5% | 5, 16, 35 |
+| Not reported delivered an hour later, of accepted messages | above 3%, above 6% | 8, 20 |
+| Unsubscribes, of delivered marketing messages | 0.5%, 1.5% | 6, 15 |
+| SPF or DKIM does not pass | | 30 |
+| No valid DMARC record | | 10 |
+
+From 85 it is `healthy`, from 65 `watch`, from 40 `at_risk`, below `critical`. A null score is not a bad one: under 200 messages there is not enough mail to judge. Complaints lower it only from
+three, and hard bounces from five; fewer, at rates that would matter in more mail, make it `watch` and leave the number. A domain whose DNS nobody has read yet loses nothing for it.
+
+The **ledger** says what each sending did to it. The transactional stream is one line. **Gmail tells senders nothing about complaints**, so no score has them: verify your domain in
+[Google Postmaster Tools](https://postmaster.google.com/) and look there too.
+
+### The guard
+
+It watches the transactional stream over seven days. When at least 10 messages, and more than 2% of those accepted, bounced for good, or at least 5, and more than 0.1% of those
+delivered, were reported as spam, it opens an incident and tells Slack. **It never stops a receipt.** Bounces from the provider's own list, tests, and refusals because your domain is
+not authenticated do not count.
+
+`PATCH …/limits` with `{"guard": {"bouncePercent": 1}}` makes it stricter, with a key or signed in. Looser, to 5% and 0.3% at most, is for a signed-in Admin.
+
+### Warming up a domain
+
+A domain nobody has seen before is trusted little. A plan raises its volume day by day:
+
+```bash
+curl -s -X POST "$API/warmups" -H "$AUTH" -H 'content-type: application/json' \
+  -d '{"domainId": "edm_…", "firstVolume": 50, "targetVolume": 5000, "days": 14}'
+# { "id": "wup_…", "volumes": [50, 70, 100, 140, 200, 300, 400, 600, 850, 1200, 1700, 2500, 3500, 5000],
+#   "day": 1, "today": { "date": "2026-12-24", "volume": 50, "sent": 0, "left": 50, … }, "waiting": 0, "finishesOn": null, … }
+```
+
+- **Marketing and service messages beyond the day's volume wait** for the next day, in the order they were drawn. Their page says `waitingFor: warmup`, and the plan says how many wait and on
+  which day the last leaves, `finishesOn`, if every day goes well. **Transactional messages count and never wait**: `transactionalPerDay`, the mean of the last seven days, is taken off each day to come. While a plan is
+  paused and they fill its day, nothing else can leave, and `finishesOn` is null.
+- **A day is one of the email database's timezone.** At its end the plan goes to the next when at least half of the volume was sent and the guard's limits held for that domain over
+  seven days. Otherwise the same day comes again. After the last one the plan is over, and nothing is held.
+- `PATCH …/warmups/{id}`: `{"state": "paused"}` keeps the day where it is, and still holds what is beyond it. `{"day": 5}`, the one after the present, advances now.
+  `{"state": "ended"}` and `{"advisory": true}`, which only warns, let everything leave: they are for a signed-in person.
+
+## Telling your own programs: webhooks
+
+A webhook tells a program of yours, within seconds, that somebody subscribed, that a message bounced or that a person
+reported spam. This is a whole receiver in Node, without a dependency. It verifies who is calling, answers, and drops what it already has:
+
+```js
+import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createServer } from 'node:http';
+
+function verify(secret, headers, rawBody) {
+  const [id, timestamp] = [headers['inlet-webhook-id'], headers['inlet-webhook-timestamp']];
+  if (!(Math.abs(Date.now() / 1000 - Number(timestamp)) < 300)) return false;
+  const expected = Buffer.from(createHmac('sha256', secret).update(`${id}.${timestamp}.${rawBody}`).digest('hex'));
+  return String(headers['inlet-webhook-signature']).split(',').some((part) => {
+    const given = Buffer.from(part.replace('v1=', ''));
+    return given.length === expected.length && timingSafeEqual(given, expected);
+  });
+}
+
+const seen = new Set(); // A table with a unique column, in a real one.
+createServer(async (request, response) => {
+  let body = '';
+  for await (const chunk of request.setEncoding('utf8')) body += chunk;
+  if (!verify(process.env.INLET_WEBHOOK_SECRET, request.headers, body)) return response.writeHead(401).end();
+  const { id, event, data } = JSON.parse(body);
+  if (!seen.has(id)) console.log(event, data.address);
+  seen.add(id);
+  response.writeHead(204).end();
+}).listen(8080);
+```
+
+`verify` refuses what was signed more than five minutes from now by your clock, so that a request somebody copied cannot be sent to you again later. Keep the clock
+of that machine set, as servers do with NTP. Every attempt is signed anew with its own time, so a late one is not refused.
+
+**Before the first one**, the operator lists where webhooks may go, in `INLET_WEBHOOK_ORIGINS`
+([DEPLOYMENT.md](DEPLOYMENT.md#outbound-webhooks)), since they carry your contacts' addresses, and sets `INLET_ENCRYPTION_KEY`, which protects their
+secrets. Then a signed-in Admin creates one:
+
+```
+POST /v1/email-databases/{id}/webhooks
+{ "name": "CRM", "url": "https://hooks.example.com/inlet", "events": ["subscription.ended", "message.bounced"] }
+```
+
+The answer holds `secret`, this once. An API key cannot create one or change where it goes, because the webhook would outlive the key.
+`POST …/webhooks/{webhookId}/test` sends an event `test`; `GET …/deliveries` says what your program answered.
+
+A request looks like this. The body is exactly what is signed, so read it raw, before any parser:
+
+```
+POST /inlet
+Content-Type: application/json
+Inlet-Webhook-Id: whd_4jm2v8qk6rtx9wzc
+Inlet-Webhook-Timestamp: 1766577600
+Inlet-Webhook-Signature: v1=5d1e…
+
+{"id":"whd_4jm2v8qk6rtx9wzc","event":"subscription.ended","occurredAt":"2026-12-24T12:00:00.000Z","databaseId":"eml_3vq8n2mx7kcd",
+ "data":{"contactId":"ctc_8n2m…","address":"ada@example.com","userId":"user-1","listId":"lst_5kc9…","listKey":"product-updates",
+ "previousState":"subscribed","state":"unsubscribed","source":"public_page","viaListId":null}}
+```
+
+### The events
+
+| Event | When |
+| --- | --- |
+| `contact.created`, `contact.deleted` | A contact begins to exist, or goes. An edit is no event |
+| `subscription.pending` | A person was asked to confirm, once more after a change of address included |
+| `subscription.confirmed` | They are on the list from now on, whether or not it asks for a confirmation |
+| `subscription.ended` | They left, or your team took them off: `state` is `unsubscribed` or null |
+| `contact.suppressed` | One more reason not to write to an address, which may be no contact's |
+| `message.accepted`, `message.delivered` | The provider took the message; the recipient's server did |
+| `message.bounced`, `message.complained`, `message.failed` | It was refused; reported as spam; or it did not leave, or was given up |
+| `message.clicked` | A person who agreed to individual tracking opened a link. Clicks counted in total name nobody, and are no event. When the person withdraws their agreement, clicks your program was not told of yet are deleted |
+
+`["*"]` asks for all of them, those of later versions included. [API.md](API.md#what-each-event-carries) shows the data of each. They carry IDs, the
+address and the user ID, because your program needs them to act. They never carry what a message says, the values it was made of, or a link that acts in the reader's place.
+
+`filters` narrows an endpoint to some lists, streams or labels. A filter applies to the events that have what it names: with
+`{"listIds": ["lst_…"]}`, subscriptions and messages of other lists are left out, and `contact.created`, which is about no list, still comes if you asked for it.
+
+**An import, a batch and a bulk action cause the same events as one contact at a time**, so that what follows them stays true. `source`
+tells them apart (`import`, `bulk`). Importing 100,000 subscribers is 100,000 `contact.created` and as many `subscription.confirmed`: leave those two out of an
+endpoint that does not need them, or give urgent events an endpoint of their own, since each endpoint is sent its events oldest first. Deleting a list or the email
+database, and erasing a person, tell nothing; neither do tests and diagnostics, which are written to your team.
+
+### What your program can count on
+
+- **Nothing is lost, and something may come twice.** An event is queued with what caused it, or neither is recorded. When Inlet stops between your
+  answer and its record, the same delivery comes again with the same ID. Keep the IDs you have handled.
+- **The order is not promised.** `occurredAt` says when it happened. A `message.delivered` may come before its `message.accepted`, and a `message.bounced`
+  whose `bounceClass` is `undetermined` may be followed by `message.delivered`, which then holds. A click may still turn out to be a machine's.
+- **Answer 2xx within eight seconds**, and do the work afterwards. Anything else, a redirect and `410` included, is tried again after 1, 5 and 20
+  minutes, 1 hour, 2.5, 5, 7 and 8 hours: nine attempts in about 24 hours, then the delivery is `failed`.
+- **While your program fails**, it is asked for one event at a time, a second apart, and other endpoints go on. After three days without
+  a success the webhook is `disabled`, and Slack says so. Its events wait, as those of a webhook you paused, until an Admin resumes it.
+- **30 days** is how long deliveries are kept, sent or waiting. `POST …/deliveries/{deliveryId}/redeliver` sends one again, with its ID, even
+  while the webhook is paused.
+- **A new secret does not break anything**: after `POST …/rotate`, each request carries two signatures for 24 hours, `v1=…,v1=…`, of the new secret
+  and of the old one. `verify` above accepts either.
+
+## How long things are kept
+
+```bash
+curl -s -X PATCH "$API" -H "$AUTH" -H "$JSON" -d '{"retention": {"messageMonths": 13, "contentDays": 30, "eventDays": 90}}'
+```
+
+Those are the defaults. An Admin changes them, within the bounds of the deployment (`retentionBounds`).
+
+| What | How long | What stays |
+| --- | --- | --- |
+| What a message said: its values, its subject, its inline content, its attachments | `contentDays` from its last attempt, 0 to 365 | The message, without them. It cannot be sent again, and its page says so |
+| Messages, with their events | `messageMonths` from the last attempt, 1 to 60 | Every figure of the reports, and that a contact received an issue or a campaign |
+| Deliveries, clicks and the like, one by one, in PostgreSQL | `eventDays` | The figures, and the [event store's](#with-the-event-store) copy, 13 months |
+| Provider events, records of the calls to the provider | 7 days | |
+| Webhook deliveries | 30 days | |
+| Contacts, consent, suppressions, reports, activity | Until you delete them | |
+
+With `contentDays` at 0, content goes within a minute of the outcome, and 48 hours after the last attempt when there is none. A message that waits, is being sent, or whose
+answer is awaited loses nothing, however long that takes. For one message that holds a secret, use `storeContent: false`.
+
+## Forgetting a person
+
+Somebody asks you to delete all you have about them. You need an Admin of the project, or of the email database:
+
+```bash
+P=https://inlet.example.com/v1/projects/prj_…
+curl -s -X POST "$P/erasures/preview" -H "$AUTH" -H "$JSON" -d '{"kind": "address", "id": "ada@example.com"}'
+# {"databases": [{"type": "email", "id": "eml_…", "counts": {"contacts": 1, "messages": 12, "suppressions": 0, "webhookDeliveries": 31, "importFiles": 1}}],
+#  "userIds": ["user-1"], …}
+curl -s -X POST "$P/erasures" -H "$AUTH" -H "$JSON" \
+  -d '{"kind": "address", "id": "ada@example.com", "confirm": "ada@example.com", "databases": ["eml_…"]}'
+```
+
+`kind` may be `user`, with a user ID. In the interface it is in the settings of the project, and behind "erase them instead" where a contact is deleted.
+
+- **Whom it finds.** The contact who has the address, or who had it before another one. Without any, the messages sent to the address. A `userIds` in the answer is how your *other* databases know the person: preview and erase that ID too.
+- **What goes.** The contact with its consent records; the content, values, attachments and diagnostics of their messages, and their address on them; the suppressions with their notes; webhook deliveries, imported files and provider
+  events that name them; and the tests that showed their values to somebody else. The address is also taken out of notes, segments, `replyTo`, the examples of template values, and labels, whose figures stay under
+  a name such as `customer [erased-4f2a81c0]`. Messages that had not left are skipped. A call to the provider nobody answered is not repeated.
+- **Segments never grow.** A rule that named the address holds for whom it held without them: `equals` for nobody, `not_equals` for everybody. A `not_contains` whose text another contact's address holds too becomes nobody, for you to write again.
+- **What stays.** The figures. And what the person left or was suppressed for, as a code made with the secret of the email database, which names nobody and only recognises the same address: an import or a key cannot subscribe them again.
+- **What it does not reach.** What was written about others, or for everybody, and names them: messages to other people and what a server answered about those, attributes, tags and consent notes of other contacts, templates, senders and
+  webhooks. A user ID in a text or a label, since one may be `1`. The logs and lists of your mail provider; webhooks your programs received; files you exported; backups. The answer says so in `limits`.
+- What arrives afterwards is new: a message you send to the address the next day is in the log.
+
+Deleting a contact is less: its suppressions stay readable under Suppressions, and what webhooks told of it stays in their log.
+
+## After a backup is restored
+
+A backup holds messages that have left since, and does not know who unsubscribed since. So the operator starts Inlet on it with `INLET_EMAIL_HOLD`
+([how](DEPLOYMENT.md#restoring-a-backup)), and **nothing leaves an email database until a signed-in Admin releases it**. Requests are accepted meanwhile, and wait.
+
+```bash
+curl -s "$API/hold" -H "$AUTH"
+# {"held": true, "label": "2026-12-24", "lastActivityAt": "2026-12-23T22:00:04.120Z", "waiting": {"stagedBefore": {"transactional": 41, …}, "inDoubt": 2, "acceptedSince": 6, …}, "canRelease": true, …}
+```
+
+`lastActivityAt` says when the backup was last alive: messages due after it may have left already, and unsubscribes after it are lost. At the release, the messages that waited in the backup become `unknown`.
+None is sent by itself; a signed-in person sends a transactional one again when they know that it did not arrive. What was accepted since the restart leaves. A key can read this and cannot release.
 
 ## How the queue behaves
 
@@ -791,7 +1364,8 @@ after 30 seconds and less and less often, until one is accepted. Everything else
 continues: what had not been attempted leaves, and what had no answer is treated as above.
 
 **What events do.** A hard bounce or a complaint suppresses the address, whatever the message was. A soft bounce
-does not, unless five in a row come over seven days or more. An out-of-office reply changes nothing. When a
+does not, unless five in a row come over seven days or more. An out-of-office reply changes nothing, nor does a bounce that names no
+SMTP status once the message was delivered. When a
 recipient's server refuses mail because your domain is not authenticated, that domain is paused and nobody is
 suppressed: check its DNS records. A paused domain is tried again with one message after an hour, and its other
 messages say `waitingFor: domain` until that one is accepted.

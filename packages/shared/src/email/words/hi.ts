@@ -25,6 +25,7 @@ export const hi: Words = {
     doneBody: 'आपको {list} के ईमेल मिलेंगे।',
     expiredTitle: 'यह लिंक अब काम नहीं करता।',
     expiredBody: 'इसकी अवधि समाप्त हो गई है या इसका उपयोग हो चुका है। नया लिंक पाने के लिए फिर से सदस्यता लें।',
+    expiredAgain: 'मुझे नया लिंक भेजें',
   },
   alreadySubscribedMessage: {
     subject: 'आप पहले से {list} के सदस्य हैं',

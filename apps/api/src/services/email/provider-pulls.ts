@@ -1,6 +1,7 @@
 import { and, eq, inArray, or, sql } from 'drizzle-orm';
 import type { AppContext } from '../../context.js';
 import { emailConnections, emailDatabases, type EmailConnectionRow } from '../../db/schema.js';
+import { isHeld, releasedSql } from './hold.js';
 import { callSignal, capabilitiesOf, clientOf, errorName, openClients } from './provider-clients.js';
 import { storeEvents } from './provider-events.js';
 import { adapters } from './providers/registry.js';
@@ -35,7 +36,8 @@ export class EventPulls {
       .select({ connection: emailConnections })
       .from(emailConnections)
       .innerJoin(emailDatabases, eq(emailDatabases.id, emailConnections.emailDatabaseId))
-      .where(or(always.length > 0 ? inArray(emailConnections.provider, always) : undefined, open.length > 0 ? inArray(emailConnections.id, open) : undefined));
+      // Taken out of its queue, an event is gone for the server this backup is of: a restore that is only tried must not have it.
+      .where(and(releasedSql(ctx.env.INLET_EMAIL_HOLD, 'email_databases'), or(always.length > 0 ? inArray(emailConnections.provider, always) : undefined, open.length > 0 ? inArray(emailConnections.id, open) : undefined)));
     for (const { connection } of rows) {
       if (this.stopped.signal.aborted || this.reading.has(connection.id) || (this.quietUntil.get(connection.id) ?? 0) > Date.now()) continue;
       if (capabilitiesOf(connection).events.arrive !== 'pull') continue;
@@ -58,11 +60,13 @@ export class EventPulls {
     const client = clientOf(this.ctx, connection);
     if (!client.pullEvents) return;
     while (!this.stopped.signal.aborted) {
-      const { events, done } = await client.pullEvents(callSignal(this.stopped.signal));
-      if (events.length === 0) return;
+      const { events, refused = 0, done } = await client.pullEvents(callSignal(this.stopped.signal));
+      if (refused > 0) await this.ctx.db.update(emailConnections).set({ eventsRefused: sql`${emailConnections.eventsRefused} + ${refused}` }).where(eq(emailConnections.id, connection.id));
       // Stored first: what is not forgotten there comes again, and is known by its ID.
       await storeEvents(this.ctx, connection, events);
       await done();
+      // Those of others are read past at once, or a flood of them would hold back ours.
+      if (events.length === 0 && refused === 0) return;
     }
   }
 
@@ -94,11 +98,13 @@ export class EventPulls {
     }
     for (const [id, since] of this.toCatchUp) {
       if (this.reading.has(id) || (this.quietUntil.get(id) ?? 0) > Date.now()) continue;
-      const [connection] = await ctx.db.select().from(emailConnections).where(eq(emailConnections.id, id));
-      if (!connection) {
+      const [found] = await ctx.db.select({ connection: emailConnections, database: emailDatabases }).from(emailConnections).innerJoin(emailDatabases, eq(emailDatabases.id, emailConnections.emailDatabaseId)).where(eq(emailConnections.id, id));
+      if (!found) {
         this.toCatchUp.delete(id);
         continue;
       }
+      if (isHeld(ctx, found.database)) continue;
+      const { connection } = found;
       this.watch(connection, async () => {
         const client = clientOf(ctx, connection);
         if (client.missedEvents) for await (const events of client.missedEvents(since, this.stopped.signal)) await storeEvents(ctx, connection, events);

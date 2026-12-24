@@ -146,16 +146,16 @@ A piece that departs from one says so in its report and in `docs/DECISIONS.md` s
 | 4 | Templates, brands, media | Content routes (check, render, convert, reference), templates with versions and starters, brands, media and `/m/{key}`; MCP | 1, 2 | verified |
 | 5 | Delivery core | Adapter contract and its suite, registry, test adapter; connections, streams, senders; content versions; the queue, attempts, batches, outcomes, pacing; provider events and states; counters; the transactional route, idempotency, attachments, ceilings; the log; test messages; pre-flight; MCP | 3, 4 | verified |
 | 6 | Segments, bulk, import, export | Definitions, SQL, preview, engagement rules; bulk actions; CSV import with mapping and statuses; streamed exports; MCP | 3 | verified |
-| 7 | Amazon SES | The adapter, its events through SQS, set-up, domains, suppression list, checks; live test | 5 | |
-| 8 | Resend | The adapter, batches and keys, signed webhooks, domains, suppressions, missed events; live test | 5 | |
-| 9 | Domains and link domain | Domain routes and checks, public DNS, inspector, link domain, incidents, the pause of EM-264 as amended (a refusal that names authentication never stops transactional mail), provider suppression import; MCP | 5 | |
-| 10 | Public pages and tracking | Unsubscribe, preference centre, confirmation and its editable message; tracked links and opens, machines, withdrawal; key sending for confirmations in bulk | 5 | |
-| 11 | Reports and reputation | Report by template and label, Overview, guard on the transactional stream, score, ledger, warm-up, the event-store copy; MCP | 5, 9, 10 | |
-| 12 | Webhooks and notifications | FD-034 with its worker; the Slack kinds of EM-123 that Release 10 raises; MCP | 5 | |
-| 13 | Retention, erasure, restore | EM-140 to EM-146, FD-033 with an address, `INLET_EMAIL_HOLD` | 3, 5, 10, 11, 12 | |
-| 14 | Interface: People | Contacts, a contact, Lists, Segments, Suppressions, imports | 3, 6 | built, to be verified |
-| 15 | Interface: Delivery and Settings | Health, Connections, Domains and senders, Sending limits; Tracking, Keys and agents, Webhooks; the restore release | 7 to 13 | |
-| 16 | Interface: Messages | Overview, Transactional, the block editor, Templates and media, Log | 4, 5, 11 | |
+| 7 | Amazon SES | The adapter, its events through SQS, set-up, domains, suppression list, checks; live test | 5 | built, to be verified |
+| 8 | Resend | The adapter, batches and keys, signed webhooks, domains, suppressions, missed events; live test | 5 | verified |
+| 9 | Domains and link domain | Domain routes and checks, public DNS, inspector, link domain, incidents, the pause of EM-264 as amended (a refusal that names authentication never stops transactional mail), provider suppression import; MCP | 5 | built, to be verified |
+| 10 | Public pages and tracking | Unsubscribe, preference centre, confirmation and its editable message; tracked links and opens, machines, withdrawal; key sending for confirmations in bulk | 5 | verified |
+| 11 | Reports and reputation | Report by template and label, Overview, guard on the transactional stream, score, ledger, warm-up, the event-store copy; MCP | 5, 9, 10 | verified |
+| 12 | Webhooks and notifications | FD-034 with its worker; the Slack kinds of EM-123 that Release 10 raises; MCP | 5 | built, to be verified |
+| 13 | Retention, erasure, restore | EM-140 to EM-146, FD-033 with an address, `INLET_EMAIL_HOLD` | 3, 5, 10, 11, 12 | built, to be verified |
+| 14 | Interface: People | Contacts, a contact, Lists, Segments, Suppressions, imports | 3, 6 | verified |
+| 15 | Interface: Delivery and Settings | Health, Connections, Domains and senders, Sending limits; Tracking, Keys and agents, Webhooks; the restore release | 7 to 13 | built, to be verified |
+| 16 | Interface: Messages | Overview, Transactional, the block editor, a list's confirmation message, Templates and media, Log; the link from an analytics profile to its contact (hub 8.1) | 4, 5, 11 | built, to be verified |
 | 17 | Full verification | Every acceptance criterion against the running product, load and kill tests, Docker, live providers, the documentation, PRD status | all | |
 
 Pieces 1 and 2 run together, then 3 and 4, then 5 with 6; 7 to 10 and 12 follow 5 and share few files.
@@ -325,7 +325,7 @@ which the deletion test checks. A read that must stay fast at 26 million message
 | `emailSubscriptions` | `since`: when it entered its state. `reconfirmationAt`: EM-032's one in 30 days |
 | `emailListDaily` | Gained and lost per list and UTC day, for the Overview; upsert it with every change of a subscription |
 | `emailConsentRecords` | Append-only. `listId` null: the tracking choice. State `removed`: the team took the contact off |
-| `emailConfirmations` | One row per confirmation asked for; `secretHash` is replaced when a message that waited gets a fresh link |
+| `emailConfirmations` | One row per confirmation asked for; `expiresAt` moves when its message leaves |
 | `emailSuppressions` | In force while `liftedAt` is null; `order by reason` gives the strongest. A lifted row stays (EM-236) |
 | `emailOptOuts` | `subject` is a list ID or a suppression reason. Leaving everything is `unsubscribed_all` |
 | `emailImports` | `fileKey`: object storage, null once deleted. `processedLines`: where a restart goes on |
@@ -350,8 +350,9 @@ which the deletion test checks. A read that must stay fast at 26 million message
 | `emailCounters` | One row per sending, step, wave, variant, day, stream, test or not, and `dimension` with its `value`. Sum one dimension, never two. Upsert in primary-key order, or two workers deadlock |
 | `emailRecipients` | EM-142's fact, for issues, campaigns and flow steps only |
 | `emailKeyReach` | The different people a key reached in a UTC day, by `purpose`: insert, then count. `automatic` is a limit of the database, so count distinct `addressHash` over its keys, and on conflict set `reachedAt`, or a person reached again in another hour is missing from that hour |
+| `emailConfirmationsSent` | EM-035's limits for an address whose contact is gone: its keyed hash and when a confirmation left. Written by `forgetRecipient`, for a day |
 | `emailActivity` | Through `recordEmailActivity` only |
-| `emailWebhookEndpoints`, `emailWebhookDeliveries` | The delivery's `id` is the `Inlet-Webhook-Id`. `contactId` and `addressHash` let an erasure find it: set both, the second for an address that is no contact or whose contact goes |
+| `emailWebhookEndpoints`, `emailWebhookDeliveries` | The delivery's `id` is the `Inlet-Webhook-Id`. `addressHash` lets an erasure find it. No foreign key: `forgetOldDeliveries` empties what has no endpoint |
 
 - **The four large tables** (`emailMessages`, `emailMessageEvents`, `emailSendBatches`,
   `emailProviderEvents`) have no foreign key. A transaction that inserts into one first locks the
@@ -630,7 +631,7 @@ the types of `connections.capabilities`, `messages.inline_content` and `send_bat
 
 - `afterEvent(message, evidence)` takes openings, clicks and unsubscribes as well: piece 10 passes them to it inside `changeMessages`, then
   writes `recordMessageEvents`.
-- Piece 12 sends webhooks from the same transactions: `recordMessageEvents` is the one place where message events are written.
+- `recordMessageEvents` is the one place where message events are written. Outbound webhooks come from `writeMessages` (piece 12).
 
 **Public links** (`public-tokens.ts`): `writeLinkToken`, `databaseOfLinkToken`, `readLinkToken`, `linkPath`. Piece 10 reads the database a token
 names, then the token with that database. Words from outside that may quote a link go through `withoutLinkTokens` before they are stored: a
@@ -645,8 +646,6 @@ path of another form is added there. A token with `test: true` shows the page an
   `email_domains`; the pre-flight also reads `dnsFindings.dmarc === 'missing'`. An hour after a pause one message tries the domain, and
   the provider taking it ends the pause: for a refusal that names authentication, which comes from receivers, that proves nothing, so
   a check of the records should decide there. A sender on a real connection cannot be created before its domain has a row.
-- **Piece 11**: fill `warmupRoom` and `countTowardWarmup` (`warmup-gate.ts`); the queue calls them already, and shows `warmup` as what a
-  message waits for.
 - **Piece 12**: each function of `notices.ts` answers true when an incident opened or closed: send the notification there, in the same
   transaction.
 
@@ -664,8 +663,7 @@ INLET_MODEL_SEED=7` for more): a new way for a message to leave, to be refused o
 before it is.
 
 **Left out**: EM-153, since nothing automatic sends in Release 10 before piece 10's confirmations; `email_recipients`, which only
-audiences write (Release 11); the comparison of two connections on one provider account, which needs an account's identity from piece
-7 or 8.
+audiences write (Release 11); the comparison of two connections on one provider account, which piece 7 added.
 
 ### From piece 6
 
@@ -729,6 +727,260 @@ adding a field of a contact: add it to `contactsExport`, to `import-map.ts` and 
 `tags` given at its start find its contacts; several imports at once, which wait for each other; scanning a CSV for malware, since
 it is read as text and never served.
 
+### From piece 7
+
+`docs/DECISIONS.md` 37.7 has the reasons. `providers/ses.ts` and its neighbours; `createSesAdapter({endpoint})` is for tests, with
+`test/setup/fake-ses.ts`, a fake of SES, SQS and SNS for the real SDK. No table changed.
+
+- **Contract, all additions optional.** `SendOptions.record` (the last check's record), `PulledEvents.refused`, `Capabilities.account`,
+  `DomainOperations.setReturnPath`, `policy` in each entry of a form's `permissions`, and a second argument of `connect`, the environment.
+  `pullEvents` may answer no event and still have something to forget: `done()` is always called. The second argument of `setUpEvents.run` is told of each
+  thing as it is created, so that a set-up refused half-way is named when the connection goes.
+- **Bounces** (any provider). `bounceClassOf` (`provider-events.ts`) calls soft an undetermined bounce whose words hold an SMTP status: put the status in
+  `diagnostic`. One that stays `undetermined` says nothing, and a delivery, an opening or a click takes it back: `bounced` then becomes `delivered`, `bounced_at` and
+  `bounce_class` are null again, and its row of `email_message_events` becomes `informational` with `copied_to_event_store` false.
+  **Piece 11**: a row may therefore be copied twice with another type, and the last one counts. **Piece 12**: a webhook that said `bounced` may be followed by `delivered`.
+- **Piece 9**: `domains.list` answers names and states without records, since SES takes one call a second: call `read` for the one that is
+  chosen, and give `list` and `suppressions.list` a signal longer than ten seconds, a page of 1,000 taking one. `create` brings in a domain the account has.
+  Offer a return path with `setReturnPath(domain, 'bounce.' + name)`: SES refuses a host that is not under the domain. It must be used for nothing else.
+  `verify` only reads, because SES looks by itself. A domain may be `verified` with a `reason`: show it. SES also sends from `news.example.com` when only
+  `example.com` is verified, but `read('news.example.com')` answers null: such a domain has to be added. `remove` needs
+  `ses:DeleteEmailIdentity` on every identity of the account: if no screen offers to delete a domain at the provider, drop both from `ses-domains.ts` and `ses.ts`.
+- **Piece 9, suppressions**: entries come with `enteredAt`; `remove` answers normally for one that is gone. An event from the account's list
+  without a known reason was suppressed as `hard_bounce`: the daily reading says `complaint` when it was one.
+- **Piece 15**: `reasons` may hold something while the state is `ready` (`account_shared`): show it as a note. Show the resources and the
+  `template` of `setup-events` before creating. The fields `configurationSet` and `queueUrl` are filled in by it. Each feature has its `policy` to copy.
+- **Live**: `INLET_TEST_SES_FROM=… npm run test:live -w @inlet/api` (CONTRIBUTING).
+- **Left out**: receiving replies (EM-289, Release 12); a dead-letter queue, since what cannot be read is counted and deleted; encryption of
+  the topic, which needs a KMS key of the customer that SES may use. The topic keeps nothing, and the queue is encrypted.
+
+### From piece 8
+
+`docs/DECISIONS.md` 37.8 has the reasons. In `apps/api/src/services/email/providers/`: `resend.ts` (form, sending, check), `resend-api.ts` (HTTP),
+`resend-events.ts` (signature, meaning, webhook, missed events), `resend-domains.ts` (domains, suppressions).
+
+- **Added to the contract**, all optional: `SendResult.exhausted` (the messages were taken and the account may send no more: the queue
+  pauses the connection until then, and one message goes first), `tryOne` on a `pause` whose time is only when to ask again, `tracking.offFor` (the domains
+  found without tracking), `ProviderAccount.eventAddress`, the second argument of `checkConnection` (the domains Inlet has on the
+  connection) and `DomainOperations.remove`.
+- **Piece 9.** Call `checkConnection(ctx, connectionId, {now: true})` after a domain is added or brought in: until a check has read its
+  tracking, marketing and service messages from it wait (`waitingFor.reason` is `domain`) and the pre-flight refuses. `domains.list` gives no records and calls a `partially_…` domain `partial`; `domains.read` gives the records and the true state, so read a domain when it is
+  chosen. `create` turns tracking off and uses the region of the connection's settings. `remove` deletes it for every application of the account: only on a
+  person's explicit request, never when a record of Inlet goes. `suppressions.list` gives pages of a hundred, the newest first, with reason and time.
+  It paces itself to two pages a second and gives each call its ten seconds: pass a signal that ends with the worker, not `callSignal()`, and stop
+  reading at entries older than the last daily read. `manual` is not imported (EM-236).
+  **To decide before the daily read is built**: the list is of the whole team, so it also names people other applications wrote to. Resend refuses
+  them here as well, so they belong in the opt-outs. But `suppressAddress` stores the address of anybody it has never heard of, and would show them in
+  Suppressions. Proposed: an entry of a provider's list (no `messageId`) that is no contact leaves its hash alone, as `writeSuppression` does for an erased one.
+- **Piece 13.** An event about a message that is not in the email database holds no address: `to` is kept only with our reference, and goes
+  when that finds no message.
+- **Piece 15.** `settings.webhookId` says that Inlet created the webhook; it is no field of the form and is not to be shown as one. `setup-events`
+  without `create` answers the address. Without full access show `eventAddress` with the form's `eventAddressHelp`.
+- **Tests.** `test/setup/fake-resend.ts` is the HTTP API; `createResendAdapter({origin})` points an adapter at it. `INLET_TEST_RESEND=1 npx vitest run
+  test/live/resend.test.ts` in `apps/api` sends seven messages to Resend's test addresses with the key of `.env`.
+- **Not proven live**: a webhook that reaches Inlet, creating one, creating or verifying a domain, a key that may only send, and a used-up quota.
+
+### From piece 9
+
+`docs/DECISIONS.md` 37.9 has the reasons. Schema: `email_domains.bulk_paused_at`, `bulk_pause_reason`, `check_interval`; `dns_findings` is a `DomainInspection` or null;
+`email_connections.suppressions_next_at`, `suppressions_problem`, `email_databases.link_domain_next_check_at`, `link_domain_problem`. In `apps/api/src/services/email/`:
+
+- **`domain-inspection.ts`**: `inspectDomain({domain, selectors, provider?})`, `statusOf(inspection, check)`, `dnsLookups`. **Piece 11**: the last check is in `email_domains.dns_findings`. For B.1, "without SPF or DKIM passing" is
+  `statusOf(…, 'spf')` or `'dkim'` at `fail` or `missing`, "without DMARC" is `'dmarc'` at `missing` or `fail`; `unknown` lowers nothing, and null means that nobody has looked yet.
+- **`domains.ts`**: `addDomain`, `checkDomain`, `setReturnPath`, `deleteDomain`, `resumeByPerson`, `listDomains`, `listAccountDomains`, `inspectAnyDomain`; `checkDueDomains` is a pass of the worker.
+  Whatever adds an operation to a provider throws `new ProviderRefusal(words, true)` when it is a permission that is missing (EM-244).
+- **`connection-state.ts`**: `pauseDomain` and `resumeDomain` are the provider's pause, of every stream; `refusedForAuthentication(tx, domain, recipientDomains)` and `resumeBulk` that of EM-264. `pausedDomains`
+  also answers `bulkPaused`, which only the bulk lane reads. **Piece 11 and Release 11**: a refusal for authentication is `failed` with the reason `authentication`, so the guard, which counts bounces, does not see it.
+- **`notices.ts`**: `domainProblem(tx, domain, reason, about)`, `domainRecovered(tx, domain, about, endedBy?)`, with `about` in `figures`.
+- **`link-domain.ts`** and `public-email/link-domain.ts`: `LINK_PATHS` is what answers on a link domain, and where the interface is never shown on any host. **Release 11 adds `/n/`** there, and in `docs/DEPLOYMENT.md`. `checkDueLinkDomains` is a pass of
+  the worker: when a host stops answering, `emailPublicUrl` answers the deployment's own address until it is back (37.9), so never keep what it answers. `readersCanOpen` (`public-url.ts`) says whether readers could open an address. The incident has the kind `domain`
+  and `about: 'link_domain'` in its figures, with `meanwhile`, and no connection in its subject.
+- **`provider-suppressions.ts`**: `readSuppressionList(ctx, connectionId, signal)`, `readDueSuppressions`, `liftEverywhere`. **Piece 13**: to read a list whole at a release after a restore, set `suppressions_next_at` to null
+  and call the first. An erasure leaves `email_opt_outs` as it is. A connection's list may have entries of people who are no contacts: they are hashes from the start.
+- **Preflight** takes `recipients` for EM-243: Release 11 passes the size of the audience.
+- **Contract**: `DomainOperations.remove` is gone; `DnsRecord.role: 'return_path'`, `SuppressionOperations.list(signal, since?)`, `ProviderForm.domainHelp`, `ProviderRefusal.permission` came.
+
+**Piece 15.** `GET …/domains` has everything the page shows. Two columns of names, whole and relative, each part with its button; `relativeName` null: show the whole name alone. Say "ready for bulk mail" from `readyForBulk`, and "could not be
+looked up" when it is null. `howToVerify` replaces the records. A domain "remains at the provider" when deleted. Offer `suggestedReturnPath`. The inspector is `POST …/inspect-domain`. For the link domain show `dnsRecord`, `proxy.paths` and `proxy.note`, `problem` (it stays between checks) with `address`, where links lead meanwhile, and `nextCheckAt`; before
+a change that links already sent keep the old host. `choices` empty: say that the operator lists none. After adding a connection say that its suppression list is being read; `suppressionList.problem` says why it is not.
+**In Suppressions** (`suppressions.tsx`): `byHashOnly` beside the total, "and N more known by a hash only", without a list; `atProvider` as a checkbox in `LiftButton` for a hard bounce or a complaint; a lift by typed address for those known by their hash,
+which answers `validation_failed` at `atProvider` until the question is answered.
+
+**Tests**: `test/setup/fake-dns.ts` is a DNS server a test fills in; the harness points every other test at a closed port, so none asks the real one. `fake.domains` and `fake.suppressions` of `fake-provider.ts` are set before the
+connection is first used. `linkDomainChecks.originOf` points the check of a link domain at a local server, and `againMs` shortens the wait before it is asked twice.
+
+**Left out**: DKIM keys of domains with a key of the team's own at SES, whose selector SES does not tell; the policy of a public suffix such as `bank` in DMARC, whose record is one label above what is read.
+
+### From piece 10
+
+`docs/DECISIONS.md` 37.10 has the reasons. Schema: `email_messages.unsubscribe_reason`, `email_lists.confirmation_published_revision`, and in
+`email_links` a row at position -1 for the image that counts opens: **a report by link leaves out `position < 0`.**
+
+**Pages** (`apps/api/src/public-email/`): `page.ts` (the shell, `html` which escapes, `say` for a sentence with values, `send`, `guarded` for the
+headers), `views.ts`, `acts.ts` (what a person does), `routes.ts`. Release 11 adds the subscribe page with these, outside `/e/`.
+
+- `openLink(ctx, purpose, token)` answers the database, the link and whoever has its address now; `contact` null means that nothing may be shown, and
+  `former` that a contact had it and has another: the link leaves for them and does nothing else.
+- `Page` puts everything on the card: a text beside it has no colour that is sure to be read. Never dim a text.
+- A page of another purpose takes a `LinkPurpose` more in `public-tokens.ts`, and a letter in `withoutLinkTokens`.
+
+**Confirmations** (`subscriptions-confirmation.ts`, `list-confirmation.ts`)
+
+- `requestConfirmation` runs in `contactTransaction`, whose `contextOf(tx)` gives the application and `afterCommit(tx, act)` runs once it has committed.
+- A subscribe form (Release 11) calls `writeContact` or `subscribe` with a `Proof` of the source `public_page`, the wording and `askAgain: true`: the limits, the
+  message and the page follow. Its wording is what the consent record of the confirmation keeps.
+- `forgetUnconfirmed` is the pass of 30 days. `listWords(database, list, language)` gives the name and description in a language.
+- `readConfirmation`, `saveConfirmation`, `publishConfirmation`: a welcome message (Release 11) is the same, of the kind `marketing`.
+
+**Sending to many** (`sending-to-many.ts`): `assertMaySendToMany(ctx, database, principal, what, where)` is EM-150's one question, and
+`assertRecipientCount(confirmed, recipients)` EM-151's. `wouldBeAskedSql` is the condition of who would receive a confirmation.
+
+**Tracking**
+
+- `noteTracked` and `flushTracking` (`tracking.ts`), `trackedLink` (`tracked-links.ts`), `isMachine` and `clickedByMachine` (`machines.ts`). `MACHINE_RULES_VERSION`
+  is to be shown beside the figures (piece 11).
+- `countingOf` in `outgoing.ts` decides how a message is counted. A content version of a marketing or service message holds `individual`, which means "no
+  stricter than the email database". **Release 11**: a newsletter or a sending that is stricter writes `total` or `off` there, from its own input of `freezeContent`.
+- **Piece 9**: tracked links follow the link domain by themselves. Its proxy must forward `/e/` and `/m/`, `POST` included. A link already sent works on every host.
+- **Piece 11**: `clicks`, `machine_clicks`, `opens` and `machine_opens` are in the dimensions `total`, `language` and `link` only, without step or wave. `writeMessages(tx, changes, also)`
+  takes a `Tally` for what no message's row says: never write counters in a second statement of a transaction. An event of an opening or a click
+  has `count`, which may be above 1, and its `machine` may turn true in the ten seconds after it was written, which marks it to be copied again. An undone unsubscribe deletes
+  its event, which may have been copied. `email_pending_erasures` has a `withdrawal` for each contact who withdrew: the opened and clicked rows of that contact recorded before it go.
+- **Pieces 11 and 12**: `eventTime(message, at)` (`states.ts`) is when an event counts as having happened, never before the acceptance.
+- **Piece 12**: `subscriptionListeners` hears what happens on the pages. `message.clicked` belongs in `write` of `tracking.ts`, for an event with a message and without `machine`.
+- **Piece 13**: retention may delete messages and events freely. `email_links` and `email_content_versions` stay. Delete used `email_confirmations` with their contact only.
+  An erasure takes the address off messages through `forgetRecipient`, which keeps the limits of EM-035 for a day (`email_confirmations_sent`, a hash): leave those rows, or erasing an address allows three more confirmations to it.
+- **Piece 16**: the editor of the confirmation message: `GET`, `PUT …/lists/{id}/confirmation`, `POST …/publish`; a test of it is `POST …/tests` with `kind: 'confirmation'`. `key_sending_disabled` sends people to
+  `?tab=people&panel=lists&open={listId}`.
+- **Piece 14 or 16**: `sendConfirmations` with `confirmRecipientCount` in a bulk `subscribe` and at the start of an import have no control yet.
+
+**Tests**: `test/setup/public.ts` writes the links of a message (`linkOf`) and posts forms as a browser does (`fill`, `press`). `email-consent-model.test.ts` plays confirmations too.
+`email-public-pages-model.test.ts` plays what readers do on the pages, in old tabs and two at once, against a model (`INLET_MODEL_SEQUENCES=300`): a new
+act of a page is added there. `e2e/ui/email-public-pages.spec.ts` leaves a picture of every page in three languages.
+
+**Left out**: `/held`, `list_held_email_messages` and the ceilings of EM-153 (Release 11), since in Release 10 the only automatic message is a confirmation, which counts toward EM-079.
+
+### From piece 11
+
+`docs/DECISIONS.md` 37.11 has the reasons. Schema: `email_databases.previous_timezones`, `email_message_events.on_test_connection`, `email_pending_erasures.subject` in place of `contact_id`
+(and no `submitted_at`); in ClickHouse, `email_events` in the baseline. In `apps/api/src/services/email/`:
+
+**The day of a counter is the email database's own**, no longer UTC's, and so is `email_list_daily`'s. `dayOf(at, zones)` and `figuresOf(message, zones)` take the row of the database; `moveCounters` reads it by
+itself, and a `Tally` has `at` in place of `day`. `days.ts`: `today(database)`, `dayStart(day, timezone)`, `readRange(input, database, now, firstDay?)` with `rangeFields` for a query, `rangeBefore`, `instantsOf`.
+
+**Reports** (`reports.ts`): `readReport(ctx, database, kind, id, input)`, `listReports`, `reportLines`, and `sumCounters(db, where, by)` with `within(databaseId, dimension, range)`, the one way to sum
+counters.
+- **Release 11**: add `issue` and `campaign` to `REPORT_KINDS`, their table to `namesOf`, and `goalReached` with the two skips to what is shown (`LATER`). Waves and variants, languages, links and domains
+  then come by themselves: a test stages them. `HISTORY_KINDS` in `event-store-reads.ts` the same. A report of a sending asks for `preset=all`.
+- `overview.ts`: `readOverview`. Release 11 adds sendings in progress, scheduled and last. A new incident that needs a person gets its words in `readAttention`.
+
+**Meaning** (`@inlet/shared/email`, `reputation.ts`, `warmup.ts`): `emailRates`, `scoreReputation`, `ledgerEffect`, `judgeGuard(figures, limits)`, `warmupVolumes`, `warmupDaysLeft`. The interface may show the volumes of
+a plan before it is started with `warmupVolumes`.
+- **Release 11, the guard**: `judgeGuard` takes the figures of whatever is judged: a sending's `sumCounters` of `total`, since its last resumption. `guardLimitsOf(database)` are the limits, and a sending may pass
+  stricter ones. The frequency cap and quiet hours join `limitsView`, `updateLimits` and the body of `PATCH …/limits`.
+
+**Warm-up** (`warmup-gate.ts`, `warmups.ts`): the queue passes over a domain whose day is used (`warmupFull`), so a message that waits keeps its `not_before` and its `wait_reason` is null: ask `waitingFor`
+of the log, or `readWarmup`, whose `sendings` say how many of each wait and on which day the last leaves (null while a paused plan leaves no room). **Release 11** shows that on a sending. A plan is of a domain on one
+connection of one email database: two that send from the same domain do not know of each other.
+
+**The event store** (`event-store.ts`, `event-store-reads.ts`)
+- `new EventStoreCopy(ctx).tick()` copies, erases and drops, without a clock. Its tests go through `test/setup/proxy.ts`, which cuts one test's ClickHouse and nobody else's.
+- **Piece 13, erasure**: in the transaction that erases, after `forgetRecipient`, call `forgetInEventStore(tx, database, 'erasure', contactId)`. Reads leave the rows out from the commit, and the pass deletes them. It does
+  the 30 days of the files by itself. Deleting a contact without erasing it (EM-021) does not call it: its rows keep an ID that names nobody, and no erasure finds them later. `docs/EMAIL.md` says so.
+- **Any new read** of `email_events`: count events (`REPORTED`), never `uniqExact(message_id)` over a long range, whose memory grows with the messages; and give a list that may be long as several parameters (`goneSql`).
+- **Piece 13, retention**: deleting events from PostgreSQL never touches the store. One that is not copied yet is lost to it: that is EM-107's "within the retention". The store's own retention and the keys of a restored PostgreSQL are done (`tidyStore`).
+- **Release 11, EM-106**: `copied_to_analytics` is another mark for another pass; `waitingSql` is the read to follow.
+
+**For the interface**
+- **Piece 15**: Health is `GET …/deliverability`: say "Not enough mail to judge" for a null score, show each cause with its `todo`, a cause of penalty 0 too, and `notSeen` with its link. Sending limits: `GET`, `PATCH …/limits`, with
+  `maximums`; warm-up: `…/warmups`, `volumes` as a small chart, `finishesOn` for each sending with `transactionalPerDay` beside it, a warning when `today.over`; `finishesOn` null with `waiting` above 0 is "cannot leave while the plan is paused". Before `ended` and `advisory`, say how many messages (`waiting`) leave at once.
+- **Piece 16**: the Overview shows each rate beside `ratesBefore`; a rate whose `value` is null and whose `count` is above 0 has its reason in `says`; `attention` has the ID to open, and `link_domain` opens the panel of domains. In a report show `says` under a figure on demand, `notes` beside the tables, and null as "not counted". The list of
+  Transactional is `GET …/reports/transactional` and `…/label`. When `messagesOnTheOtherSide` is above 0 and the figures are empty, offer `?test=true`. The panels of the event store show the message of `analytics_not_enabled` as it is.
+
+**Tests**: `test/setup/mail-events.ts` posts events of the fake provider and counts again from the events (`recountEvents`). `email-reports-model.test.ts` plays random histories and compares every figure of reports, Overview, score, ledger, export and event store with the rows
+(`INLET_MODEL_SEQUENCES=100`). `test/load/email-reports-budgets.test.ts` seeds two million messages and ten months of events: 98 ms for a report at the 95th percentile, 1.1 s for an event to show, 3.4 s at most for the widest detail.
+Days go by with `vi.useFakeTimers({ toFake: ['Date'] })`, in the past, since PostgreSQL's own clock decides what is due.
+
+**Fixed on the way**: two requests with the same provider events in another order waited for each other in PostgreSQL and one answered 500 (`storeEvents`).
+
+**Left out**: editing the volumes of a plan; the three other prompts of EM-157 (Release 11).
+
+### From piece 12
+
+`docs/DECISIONS.md` 37.12 has the reasons. Schema: `email_webhook_deliveries` lost its foreign key, `redelivery_of` and two indexes; `notification_deliveries`
+has `email_incident_id`, and `resolution` in place of `analytics_resolution`; `slack_notifications.muted_kinds`; five kinds in `inlet_delivery_kind`.
+
+**What webhooks tell** (`webhook-events.ts`)
+
+- Outcomes of messages come by themselves from `writeMessages` (`states.ts`), and subscriptions from `subscriptionListeners`. A new way to change either needs nothing.
+- `announce(tx, databaseId, event)` in a `contactTransaction`, `queueWebhookEvents(tx, databaseId, events)` in any other. Both go in the transaction that records the event. Take no address of somebody erased.
+- **Releases 11 and 12**: move the names from `LATER_WEBHOOK_EVENTS` to `WEBHOOK_EVENTS` (`@inlet/shared/email`, `webhooks.ts`), whose `*` then covers them, and queue them. An event without `listId`, `stream` or
+  `labels` passes every filter; a sending has a stream and perhaps a list: give them.
+
+**Sending** (`webhook-sender.ts`)
+
+- **Piece 13, the hold**: `claimSql` is the only way out, for a test and one sent again too. Its first join has the row of the email database as `b`: add there that it is released for the label. What waits stays, 30 days at most.
+- **Piece 13, erasure**: `removeContact(tx, contact, true)`, which tells nobody, and in the same transaction `forgetWebhookDeliveries(tx, hashes)` with the contact's `addressHash` and `formerAddressHashes`, or the hash of
+  an address that is no contact. Whatever names a person has such a hash. What was sent already is with its receiver: the answer of the erasure should say so.
+  A contact that was deleted before took its former addresses with it: deliveries under those have the same `contact_id` as the ones the hash finds, so delete by both (no index on it, and an erasure is rare).
+- A withdrawal of tracking deletes the clicks no receiver has taken (`forgetUntoldClicks`), and leaves the log of the others.
+- A statement of a worker with a `limit` that is computed needs a constant one inside, or PostgreSQL compiles it at each look (37.12). The local binaries have no JIT: try it on `postgres:18-alpine`.
+- `new WebhookSender(ctx).drain()` sends without a clock; `webhookTimings` shortens the times in a test. `Receiver` and `verify` in `test/setup/webhook-receiver.ts`: the second is read out of `docs/EMAIL.md`.
+
+**Slack** (`notices.ts`, `services/email-slack-message.ts`)
+
+- **Piece 11**: `guardCrossed(tx, databaseId, {measure: 'bounces' | 'complaints', count, messages, limitPercent})` and `guardBack(tx, databaseId, measure)`, one incident for each measure. Call them as often as you look: only the first announces. The message says that nothing was stopped.
+- **Piece 9**: `domainProblem` and `domainRecovered` announce by themselves. When a domain is deleted, call `forgetIncidents(tx, databaseId, `${connectionId} ${name}`)`, which closes its incident in silence.
+- A new kind: `EMAIL_NOTIFICATION_KINDS` (shared), `inlet_delivery_kind`, `ANNOUNCED_AS`, and its words in `email-slack-message.ts`.
+- An end that nobody made may be told half an hour late, when the same thing had ended within the hour before it began again (`announceIncident`). `opened` then reopens the same incident and answers true. In a test, move `closed_at` back.
+- A connection paused by a refusal without an end is tried by one message after each check of the clock (`checkConnection`, `byClock`); its `pausedUntil` is then in the past and its state still `paused`.
+
+**For the interface** (piece 15)
+
+- `GET …/webhooks` answers `allowedOrigins`: empty, explain `INLET_WEBHOOK_ORIGINS` in place of the button. `encryption_key_missing` needs the other variable. Say beside the form that what is sent carries addresses and user IDs (EM-132).
+- `WEBHOOK_EVENTS`, `WEBHOOK_LIMITS`, `isWebhookAddress` are in `@inlet/shared/email`. Show `secret` once, from the answers of the creation and of `/rotate`. Poll the delivery `/test` answers until it is not `pending`.
+- `responseText` is written by somebody's server: text, never HTML. `data` holds an address.
+- Slack: a switch for each key of `emailKinds`, in the shared panel, when the answer has it. The links of the messages open `?tab=delivery`, `?tab=delivery&panel=connections`, `&panel=domains`, `?tab=settings&panel=keys` and `&panel=webhooks`: use these names.
+
+**Left out**: sending again everything that failed at once, and a figure of what waits; an event for an edited contact or a changed address, which EM-131 does not have.
+
+### From piece 13
+
+`docs/DECISIONS.md` 37.13 has the reasons. Schema: `email_databases.hold_label`, `hold_since`, `hold_last_activity_at`, `hold_labels_in`; `email_messages.shows_contact_id`; an index on `email_messages.reply_to`; `address` in `inlet_erasure_kind`.
+In `apps/api/src/services/email/`: `retention.ts`, `erasure.ts`, `hold.ts`.
+
+**For the interface (piece 15): the restore**
+
+- `GET /v1/email-databases/{id}` has `hold`: null, or `{label, since}` while nothing leaves it. Show it on every tab as something that stops all mail. The Overview's `attention` has an entry `about: 'hold'`, a message that waits has
+  `waitingFor.reason: 'hold'`, and the activity the kind `restore_released` (`details`: `label`, `lastActivityAt`, `heldSince`, `unknown`).
+- `GET …/hold` (Viewer): `{held, label, since, lastActivityAt, optOutsLostSince, waiting: {stagedBefore: {transactional, service, marketing}, inDoubt, acceptedSince, webhooks}, suppressionLists: [{connectionId, name, state, readAt, problem}], canRelease, notice}`.
+  `state` is `reading`, `read` or `failed`. Not held: `held: false`, `waiting: null`, no `notice`. Show `lastActivityAt` first ("The backup was last alive on …"), then what may have left since (`stagedBefore`, `inDoubt`), what will leave (`acceptedSince`,
+  `webhooks`), from when opt-outs are lost, and the lists. Poll it every few seconds while `canRelease` is false.
+- `POST …/hold/release` with `{label}` (a signed-in Admin; a key gets `insufficient_scope`) answers the same shape with `held: false`. Ask for the label to be typed. `sending_state_conflict` while a list is `reading`, or when nothing is held;
+  `confirmation_mismatch` for another label. It takes 2 to 30 seconds for 200,000 messages; asked for again after a lost answer it goes on.
+- `POST …/messages/{id}/resend` of a message that is `unknown` answers `confirmation_mismatch` until the body has `mayReceiveTwice: true`. One whose `reason` is `restored_from_backup` is sent again by a signed-in person only.
+
+**For later pieces**
+
+- **Whatever stores something about a person** is added to `eraseFromEmail`, and to the story of `test/integration/email-erasure.test.ts`: its `findPerson` (`test/setup/find-person.ts`) looks in every column of every table, the object store and the event store, so a
+  new table is searched by itself. Release 11: holdouts, goal results, custom events; Release 12: flow positions, replies.
+- **Whatever leaves the server for somebody** asks `releasedSql(ctx.env.INLET_EMAIL_HOLD, as)` in its claim, or `isHeld(ctx, database)`. **Release 11**: in `releaseHold`, before the label is written, scheduled, running and paused sendings become held as "restored from a backup", with the question
+  whether each had left. **Release 12**: active flows are paused there. Both also go in `readHold`.
+- **Retention**: a step in `steps` of `retention.ts` answers how many rows it deleted, and is given its turn until that is less than `most`. Release 11 bounds `messageMonths` by the frequency cap's window and a running goal's (EM-140).
+- `queueMessage` throws `ContactGone` when the contact it names is no longer there: read it again, or let the `409 contact_conflict` through. A message that shows the values of one contact to another person says so in `showsContactId`, or an
+  erasure does not find them.
+- **Whatever copies what a stored message says** takes `lockAddress` first and reads the message again, as `resendMessage` does.
+- **Whoever inserts messages in SQL** (Release 11) dates them after the hold: `created_at` is `now()`, or `hold_since` and a millisecond when the database is held and that is later. `queueMessage` does it.
+- `namesSql(column, keys)` of `erasure.ts` looks for an address in a text. A regular expression alone took seconds over a hundred thousand rows.
+- `forgetRecipient(tx, whose)` takes a condition over `email_messages` in place of a contact.
+- In the interface, `ErasePanel` takes `onErased`, and its `initial` an address. It opens over the dialog that deletes a contact.
+
+**Tests**: `email-hold.test.ts` starts a second application on the same database under a label. The procedure of `docs/DEPLOYMENT.md` was run as it is written, in Docker, on a backup taken while 60,000 messages were leaving. `test/load/email-retention-budgets.test.ts`
+seeds two million messages.
+
+**Left out**: sending again many messages that a restore made `unknown`, at once; a list of erasures to repeat after a restore, which the guide asks the operator to keep; the address in what was written about others or for everybody (messages to other
+people and their diagnostics, their attributes, tags and consent notes, templates, senders, webhooks), which the preview says.
+
 ### From piece 14
 
 `docs/DECISIONS.md` 37.14 has the reasons. Everything is in `apps/web/src/components/email/`, loaded on demand; the client is `lib/email.ts`.
@@ -744,6 +996,10 @@ it is read as text and never served.
   They expect `PeopleProvider`. `Progress` is in `contacts-bulk.tsx`.
 - A link to a contact from anywhere: `/email-databases/{id}?tab=people&open={contactId}`. The same with a list, a segment or an import, with its `panel`.
 - `request` of `lib/api.ts` takes a `FormData`.
+- **An editor asks before its changes are lost**: `<AskBeforeLeaving when={unsaved} lost="…" />` (`components/unsaved.tsx`), one on screen at a time.
+  After a save that moves, or a deletion, `go(…, { settled: true })` (or the state `SETTLED` on a `navigate`) passes without a question. The block editor (16) uses it while a draft is not saved.
+- **Every act is a `useAct`** (`parts.tsx`), never a bare `useMutation`: a double click is one act. An editor compares with what it was opened on, and sends only what changed.
+- `focusNext(ref)` when a press removes its own button. Dialogs give the focus back by themselves. `<Table region="…">` for a table without a link or a button.
 - Import `@inlet/shared/email` freely: only what is used is bundled, as long as `sideEffects` in `packages/shared/package.json` stays true.
 
 **What the screens wait for**
@@ -757,4 +1013,80 @@ it is read as text and never served.
 - **Releases 11 and 12**: the subscribe page in the empty state; goals, a given sending and signal rules in `FIELDS` of `segment-form.ts`; flows and custom events on a contact.
 - **Nobody has it yet**: the link from an analytics profile to the contact (8.1), which needs a route that looks for a user ID in the email databases of a project.
 
+**Left open**: two people who save the rules of one segment within the same instant (`PATCH /segments/{id}` has no revision); somebody invited to one
+database finds it by its link only, as with every other type, since the projects page lists projects.
+
 **Tests**: `e2e/ui/email-people.spec.ts`. Its last test leaves a picture of each screen, in both themes at 1440 and 390 pixels, in `test-results-<slot>/`.
+
+### From piece 15
+
+`docs/DECISIONS.md` 37.15 has the reasons. Everything is in `apps/web/src/components/email/`; the client is `lib/email-delivery.ts`. No table changed; `GET …/providers` answers
+`canStoreCredentials`, and `GET …/webhooks` `canStoreSecrets`.
+
+**For piece 16**
+
+- Add `messages` to `TABS` of `pages/email-database.tsx`, and `['messages', MessagesPanel]` to the pairs that are drawn from it. A group is given `database`, `panel`, `role`, `members` and `userId`.
+- `delivery-parts.tsx`: `useConnections`, `useStreams`, `useSenders`, `useDomains`, `useProviders` (nothing is asked for a Viewer that 7.2 refuses); `State` (an icon and words, five tones); `Note`; `ActProblem`, which
+  explains `encryption_key_missing` and lists several details; `CopyLine`; `DeliveryLink`; `STREAM_WORDS`, `streamList`, `dayText`, `ago`, `percentText`; `useWritten()`, called after a write with its answer.
+- `parts.tsx` now also has `Toggle`, `Choice`, `Progress` and `useWayBack`, and `usePeople().userId`.
+- `health.tsx`: `Score` and `told`, the words of an incident, are to be exported if the Overview wants them; `attention` already has a sentence of its own. `connection.tsx`: `WAITS` has the words of
+  `waitingFor` and `NEWS` those of an event, for the log; move them to `delivery-parts.tsx` when they serve twice.
+- `SetupSteps` is one line once a stream leaves through a provider, and nothing once news of a message came. The Overview of an email database that sends nothing real may show it above everything.
+- `warmup-chart.tsx` is one series of bars on `lib/chart.ts`, whose `roundedTop` is shared with the crash timeline.
+- **One `AskBeforeLeaving` on screen, or the last one wins in silence** (37.15).
+- `useEdits(stored)` with `editsOf` (`parts.tsx`) is the state of a form of settings: an untouched field follows what is stored, and only what was edited is sent. `useAct` drops the second press of a double click.
+  `focusTitle()` (`delivery-parts.tsx`) after an act that removes its own button. `ActProblem` takes `lost`: what to say when no answer came to an act that would make a second one.
+- A connection has `waiting`. While it fails, or is paused without `pausedUntil`, requests are **refused** (`connection_not_ready`): never write that a message waits then, but for one accepted before.
+- Addresses: `?tab=delivery&panel=health|connections|domains|limits`, `open=` a connection, a domain, a sender, `new-connection`, `new-domain` (with `on=` a connection), `new-sender`, `new-warmup`, `inspect-domain`, `stream-transactional|service|marketing` (the choice of a stream, with `on=` a connection chosen beforehand); `?tab=settings&panel=tracking|webhooks|activity`,
+  `open=` a webhook or `new-webhook`.
+
+**For Release 11**: the frequency cap and quiet hours join `LimitsPanel`; new kinds of the ledger have their words in `SENDINGS`, of the activity in `sentence` (`activity.tsx`), of notifications in `EMAIL_KINDS` (`notify-panel.tsx`), of webhooks in `EVENT_WORDS`.
+The last two are typed, so that a new one without words does not compile.
+
+**Tests**: `e2e/server-fakes.mjs` points the server at `E2E.sesPort`, `resendPort`, `dnsPort` and `linkDomainPort`; a spec starts `FakeSes`, `FakeResend`, `FakeDns` there and holds them in memory. `e2e/server-env.mjs` is the environment of the server, for a spec that starts a second one
+(`email-hold.spec.ts`). `email-delivery.spec.ts` leaves a picture of each screen.
+
+**Left out**: editing the filter of a webhook by names that no longer exist (a deleted list stays in the filter until the lists are saved again); in the activity, the name of a connection or a sender that no longer exists, and of any for a Viewer, when only its ID was recorded; when what waits behind a
+paused connection will have left. **The limits of automatic messages** under Keys and agents (piece 2) set nothing before Release 11, and the page speaks of a welcome message that does not exist yet: hide them, or say so.
+
+### From piece 16
+
+`docs/DECISIONS.md` 37.16 has the reasons. Everything is in `apps/web/src/components/email/`; the client is `lib/email-messages.ts`. No table changed. In the API: `brand` and `listId` in
+`POST …/content/render`, `onTestConnection` in `GET …/overview`, and `GET /v1/projects/{projectId}/email-contacts?userId=`.
+
+**What loads when.** `messages.tsx` holds the Overview, reports and the log. `studio.tsx` holds all that writes or shows a content, and loads with the first of them. Names that both need are in
+`message-words.tsx` (`useTemplates`, `useActorName`, `calledLanguage`, the words of states, waits and events): import them from there and not from the editor, or the log loads it.
+
+**For Release 11** (issues, campaigns, a welcome message)
+
+- `ContentEditor` (`content-editor.tsx`) edits a `Content` in every language and knows nothing of templates: give it the `kind`, the `checks` of the last save and, after `useDraft`, `key={draft.generation}`.
+  Beside it: `Preview` (`preview.tsx`), `ChecksCard` (`template.tsx`), `SendTestDialog`, `Beside`. `confirmation.tsx` is the shortest example of all of them together.
+- `useDraft` (`draft.tsx`) is the autosave of EM-405: `save` answers something with a `revision`, `read` what a colleague saved. Call `flush()` before a publication, and `adopt(answer, inPlace)` with what a
+  publication or a restoration answers. `Conflict` and `SaveStateLine` show it, and `AskBeforeLeaving` asks while the state is not `saved`.
+- A new block: an entry of `BLOCKS` and a case of `BlockFields` (`block-editor.tsx`), and its lists in `partsOf` (`lib/email-blocks.ts`) if it holds blocks. The question block (EM-664) is one.
+- `Newsletters`, `Campaigns` and `Flows` join `TABS` of `pages/email-database.tsx` and `Screen` of `messages.tsx`; their reports join `REPORT_KINDS` and the address `report:{id}` of `report.tsx`, which tells a list from a template by its prefix.
+- `StreamChart` shows a stream once it has messages, and `Overview` leaves room under the rates for sendings in progress and last.
+- `PURPOSES` (`template.tsx`) says that campaigns, newsletters and flows come later: change its words.
+- The code samples (`lib/email-snippets.ts`) take a third entry for reporting an event.
+
+- Addresses: `?tab=messages&panel=overview|transactional|templates|log`; `open=` a message, a template (with `on=versions|details`), a brand, a file, `report:{templateId, listId or inline}`, `label:{label}`, `send` (with `template=`), `samples`,
+  `new-template`, `new-brand`; the filters of the log `state`, `stream`, `label`, `sending`, `since`, `before`; the range `range=` or `from=&until=`, and `test=true`. The confirmation of a list is `?tab=people&panel=lists&open={listId}&on=confirmation`.
+- An address without a `tab` is given one, once: People when there is no contact, else Messages.
+
+**Tests**: `e2e/ui/email-messages.spec.ts`. Its last test leaves a picture of each screen at 1440, 390 and 1920 pixels.
+
+**Left out**: saving a sent message as a template (EM-422), which needs the content before it was compiled, and no route gives it; two people typing in one text at once, who meet at the save.
+
+## Loose ends for piece 17
+
+Found along the way, outside the piece that found them:
+
+- The upload routes of feedback screenshots and hosted-form logos may answer 500 to a malformed form, as the media route did (piece 4's review). Test, and fix if so.
+- `config_activity_db_created_idx` is descending, which no `order by … desc` uses (piece 2's review).
+- The holder of an unsubscribe link can leave and undo without end, a consent record each time (piece 10's review): bound the undo per link; leaving is never refused.
+- PostgreSQL's official image compiles queries (JIT) that local binaries do not: one computed `limit` cost 214 ms a look (piece 12's review). Run the load tests against `postgres:18-alpine` and check every worker query there.
+  Piece 11's were: beside 2.1 million messages no pass of the worker and no report is compiled; the read of the last hour behind the score is (30 ms of 450). The claim costs 14,800 with 100,000 messages waiting for a warm-up, so near 700,000 it would be compiled at each look.
+  Turning JIT off for Inlet's own connections would settle all of them.
+- Hub 9.3's figures measured again on the whole product, one idle machine.
+
+For the owner, not built: a webhook event for a changed address; the home page of somebody invited to a single database says "No projects yet".

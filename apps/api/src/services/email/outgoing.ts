@@ -1,13 +1,14 @@
-import { asc, eq, inArray } from 'drizzle-orm';
+import { asc, eq, getTableColumns, inArray } from 'drizzle-orm';
 import { utf8Bytes } from '@inlet/shared';
-import { MERGE_TAGS, RENDERER_VERSION, renderTemplate, resolveLanguage, type CompiledTemplate, type Sender, type TemplateValues } from '@inlet/shared/email';
+import { escapeHtml, MERGE_TAGS, RENDERER_VERSION, renderTemplate, resolveLanguage, type CompiledTemplate, type Sender, type TemplateValues } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { emailAttachments, emailContentVersions, type EmailBatchRequest, type EmailContentVersionRow, type EmailDatabaseRow, type EmailMessageRow } from '../../db/schema.js';
+import { emailAttachments, emailContentVersions, emailLinks, type EmailBatchRequest, type EmailContentVersionRow, type EmailDatabaseRow, type EmailMessageRow } from '../../db/schema.js';
 import { sha256 } from '../../lib/crypto.js';
 import { Lru } from '../../lib/lru.js';
+import { IMAGE_POSITION } from './content.js';
 import type { OutgoingMessage } from './providers/contract.js';
-import { linkPath, writeLinkToken, type LinkPurpose } from './public-tokens.js';
+import { confirmSecret, linkPath, trackedPath, writeLinkToken, type LinkPurpose } from './public-tokens.js';
 import { addressHash, grouped } from './suppressions.js';
 
 /**
@@ -18,19 +19,29 @@ import { addressHash, grouped } from './suppressions.js';
 
 // --- Content ----------------------------------------------------------------
 
-type Version = Pick<EmailContentVersionRow, 'compiled' | 'defaultLanguage' | 'sender'>;
+type Version = Pick<EmailContentVersionRow, 'compiled' | 'defaultLanguage' | 'sender' | 'trackClicks' | 'trackOpens'> & { /** IDs by variant, language and position (`placeOf`). */ links: Map<string, string> };
+const placeOf = (variant: string | null, language: string, position: number): string => `${variant ?? ''} ${language} ${position}`;
 /** Immutable, so never stale. A handful: a compiled content may be a megabyte. */
 const versions = new Lru<string, Version>(32);
 
 async function contentVersion(db: Db, id: string): Promise<Version | null> {
   const known = versions.get(id);
   if (known) return known;
-  const [row] = await db.select({ compiled: emailContentVersions.compiled, defaultLanguage: emailContentVersions.defaultLanguage, sender: emailContentVersions.sender }).from(emailContentVersions).where(eq(emailContentVersions.id, id));
-  if (row) versions.set(id, row);
-  return row ?? null;
+  const { compiled, defaultLanguage, sender, trackClicks, trackOpens } = getTableColumns(emailContentVersions);
+  const [row] = await db.select({ compiled, defaultLanguage, sender, trackClicks, trackOpens }).from(emailContentVersions).where(eq(emailContentVersions.id, id));
+  if (!row) return null;
+  const counted = row.trackClicks === 'off' && row.trackOpens === 'off' ? [] : await db.select().from(emailLinks).where(eq(emailLinks.contentVersionId, id));
+  const version = { ...row, links: new Map(counted.map((link) => [placeOf(link.variant, link.language, link.position), link.id])) };
+  versions.set(id, version);
+  return version;
 }
 
-export type MessageContent = { template: CompiledTemplate; sender: Sender };
+export type MessageContent = {
+  template: CompiledTemplate;
+  sender: Sender;
+  /** Of a content version that may be counted: the most it allows (EM-250), and its tracked links and image by position. */
+  counted?: { clicks: Counting['clicks']; opens: Counting['opens']; linkAt: (position: number) => string | undefined };
+};
 type ContentOf = Pick<EmailMessageRow, 'contentVersionId' | 'inlineContent' | 'variant' | 'language'>;
 
 /** The edition a message is rendered from (EM-451), or null when its content was deleted. */
@@ -40,7 +51,8 @@ export async function messageContent(db: Db, message: ContentOf): Promise<Messag
   const editions = version?.compiled[message.variant ?? ''];
   if (!version || !editions) return null;
   const template = editions[resolveLanguage(message.language ?? version.defaultLanguage, Object.keys(editions), version.defaultLanguage)];
-  return template ? { template, sender: version.sender } : null;
+  if (!template) return null;
+  return { template, sender: version.sender, ...(version.links.size > 0 ? { counted: { clicks: version.trackClicks, opens: version.trackOpens, linkAt: (position) => version.links.get(placeOf(message.variant, template.language, position)) } } : {}) };
 }
 
 // --- Links -------------------------------------------------------------------
@@ -57,8 +69,8 @@ type Addressed = Pick<EmailMessageRow, 'id' | 'contactId' | 'addressNormalized' 
 
 /**
  * Inlet's own links in one message. An unsubscribe and a preference link act on their own (EM-042), and in
- * a test they work and change nothing (EM-442). The link of a confirmation holds a secret: piece 10 puts it
- * in `values.confirm_url` when the message leaves (EM-035).
+ * a test they work and change nothing (EM-442). The link of a confirmation holds a secret, which is written
+ * here and nowhere else (EM-035).
  */
 function ownLinks(database: EmailDatabaseRow, message: Addressed, base: string): Record<string, string> {
   const test = message.sendingKind === 'test';
@@ -67,8 +79,33 @@ function ownLinks(database: EmailDatabaseRow, message: Addressed, base: string):
   return {
     unsubscribe_url: link('unsubscribe'),
     preferences_url: link('preferences'),
+    ...(message.sendingKind === 'confirmation' ? { confirm_url: `${base}/e/c/${confirmSecret(database, message.id)}` } : {}),
     ...(test ? { confirm_url: link('confirm'), web_version_url: 'https://preview.invalid/web_version' } : {}),
   };
+}
+
+// --- Tracking ------------------------------------------------------------------
+
+const STRICTNESS = ['off', 'total', 'individual'] as const;
+const stricter = (a: Counting['clicks'], b: Counting['clicks']): Counting['clicks'] => STRICTNESS[Math.min(STRICTNESS.indexOf(a), STRICTNESS.indexOf(b))]!;
+
+/**
+ * EM-250, EM-251: how a message that is new is counted. A template decides for a transactional message, the
+ * settings of the email database for the others, and its content version may only be stricter. Tied to the
+ * person when they agreed (`granted`), and in total otherwise. A test counts nowhere (EM-442).
+ */
+function countingOf(database: EmailDatabaseRow, message: Pick<EmailMessageRow, 'sendingKind'>, { template, counted }: MessageContent, granted: boolean): Pick<Counting, 'clicks' | 'opens'> {
+  if (!counted || message.sendingKind === 'test' || message.sendingKind === 'diagnostic') return { clicks: 'off', opens: 'off' };
+  const settings = template.kind === 'transactional' ? { clicks: 'total' as const, opens: 'total' as const } : { clicks: database.trackClicks, opens: database.trackOpens };
+  const mode = (of: 'clicks' | 'opens') => stricter(stricter(counted[of], settings[of]), granted ? 'individual' : 'total');
+  return { clicks: mode('clicks'), opens: template.html === null ? 'off' : mode('opens') };
+}
+
+/** The invisible image, at the end of the body. A value cannot write this tag, since every one is escaped. */
+function withImage(html: string, address: string): string {
+  const image = `<img src="${escapeHtml(address)}" width="1" height="1" alt="" style="display:block;width:1px;height:1px;border:0">`;
+  const end = [...html.matchAll(/<\/body\s*>/gi)].at(-1)?.index;
+  return end === undefined ? html + image : html.slice(0, end) + image + html.slice(end);
 }
 
 // --- Rendering ----------------------------------------------------------------
@@ -78,20 +115,31 @@ export type LoadedAttachment = OutgoingMessage['attachments'][number];
 export type Outgoing = { message: OutgoingMessage; /** For the log, which holds no link that acts (EM-092). */ shownSubject: string; request: Counting; language: string; bytes: number };
 
 /**
- * One message as it leaves. `counting` is given for a batch that is rebuilt, which must come out as it
- * was. The refusal is in words for the message's page.
- *
- * Piece 10 decides `clicks` and `opens` here for a message that is new, from its version and the contact's
- * choice (EM-250, EM-251), and passes the tracked addresses to `renderTemplate`. Until then nothing is counted.
+ * One message as it leaves. `counting` is given for a batch that is rebuilt, which must come out as it was,
+ * whatever the contact has chosen since. The refusal is in words for the message's page.
  */
-export function renderOutgoing(database: EmailDatabaseRow, message: EmailMessageRow, content: MessageContent, attachments: LoadedAttachment[], linkBase: string, counting?: Counting): { ok: true; outgoing: Outgoing } | { ok: false; diagnostic: string } {
+export function renderOutgoing(
+  database: EmailDatabaseRow, message: EmailMessageRow, content: MessageContent, attachments: LoadedAttachment[], linkBase: string,
+  by: { /** Whether the contact agreed to individual tracking. */ granted: boolean; /** Whether it leaves through a test connection. */ simulated: boolean; counting?: Counting },
+): { ok: true; outgoing: Outgoing } | { ok: false; diagnostic: string } {
   if (message.address === null || message.addressNormalized === null) return { ok: false, diagnostic: 'The address was deleted.' };
   const { template, sender } = content;
   const links = ownLinks(database, message, linkBase);
   const values: TemplateValues = { ...links, ...message.values, email: message.address };
-  const rendered = renderTemplate(template, values);
+  const { clicks, opens } = by.counting ?? countingOf(database, message, content, by.granted);
+  const tracked = (kind: 'link' | 'image', position: number, mode: Counting['clicks']): string | undefined => {
+    const id = mode === 'off' ? undefined : content.counted?.linkAt(position);
+    return id && `${linkBase}${trackedPath(database, kind, id, { messageId: mode === 'individual' ? message.id : null, simulated: by.simulated })}`;
+  };
+  const trackedLinks = Object.fromEntries(template.links.flatMap((link, position) => {
+    const address = link.trackable ? tracked('link', position, clicks) : undefined;
+    return address ? [[position, address]] : [];
+  }));
+  const rendered = renderTemplate(template, values, { trackedLinks });
   if (!rendered.ok) return { ok: false, diagnostic: rendered.problems.map((problem) => problem.message).join(' ').slice(0, 2_000) };
-  const { subject, html, text } = rendered.message;
+  const { subject, text } = rendered.message;
+  const image = tracked('image', IMAGE_POSITION, opens);
+  const html = rendered.message.html !== null && image ? withImage(rendered.message.html, image) : rendered.message.html;
   // EM-041, and EM-077: a marketing message carries them, and no other does.
   const headers = template.kind === 'marketing' ? [{ name: 'List-Unsubscribe', value: `<${links.unsubscribe_url}>` }, { name: 'List-Unsubscribe-Post', value: 'List-Unsubscribe=One-Click' }] : [];
   const outgoing: OutgoingMessage = {
@@ -107,7 +155,7 @@ export function renderOutgoing(database: EmailDatabaseRow, message: EmailMessage
   };
   return {
     ok: true,
-    outgoing: { message: outgoing, shownSubject: withoutActing(outgoing.subject, values), request: counting ?? { headers: headers.map(({ name }) => name), clicks: 'off', opens: 'off' }, language: template.language, bytes: wireBytes(outgoing) },
+    outgoing: { message: outgoing, shownSubject: withoutActing(outgoing.subject, values), request: by.counting ?? { headers: headers.map(({ name }) => name), clicks, opens }, language: template.language, bytes: wireBytes(outgoing) },
   };
 }
 

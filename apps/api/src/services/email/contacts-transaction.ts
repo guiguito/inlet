@@ -1,7 +1,10 @@
-import { sql } from 'drizzle-orm';
+import { eq, inArray, sql } from 'drizzle-orm';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
+import { emailDatabases, emailLists } from '../../db/schema.js';
 import { apiError } from '../../lib/errors.js';
+import { localDay } from '../analytics-derive.js';
+import { queueWebhookEvents, type WebhookEvent } from './webhook-events.js';
 
 /**
  * How writes about people are kept apart. Every write takes its locks in this order, imports
@@ -27,13 +30,17 @@ const ATTEMPTS = 4;
 export async function contactTransaction<T>(ctx: AppContext, work: (tx: Db) => Promise<T>): Promise<T> {
   for (let attempt = 1; ; attempt += 1) {
     try {
-      return await ctx.db.transaction(async (tx) => {
-        const figures: Figures = new Map();
-        figuresOf.set(tx, figures);
-        const result = await work(tx);
-        await writeFigures(tx, figures);
-        return result;
+      const { answer, after } = await ctx.db.transaction(async (tx) => {
+        const running: Work = { ctx, figures: new Map(), after: [], told: [] };
+        works.set(tx, running);
+        const answer = await work(tx);
+        const [first] = running.told;
+        if (first) await queueWebhookEvents(tx, first.databaseId, running.told.map(({ event }) => event));
+        await writeFigures(tx, running.figures);
+        return { answer, after: running.after };
       });
+      for (const act of after) act();
+      return answer;
     } catch (error) {
       const failed = error as { code?: unknown; cause?: { code?: unknown } };
       const code = failed.cause?.code ?? failed.code;
@@ -51,12 +58,29 @@ export async function lockAddress(tx: Db, addressHash: string): Promise<void> {
 
 type Figure = 'subscribed' | 'unsubscribed' | 'removed';
 type Figures = Map<string, Record<Figure, number>>;
-const figuresOf = new WeakMap<Db, Figures>();
+type Work = { ctx: AppContext; figures: Figures; after: (() => void)[]; told: { databaseId: string; event: WebhookEvent }[] };
+const works = new WeakMap<Db, Work>();
+const workOf = (tx: Db): Work => {
+  const found = works.get(tx);
+  if (!found) throw new Error('A write about people runs in contactTransaction.');
+  return found;
+};
+
+/** The application a write about people runs in: a confirmation it asks for is queued with its limits. */
+export const contextOf = (tx: Db): AppContext => workOf(tx).ctx;
+
+/** Once this transaction has committed, and never for one that ran again or failed. */
+export const afterCommit = (tx: Db, act: () => void): void => void workOf(tx).after.push(act);
+
+/**
+ * EM-131: what outbound webhooks are told of the people this transaction writes, in one statement at its end. A transaction
+ * is about one email database.
+ */
+export const announce = (tx: Db, databaseId: string, event: WebhookEvent): void => void workOf(tx).told.push({ databaseId, event });
 
 /** EM-104: one more today on this list, once the transaction ends. */
 export function countDay(tx: Db, listId: string, figure: Figure): void {
-  const figures = figuresOf.get(tx);
-  if (!figures) throw new Error('A write about people runs in contactTransaction.');
+  const { figures } = workOf(tx);
   const day = figures.get(listId) ?? { subscribed: 0, unsubscribed: 0, removed: 0 };
   day[figure] += 1;
   figures.set(listId, day);
@@ -64,11 +88,13 @@ export function countDay(tx: Db, listId: string, figure: Figure): void {
 
 async function writeFigures(tx: Db, figures: Figures): Promise<void> {
   if (figures.size === 0) return;
-  const rows = [...figures].map(([list_id, counts]) => ({ list_id, ...counts }));
+  const lists = await tx.select({ id: emailLists.id, timezone: emailDatabases.timezone }).from(emailLists).innerJoin(emailDatabases, eq(emailDatabases.id, emailLists.emailDatabaseId)).where(inArray(emailLists.id, [...figures.keys()]));
+  const days = new Map(lists.map(({ id, timezone }) => [id, localDay(Date.now(), timezone)]));
+  const rows = [...figures].flatMap(([list_id, counts]) => (days.has(list_id) ? [{ list_id, day: days.get(list_id), ...counts }] : []));
   await tx.execute(sql`
     insert into email_list_daily (list_id, day, subscribed, unsubscribed, removed)
-    select l.id, (now() at time zone 'utc')::date, f.subscribed, f.unsubscribed, f.removed
-    from jsonb_to_recordset(${JSON.stringify(rows)}::jsonb) as f (list_id text, subscribed int, unsubscribed int, removed int) join email_lists l on l.id = f.list_id
+    select l.id, f.day, f.subscribed, f.unsubscribed, f.removed
+    from jsonb_to_recordset(${JSON.stringify(rows)}::jsonb) as f (list_id text, day date, subscribed int, unsubscribed int, removed int) join email_lists l on l.id = f.list_id
     order by l.id
     on conflict (list_id, day) do update set
       subscribed = email_list_daily.subscribed + excluded.subscribed,

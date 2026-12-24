@@ -25,6 +25,7 @@ export const no: Words = {
     doneBody: 'Du kommer til å motta {list}.',
     expiredTitle: 'Denne lenken virker ikke lenger.',
     expiredBody: 'Den har utløpt eller er allerede brukt. Meld deg på igjen for å få en ny.',
+    expiredAgain: 'Send meg en ny lenke',
   },
   alreadySubscribedMessage: {
     subject: 'Du abonnerer allerede på {list}',

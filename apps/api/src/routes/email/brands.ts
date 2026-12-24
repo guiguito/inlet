@@ -11,11 +11,14 @@ import { databaseIdParam, errorsFor } from '../schemas.js';
 
 const file = z.string().max(64).nullable().optional();
 const { logo, icon, ...shape } = brandSchema.shape;
-const patchSchema = z.object({
+/** Of a request: every field but the name may be left out. */
+export const brandPatchSchema = z.object({
   ...z.object(shape).partial().shape,
   logoMediaId: file.describe('A file of the library, shown 40 pixels high above every message. Its alternative text is the file’s. Null for the name in its place.'),
   iconMediaId: file.describe('A file of the library, for the browser tab of public pages. Messages have no place for it.'),
 });
+
+export const brandDraftSchema = brandPatchSchema.extend({ name: shape.name });
 
 const colorsOut = z.object({ accent: z.string(), background: z.string(), surface: z.string(), text: z.string() });
 /** Written out: `brandSchema` transforms what it reads, which an answer cannot do. */
@@ -64,7 +67,7 @@ export function emailBrandRoutes(ctx: AppContext): FastifyPluginAsyncZod {
           summary: 'Create a brand',
           description: 'EM-425. Creator or Admin. A name is enough: the rest begins as the look of an email database without a brand. Senders use a brand; preview one with `brandId` in `/content/render`.',
           params: databaseIdParam,
-          body: patchSchema.extend({ name: shape.name }),
+          body: brandDraftSchema,
           response: { 201: schemaOut, ...errorsFor(400, 401, 403, 404) },
         },
       },
@@ -93,7 +96,7 @@ export function emailBrandRoutes(ctx: AppContext): FastifyPluginAsyncZod {
           summary: 'Change a brand',
           description: 'EM-425, EM-453. Creator or Admin. Send only what changes; `links` and `footerText` are replaced whole. Previews and drafts show it at once. What is published or scheduled keeps the brand it had: such a template says `updateAvailable`.',
           params: brandParam,
-          body: patchSchema,
+          body: brandPatchSchema,
           response: { 200: schemaOut, ...errorsFor(400, 401, 403, 404) },
         },
       },

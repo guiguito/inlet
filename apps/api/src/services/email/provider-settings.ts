@@ -24,7 +24,7 @@ function problemOf(field: SettingsField, value: unknown): string | null {
     case 'text':
       if (typeof value !== 'string' || value.length > 4_000 || /[\u0000-\u001F\u007F]/.test(value)) return 'Send one line of text.';
       // The whole value, so that a host built from it cannot be another (EM-207).
-      return field.pattern && !new RegExp(`^(?:${field.pattern})$`).test(value) ? 'This is not in the form expected.' : null;
+      return field.pattern && !new RegExp(`^(?:${field.pattern})$`).test(value) ? `${field.label}: this is not in the form expected${field.placeholder ? `, such as ${field.placeholder}` : ''}.` : null;
   }
 }
 

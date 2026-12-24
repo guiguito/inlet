@@ -138,6 +138,15 @@ describe('EM-252: links a sending can track', () => {
     ]);
   });
 
+  it('names the address that the link has when it is not replaced, whatever the author typed', () => {
+    for (const [typed, held] of [['https://a.example/50%', 'https://a.example/50%25'], ['https://a.example/x\\y', 'https://a.example/x%5Cy'], ['https://a.example/\\{{x}}', 'https://a.example/%7B%7Bx%7D%7D'], ['https://a.example/thrée?q=%C3%A9', 'https://a.example/thr%C3%A9e?q=%C3%A9']] as const) {
+      const template = compile(edition({ blocks: [{ type: 'button', label: 'Go', href: typed }] }), { kind: 'marketing' });
+      const result = renderTemplate(template, LINKS);
+      if (!result.ok) throw new Error('refused');
+      expect([hrefs(result.message.html!)[0], template.links[0]!.address], typed).toEqual([held, held]);
+    }
+  });
+
   it('replaces those, in both parts, and never the others', () => {
     const trackedLinks = Object.fromEntries(Array.from({ length: 6 }, (_, index) => [index, `https://go.example/c/${index}?a=1&b=2`]));
     const result = renderTemplate(compile(body, { kind: 'marketing' }), { ...LINKS, email: 'a@b.example' }, { trackedLinks });

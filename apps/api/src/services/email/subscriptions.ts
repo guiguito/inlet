@@ -12,9 +12,10 @@ import {
 } from '../../db/schema.js';
 import { apiError } from '../../lib/errors.js';
 import { recordConsent, type Proof } from './consent.js';
-import { countDay, lockAddress } from './contacts-transaction.js';
+import { announce, countDay, lockAddress } from './contacts-transaction.js';
 import { requestConfirmation } from './subscriptions-confirmation.js';
 import { addressHash, endSuppression, lockHolders, optOutsOf, putInForce, SUPPRESSION_REASONS, writeSuppression } from './suppressions.js';
+import { subscriptionEvent } from './webhook-events.js';
 
 /**
  * Who is on which list (EM-030 to EM-036, EM-043, EM-057). `subscriptionChanged` is the only place
@@ -43,10 +44,15 @@ export type SubscriptionChange = People & {
 };
 
 /**
- * What else happens when a subscription changes, in its transaction: webhooks (piece 12), the
- * welcome message (Release 11), flows (Release 12). A later piece adds its function here.
+ * What else happens when a subscription changes, in its transaction: outbound webhooks (EM-131). The
+ * welcome message (Release 11) and flows (Release 12) add their functions here.
  */
-export const subscriptionListeners: ((tx: Db, change: SubscriptionChange) => Promise<void>)[] = [];
+export const subscriptionListeners: ((tx: Db, change: SubscriptionChange) => Promise<void>)[] = [
+  async (tx, change) => {
+    const event = subscriptionEvent(change);
+    if (event) announce(tx, change.database.id, event);
+  },
+];
 
 const stateOf = async (tx: Db, contactId: string, listId: string): Promise<SubscriptionState | null> => {
   const [row] = await tx.select({ state: emailSubscriptions.state }).from(emailSubscriptions).where(and(eq(emailSubscriptions.contactId, contactId), eq(emailSubscriptions.listId, listId)));
@@ -99,10 +105,11 @@ const leftMessage = (contact: EmailContactRow, list: EmailListRow) =>
  * asks a person who left to confirm; a subscribe form always passes it (EM-032).
  *
  * For an import of what an export wrote: `alone` joins this list and none it brings, since the file says
- * itself which others the contact is on, and `since` is when they subscribed.
+ * itself which others the contact is on, and `since` is when they subscribed. `confirm`: a sending to many
+ * whose number was confirmed asks each person, whatever the setting of the list (EM-024).
  */
-export async function subscribe(tx: Db, input: People & { proof: Proof; consent?: string | undefined; askAgain?: boolean | undefined; many?: boolean; alone?: boolean; since?: Date }): Promise<SubscriptionState> {
-  const { contact, list, proof, consent, askAgain = false, many = false, alone = false, since, database } = input;
+export async function subscribe(tx: Db, input: People & { proof: Proof; consent?: string | undefined; askAgain?: boolean | undefined; many?: boolean; alone?: boolean; since?: Date; confirm?: boolean }): Promise<SubscriptionState> {
+  const { contact, list, proof, consent, askAgain = false, many = false, alone = false, since, confirm = false, database } = input;
   const state = await stateOf(tx, contact.id, list.id);
   if (state === 'subscribed') return state;
   const optOuts = await optOutsOf(tx, database.id, contact.addressHash);
@@ -116,13 +123,13 @@ export async function subscribe(tx: Db, input: People & { proof: Proof; consent?
     await requestConfirmation(tx, { database, contact, list, proof, returning: true });
     return state ?? 'pending';
   }
-  if (list.doubleOptIn && consent === undefined) {
-    if (many) {
-      const message = `${list.name} asks for a confirmation, which a write to many contacts does not send. State in \`consent\` where these people agreed, or subscribe them one at a time.`;
+  if ((list.doubleOptIn || confirm) && consent === undefined) {
+    if (many && !confirm) {
+      const message = `${list.name} asks for a confirmation, which a write to many contacts does not send. State in \`consent\` where these people agreed, or pass \`sendConfirmations\` to ask each of them.`;
       throw apiError('validation_failed', message, [{ path: 'consent', code: 'required', message }]);
     }
     await subscriptionChanged(tx, { database, contact, list, to: 'pending', proof });
-    await requestConfirmation(tx, { database, contact, list, proof, returning: false });
+    await requestConfirmation(tx, { database, contact, list, proof, returning: false, many });
     return 'pending';
   }
   if (alone) await subscriptionChanged(tx, { database, contact, list, to: 'subscribed', proof, many, ...(since ? { since } : {}) });
@@ -137,12 +144,9 @@ export async function subscribe(tx: Db, input: People & { proof: Proof; consent?
  */
 async function becomesSubscribed(tx: Db, input: People & { proof: Proof; confirmed: boolean; many: boolean }): Promise<void> {
   const { database, contact, list, proof, confirmed, many } = input;
-  if (!(await subscriptionChanged(tx, { database, contact, list, to: 'subscribed', proof, many })) || list.alsoSubscribeTo.length === 0) return;
-  const { lists: left } = await optOutsOf(tx, database.id, contact.addressHash);
-  const also = await tx.select().from(emailLists).where(and(eq(emailLists.emailDatabaseId, database.id), inArray(emailLists.id, list.alsoSubscribeTo))).orderBy(emailLists.id);
-  for (const other of also) {
-    const state = await stateOf(tx, contact.id, other.id);
-    if (left.has(other.id) || state === 'unsubscribed' || state === 'subscribed') continue;
+  if (!(await subscriptionChanged(tx, { database, contact, list, to: 'subscribed', proof, many }))) return;
+  for (const { list: other, state } of await listsBroughtBy(tx, database, contact, list)) {
+    if (state === 'subscribed') continue;
     if (confirmed || !other.doubleOptIn) {
       await subscriptionChanged(tx, { database, contact, list: other, to: 'subscribed', proof, viaListId: list.id, many });
     } else if (!many) {
@@ -150,6 +154,19 @@ async function becomesSubscribed(tx: Db, input: People & { proof: Proof; confirm
       await requestConfirmation(tx, { database, contact, list: other, proof, returning: false });
     }
   }
+}
+
+/** EM-036: the lists this one adds its new subscribers to, without those the person left, and what the contact is on each. */
+export async function listsBroughtBy(tx: Db, database: EmailDatabaseRow, contact: EmailContactRow, list: EmailListRow): Promise<{ list: EmailListRow; state: SubscriptionState | null }[]> {
+  if (list.alsoSubscribeTo.length === 0) return [];
+  const { lists: left } = await optOutsOf(tx, database.id, contact.addressHash);
+  const also = await tx
+    .select({ list: emailLists, state: emailSubscriptions.state })
+    .from(emailLists)
+    .leftJoin(emailSubscriptions, and(eq(emailSubscriptions.listId, emailLists.id), eq(emailSubscriptions.contactId, contact.id)))
+    .where(and(eq(emailLists.emailDatabaseId, database.id), inArray(emailLists.id, list.alsoSubscribeTo)))
+    .orderBy(emailLists.id);
+  return also.filter(({ list: { id }, state }) => !left.has(id) && state !== 'unsubscribed');
 }
 
 /** EM-031: the team's correction. The contact can be put back; one who left has left, and stays so. */
@@ -183,11 +200,11 @@ export async function personLeaves(tx: Db, input: People & { proof: Proof; many?
   return subscriptionChanged(tx, { ...input, to: 'unsubscribed' });
 }
 
-/** EM-043. Answers the lists it ended, which an undo gives back one by one with `personJoins`. */
-export async function leaveEverything(tx: Db, database: EmailDatabaseRow, contact: EmailContactRow, proof: Proof, note?: string): Promise<string[]> {
+/** EM-043. Answers the lists it ended, which an undo gives back one by one with `personJoins`, and whether they had not left everything yet. */
+export async function leaveEverything(tx: Db, database: EmailDatabaseRow, contact: EmailContactRow, proof: Proof, note?: string): Promise<{ ended: string[]; left: boolean }> {
   const ended = await endSubscriptions(tx, database, contact, proof);
-  await writeSuppression(tx, database, leftEverything({ address: contact.address, key: contact.addressNormalized }, proof, note), contact.addressHash, true);
-  return ended;
+  const suppressed = await writeSuppression(tx, database, leftEverything({ address: contact.address, key: contact.addressNormalized }, proof, note), contact.addressHash, true);
+  return { ended, left: suppressed || ended.length > 0 };
 }
 
 const leftEverything = (address: NormalizedAddress, proof: Proof, note?: string) => ({
@@ -227,19 +244,21 @@ async function endSubscriptions(tx: Db, database: EmailDatabaseRow, contact: Ema
  * EM-042, EM-023, EM-057: an unsubscribe through a link, which carries the contact's ID and the hash
  * of the address it was sent to. It acts on that contact whatever its address has become, on whoever
  * holds the address now, and is remembered when there is neither. `listId` null leaves everything.
- * A list since deleted is left already. Answers the contacts it found.
+ * A list since deleted is left already. Answers the contacts it found, and whether somebody left who had not:
+ * the same link used again changes nothing, and counts once (EM-045).
  */
-export async function leaveByLink(tx: Db, database: EmailDatabaseRow, link: { contactId: string; addressHash: string; listId: string | null }, proof: Proof): Promise<EmailContactRow[]> {
+export async function leaveByLink(tx: Db, database: EmailDatabaseRow, link: { contactId: string; addressHash: string; listId: string | null }, proof: Proof): Promise<{ contacts: EmailContactRow[]; left: boolean }> {
   await lockAddress(tx, link.addressHash);
   const contacts = await lockHolders(tx, database.id, link.addressHash, link.contactId);
   const [list] = link.listId === null ? [] : await tx.select().from(emailLists).where(and(eq(emailLists.id, link.listId), eq(emailLists.emailDatabaseId, database.id)));
-  if (link.listId !== null && !list) return contacts;
-  await tx.insert(emailOptOuts).values({ emailDatabaseId: database.id, addressHash: link.addressHash, subject: list?.id ?? 'unsubscribed_all', source: proof.source }).onConflictDoNothing();
+  if (link.listId !== null && !list) return { contacts, left: false };
+  const remembered = await tx.insert(emailOptOuts).values({ emailDatabaseId: database.id, addressHash: link.addressHash, subject: list?.id ?? 'unsubscribed_all', source: proof.source }).onConflictDoNothing().returning({ subject: emailOptOuts.subject });
+  let left = remembered.length > 0;
   for (const contact of contacts) {
-    if (list) await personLeaves(tx, { database, contact, list, proof });
-    else await leaveEverything(tx, database, contact, proof);
+    if (list) left = (await personLeaves(tx, { database, contact, list, proof })) || left;
+    else left = (await leaveEverything(tx, database, contact, proof)).left || left;
   }
-  return contacts;
+  return { contacts, left };
 }
 
 // --- What an address takes back ---------------------------------------------

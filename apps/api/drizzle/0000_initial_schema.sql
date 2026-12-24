@@ -4,9 +4,9 @@ CREATE TYPE "public"."inlet_config_activity_kind" AS ENUM('publish', 'rollback',
 CREATE TYPE "public"."inlet_config_reach_kind" AS ENUM('fetch', 'not_modified', 'version', 'refused', 'condition', 'variant');--> statement-breakpoint
 CREATE TYPE "public"."inlet_crash_group_state" AS ENUM('open', 'resolved', 'ignored');--> statement-breakpoint
 CREATE TYPE "public"."inlet_credential_type" AS ENUM('publishable', 'secret');--> statement-breakpoint
-CREATE TYPE "public"."inlet_delivery_kind" AS ENUM('submission_received', 'crash_group_opened', 'crash_group_regressed', 'analytics_data_health', 'config_published', 'config_rolled_back', 'config_unpublished');--> statement-breakpoint
+CREATE TYPE "public"."inlet_delivery_kind" AS ENUM('submission_received', 'crash_group_opened', 'crash_group_regressed', 'analytics_data_health', 'config_published', 'config_rolled_back', 'config_unpublished', 'email_connection_problem', 'email_domain_problem', 'email_transactional_guard', 'email_key_ceiling', 'email_webhook_disabled');--> statement-breakpoint
 CREATE TYPE "public"."inlet_embedding" AS ENUM('anywhere', 'listed', 'nowhere');--> statement-breakpoint
-CREATE TYPE "public"."inlet_erasure_kind" AS ENUM('installation', 'user');--> statement-breakpoint
+CREATE TYPE "public"."inlet_erasure_kind" AS ENUM('installation', 'user', 'address');--> statement-breakpoint
 CREATE TYPE "public"."inlet_intent_status" AS ENUM('active', 'finalized');--> statement-breakpoint
 CREATE TYPE "public"."inlet_purge_status" AS ENUM('pending', 'failed');--> statement-breakpoint
 CREATE TYPE "public"."inlet_slack_content" AS ENUM('link_only', 'answers', 'answers_with_email');--> statement-breakpoint
@@ -467,7 +467,8 @@ CREATE TABLE "notification_deliveries" (
 	"submission_id" text,
 	"crash_group_id" text,
 	"analytics_incident_id" integer,
-	"analytics_resolution" boolean DEFAULT false NOT NULL,
+	"email_incident_id" text,
+	"resolution" boolean DEFAULT false NOT NULL,
 	"config_activity_id" integer,
 	"feedback_database_id" text NOT NULL,
 	"status" "inlet_delivery_status" DEFAULT 'pending' NOT NULL,
@@ -527,6 +528,7 @@ CREATE TABLE "slack_notifications" (
 	"channel" text,
 	"username" text,
 	"icon_emoji" text,
+	"muted_kinds" text[] DEFAULT '{}'::text[] NOT NULL,
 	"last_delivery_at" timestamp with time zone,
 	"last_error_at" timestamp with time zone,
 	"last_error" text,
@@ -658,6 +660,13 @@ CREATE TABLE "email_confirmations" (
 	"requested_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
+CREATE TABLE "email_confirmations_sent" (
+	"email_database_id" text NOT NULL,
+	"address_hash" text NOT NULL,
+	"sent_at" timestamp with time zone NOT NULL,
+	CONSTRAINT "email_confirmations_sent_email_database_id_address_hash_sent_at_pk" PRIMARY KEY("email_database_id","address_hash","sent_at")
+);
+--> statement-breakpoint
 CREATE TABLE "email_connections" (
 	"id" text PRIMARY KEY NOT NULL,
 	"email_database_id" text NOT NULL,
@@ -681,6 +690,8 @@ CREATE TABLE "email_connections" (
 	"events_refused" integer DEFAULT 0 NOT NULL,
 	"events_unmatched" integer DEFAULT 0 NOT NULL,
 	"suppressions_read_at" timestamp with time zone,
+	"suppressions_next_at" timestamp with time zone,
+	"suppressions_problem" text,
 	"usage_day" date,
 	"usage_count" integer DEFAULT 0 NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
@@ -821,6 +832,7 @@ CREATE TABLE "email_databases" (
 	"project_id" text NOT NULL,
 	"name" text NOT NULL,
 	"timezone" text NOT NULL,
+	"previous_timezones" jsonb DEFAULT '[]'::jsonb NOT NULL,
 	"default_language" text NOT NULL,
 	"signing_secret" text NOT NULL,
 	"track_clicks" "inlet_email_tracking_mode" DEFAULT 'total' NOT NULL,
@@ -838,7 +850,13 @@ CREATE TABLE "email_databases" (
 	"link_domain" text,
 	"link_domain_verified_at" timestamp with time zone,
 	"link_domain_checked_at" timestamp with time zone,
+	"link_domain_next_check_at" timestamp with time zone,
+	"link_domain_problem" text,
 	"released_hold_label" text,
+	"hold_label" text,
+	"hold_since" timestamp with time zone,
+	"hold_last_activity_at" timestamp with time zone,
+	"hold_labels_in" bigint,
 	"created_by" text,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
@@ -853,13 +871,16 @@ CREATE TABLE "email_domains" (
 	"state" "inlet_email_domain_state" DEFAULT 'pending' NOT NULL,
 	"reason" text,
 	"records" jsonb DEFAULT '[]'::jsonb NOT NULL,
-	"dns_findings" jsonb DEFAULT '{}'::jsonb NOT NULL,
+	"dns_findings" jsonb,
 	"paused_at" timestamp with time zone,
 	"paused_until" timestamp with time zone,
 	"pause_reason" text,
+	"bulk_paused_at" timestamp with time zone,
+	"bulk_pause_reason" text,
 	"verified_at" timestamp with time zone,
 	"last_check_at" timestamp with time zone,
 	"next_check_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"check_interval" integer,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
 );
@@ -963,6 +984,7 @@ CREATE TABLE "email_lists" (
 	"confirmation_draft" jsonb,
 	"confirmation_revision" integer DEFAULT 0 NOT NULL,
 	"confirmation_version_id" text,
+	"confirmation_published_revision" integer DEFAULT 0 NOT NULL,
 	"confirmation_published_at" timestamp with time zone,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
@@ -998,6 +1020,7 @@ CREATE TABLE "email_message_events" (
 	"occurred_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"bounce_class" "inlet_email_bounce_class",
 	"machine" boolean DEFAULT false NOT NULL,
+	"on_test_connection" boolean DEFAULT false NOT NULL,
 	"count" integer DEFAULT 1 NOT NULL,
 	"diagnostic" text,
 	"provider_event_id" text,
@@ -1031,6 +1054,7 @@ CREATE TABLE "email_messages" (
 	"caused_by_user_id" text,
 	"caused_by_credential_id" text,
 	"resend_of" text,
+	"shows_contact_id" text,
 	"language" text,
 	"template_id" text,
 	"template_version" integer,
@@ -1073,6 +1097,7 @@ CREATE TABLE "email_messages" (
 	"last_opened_at" timestamp with time zone,
 	"last_clicked_at" timestamp with time zone,
 	"unsubscribed_at" timestamp with time zone,
+	"unsubscribe_reason" text,
 	"goal_reached_at" timestamp with time zone,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "email_messages_address_or_removed" CHECK ("email_messages"."address_removed" = ("email_messages"."address" is null) and ("email_messages"."address" is null) = ("email_messages"."address_normalized" is null)),
@@ -1092,9 +1117,8 @@ CREATE TABLE "email_pending_erasures" (
 	"id" integer PRIMARY KEY GENERATED BY DEFAULT AS IDENTITY (sequence name "email_pending_erasures_id_seq" INCREMENT BY 1 MINVALUE 1 MAXVALUE 2147483647 START WITH 1 CACHE 1),
 	"email_database_key" integer NOT NULL,
 	"kind" text NOT NULL,
-	"contact_id" text NOT NULL,
+	"subject" text NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
-	"submitted_at" timestamp with time zone,
 	"deleted_at" timestamp with time zone
 );
 --> statement-breakpoint
@@ -1265,7 +1289,6 @@ CREATE TABLE "email_webhook_deliveries" (
 	"response_status" integer,
 	"duration_ms" integer,
 	"response_text" text,
-	"redelivery_of" text,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
@@ -1353,6 +1376,7 @@ ALTER TABLE "invitations" ADD CONSTRAINT "invitations_redeemed_by_users_id_fk" F
 ALTER TABLE "notification_deliveries" ADD CONSTRAINT "notification_deliveries_submission_id_submissions_id_fk" FOREIGN KEY ("submission_id") REFERENCES "public"."submissions"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "notification_deliveries" ADD CONSTRAINT "notification_deliveries_crash_group_id_crash_groups_id_fk" FOREIGN KEY ("crash_group_id") REFERENCES "public"."crash_groups"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "notification_deliveries" ADD CONSTRAINT "notification_deliveries_analytics_incident_id_analytics_incidents_id_fk" FOREIGN KEY ("analytics_incident_id") REFERENCES "public"."analytics_incidents"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "notification_deliveries" ADD CONSTRAINT "notification_deliveries_email_incident_id_email_incidents_id_fk" FOREIGN KEY ("email_incident_id") REFERENCES "public"."email_incidents"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "notification_deliveries" ADD CONSTRAINT "notification_deliveries_config_activity_id_config_activity_id_fk" FOREIGN KEY ("config_activity_id") REFERENCES "public"."config_activity"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "project_credentials" ADD CONSTRAINT "project_credentials_project_id_projects_id_fk" FOREIGN KEY ("project_id") REFERENCES "public"."projects"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "project_credentials" ADD CONSTRAINT "project_credentials_created_by_users_id_fk" FOREIGN KEY ("created_by") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
@@ -1374,6 +1398,7 @@ ALTER TABLE "email_brands" ADD CONSTRAINT "email_brands_logo_media_id_email_medi
 ALTER TABLE "email_brands" ADD CONSTRAINT "email_brands_icon_media_id_email_media_id_fk" FOREIGN KEY ("icon_media_id") REFERENCES "public"."email_media"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "email_confirmations" ADD CONSTRAINT "email_confirmations_contact_id_email_contacts_id_fk" FOREIGN KEY ("contact_id") REFERENCES "public"."email_contacts"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "email_confirmations" ADD CONSTRAINT "email_confirmations_list_id_email_lists_id_fk" FOREIGN KEY ("list_id") REFERENCES "public"."email_lists"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "email_confirmations_sent" ADD CONSTRAINT "email_confirmations_sent_email_database_id_email_databases_id_fk" FOREIGN KEY ("email_database_id") REFERENCES "public"."email_databases"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "email_connections" ADD CONSTRAINT "email_connections_email_database_id_email_databases_id_fk" FOREIGN KEY ("email_database_id") REFERENCES "public"."email_databases"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "email_consent_records" ADD CONSTRAINT "email_consent_records_contact_id_email_contacts_id_fk" FOREIGN KEY ("contact_id") REFERENCES "public"."email_contacts"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "email_contact_tags" ADD CONSTRAINT "email_contact_tags_contact_id_email_contacts_id_fk" FOREIGN KEY ("contact_id") REFERENCES "public"."email_contacts"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
@@ -1411,7 +1436,6 @@ ALTER TABLE "email_template_versions" ADD CONSTRAINT "email_template_versions_te
 ALTER TABLE "email_templates" ADD CONSTRAINT "email_templates_email_database_id_email_databases_id_fk" FOREIGN KEY ("email_database_id") REFERENCES "public"."email_databases"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "email_warmups" ADD CONSTRAINT "email_warmups_email_database_id_email_databases_id_fk" FOREIGN KEY ("email_database_id") REFERENCES "public"."email_databases"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "email_warmups" ADD CONSTRAINT "email_warmups_domain_id_email_domains_id_fk" FOREIGN KEY ("domain_id") REFERENCES "public"."email_domains"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "email_webhook_deliveries" ADD CONSTRAINT "email_webhook_deliveries_endpoint_id_email_webhook_endpoints_id_fk" FOREIGN KEY ("endpoint_id") REFERENCES "public"."email_webhook_endpoints"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "email_webhook_endpoints" ADD CONSTRAINT "email_webhook_endpoints_email_database_id_email_databases_id_fk" FOREIGN KEY ("email_database_id") REFERENCES "public"."email_databases"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "analytics_cohorts_db_idx" ON "analytics_cohorts" USING btree ("analytics_database_id");--> statement-breakpoint
 CREATE INDEX "analytics_database_memberships_user_idx" ON "analytics_database_memberships" USING btree ("user_id");--> statement-breakpoint
@@ -1514,10 +1538,12 @@ CREATE INDEX "email_messages_log_idx" ON "email_messages" USING btree ("email_da
 CREATE INDEX "email_messages_state_idx" ON "email_messages" USING btree ("email_database_id","state","created_at","id") WHERE "email_messages"."state" in ('accepted', 'bounced', 'failed', 'unknown', 'canceled', 'skipped');--> statement-breakpoint
 CREATE INDEX "email_messages_stream_idx" ON "email_messages" USING btree ("email_database_id","stream","created_at","id") WHERE "email_messages"."stream" <> 'transactional';--> statement-breakpoint
 CREATE INDEX "email_messages_contact_idx" ON "email_messages" USING btree ("contact_id","created_at") WHERE "email_messages"."contact_id" is not null;--> statement-breakpoint
+CREATE INDEX "email_messages_shows_idx" ON "email_messages" USING btree ("shows_contact_id") WHERE "email_messages"."shows_contact_id" is not null;--> statement-breakpoint
 CREATE INDEX "email_messages_tracked_idx" ON "email_messages" USING btree ("contact_id","accepted_at") WHERE "email_messages"."tracked_individually";--> statement-breakpoint
 CREATE INDEX "email_messages_opened_idx" ON "email_messages" USING btree ("contact_id","last_opened_at") WHERE "email_messages"."last_opened_at" is not null;--> statement-breakpoint
 CREATE INDEX "email_messages_clicked_idx" ON "email_messages" USING btree ("contact_id","last_clicked_at") WHERE "email_messages"."last_clicked_at" is not null;--> statement-breakpoint
 CREATE INDEX "email_messages_address_idx" ON "email_messages" USING hash ("address_normalized");--> statement-breakpoint
+CREATE INDEX "email_messages_reply_to_idx" ON "email_messages" USING btree (lower("reply_to")) WHERE "email_messages"."reply_to" is not null;--> statement-breakpoint
 CREATE INDEX "email_messages_sending_idx" ON "email_messages" USING btree ("sending_id","created_at") WHERE "email_messages"."sending_id" is not null;--> statement-breakpoint
 CREATE INDEX "email_messages_provider_idx" ON "email_messages" USING hash ("provider_message_id");--> statement-breakpoint
 CREATE INDEX "email_messages_labels_idx" ON "email_messages" USING gin ("labels") WHERE "email_messages"."labels" <> '{}';--> statement-breakpoint
@@ -1547,9 +1573,8 @@ CREATE UNIQUE INDEX "email_templates_key_idx" ON "email_templates" USING btree (
 CREATE INDEX "email_warmups_db_idx" ON "email_warmups" USING btree ("email_database_id");--> statement-breakpoint
 CREATE INDEX "email_warmups_domain_idx" ON "email_warmups" USING btree ("domain_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "email_warmups_open_idx" ON "email_warmups" USING btree ("domain_id") WHERE "email_warmups"."state" <> 'ended';--> statement-breakpoint
-CREATE INDEX "email_webhook_deliveries_due_idx" ON "email_webhook_deliveries" USING btree ("next_attempt_at") WHERE "email_webhook_deliveries"."status" = 'pending';--> statement-breakpoint
+CREATE INDEX "email_webhook_deliveries_due_idx" ON "email_webhook_deliveries" USING btree ("endpoint_id","next_attempt_at") WHERE "email_webhook_deliveries"."status" = 'pending';--> statement-breakpoint
 CREATE INDEX "email_webhook_deliveries_endpoint_idx" ON "email_webhook_deliveries" USING btree ("endpoint_id","created_at");--> statement-breakpoint
-CREATE INDEX "email_webhook_deliveries_contact_idx" ON "email_webhook_deliveries" USING btree ("contact_id") WHERE "email_webhook_deliveries"."contact_id" is not null;--> statement-breakpoint
-CREATE INDEX "email_webhook_deliveries_address_idx" ON "email_webhook_deliveries" USING btree ("address_hash") WHERE "email_webhook_deliveries"."address_hash" is not null;--> statement-breakpoint
-CREATE INDEX "email_webhook_deliveries_created_idx" ON "email_webhook_deliveries" USING btree ("created_at");--> statement-breakpoint
+CREATE INDEX "email_webhook_deliveries_failed_idx" ON "email_webhook_deliveries" USING btree ("endpoint_id","created_at") WHERE "email_webhook_deliveries"."status" = 'failed';--> statement-breakpoint
+CREATE INDEX "email_webhook_deliveries_address_idx" ON "email_webhook_deliveries" USING hash ("address_hash") WHERE "email_webhook_deliveries"."address_hash" is not null;--> statement-breakpoint
 CREATE INDEX "email_webhook_endpoints_db_idx" ON "email_webhook_endpoints" USING btree ("email_database_id");

@@ -1,5 +1,5 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { ListToolsRequestSchema, type ListToolsResult } from '@modelcontextprotocol/sdk/types.js';
+import { ListPromptsRequestSchema, ListToolsRequestSchema, type ListPromptsResult, type ListToolsResult } from '@modelcontextprotocol/sdk/types.js';
 import type { InletClient } from './client.js';
 
 /**
@@ -20,15 +20,20 @@ export const isEmailTool = (name: string): boolean => /(^|_)(emails?|newsletters
  */
 export function listEmailToolsOnlyWhereUsed(server: McpServer, client: InletClient): void {
   const install = server.server.setRequestHandler.bind(server.server) as (schema: unknown, handler: (...args: unknown[]) => unknown) => void;
+  const shown = ({ name }: { name: string }) => !isEmailTool(name) || ALWAYS_LISTED.has(name);
+  const listing = async <Answer>(list: () => unknown, only: (answer: Answer) => Answer): Promise<Answer> => {
+    const [answer, used] = await Promise.all([list() as Answer | Promise<Answer>, usesEmail(client)]);
+    return used ? answer : only(answer);
+  };
   server.server.setRequestHandler = ((schema: unknown, handler: (...args: unknown[]) => unknown) =>
     install(
       schema,
       schema === ListToolsRequestSchema
-        ? async (...args: unknown[]) => {
-            const [answer, used] = await Promise.all([handler(...args) as ListToolsResult | Promise<ListToolsResult>, usesEmail(client)]);
-            return used ? answer : { ...answer, tools: answer.tools.filter(({ name }) => !isEmailTool(name) || ALWAYS_LISTED.has(name)) };
-          }
-        : handler,
+        ? (...args: unknown[]) => listing<ListToolsResult>(() => handler(...args), (answer) => ({ ...answer, tools: answer.tools.filter(shown) }))
+        : // A prompt names the tools to use, so it goes with them.
+          schema === ListPromptsRequestSchema
+          ? (...args: unknown[]) => listing<ListPromptsResult>(() => handler(...args), (answer) => ({ ...answer, prompts: answer.prompts.filter(shown) }))
+          : handler,
     )) as typeof server.server.setRequestHandler;
 }
 

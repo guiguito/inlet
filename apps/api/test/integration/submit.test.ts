@@ -504,4 +504,13 @@ describe('the observed IP and the trusted proxy (FR-062C)', () => {
       await h.close();
     }
   });
+
+  it('honours a forwarded address through a number of proxies', async () => {
+    const h = await createHarness({ INLET_TRUSTED_PROXIES: '1' });
+    try {
+      expect(await storedIpFor(h)).toBe(CLAIMED);
+    } finally {
+      await h.close();
+    }
+  });
 });

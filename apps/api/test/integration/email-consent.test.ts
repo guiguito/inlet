@@ -56,7 +56,7 @@ describe('consent', () => {
     });
   const joins = (contact: EmailContactRow, to: EmailListRow) => act(contact, (tx, row) => personJoins(tx, { database, contact: row, list: to, proof: PERSON }));
   const leaves = (contact: EmailContactRow, from: EmailListRow) => act(contact, (tx, row) => personLeaves(tx, { database, contact: row, list: from, proof: PERSON }));
-  const leavesAll = (contact: EmailContactRow) => act(contact, (tx, row) => leaveEverything(tx, database, row, PERSON));
+  const leavesAll = (contact: EmailContactRow) => act(contact, async (tx, row) => (await leaveEverything(tx, database, row, PERSON)).ended);
   const hashOf = (address: string) => addressHash(database, normalizeAddress(address)!);
   const states = async (address: string) => Object.fromEntries((await people.find({ address })).subscriptions.map((row: { listKey: string; state: string }) => [row.listKey, row.state]));
   const suppress = (address: string, reason: 'hard_bounce' | 'complaint' | 'manual', more: Partial<Parameters<typeof suppressAddress>[2]> = {}) =>
@@ -268,7 +268,7 @@ describe('consent', () => {
       expect(await states('ada@example.com')).toEqual({ news: 'unsubscribed' });
       await people.subscribe(beta.id, { address: 'ada@example.com' });
       const found = await contactTransaction(h.ctx, (tx) => leaveByLink(tx, database, { contactId: first.id, addressHash: first.addressHash, listId: beta.id }, { ...PERSON, source: 'mail_client' }));
-      expect(found.map((contact) => contact.address)).toEqual(['Ada@example.com']);
+      expect(found).toMatchObject({ contacts: [{ address: 'Ada@example.com' }], left: true });
       expect(await states('ada@example.com')).toEqual({ news: 'unsubscribed', beta: 'unsubscribed' });
     });
 
@@ -396,7 +396,9 @@ describe('consent', () => {
       await call('PATCH', `/contacts/${contact.id}`, { address: 'new@example.com' });
       expect(await states('new@example.com')).toEqual({ 'product-updates': 'pending', news: 'subscribed', beta: 'unsubscribed' });
       // A link sent to the old address confirms nothing for the new one.
-      expect((await h.ctx.db.execute(sql`select 1 from email_confirmations`)).rows).toEqual([]);
+      expect((await h.ctx.db.execute(sql`select 1 from email_confirmations where secret_hash = 's'`)).rows).toEqual([]);
+      // It is asked by a message of its own.
+      expect((await h.ctx.db.select().from(emailMessages)).map(({ address, sendingKind, listId }) => [address, sendingKind, listId])).toEqual([['new@example.com', 'confirmation', updates.id]]);
     });
 
     it('puts back in force a suppression the new address had been relieved of', async () => {
@@ -470,8 +472,8 @@ describe('consent', () => {
       expect(page.suppressions.map((row: { reason: string; inForce: boolean; note: string | null }) => [row.reason, row.inForce, row.note]).sort()).toEqual([['complaint', true, null], ['manual', false, 'By hand']]);
       expect(await code(call('POST', '/suppressions/remove', { address: 'ada@example.com', reason: 'complaint' }))).toBe('confirmation_mismatch');
       expect(await code(call('POST', '/suppressions/remove', { address: 'ada@example.com', reason: 'complaint', confirm: 'bob@example.com' }))).toBe('confirmation_mismatch');
-      expect((await call('POST', '/suppressions/remove', { address: 'ada@example.com', reason: 'complaint', confirm: 'ADA@example.com' })).json()).toEqual({ inForce: 'manual' });
-      expect((await call('POST', '/suppressions/remove', { address: 'ada@example.com', reason: 'manual' })).json()).toEqual({ inForce: null });
+      expect((await call('POST', '/suppressions/remove', { address: 'ada@example.com', reason: 'complaint', confirm: 'ADA@example.com' })).json()).toEqual({ inForce: 'manual', removedAtProvider: [] });
+      expect((await call('POST', '/suppressions/remove', { address: 'ada@example.com', reason: 'manual' })).json()).toEqual({ inForce: null, removedAtProvider: [] });
       expect(await code(call('POST', '/suppressions/remove', { address: 'ada@example.com', reason: 'manual' }))).toBe('not_found');
       // It changed no subscription, and nothing stops the address any more.
       expect(await receives('ada@example.com')).toBe('yes');
@@ -530,7 +532,7 @@ describe('consent', () => {
       expect(await people.find({ address: 'erased@example.com' })).toMatchObject({ suppression: 'complaint', subscriptions: [{ listKey: 'product-updates', state: 'unsubscribed' }] });
       const other = { address: 'other@example.com', reason: 'hard_bounce', confirm: 'other@example.com' };
       await h.ctx.db.insert(emailOptOuts).values({ emailDatabaseId: database.id, addressHash: hashOf('other@example.com'), subject: 'hard_bounce', source: 'bounce' });
-      expect((await call('POST', '/suppressions/remove', other)).json()).toEqual({ inForce: null });
+      expect((await call('POST', '/suppressions/remove', other)).json()).toEqual({ inForce: null, removedAtProvider: [] });
       expect(await receives('other@example.com', { stream: 'transactional' })).toBe('yes');
     });
 

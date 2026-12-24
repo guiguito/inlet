@@ -6,7 +6,7 @@ export const killAdapter = (capabilities: Partial<Capabilities>, answered: () =>
   const record = { ...FAKE_CAPABILITIES, ...capabilities };
   return {
     assumed: record,
-    form: () => ({ name: 'Kill', notes: [], fields: [], permissions: [], policy: null, eventAddressHelp: null }),
+    form: () => ({ name: 'Kill', notes: [], fields: [], credentialSteps: [], permissions: [], policy: null, eventAddressHelp: null, domainHelp: '' }),
     connect: ({ settings }) => ({
       send: async (messages, { idempotencyKey, signal }): Promise<SendResult> => {
         try {

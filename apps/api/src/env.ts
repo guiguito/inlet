@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ANALYTICS_DEFAULTS as A, CONFIG_DEFAULTS as C, DEFAULT_SLACK_WEBHOOK_ORIGIN } from '@inlet/shared';
+import { domainToAscii, isWebhookAddress } from '@inlet/shared/email';
 import { parseEncryptionKeys, type EncryptionKeys } from './lib/secrets.js';
 
 /**
@@ -119,6 +120,13 @@ const envSchema = z.object({
   INLET_SLACK_WEBHOOK_ORIGINS: z.string().default(DEFAULT_SLACK_WEBHOOK_ORIGIN),
 
   /**
+   * Which origins an outbound webhook may be posted to (FD-034): the same rule as for Slack, and none by default, so
+   * that no project can make this server send anything anywhere until its operator says where. A name on
+   * the list may resolve to a private address: listing it is what allows that.
+   */
+  INLET_WEBHOOK_ORIGINS: z.string().default(''),
+
+  /**
    * The analytics event store (UX Analytics 9.4). Unset means none: analytics is off and
    * everything else runs unchanged (FD-009). The URL carries the credentials of the user
    * that writes — inserts, deletes and the migrations' DDL — as
@@ -136,6 +144,25 @@ const envSchema = z.object({
     .string()
     .regex(/^[A-Za-z_][A-Za-z0-9_]{0,63}$/, 'must be a plain identifier')
     .default('inlet'),
+
+  /**
+   * EM-280: whether an Admin may let an SES connection use the AWS identity of this server, such as the
+   * role of its instance, in place of an access key of their own. Off by default: that identity
+   * belongs to the deployment, and may do more than send mail.
+   */
+  INLET_EMAIL_AWS_AMBIENT: bool.default(false),
+
+  /**
+   * EM-246: the host names, separated by commas, that an email database may use for its links, pages and images in place of
+   * INLET_PUBLIC_URL. The reverse proxy must bring each here. On these hosts Inlet answers those addresses and nothing else.
+   */
+  INLET_EMAIL_LINK_DOMAINS: z.string().default(''),
+
+  /**
+   * Email PRD section 11: set to a new label, such as the date, before starting on a database restored from a backup.
+   * No message and no outbound webhook of an email database leaves until an Admin releases it for that label.
+   */
+  INLET_EMAIL_HOLD: z.string().trim().regex(/^[\w.:-]{0,64}$/, 'must be a short label such as 2026-12-24, of letters, digits and . : _ -').default(''),
 
   /**
    * UX Analytics AN-033, Foundations §12.1, FD-032: the header in which a trusted reverse
@@ -355,6 +382,8 @@ export function parseOperatorLimits(source: NodeJS.ProcessEnv): OperatorLimits {
 export type Env = Omit<z.infer<typeof envSchema>, 'INLET_ENCRYPTION_KEY'> & {
   trustProxy: boolean | number | string[];
   slackWebhookOrigins: string[];
+  webhookOrigins: string[];
+  linkDomains: string[];
   /** FD-035: opaque key objects, so that nothing printing the configuration prints a key. Empty when none is set. */
   encryptionKeys: EncryptionKeys;
   limits: OperatorLimits;
@@ -376,6 +405,8 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
     ...env,
     trustProxy: parseTrustProxy(env.INLET_TRUSTED_PROXIES),
     slackWebhookOrigins: parseOrigins(env.INLET_SLACK_WEBHOOK_ORIGINS),
+    webhookOrigins: parseWebhookOrigins(env.INLET_WEBHOOK_ORIGINS),
+    linkDomains: parseLinkDomains(env.INLET_EMAIL_LINK_DOMAINS, env.INLET_PUBLIC_URL),
     encryptionKeys: readEncryptionKeys(encryptionKey),
     limits: parseOperatorLimits(source),
   };
@@ -400,7 +431,7 @@ export function resetEnvCache(): void {
 }
 
 /** Normalises the allowlist to origins, so a trailing path in configuration cannot widen it. */
-export function parseOrigins(raw: string): string[] {
+export function parseOrigins(raw: string, variable = 'INLET_SLACK_WEBHOOK_ORIGINS'): string[] {
   return raw
     .split(',')
     .map((entry) => entry.trim())
@@ -409,9 +440,27 @@ export function parseOrigins(raw: string): string[] {
       try {
         return new URL(entry).origin;
       } catch {
-        throw new Error(`INLET_SLACK_WEBHOOK_ORIGINS contains an invalid origin: ${entry}`);
+        throw new Error(`${variable} contains an invalid origin: ${entry}`);
       }
     });
+}
+
+/** FD-034: exact origins, over HTTPS but for this machine. One that could never match is refused at start, not found out later. */
+function parseWebhookOrigins(raw: string): string[] {
+  const origins = parseOrigins(raw, 'INLET_WEBHOOK_ORIGINS');
+  const wrong = origins.find((origin) => origin.includes('*') || !isWebhookAddress(origin));
+  if (wrong !== undefined) throw new Error(`INLET_WEBHOOK_ORIGINS holds ${wrong === 'null' ? 'an entry without https://' : wrong}. Give exact origins such as https://hooks.example.com, separated by commas; a wildcard matches nothing.`);
+  return origins;
+}
+
+/** EM-246: names and no addresses. The host of the interface among them would shut everybody out of it. */
+function parseLinkDomains(raw: string, publicUrl: string): string[] {
+  return raw.split(',').map((entry) => entry.trim()).filter((entry) => entry !== '').map((entry) => {
+    const host = domainToAscii(entry);
+    if (host === null) throw new Error(`INLET_EMAIL_LINK_DOMAINS holds ${entry}. Give host names such as links.example.com, separated by commas, without https://, a port or a path.`);
+    if (host === new URL(publicUrl).hostname) throw new Error(`INLET_EMAIL_LINK_DOMAINS holds ${host}, the host of INLET_PUBLIC_URL. A link domain serves links and pages alone, so nobody could sign in there.`);
+    return host;
+  });
 }
 
 export function parseTrustProxy(raw: string): boolean | number | string[] {

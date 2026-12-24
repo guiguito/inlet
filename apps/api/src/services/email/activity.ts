@@ -12,7 +12,11 @@ import { actorOf } from '../config-databases.js';
 export const EMAIL_ACTIVITY_KINDS = [
   'tracking_changed', 'retention_changed', 'key_sending_changed', 'key_limits_changed', 'member_invited', 'contacts_batch', 'contact_deleted', 'list_deleted', 'suppression_lifted',
   'connection_added', 'connection_changed', 'connection_deleted', 'connection_paused', 'connection_resumed', 'stream_assigned', 'sender_created', 'sender_changed', 'sender_deleted', 'test_sent', 'diagnostic_sent',
-  'contacts_bulk', 'import_finished', 'import_failed',
+  'contacts_bulk', 'import_finished', 'import_failed', 'confirmation_published',
+  'webhook_created', 'webhook_changed', 'webhook_secret_rotated', 'webhook_paused', 'webhook_resumed', 'webhook_disabled', 'webhook_deleted',
+  'domain_added', 'domain_changed', 'domain_paused', 'domain_resumed', 'domain_deleted', 'link_domain_changed', 'provider_suppressions_read',
+  'guard_limits_changed', 'warmup_started', 'warmup_changed', 'warmup_ended',
+  'restore_released',
 ] as const;
 
 export type EmailActivityKind = (typeof EMAIL_ACTIVITY_KINDS)[number];

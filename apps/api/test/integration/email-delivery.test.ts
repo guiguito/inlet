@@ -172,8 +172,9 @@ describe('email delivery', () => {
       const [contact] = await h.ctx.db.select().from(emailContacts);
       expect((await call('PATCH', `/contacts/${contact!.id}`, { address: 'new@example.org' })).statusCode).toBe(200);
       await deliver(h.ctx);
-      expect(fake.accepted.map(({ to }) => to.address)).toEqual(['new@example.org']);
-      expect((await messagesOf(h.ctx, id))[0]).toMatchObject({ recipientDomain: 'example.org', state: 'accepted' });
+      // And one that asks the new address to confirm the list with double opt-in.
+      expect(fake.accepted.map(({ to }) => to.address)).toEqual(['new@example.org', 'new@example.org']);
+      expect((await messagesOf(h.ctx, id)).find(({ stream }) => stream === 'service')).toMatchObject({ recipientDomain: 'example.org', state: 'accepted' });
       await consistent();
     });
   });

@@ -19,7 +19,7 @@ const edition = z.object({
   text: z.string().optional().describe('The body in the format text.'),
   plainText: z.string().optional().describe('A plain-text part written by hand. Left out, it is derived from the body.'),
 });
-const content = z.record(z.string(), edition).describe('By language: {"en": {"subject": "…", "preheader": "…", "markdown": "…"}}. Every language, since what is left out is removed.');
+export const content = z.record(z.string(), edition).describe('By language: {"en": {"subject": "…", "preheader": "…", "markdown": "…"}}. Every language, since what is left out is removed.');
 const kind = z.enum(['transactional', 'service', 'marketing', 'confirmation']).optional().describe('What the message is for; transactional when left out. It decides which tags mean something, and the footer.');
 const look = {
   senderId: z.string().optional().describe('Left out: the default sender.'),

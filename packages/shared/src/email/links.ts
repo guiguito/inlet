@@ -6,7 +6,7 @@ import { isControl, isLinkTag, type ContentProblem, type Mark, type ProblemCode,
 
 /** One link of a compiled template. Its position in `links` is what a tracked address is stored under. */
 export interface TemplateLink {
-  /** As its author wrote it, tags included. */
+  /** As its author wrote it when it holds tags; otherwise as the message holds it, so that tracked or not it leads to one place. */
   address: string;
   /**
    * EM-252: false for an address that holds a merge tag, for Inlet's own links, for `mailto:` and
@@ -131,7 +131,7 @@ export function linkParts(address: Address, book: LinkBook, untracked: boolean, 
       text: (before, after) => [{ ...whole, in: 'text', before, after }],
     };
   }
-  book.links.push({ address: address.written, trackable: address.trackable && !untracked });
+  book.links.push({ address: address.trackable ? address.text.join('') : address.written, trackable: address.trackable && !untracked });
   return {
     html: [` ${attribute}="`, { link, in: 'html', parts: address.html as Part[] }, '"'],
     text: (before, after) => [before, { link, in: 'text', parts: address.text as Part[] }, after],

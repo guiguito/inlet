@@ -12,10 +12,10 @@ import { recordEmailActivity } from './activity.js';
 import { requestProof } from './consent.js';
 import { contactFilterSchema, contactsMatching } from './contacts-read.js';
 import { contactTransaction } from './contacts-transaction.js';
-import { changeContact, contactsRemoved, removeContact } from './contacts.js';
-import { refuseConfirmations } from './imports.js';
+import { changeContact, contactsRemoved, removeContact, type WrittenBy } from './contacts.js';
 import { findList } from './lists.js';
 import { boundedRead } from './segment-sql.js';
+import { assertConfirmations, wouldBeAskedSql } from './sending-to-many.js';
 
 /**
  * One change to many contacts (EM-022, EM-024): those selected, or all that a filter matches. The first
@@ -33,7 +33,7 @@ const stated = z.string().trim().min(1).max(500);
 const list = z.string().min(1).max(100).describe('The ID or the key of a list.');
 export const bulkActionSchema = z.discriminatedUnion('do', [
   z.strictObject({ do: z.enum(['add_tags', 'remove_tags']), tags: tagsSchema.refine((tags) => tags.length > 0, 'Give at least one tag.') }),
-  z.strictObject({ do: z.literal('subscribe'), list, consent: stated.describe('Where these people agreed, in your words: kept as the proof on each, since nobody is asked to confirm (EM-018).') }),
+  z.strictObject({ do: z.literal('subscribe'), list, consent: stated.optional().describe('Where these people agreed, in your words: kept as the proof on each (EM-018). Needed unless `sendConfirmations` asks each of them.') }),
   z.strictObject({ do: z.literal('unsubscribe'), list }).describe('They asked you to leave: only they can come back.'),
   z.strictObject({ do: z.literal('take_off'), list }).describe('A correction of yours: they can be put back.'),
   z.strictObject({ do: z.literal('delete') }),
@@ -45,9 +45,12 @@ export const bulkSchema = z
     action: bulkActionSchema,
     confirmContactCount: z.int().min(0).optional().describe('The number the first request answered. Without it nothing is changed.'),
     cursor: z.string().max(2_000).optional().describe('The `nextCursor` of the previous batch, with the same body.'),
-    sendConfirmations: z.boolean().optional().describe('Not available yet: a bulk action sends nothing.'),
+    sendConfirmations: z.boolean().optional().describe('EM-024, of `subscribe`: in place of `consent`, ask each person to confirm by message. A sending to many: state its number in `confirmRecipientCount`.'),
+    confirmRecipientCount: z.int().min(0).optional().describe('EM-151: the `recipients` of the first request.'),
   })
-  .refine((body) => (body.contactIds === undefined) !== (body.filter === undefined), 'Send `contactIds` or `filter`, one of the two.');
+  .refine((body) => (body.contactIds === undefined) !== (body.filter === undefined), 'Send `contactIds` or `filter`, one of the two.')
+  .refine((body) => !body.sendConfirmations || body.action.do === 'subscribe', { path: ['sendConfirmations'], message: 'Only `subscribe` asks people to confirm.' })
+  .refine((body) => body.action.do !== 'subscribe' || (body.action.consent === undefined) === Boolean(body.sendConfirmations), { path: ['action', 'consent'], message: 'Say in `consent` where these people agreed, or ask each of them with `sendConfirmations`: one of the two.' });
 type BulkInput = z.infer<typeof bulkSchema>;
 type Action = BulkInput['action'];
 
@@ -69,6 +72,8 @@ type Cursor = z.infer<typeof cursorSchema>;
 
 export type BulkAnswer = {
   contacts: number;
+  /** EM-151: with `sendConfirmations`, those who would receive a message now. */
+  recipients: number | null;
   /** False: the count was answered and nothing changed. */
   started: boolean;
   changed: number;
@@ -90,9 +95,9 @@ async function meaningOf(db: Db, database: EmailDatabaseRow, principal: Principa
   return { target, signed: [actorOf(principal), target, list, segment?.definition ?? null] };
 }
 
-function sign(database: EmailDatabaseRow, { contactIds, filter, action, confirmContactCount }: BulkInput, meaning: unknown, { mac: _, ...cursor }: Omit<Cursor, 'mac'> & { mac?: string }): string {
+function sign(database: EmailDatabaseRow, { contactIds, filter, action, confirmContactCount, sendConfirmations, confirmRecipientCount }: BulkInput, meaning: unknown, { mac: _, ...cursor }: Omit<Cursor, 'mac'> & { mac?: string }): string {
   const sorted = (fields: object | undefined) => fields && Object.entries(fields).sort(([a], [b]) => (a < b ? -1 : 1));
-  return createHmac('sha256', database.signingSecret).update(`bulk:${JSON.stringify([database.id, contactIds, sorted(filter), sorted(action), confirmContactCount, meaning, sorted(cursor)])}`).digest('base64url');
+  return createHmac('sha256', database.signingSecret).update(`bulk:${JSON.stringify([database.id, contactIds, sorted(filter), sorted(action), confirmContactCount, sendConfirmations, confirmRecipientCount, meaning, sorted(cursor)])}`).digest('base64url');
 }
 
 const badCursor = () => apiError('validation_failed', 'The cursor is not one the previous batch of this request gave you, or its segment or list has changed since. Send the same body with it, or begin again without it and confirm the number.', [{ path: 'cursor', code: 'invalid', message: 'Pass the nextCursor of the previous batch.' }]);
@@ -112,8 +117,7 @@ const figuresSchema = z.object({ changed: z.int(), unchanged: z.int(), refused: 
 
 /** The caller has checked the role: a Creator, and for `delete` an Admin (7.2). */
 export async function bulkEdit(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, input: BulkInput): Promise<BulkAnswer> {
-  refuseConfirmations(input.sendConfirmations);
-  const { action, confirmContactCount: confirmed } = input;
+  const { action, confirmContactCount: confirmed, sendConfirmations: confirm = false, confirmRecipientCount } = input;
   const { target, signed } = await meaningOf(ctx.db, database, principal, input);
   let run = readRun(database, input, signed);
   const began = run ? new Date(run.began) : new Date(ctx.now());
@@ -125,24 +129,29 @@ export async function bulkEdit(ctx: AppContext, database: EmailDatabaseRow, prin
 
   if (!run) {
     const contacts = await boundedRead(ctx, async (tx) => tx.$count(emailContacts, await matching(tx)));
-    const none = { contacts, started: false, changed: 0, unchanged: 0, refused: 0, refusals: [], nextCursor: null };
+    const recipients = confirm
+      ? await boundedRead(ctx, async (tx) => tx.$count(emailContacts, and(await matching(tx), wouldBeAskedSql(database.id, { key: sql`${emailContacts.addressNormalized}`, hash: sql`${emailContacts.addressHash}`, listId: target! }))))
+      : null;
+    const none = { contacts, recipients, started: false, changed: 0, unchanged: 0, refused: 0, refusals: [], nextCursor: null };
     if (confirmed === undefined) return none;
     if (confirmed !== contacts) {
       throw apiError('recipient_count_mismatch', `This now concerns ${contacts.toLocaleString('en-US')} contacts, not ${confirmed.toLocaleString('en-US')}. Nothing was changed. Check, then send \`confirmContactCount: ${contacts}\`.`, [{ path: 'confirmContactCount', code: 'recipient_count_mismatch', message: String(contacts) }]);
     }
+    if (recipients !== null) assertConfirmations(ctx, database, principal, confirmRecipientCount, recipients);
     if (contacts === 0) return { ...none, started: true };
-    const entry = await recordEmailActivity(ctx.db, { databaseId: database.id, kind: 'contacts_bulk', principal, ...(target ? { subjectId: target } : {}), details: { action: action.do, contacts, changed: 0, unchanged: 0, refused: 0, finished: false } });
+    const entry = await recordEmailActivity(ctx.db, { databaseId: database.id, kind: 'contacts_bulk', principal, ...(target ? { subjectId: target } : {}), details: { action: action.do, contacts, ...(recipients === null ? {} : { confirmations: recipients }), changed: 0, unchanged: 0, refused: 0, finished: false } });
     run = { run: entry, began: began.toISOString(), at: '0001-01-01 00:00:00+00', id: '', done: 0, refused: 0 };
   }
 
   const { run: entry, at, id: afterId, done, refused: refusedBefore } = run;
   const cursorOf = (cursor: Omit<Cursor, 'mac'>) => Buffer.from(JSON.stringify({ ...cursor, mac: sign(database, input, signed, cursor) }), 'utf8').toString('base64url');
   const contacts = confirmed!;
+  const recipients = confirmRecipientCount ?? null;
   const ofRun = and(eq(emailActivity.id, entry), eq(emailActivity.emailDatabaseId, database.id), eq(emailActivity.kind, 'contacts_bulk'));
   const [kept] = await ctx.db.select({ details: emailActivity.details }).from(emailActivity).where(ofRun);
   const { finished, ...final } = figuresSchema.parse(kept?.details);
   // An answer that was lost, asked for again: whoever matches by now was not in the number.
-  if (finished) return { contacts, started: true, ...final, refusals: [], nextCursor: null };
+  if (finished) return { contacts, recipients, started: true, ...final, refusals: [], nextCursor: null };
   const rows = await boundedRead(ctx, async (tx) =>
     tx
       .select({ id: emailContacts.id, at: sql<string>`${emailContacts.createdAt}::text` })
@@ -171,7 +180,7 @@ export async function bulkEdit(ctx: AppContext, database: EmailDatabaseRow, prin
       // As many as were confirmed have been changed already, by batches asked for twice.
       if (more || final.changed + changed >= contacts) break;
       try {
-        const outcome = await contactTransaction(ctx, (tx) => applyTo(tx, database, id, action, target, proof));
+        const outcome = await contactTransaction(ctx, (tx) => applyTo(tx, database, id, action, target, { proof, many: true, confirm }));
         if (outcome === 'removed') contactsRemoved(database.id, 1);
         if (outcome !== 'unchanged') changed += 1;
       } catch (error) {
@@ -187,10 +196,10 @@ export async function bulkEdit(ctx: AppContext, database: EmailDatabaseRow, prin
   }
   const last = rows[dealt - 1];
   const { finished: _, ...figures } = await record();
-  return { contacts, started: true, ...figures, refusals, nextCursor: more && last ? cursorOf({ run: entry, began: run.began, at: last.at, id: last.id, done: done + dealt, refused: refusedBefore + refused }) : null };
+  return { contacts, recipients, started: true, ...figures, refusals, nextCursor: more && last ? cursorOf({ run: entry, began: run.began, at: last.at, id: last.id, done: done + dealt, refused: refusedBefore + refused }) : null };
 }
 
-async function applyTo(tx: Db, database: EmailDatabaseRow, contactId: string, action: Action, listId: string | null, proof: ReturnType<typeof requestProof>): Promise<'changed' | 'unchanged' | 'removed'> {
+async function applyTo(tx: Db, database: EmailDatabaseRow, contactId: string, action: Action, listId: string | null, by: WrittenBy): Promise<'changed' | 'unchanged' | 'removed'> {
   const [contact] = await tx.select().from(emailContacts).where(and(eq(emailContacts.id, contactId), eq(emailContacts.emailDatabaseId, database.id))).for('update');
   // Deleted since the batch was read.
   if (!contact) return 'unchanged';
@@ -198,12 +207,11 @@ async function applyTo(tx: Db, database: EmailDatabaseRow, contactId: string, ac
     await removeContact(tx, contact);
     return 'removed';
   }
-  const by = { proof, many: true };
   const states = { subscribe: 'subscribed', unsubscribe: 'unsubscribed', take_off: 'removed' } as const;
   const { outcome, subscriptions } =
     'tags' in action
       ? await changeContact(tx, database, contact, { tags: action.do === 'add_tags' ? { add: action.tags } : { remove: action.tags } }, by)
-      : await changeContact(tx, database, contact, { subscriptions: [{ list: listId!, state: states[action.do], ...('consent' in action ? { consent: action.consent } : {}) }] }, by);
+      : await changeContact(tx, database, contact, { subscriptions: [{ list: listId!, state: states[action.do], ...('consent' in action && action.consent !== undefined ? { consent: action.consent } : {}) }] }, by);
   const refused = subscriptions[0]?.error;
   if (refused) throw apiError(refused.code, refused.message);
   return outcome === 'unchanged' ? 'unchanged' : 'changed';

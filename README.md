@@ -201,7 +201,7 @@ runtime, and [docs/API.md](docs/API.md) to call the HTTP API directly instead.
 | Remote config and flags | Reviewed versions, rollouts, splits | Yes | Feature flags | LaunchDarkly, Unleash |
 | One identity across all of it | Yes | Partly | Yes | No |
 | Electron and Node | Yes | No | Node | Varies |
-| An agent that reads and acts | MCP, 176 tools | — | MCP | Varies |
+| An agent that reads and acts | MCP, 193 tools | — | MCP | Varies |
 | What you run | One container, PostgreSQL, S3; ClickHouse for analytics | Nothing | Nothing, or ClickHouse, Kafka, Redis and PostgreSQL | Several products |
 | Price | Free, MIT | Free | Free tier, then usage | Several bills |
 
@@ -218,7 +218,7 @@ and operable by an agent.
   Crash messages are redacted before they leave the device. The request address becomes a
   country and is discarded.
 - **Consent first.** Every analytics snippet starts disabled and turns on in your consent
-  callback. An Admin erases an installation or a user ID across every database of a project
+  callback. An Admin erases an installation, a user ID or an email address across every database of a project
   in one step.
 - **Nothing lost, nothing doubled.** Submissions go through an intent with a documented retry
   contract, Slack notifications are queued in the same transaction as the data, and the SDK's

@@ -43,7 +43,8 @@ export const importStartSchema = z.object({
   reason: z.enum(REASONS).default('manual').describe('For a file of suppressions without a `status` column.'),
   tags: tagsSchema.default([]).describe('Added to every contact of the file, so that it can be found again.'),
   trackingConsent: stated.optional().describe('Where the people of the `tracking` column agreed to be tracked individually (EM-251).'),
-  sendConfirmations: z.boolean().optional().describe('Not available yet: an import sends nothing.'),
+  sendConfirmations: z.boolean().optional().describe('EM-024: in place of `consent`, ask each person the file would subscribe to confirm by message. A sending to many: state its number in `confirmRecipientCount`.'),
+  confirmRecipientCount: z.int().min(0).optional().describe('EM-151: how many people would receive a confirmation now. Left out or wrong, `recipient_count_mismatch` gives the number, and nothing is started.'),
 });
 export type ImportStart = z.infer<typeof importStartSchema>;
 
@@ -54,6 +55,8 @@ export type ImportPlan = {
   reason: SuppressionReason;
   tags: string[];
   trackingConsent: string | null;
+  /** EM-024: people the file subscribes are asked to confirm. */
+  sendConfirmations?: boolean;
 };
 export type ImportCounts = { created: number; updated: number; unchanged: number; refused: number; leftAlone: number };
 
@@ -89,6 +92,8 @@ export function planImport(kind: 'contacts' | 'suppressions', start: ImportStart
   }
   if (kind === 'suppressions' && columns.some((one) => !SUPPRESSION_COLUMNS.includes(one.to))) throw invalid('columns', `The columns of a file of suppressions are ${SUPPRESSION_COLUMNS.join(', ')}.`);
 
+  if (kind === 'suppressions' && start.sendConfirmations) throw invalid('sendConfirmations', 'A file of suppressions subscribes nobody.');
+
   const listId = start.list === undefined ? null : findList(start.list, 'list');
   // Of the two, `list` would subscribe those whose own column says that they left.
   if (listId !== null && columns.some((one) => one.to === 'list' && one.list === listId)) {
@@ -110,12 +115,15 @@ export function planImport(kind: 'contacts' | 'suppressions', start: ImportStart
   if (kind === 'contacts') {
     if (has('note') || has('leftList')) throw invalid('columns', 'note and leftList are columns of a file of suppressions.');
     const consentNeeded = columns.some((one) => one.to === 'list') || listId !== null;
-    if (consentNeeded && start.consent === undefined) {
-      throw invalid('consent', 'This import may subscribe people. Say in `consent` where they agreed, such as "Sign-up form of example.com, 2024 to 2026". It is kept as the proof on each of them.');
+    if (start.sendConfirmations) {
+      if (start.consent !== undefined) throw invalid('consent', 'Either these people agreed already, which `consent` states, or `sendConfirmations` asks them. Send one of the two.');
+      if (!consentNeeded) throw invalid('sendConfirmations', 'This import subscribes nobody. Name a `list`, or a column about one.');
+    } else if (consentNeeded && start.consent === undefined) {
+      throw invalid('consent', 'This import may subscribe people. Say in `consent` where they agreed, such as "Sign-up form of example.com, 2024 to 2026". It is kept as the proof on each of them. Or ask each of them to confirm, with `sendConfirmations`.');
     }
     if (has('tracking') && start.trackingConsent === undefined) throw invalid('trackingConsent', 'Say in `trackingConsent` where these people answered about individual tracking.');
   }
-  return { listId, plan: { header: start.header, columns, statuses, reason: start.reason, tags: start.tags, trackingConsent: start.trackingConsent ?? null } };
+  return { listId, plan: { header: start.header, columns, statuses, reason: start.reason, tags: start.tags, trackingConsent: start.trackingConsent ?? null, ...(start.sendConfirmations ? { sendConfirmations: true } : {}) } };
 }
 
 // --- The proposal -----------------------------------------------------------
@@ -213,12 +221,12 @@ export class LineRefused extends Error {
 }
 
 /** The proof as the file has it, under the words the person who imports it stated (EM-018). */
-function proofOf(consent: string, cell: ConsentCell | null): Partial<Proof> {
+function proofOf(consent: string | null, cell: ConsentCell | null): Partial<Proof> {
   if (!cell) return { placement: consent };
   const before = [cell.placement, cell.source, cell.at].filter(Boolean).join(', ');
   const at = cell.requestedAt ? instantOf(cell.requestedAt) : null;
   return {
-    placement: before ? `${consent}. Before: ${before}` : consent,
+    placement: before ? [...(consent === null ? [] : [consent]), `Before: ${before}`].join('. ') : consent,
     ...(cell.wording ? { wording: cell.wording } : {}),
     ...(cell.wordingVersion ? { wordingVersion: cell.wordingVersion } : {}),
     ...(cell.language ? { language: cell.language } : {}),
@@ -332,7 +340,7 @@ export function readContactLine(plan: ImportPlan, listId: string | null, consent
   if (status && isReason(status)) suppressions.add(status);
   const state = plan.columns.some((one) => one.to === 'status') ? status : 'subscribed';
   if (listId !== null && state === 'subscribed' && suppressions.size > 0) leave('', 'The file says that this address is suppressed, so it was not subscribed.', 'recipient_suppressed');
-  else if (listId !== null && (state === 'subscribed' || state === 'unsubscribed' || state === 'pending')) subscriptions.push({ listId, state, since: null, proof: proofOf(consent!, null), alone: false });
+  else if (listId !== null && (state === 'subscribed' || state === 'unsubscribed' || state === 'pending')) subscriptions.push({ listId, state, since: null, proof: proofOf(consent, null), alone: false });
   // They left, and neither the file nor the person says what: nobody who left is written to.
   else if (state === 'unsubscribed') suppressions.add('unsubscribed_all');
   for (const [id, { state: said, since = null, consent: proof = null }] of perList) {
@@ -340,7 +348,7 @@ export function readContactLine(plan: ImportPlan, listId: string | null, consent
     const word = statusKey(said.cell);
     if (word !== 'subscribed' && word !== 'unsubscribed' && word !== 'pending') throw new LineRefused({ column: said.name, code: 'validation_failed', message: 'The state on a list is subscribed, unsubscribed or pending.' });
     if (subscriptions.some((one) => one.listId === id)) continue;
-    subscriptions.push({ listId: id, state: word, since, proof: proofOf(consent!, proof), alone: true });
+    subscriptions.push({ listId: id, state: word, since, proof: proofOf(consent, proof), alone: true });
   }
 
   const input = contactUpsertSchema.safeParse({ ...raw, ...(Object.keys(attributes).length > 0 ? { attributes } : {}), ...(tags.length > 0 ? { tags: { add: tags } } : {}) });

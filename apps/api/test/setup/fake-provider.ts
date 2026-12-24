@@ -1,5 +1,5 @@
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
-import { PROVIDER_EVENTS, type Capabilities, type CheckResult, type OutgoingMessage, type Outcome, type ProviderAdapter, type ProviderEvent, type SendOptions, type SendResult } from '../../src/services/email/providers/contract.js';
+import { PROVIDER_EVENTS, type Capabilities, type CheckResult, type DomainOperations, type OutgoingMessage, type Outcome, type ProviderAdapter, type ProviderEvent, type SendOptions, type SendResult, type SuppressionOperations } from '../../src/services/email/providers/contract.js';
 import { adapters } from '../../src/services/email/providers/registry.js';
 
 /**
@@ -38,6 +38,9 @@ export class FakeProvider {
   check: () => CheckResult = () => ({ state: 'ready', reasons: [], capabilities: this.capabilities });
   latencyMs = 0;
   missed: { eventId: string; payload: unknown }[] = [];
+  /** Set before a connection is first used, for a provider that has them. */
+  domains: DomainOperations | null = null;
+  suppressions: SuppressionOperations | null = null;
 
   use(change: Partial<Capabilities>): this {
     this.capabilities = { ...this.capabilities, ...change };
@@ -66,9 +69,11 @@ export class FakeProvider {
         { name: 'apiKey', label: 'API key', kind: 'text', store: 'credential', required: true },
         { name: 'signingSecret', label: 'Signing secret', kind: 'text', store: 'signingSecret' },
       ],
+      credentialSteps: ['Make a key at the fake provider.'],
       permissions: [{ feature: 'Send', permissions: ['send'] }],
       policy: '{"allow":["send"]}',
       eventAddressHelp: 'Post every event here.',
+      domainHelp: 'Verify it at the fake provider.',
     }),
     connect: ({ signingSecret }) => ({
       send: async (messages, options) => {
@@ -77,6 +82,8 @@ export class FakeProvider {
         if (this.latencyMs > 0) await new Promise((resolve) => setTimeout(resolve, this.latencyMs));
         return (await this.answer(call)) ?? this.accept(call);
       },
+      ...(this.domains ? { domains: this.domains } : {}),
+      ...(this.suppressions ? { suppressions: this.suppressions } : {}),
       checkConnection: async () => this.check(),
       readEvents: ({ headers, body, now }) => {
         const at = Number(headers['x-fake-time']);

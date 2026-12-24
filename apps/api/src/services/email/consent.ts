@@ -1,9 +1,11 @@
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import type { Db } from '../../db/index.js';
 import { emailConsentRecords, emailContacts, type EmailContactRow } from '../../db/schema.js';
 import { apiError } from '../../lib/errors.js';
 import type { Principal } from '../access.js';
 import { actorOf } from '../config-databases.js';
+import { forgetTracking } from './states.js';
+import { forgetUntoldClicks } from './webhook-events.js';
 
 /** Consent records (EM-034) and the choice about individual tracking (EM-251). */
 
@@ -51,8 +53,11 @@ export async function chooseTracking(tx: Db, contact: EmailContactRow, choice: '
 }
 
 /**
- * EM-251: what a withdrawal deletes, in its transaction. Piece 10 fills it: the individual opens
- * and clicks of the contact's messages and their events, and a `withdrawal` in
- * `email_pending_erasures` for the event store. Nothing is tracked individually before it.
+ * EM-251: what a withdrawal deletes, in its transaction: the individual opens and clicks of the contact's messages
+ * and their events, and the news of a click that no webhook has taken yet. Their copies in the event store go with a record that the worker of the copy reads.
  */
-async function forgetIndividualTracking(_tx: Db, _contact: EmailContactRow): Promise<void> {}
+async function forgetIndividualTracking(tx: Db, contact: EmailContactRow): Promise<void> {
+  await forgetTracking(tx, contact.id);
+  await forgetUntoldClicks(tx, contact);
+  await tx.execute(sql`insert into email_pending_erasures (email_database_key, kind, subject, created_at) select key, 'withdrawal', ${contact.id}, clock_timestamp() from email_databases where id = ${contact.emailDatabaseId}`);
+}

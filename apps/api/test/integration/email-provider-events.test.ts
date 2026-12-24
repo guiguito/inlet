@@ -84,6 +84,17 @@ describe('provider events', () => {
       expect((await post(bounce, { to: test.id })).statusCode).toBe(404);
     });
 
+    it('takes a refusal and a bounce whose words are cut through a character of two halves', async () => {
+      const words = `${'x'.repeat(1_999)}\u{1F600} and more`;
+      const bounced = await sent('ada@example.com');
+      await happens(event('bounced', bounced, { bounceClass: 'hard', diagnostic: words }));
+      expect(await read(bounced)).toMatchObject({ state: 'bounced', diagnostic: `${'x'.repeat(1_999)}\uFFFD` });
+      expect(await suppressed()).toEqual([expect.stringContaining('ada@example.com hard_bounce')]);
+      fake.answer = ({ messages }) => ({ outcomes: messages.map(() => ({ outcome: 'rejected', diagnostic: words })) });
+      expect(await read(await sent('eve@example.com'))).toMatchObject({ state: 'failed', diagnostic: `${'x'.repeat(1_999)}\uFFFD` });
+      await consistent();
+    });
+
     it('does nothing to a message of another database, whose reference the event names', async () => {
       const message = await sent('ada@example.com');
       const project = await createProject(h, 'Other');
@@ -121,6 +132,15 @@ describe('provider events', () => {
       const payload = JSON.stringify({ id: 'plain', type: 'informational' });
       expect((await h.app.inject({ method: 'POST', url: `/v1/email-provider-events/${connectionId}`, headers: { 'content-type': 'text/plain', ...signFakeEvent(FAKE_SECRET, payload) }, payload })).statusCode).toBe(200);
     });
+  });
+
+  it('tells an acceptance before the delivery that came while its answer was being written', async () => {
+    const message = await sent('ada@example.com');
+    const { acceptedAt } = await read(message);
+    await happens(event('delivered', message, { occurredAt: new Date(acceptedAt!.getTime() - 40).toISOString() }));
+    const { events, ...shown } = (await call('GET', `/messages/${message}`)).json() as { events: { type: string; occurredAt: string }[]; acceptedAt: string; deliveredAt: string };
+    expect(events.map(({ type }) => type)).toEqual(['accepted', 'delivered']);
+    expect([shown.acceptedAt < shown.deliveredAt, events[1]!.occurredAt]).toEqual([true, shown.deliveredAt]);
   });
 
   it('counts an event delivered five times once (EM-232, section 6)', async () => {
@@ -234,6 +254,47 @@ describe('provider events', () => {
       expect((await h.ctx.db.select().from(emailSuppressions))[0]!.note).toMatch(/5 soft bounces in a row/);
     });
 
+    it('a bounce that says nothing counts for nothing once the message was delivered, in both orders', async () => {
+      const unsure = (reference: string, diagnostic: string | null = 'Undetermined Undetermined') => event('bounced', reference, { bounceClass: 'undetermined', diagnostic });
+      const [after, before, alone, refused] = [await sent('after@example.com'), await sent('before@example.com'), await sent('alone@example.com'), await sent('refused@example.com')];
+      await happens(event('delivered', after));
+      await happens(unsure(after));
+      await happens(unsure(before));
+      expect(await read(before)).toMatchObject({ state: 'bounced', bounceClass: 'undetermined' });
+      await happens(event('delivered', before));
+      await happens(unsure(alone));
+      // It names a status: a refusal that came later.
+      await happens(event('delivered', refused));
+      await happens(unsure(refused, 'smtp; 550 5.0.0 refused'));
+      for (const message of [after, before]) {
+        expect(await read(message)).toMatchObject({ state: 'delivered', bounceClass: null, bouncedAt: null, diagnostic: null });
+        expect((await history(message)).sort()).toEqual(['accepted', 'delivered', 'informational']);
+      }
+      expect([await read(alone), await read(refused)]).toEqual([expect.objectContaining({ state: 'bounced', bounceClass: 'undetermined' }), expect.objectContaining({ state: 'bounced', bounceClass: 'soft', deliveredAt: expect.any(Date) })]);
+      const counters = await h.ctx.db.execute(sql`select sum(bounced_soft)::int as soft, sum(delivered)::int as delivered from email_counters where dimension = 'total'`);
+      expect(counters.rows).toEqual([{ soft: 2, delivered: 3 }]);
+      await consistent();
+    });
+
+    it('nor toward the five soft bounces that suppress, even when its delivery is heard of afterwards', async () => {
+      const unsure = async (address: string, day: number) => {
+        const message = await sent(address);
+        await happens(event('bounced', message, { bounceClass: 'undetermined' }));
+        await h.ctx.db.execute(sql`update email_messages set bounced_at = now() - make_interval(days => ${day}), created_at = now() - make_interval(days => ${day}) where id = ${message}`);
+        return message;
+      };
+      for (const day of [8, 6, 4, 2]) await unsure('away@example.com', day);
+      // The fifth came before the news of its delivery.
+      const fifth = await unsure('away@example.com', 0);
+      expect(await suppressed()).toEqual([]);
+      await happens(event('delivered', fifth));
+      await unsure('away@example.com', 0);
+      expect(await suppressed()).toEqual([]);
+      // One of which no delivery was ever heard counts as soft, from the next one on (EM-230).
+      for (const day of [9, 8, 6, 4, 2, 0]) await unsure('gone@example.com', day);
+      expect(await suppressed()).toEqual(['gone@example.com hard_bounce bounce']);
+    });
+
     it('an event about a deleted contact keeps the hash of its address and never the address (EM-057)', async () => {
       await call('POST', '/contacts', { address: 'gone@example.com' });
       const message = await sent('gone@example.com');
@@ -257,12 +318,12 @@ describe('provider events', () => {
       expect((await call('POST', '/messages', { to: 'ada@example.com', content })).statusCode).toBe(202);
     });
 
-    it('a refusal that names authentication stops the domain and suppresses nobody (EM-264)', async () => {
+    it('a refusal that names authentication suppresses nobody, and stops only marketing and service from the domain (EM-264)', async () => {
       const message = await sent('ada@outlook.com');
       await happens(event('bounced', message, { bounceClass: 'hard', diagnostic: '550 5.7.515 Access denied, sending domain mail.example.com does not meet the required authentication level' }));
       expect(await read(message)).toMatchObject({ state: 'failed', stateReason: 'authentication' });
       expect(await suppressed()).toEqual([]);
-      expect((await h.ctx.db.select().from(emailDomains))[0]).toMatchObject({ name: 'mail.example.com', pausedAt: expect.any(Date), state: 'verified' });
+      expect((await h.ctx.db.select().from(emailDomains))[0]).toMatchObject({ name: 'mail.example.com', pausedAt: null, bulkPausedAt: expect.any(Date), state: 'verified' });
       expect((await h.ctx.db.select().from(emailIncidents)).map(({ kind }) => kind)).toEqual(['domain']);
       await consistent();
     });

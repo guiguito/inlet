@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { newId } from '@inlet/shared';
 import type { NormalizedAddress, TemplateValues } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
@@ -6,8 +6,9 @@ import type { Db } from '../../db/index.js';
 import { emailConnections, emailLists, emailStreamAssignments, type EmailDatabaseRow, type EmailMessageRow } from '../../db/schema.js';
 import type { Principal } from '../access.js';
 import { actorOf } from '../config-databases.js';
-import { apiError } from '../../lib/errors.js';
+import { ApiError, apiError } from '../../lib/errors.js';
 import { lockEmailDatabase, TEST_MAIL_DOMAIN } from './databases.js';
+import { isHeld } from './hold.js';
 import { countKeyReach } from './key-ceilings.js';
 import { isSimulated } from './provider-clients.js';
 import { createMessage } from './states.js';
@@ -27,7 +28,7 @@ export type NewMessage = {
   /** Given when something had to know it first, as the files of its attachments do. */
   id?: string;
   /** Whose call caused it. Null for the person's own act on a public page, and for Inlet (EM-153). */
-  causedBy: Principal | null;
+  causedBy: Principal | ReturnType<typeof actorOf> | null;
   to: NormalizedAddress;
   recipientName?: string | null;
   contactId: string | null;
@@ -55,7 +56,16 @@ export type NewMessage = {
   /** Bound to one connection, for a diagnostic or a test. Otherwise its stream's, when it leaves (EM-201). */
   connectionId?: string;
   resendOf?: string | null;
+  /** Of a test: the contact whose values are in it. */
+  showsContactId?: string | null;
 };
+
+/** Its contact went between the reading and the writing. `sendMessage` begins again, once, and finds nobody. */
+export class ContactGone extends ApiError {
+  constructor() {
+    super('contact_conflict', 'The contact of this message was deleted while it was being prepared. Send the request again.');
+  }
+}
 
 const PRIORITY = { transactional: 1, service: 2, marketing: 3 } as const;
 
@@ -67,8 +77,15 @@ const PRIORITY = { transactional: 1, service: 2, marketing: 3 } as const;
 export async function queueMessage(ctx: AppContext, tx: Db, database: EmailDatabaseRow, message: NewMessage): Promise<{ id: string; state: 'queued' | 'skipped'; refusal: Refusal | null }> {
   await lockEmailDatabase(tx, database.id);
   const { to, stream, critical = false, listId = null } = message;
+  // EM-146: deleted or erased since the caller read it, with its name in the values. A new message, for somebody who is no contact, is for the caller to write.
+  const people = [...new Set([message.contactId, message.showsContactId].flatMap((one) => one ?? []))];
+  if (people.length > 0) {
+    const { rows } = await tx.execute(sql`select 1 from email_contacts where id = any(${sql.param(people)}::text[]) order by id for key share`);
+    if (rows.length < people.length) throw new ContactGone();
+  }
   const [refusal = null] = await refusalsFor(tx, database, [{ contactId: message.contactId, stream, critical, listId, addressNormalized: to.key }]);
-  const actor = message.causedBy ? actorOf(message.causedBy) : { userId: null, credentialId: null };
+  const by = message.causedBy;
+  const actor = by === null ? { userId: null, credentialId: null } : 'kind' in by ? actorOf(by) : by;
   // A test goes to members alone and has a limit of its own (EM-152).
   const counts = message.sendingKind !== 'test' && message.sendingKind !== 'diagnostic';
   if (!refusal && counts && stream === 'transactional' && actor.credentialId) await countKeyReach(ctx, tx, database, actor.credentialId, addressHash(database, to), critical);
@@ -109,6 +126,7 @@ export async function queueMessage(ctx: AppContext, tx: Db, database: EmailDatab
     causedByUserId: actor.userId,
     causedByCredentialId: actor.credentialId,
     resendOf: message.resendOf ?? null,
+    showsContactId: message.showsContactId ?? null,
     language: message.language,
     templateId: message.templateId ?? null,
     templateVersion: message.templateVersion ?? null,
@@ -129,7 +147,8 @@ export async function queueMessage(ctx: AppContext, tx: Db, database: EmailDatab
     state,
     stateReason: refusal?.reason ?? null,
     stateAt: now,
-    createdAt: now,
+    // Section 11: before or after the restore is told by this time, and the clock of a restored machine may be behind that of the backup.
+    createdAt: isHeld(ctx, database) && database.holdSince !== null && now <= database.holdSince ? new Date(database.holdSince.getTime() + 1) : now,
   });
   return { id, state, refusal };
 }

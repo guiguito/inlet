@@ -16,6 +16,7 @@ import {
   emailRetentionBounds,
   updateEmailDatabase,
 } from '../../services/email/databases.js';
+import { isHeld, readHold, releaseHold } from '../../services/email/hold.js';
 import { requireManagementPrincipal } from '../../services/principal.js';
 import { createDatabaseBodySchema, databaseIdParam, errorsFor, projectIdParam } from '../schemas.js';
 
@@ -54,8 +55,29 @@ export const emailDatabaseSchema = z.object({
   keySending: z.boolean().describe('EM-150: whether an API key, and so MCP, may cause mail to many people.'),
   keyLimits: keyLimitsSchema.describe('In force: the database’s own, or the deployment’s default.'),
   keyLimitMaximums: keyLimitsSchema.describe('FD-032: the most an Admin may set on this deployment.'),
+  hold: z.object({ label: z.string(), since: z.date().nullable() }).nullable().describe('Section 11: this email database was restored from a backup, and sends nothing until a signed-in Admin releases it. See GET …/hold. Null otherwise.'),
   createdAt: z.date(),
   updatedAt: z.date(),
+});
+
+const time = z.date().nullable();
+const holdSchema = z.object({
+  held: z.boolean(),
+  label: z.string().nullable().describe('INLET_EMAIL_HOLD of this server, to repeat at the release. Null when it is not set.'),
+  since: time.describe('When this server was first started under the label. What was staged before is marked `unknown` at the release; what was accepted after leaves then.'),
+  lastActivityAt: time.describe('The last sign of life in the backup: it was taken after this.'),
+  optOutsLostSince: time.describe('Unsubscribes, complaints and bounces after this are not known here.'),
+  waiting: z
+    .object({
+      stagedBefore: z.object({ transactional: z.int(), service: z.int(), marketing: z.int() }).describe('Messages that waited when the backup was taken. They may have left since.'),
+      inDoubt: z.int().describe('Messages whose outcome was awaited. They stay `unknown`, and none is repeated.'),
+      acceptedSince: z.int().describe('Messages accepted under the hold: they leave at the release.'),
+      webhooks: z.int().describe('Outbound webhooks that leave at the release, under the IDs they had: a receiver that has one already drops it.'),
+    })
+    .nullable(),
+  suppressionLists: z.array(z.object({ connectionId: z.string(), name: z.string(), state: z.enum(['reading', 'read', 'failed']), readAt: time, problem: z.string().nullable() })).describe('The provider’s list of each real connection, read again since the hold began. The release waits for those that are `reading`.'),
+  canRelease: z.boolean(),
+  notice: z.string().nullable(),
 });
 
 const createBodySchema = createDatabaseBodySchema.extend({
@@ -92,7 +114,7 @@ const deletionImpactSchema = z.object({
     .nullable()
     .describe('EM-005: marketing was sent in the last 60 days, and several countries require its unsubscribe links to work until this day; null otherwise.'),
   remainsAtProvider: z
-    .array(z.object({ connection: z.string(), kind: z.string(), name: z.string() }))
+    .array(z.object({ connectionId: z.string(), connection: z.string().describe('Its name, which two may share.'), kind: z.string(), name: z.string() }))
     .describe('EM-006: domains, webhooks and queues that stay at the mail provider, to be removed there.'),
   notice: z.string(),
 });
@@ -135,6 +157,7 @@ export function emailDatabaseRoutes(ctx: AppContext): FastifyPluginAsyncZod {
       keySending: row.keySending,
       keyLimits: effectiveEmailKeyLimits(row, ctx.env.limits),
       keyLimitMaximums: emailKeyLimitMaximums(ctx.env.limits),
+      hold: isHeld(ctx, row) ? { label: ctx.env.INLET_EMAIL_HOLD, since: row.holdSince } : null,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
     });
@@ -214,6 +237,45 @@ export function emailDatabaseRoutes(ctx: AppContext): FastifyPluginAsyncZod {
         const principal = await requireManagementPrincipal(ctx, request);
         const { database } = await requireEmailDatabase(ctx.db, principal, request.params.databaseId, changesEmailSettings(request.body) ? 'admin' : 'creator');
         return present(await updateEmailDatabase(ctx, database.id, principal, request.body));
+      },
+    );
+
+    app.get(
+      '/email-databases/:databaseId/hold',
+      {
+        schema: {
+          tags: ['Email databases'],
+          summary: 'Whether it is held after a restore, and what waits',
+          description: 'Email PRD section 11. Viewer or above. After a backup is restored, the server is started with `INLET_EMAIL_HOLD` at a new label, and no message and no webhook leaves until an Admin releases each email database. What to know before that: when the backup was last alive, what waits, and since when opt-outs are lost.',
+          params: databaseIdParam,
+          response: { 200: holdSchema, ...errorsFor(401, 403, 404) },
+        },
+      },
+      async (request) => {
+        const principal = await requireManagementPrincipal(ctx, request);
+        const { database } = await requireEmailDatabase(ctx.db, principal, request.params.databaseId, 'viewer');
+        return readHold(ctx, database);
+      },
+    );
+
+    app.post(
+      '/email-databases/:databaseId/hold/release',
+      {
+        schema: {
+          tags: ['Email databases'],
+          summary: 'Release it after a restore',
+          description:
+            'Email PRD section 11. A signed-in Admin, never a key. Messages that waited in the backup become `unknown`, and none of them leaves by itself: send a transactional one again with `POST …/messages/{messageId}/resend`. No batch in doubt is repeated. The suppression lists of the providers are read again. Then what was accepted since the restore leaves. `sending_state_conflict` when nothing is held, or while a suppression list is being read for the first time; `confirmation_mismatch` for another label. Asked for again, it goes on where it broke off, and changes nothing once it is done.',
+          params: databaseIdParam,
+          body: z.object({ label: z.string().max(64).describe('The label of the hold, from GET …/hold.') }),
+          response: { 200: holdSchema, ...errorsFor(400, 401, 403, 404, 409) },
+        },
+      },
+      async (request) => {
+        const principal = await requireManagementPrincipal(ctx, request);
+        const { database } = await requireEmailDatabase(ctx.db, principal, request.params.databaseId, 'admin');
+        await releaseHold(ctx, database.id, principal, request.body.label);
+        return readHold(ctx, (await requireEmailDatabase(ctx.db, principal, database.id, 'admin')).database);
       },
     );
 

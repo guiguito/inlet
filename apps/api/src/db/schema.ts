@@ -24,7 +24,7 @@ import {
   type FormDefinition,
   type StoredAnswers,
 } from '@inlet/shared';
-import { emailDatabases } from './schema-email.js';
+import { emailDatabases, emailIncidents } from './schema-email.js';
 import { cornerRadiusEnum, deliveryStatusEnum, roleEnum, scanStatusEnum, typefaceEnum } from './schema-enums.js';
 
 export * from './schema-enums.js';
@@ -64,6 +64,12 @@ export const deliveryKindEnum = pgEnum('inlet_delivery_kind', [
   'config_published',
   'config_rolled_back',
   'config_unpublished',
+  // Email EM-123: an incident of an email database, opened or over.
+  'email_connection_problem',
+  'email_domain_problem',
+  'email_transactional_guard',
+  'email_key_ceiling',
+  'email_webhook_disabled',
 ]);
 
 /** CR-026. */
@@ -549,6 +555,9 @@ export const slackNotifications = pgTable('slack_notifications', {
   username: text('username'),
   iconEmoji: text('icon_emoji'),
 
+  /** Email EM-121: what an email database does not announce. The kinds left out, so that a new one is announced. */
+  mutedKinds: text('muted_kinds').array().notNull().default(sql`'{}'::text[]`),
+
   // --- Delivery outcome, written by the worker (FR-169) ---
   lastDeliveryAt: timestamp('last_delivery_at', { withTimezone: true }),
   lastErrorAt: timestamp('last_error_at', { withTimezone: true }),
@@ -585,12 +594,13 @@ export const notificationDeliveries = pgTable(
     crashGroupId: text('crash_group_id').references(() => crashGroups.id, { onDelete: 'cascade' }),
     /** AN-192: the source of an `analytics_data_health` delivery; it goes with its incident. */
     analyticsIncidentId: integer('analytics_incident_id').references(() => analyticsIncidents.id, { onDelete: 'cascade' }),
+    /** Email EM-123: the source of an `email_*` delivery; it goes with its incident. */
+    emailIncidentId: text('email_incident_id').references(() => emailIncidents.id, { onDelete: 'cascade' }),
     /**
-     * AN-191: an `analytics_data_health` delivery announces the incident's resolution rather
-     * than its opening. Stored because the message is rendered at send time, when an opening
+     * AN-191, EM-123: the delivery announces the incident's end rather than its opening. Stored because the message is rendered at send time, when an opening
      * delivery held back by a Slack outage may meet an incident already resolved.
      */
-    analyticsResolution: boolean('analytics_resolution').notNull().default(false),
+    resolution: boolean('resolution').notNull().default(false),
     /** RC-080, FD-006: the source of a `config_*` delivery; it goes with its activity. */
     configActivityId: integer('config_activity_id').references(() => configActivity.id, { onDelete: 'cascade' }),
     /** The database whose Slack settings render and receive the message; `fdb_`, `cdb_`, `adb_`, `cfg_` or `eml_`. */
@@ -835,7 +845,7 @@ export const crashReports = pgTable(
 // what is small, mutable or needs a transaction (DECISIONS 31.2).
 // ---------------------------------------------------------------------------
 
-export const erasureKindEnum = pgEnum('inlet_erasure_kind', ['installation', 'user']);
+export const erasureKindEnum = pgEnum('inlet_erasure_kind', ['installation', 'user', 'address']);
 /** AN-169. */
 export const analyticsIncidentKindEnum = pgEnum('inlet_analytics_incident_kind', [
   'storage_cap_reached',

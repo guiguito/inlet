@@ -4,8 +4,11 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { InletClient, InletError } from './client.js';
 import { registerEmailAudienceTools } from './email-audience-tools.js';
 import { registerEmailContentTools } from './email-content-tools.js';
+import { registerEmailDomainTools } from './email-domain-tools.js';
 import { registerEmailMessageTools } from './email-message-tools.js';
 import { registerEmailPeopleTools } from './email-people-tools.js';
+import { registerEmailReportTools } from './email-report-tools.js';
+import { registerEmailWebhookTools } from './email-webhook-tools.js';
 
 /**
  * The Email tool surface (Email PRD 8.3, EM-154 to EM-156): the database tools of piece 2. Later
@@ -154,4 +157,10 @@ export function registerEmailTools(server: McpServer, client: InletClient): void
   registerEmailContentTools(server, client);
 
   registerEmailMessageTools(server, client);
+
+  registerEmailDomainTools(server, client);
+
+  registerEmailWebhookTools(server, client);
+
+  registerEmailReportTools(server, client);
 }

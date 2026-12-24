@@ -1,12 +1,14 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
 import { normalizeAddress } from '@inlet/shared/email';
-import { emailContacts, emailDatabases, emailLists, type EmailDatabaseRow, type EmailListRow } from '../../src/db/schema.js';
+import { emailContacts, emailDatabases, emailLists, emailMessages, type EmailDatabaseRow, type EmailListRow } from '../../src/db/schema.js';
 import type { Proof } from '../../src/services/email/consent.js';
 import { contactTransaction } from '../../src/services/email/contacts-transaction.js';
 import { runImports } from '../../src/services/email/imports.js';
 import { leaveByLink, leaveEverything, personJoins, personLeaves } from '../../src/services/email/subscriptions.js';
 import { addressHash, readRefusal, refusalsFor, refusalSql, suppressAddress, type Recipient } from '../../src/services/email/suppressions.js';
+import { confirmSecret } from '../../src/services/email/public-tokens.js';
+import { press } from '../setup/public.js';
 import { createHarness, type Harness } from '../setup/harness.js';
 import { asAdmin, createProject, errorCode } from '../setup/api.js';
 
@@ -30,7 +32,7 @@ const USERS = ['u1', 'u2'];
 const REASONS = ['hard_bounce', 'complaint', 'manual', 'unsubscribed_all'];
 
 type State = 'pending' | 'subscribed' | 'unsubscribed';
-type Person = { at: number; before: number[]; userId: string | null; subs: Record<string, State>; paused: boolean; id: string };
+type Person = { at: number; before: number[]; userId: string | null; subs: Record<string, State>; paused: boolean; id: string; /** EM-032: the lists somebody else asked them to come back to, less than 30 days ago. */ asked: string[] };
 type List = { id: string; key: string; doubleOptIn: boolean; also: string[] };
 type Wish = { list: string; state: State | 'removed'; consent?: string; askAgain?: boolean };
 type Write = { at?: number; userId?: string; changeAddress?: boolean; moveUserId?: boolean; subscriptions: Wish[] };
@@ -48,10 +50,32 @@ class Model {
   /** EM-057: what each address left or is suppressed for. */
   out: string[][] = ADDRESSES.map(() => []);
   lists: List[] = [];
+  /** EM-035: the confirmations queued, in their order. None leaves here, so an address with one that waits is asked no more. */
+  sent: { person: Person; at: number; list: string; waits: boolean; open: boolean }[] = [];
+
+  /** EM-032, EM-035: `returning` is the team asking somebody who left. */
+  ask(person: Person, list: string, returning: boolean) {
+    if (returning && person.asked.includes(list)) throw new Refused('contact_unsubscribed');
+    if (this.sent.some(({ at, waits }) => at === person.at && waits)) return;
+    this.sent.push({ person, at: person.at, list, waits: true, open: true });
+    if (returning) person.asked.push(list);
+  }
+  /** The contact is deleted, or moves: what waits does not leave, and its link is dead. */
+  silence(person: Person) {
+    for (const one of this.sent) if (one.person === person && one.open) Object.assign(one, { waits: false, open: false });
+    for (const one of this.sent) if (one.person === person) one.waits = false;
+  }
+  /** EM-035: a press on the page of a confirmation, whose link works once, while it is still asked. */
+  confirm(one: Model['sent'][number]) {
+    const list = this.lists.find(({ id }) => id === one.list);
+    if (!one.open || !list || !['pending', 'unsubscribed'].includes(one.person.subs[one.list] ?? '')) return;
+    one.open = false;
+    this.joins(one.person, list);
+  }
 
   /** All or nothing: a refusal leaves the model as it was. */
   attempt(act: () => string[] | void): string[] {
-    const before = structuredClone({ people: this.people, out: this.out });
+    const before = structuredClone({ people: this.people, out: this.out, sent: this.sent });
     try {
       return act() ?? ['ok'];
     } catch (error) {
@@ -83,10 +107,16 @@ class Model {
   }
   move(person: Person, to: number) {
     for (const what of this.out[person.at]!) if (what !== 'hard_bounce') this.add(to, what);
+    this.silence(person);
     person.before = [...person.before, person.at].filter((at) => at !== to);
     person.at = to;
     this.takeBack(person);
-    for (const { id, doubleOptIn } of this.lists) if (doubleOptIn && person.subs[id] === 'subscribed') person.subs[id] = 'pending';
+    const reachable = [null, 'unsubscribed_all'].includes(this.reason(to));
+    for (const { id, doubleOptIn } of this.lists) {
+      if (!doubleOptIn || !['subscribed', 'pending'].includes(person.subs[id] ?? '')) continue;
+      person.subs[id] = 'pending';
+      if (reachable) this.ask(person, id, false);
+    }
   }
 
   subscribed(person: Person, list: List, confirmed: boolean, many: boolean) {
@@ -94,7 +124,10 @@ class Model {
     for (const other of this.lists.filter(({ id }) => list.also.includes(id))) {
       if (this.out[person.at]!.includes(other.id) || person.subs[other.id] === 'subscribed') continue;
       if (confirmed || !other.doubleOptIn) person.subs[other.id] = 'subscribed';
-      else if (!many) person.subs[other.id] = 'pending';
+      else if (!many) {
+        person.subs[other.id] = 'pending';
+        this.ask(person, other.id, false);
+      }
     }
   }
   joins(person: Person, list: List) {
@@ -108,16 +141,24 @@ class Model {
     const list = this.lists.find((one) => one.id === id);
     if (!list) throw new Refused('not_found');
     if (state === 'unsubscribed') return this.leave(person, id);
-    if (state === 'removed') return void (person.subs[id] === 'unsubscribed' || delete person.subs[id]);
+    if (state === 'removed') {
+      if (person.subs[id] !== 'unsubscribed') {
+        delete person.subs[id];
+        person.asked = person.asked.filter((one) => one !== id);
+      }
+      return;
+    }
     if (person.subs[id] === 'subscribed') return;
     const reason = this.reason(person.at);
     if (reason !== null && reason !== 'unsubscribed_all') throw new Refused('recipient_suppressed');
     if (person.subs[id] === 'unsubscribed' || reason !== null) {
       if (!askAgain || many) throw new Refused('contact_unsubscribed');
       person.subs[id] ??= 'pending';
+      this.ask(person, id, true);
     } else if (list.doubleOptIn && consent === undefined) {
       if (many) throw new Refused('validation_failed');
       person.subs[id] = 'pending';
+      this.ask(person, id, false);
     } else this.subscribed(person, list, consent !== undefined, many);
   }
 
@@ -133,7 +174,7 @@ class Model {
     }
     if (!person) {
       if (at === undefined) throw new Refused('not_found');
-      person = { at, before: [], userId: null, subs: {}, paused: false, id: id() };
+      person = { at, before: [], userId: null, subs: {}, paused: false, id: id(), asked: [] };
       this.people.push(person);
       this.takeBack(person);
     }
@@ -267,7 +308,7 @@ describe('consent, against a model of its rules', () => {
       const who = model.people.length > 0 ? pick(model.people) : null;
       const at = Math.floor(next() * ADDRESSES.length);
       const list = pick(model.lists);
-      const kind = pick(['write', 'write', 'write', 'batch', 'patch', 'patch', 'patch', 'delete', 'joins', 'joins', 'leaves', 'leaves', 'leaves all', 'link', 'link', 'reported', 'provider', 'suppress', 'lift', 'lift', 'pause', 'list', 'import', 'import', 'bulk']);
+      const kind = pick(['write', 'write', 'write', 'batch', 'patch', 'patch', 'patch', 'delete', 'joins', 'joins', 'leaves', 'leaves', 'leaves all', 'link', 'link', 'confirm', 'confirm', 'reported', 'provider', 'suppress', 'lift', 'lift', 'pause', 'list', 'import', 'import', 'bulk']);
       if (kind === 'write' || (who === null && !['link', 'reported', 'suppress', 'lift', 'list', 'provider', 'batch', 'import'].includes(kind))) {
         const input = { ...change(), ...(chance(0.3) ? { changeAddress: true } : chance(0.3) ? { moveUserId: true } : {}) };
         if (input.at === undefined) input.userId ??= pick(USERS);
@@ -306,8 +347,21 @@ describe('consent, against a model of its rules', () => {
         const input = { ...change(), at, ...(chance(0.3) ? { moveUserId: true } : {}) };
         return ['patch', [who!.id, input], () => call('PATCH', `/contacts/${who!.id}`, body(input)), () => model.patch(who!, input)];
       }
-      if (kind === 'delete') return ['delete', who!.id, () => call('DELETE', `/contacts/${who!.id}`), () => void (model.people = model.people.filter((one) => one !== who))];
+      if (kind === 'delete') return ['delete', who!.id, () => call('DELETE', `/contacts/${who!.id}`), () => {
+        model.silence(who!);
+        model.people = model.people.filter((one) => one !== who);
+      }];
       const done = (work: Promise<unknown>) => work.then(() => ['ok']);
+      if (kind === 'confirm' && model.sent.length > 0) {
+        const nth = Math.floor(next() * model.sent.length);
+        const server = async () => {
+          const message = (await h.ctx.db.select({ id: emailMessages.id }).from(emailMessages).where(sql`${emailMessages.emailDatabaseId} = ${databaseId} and ${emailMessages.sendingKind} = 'confirmation'`).orderBy(emailMessages.createdAt))[nth];
+          const answer = await press(h.app, `/e/c/${confirmSecret(database, message!.id)}`, { act: 'confirm' });
+          if (![200, 404, 410].includes(answer.statusCode)) throw new Error(answer.body);
+          return ['ok'];
+        };
+        return ['confirm', nth, server, () => model.confirm(model.sent[nth]!)];
+      }
       if (kind === 'joins') return ['joins', [who!.id, list.key], async () => done(person(who!, async (tx, contact) => personJoins(tx, { database, contact, list: await listRow(list.id), proof: PERSON }))), () => model.joins(who!, list)];
       if (kind === 'leaves') return ['leaves', [who!.id, list.key], async () => done(person(who!, async (tx, contact) => personLeaves(tx, { database, contact, list: await listRow(list.id), proof: PERSON }))), () => model.leave(who!, list.id)];
       if (kind === 'leaves all') return ['leaves all', who!.id, () => done(person(who!, (tx, contact) => leaveEverything(tx, database, contact, PERSON))), () => model.leaveAll(who!)];
@@ -355,7 +409,10 @@ describe('consent, against a model of its rules', () => {
         }, () => {
           model.lists = model.lists.filter((one) => one !== list);
           for (const one of model.lists) one.also = one.also.filter((id) => id !== list.id);
-          for (const one of model.people) delete one.subs[list.id];
+          for (const one of model.people) {
+            delete one.subs[list.id];
+            one.asked = one.asked.filter((id) => id !== list.id);
+          }
         }];
       }
       const reason = pick(['manual', 'manual', 'unsubscribed_all'] as const);
@@ -382,6 +439,8 @@ describe('consent, against a model of its rules', () => {
       }
       const out = await h.ctx.db.execute<{ hash: string; subject: string }>(sql`select address_hash as hash, subject from email_opt_outs where email_database_id = ${databaseId}`);
       expect(out.rows.map(({ hash, subject }) => `${hashes.indexOf(hash)} ${subject}`).sort(), where()).toEqual(model.out.flatMap((subjects, at) => subjects.map((subject) => `${at} ${subject}`)).sort());
+      const waiting = await h.ctx.db.execute<{ hash: string }>(sql`select address_normalized as hash from email_messages where email_database_id = ${databaseId} and sending_kind = 'confirmation' and state = 'queued'`);
+      expect(waiting.rows.map(({ hash }) => ADDRESSES.findIndex(([address]) => normalizeAddress(address)!.key === hash)).sort(), `confirmations ${where()}`).toEqual(model.sent.filter(({ waits }) => waits).map(({ at }) => at).sort());
       const daily = await h.ctx.db.execute<{ id: string; net: number }>(sql`select list_id as id, sum(subscribed - unsubscribed - removed)::int as net from email_list_daily where list_id in (select id from email_lists where email_database_id = ${databaseId}) group by 1`);
       for (const { id, net } of daily.rows) expect(net, `figures of a list ${where()}`).toBe(model.people.filter((one) => one.subs[id] === 'subscribed').length);
 

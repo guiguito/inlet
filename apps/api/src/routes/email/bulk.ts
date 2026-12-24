@@ -16,12 +16,13 @@ export function emailBulkRoutes(ctx: AppContext): FastifyPluginAsyncZod {
           tags: ['Email contacts'],
           summary: 'Change many contacts',
           description:
-            'EM-022, EM-024. Creator or Admin; `delete` takes a database or project Admin. On `contactIds`, or on everything a `filter` matches. The first request answers `contacts`, how many it concerns, and changes nothing. Send it again with `confirmContactCount` set to that number: `409 recipient_count_mismatch` gives the new one when it has changed. Up to 500 contacts are changed by request: send the same body with `cursor` until `nextCursor` is null. A person who left a list, or is suppressed, is refused and stays as they are. No message is sent. The activity keeps the figures of the run, unfinished ones included.',
+            'EM-022, EM-024. Creator or Admin; `delete` takes a database or project Admin. On `contactIds`, or on everything a `filter` matches. The first request answers `contacts`, how many it concerns, and changes nothing. Send it again with `confirmContactCount` set to that number: `409 recipient_count_mismatch` gives the new one when it has changed. Up to 500 contacts are changed by request: send the same body with `cursor` until `nextCursor` is null. A person who left a list, or is suppressed, is refused and stays as they are. No message is sent, unless `sendConfirmations` asks people to confirm that they want to be on the list: then repeat `recipients` as `confirmRecipientCount` too, and a key needs key sending (`403 key_sending_disabled`). The activity keeps the figures of the run, unfinished ones included.',
           params: databaseIdParam,
           body: bulkSchema,
           response: {
             200: z.object({
               contacts: z.int().describe('How many it concerns.'),
+              recipients: z.int().nullable().describe('With `sendConfirmations`: how many would receive a message now. Null otherwise.'),
               started: z.boolean().describe('False when the number was not confirmed: nothing was changed.'),
               changed: z.int().describe('Since the run began, as the two below.'),
               unchanged: z.int(),

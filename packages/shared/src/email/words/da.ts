@@ -25,6 +25,7 @@ export const da: Words = {
     doneBody: 'Du vil modtage {list}.',
     expiredTitle: 'Dette link virker ikke længere.',
     expiredBody: 'Det er udløbet eller allerede brugt. Tilmeld dig igen for at få et nyt.',
+    expiredAgain: 'Send mig et nyt link',
   },
   alreadySubscribedMessage: {
     subject: 'Du abonnerer allerede på {list}',

@@ -69,7 +69,7 @@ This page specifies what is written and how it is published. The first half is t
 | Check | Failure | Warning |
 | --- | --- | --- |
 | Connection | Not ready; no events, for marketing and service | Limited; not enough quota today; the test connection |
-| Public address | Not `https`, or this machine, for marketing and service: unsubscribe links would not work | The same on the test connection |
+| Public address | Not `https`, or this machine, for marketing and service: unsubscribe links would not work; the link domain in use does not answer | The same on the test connection |
 | Domain | EM-243 | No DMARC |
 | Sender | No postal address, for marketing | No postal address, for service |
 | Subject | Empty | No preheader; over 90 characters; all capitals |

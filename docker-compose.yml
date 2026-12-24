@@ -146,10 +146,19 @@ services:
       # default. Widen it only to reach a Slack-compatible relay, and knowingly: every
       # origin here is somewhere this container can be made to send a request.
       INLET_SLACK_WEBHOOK_ORIGINS: ${INLET_SLACK_WEBHOOK_ORIGINS:-https://hooks.slack.com}
+      # Foundations FD-034: the exact origins outbound webhooks of email databases may be sent to. Nowhere by default.
+      INLET_WEBHOOK_ORIGINS: ${INLET_WEBHOOK_ORIGINS:-}
 
       # Foundations FD-035: encrypts the credentials of mail providers and webhooks in PostgreSQL.
       # Needed only to store one. Generate with: openssl rand -base64 32
       INLET_ENCRYPTION_KEY: ${INLET_ENCRYPTION_KEY:-}
+
+      # Email Delivery EM-280: whether an SES connection may use the AWS identity of this server.
+      INLET_EMAIL_AWS_AMBIENT: ${INLET_EMAIL_AWS_AMBIENT:-false}
+      # EM-246: hosts email databases may use for their links, which the proxy must bring here.
+      INLET_EMAIL_LINK_DOMAINS: ${INLET_EMAIL_LINK_DOMAINS:-}
+      # After restoring a backup: a new label, such as the date, holds all email until an Admin releases it.
+      INLET_EMAIL_HOLD: ${INLET_EMAIL_HOLD:-}
 
       # Set INLET_CLAMAV_HOST=clamav in .env to turn scanning on, and start the
       # clamav service with its profile.

@@ -403,6 +403,32 @@ describe('email content', () => {
   });
 
   describe('brands (EM-425)', () => {
+    it('shows a brand that is not saved, with a file of the library, and a confirmation with the name and the sender of its list', async () => {
+      const file = (await upload(await png(80, 40), 'logo.png', { alternativeText: 'A wave' })).json();
+      const words = { en: { subject: 'For {{list_name}}', preheader: 'p', markdown: '[CTA: Go -> https://example.com]' } };
+      const brand = { name: 'Not saved', logoMediaId: file.id, light: { accent: '#AA0055', background: '#FFFFFF', surface: '#FFFFFF', text: '#111111' }, footerText: { en: 'By the sea' } };
+      const { html } = await ok(call('POST', '/content/render', { kind: 'marketing', brand, content: words }));
+      for (const part of ['#AA0055', file.url, 'A wave', 'By the sea']) expect(html).toContain(part);
+      expect((await ok(call('GET', '/brands'))).brands).toEqual([]);
+      const other = await database({ name: 'Other' });
+      expect((await refused(on(other)('POST', '/content/render', { kind: 'marketing', brand, content: words }), 400, 'validation_failed')).details![0]!.path).toBe('logoMediaId');
+      await refused(call('POST', '/content/render', { brand, brandId: 'brd_1', content: words }), 400, 'validation_failed');
+      await refused(call('POST', '/content/render', { brand: { ...brand, name: '' }, content: words }), 400, 'validation_failed');
+
+      const [{ id: streamSender }] = (await ok(call('GET', '/senders'))).senders;
+      // Of a domain that no connection here has verified: only its name shows.
+      const sender = { id: 'snd_news' };
+      await h.ctx.db.insert(emailSenders).values({ ...sender, emailDatabaseId: id, label: 'News', fromName: 'The news', fromAddress: 'news@news.example', fromDomain: 'news.example' });
+      const list = await ok(call('POST', '/lists', { name: 'Weekly', translations: { fr: { name: 'Hebdo', description: '' } }, senderId: sender.id }), 201);
+      const confirm = { en: { subject: 'For {{list_name}}', preheader: 'p', markdown: '[CTA: Go -> {{confirm_url}}]' } };
+      const shown = await ok(call('POST', '/content/render', { kind: 'confirmation', listId: list.id, content: { ...confirm, fr: confirm.en }, language: 'fr' }));
+      expect(shown).toMatchObject({ subject: 'For Hebdo', from: { name: 'The news' } });
+      // Its address is that of the stream it leaves by (EM-033).
+      expect(shown.from.address).toBe((await ok(call('GET', '/senders'))).senders.find((one: { id: string }) => one.id === streamSender).fromAddress);
+      await refused(call('POST', '/content/render', { kind: 'confirmation', listId: 'lst_none', content: confirm }), 404, 'not_found');
+      await refused(call('POST', '/content/render', { listId: list.id, content: words }), 400, 'validation_failed');
+    });
+
     it('shows every field in a message', async () => {
       const logo = (await upload(await png(300, 80), 'logo.png', { alternativeText: 'The harbour' })).json();
       const light = { accent: '#C2410C', background: '#FFF7ED', surface: '#FFFFFE', text: '#111112' };

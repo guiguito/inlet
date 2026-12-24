@@ -101,13 +101,13 @@ export function emailImportRoutes(ctx: AppContext): FastifyPluginAsyncZod {
             'EM-017, EM-018, EM-056. Creator or Admin. Says what the columns are and begins in the background; read the import to follow it. Without `columns`, those the upload proposed. Subscribing anybody needs `consent`, kept as the proof. A person who left a list, or is suppressed, is written and left alone (`counts.leftAlone`). An empty cell changes nothing. No message is sent and no address changes. `409 sending_state_conflict` when it was started already.',
           params: importParam,
           body: importStartSchema,
-          response: { 202: importSchema, ...errorsFor(400, 401, 403, 404, 409) },
+          response: { 202: importSchema, ...errorsFor(400, 401, 403, 404, 409, 429) },
         },
       },
       async (request, reply) => {
         const principal = await requireManagementPrincipal(ctx, request);
         const { database } = await requireEmailDatabase(ctx.db, principal, request.params.databaseId, 'creator');
-        return reply.code(202).send(await startImport(ctx, database, request.params.importId, request.body));
+        return reply.code(202).send(await startImport(ctx, database, principal, request.params.importId, request.body));
       },
     );
 

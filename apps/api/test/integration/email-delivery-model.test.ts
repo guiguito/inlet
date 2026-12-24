@@ -46,7 +46,9 @@ const ALLOWED: Record<string, string> = {
   delivered: 'bounced',
   failed: 'delivered bounced',
   unknown: 'accepted delivered bounced failed queued sending',
-  bounced: '', skipped: '', canceled: '',
+  // When all it had was a bounce that says nothing.
+  bounced: 'delivered',
+  skipped: '', canceled: '',
 };
 
 /** Mulberry32: the same history for a seed. */
@@ -60,15 +62,17 @@ const randomOf = (seed: number) => {
   };
 };
 
-type News = { type: 'accepted' | 'delivered' | 'bounced' | 'complained' | 'failed' | 'suppressed'; bounceClass?: 'hard' | 'soft' };
+type News = { type: 'accepted' | 'delivered' | 'bounced' | 'complained' | 'failed' | 'suppressed'; bounceClass?: 'hard' | 'soft' | 'undetermined' };
 /** What receivers may say of a message the provider took. */
 const FATES: News[][] = [
   [], [{ type: 'accepted' }], [{ type: 'delivered' }], [{ type: 'accepted' }, { type: 'delivered' }], [{ type: 'accepted' }, { type: 'delivered' }], [{ type: 'bounced', bounceClass: 'soft' }], [{ type: 'bounced', bounceClass: 'hard' }],
   [{ type: 'delivered' }, { type: 'bounced', bounceClass: 'hard' }], [{ type: 'delivered' }, { type: 'complained' }], [{ type: 'failed' }], [{ type: 'accepted' }, { type: 'failed' }], [{ type: 'suppressed' }],
+  [{ type: 'delivered' }, { type: 'bounced', bounceClass: 'undetermined' }], [{ type: 'bounced', bounceClass: 'undetermined' }], [{ type: 'complained' }, { type: 'bounced', bounceClass: 'undetermined' }],
 ];
 const RANK = ['bounced', 'delivered', 'failed', 'accepted'] as const;
 const stands = (news: readonly News[]): string | undefined => {
-  const said = new Set(news.map(({ type }) => (type === 'suppressed' ? 'bounced' : type === 'complained' ? 'delivered' : type)));
+  const arrived = news.some(({ type }) => type === 'delivered' || type === 'complained');
+  const said = new Set(news.filter(({ bounceClass }) => !(arrived && bounceClass === 'undetermined')).map(({ type }) => (type === 'suppressed' ? 'bounced' : type === 'complained' ? 'delivered' : type)));
   return RANK.find((state) => said.has(state));
 };
 
@@ -327,7 +331,14 @@ describe('the queue against a model', () => {
       if (!storeContent && state !== 'unknown' && (contentRemovedAt === null || values !== null || inlineContent !== null)) wrong.push(`${reference} kept its content`);
     }
     const moves = await h.ctx.db.execute<{ id: string; before: string; after: string }>(sql`select distinct id, before, after from model_moves`);
-    for (const { id: reference, before, after } of moves.rows) if (!ALLOWED[before]!.split(' ').includes(after)) wrong.push(`${reference} went from ${before} to ${after}`);
+    for (const { id: reference, before, after } of moves.rows) {
+      // One taken twice has the news of both.
+      const sure = before === 'bounced' && taken.get(reference) === 1 && (said.get(reference) ?? []).some(({ type, bounceClass }) => type === 'suppressed' || (type === 'bounced' && bounceClass !== 'undetermined'));
+      if (sure || !ALLOWED[before]!.split(' ').includes(after)) wrong.push(`${reference} went from ${before} to ${after}`);
+    }
+    // What the history says, the counters say (EM-103).
+    const [told] = (await h.ctx.db.execute<{ events: number; messages: number }>(sql`select (select count(distinct message_id)::int from email_message_events where type in ('bounced', 'suppressed')) as events, (select count(*)::int from email_messages where bounced_at is not null) as messages`)).rows;
+    if (told!.events !== told!.messages) wrong.push(`${told!.events} messages have a bounce in their history, and ${told!.messages} bounced`);
     const { counted, truth } = await countersAndTruth(h.ctx, id);
     if (JSON.stringify(Object.entries(counted).sort()) !== JSON.stringify(Object.entries(truth).sort())) wrong.push(`counters ${JSON.stringify(counted)} for ${JSON.stringify(truth)}`);
     const uneven = await h.ctx.db.execute(sql`

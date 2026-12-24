@@ -6,7 +6,9 @@ import { gateOf } from './connection-state.js';
 import { lockEmailDatabase } from './databases.js';
 import { breathe, countUsage, filesOf, readLane, type Batch, type LaneView } from './delivery.js';
 import { deliveryTimings } from './delivery-timings.js';
+import { releasedSql } from './hold.js';
 import { loadAttachments, messageContent, renderOutgoing, requestHash } from './outgoing.js';
+import { isSimulated } from './provider-clients.js';
 import type { Capabilities, OutgoingMessage, Outcome } from './providers/contract.js';
 import { backToQueue, lockMessages, writeMessages, type MessageFacts } from './states.js';
 import { refusalsFor } from './suppressions.js';
@@ -63,7 +65,7 @@ export async function resolveDueBatches(ctx: AppContext, repeat: (batch: Batch, 
   const due = await ctx.db.transaction(async (tx) => {
     const rows = await tx.execute<{ id: string }>(sql`
       select b.id from email_send_batches b join email_databases d on d.id = b.email_database_id
-      where b.resolve_at <= now() order by b.resolve_at limit 50 for update of b skip locked`);
+      where b.resolve_at <= now() and ${releasedSql(ctx.env.INLET_EMAIL_HOLD)} order by b.resolve_at limit 50 for update of b skip locked`);
     const ids = rows.rows.map(({ id }) => id);
     if (ids.length === 0) return [];
     // Out of sight of another worker while this one looks; if it dies, they are due again.
@@ -103,8 +105,10 @@ async function resolve(ctx: AppContext, batch: EmailSendBatchRow, repeat: (batch
     await lockEmailDatabase(tx, batch.emailDatabaseId);
     const [connection] = await tx.select().from(emailConnections).where(eq(emailConnections.id, batch.connectionId)).for('no key update');
     if (!connection || gateOf(connection) === 'closed') return false;
-    const open = (await lockMessages(tx, batch.messageIds)).filter((message) => message.batchId === batch.id && message.state === 'unknown');
-    if (open.length === 0) return false;
+    const held = await lockMessages(tx, batch.messageIds);
+    const open = held.filter((message) => message.batchId === batch.id && message.state === 'unknown');
+    // EM-146: a member erased since the batch was rebuilt. It is looked at again, and is then another request.
+    if (open.length === 0 || held.length !== batch.messageIds.length || held.some(({ addressRemoved }) => addressRemoved)) return false;
     const at = new Date();
     await tx.update(emailSendBatches).set({ attempts, lastAttemptAt: at, outcome: null, resolveAt: null }).where(eq(emailSendBatches.id, batch.id));
     await countUsage(tx, batch.connectionId, view.record, batch.messageIds.length);
@@ -128,7 +132,7 @@ async function rebuild(ctx: AppContext, view: LaneView, batch: EmailSendBatchRow
     const content = member && (await messageContent(ctx.db, member));
     const counting = request.messages[position];
     if (!content || !counting) return null;
-    const rendered = renderOutgoing(view.database, member, content, files.get(id) ?? [], request.linkBase, counting);
+    const rendered = renderOutgoing(view.database, member, content, files.get(id) ?? [], request.linkBase, { granted: false, simulated: isSimulated(view.connection), counting });
     if (!rendered.ok) return null;
     messages.push(rendered.outgoing.message);
     if (position % 10 === 9) await breathe();

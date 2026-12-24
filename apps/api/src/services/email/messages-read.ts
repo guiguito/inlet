@@ -6,12 +6,16 @@ import { emailConnections, emailContacts, emailMessageEvents, emailMessages, typ
 import { listAttachments } from './attachments.js';
 import { gateOf, pausedDomains } from './connection-state.js';
 import { contentInvalid } from './content.js';
+import { addDays } from '../analytics-query.js';
 import { listAssignments } from './connections.js';
+import { dayStart, today } from './days.js';
 import { quotaLeft, quotaRenewal } from './delivery.js';
 import { messageNotFound } from './messages.js';
+import { isHeld } from './hold.js';
 import { inertLinks, messageContent } from './outgoing.js';
 import { bulkObstacles, capabilitiesOf } from './provider-clients.js';
 import { readCursor, writeCursor } from './suppressions.js';
+import { warmupFull } from './warmup-gate.js';
 
 /** The message log (EM-090 to EM-094). */
 
@@ -40,27 +44,34 @@ const COLUMNS = {
 };
 type LogRow = Pick<EmailMessageRow, keyof typeof COLUMNS>;
 
-export type WaitingFor = { reason: 'schedule' | 'retry' | 'warmup' | 'connection' | 'domain' | 'quota' | 'turn' | 'person'; until: Date | null };
+export type WaitingFor = { reason: 'hold' | 'schedule' | 'retry' | 'warmup' | 'connection' | 'domain' | 'quota' | 'turn' | 'person'; until: Date | null };
 
 /** What the queue is waiting for, read once for a page of messages. */
 async function waits(ctx: AppContext, database: EmailDatabaseRow, rows: readonly LogRow[]): Promise<(row: LogRow) => WaitingFor | null> {
   if (!rows.some(({ state }) => state === 'queued' || state === 'pending')) return () => null;
   const assignments = await listAssignments(ctx.db, database.id);
   const connections = await ctx.db.select().from(emailConnections).where(eq(emailConnections.emailDatabaseId, database.id));
-  const paused = new Map(await Promise.all(connections.map(async ({ id }) => [id, (await pausedDomains(ctx.db, id)).until] as const)));
+  const paused = new Map(await Promise.all(connections.map(async ({ id }) => [id, await pausedDomains(ctx.db, id)] as const)));
+  const warming = new Map(await Promise.all(connections.map(async ({ id }) => [id, await warmupFull(ctx.db, id, database.timezone)] as const)));
   const now = new Date();
+  const nextDay = dayStart(addDays(today(database, now.getTime()), 1), database.timezone);
   return (row) => {
     // Email Campaigns A.2: the latest of what holds it, and its page says which.
+    if (isHeld(ctx, database) && (row.state === 'pending' || row.state === 'queued')) return { reason: 'hold', until: null };
     if (row.state === 'pending') return { reason: 'person', until: null };
     if (row.state !== 'queued') return null;
-    if (row.notBefore > now) return { reason: row.waitReason === 'retry' ? 'retry' : row.waitReason === 'warmup' ? 'warmup' : 'schedule', until: row.notBefore };
+    if (row.notBefore > now) return { reason: row.waitReason === 'retry' ? 'retry' : 'schedule', until: row.notBefore };
     const connection = connections.find(({ id }) => id === (row.connectionId ?? assignments.find(({ stream }) => stream === row.stream)?.connectionId));
     if (!connection || gateOf(connection) === 'closed') return { reason: 'connection', until: connection?.pausedUntil ?? null };
     const record = capabilitiesOf(connection);
     // It cannot carry this stream, which its page says why (`transactionalOnly`).
     if (row.stream !== 'transactional' && bulkObstacles(record).length > 0) return { reason: 'connection', until: null };
-    const domain = paused.get(connection.id)!.get(row.senderDomain);
-    if (domain !== undefined) return { reason: 'domain', until: domain };
+    const { until, bulkPaused } = paused.get(connection.id)!;
+    if (until.has(row.senderDomain)) return { reason: 'domain', until: until.get(row.senderDomain)! };
+    if (row.stream !== 'transactional' && bulkPaused.includes(row.senderDomain)) return { reason: 'domain', until: null };
+    // EM-215: whether the provider tracks it has not been read yet.
+    if (row.stream !== 'transactional' && record.tracking.offFor?.includes(row.senderDomain) === false) return { reason: 'domain', until: connection.nextCheckAt };
+    if (row.stream !== 'transactional' && warming.get(connection.id)!.includes(row.senderDomain)) return { reason: 'warmup', until: nextDay };
     if (quotaLeft(connection, record, row.stream !== 'transactional') <= 0) return { reason: 'quota', until: quotaRenewal(connection, record) };
     return { reason: 'turn', until: null };
   };

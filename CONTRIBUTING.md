@@ -42,7 +42,7 @@ What runs where, all on 127.0.0.1 only:
 | RustFS | 9010 | `inletdev` / `inletdevsecret` | `.dev/storage` |
 | ClickHouse | 8124 (HTTP), 9124 (native, for `.dev/bin/clickhouse client --port 9124 --user inlet --password inlet`) | writer `inlet` / `inlet`, read-only `inlet_reader` / `inlet_reader` | `.dev/clickhouse` |
 
-ClickHouse, the analytics event store, is sized for a laptop (a 4 GB ceiling, small caches,
+ClickHouse, the analytics event store, is sized for a laptop (a 6 GB ceiling, small caches,
 no system log tables). The tests use its `inlet_test` database and the end-to-end server
 `inlet_e2e`. To use analytics with `npm run dev`, uncomment the `INLET_CLICKHOUSE_*` lines
 in `.env`.
@@ -84,7 +84,7 @@ Give each run its own slot, an integer from 1 to 9:
 test -w @inlet/api` in the other, and the same for `npx playwright test`. A slot suffixes the
 PostgreSQL and ClickHouse databases (`inlet_test_1`, `inlet_e2e_1`) and the buckets
 (`inlet-test-1`, `inlet-e2e-1`), serves the end-to-end server on port 3100 + slot with the fake
-Slack on 3110 + slot, and writes Playwright's output to `test-results-<slot>`. The end-to-end server
+Slack on 3110 + slot and the receiver of outbound webhooks on 3130 + slot, looks for the mail providers, the DNS and a link domain on 3150, 3170, 3190 and 3210 + slot, where a test starts a fake (`e2e/server-fakes.mjs`), and writes Playwright's output to `test-results-<slot>`. The end-to-end server
 builds and serves the web app from `apps/web/dist-<slot>`, so one run's build never empties
 the files another run is serving. The services stay the ones above. Without the variable
 nothing changes.
@@ -102,12 +102,32 @@ With the variable unset it skips, which is why `test:all` stays green without a 
 workspace. Put the URL in `.env` — not tracked — and never in a committed file. A
 webhook URL is the whole authorization to post in a workspace.
 
+### The live Resend test
+
+Opt-in too: `INLET_TEST_RESEND=1 npx vitest run test/live/resend.test.ts` in `apps/api` sends seven
+messages to Resend's own test addresses with the `RESEND_API_KEY` of `.env`. They count toward that
+account's quota, and webhooks other applications have there are told of them. Nothing on the account is
+created or changed.
+
 **Committed test fixtures must not look like real credentials.** The Slack fixture in
 `test/unit/notifications.test.ts` carries hyphens in its last path segment on purpose:
 secret scanners recognise a Slack webhook by its shape and cannot tell a fixture from a
 live URL, so an all-alphanumeric one blocks pushes from this repository *and from every
 fork of it*. If you add a fixture shaped like a credential, break the shape somewhere
 the code under test does not care about.
+
+### The live Amazon SES test
+
+It proves that AWS still answers as `test/setup/fake-ses.ts` does. It needs `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and
+`AWS_REGION` in `.env`, and an address on a domain verified in that account:
+
+```bash
+INLET_TEST_SES_FROM=inlet@mail.example.com npm run test:live -w @inlet/api
+```
+
+It writes five messages to the mailbox simulator, creates a topic, a queue and a configuration set named `inlet-ecn_…`, and
+deletes them. If it is interrupted, delete those by hand. The payloads in `test/fixtures/ses-events.json` were recorded so, with
+addresses and account numbers replaced.
 
 **Tests are not optional for logic.** The unit, integration and end-to-end suites are
 the reason the project can be changed confidently.

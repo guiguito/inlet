@@ -25,6 +25,7 @@ export const tr: Words = {
     doneBody: '{list} e-postalarını alacaksınız.',
     expiredTitle: 'Bu bağlantı artık çalışmıyor.',
     expiredBody: 'Süresi dolmuş veya daha önce kullanılmış. Yeni bir bağlantı almak için yeniden abone olun.',
+    expiredAgain: 'Bana yeni bir bağlantı gönder',
   },
   alreadySubscribedMessage: {
     subject: '{list} listesine zaten abonesiniz',

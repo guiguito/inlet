@@ -47,6 +47,17 @@ test('a backend sends a receipt once whatever it repeats, and an agent reads wha
   const incomplete = await backend.post(at('/messages'), { data: { to: 'ada@test.inlet', template: 'receipt', values: { order: 'C-1' } } });
   expect([incomplete.status(), (await incomplete.json()).error.details[0].path]).toEqual([400, 'values.item']);
   expect(await call('send_email_test', { to: ['stranger@example.com'], template: 'receipt' })).toContain('insufficient_scope');
+
+  // What became of them all, counted by the server as they went, and copied to its event store by its worker (EM-081, EM-105).
+  const template = (await (await backend.get(at('/templates/receipt'))).json()).id as string;
+  const report = async () => (await (await backend.get(at(`/reports/transactional/${template}?test=true`))).json()).figures;
+  await expect.poll(async () => (await report()).delivered, { timeout: 15_000 }).toBe(2);
+  expect(await report()).toMatchObject({ accepted: 3, bouncedHard: 1, skipped: 1, skippedSuppressed: 1 });
+  const hours = async () => ((await (await backend.get(at(`/reports/transactional/${template}/hours?test=true`))).json()).hours as { accepted: number; delivered: number; bouncedHard: number }[]).reduce((sum, one) => [sum[0]! + one.accepted, sum[1]! + one.delivered, sum[2]! + one.bouncedHard], [0, 0, 0]);
+  await expect.poll(hours, { timeout: 15_000 }).toEqual([3, 2, 1]);
+  expect(JSON.parse(await call('get_email_overview')).messages.accepted).toBe(0);
+  expect(JSON.parse(await call('get_email_deliverability')).overall.score).toBeNull();
+  expect((await agent.listPrompts()).prompts.map(({ name }) => name)).toContain('audit_email_deliverability');
   await agent.close();
   await backend.dispose();
 });

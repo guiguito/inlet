@@ -1,5 +1,5 @@
 {
-  "id": "05f16c13-8b0f-4da0-8847-e3ce65910c59",
+  "id": "41f163a5-c8d9-43df-a686-dc14671c810e",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -4247,8 +4247,14 @@
           "primaryKey": false,
           "notNull": false
         },
-        "analytics_resolution": {
-          "name": "analytics_resolution",
+        "email_incident_id": {
+          "name": "email_incident_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "resolution": {
+          "name": "resolution",
           "type": "boolean",
           "primaryKey": false,
           "notNull": true,
@@ -4379,6 +4385,19 @@
           "tableTo": "analytics_incidents",
           "columnsFrom": [
             "analytics_incident_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "notification_deliveries_email_incident_id_email_incidents_id_fk": {
+          "name": "notification_deliveries_email_incident_id_email_incidents_id_fk",
+          "tableFrom": "notification_deliveries",
+          "tableTo": "email_incidents",
+          "columnsFrom": [
+            "email_incident_id"
           ],
           "columnsTo": [
             "id"
@@ -4866,6 +4885,13 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "muted_kinds": {
+          "name": "muted_kinds",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::text[]"
         },
         "last_delivery_at": {
           "name": "last_delivery_at",
@@ -6187,6 +6213,60 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.email_confirmations_sent": {
+      "name": "email_confirmations_sent",
+      "schema": "",
+      "columns": {
+        "email_database_id": {
+          "name": "email_database_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "address_hash": {
+          "name": "address_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sent_at": {
+          "name": "sent_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "email_confirmations_sent_email_database_id_email_databases_id_fk": {
+          "name": "email_confirmations_sent_email_database_id_email_databases_id_fk",
+          "tableFrom": "email_confirmations_sent",
+          "tableTo": "email_databases",
+          "columnsFrom": [
+            "email_database_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "email_confirmations_sent_email_database_id_address_hash_sent_at_pk": {
+          "name": "email_confirmations_sent_email_database_id_address_hash_sent_at_pk",
+          "columns": [
+            "email_database_id",
+            "address_hash",
+            "sent_at"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.email_connections": {
       "name": "email_connections",
       "schema": "",
@@ -6330,6 +6410,18 @@
         "suppressions_read_at": {
           "name": "suppressions_read_at",
           "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "suppressions_next_at": {
+          "name": "suppressions_next_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "suppressions_problem": {
+          "name": "suppressions_problem",
+          "type": "text",
           "primaryKey": false,
           "notNull": false
         },
@@ -7640,6 +7732,13 @@
           "primaryKey": false,
           "notNull": true
         },
+        "previous_timezones": {
+          "name": "previous_timezones",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
         "default_language": {
           "name": "default_language",
           "type": "text",
@@ -7749,9 +7848,45 @@
           "primaryKey": false,
           "notNull": false
         },
+        "link_domain_next_check_at": {
+          "name": "link_domain_next_check_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "link_domain_problem": {
+          "name": "link_domain_problem",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "released_hold_label": {
           "name": "released_hold_label",
           "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "hold_label": {
+          "name": "hold_label",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "hold_since": {
+          "name": "hold_since",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "hold_last_activity_at": {
+          "name": "hold_last_activity_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "hold_labels_in": {
+          "name": "hold_labels_in",
+          "type": "bigint",
           "primaryKey": false,
           "notNull": false
         },
@@ -7901,8 +8036,7 @@
           "name": "dns_findings",
           "type": "jsonb",
           "primaryKey": false,
-          "notNull": true,
-          "default": "'{}'::jsonb"
+          "notNull": false
         },
         "paused_at": {
           "name": "paused_at",
@@ -7918,6 +8052,18 @@
         },
         "pause_reason": {
           "name": "pause_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "bulk_paused_at": {
+          "name": "bulk_paused_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "bulk_pause_reason": {
+          "name": "bulk_pause_reason",
           "type": "text",
           "primaryKey": false,
           "notNull": false
@@ -7940,6 +8086,12 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
+        },
+        "check_interval": {
+          "name": "check_interval",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
         },
         "created_at": {
           "name": "created_at",
@@ -8876,6 +9028,13 @@
           "primaryKey": false,
           "notNull": false
         },
+        "confirmation_published_revision": {
+          "name": "confirmation_published_revision",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
         "confirmation_published_at": {
           "name": "confirmation_published_at",
           "type": "timestamp with time zone",
@@ -9203,6 +9362,13 @@
           "notNull": true,
           "default": false
         },
+        "on_test_connection": {
+          "name": "on_test_connection",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "count": {
           "name": "count",
           "type": "integer",
@@ -9424,6 +9590,12 @@
         },
         "resend_of": {
           "name": "resend_of",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "shows_contact_id": {
+          "name": "shows_contact_id",
           "type": "text",
           "primaryKey": false,
           "notNull": false
@@ -9689,6 +9861,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "unsubscribe_reason": {
+          "name": "unsubscribe_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "goal_reached_at": {
           "name": "goal_reached_at",
           "type": "timestamp with time zone",
@@ -9821,6 +9999,22 @@
           "method": "btree",
           "with": {}
         },
+        "email_messages_shows_idx": {
+          "name": "email_messages_shows_idx",
+          "columns": [
+            {
+              "expression": "shows_contact_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"email_messages\".\"shows_contact_id\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "email_messages_tracked_idx": {
           "name": "email_messages_tracked_idx",
           "columns": [
@@ -9900,6 +10094,22 @@
           "isUnique": false,
           "concurrently": false,
           "method": "hash",
+          "with": {}
+        },
+        "email_messages_reply_to_idx": {
+          "name": "email_messages_reply_to_idx",
+          "columns": [
+            {
+              "expression": "lower(\"reply_to\")",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"email_messages\".\"reply_to\" is not null",
+          "concurrently": false,
+          "method": "btree",
           "with": {}
         },
         "email_messages_sending_idx": {
@@ -10273,8 +10483,8 @@
           "primaryKey": false,
           "notNull": true
         },
-        "contact_id": {
-          "name": "contact_id",
+        "subject": {
+          "name": "subject",
           "type": "text",
           "primaryKey": false,
           "notNull": true
@@ -10285,12 +10495,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
-        },
-        "submitted_at": {
-          "name": "submitted_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
         },
         "deleted_at": {
           "name": "deleted_at",
@@ -11824,12 +12028,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "redelivery_of": {
-          "name": "redelivery_of",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -11842,6 +12040,12 @@
         "email_webhook_deliveries_due_idx": {
           "name": "email_webhook_deliveries_due_idx",
           "columns": [
+            {
+              "expression": "endpoint_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
             {
               "expression": "next_attempt_at",
               "isExpression": false,
@@ -11876,18 +12080,24 @@
           "method": "btree",
           "with": {}
         },
-        "email_webhook_deliveries_contact_idx": {
-          "name": "email_webhook_deliveries_contact_idx",
+        "email_webhook_deliveries_failed_idx": {
+          "name": "email_webhook_deliveries_failed_idx",
           "columns": [
             {
-              "expression": "contact_id",
+              "expression": "endpoint_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
             }
           ],
           "isUnique": false,
-          "where": "\"email_webhook_deliveries\".\"contact_id\" is not null",
+          "where": "\"email_webhook_deliveries\".\"status\" = 'failed'",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -11905,40 +12115,11 @@
           "isUnique": false,
           "where": "\"email_webhook_deliveries\".\"address_hash\" is not null",
           "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "email_webhook_deliveries_created_idx": {
-          "name": "email_webhook_deliveries_created_idx",
-          "columns": [
-            {
-              "expression": "created_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
+          "method": "hash",
           "with": {}
         }
       },
-      "foreignKeys": {
-        "email_webhook_deliveries_endpoint_id_email_webhook_endpoints_id_fk": {
-          "name": "email_webhook_deliveries_endpoint_id_email_webhook_endpoints_id_fk",
-          "tableFrom": "email_webhook_deliveries",
-          "tableTo": "email_webhook_endpoints",
-          "columnsFrom": [
-            "endpoint_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
+      "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
@@ -12178,7 +12359,12 @@
         "analytics_data_health",
         "config_published",
         "config_rolled_back",
-        "config_unpublished"
+        "config_unpublished",
+        "email_connection_problem",
+        "email_domain_problem",
+        "email_transactional_guard",
+        "email_key_ceiling",
+        "email_webhook_disabled"
       ]
     },
     "public.inlet_embedding": {
@@ -12195,7 +12381,8 @@
       "schema": "public",
       "values": [
         "installation",
-        "user"
+        "user",
+        "address"
       ]
     },
     "public.inlet_intent_status": {

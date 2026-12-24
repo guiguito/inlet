@@ -39,7 +39,12 @@ export type Capabilities = {
   /** `window`: a calendar day in UTC, or any 24 hours, whose figure only the provider knows and a check reads again. */
   daily: { messages: number | null; window: 'utc_day' | 'rolling' };
   /** Its own open and click tracking and unsubscribe links: where they can be turned off, and whether they are (EM-215). */
-  tracking: { control: 'message' | 'domain' | 'account' | 'none'; state: 'off' | 'on' | 'unverified' };
+  tracking: {
+    control: 'message' | 'domain' | 'account' | 'none';
+    state: 'off' | 'on' | 'unverified';
+    /** For control by `domain`, once read: the domains of Inlet found without it. Marketing and service messages leave from no other, such as one added since. */
+    offFor?: string[];
+  };
   /** Whether `List-Unsubscribe` reaches the recipient as we wrote it. */
   keepsUnsubscribeHeaders: boolean;
   /** Release 12. */
@@ -47,6 +52,8 @@ export type Capabilities = {
   /** The largest message, attachments encoded. */
   messageBytes: number;
   customHeaders: number;
+  /** What identifies the account whose quota and reputation this is, when known: two connections with the same one share them (section 7). */
+  account?: string;
 };
 
 // --- Sending (EM-211, EM-213) -----------------------------------------------
@@ -72,8 +79,11 @@ export type Outcome =
   | { outcome: 'rejected'; diagnostic: string }
   /** Not now. `unreachable`: the request was never written, as when a name does not resolve (EM-211). */
   | { outcome: 'retry'; diagnostic: string; afterMs?: number; unreachable?: true }
-  /** Nothing can be sent: through this connection, or from the domain of this message's sender. `until` null: not known. */
-  | { outcome: 'pause'; scope: 'connection' | 'domain'; code: string; diagnostic: string; until: Date | null }
+  /**
+   * Nothing can be sent: through this connection, or from the domain of this message's sender. `until` null: not known.
+   * `tryOne`: it may not be over by then, so one message goes first, and the others once it is accepted.
+   */
+  | { outcome: 'pause'; scope: 'connection' | 'domain'; code: string; diagnostic: string; until: Date | null; tryOne?: true }
   /** The request may have arrived. `keyUsed`: the provider says the key was used already, with another body or this one. */
   | { outcome: 'unknown'; diagnostic: string; keyUsed?: true };
 
@@ -82,6 +92,8 @@ export type SendResult = {
   outcomes: Outcome[];
   /** What the answer said of the day's quota, when it says (EM-295). */
   usage?: { messages: number };
+  /** The answer said that the account may send nothing more, though it took these: the connection pauses until then, and one message goes first (EM-295). */
+  exhausted?: { code: string; message: string; until: Date };
 };
 
 export type SendOptions = {
@@ -89,6 +101,8 @@ export type SendOptions = {
   idempotencyKey: string | null;
   /** Ends after ten seconds (EM-207). Pass it to every request. */
   signal: AbortSignal;
+  /** What the last check found, for an adapter that sends otherwise on one account than on another (EM-215). */
+  record?: Capabilities;
 };
 
 // --- Events (EM-230 to EM-235) ----------------------------------------------
@@ -113,7 +127,7 @@ export type ProviderEvent = {
   providerMessageId: string | null;
   /** The address it is about, when the event names it. */
   recipient: string | null;
-  /** For `bounced`. Undetermined counts as soft. */
+  /** For `bounced`. Undetermined counts as soft; without an SMTP status in `diagnostic`, a delivery outranks it. */
   bounceClass?: 'hard' | 'soft' | 'undetermined';
   /** For `suppressed`: why the provider's own list holds the address, when it says. */
   suppressedFor?: 'hard_bounce' | 'complaint' | 'manual';
@@ -127,7 +141,12 @@ export type ProviderEvent = {
 export type EventRequest = { headers: Record<string, string | string[] | undefined>; body: Buffer; query: Record<string, unknown>; now: Date };
 
 /** Events read from a queue. `done` is called once they are stored, and forgets them there. */
-export type PulledEvents = { events: ReceivedEvent[]; done: () => Promise<void> };
+export type PulledEvents = {
+  events: ReceivedEvent[];
+  /** How many proved to be no event of this connection: counted, never stored, and forgotten with the others (EM-231). */
+  refused?: number;
+  done: () => Promise<void>;
+};
 
 // --- Checks and configuration -----------------------------------------------
 
@@ -151,7 +170,8 @@ export type CheckResult =
 
 /** A refusal of a configuration call. Its message carries the provider's words, never the credential. */
 export class ProviderRefusal extends Error {
-  constructor(message: string) {
+  /** `permission`: the credential may not do this at all, so a person does it at the provider (EM-244). */
+  constructor(message: string, readonly permission = false) {
     super(message);
     this.name = 'ProviderRefusal';
   }
@@ -165,6 +185,8 @@ export type DnsRecord = {
   priority?: number;
   /** What it is for, as the provider names it. */
   purpose: string;
+  /** `return_path`: of the host bounces go to, whose SPF counts for the messages (EM-242). */
+  role?: 'return_path';
   verified: boolean | null;
 };
 export type ProviderDomain = {
@@ -183,20 +205,24 @@ export type DomainOperations = {
   read: (domain: { name: string; providerId: string | null }, signal: AbortSignal) => Promise<ProviderDomain | null>;
   /** Asks the provider to look at the DNS now. */
   verify: (domain: { name: string; providerId: string | null }, signal: AbortSignal) => Promise<ProviderDomain | null>;
+  /** EM-287: a return path of the team's own, on a host under the domain; `null` goes back to the provider's. Its records come with the answer. */
+  setReturnPath?: (domain: { name: string; providerId: string | null }, host: string | null, signal: AbortSignal) => Promise<ProviderDomain | null>;
 };
 
 /** EM-236. */
 export type SuppressionOperations = {
-  /** Every entry, a page at a time. `reason` null: the provider does not say. */
-  list: (signal: AbortSignal) => AsyncIterable<{ address: string; reason: 'hard_bounce' | 'complaint' | 'manual' | null; enteredAt: Date | null }[]>;
+  /** Every entry, a page at a time, or those entered since a moment and maybe some more. `reason` null: the provider does not say. */
+  list: (signal: AbortSignal, since?: Date) => AsyncIterable<{ address: string; reason: 'hard_bounce' | 'complaint' | 'manual' | null; enteredAt: Date | null }[]>;
   remove: (address: string, signal: AbortSignal) => Promise<void>;
 };
 
 /** EM-283, EM-293: creates what brings events back. `settings` and `signingSecret` are then stored on the connection. */
 export type EventSetUp = {
   /** The names and the policies, shown before anything is created. */
-  preview: () => { resources: { kind: string; name: string }[]; template: string | null };
-  run: (signal: AbortSignal) => Promise<{ settings: Record<string, unknown>; signingSecret?: string; resources: { kind: string; name: string }[] }>;
+  /** `templateSteps`: how a person uses the template at the provider, a step a line, up to copying its outputs into the settings. */
+  preview: () => { resources: { kind: string; name: string }[]; template: string | null; templateSteps?: string[] };
+  /** `made` is told of each thing as it is created, so that one refused half-way leaves nothing nobody knows of (EM-206). */
+  run: (signal: AbortSignal, made?: (resource: { kind: string; name: string }) => void) => Promise<{ settings: Record<string, unknown>; signingSecret?: string; resources: { kind: string; name: string }[] }>;
 };
 
 // --- The adapter ------------------------------------------------------------
@@ -212,6 +238,9 @@ export type SettingsField = {
   required?: boolean;
   /** Not required while this checkbox is on. */
   unless?: string;
+  /** What setting up events fills in: not asked for before (EM-283, EM-293). */
+  bySetUp?: true;
+  /** Of a `select`, all there are. Of a `text`, those to propose. */
   options?: { value: string; label: string }[];
   /** A fixed pattern the whole value matches, such as that of a region. */
   pattern?: string;
@@ -224,12 +253,16 @@ export type ProviderForm = {
   /** What a person should know before choosing it. */
   notes: string[];
   fields: SettingsField[];
+  /** How somebody who has never done it gets a credential, a step a line, in the words of the provider's own console. */
+  credentialSteps: string[];
   /** EM-200: the exact permissions of each feature. */
-  permissions: { feature: string; permissions: string[] }[];
+  permissions: { feature: string; permissions: string[]; /** The smallest policy for this feature alone. */ policy?: string }[];
   /** The smallest policy that covers them all, ready to copy. */
   policy: string | null;
   /** The address events are posted to is shown with these words. Null when nothing is posted. */
   eventAddressHelp: string | null;
+  /** EM-244: how a person verifies a domain at the provider, for a credential that may not. */
+  domainHelp: string;
 };
 
 export type ProviderAccount = {
@@ -238,6 +271,8 @@ export type ProviderAccount = {
   /** By field name; empty for a provider that needs none. */
   credential: Record<string, string>;
   signingSecret: string | null;
+  /** Where a provider that posts its events posts those of this connection. */
+  eventAddress?: string;
 };
 
 export interface ProviderAdapter {
@@ -249,13 +284,14 @@ export interface ProviderAdapter {
   readonly assumed: Capabilities;
   form: (env: Env) => ProviderForm;
   /** One client for one connection, kept while its settings do not change. Opens nothing by itself. */
-  connect: (account: ProviderAccount) => ProviderClient;
+  connect: (account: ProviderAccount, env?: Env) => ProviderClient;
 }
 
 export interface ProviderClient {
   /** Never throws for what a provider can answer: a throw is taken as `unknown`. One attempt, no retry of its own (EM-225). */
   send: (messages: OutgoingMessage[], options: SendOptions) => Promise<SendResult>;
-  checkConnection: (signal: AbortSignal) => Promise<CheckResult>;
+  /** `domains`: those Inlet has on this connection, for a provider that tracks by domain (EM-294). Others of the account do not count. */
+  checkConnection: (signal: AbortSignal, domains?: readonly string[]) => Promise<CheckResult>;
   /** EM-231: the events of a post, or null when it does not prove that it comes from this account. */
   readEvents: (request: EventRequest) => ReceivedEvent[] | null;
   interpretEvent: (payload: unknown) => ProviderEvent;

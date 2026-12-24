@@ -25,6 +25,7 @@ export const ar: Words = {
     doneBody: 'ستصلك رسائل {list}.',
     expiredTitle: 'لم يعد هذا الرابط يعمل.',
     expiredBody: 'انتهت صلاحيته أو سبق استخدامه. يُرجى الاشتراك من جديد للحصول على رابط آخر.',
+    expiredAgain: 'أرسل لي رابطًا جديدًا',
   },
   alreadySubscribedMessage: {
     subject: 'أنت مشترك بالفعل في {list}',

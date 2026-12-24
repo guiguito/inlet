@@ -25,6 +25,7 @@ export const es: Words = {
     doneBody: 'Recibirá {list}.',
     expiredTitle: 'Este enlace ya no funciona.',
     expiredBody: 'Ha caducado o ya se ha utilizado. Suscríbase de nuevo para recibir otro.',
+    expiredAgain: 'Enviarme un enlace nuevo',
   },
   alreadySubscribedMessage: {
     subject: 'Ya está suscrito a {list}',

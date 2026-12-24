@@ -59,6 +59,8 @@ export interface Words {
     doneBody: string;
     expiredTitle: string;
     expiredBody: string;
+    /** The button of an expired link that asks for another message. */
+    expiredAgain: string;
   };
   /** The message a person already subscribed receives (EM-462). */
   alreadySubscribedMessage: {

@@ -17,6 +17,7 @@ import { attachmentKeysForDatabase, attachmentKeysForProject } from './attachmen
 import { logoKeysForDatabase, logoKeysForProject } from './hosted-forms.js';
 import { enqueuePurge } from './purge.js';
 import { recordEmailRemoval } from './email/removals.js';
+import { forgetTrackedLinks } from './email/tracked-links.js';
 import { assertNoEmailSendingInProgress } from './email/sendings.js';
 import { countProjectAdmins, type Principal } from './access.js';
 
@@ -160,6 +161,7 @@ export async function deleteProject(
     if (!deleted[0]) throw errors.projectNotFound();
     await enqueuePurge(tx, keys);
   });
+  forgetTrackedLinks();
   return { purgedKeys: keys.length };
 }
 

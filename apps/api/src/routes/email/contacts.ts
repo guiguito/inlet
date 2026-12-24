@@ -14,7 +14,7 @@ import {
   upsertContacts,
   type WrittenContact,
 } from '../../services/email/contacts.js';
-import { contactFilterSchema, contactLinks, contactTimeline, readAttributeKeys, readContact, readTags, searchContacts } from '../../services/email/contacts-read.js';
+import { contactFilterSchema, contactLinks, contactsOfUser, contactTimeline, readAttributeKeys, readContact, readTags, searchContacts } from '../../services/email/contacts-read.js';
 import { requireManagementPrincipal } from '../../services/principal.js';
 import { databaseIdParam, errorResponseSchema, errorsFor } from '../schemas.js';
 
@@ -110,7 +110,7 @@ export function emailContactRoutes(ctx: AppContext): FastifyPluginAsyncZod {
             'EM-012 to EM-015, EM-023, EM-031 to EM-033. Creator or Admin. Finds the contact by `address`, by `userId`, or by both when they agree, and creates it when there is none. A field left out stays as it is, and null clears it. Subscriptions change only when `subscriptions` names them. Joining a list with double opt-in leaves it `pending` and asks the person to confirm, unless `consent` says where they already did. When anything is refused nothing is written: `contact_unsubscribed` for a person who left, `recipient_suppressed`, `contact_conflict` when the address and the user ID belong to two contacts, `address_change_required` when the user ID’s contact has another address.',
           params: databaseIdParam,
           body: contactUpsertSchema,
-          response: { 200: writtenSchema, 201: writtenSchema, ...errorsFor(400, 401, 403, 404, 409) },
+          response: { 200: writtenSchema, 201: writtenSchema, ...errorsFor(400, 401, 403, 404, 409, 429) },
         },
       },
       async (request, reply) => {
@@ -129,9 +129,13 @@ export function emailContactRoutes(ctx: AppContext): FastifyPluginAsyncZod {
           tags: ['Email contacts'],
           summary: 'Create or update up to 1,000 contacts',
           description:
-            'EM-016, EM-024. Creator or Admin. Each item is the body of `POST /contacts`, and succeeds or fails alone, in order. It sends no message, so an item that joins a list with double opt-in must state `consent`; without it, or for a person who left, the contact is written and its `subscriptions` entry carries the error. `changeAddress` and `askAgain` are for one contact at a time.',
+            'EM-016, EM-024. Creator or Admin. Each item is the body of `POST /contacts`, and succeeds or fails alone, in order. It sends no message, so an item that joins a list with double opt-in must state `consent`; without it, or for a person who left, the contact is written and its `subscriptions` entry carries the error. `changeAddress` and `askAgain` are for one contact at a time.\n\n`sendConfirmations: true` asks each person who joins a list without a `consent` to confirm by message. That is a sending to many: `409 recipient_count_mismatch` gives the number of people, to repeat in `confirmRecipientCount`, and a key needs key sending (`403 key_sending_disabled`).',
           params: databaseIdParam,
-          body: z.object({ contacts: z.array(z.record(z.string(), z.unknown())).min(1).max(CONTACT_BATCH_MAX).describe('Each as `POST /contacts` takes it.') }),
+          body: z.object({
+            contacts: z.array(z.record(z.string(), z.unknown())).min(1).max(CONTACT_BATCH_MAX).describe('Each as `POST /contacts` takes it.'),
+            sendConfirmations: z.boolean().optional(),
+            confirmRecipientCount: z.int().min(0).optional(),
+          }),
           response: {
             200: z.object({
               results: z.array(
@@ -145,14 +149,15 @@ export function emailContactRoutes(ctx: AppContext): FastifyPluginAsyncZod {
               ),
               counts: z.object({ created: z.int(), updated: z.int(), unchanged: z.int(), refused: z.int() }),
             }),
-            ...errorsFor(400, 401, 403, 404, 413),
+            ...errorsFor(400, 401, 403, 404, 409, 413, 429),
           },
         },
       },
       async (request) => {
         const principal = await requireManagementPrincipal(ctx, request);
         const { database } = await requireEmailDatabase(ctx.db, principal, request.params.databaseId, 'creator');
-        return upsertContacts(ctx, database, principal, request.body.contacts);
+        const { contacts, ...confirmations } = request.body;
+        return upsertContacts(ctx, database, principal, contacts, confirmations);
       },
     );
 
@@ -223,7 +228,7 @@ export function emailContactRoutes(ctx: AppContext): FastifyPluginAsyncZod {
             'EM-021, EM-023. Creator or Admin. As `POST /contacts`, for the contact named. `address` is its new address: what the person left follows them, lists with double opt-in return to `pending` until the new address confirms, and `contact_conflict` answers when another contact has it. `user_id_taken` names the contact that holds the user ID; `moveUserId: true` takes it.',
           params: contactIdParam,
           body: contactPatchSchema,
-          response: { 200: writtenSchema, ...errorsFor(400, 401, 403, 404, 409) },
+          response: { 200: writtenSchema, ...errorsFor(400, 401, 403, 404, 409, 429) },
         },
       },
       async (request) => {
@@ -273,6 +278,24 @@ export function emailContactRoutes(ctx: AppContext): FastifyPluginAsyncZod {
         const principal = await requireManagementPrincipal(ctx, request);
         const { database } = await requireEmailDatabase(ctx.db, principal, request.params.databaseId, 'viewer');
         return contactTimeline(ctx, database.id, request.params.contactId, request.query);
+      },
+    );
+
+    app.get(
+      '/projects/:projectId/email-contacts',
+      {
+        schema: {
+          tags: ['Email contacts'],
+          summary: 'Find a user ID among the contacts of a project',
+          description: 'Email 8.1. The contact that carries this user ID in each email database of the project that you can open, for a link from an analytics profile, a crash report or a submission. The databases you cannot open are not mentioned, so the answer may be empty. It never holds an address.',
+          params: z.object({ projectId: z.string() }),
+          querystring: z.object({ userId: z.string().min(1).max(128) }),
+          response: { 200: z.object({ contacts: z.array(z.object({ emailDatabaseId: z.string(), emailDatabaseName: z.string(), contactId: z.string() })) }), ...errorsFor(400, 401, 403) },
+        },
+      },
+      async (request) => {
+        const principal = await requireManagementPrincipal(ctx, request);
+        return { contacts: await contactsOfUser(ctx, principal, request.params.projectId, request.query.userId) };
       },
     );
 

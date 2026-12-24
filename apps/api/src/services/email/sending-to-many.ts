@@ -1,0 +1,55 @@
+import { sql, type SQL } from 'drizzle-orm';
+import type { AppContext } from '../../context.js';
+import type { Db } from '../../db/index.js';
+import type { EmailDatabaseRow } from '../../db/schema.js';
+import { apiError } from '../../lib/errors.js';
+import type { Principal } from '../access.js';
+import { effectiveEmailKeyLimits } from './databases.js';
+import { askedLatelySql } from './subscriptions-confirmation.js';
+import { addressHash } from './suppressions.js';
+
+/**
+ * Sending to many (EM-024, EM-150, EM-151): the one question whether this caller may, and the number they
+ * confirm. In Release 10 it is confirmations asked for in a batch, a bulk action or an import, and the
+ * publication of a confirmation message. Release 11 asks the same of issues and campaigns.
+ */
+
+/** Refused to a key while key sending is off. `what` follows "A key cannot"; `where` is the page on which a person can do it. */
+export function assertMaySendToMany(ctx: AppContext, database: Pick<EmailDatabaseRow, 'id' | 'keySending'>, principal: Principal, what: string, where: string): void {
+  if (principal.kind !== 'credential' || database.keySending) return;
+  const page = `${ctx.env.INLET_PUBLIC_URL.replace(/\/+$/, '')}/email-databases/${database.id}${where}`;
+  throw apiError('key_sending_disabled', `A key cannot ${what} while key sending is off in this email database. A person can do it at ${page}, and a signed-in Admin can turn key sending on in Settings, Keys and agents.`, [{ path: 'url', code: 'key_sending_disabled', message: page }]);
+}
+
+/** EM-151: the exact number of people it is meant for now, repeated by whoever asks. */
+export function assertRecipientCount(confirmed: number | undefined, recipients: number): void {
+  if (confirmed === recipients) return;
+  const people = `${recipients.toLocaleString('en-US')} ${recipients === 1 ? 'person' : 'people'}`;
+  throw apiError('recipient_count_mismatch', `This would send a message to ${people}${confirmed === undefined ? '' : `, not ${confirmed.toLocaleString('en-US')}`}. Nothing was sent or changed. Check, then send \`confirmRecipientCount: ${recipients}\`.`, [{ path: 'confirmRecipientCount', code: 'recipient_count_mismatch', message: String(recipients) }]);
+}
+
+/** Both, for confirmations. A key's are bounded by the addresses it may reach in a day too (EM-079), which is said before a file is half read. */
+export function assertConfirmations(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, confirmed: number | undefined, recipients: number): void {
+  assertMaySendToMany(ctx, database, principal, 'ask many people at once to confirm', '?tab=people');
+  assertRecipientCount(confirmed, recipients);
+  const { addressesPerDay } = effectiveEmailKeyLimits(database, ctx.env.limits);
+  if (principal.kind === 'credential' && recipients > addressesPerDay) {
+    throw apiError('rate_limit_exceeded', `A key writes to at most ${addressesPerDay.toLocaleString('en-US')} different addresses a day (keyLimits.addressesPerDay), and this would write to ${recipients.toLocaleString('en-US')}. Cut it in several days, or have a signed-in Admin raise the ceiling.`);
+  }
+}
+
+/** Whether a person would be asked to confirm now: not subscribed, never left, not suppressed, not asked lately. */
+export const wouldBeAskedSql = (databaseId: string, person: { key: SQL; hash: SQL; listId: SQL | string }): SQL => sql`(
+  not exists (select 1 from email_opt_outs o where o.email_database_id = ${databaseId} and o.address_hash = ${person.hash} and o.subject in (${person.listId}, 'hard_bounce', 'complaint', 'manual', 'unsubscribed_all'))
+  and not exists (select 1 from email_subscriptions s join email_contacts sc on sc.id = s.contact_id where sc.email_database_id = ${databaseId} and sc.address_hash = ${person.hash} and s.list_id = ${person.listId} and s.state in ('subscribed', 'unsubscribed'))
+  and not ${askedLatelySql(databaseId, person)})`;
+
+/** Of these requests, the addresses that would receive a confirmation. A thousand at a time. */
+export async function wouldBeAsked(db: Db, database: EmailDatabaseRow, requests: readonly { key: string; listId: string }[]): Promise<string[]> {
+  if (requests.length === 0) return [];
+  const rows = requests.map(({ key, listId }) => ({ key, list: listId, hash: addressHash(database, { key }) }));
+  const found = await db.execute<{ key: string }>(sql`
+    select distinct r.key from jsonb_to_recordset(${JSON.stringify(rows)}::jsonb) as r (key text, hash text, list text)
+    where ${wouldBeAskedSql(database.id, { key: sql`r.key`, hash: sql`r.hash`, listId: sql`r.list` })}`);
+  return found.rows.map(({ key }) => key);
+}

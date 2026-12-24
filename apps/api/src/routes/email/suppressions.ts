@@ -3,7 +3,8 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import type { AppContext } from '../../context.js';
 import { emailSourceEnum, emailSuppressionReasonEnum } from '../../db/schema.js';
 import { requireEmailDatabase } from '../../services/access.js';
-import { liftSuppression, searchSuppressions } from '../../services/email/suppressions.js';
+import { liftEverywhere } from '../../services/email/provider-suppressions.js';
+import { searchSuppressions } from '../../services/email/suppressions.js';
 import { addSuppression } from '../../services/email/suppressions-add.js';
 import { requireManagementPrincipal } from '../../services/principal.js';
 import { databaseIdParam, errorsFor } from '../schemas.js';
@@ -44,6 +45,7 @@ export function emailSuppressionRoutes(ctx: AppContext): FastifyPluginAsyncZod {
                 }),
               ),
               total: z.int(),
+              byHashOnly: z.int().nullable().describe('On the first page: how many more addresses receive nothing, of which only a keyed hash is kept. They were erased, or a provider’s list holds them and this email database never wrote to them.'),
               nextCursor: z.string().nullable(),
             }),
             ...errorsFor(400, 401, 403, 404),
@@ -85,16 +87,16 @@ export function emailSuppressionRoutes(ctx: AppContext): FastifyPluginAsyncZod {
           tags: ['Email suppressions'],
           summary: 'Lift a suppression',
           description:
-            'EM-055. Database or project Admin. Lifts one reason; the next strongest stays in force and is answered. `hard_bounce` and `complaint` need the address repeated as `confirm` (`confirmation_mismatch` otherwise): writing again to an address that refused mail, or to a person who reported it, harms your reputation. `unsubscribed_all` is refused with `contact_unsubscribed`: only the person comes back. No subscription changes. Recorded in the activity, without the address.',
+            'EM-055. Database or project Admin. Lifts one reason; the next strongest stays in force and is answered. `hard_bounce` and `complaint` need the address repeated as `confirm` (`confirmation_mismatch` otherwise): writing again to an address that refused mail, or to a person who reported it, harms your reputation. `unsubscribed_all` is refused with `contact_unsubscribed`: only the person comes back. With `atProvider`, the provider is asked first, and nothing is lifted when it refuses (`provider_refused`). No subscription changes. Recorded in the activity, without the address.',
           params: databaseIdParam,
-          body: z.object({ address, reason, confirm: address.optional() }),
-          response: { 200: z.object({ inForce: reason.nullable().describe('Why the address is still suppressed, or null.') }), ...errorsFor(400, 401, 403, 404, 409) },
+          body: z.object({ address, reason, confirm: address.optional(), atProvider: z.boolean().optional().describe('Also remove the address from the suppression list of the mail provider, for every application of its account. Required, true or false, for one that is only known from there.') }),
+          response: { 200: z.object({ inForce: reason.nullable().describe('Why the address is still suppressed, or null.'), removedAtProvider: z.array(z.string()).describe('The connections whose provider no longer holds it.') }), ...errorsFor(400, 401, 403, 404, 409, 502) },
         },
       },
       async (request) => {
         const principal = await requireManagementPrincipal(ctx, request);
         const { database } = await requireEmailDatabase(ctx.db, principal, request.params.databaseId, 'admin');
-        return { inForce: await liftSuppression(ctx, database, principal, request.body) };
+        return liftEverywhere(ctx, database, principal, request.body);
       },
     );
   };

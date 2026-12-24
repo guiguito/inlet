@@ -69,7 +69,46 @@ const PATHS = { unsubscribe: '/e/u/', preferences: '/e/p/', confirm: '/e/c/' } a
  * EM-092: words from outside without the links that act for a reader. A filter that refuses a message often
  * quotes the address it dislikes, and the log shows its words to everybody who may read it.
  */
-export const withoutLinkTokens = (words: string): string => words.replace(/\/e\/([upc])\/[\w-]+(?:\.[\w-]+)*/g, '/e/$1/…');
+export const withoutLinkTokens = (words: string): string => words.replace(/\/e\/([upclo])\/[\w-]+(?:\.[\w-]+)*/g, '/e/$1/…');
 
 /** The path of a public page of hub 7.1; `emailPublicUrl` puts the host before it. */
 export const linkPath = (purpose: LinkPurpose, token: string): string => `${PATHS[purpose]}${token}`;
+
+// --- Confirmations (EM-035) ---------------------------------------------------
+
+/**
+ * The secret of one confirmation message, made again each time the message is rendered, so that it is stored
+ * nowhere but as its hash and a repeat has the same bytes. It has no `.`, which every other token has.
+ */
+export const confirmSecret = (database: Pick<EmailDatabaseRow, 'signingSecret'>, messageId: string): string =>
+  createHmac('sha256', database.signingSecret).update(`confirm:${messageId}`).digest('base64url');
+
+// --- Tracked links and images (EM-252) ------------------------------------------
+
+/** The hash is cut to 128 bits: it stands in every link of a message. */
+const signTracked = (database: Pick<EmailDatabaseRow, 'signingSecret'>, linkId: string, messageId: string): string =>
+  createHmac('sha256', database.signingSecret).update(`track:${linkId}:${messageId}`).digest().subarray(0, 16).toString('base64url');
+
+/**
+ * The path of a tracked link, or of the image that counts opens. In total it is the link's own ID, the same for
+ * everybody; tied to a person, it names the message and is signed. On a test connection it says so (EM-202).
+ */
+export function trackedPath(database: Pick<EmailDatabaseRow, 'signingSecret'>, kind: 'link' | 'image', linkId: string, by: { messageId: string | null; simulated: boolean }): string {
+  const proof = by.messageId !== null ? `.${by.messageId}.${signTracked(database, linkId, by.messageId)}` : by.simulated ? '.test' : '';
+  return `/e/${kind === 'link' ? 'l' : 'o'}/${linkId}${proof}`;
+}
+
+/** The link a tracked address names. `tail` is for `readTracked`, which needs the link's database. */
+export function splitTracked(token: string): { linkId: string; tail: string[] } | null {
+  const [linkId, ...tail] = token.split('.');
+  return linkId && /^lnk_\w{1,40}$/.test(linkId) && tail.length <= 2 ? { linkId, tail } : null;
+}
+
+/** Null for an address that was not written by Inlet. */
+export function readTracked(database: Pick<EmailDatabaseRow, 'signingSecret'>, linkId: string, tail: readonly string[]): { messageId: string | null; simulated: boolean } | null {
+  if (tail.length === 0) return { messageId: null, simulated: false };
+  if (tail.length === 1) return tail[0] === 'test' ? { messageId: null, simulated: true } : null;
+  const [messageId, signature] = tail as [string, string];
+  const [given, expected] = [Buffer.from(signature), Buffer.from(signTracked(database, linkId, messageId))];
+  return given.length === expected.length && timingSafeEqual(given, expected) ? { messageId, simulated: false } : null;
+}

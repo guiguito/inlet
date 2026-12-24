@@ -23,7 +23,8 @@ import type { BrandColors, CompiledTemplate, Content, SegmentDefinition, Sender,
 import { projects, users } from './schema.js';
 import type { Separator } from '../services/email/import-csv.js';
 import type { ImportCounts, ImportPlan } from '../services/email/import-map.js';
-import type { Capabilities } from '../services/email/providers/contract.js';
+import type { DomainInspection } from '../services/email/domain-inspection.js';
+import type { Capabilities, DnsRecord } from '../services/email/providers/contract.js';
 import { cornerRadiusEnum, deliveryStatusEnum, roleEnum, scanStatusEnum, typefaceEnum } from './schema-enums.js';
 
 // ---------------------------------------------------------------------------
@@ -142,6 +143,8 @@ export const emailDatabases = pgTable(
     name: text('name').notNull(),
     /** An IANA name. The default of schedules, warm-up days and of a contact without one. */
     timezone: text('timezone').notNull(),
+    /** The zones before it, oldest first, each with when it ended: a day of the counters is one of the zone in force then, so that a correction finds the row it corrects. */
+    previousTimezones: jsonb('previous_timezones').$type<{ timezone: string; until: string }[]>().notNull().default([]),
     /** Canonical BCP 47 (EM-451). */
     defaultLanguage: text('default_language').notNull(),
     /**
@@ -165,12 +168,22 @@ export const emailDatabases = pgTable(
     /** EM-260: percentages, up to 5 and 0.3. Release 10 judges the transactional stream with them. */
     guardBouncePercent: doublePrecision('guard_bounce_percent').notNull().default(2),
     guardComplaintPercent: doublePrecision('guard_complaint_percent').notNull().default(0.1),
-    /** EM-246: a host of INLET_EMAIL_LINK_DOMAINS, used only once `link_domain_verified_at` is set. */
+    /** EM-246: a host of INLET_EMAIL_LINK_DOMAINS, used only while `link_domain_verified_at` is set. */
     linkDomain: text('link_domain'),
     linkDomainVerifiedAt: time('link_domain_verified_at'),
     linkDomainCheckedAt: time('link_domain_checked_at'),
+    /** Daily while it answers, and more often while it does not. Null: at once. */
+    linkDomainNextCheckAt: time('link_domain_next_check_at'),
+    /** What the last check found wrong. */
+    linkDomainProblem: text('link_domain_problem'),
     /** Section 11: the INLET_EMAIL_HOLD label an Admin released this database for; it sends while the two are equal. */
     releasedHoldLabel: text('released_hold_label'),
+    /** The label this database was first started under, when that was, and the last sign of life it then held: what is older than `hold_since` was staged before the restore (`hold.ts`). */
+    holdLabel: text('hold_label'),
+    holdSince: time('hold_since'),
+    holdLastActivityAt: time('hold_last_activity_at'),
+    /** The PostgreSQL database, by its OID, in which the two labels were written: restored from a dump they are in another, and say nothing there. */
+    holdLabelsIn: bigint('hold_labels_in', { mode: 'number' }),
     createdBy: text('created_by').references(() => users.id, { onDelete: 'set null' }),
     createdAt,
     updatedAt,
@@ -204,20 +217,22 @@ export const emailDatabaseRemovals = pgTable('email_database_removals', {
 });
 
 /**
- * EM-146, EM-251: a contact whose rows must leave the event store, as AN-184 describes. An
- * `erasure` deletes them; a `withdrawal` deletes its individual openings and clicks only. Keyed by
- * the database's key, with no foreign key, so that a deleted database's rows here do no harm.
+ * EM-146, EM-251: rows that must leave the event store, as AN-184 describes. An `erasure` deletes
+ * those of a contact; a `withdrawal` its individual openings and clicks only; `event` one event that
+ * was taken back, an unsubscribe that was undone. Keyed by the database's key, with no foreign key,
+ * so that a deleted database's rows here do no harm.
  */
 export const emailPendingErasures = pgTable(
   'email_pending_erasures',
   {
     id: integer('id').primaryKey().generatedByDefaultAsIdentity(),
     databaseKey: integer('email_database_key').notNull(),
-    kind: text('kind').$type<'erasure' | 'withdrawal'>().notNull(),
-    contactId: text('contact_id').notNull(),
+    kind: text('kind').$type<'erasure' | 'withdrawal' | 'event'>().notNull(),
+    /** The contact's ID, or the event's. */
+    subject: text('subject').notNull(),
     /** Rows recorded before this moment are concerned: a person may agree to tracking again. */
     createdAt,
-    submittedAt: time('submitted_at'),
+    /** No row is left to read. The record stays until no file of the event store holds one either. */
     deletedAt: time('deleted_at'),
   },
   (table) => [index('email_pending_erasures_open_idx').on(table.databaseKey).where(sql`${table.deletedAt} is null`)],
@@ -321,6 +336,8 @@ export const emailLists = pgTable(
     confirmationRevision: integer('confirmation_revision').notNull().default(0),
     /** EM-453: the content version in use; null means Inlet's own text. */
     confirmationVersionId: text('confirmation_version_id'),
+    /** The revision that was published last: another one now means changes that are not. */
+    confirmationPublishedRevision: integer('confirmation_published_revision').notNull().default(0),
     confirmationPublishedAt: time('confirmation_published_at'),
     createdAt,
     updatedAt,
@@ -352,7 +369,7 @@ export const emailSubscriptions = pgTable(
   ],
 );
 
-/** EM-104: subscriptions gained and lost per list and day (UTC), which survive a contact's deletion. */
+/** EM-104: subscriptions gained and lost per list and day (the email database's), which survive a contact's deletion. */
 export const emailListDaily = pgTable(
   'email_list_daily',
   {
@@ -418,7 +435,7 @@ export const emailConfirmations = pgTable(
     listId: text('list_id')
       .notNull()
       .references(() => emailLists.id, { onDelete: 'cascade' }),
-    /** SHA-256 of the secret. Replaced when a message that waited leaves with a fresh link. */
+    /** SHA-256 of the secret, which is the message's own. */
     secretHash: text('secret_hash').notNull(),
     expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
     usedAt: time('used_at'),
@@ -718,7 +735,7 @@ export const emailLinks = pgTable(
     variant: text('variant').notNull().default(''),
     position: integer('position').notNull(),
     url: text('url').notNull(),
-    /** False for a link the report names and that is not rewritten (a merge tag in it, "do not track"). */
+    /** False for a link the report names and that is not rewritten (a merge tag in it, "do not track"), and for the image that counts opens, at position -1 with no address. */
     tracked: boolean('tracked').notNull(),
   },
   (table) => [uniqueIndex('email_links_place_idx').on(table.contentVersionId, table.language, table.variant, table.position)],
@@ -765,6 +782,10 @@ export const emailConnections = pgTable(
     eventsUnmatched: integer('events_unmatched').notNull().default(0),
     /** EM-236: when the provider's own suppression list was last read, which is daily. */
     suppressionsReadAt: time('suppressions_read_at'),
+    /** When it is read next. Null: it is read whole, at once. */
+    suppressionsNextAt: time('suppressions_next_at'),
+    /** Why the last reading failed; null once one succeeded. */
+    suppressionsProblem: text('suppressions_problem'),
     /** EM-227: messages attempted in the provider's quota day, counted here so that a restart keeps it. */
     usageDay: date('usage_day', { mode: 'string' }),
     usageCount: integer('usage_count').notNull().default(0),
@@ -843,16 +864,21 @@ export const emailDomains = pgTable(
     /** The provider's words for the state. */
     reason: text('reason'),
     /** The records to create, as the provider returns them, each with its state. */
-    records: jsonb('records').$type<unknown[]>().notNull().default([]),
-    /** EM-242: DMARC, return path and alignment from public DNS. */
-    dnsFindings: jsonb('dns_findings').$type<Record<string, unknown>>().notNull().default({}),
+    records: jsonb('records').$type<DnsRecord[]>().notNull().default([]),
+    /** EM-242: what public DNS said at the last check. Null before one. */
+    dnsFindings: jsonb('dns_findings').$type<DomainInspection>(),
     /** EM-211, EM-264: sending from this domain is paused; `paused_until` null means until someone resumes it. */
     pausedAt: time('paused_at'),
     pausedUntil: time('paused_until'),
     pauseReason: text('pause_reason'),
+    /** EM-264: receivers refuse its mail for its authentication, so marketing and service messages wait, until its check passes or a person resumes it. */
+    bulkPausedAt: time('bulk_paused_at'),
+    bulkPauseReason: text('bulk_pause_reason'),
     verifiedAt: time('verified_at'),
     lastCheckAt: time('last_check_at'),
     nextCheckAt: timestamp('next_check_at', { withTimezone: true }).notNull().defaultNow(),
+    /** EM-241: what separated the last two checks of one that is not in order, in seconds. Null: nothing to grow from. */
+    checkInterval: integer('check_interval'),
     createdAt,
     updatedAt,
   },
@@ -902,9 +928,9 @@ export const emailIncidents = pgTable(
   {
     id: text('id').primaryKey(),
     emailDatabaseId: databaseId(),
-    /** `connection`, `events_missing`, `domain`, `guard`, `key_ceiling`, `webhook`, `automatic_held`: text, a later piece adds its own. */
+    /** `IncidentKind` of services/email/notices.ts: text, a later release adds its own. */
     kind: text('kind').notNull(),
-    /** The connection, domain, stream, credential or endpoint concerned. */
+    /** The connection, domain, stream, credential or endpoint concerned: an ID first, and after a space what of it. */
     subject: text('subject').notNull().default(''),
     /** Counts and the provider's words. Never an address (EM-122). */
     figures: jsonb('figures').$type<Record<string, unknown>>().notNull().default({}),
@@ -959,6 +985,8 @@ export const emailMessages = pgTable(
     causedByCredentialId: text('caused_by_credential_id'),
     /** EM-093: the message this one sends again. */
     resendOf: text('resend_of'),
+    /** EM-442: of a test, the contact whose values it shows to somebody else. It goes with that contact (EM-021, EM-146). */
+    showsContactId: text('shows_contact_id'),
     // --- Content ---
     language: text('language'),
     templateId: text('template_id'),
@@ -1022,6 +1050,8 @@ export const emailMessages = pgTable(
     lastOpenedAt: time('last_opened_at'),
     lastClickedAt: time('last_clicked_at'),
     unsubscribedAt: time('unsubscribed_at'),
+    /** EM-044: `too_many`, `not_relevant`, `never_signed_up`, `other`; what the reports count beside the unsubscribe. */
+    unsubscribeReason: text('unsubscribe_reason').$type<'too_many' | 'not_relevant' | 'never_signed_up' | 'other'>(),
     goalReachedAt: time('goal_reached_at'),
     createdAt,
   },
@@ -1035,6 +1065,7 @@ export const emailMessages = pgTable(
     index('email_messages_stream_idx').on(table.emailDatabaseId, table.stream, table.createdAt, table.id).where(sql`${table.stream} <> 'transactional'`),
     // A contact's messages (EM-020), and the search by user ID through its contact.
     index('email_messages_contact_idx').on(table.contactId, table.createdAt).where(sql`${table.contactId} is not null`),
+    index('email_messages_shows_idx').on(table.showsContactId).where(sql`${table.showsContactId} is not null`),
     // EM-064: what a contact who accepts individual tracking received, opened and clicked, read for each contact of a segment.
     index('email_messages_tracked_idx').on(table.contactId, table.acceptedAt).where(sql`${table.trackedIndividually}`),
     index('email_messages_opened_idx').on(table.contactId, table.lastOpenedAt).where(sql`${table.lastOpenedAt} is not null`),
@@ -1042,6 +1073,8 @@ export const emailMessages = pgTable(
     // The log by address, EM-035's bound on confirmations, the erasure of an address. A hash index
     // here and for the provider's ID: both are only ever compared whole, at a quarter of the size.
     index('email_messages_address_idx').using('hash', table.addressNormalized),
+    // The erasure of an address that answers were to go to (EM-146). Partial: few messages name one.
+    index('email_messages_reply_to_idx').on(sql`lower(${table.replyTo})`).where(sql`${table.replyTo} is not null`),
     // The people of a sending, and the log filtered by one.
     index('email_messages_sending_idx').on(table.sendingId, table.createdAt).where(sql`${table.sendingId} is not null`),
     // EM-233, and the log by the provider's ID.
@@ -1175,6 +1208,8 @@ export const emailMessageEvents = pgTable(
     bounceClass: emailBounceClassEnum('bounce_class'),
     /** EM-255. */
     machine: boolean('machine').notNull().default(false),
+    /** EM-202: of an opening or a click counted in total, which has no message to read it from. */
+    onTestConnection: boolean('on_test_connection').notNull().default(false),
     /** Section 7.1: how many it stands for, past 60 events a minute. */
     count: integer('count').notNull().default(1),
     /** May quote the address: cleared by an erasure. */
@@ -1219,7 +1254,7 @@ export const emailProviderEvents = pgTable(
 
 /**
  * EM-100 to EM-104, EM-081: what every report reads, kept as long as the database. One row per
- * sending, step, wave, variant, day (UTC) and dimension: `total` (value empty), or the same
+ * sending, step, wave, variant, day (in the timezone the email database then had) and dimension: `total` (value empty), or the same
  * messages told apart by `language`, `domain` (the recipient's), `sender_domain`, `link` or
  * `label`. A dimension's rows are summed among themselves and never with another's. Written in the
  * transaction that records the event, in primary-key order, so that two workers cannot deadlock.
@@ -1320,6 +1355,21 @@ export const emailKeyReach = pgTable(
   (table) => [primaryKey({ columns: [table.emailDatabaseId, table.day, table.purpose, table.credentialId, table.addressHash] })],
 );
 
+/**
+ * EM-035: when a confirmation left for an address whose contact is gone since, and whose messages no longer say
+ * to whom they went: deleting a contact and making it again resets no limit. The keyed hash of the address and
+ * nothing else, for a day.
+ */
+export const emailConfirmationsSent = pgTable(
+  'email_confirmations_sent',
+  {
+    emailDatabaseId: databaseId(),
+    addressHash: text('address_hash').notNull(),
+    sentAt: timestamp('sent_at', { withTimezone: true }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.emailDatabaseId, table.addressHash, table.sentAt] })],
+);
+
 // --- Activity and webhooks --------------------------------------------------
 
 /** EM-120: written by `recordEmailActivity` alone. Never an address. Kept for the life of the database. */
@@ -1377,39 +1427,39 @@ export const emailWebhookEndpoints = pgTable(
   (table) => [index('email_webhook_endpoints_db_idx').on(table.emailDatabaseId)],
 );
 
-/** FD-034. `id` is the `Inlet-Webhook-Id` of every attempt. Kept 30 days. */
+/**
+ * FD-034: the queue and the log in one table. `id` is the `Inlet-Webhook-Id` of every attempt. Kept 30 days, and
+ * emptied of an endpoint that is gone, by `forgetOldDeliveries`. It grows with the mail, so it has no foreign key,
+ * whose check would cost each insert a read and a lock, and no index that is not read.
+ */
 export const emailWebhookDeliveries = pgTable(
   'email_webhook_deliveries',
   {
     id: text('id').primaryKey(),
-    endpointId: text('endpoint_id')
-      .notNull()
-      .references(() => emailWebhookEndpoints.id, { onDelete: 'cascade' }),
+    endpointId: text('endpoint_id').notNull(),
     event: text('event').notNull(),
     occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull(),
-    /** Carries the address and the user ID (EM-132): removed by an erasure, which the next two columns find. */
+    /** Carries the address and the user ID (EM-132): an erasure deletes the row, which `address_hash` finds. */
     data: jsonb('data').$type<Record<string, unknown>>().notNull(),
     contactId: text('contact_id'),
-    /** EM-145: finds what was sent about an address that is no contact, or no longer one. */
+    /** EM-145, EM-057: of the address in `data`; null when there is none. */
     addressHash: text('address_hash'),
     status: deliveryStatusEnum('status').notNull().default('pending'),
     attempts: integer('attempts').notNull().default(0),
+    /** The epoch: a person asked for it, so it goes first, and even while the endpoint is paused. */
     nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true }).notNull().defaultNow(),
     lastAttemptAt: time('last_attempt_at'),
     responseStatus: integer('response_status'),
     durationMs: integer('duration_ms'),
-    /** The first 500 characters of the answer, or the error. */
+    /** The first 500 characters of the answer, or why there was none. */
     responseText: text('response_text'),
-    /** The delivery this one sends again. */
-    redeliveryOf: text('redelivery_of'),
     createdAt,
   },
   (table) => [
-    index('email_webhook_deliveries_due_idx').on(table.nextAttemptAt).where(sql`${table.status} = 'pending'`),
+    index('email_webhook_deliveries_due_idx').on(table.endpointId, table.nextAttemptAt).where(sql`${table.status} = 'pending'`),
     index('email_webhook_deliveries_endpoint_idx').on(table.endpointId, table.createdAt),
-    index('email_webhook_deliveries_contact_idx').on(table.contactId).where(sql`${table.contactId} is not null`),
-    index('email_webhook_deliveries_address_idx').on(table.addressHash).where(sql`${table.addressHash} is not null`),
-    index('email_webhook_deliveries_created_idx').on(table.createdAt),
+    index('email_webhook_deliveries_failed_idx').on(table.endpointId, table.createdAt).where(sql`${table.status} = 'failed'`),
+    index('email_webhook_deliveries_address_idx').using('hash', table.addressHash).where(sql`${table.addressHash} is not null`),
   ],
 );
 

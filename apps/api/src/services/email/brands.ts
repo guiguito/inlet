@@ -50,6 +50,13 @@ async function toBrand(ctx: AppContext, db: Db, database: EmailDatabaseRow, row:
   };
 }
 
+/** A brand that is being written, as messages would show it: nothing is stored (EM-425, EM-441). */
+export async function draftBrand(ctx: AppContext, database: EmailDatabaseRow, input: BrandPatch & { name: string }): Promise<Brand> {
+  const { logo, icon, headerAlign, ...defaults } = DEFAULT_BRAND;
+  const set = await columns(ctx.db, database.id, input);
+  return toBrand(ctx, ctx.db, database, { logoMediaId: null, iconMediaId: null, ...defaults, headerAlignment: headerAlign, ...set } as BrandRow);
+}
+
 async function view(ctx: AppContext, db: Db, database: EmailDatabaseRow, row: BrandRow) {
   const brand = await toBrand(ctx, db, database, row);
   const senders = await db.select({ id: emailSenders.id, label: emailSenders.label }).from(emailSenders).where(eq(emailSenders.brandId, row.id)).orderBy(asc(emailSenders.label));

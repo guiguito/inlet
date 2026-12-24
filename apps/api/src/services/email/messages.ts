@@ -12,12 +12,14 @@ import { actorOf } from '../config-databases.js';
 import { bindAttachments, copyOfAttachments, readAttachments, storeAttachments, type AttachmentInput, type ReadAttachment } from './attachments.js';
 import { assertConnectionReady } from './connection-state.js';
 import { compileContext, contactTemplateValues, contentInvalid, freezeContent, notSendable, readContactValues, STREAM_OF_KIND } from './content.js';
+import { lockAddress } from './contacts-transaction.js';
 import { nudgeDelivery } from './delivery.js';
+import { RESTORED } from './hold.js';
 import { earlierAnswer, once } from './idempotency.js';
 import { isSimulated } from './provider-clients.js';
-import { queueMessage } from './queue.js';
+import { ContactGone, queueMessage } from './queue.js';
 import { cancelation, lockMessages, writeMessages } from './states.js';
-import { readAddress, type Refusal } from './suppressions.js';
+import { addressHash, readAddress, type Refusal } from './suppressions.js';
 import { findTemplate, findTemplateVersion, templateCompile } from './templates.js';
 
 /**
@@ -60,10 +62,10 @@ export function forgetSendRates(): void {
   perHour.clear();
 }
 
-export function assertSendRate(ctx: AppContext, principal: Principal): void {
+export function assertSendRate(ctx: AppContext, by: Principal | ReturnType<typeof actorOf>): void {
   if (ctx.env.INLET_DISABLE_RATE_LIMITS) return;
   // Of the caller, over every email database it writes to: a key may create another one.
-  const { userId, credentialId } = actorOf(principal);
+  const { userId, credentialId } = 'kind' in by ? actorOf(by) : by;
   const key = `${credentialId ?? userId}`;
   const now = Date.now();
   const { emailSendPerKeyMinute: minute, emailSendPerKeyHour: hour } = ctx.env.limits;
@@ -214,7 +216,16 @@ function answerOf(answer: Answer): Sent {
 const reasonOf = (refusal: Refusal): string => (refusal.reason === 'suppressed' ? refusal.suppression : refusal.reason);
 
 /** EM-070 to EM-078. */
-export async function sendMessage(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, request: SendRequest, idempotencyKey: string | null): Promise<Sent> {
+export async function sendMessage(...given: Parameters<typeof prepareAndSend>): Promise<Sent> {
+  try {
+    return await prepareAndSend(...given);
+  } catch (error) {
+    if (!(error instanceof ContactGone)) throw error;
+    return prepareAndSend(...given);
+  }
+}
+
+async function prepareAndSend(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, request: SendRequest, idempotencyKey: string | null): Promise<Sent> {
   const requestHash = idempotencyKey === null ? '' : payloadHash({ ...request, sendAt: request.sendAt?.toISOString() });
   if (idempotencyKey !== null) {
     const earlier = await earlierAnswer<Answer>(ctx.db, database.id, idempotencyKey, requestHash);
@@ -292,8 +303,8 @@ export async function cancelMessage(ctx: AppContext, database: EmailDatabaseRow,
   });
 }
 
-/** EM-093: a new message with the same content to the same address, that names the first. */
-export async function resendMessage(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, messageId: string, idempotencyKey: string | null): Promise<Sent> {
+/** EM-093: a new message with the same content to the same address, that names the first. `twice`: the person knows that one in doubt may arrive a second time (EM-226). */
+export async function resendMessage(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, messageId: string, idempotencyKey: string | null, twice = false): Promise<Sent> {
   const requestHash = payloadHash({ resend: messageId });
   if (idempotencyKey !== null) {
     const earlier = await earlierAnswer<Answer>(ctx.db, database.id, idempotencyKey, requestHash);
@@ -303,7 +314,11 @@ export async function resendMessage(ctx: AppContext, database: EmailDatabaseRow,
   if (!first) throw messageNotFound();
   if (first.sendingKind !== 'transactional') throw apiError('sending_state_conflict', `Only a transactional message is sent again by itself. This one belongs to a sending of the kind ${first.sendingKind}.`);
   if (first.state === 'pending' || first.state === 'queued' || first.state === 'sending') throw apiError('sending_state_conflict', `This message is ${first.state}: it has not had its outcome yet.`, [{ path: 'state', code: first.state, message: first.state }]);
-  if (first.contentRemovedAt !== null || !first.storeContent || first.address === null) throw apiError('sending_state_conflict', first.address === null ? 'The contact of this message was deleted, and its content with it. It cannot be sent again.' : 'The content of this message is no longer kept, so it cannot be sent again.', [{ path: 'content', code: 'content_removed', message: 'Send a new message.' }]);
+  const gone = ({ address }: Pick<EmailMessageRow, 'address'>) => apiError('sending_state_conflict', address === null ? 'The contact of this message was deleted, and its content with it. It cannot be sent again.' : 'The content of this message is no longer kept, so it cannot be sent again.', [{ path: 'content', code: 'content_removed', message: 'Send a new message.' }]);
+  if (first.contentRemovedAt !== null || !first.storeContent || first.address === null) throw gone(first);
+  // Section 11: a backup brought it back, and only a person decides that it did not leave.
+  if (first.stateReason === RESTORED && principal.kind === 'credential') throw apiError('insufficient_scope', 'This message was waiting when the backup was taken that this email database was restored from, and may have left since. Only a signed-in person can send it again.');
+  if (first.state === 'unknown' && !twice) throw apiError('confirmation_mismatch', 'Nobody knows whether this message left. Sent again, the person may receive it twice. If that is acceptable, repeat the request with `mayReceiveTwice: true`.', [{ path: 'mayReceiveTwice', code: 'required', message: 'Confirm with true.' }]);
   assertSendRate(ctx, principal);
   assertConnectionReady((await streamConnection(ctx.db, database.id, 'transactional')).connection);
 
@@ -313,6 +328,10 @@ export async function resendMessage(ctx: AppContext, database: EmailDatabaseRow,
   const files = await storeAttachments(ctx, database, id, copies);
   const contact = first.contactId === null ? [] : await ctx.db.select({ id: emailContacts.id }).from(emailContacts).where(inArray(emailContacts.id, [first.contactId]));
   const { answer } = await once<Answer>(ctx, database.id, idempotencyKey === null ? null : { key: idempotencyKey, requestHash, messageId: id }, async (tx) => {
+    // EM-146: what is copied is what was read before. An erasure takes the address first, so it has ended, or finds this copy.
+    await lockAddress(tx, addressHash(database, to));
+    const [now] = await tx.select({ address: emailMessages.address, contentRemovedAt: emailMessages.contentRemovedAt }).from(emailMessages).where(eq(emailMessages.id, first.id));
+    if (!now || now.contentRemovedAt !== null) throw gone(now ?? first);
     const queued = await queueMessage(ctx, tx, database, {
       id, causedBy: principal, to, recipientName: first.recipientName, contactId: contact[0]?.id ?? null, sendingKind: 'transactional', sendingId: first.sendingId, stream: 'transactional', labels: first.labels, critical: first.critical,
       language: first.language, templateId: first.templateId, templateVersion: first.templateVersion, content: first.contentVersionId ? { versionId: first.contentVersionId } : { inline: first.inlineContent! },

@@ -25,6 +25,7 @@ export const fi: Words = {
     doneBody: 'Saat jatkossa listan {list} viestit.',
     expiredTitle: 'Tämä linkki ei enää toimi.',
     expiredBody: 'Se on vanhentunut tai jo käytetty. Tilaa uudelleen, niin saat uuden linkin.',
+    expiredAgain: 'Lähetä minulle uusi linkki',
   },
   alreadySubscribedMessage: {
     subject: 'Olet jo tilannut listan {list}',

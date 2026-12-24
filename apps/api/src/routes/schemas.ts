@@ -8,6 +8,7 @@ import {
   LIMITS,
   NOTIFICATION_LIMITS,
   ROLES,
+  EMAIL_NOTIFICATION_KINDS,
   SLACK_CONTENT_LEVELS,
   TYPEFACES,
   answersInputSchema,
@@ -444,6 +445,10 @@ export const slackNotificationsSchema = z.object({
   channel: z.string().nullable(),
   username: z.string().nullable(),
   iconEmoji: z.string().nullable(),
+  emailKinds: z
+    .record(z.enum(EMAIL_NOTIFICATION_KINDS), z.boolean())
+    .optional()
+    .describe('Of an email database only: what it announces, each when it begins and when it ends (Email EM-121).'),
   lastDeliveryAt: z.date().nullable(),
   lastErrorAt: z.date().nullable(),
   lastError: z.string().nullable().describe('What Slack said about the last failure.'),
@@ -479,6 +484,10 @@ export const updateSlackNotificationsBodySchema = z
       .describe('Legacy custom integration webhooks only; Slack app webhooks ignore it.'),
     username: slackUsernameSchema.nullable().optional(),
     iconEmoji: slackIconEmojiSchema.nullable().optional(),
+    emailKinds: z
+      .partialRecord(z.enum(EMAIL_NOTIFICATION_KINDS), z.boolean())
+      .optional()
+      .describe('For an email database only: false switches one announcement off. Those left out stay as they are.'),
   })
   .strict();
 

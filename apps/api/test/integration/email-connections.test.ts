@@ -24,7 +24,7 @@ describe('email connections', () => {
   const answers: string[] = [];
 
   beforeAll(async () => {
-    h = await createHarness({ INLET_ENCRYPTION_KEY: TEST_ENCRYPTION_KEYS[0], INLET_CLICKHOUSE_URL: '' });
+    h = await createHarness({ INLET_ENCRYPTION_KEY: TEST_ENCRYPTION_KEYS[0], INLET_CLICKHOUSE_URL: '', INLET_EMAIL_LINK_DOMAINS: 'mail.example.com' });
   });
   afterAll(() => h.close());
   beforeEach(async () => {
@@ -60,7 +60,8 @@ describe('email connections', () => {
 
   describe('adding and changing (EM-200, EM-203, EM-206)', () => {
     it('describes its form as data, and stores the credential encrypted, answering its last characters', async () => {
-      const { providers } = await ok(call('GET', '/providers'));
+      const { providers, canStoreCredentials } = await ok(call('GET', '/providers'));
+      expect(canStoreCredentials).toBe(true);
       expect(providers.find(({ provider }: { provider: string }) => provider === 'fake')).toMatchObject({ name: 'Fake', policy: '{"allow":["send"]}', fields: expect.arrayContaining([expect.objectContaining({ name: 'apiKey', store: 'credential', required: true })]) });
       expect(providers.some(({ provider }: { provider: string }) => provider === 'test')).toBe(false);
       const added = await add();
@@ -76,6 +77,8 @@ describe('email connections', () => {
         expect(error.details!.map((one) => one.path)).toEqual([path]);
       };
       await wrong({ region: 'evil.example/eu-west-1' }, 'settings.region');
+      // Section 20.6 of Foundations: the message names the field.
+      expect((await refused(call('POST', '/connections', { name: 'x', provider: 'fake', settings: settings({ region: 'Ireland' }) }), 400, 'validation_failed')).message).toMatch(/^Region: /);
       await wrong({ apiKey: null }, 'settings.apiKey');
       await wrong({ apiKey: `${API_KEY}\nx` }, 'settings.apiKey');
       await wrong({ dailyLimit: 0 }, 'settings.dailyLimit');
@@ -106,6 +109,8 @@ describe('email connections', () => {
       try {
         const project = await createProject(without, 'Shop');
         const database = (await asAdmin(without, 'POST', `/v1/projects/${project}/email-databases`, { name: 'Harbour' })).json().id;
+        // Said before anybody pastes a credential.
+        expect((await asAdmin(without, 'GET', `/v1/email-databases/${database}/providers`)).json().canStoreCredentials).toBe(false);
         await refused(asAdmin(without, 'POST', `/v1/email-databases/${database}/connections`, { name: 'x', provider: 'fake', settings: settings() }), 409, 'encryption_key_missing');
         // EM-202, hub section 12: it sends on the test connection all the same.
         expect((await asAdmin(without, 'POST', `/v1/email-databases/${database}/messages`, { to: 'a@test.inlet', content: { en: { format: 'text', subject: 's', preheader: '', text: 't' } } })).statusCode).toBe(202);
@@ -258,7 +263,34 @@ describe('email connections', () => {
     });
   });
 
+  it('says how many messages that are due wait for each connection, and not those of another or of tomorrow (EM-203, EM-227)', async () => {
+    const { connectionId } = await connectFake(h.ctx, id, { streams: ['transactional'] });
+    const test = await testConnection();
+    const send = (more: object = {}) => ok(call('POST', '/messages', { to: 'a@example.com', content: { en: { format: 'text', subject: 's', preheader: '', text: 't' } }, ...more }), 202);
+    await Promise.all([send(), send(), send({ critical: true }), send({ sendAt: new Date(Date.now() + 86_400_000).toISOString() })]);
+    // One bound to it, and two of a stream the test connection carries.
+    await ok(call('POST', `/connections/${connectionId}/diagnostic`, {}), 202);
+    await h.ctx.db.execute(sql`insert into email_messages (id, email_database_id, address, address_normalized, recipient_domain, sending_kind, sending_id, stream, sender_domain, priority, state) select 'msg_w' || i, ${id}, 'u' || i, 'u' || i, 'd', 'campaign', 'cmp_1', 'marketing', 's', 3, 'queued' from generate_series(1, 2) i`);
+    expect(await ok(call('POST', `/connections/${connectionId}/pause`))).toMatchObject({ state: 'paused', waiting: 4, reasons: [{ code: 'paused_by_person' }] });
+    expect(await ok(call('GET', `/connections/${test.id}`))).toMatchObject({ waiting: 2 });
+    // What is asked for now is refused, and the answer does not say that it waits.
+    expect((await refused(call('POST', '/messages', { to: 'b@example.com', content: { en: { format: 'text', subject: 's', preheader: '', text: 't' } } }), 409, 'connection_not_ready')).message).not.toContain('wait');
+    await ok(call('POST', `/connections/${connectionId}/resume`));
+    await deliver(h.ctx);
+    expect(await ok(call('GET', `/connections/${connectionId}`))).toMatchObject({ waiting: 0 });
+  });
+
   describe('deleting (EM-206, EM-006)', () => {
+    it('names what stays of each connection by its ID, since two may have one name', async () => {
+      const [one, two] = [await add(), await add()];
+      await verify(one.id, 'one.example.com');
+      await verify(two.id, 'two.example.com');
+      expect((await ok(call('GET', '/deletion-impact'))).remainsAtProvider).toEqual([
+        { connectionId: one.id, connection: 'Main', kind: 'domain', name: 'one.example.com' },
+        { connectionId: two.id, connection: 'Main', kind: 'domain', name: 'two.example.com' },
+      ]);
+    });
+
     it('is refused while a stream uses it or messages await their outcome, and names what stays at the provider', async () => {
       const { connectionId } = await connectFake(h.ctx, id, { streams: ['transactional'] });
       expect((await refused(call('DELETE', `/connections/${connectionId}`), 409, 'sending_state_conflict')).message).toContain('transactional');

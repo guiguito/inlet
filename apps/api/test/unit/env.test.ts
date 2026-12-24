@@ -16,6 +16,19 @@ describe('parseTrustProxy', () => {
   });
 });
 
+describe('INLET_WEBHOOK_ORIGINS (FD-034)', () => {
+  const origins = (value: string) => loadEnv({ ...TEST_ENV, INLET_WEBHOOK_ORIGINS: value }).webhookOrigins;
+
+  it('is empty by default, and holds exact origins, a path in one changing nothing', () => {
+    expect(loadEnv(TEST_ENV).webhookOrigins).toEqual([]);
+    expect(origins('https://hooks.example.com/path, https://crm.example.com:8443,http://127.0.0.1:3130')).toEqual(['https://hooks.example.com', 'https://crm.example.com:8443', 'http://127.0.0.1:3130']);
+  });
+
+  it.each(['hooks.example.com', 'hooks.example.com:443', 'http://hooks.example.com', 'https://*.example.com', 'https://a b'])('refuses %s, which would allow nothing, or too much', (value) => {
+    expect(() => origins(value)).toThrow(/INLET_WEBHOOK_ORIGINS/);
+  });
+});
+
 describe('loadEnv', () => {
   it('rejects a configuration that is missing what the deployment needs', () => {
     expect(() => loadEnv({ NODE_ENV: 'production' })).toThrow(/Invalid Inlet configuration/);

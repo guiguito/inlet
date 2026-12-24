@@ -15,8 +15,9 @@ import { contactTransaction, lockAddress } from './contacts-transaction.js';
 import { writeContact } from './contacts.js';
 import { lockEmailDatabase } from './databases.js';
 import { detectSeparator, NotUtf8, readCsv, readUtf8, type CsvRecord, type Separator } from './import-csv.js';
-import { LineRefused, planImport, proposeColumns, readContactLine, readSuppressionLine, type ImportCounts, type ImportStart, type LineProblem } from './import-map.js';
+import { LineRefused, planImport, proposeColumns, readContactLine, readSuppressionLine, type ImportCounts, type ImportPlan, type ImportStart, type LineProblem } from './import-map.js';
 import { cleanFilename } from './media.js';
+import { assertConfirmations, wouldBeAsked } from './sending-to-many.js';
 import { leaveByLink, personLeaves, recordLeftEverything, subscribe, subscriptionChanged } from './subscriptions.js';
 import { addressHash, optOutsOf, readAddress, readCursor, suppressAddress, writeCursor } from './suppressions.js';
 
@@ -26,7 +27,7 @@ import { addressHash, optOutsOf, readAddress, readCursor, suppressAddress, write
  * it line by line, each contact in a transaction that also moves the import's figures, so that a
  * restart, or a second worker, neither loses a line nor counts one twice.
  *
- * It sends nothing, changes no address, and brings back nobody who left: `writeContact` and `subscribe`
+ * It sends nothing by itself, changes no address, and brings back nobody who left: `writeContact` and `subscribe`
  * refuse it, as in a batch (EM-024).
  */
 
@@ -42,11 +43,6 @@ const PREVIEW_CELL = 300;
 export type ImportKind = EmailImportRow['kind'];
 
 const notFound = () => apiError('not_found', 'That import does not exist.');
-
-/** EM-024: asking many people to confirm is a sending to many. Piece 10 allows it here, with `assertMaySendToMany`. */
-export function refuseConfirmations(asked: boolean | undefined): void {
-  if (asked) throw apiError('validation_failed', 'Asking many people at once to confirm is not available yet. State in `consent` where they agreed, or subscribe them one at a time.', [{ path: 'sendConfirmations', code: 'not_available', message: 'Leave it out.' }]);
-}
 
 // --- Upload -----------------------------------------------------------------
 
@@ -200,8 +196,7 @@ export async function listImportProblems(ctx: AppContext, databaseId: string, im
 // --- Start ------------------------------------------------------------------
 
 /** Checks what a person says of the file, and hands it to the worker. */
-export async function startImport(ctx: AppContext, database: EmailDatabaseRow, importId: string, start: ImportStart) {
-  refuseConfirmations(start.sendConfirmations);
+export async function startImport(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, importId: string, start: ImportStart) {
   const row = await importRow(ctx.db, database.id, importId);
   const alreadyStarted = () => apiError('sending_state_conflict', 'This import has been started already. Upload the file again to import it another time.');
   if (row.state !== 'uploaded') throw alreadyStarted();
@@ -211,6 +206,7 @@ export async function startImport(ctx: AppContext, database: EmailDatabaseRow, i
     throw apiError('validation_failed', 'The first line holds an address, so it is a contact and not the names of the columns. Send `header: false`, with `columns`.', [{ path: 'header', code: 'invalid', message: 'Send header: false.' }]);
   }
   const { plan, listId } = planImport(row.kind, start, file.columns, file.lists);
+  if (plan.sendConfirmations) assertConfirmations(ctx, database, principal, start.confirmRecipientCount, await countAsked(ctx, database, row, plan, listId));
   const [started] = await ctx.db
     .update(emailImports)
     .set({ state: 'running', mapping: plan, listId, statedConsent: start.consent ?? null })
@@ -218,6 +214,47 @@ export async function startImport(ctx: AppContext, database: EmailDatabaseRow, i
     .returning();
   if (!started) throw alreadyStarted();
   return { ...present(started), preview: null };
+}
+
+/**
+ * EM-151: how many people an import would ask to confirm, read from the whole file.
+ * ponytail: it holds the addresses it has counted, a hundred megabytes for a million of them, while a person waits.
+ */
+async function countAsked(ctx: AppContext, database: EmailDatabaseRow, row: EmailImportRow, plan: ImportPlan, listId: string | null): Promise<number> {
+  const object = await ctx.storage.get(row.fileKey!);
+  if (!object) throw notFound();
+  const asked = new Set<string>();
+  let waiting: { key: string; listId: string }[] = [];
+  const look = async () => {
+    for (const key of await wouldBeAsked(ctx.db, database, waiting)) asked.add(key);
+    waiting = [];
+  };
+  let names: string[] | null = null;
+  const now = new Date(ctx.now());
+  try {
+    for await (const { cells } of readCsv(readUtf8(object.stream), row.separator)) {
+      if (names === null) {
+        names = (cells ?? []).map((name) => (plan.header ? name.trim() : ''));
+        if (plan.header) continue;
+      }
+      if (!cells) continue;
+      let line: ReturnType<typeof readContactLine>;
+      try {
+        line = readContactLine(plan, listId, null, names, cells, now);
+      } catch (error) {
+        // The import will refuse it and say why.
+        if (error instanceof LineRefused || error instanceof ApiError) continue;
+        throw error;
+      }
+      const key = normalizeAddress(line.input.address ?? '')?.key;
+      if (key !== undefined && line.suppressions.length === 0) waiting.push(...line.subscriptions.flatMap((one) => (one.state === 'subscribed' ? [{ key, listId: one.listId }] : [])));
+      if (waiting.length >= 1_000) await look();
+    }
+    await look();
+  } finally {
+    object.stream.destroy();
+  }
+  return asked.size;
 }
 
 // --- The worker -------------------------------------------------------------
@@ -373,7 +410,8 @@ async function writeContactLine(ctx: AppContext, tx: Db, run: Run, cells: string
     try {
       if (await act()) changed = true;
     } catch (error) {
-      if (!(error instanceof ApiError)) throw error;
+      // Past a key's ceiling the line is refused whole: a subscription must not wait for a message that never left (EM-079).
+      if (!(error instanceof ApiError) || error.code === 'rate_limit_exceeded') throw error;
       left.push({ column: '', code: error.code, message: error.message });
       leftAlone = true;
     }
@@ -383,6 +421,8 @@ async function writeContactLine(ctx: AppContext, tx: Db, run: Run, cells: string
     const list = run.lists.get(listId);
     const before = states.get(listId) ?? null;
     if (before === state) continue;
+    // The file says itself that they left everything: nobody asks them to confirm.
+    if (row.mapping!.sendConfirmations && state === 'subscribed' && line.suppressions.length > 0) continue;
     if (!list) {
       left.push({ column: '', code: 'not_found', message: 'The list has been deleted since the import began.' });
       continue;
@@ -391,7 +431,7 @@ async function writeContactLine(ctx: AppContext, tx: Db, run: Run, cells: string
     await unlessTheyLeft(async () => {
       if (state === 'unsubscribed') return personLeaves(tx, change);
       if (state === 'subscribed') {
-        await subscribe(tx, { ...change, consent: row.statedConsent!, alone });
+        await subscribe(tx, { ...change, alone, ...(row.mapping!.sendConfirmations ? { confirm: true } : { consent: row.statedConsent! }) });
         return true;
       }
       // Asked elsewhere and not answered: nobody is asked again, and who answered here has answered.

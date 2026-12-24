@@ -45,6 +45,7 @@ export async function fillEmailDatabase(db: Db, id: string, suffix = 'a'): Promi
     sql`insert into email_counters (email_database_id, dimension, day, stream, sending_kind, accepted) values (${id}, 'total', ${day}, 'transactional', 'transactional', 1)`,
     sql`insert into email_recipients (contact_id, sending_id, sending_kind) values (${contactId}, 'cmp_1', 'campaign')`,
     sql`insert into email_key_reach (email_database_id, day, purpose, credential_id, address_hash) values (${id}, ${day}, 'message', 'cred_1', 'hash-ada')`,
+    sql`insert into email_confirmations_sent (email_database_id, address_hash, sent_at) values (${id}, 'hash-gone', now())`,
     sql`insert into email_activity (email_database_id, kind) values (${id}, 'retention_changed')`,
     sql`insert into email_webhook_endpoints (id, email_database_id, name, url, events, secret_encrypted, secret_hint) values (${at('whk')}, ${id}, 'CRM', 'https://crm.example.com', '{*}', 'v1.x.y.z', '…')`,
     sql`insert into email_webhook_deliveries (id, endpoint_id, event, occurred_at, data) values (${at('whd')}, ${at('whk')}, 'message.delivered', now(), '{}')`,

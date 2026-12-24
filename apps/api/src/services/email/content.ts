@@ -16,6 +16,7 @@ import {
   resolveLanguage,
   stampPlainText,
   type Block,
+  type Brand,
   type CheckFinding,
   type CompileContext,
   type CompiledTemplate,
@@ -92,23 +93,43 @@ export interface CompileWith {
   senderId?: string | null | undefined;
   /** Without one, the sender's brand, or the look a database starts with. */
   brandId?: string | null | undefined;
+  /** In place of `brandId`: a look that is not saved yet, for a preview (EM-425). */
+  brand?: Brand | undefined;
   /** The `{{value.key}}` that mean something; see `TagContext`. */
   values?: 'any' | readonly string[] | undefined;
+  /** EM-033, of a confirmation: the sender of its list, whose name, reply-to, postal address and brand it shows. Without one, the default of the marketing stream. */
+  listSenderId?: string | null | undefined;
 }
 
 type Compile = Omit<CompileContext, 'language'>;
 
-async function loadSender(db: Db, databaseId: string, kind: MessageKind, senderId: string | null | undefined): Promise<Sender & { brandId: string | null }> {
-  const [row] = senderId
-    ? await db.select().from(emailSenders).where(and(eq(emailSenders.id, senderId), eq(emailSenders.emailDatabaseId, databaseId))).limit(1)
-    : (await db
-        .select({ sender: emailSenders })
-        .from(emailStreamAssignments)
-        .innerJoin(emailSenders, eq(emailSenders.id, emailStreamAssignments.defaultSenderId))
-        .where(and(eq(emailStreamAssignments.emailDatabaseId, databaseId), eq(emailStreamAssignments.stream, STREAM_OF_KIND[kind])))
-        .limit(1)).map(({ sender }) => sender);
+type SenderRow = typeof emailSenders.$inferSelect;
+
+export async function defaultSender(db: Db, databaseId: string, stream: (typeof STREAM_OF_KIND)[MessageKind]): Promise<SenderRow | undefined> {
+  const [row] = await db
+    .select({ sender: emailSenders })
+    .from(emailStreamAssignments)
+    .innerJoin(emailSenders, eq(emailSenders.id, emailStreamAssignments.defaultSenderId))
+    .where(and(eq(emailStreamAssignments.emailDatabaseId, databaseId), eq(emailStreamAssignments.stream, stream)))
+    .limit(1);
+  return row?.sender;
+}
+
+const senderById = async (db: Db, databaseId: string, id: string): Promise<SenderRow | undefined> =>
+  (await db.select().from(emailSenders).where(and(eq(emailSenders.id, id), eq(emailSenders.emailDatabaseId, databaseId))).limit(1))[0];
+
+/** Who a list writes as: its sender, or the default of the marketing stream. */
+export const senderOfList = async (db: Db, databaseId: string, listSenderId: string | null | undefined): Promise<SenderRow | undefined> =>
+  (listSenderId ? await senderById(db, databaseId, listSenderId) : undefined) ?? defaultSender(db, databaseId, 'marketing');
+
+async function loadSender(db: Db, databaseId: string, { kind, senderId, listSenderId }: CompileWith): Promise<Sender & { brandId: string | null }> {
+  const row = senderId ? await senderById(db, databaseId, senderId) : await defaultSender(db, databaseId, STREAM_OF_KIND[kind]);
   if (!row) throw apiError('not_found', senderId ? 'That sender does not exist.' : 'This email database has no default sender for these messages.');
-  return { name: row.fromName, address: row.fromAddress, replyTo: row.replyTo, postalAddress: row.postalAddress, brandId: row.brandId };
+  // EM-033: a confirmation leaves from the address that its stream has verified, in the name of its list. Not in
+  // that of the sample sender, while marketing has none of its own.
+  const list = kind === 'confirmation' ? await senderOfList(db, databaseId, listSenderId) : undefined;
+  const shown = list && (!list.sample || row.sample) ? list : row;
+  return { name: shown.fromName, address: row.fromAddress, replyTo: shown.replyTo, postalAddress: shown.postalAddress, brandId: shown.brandId };
 }
 
 /** The sizes of the files of the library a content shows, by the address it shows them at. */
@@ -125,11 +146,11 @@ async function imageSizes(db: Db, databaseId: string, content: Content): Promise
 
 /** Everything `compileContent` needs beside the content and its language, as it is now. */
 export async function compileContext(ctx: AppContext, db: Db, database: EmailDatabaseRow, content: Content, using: CompileWith): Promise<Compile> {
-  const { brandId, ...sender } = await loadSender(db, database.id, using.kind, using.senderId);
+  const { brandId, ...sender } = await loadSender(db, database.id, using);
   return {
     kind: using.kind,
     sender,
-    brand: await loadBrand(ctx, db, database, using.brandId, brandId),
+    brand: using.brand ?? (await loadBrand(ctx, db, database, using.brandId, brandId)),
     images: await imageSizes(db, database.id, content),
     attributes: (await db.select({ key: emailAttributeKeys.key }).from(emailAttributeKeys).where(eq(emailAttributeKeys.emailDatabaseId, database.id))).map(({ key }) => key),
     lists: (await db.select({ key: emailLists.key }).from(emailLists).where(eq(emailLists.emailDatabaseId, database.id))).map(({ key }) => key),
@@ -166,7 +187,7 @@ export interface FreezeInput extends CompileWith {
   sendingKind: (typeof emailContentVersions.$inferInsert)['sendingKind'];
   sendingId: string;
   content: Content;
-  /** Counted in total, for a transactional template that asks for it (EM-250). */
+  /** Of a transactional template alone: what it asks to be counted, in total (EM-250). */
   tracking?: { clicks: boolean; opens: boolean } | undefined;
 }
 export interface FrozenContent {
@@ -189,6 +210,9 @@ export async function compileForFreezing(ctx: AppContext, db: Db, database: Emai
   return { hash, compiled: templates, sender };
 }
 
+/** Where `email_links` keeps the image that counts opens, before the links of an edition. */
+export const IMAGE_POSITION = -1;
+
 /**
  * Stores a frozen content with its links, and answers the ID of its content version: the one there is
  * when the same was frozen before. The way in for whatever publishes or schedules: templates here,
@@ -197,6 +221,11 @@ export async function compileForFreezing(ctx: AppContext, db: Db, database: Emai
 export async function freezeContent(ctx: AppContext, tx: Db, database: EmailDatabaseRow, input: FreezeInput): Promise<string> {
   const { hash, compiled, sender } = await compileForFreezing(ctx, tx, database, input);
   const id = newId('emailContentVersion');
+  // EM-250: a transactional template asks to be counted, in total. For other messages the settings of the email
+  // database decide when they leave, and `individual` here means that nothing is stricter.
+  const tracking = STREAM_OF_KIND[input.kind] === 'transactional'
+    ? { trackClicks: input.tracking?.clicks ? ('total' as const) : ('off' as const), trackOpens: input.tracking?.opens ? ('total' as const) : ('off' as const) }
+    : { trackClicks: 'individual' as const, trackOpens: 'individual' as const };
   const [created] = await tx
     .insert(emailContentVersions)
     .values({
@@ -210,8 +239,7 @@ export async function freezeContent(ctx: AppContext, tx: Db, database: EmailData
       compiled: { '': compiled },
       valuesRead: [...new Set(Object.values(compiled).flatMap((template) => template.reads))].sort(),
       sender,
-      trackClicks: input.tracking?.clicks ? 'total' : 'off',
-      trackOpens: input.tracking?.opens ? 'total' : 'off',
+      ...tracking,
     })
     .onConflictDoNothing({ target: [emailContentVersions.emailDatabaseId, emailContentVersions.hash] })
     .returning({ id: emailContentVersions.id });
@@ -219,8 +247,11 @@ export async function freezeContent(ctx: AppContext, tx: Db, database: EmailData
     const [same] = await tx.select({ id: emailContentVersions.id }).from(emailContentVersions).where(and(eq(emailContentVersions.emailDatabaseId, database.id), eq(emailContentVersions.hash, hash)));
     return same!.id;
   }
-  const links = Object.entries(compiled).flatMap(([language, template]) =>
-    template.links.map((link, position) => ({ id: newId('emailLink'), contentVersionId: id, language, position, url: link.address, tracked: link.trackable })));
+  const links = Object.entries(compiled).flatMap(([language, template]) => [
+    // The image of EM-251, the same for everybody who reads this edition.
+    ...(tracking.trackOpens === 'off' || template.html === null ? [] : [{ id: newId('emailLink'), contentVersionId: id, language, position: IMAGE_POSITION, url: '', tracked: false }]),
+    ...template.links.map((link, position) => ({ id: newId('emailLink'), contentVersionId: id, language, position, url: link.address, tracked: link.trackable })),
+  ]);
   // A statement takes 65,535 parameters, and a body may hold tens of thousands of links.
   for (let at = 0; at < links.length; at += 5_000) await tx.insert(emailLinks).values(links.slice(at, at + 5_000));
   return id;
@@ -274,6 +305,8 @@ export interface PreviewInput extends CompileWith {
   contact?: ContactValues | undefined;
   /** By key: `{ order: 'A7' }` fills `{{value.order}}`. */
   given: Readonly<Record<string, string | number | boolean>>;
+  /** What `{{list_name}}` shows: the list of a confirmation. Left out, the first of the database. */
+  listName?: string | undefined;
 }
 
 /** EM-441: one message as a reader gets it, by the compiler and the renderer that send. */
@@ -305,7 +338,7 @@ export async function previewContent(ctx: AppContext, database: EmailDatabaseRow
   const values: TemplateValues = {
     ...contactTemplateValues({ ...contact, email: contact.email ?? SAMPLE_CONTACT.email, language: contact.language ?? template.language }),
     ...Object.fromEntries(Object.entries(input.given).map(([key, value]) => [`value.${key}`, value])),
-    list_name: list?.name ?? 'Newsletter',
+    list_name: input.listName ?? list?.name ?? 'Newsletter',
     ...inertLinks(),
   };
   const rendered = renderTemplate(template, values);

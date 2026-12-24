@@ -46,7 +46,7 @@ export const testAdapter: ProviderAdapter = {
   simulated: true,
   eventsInMemory: true,
   assumed: capabilities,
-  form: () => ({ name: 'Test connection', notes: ['Accepts every message and delivers none.'], fields: [], permissions: [], policy: null, eventAddressHelp: null }),
+  form: () => ({ name: 'Test connection', notes: ['Accepts every message and delivers none.'], fields: [], credentialSteps: [], permissions: [], policy: null, eventAddressHelp: null, domainHelp: '' }),
   connect: () => {
     let waiting: ReceivedEvent[] = [];
     return {

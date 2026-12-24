@@ -21,7 +21,9 @@ import type { Principal } from '../access.js';
 import { actorOf } from '../config-databases.js';
 import { deleteNotificationRows } from '../projects.js';
 import { recordEmailActivity } from './activity.js';
+import { here } from './hold.js';
 import { recordEmailRemoval } from './removals.js';
+import { forgetTrackedLinks } from './tracked-links.js';
 import { assertNoEmailSendingInProgress, emailSendingsInProgress } from './sendings.js';
 
 /**
@@ -131,6 +133,9 @@ export async function createEmailDatabase(
         messageRetentionMonths: limits.emailMessageMonthsDefault,
         contentRetentionDays: limits.emailContentDaysDefault,
         eventRetentionDays: limits.emailEventDaysDefault,
+        // Section 11: nothing of a database made under a hold comes from a backup.
+        releasedHoldLabel: ctx.env.INLET_EMAIL_HOLD || null,
+        holdLabelsIn: here,
         createdBy: actorOf(input.principal).userId,
       })
       .returning();
@@ -205,6 +210,8 @@ export async function updateEmailDatabase(ctx: AppContext, databaseId: string, p
 
     if (patch.name !== undefined) set.name = patch.name;
     if (patch.timezone !== undefined) set.timezone = readTimezone(patch.timezone);
+    // The days counted so far stay those of the zone they were counted in. A second later, so that who counts before this commits, and reads the old zone, finds the same day again when it corrects a figure. ponytail: twenty changes are remembered.
+    if (set.timezone !== undefined && set.timezone !== database.timezone) set.previousTimezones = [...database.previousTimezones, { timezone: database.timezone, until: new Date(Date.now() + 1_000).toISOString() }].slice(-20);
     if (patch.defaultLanguage !== undefined) set.defaultLanguage = readLanguage(patch.defaultLanguage);
 
     const tracking = { clicks: patch.tracking?.clicks ?? database.trackClicks, opens: patch.tracking?.opens ?? database.trackOpens };
@@ -311,12 +318,12 @@ export async function emailDeletionImpact(ctx: AppContext, database: EmailDataba
 }
 
 /** EM-006: what was created at a provider and stays there: domains, and what setting up events made. */
-async function remainsAtProvider(ctx: AppContext, databaseId: string): Promise<{ connection: string; kind: string; name: string }[]> {
+async function remainsAtProvider(ctx: AppContext, databaseId: string): Promise<{ connectionId: string; connection: string; kind: string; name: string }[]> {
   const connections = await ctx.db.select().from(emailConnections).where(eq(emailConnections.emailDatabaseId, databaseId)).orderBy(emailConnections.createdAt);
   const domains = await ctx.db.select({ connectionId: emailDomains.connectionId, name: emailDomains.name }).from(emailDomains).where(eq(emailDomains.emailDatabaseId, databaseId)).orderBy(emailDomains.name);
   return connections.flatMap((connection) => [
-    ...domains.filter((domain) => domain.connectionId === connection.id).map((domain) => ({ connection: connection.name, kind: 'domain', name: domain.name })),
-    ...connection.providerResources.map((resource) => ({ connection: connection.name, ...resource })),
+    ...domains.filter((domain) => domain.connectionId === connection.id).map((domain) => ({ connectionId: connection.id, connection: connection.name, kind: 'domain', name: domain.name })),
+    ...connection.providerResources.map((resource) => ({ connectionId: connection.id, connection: connection.name, ...resource })),
   ]);
 }
 
@@ -344,4 +351,5 @@ export async function deleteEmailDatabase(ctx: AppContext, databaseId: string): 
     const deleted = await tx.delete(emailDatabases).where(eq(emailDatabases.id, databaseId)).returning({ id: emailDatabases.id });
     if (!deleted[0]) throw apiError('email_database_not_found', 'That email database does not exist.');
   });
+  forgetTrackedLinks();
 }

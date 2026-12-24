@@ -21,6 +21,7 @@ import type { Db } from '../../src/db/index.js';
 import { parseEncryptionKeys } from '../../src/lib/secrets.js';
 import { ensureEventPartitions } from '../../src/services/email/partitions.js';
 import { runEmailRemovals } from '../../src/services/email/removals.js';
+import { forgetOldDeliveries } from '../../src/services/email/webhook-sender.js';
 import { openSecret, rotateStoredSecrets, sealSecret } from '../../src/services/secrets.js';
 import { TEST_ENCRYPTION_KEYS } from '../setup/config.js';
 import { emailRowCounts, fillEmailDatabase } from '../setup/email.js';
@@ -105,6 +106,7 @@ describe('email databases', () => {
         keySending: false,
         keyLimits: { addressesPerDay: 10_000, criticalAddressesPerDay: 2_000, automaticPerHour: 100, automaticPerDay: 500 },
         keyLimitMaximums: { addressesPerDay: 1_000_000, criticalAddressesPerDay: 1_000_000, automaticPerHour: 100_000, automaticPerDay: 1_000_000 },
+        hold: null,
         createdAt: expect.any(String),
         updatedAt: expect.any(String),
       });
@@ -283,6 +285,8 @@ describe('email databases', () => {
         ['GET', `/v1/email-databases/${id}`],
         ['PATCH', `/v1/email-databases/${id}`, { name: 'x' }],
         ['GET', `/v1/email-databases/${id}/activity`],
+        ['GET', `/v1/email-databases/${id}/hold`],
+        ['POST', `/v1/email-databases/${id}/hold/release`, { label: 'x' }],
         ['GET', `/v1/email-databases/${id}/deletion-impact`],
         ['DELETE', `/v1/email-databases/${id}`],
         ['GET', `/v1/email-databases/${id}/members`],
@@ -335,6 +339,9 @@ describe('email databases', () => {
         ['PATCH', `/v1/email-databases/${id}/lists/lst_1`, { name: 'x' }],
         ['DELETE', `/v1/email-databases/${id}/lists/lst_1?confirm=x`],
         ['POST', `/v1/email-databases/${id}/lists/lst_1/subscriptions`, { address: 'a@example.com' }],
+        ['GET', `/v1/email-databases/${id}/lists/lst_1/confirmation`],
+        ['PUT', `/v1/email-databases/${id}/lists/lst_1/confirmation`, { revision: 0, content: null }],
+        ['POST', `/v1/email-databases/${id}/lists/lst_1/confirmation/publish`, { revision: 0 }],
         ['POST', `/v1/email-databases/${id}/suppressions`, { address: 'a@example.com' }],
         ['POST', `/v1/email-databases/${id}/suppressions/search`, {}],
         ['POST', `/v1/email-databases/${id}/suppressions/remove`, { address: 'a@example.com', reason: 'manual' }],
@@ -372,6 +379,27 @@ describe('email databases', () => {
         ['GET', `/v1/email-databases/${id}/senders/snd_1`],
         ['PATCH', `/v1/email-databases/${id}/senders/snd_1`, { label: 'x' }],
         ['DELETE', `/v1/email-databases/${id}/senders/snd_1`],
+        ['POST', `/v1/email-databases/${id}/connections/ecn_1/import-suppressions`],
+        ['GET', `/v1/email-databases/${id}/connections/ecn_1/domains`],
+        ['GET', `/v1/email-databases/${id}/domains`],
+        ['POST', `/v1/email-databases/${id}/domains`, { connectionId: 'ecn_1', domain: 'mail.example.com' }],
+        ['GET', `/v1/email-databases/${id}/domains/edm_1`],
+        ['DELETE', `/v1/email-databases/${id}/domains/edm_1`],
+        ['POST', `/v1/email-databases/${id}/domains/edm_1/check`],
+        ['POST', `/v1/email-databases/${id}/domains/edm_1/resume`],
+        ['PUT', `/v1/email-databases/${id}/domains/edm_1/return-path`, { host: null }],
+        ['POST', `/v1/email-databases/${id}/inspect-domain`, { domain: 'example.com' }],
+        ['GET', `/v1/email-databases/${id}/link-domain`],
+        ['PUT', `/v1/email-databases/${id}/link-domain`, { domain: null }],
+        ['POST', `/v1/email-databases/${id}/link-domain/check`],
+        ['GET', `/v1/email-databases/${id}/webhooks`],
+        ['POST', `/v1/email-databases/${id}/webhooks`, { name: 'x', url: 'https://hooks.example.com', events: ['*'] }],
+        ['GET', `/v1/email-databases/${id}/webhooks/whk_1`],
+        ['PATCH', `/v1/email-databases/${id}/webhooks/whk_1`, { name: 'x' }],
+        ['DELETE', `/v1/email-databases/${id}/webhooks/whk_1`],
+        ...['pause', 'resume', 'rotate', 'test'].map((act): [Method, string] => ['POST', `/v1/email-databases/${id}/webhooks/whk_1/${act}`]),
+        ['GET', `/v1/email-databases/${id}/webhooks/whk_1/deliveries`],
+        ['POST', `/v1/email-databases/${id}/webhooks/whk_1/deliveries/whd_1/redeliver`],
         ['POST', `/v1/email-databases/${id}/messages`, { to: 'a@example.com', template: 'x' }],
         ['POST', `/v1/email-databases/${id}/messages/search`, {}],
         ['GET', `/v1/email-databases/${id}/messages/msg_1`],
@@ -380,13 +408,17 @@ describe('email databases', () => {
         ['POST', `/v1/email-databases/${id}/messages/msg_1/cancel`],
         ['POST', `/v1/email-databases/${id}/messages/msg_1/resend`],
         ['GET', `/v1/email-databases/${id}/labels`],
+        ...['overview', 'reports/transactional', 'reports/transactional/tpl_1', 'reports/transactional/tpl_1/hours', 'reports/transactional/tpl_1/time-to-click', 'history/sendings', 'history/recipient-domains', 'deliverability', 'limits', 'warmups', 'warmups/wup_1'].map((path): [Method, string] => ['GET', `/v1/email-databases/${id}/${path}`]),
+        ['PATCH', `/v1/email-databases/${id}/limits`, { guard: { bouncePercent: 1 } }],
+        ['POST', `/v1/email-databases/${id}/warmups`, { domainId: 'edm_1', firstVolume: 50, targetVolume: 100, days: 5 }],
+        ['PATCH', `/v1/email-databases/${id}/warmups/wup_1`, { state: 'paused' }],
         ['POST', `/v1/email-databases/${id}/tests`, { to: ['a@example.com'], template: 'x' }],
         ['POST', `/v1/email-databases/${id}/preflight`, { content: { en: { format: 'text', subject: 'x', text: 'x' } } }],
       ];
       // No route is left out: a later piece adds its own above.
       const paths = Object.entries((h.app.swagger() as { paths: Record<string, object> }).paths).filter(([path]) => path.includes('/email-databases'));
       const documented = paths.flatMap(([path, methods]) => Object.keys(methods).map((method) => `${method.toUpperCase()} ${path.replace(/\{[^}]+\}/g, '*')}`));
-      const wildcard = (url: string) => url.replace(/\?.*/, '').replace(/versions\/\d+/, 'versions/*').replace(/(prj|eml|usr|inv|tpl|brd|med|ctc|lst|seg|imp|ecn|snd|msg)_[^/]+/g, '*').replace('/export/contacts', '/export/*').replace('/streams/transactional', '/streams/*');
+      const wildcard = (url: string) => url.replace(/\?.*/, '').replace(/versions\/\d+/, 'versions/*').replace(/(prj|eml|usr|inv|tpl|brd|med|ctc|lst|seg|imp|ecn|snd|msg|whk|whd|edm)_[^/]+/g, '*').replace('/export/contacts', '/export/*').replace('/streams/transactional', '/streams/*').replace('/reports/transactional', '/reports/*').replace('/warmups/wup_1', '/warmups/*');
       expect(routes.map(([method, url]) => `${method} ${wildcard(url)}`).sort()).toEqual(documented.sort());
       for (const [method, url, payload] of routes) {
         const refused = await withKey(h.app, publishable.secret, method, url, payload);
@@ -549,8 +581,9 @@ describe('email databases', () => {
       expect((await h.ctx.db.select().from(storagePurgeQueue)).map((row) => row.storageKey).sort()).toEqual([...storageKeys].sort());
       expect(await h.ctx.db.select().from(emailDatabaseRemovals)).toEqual([expect.objectContaining({ emailDatabaseId: id, databaseKey: key })]);
 
-      // The four large tables are the worker's.
+      // The four large tables are the worker's, and the log of webhooks that of its own pass.
       expect(await runEmailRemovals(h.ctx)).toBe(4);
+      expect(await forgetOldDeliveries(h.ctx)).toBe(1);
       expect(await emailRowCounts(h.ctx.db)).toEqual({ ...before, email_database_removals: 1 });
       // The record stays while the event store may hold a copy, and for a day without one.
       const withoutStore = { ...h.ctx, eventStore: null };

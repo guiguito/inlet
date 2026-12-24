@@ -1,3 +1,5 @@
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import { pino } from 'pino';
 import { createAddressCeiling } from '../../src/lib/address-ceiling.js';
@@ -218,6 +220,21 @@ describe('the per-address ceiling (AN-020)', () => {
     expect(ceiling.check('203.0.113.1', t)).toBeGreaterThan(0);
     expect(ceiling.check('203.0.113.2', t)).toBeNull();
     expect(ceiling.check('203.0.113.1', t + 60_000)).toBeNull();
+  });
+
+  it('keeps an address and not the header it was read from', () => {
+    setFlagsFromString('--expose_gc');
+    const collect = runInNewContext('gc') as () => void;
+    const ceiling = createAddressCeiling({ name: 'test', limitPerMinute: 3, trustProxy: ['10.0.0.1'], log });
+    collect();
+    const before = process.memoryUsage().heapUsed;
+    for (let i = 0; i < 5_000; i += 1) {
+      // As Fastify reads one: what follows the last comma of what the client and the proxy wrote.
+      const header = Buffer.from(`${'x'.repeat(8_000)}, 2001:db8::${i.toString(16)}:1:1`).toString('latin1');
+      ceiling.check(header.slice(8_002));
+    }
+    collect();
+    expect(process.memoryUsage().heapUsed - before).toBeLessThan(10_000_000);
   });
 
   it('is off without a trusted proxy', () => {

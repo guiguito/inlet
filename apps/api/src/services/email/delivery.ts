@@ -1,14 +1,16 @@
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { newId, sanitizeText } from '@inlet/shared';
 import { RENDERER_VERSION } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { emailConnections, emailDatabases, emailSendBatches, emailStreamAssignments, type EmailBatchRequest, type EmailConnectionRow, type EmailDatabaseRow, type EmailMessageRow } from '../../db/schema.js';
+import { emailConnections, emailContacts, emailDatabases, emailSendBatches, emailStreamAssignments, type EmailBatchRequest, type EmailConnectionRow, type EmailDatabaseRow, type EmailMessageRow } from '../../db/schema.js';
 import { SecretUnreadableError } from '../../lib/secrets.js';
-import { countFailures, endPauses, FAILURES_TO_PAUSE, gateOf, pauseByProvider, pauseDomain, pausedDomains, resumeDomain, connectionWorks, tryDomain, type Gate } from './connection-state.js';
+import { countFailures, endPauses, FAILURES_TO_PAUSE, gateOf, pauseByProvider, pauseDomain, pausedDomains, provedByMessage, resumeDomain, connectionWorks, tryDomain, type Gate } from './connection-state.js';
 import { lockEmailDatabase } from './databases.js';
+import { today as localToday } from './days.js';
 import { deliveryTimings } from './delivery-timings.js';
 import { expireLeases, nextResolution, resolveDueBatches } from './doubtful.js';
+import { releasedSql } from './hold.js';
 import { loadAttachments, messageContent, renderOutgoing, requestHash, type Outgoing } from './outgoing.js';
 import { Pacer, RESERVED } from './pacing.js';
 import type { Capabilities, OutgoingMessage, Outcome, ProviderClient, SendResult } from './providers/contract.js';
@@ -16,8 +18,9 @@ import { bulkObstacles, callSignal, capabilitiesOf, clientOf, CREDENTIAL_UNREADA
 import { withoutLinkTokens } from './public-tokens.js';
 import { emailPublicUrl } from './public-url.js';
 import { addsOutcome, afterOutcome, anyDue, backToQueue, bound, cancelation, claimMessages, lockMessages, recordMessageEvents, stillClaimed, writeMessages, type ClaimFilter, type MessageChange, type MessageEvent, type MessageFacts } from './states.js';
+import { renewConfirmations } from './subscriptions-confirmation.js';
 import { refusalsFor } from './suppressions.js';
-import { countTowardWarmup, warmupRoom } from './warmup-gate.js';
+import { countTowardWarmup, uncountFromWarmup, warmupFull, warmupRoom } from './warmup-gate.js';
 
 /**
  * The queue (EM-220 to EM-228). A message goes through three short transactions, and the provider is
@@ -59,22 +62,28 @@ export type LaneView = {
   /** Domains whose sending is paused, and those whose pause is over once a message is accepted. */
   paused: string[];
   toProve: string[];
+  /** Domains from which marketing and service messages wait (EM-264), and those a first accepted message proves (EM-244). */
+  bulkPaused: string[];
+  unproven: string[];
+  /** Domains whose warm-up plan has nothing left for today (EM-266). */
+  warming: string[];
 };
 
 export async function readLane(db: Db, connectionId: string): Promise<LaneView | null> {
   const [found] = await db.select({ database: emailDatabases, connection: emailConnections }).from(emailConnections).innerJoin(emailDatabases, eq(emailDatabases.id, emailConnections.emailDatabaseId)).where(eq(emailConnections.id, connectionId));
   if (!found) return null;
   const streams = await db.select({ stream: emailStreamAssignments.stream }).from(emailStreamAssignments).where(eq(emailStreamAssignments.connectionId, connectionId));
-  return { ...found, record: capabilitiesOf(found.connection), gate: gateOf(found.connection), streams: new Set(streams.map(({ stream }) => stream)), ...(await pausedDomains(db, connectionId)) };
+  return { ...found, record: capabilitiesOf(found.connection), gate: gateOf(found.connection), streams: new Set(streams.map(({ stream }) => stream)), ...(await pausedDomains(db, connectionId)), warming: await warmupFull(db, connectionId, found.database.timezone) };
 }
 
 type Lane = 'transactional' | 'bulk';
 /** EM-227: critical, transactional; service, marketing. */
 const PRIORITIES = { transactional: [[0, 'transactional'], [1, 'transactional']], bulk: [[2, 'service'], [3, 'marketing']] } as const;
 
-const filtersOf = (view: Pick<LaneView, 'database' | 'streams' | 'paused'> & { connection: Pick<EmailConnectionRow, 'id'> }, lane: Lane): ClaimFilter[] =>
+const filtersOf = (view: LaneView, lane: Lane): ClaimFilter[] =>
   PRIORITIES[lane]
-    .map(([priority, stream]) => ({ databaseId: view.database.id, connectionId: view.connection.id, priority, assigned: view.streams.has(stream), pausedDomains: view.paused }))
+    // EM-215: where the provider tracks by domain, a marketing or service message waits until its own has been read.
+    .map(([priority, stream]) => ({ databaseId: view.database.id, connectionId: view.connection.id, priority, assigned: view.streams.has(stream), pausedDomains: lane === 'bulk' ? [...view.paused, ...view.bulkPaused, ...view.warming] : view.paused, onlyDomains: lane === 'bulk' ? view.record.tracking.offFor : undefined }))
     // Only transactional rows are ever bound to a connection their stream does not use.
     .filter((filter) => lane === 'transactional' || filter.assigned);
 
@@ -131,9 +140,10 @@ function intoBatches(prepared: readonly Prepared[], record: Capabilities, single
  * The lanes with a message due, of a database that still exists, since the message table keeps the rows of
  * a deleted one for minutes. One lookup for each stream a connection has, and one for the messages bound to
  * it: a connection without streams, as the test connection of a database that sends, must not read past the
- * whole queue of another to find that nothing is its own. Exported for the plan check of `email-schema.test.ts`.
+ * whole queue of another to find that nothing is its own. `hold` is INLET_EMAIL_HOLD, under which a restored
+ * database has no lane until it is released (`hold.ts`). Exported for the plan check of `email-schema.test.ts`.
  */
-export const dueLanesSql = () => {
+export const dueLanesSql = (hold = '') => {
   const due = (stream: string, priorities: readonly number[]) => sql`case when exists (select 1 from email_stream_assignments a where a.email_database_id = c.email_database_id and a.stream = ${sql.raw(`'${stream}'`)} and a.connection_id = c.id)
     then ${sql.join(priorities.map((priority) => sql`exists (select 1 from email_messages m where m.state = 'queued' and m.email_database_id = c.email_database_id and m.priority = ${sql.raw(String(priority))} and m.not_before <= now() and m.connection_id is null)`), sql` or `)} else false end`;
   return sql`
@@ -141,7 +151,7 @@ export const dueLanesSql = () => {
       select c.id, ${due('transactional', [0, 1])} or exists (select 1 from email_messages m where m.state = 'queued' and m.connection_id = c.id and m.connection_id is not null and m.not_before <= now()) as transactional,
         ${due('service', [2])} or ${due('marketing', [3])} as bulk
       from email_connections c join email_databases d on d.id = c.email_database_id
-      where c.state in ('ready', 'limited') or (c.state = 'paused' and c.paused_by = 'provider' and c.paused_until <= now())
+      where ${releasedSql(hold)} and (c.state in ('ready', 'limited') or (c.state = 'paused' and c.paused_by = 'provider' and c.paused_until <= now()))
     ) lanes where transactional or bulk`;
 };
 
@@ -247,7 +257,7 @@ export class Delivery {
   }
 
   private async dueLanes(): Promise<{ connectionId: string; lane: Lane }[]> {
-    const found = await this.ctx.db.execute<{ id: string; transactional: boolean; bulk: boolean }>(dueLanesSql());
+    const found = await this.ctx.db.execute<{ id: string; transactional: boolean; bulk: boolean }>(dueLanesSql(this.ctx.env.INLET_EMAIL_HOLD));
     return found.rows.flatMap(({ id, transactional, bulk }) => [...(transactional ? [{ connectionId: id, lane: 'transactional' as const }] : []), ...(bulk ? [{ connectionId: id, lane: 'bulk' as const }] : [])]);
   }
 
@@ -389,6 +399,7 @@ export class Delivery {
       if (crowded.length > 0) await giveBack(crowded);
       const waiting = new Set([...unread, ...crowded]);
 
+      const granted = await grantedOf(ctx.db, database, claim.rows);
       const prepared: Prepared[] = [];
       const broken = new Map<string, string>();
       let since = performance.now();
@@ -399,7 +410,7 @@ export class Delivery {
         if (!content) broken.set(row.id, 'Its content is no longer kept.');
         else if (file !== undefined) broken.set(row.id, `The file ${file} is no longer in storage, and the message does not leave without it.`);
         else {
-          const rendered = rendering(ctx, () => renderOutgoing(database, row, content, files.get(row.id) ?? [], linkBase));
+          const rendered = rendering(ctx, () => renderOutgoing(database, row, content, files.get(row.id) ?? [], linkBase, { granted: row.contactId !== null && granted.has(row.contactId), simulated: isSimulated(view.connection) }));
           if (!rendered.ok) broken.set(row.id, rendered.diagnostic);
           else if (rendered.outgoing.bytes > record.messageBytes) broken.set(row.id, `The message is about ${Math.ceil(rendered.outgoing.bytes / 1e6)} MB, and this provider takes ${Math.floor(record.messageBytes / 1e6)} MB.`);
           else prepared.push({ row, outgoing: rendered.outgoing });
@@ -437,6 +448,7 @@ export class Delivery {
     await lockEmailDatabase(tx, database.id);
     // Its row first, which a pause writes: whichever comes second sees the other (EM-229).
     const [current] = await tx.select().from(emailConnections).where(eq(emailConnections.id, connection.id)).for('no key update');
+    await renewConfirmations(tx, database, claim.rows, now);
     const held = (await lockMessages(tx, claim.rows.map((row) => row.id))).filter((message) => stillClaimed(message, claim.leaseUntil));
     if (!current || gateOf(current) === 'closed') {
       // One bound to a connection that was deleted has nowhere else to go (EM-204).
@@ -469,6 +481,10 @@ export class Delivery {
     const mine = () => prepared.filter(({ row }) => facts.has(row.id) && !refused.has(row.id));
     // The contact moved while its message was rendered for the old address (EM-023).
     for (const { row } of mine()) if (facts.get(row.id)!.addressNormalized !== row.addressNormalized) giveBack(row.id);
+    // EM-251: they withdrew their agreement meanwhile. It is written again, to be counted in total.
+    const tracked = mine().filter(({ outgoing: { request } }) => request.clicks === 'individual' || request.opens === 'individual');
+    const granted = await grantedOf(tx, database, tracked.map(({ row }) => row));
+    for (const { row } of tracked) if (!granted.has(row.contactId!)) giveBack(row.id);
     // EM-211: the pause of a domain has ended without anybody saying that it works, so one message finds out.
     for (const domain of view.toProve) {
       const own = mine().filter(({ row }) => row.senderDomain === domain);
@@ -477,8 +493,11 @@ export class Delivery {
     if (bulk) {
       // EM-266, Email Campaigns A.2: after the checks that end a message, those that make it wait.
       for (const domain of new Set(mine().map(({ row }) => row.senderDomain))) {
-        const room = await warmupRoom(tx, database.id, domain);
-        if (room) mine().filter(({ row }) => row.senderDomain === domain).slice(room.messages).forEach(({ row }) => giveBack(row.id, room.until, 'warmup'));
+        const room = await warmupRoom(tx, connection.id, domain, now);
+        const beyond = room === null ? [] : mine().filter(({ row }) => row.senderDomain === domain).slice(room);
+        // Back to their own place: moved to tomorrow, they would leave after those of the same sending that nobody claimed today.
+        beyond.forEach(({ row }) => giveBack(row.id));
+        if (beyond.length > 0) this.touch(connection.id);
       }
     }
     // The other lane may have used some of the quota since this one read it.
@@ -515,7 +534,7 @@ export class Delivery {
     const usage = await countUsage(tx, connection.id, record, sent);
     if (usage) Object.assign(connection, usage);
     for (const domain of new Set(batches.map((batch) => batch.senderDomain))) {
-      await countTowardWarmup(tx, database.id, domain, batches.filter((batch) => batch.senderDomain === domain).reduce((sum, batch) => sum + batch.messages.length, 0));
+      await countTowardWarmup(tx, connection.id, domain, now, batches.filter((batch) => batch.senderDomain === domain).reduce((sum, batch) => sum + batch.messages.length, 0));
     }
     await recordMessageEvents(tx, events);
     await writeMessages(tx, changes);
@@ -550,7 +569,7 @@ export class Delivery {
     try {
       const signal = callSignal();
       const result = await Promise.race([
-        client.send(batch.messages, { idempotencyKey: batch.idempotencyKey, signal }),
+        client.send(batch.messages, { idempotencyKey: batch.idempotencyKey, signal, record: view.record }),
         new Promise<never>((_, reject) => signal.addEventListener('abort', () => setTimeout(() => reject(new Error('The provider did not answer in ten seconds.')), 500).unref())),
       ]);
       if (result.outcomes.length !== batch.messages.length) throw new Error('The adapter did not answer for each message.');
@@ -573,7 +592,7 @@ export class Delivery {
         // The leases end, and the messages are then in doubt, as after a crash.
         this.ctx.log.error({ err: error, connectionId: view.connection.id }, 'the answers of a mail provider could not be recorded');
       }
-      if (answers.some(({ result }) => result.outcomes.some(({ outcome }) => outcome !== 'accepted'))) this.touch(view.connection.id);
+      if (answers.some(({ result }) => result.exhausted || result.outcomes.some(({ outcome }) => outcome !== 'accepted'))) this.touch(view.connection.id);
       for (const { done } of taken) done();
     }
     // Here, with nothing between the last look and this: an answer that came in between would wait for ever.
@@ -589,6 +608,15 @@ export class Delivery {
     const run: Promise<void> = this.call(view, batch).finally(() => this.aside.delete(run));
     this.aside.add(run);
   }
+}
+
+/** EM-251: of these messages, the contacts who agreed to be tracked one by one, where the email database does so at all. */
+async function grantedOf(db: Db, database: EmailDatabaseRow, rows: readonly Pick<EmailMessageRow, 'contactId' | 'stream'>[]): Promise<Set<string>> {
+  if (database.trackClicks !== 'individual' && database.trackOpens !== 'individual') return new Set();
+  const contacts = [...new Set(rows.flatMap(({ contactId, stream }) => (contactId === null || stream === 'transactional' ? [] : [contactId])))];
+  if (contacts.length === 0) return new Set();
+  const found = await db.select({ id: emailContacts.id }).from(emailContacts).where(and(inArray(emailContacts.id, contacts), eq(emailContacts.trackingChoice, 'granted')));
+  return new Set(found.map(({ id }) => id));
 }
 
 /** A content that cannot even be rendered is its own message's fault, and must not hold back those claimed with it. */
@@ -706,22 +734,30 @@ async function settleConnection(tx: Db, view: LaneView, answers: readonly Answer
   if (trailing > 0) await countFailures(tx, connection, trailing, answered, words);
   else if (answered) {
     const [row] = await tx.select({ failures: emailConnections.consecutiveFailures }).from(emailConnections).where(eq(emailConnections.id, connection.id)).for('no key update');
-    if (row && row.failures >= FAILURES_TO_PAUSE && worked.size > 0) await connectionWorks(tx, connection);
+    // Not when the answer that took the message says that it was the last: the same pause goes on.
+    if (row && row.failures >= FAILURES_TO_PAUSE && worked.size > 0 && !answers.some(({ result }) => result.exhausted)) await connectionWorks(tx, connection);
     else if (row && row.failures > 0 && row.failures < FAILURES_TO_PAUSE) await tx.update(emailConnections).set({ consecutiveFailures: 0 }).where(eq(emailConnections.id, connection.id));
   }
   // EM-227: what the provider did not take is not of its quota, or an hour of 429 would use up a day.
   const returned = answers.reduce((sum, { result }) => sum + result.outcomes.filter(({ outcome }) => outcome !== 'accepted' && outcome !== 'unknown').length, 0);
   if (returned > 0) await tx.update(emailConnections).set({ usageCount: sql`greatest(0, ${emailConnections.usageCount} - ${returned})` }).where(and(eq(emailConnections.id, connection.id), view.record.daily.window === 'rolling' ? undefined : eq(emailConnections.usageDay, today())));
+  for (const { batch, result } of answers) {
+    // Nor of the day of a warm-up, which is what receivers saw.
+    const untaken = result.outcomes.filter(({ outcome }) => outcome !== 'accepted' && outcome !== 'unknown').length;
+    if (untaken > 0 && !batch.repeat) await uncountFromWarmup(tx, connection.id, batch.senderDomain, localToday(database, batch.firstAttemptAt.getTime()), untaken);
+  }
   const usage = answers.map(({ result }) => result.usage?.messages).filter((n) => n !== undefined).at(-1);
   // Another application may use the account: its own figure counts when it is higher.
   if (usage !== undefined) await tx.update(emailConnections).set({ usageDay: today(), usageCount: sql`greatest(${usage}, case when ${emailConnections.usageDay} = ${today()} then ${emailConnections.usageCount} else 0 end)` }).where(eq(emailConnections.id, connection.id));
 
   for (const domain of view.toProve) if (worked.has(domain)) await resumeDomain(tx, { databaseId: database.id, connectionId: connection.id, name: domain });
+  for (const domain of view.unproven) if (worked.has(domain)) await provedByMessage(tx, { databaseId: database.id, connectionId: connection.id, name: domain });
   for (const { batch, result } of answers) {
+    if (result.exhausted) await pauseByProvider(tx, connection, { code: result.exhausted.code, message: result.exhausted.message }, result.exhausted.until, true);
     const stop = result.outcomes.find((one) => one.outcome === 'pause');
     if (stop?.outcome !== 'pause') continue;
     const reason = { code: stop.code, message: stop.diagnostic };
-    if (stop.scope === 'connection') await pauseByProvider(tx, connection, reason, stop.until);
+    if (stop.scope === 'connection') await pauseByProvider(tx, connection, reason, stop.until, stop.tryOne);
     else await pauseDomain(tx, { databaseId: database.id, connectionId: connection.id, name: batch.senderDomain }, reason, stop.until);
   }
 }

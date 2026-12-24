@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { InletClient, type ClientOptions } from './client.js';
 import { listEmailToolsOnlyWhereUsed } from './email-listing.js';
+import { registerEmailPrompts } from './email-report-tools.js';
 import { registerTools } from './tools.js';
 
 /**
@@ -103,7 +104,7 @@ export function createServer(config: McpConfig): McpServer {
         'list_analytics_funnel_units lists who dropped at a step, ready for get_analytics_profile,',
         'which links an installation or a user ID to the crash reports and submissions carrying',
         'it. To delete someone’s data, call preview_erasure first, then erase_identity with the ID',
-        'repeated. get_analytics_storage says what the storage window keeps at the measured volume.',
+        'or the email address repeated. get_analytics_storage says what the storage window keeps at the measured volume.',
         '',
         'A project can also hold config databases (cfg_…), which deliver remote configuration:',
         'named, typed parameters and the conditions that give them other values. A fetch returns',
@@ -134,5 +135,6 @@ export function createServer(config: McpConfig): McpServer {
   // Before the tools: registering the first one is what installs the listing.
   listEmailToolsOnlyWhereUsed(server, client);
   registerTools(server, client);
+  registerEmailPrompts(server);
   return server;
 }

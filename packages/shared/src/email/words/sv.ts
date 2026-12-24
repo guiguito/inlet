@@ -25,6 +25,7 @@ export const sv: Words = {
     doneBody: 'Du kommer att få {list}.',
     expiredTitle: 'Den här länken fungerar inte längre.',
     expiredBody: 'Den har gått ut eller redan använts. Anmäl dig igen för att få en ny.',
+    expiredAgain: 'Skicka en ny länk',
   },
   alreadySubscribedMessage: {
     subject: 'Du prenumererar redan på {list}',

@@ -25,6 +25,7 @@ export const zh: Words = {
     doneBody: '您将收到{list}。',
     expiredTitle: '此链接已失效。',
     expiredBody: '链接已过期或已被使用。请重新订阅以获取新的链接。',
+    expiredAgain: '给我发送新链接',
   },
   alreadySubscribedMessage: {
     subject: '您已订阅{list}',

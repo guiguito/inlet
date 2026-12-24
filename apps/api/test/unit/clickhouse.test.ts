@@ -55,6 +55,7 @@ describe('splitStatements', () => {
       'CREATE MATERIALIZED VIEW IF NOT EXISTS session_rollup_mv TO session_rollup AS',
       'CREATE TABLE IF NOT EXISTS installation_index',
       'CREATE MATERIALIZED VIEW IF NOT EXISTS installation_index_mv TO installation_index AS',
+      'CREATE TABLE IF NOT EXISTS email_events',
     ]);
   });
 });

@@ -25,6 +25,7 @@ export const ko: Words = {
     doneBody: '앞으로 {list} 이메일을 보내 드립니다.',
     expiredTitle: '이 링크는 더 이상 사용할 수 없습니다.',
     expiredBody: '만료되었거나 이미 사용된 링크입니다. 새 링크를 받으려면 다시 구독해 주세요.',
+    expiredAgain: '새 링크 받기',
   },
   alreadySubscribedMessage: {
     subject: '이미 {list} 구독 중입니다',

@@ -68,7 +68,8 @@ export async function countKeyReach(ctx: AppContext, tx: Db, database: EmailData
   );
 }
 
-/** Two days later nobody asks about them any more. */
+/** Two days later nobody asks about them any more, nor after one about a confirmation whose contact is gone (EM-035). */
 export async function forgetOldReach(db: Db): Promise<void> {
   await db.execute(sql`delete from email_key_reach where day < (now() at time zone 'utc')::date - 1`);
+  await db.execute(sql`delete from email_confirmations_sent where sent_at < now() - interval '1 day'`);
 }

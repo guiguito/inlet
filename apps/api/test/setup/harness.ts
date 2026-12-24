@@ -12,6 +12,7 @@ import { Storage } from '../../src/lib/storage.js';
 import { analyticsIngestTimings, resetAnalyticsIngestState } from '../../src/services/analytics-ingest.js';
 import { resetAnalyticsQueryState } from '../../src/services/analytics-query.js';
 import { bootstrapAdmin } from '../../src/services/bootstrap.js';
+import { dnsLookups } from '../../src/services/email/domain-inspection.js';
 import { resetConfigDeliveryState } from '../../src/services/config-delivery.js';
 import { ADMIN_EMAIL, ADMIN_PASSWORD, TEST_ENV } from './config.js';
 
@@ -19,6 +20,9 @@ import { ADMIN_EMAIL, ADMIN_PASSWORD, TEST_ENV } from './config.js';
  * One harness for every integration test: a real app, a real database, real object
  * storage, and helpers for the setup each test would otherwise repeat.
  */
+
+/** No test asks the real DNS: one that needs an answer starts `fake-dns.ts`. */
+dnsLookups.servers = ['127.0.0.1:9'];
 
 export type Harness = {
   app: FastifyInstance;
@@ -36,6 +40,7 @@ const TABLES = [
   'email_webhook_endpoints',
   'email_activity',
   'email_key_reach',
+  'email_confirmations_sent',
   'email_recipients',
   'email_counters',
   'email_provider_events',
@@ -123,7 +128,7 @@ const TABLES = [
  * Every event-store table that holds data (UX Analytics 11: the harness resets the tables
  * of a real ClickHouse). `events_ingest` stores nothing and the views hold no rows.
  */
-const EVENT_STORE_TABLES = ['events', 'installations', 'installation_users', 'installation_first', 'user_first', 'version_first', 'analytics_erasure_targets', 'installation_index', 'session_rollup'];
+const EVENT_STORE_TABLES = ['events', 'installations', 'installation_users', 'installation_first', 'user_first', 'version_first', 'analytics_erasure_targets', 'installation_index', 'session_rollup', 'email_events'];
 
 /**
  * `overrides` replaces TEST_ENV's values. `{ INLET_CLICKHOUSE_URL: '' }` builds an app with

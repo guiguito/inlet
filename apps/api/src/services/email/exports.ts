@@ -22,6 +22,8 @@ import { apiError } from '../../lib/errors.js';
 import { contactNotFound } from './contacts.js';
 import { contactsMatching, withTags, type ContactFilter } from './contacts-read.js';
 import { attributeCell, consentCell, neutralCell, tagsCell, userIdCell } from './import-cells.js';
+import type { RangeInput } from './days.js';
+import { readReport, REPORT_FIGURES, reportLines, type ReportKind, type ReportLine } from './reports.js';
 import { boundedRead } from './segment-sql.js';
 import { grouped, readCursor, writeCursor } from './suppressions.js';
 
@@ -35,9 +37,10 @@ import { grouped, readCursor, writeCursor } from './suppressions.js';
  * `import-cells.ts`).
  */
 
-export const EXPORTS = ['contacts', 'suppressions', 'messages', 'templates'] as const;
+export const EXPORTS = ['contacts', 'suppressions', 'messages', 'templates', 'report'] as const;
 export type ExportWhat = (typeof EXPORTS)[number];
-export type ExportFilter = ContactFilter & { sending?: string | undefined };
+/** `sending` with the rest: which report, and of when. */
+export type ExportFilter = ContactFilter & RangeInput & { sending?: string | undefined; kind?: ReportKind | undefined; test?: boolean | undefined };
 
 type Page<T> = { items: T[]; next: string | null };
 /** `read` a page; and in CSV, the columns and what an item has in each, a line or several. */
@@ -271,19 +274,41 @@ function templatesExport(ctx: AppContext, database: EmailDatabaseRow) {
   return definition;
 }
 
+// --- A report -------------------------------------------------------------------
+
+/** EM-143: the figures of a report, a line for the whole and one for each day, language, recipient domain, link and so on. */
+function reportExport(ctx: AppContext, database: EmailDatabaseRow, { kind, sending, ...range }: Pick<ExportFilter, 'kind' | 'sending' | 'test' | keyof RangeInput>): Export<ReportLine> {
+  const missing = kind === undefined ? 'kind' : sending === undefined ? 'sending' : null;
+  if (missing !== null) throw apiError('validation_failed', 'Name the report: its `kind`, and in `sending` the ID of a template or a list, or a label.', [{ path: missing, code: 'required', message: `${missing} is required.` }]);
+  return {
+    read: async (cursor, limit) => {
+      const from = cursor === undefined ? 0 : Number(cursor);
+      if (!Number.isInteger(from) || from < 0) throw apiError('validation_failed', 'The cursor is not one a previous page gave.', [{ path: 'cursor', code: 'invalid', message: 'Pass the nextCursor of the previous page.' }]);
+      const lines = reportLines(await readReport(ctx, database, kind!, sending!, range));
+      return { items: lines.slice(from, from + limit), next: from + limit < lines.length ? String(from + limit) : null };
+    },
+    header: async () => ['by', 'value', 'name', ...REPORT_FIGURES],
+    lines: (line) => [[line.by, line.value, line.name, ...REPORT_FIGURES.map((figure) => cellOf(line[figure]))]],
+  };
+}
+
 // --- What a route sends -------------------------------------------------------
 
 const PAGE = 500;
 
-function exportOf(ctx: AppContext, database: EmailDatabaseRow, what: ExportWhat, { sending, ...filter }: ExportFilter): Export<unknown> {
+const OF_REPORTS = ['kind', 'sending', 'preset', 'from', 'to', 'test'] as const satisfies readonly (keyof ExportFilter)[];
+const NARROWED_BY: Partial<Record<ExportWhat, readonly string[]>> = { messages: ['sending'], report: OF_REPORTS };
+
+function exportOf(ctx: AppContext, database: EmailDatabaseRow, what: ExportWhat, filter: ExportFilter): Export<unknown> {
   // Ignored, one would give more than was asked for.
-  const misplaced = [...(what === 'contacts' ? [] : Object.keys(filter)), ...(what === 'messages' ? [] : ['sending'])].find((key) => ({ sending, ...filter })[key as keyof ExportFilter] !== undefined);
-  if (misplaced !== undefined) throw apiError('validation_failed', `\`${misplaced}\` does not narrow an export of ${what}. The filters of a search are for \`contacts\`, and \`sending\` for \`messages\`.`, [{ path: misplaced, code: 'invalid', message: 'Leave it out.' }]);
+  const misplaced = Object.keys(filter).find((key) => filter[key as keyof ExportFilter] !== undefined && (what === 'contacts' ? (OF_REPORTS as readonly string[]).includes(key) : !NARROWED_BY[what]?.includes(key)));
+  if (misplaced !== undefined) throw apiError('validation_failed', `\`${misplaced}\` does not narrow an export of ${what}. The filters of a search are for \`contacts\`, \`sending\` for \`messages\`, and that with \`kind\` and a range for \`report\`.`, [{ path: misplaced, code: 'invalid', message: 'Leave it out.' }]);
   switch (what) {
     case 'contacts': return contactsExport(ctx, database, filter) as Export<unknown>;
     case 'suppressions': return suppressionsExport(ctx, database) as Export<unknown>;
-    case 'messages': return messagesExport(ctx, database, sending) as Export<unknown>;
+    case 'messages': return messagesExport(ctx, database, filter.sending) as Export<unknown>;
     case 'templates': return templatesExport(ctx, database) as Export<unknown>;
+    case 'report': return reportExport(ctx, database, filter) as Export<unknown>;
   }
 }
 

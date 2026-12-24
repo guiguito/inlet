@@ -5,6 +5,7 @@ import {
   BRANDING_LIMITS,
   COLOR_SCHEMES,
   NOTIFICATION_LIMITS,
+  EMAIL_NOTIFICATION_KINDS,
   SLACK_CONTENT_LEVELS,
   CORNER_RADII,
   EMBEDDING_MODES,
@@ -930,6 +931,10 @@ export function registerTools(server: McpServer, client: InletClient): void {
           ),
         username: z.string().nullable().optional(),
         iconEmoji: z.string().nullable().optional().describe('An emoji name like :inbox_tray:.'),
+        emailKinds: z
+          .partialRecord(z.enum(EMAIL_NOTIFICATION_KINDS), z.boolean())
+          .optional()
+          .describe('For an email database only: which conditions it announces, each when it begins and when it ends. Those left out stay as they are.'),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     },

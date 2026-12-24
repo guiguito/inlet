@@ -101,7 +101,7 @@ const messageShape = {
   state,
   reason: z.string().nullable().describe('Why it was skipped (`suppressed`, `not_subscribed`, `marketing_paused`, `contact_deleted`), canceled or failed.'),
   stateAt: z.date(),
-  waitingFor: z.object({ reason: z.enum(['schedule', 'retry', 'warmup', 'connection', 'domain', 'quota', 'turn', 'person']), until: time }).nullable().describe('What a message that has not left waits for.'),
+  waitingFor: z.object({ reason: z.enum(['hold', 'schedule', 'retry', 'warmup', 'connection', 'domain', 'quota', 'turn', 'person']), until: time }).nullable().describe('What a message that has not left waits for.'),
   scheduledAt: time,
   diagnostic: z.string().nullable().describe('The provider’s last words. Written outside your team.'),
   attempts: z.int(),
@@ -215,10 +215,10 @@ export function emailMessageRoutes(ctx: AppContext): FastifyPluginAsyncZod {
 
     app.post(
       `${base}/messages/:messageId/resend`,
-      { schema: { tags, summary: 'Send a transactional message again', description: 'EM-093. Creator or Admin. A new message with the same content to the same address, that names the first. `sending_state_conflict` while the first has no outcome yet, or once its content is gone. Takes an `Idempotency-Key`.', params: messageParam, headers: idempotencyHeaders, response: { 202: sentSchema, ...errorsFor(400, 401, 403, 404, 409, 429) } } },
+      { schema: { tags, summary: 'Send a transactional message again', description: 'EM-093. Creator or Admin. A new message with the same content to the same address, that names the first. `sending_state_conflict` while the first has no outcome yet, or once its content is gone. One whose outcome is `unknown` may have left: `confirmation_mismatch` until the body says `mayReceiveTwice: true` (EM-226). Takes an `Idempotency-Key`.', params: messageParam, headers: idempotencyHeaders, body: z.object({ mayReceiveTwice: z.boolean().optional().describe('For a message that is `unknown`: the person may receive it twice.') }).nullish(), response: { 202: sentSchema, ...errorsFor(400, 401, 403, 404, 409, 429) } } },
       async (request, reply) => {
         const { principal, database } = await access(request, 'creator');
-        return reply.code(202).send(await resendMessage(ctx, database, principal, request.params.messageId, idempotencyKey(request.headers)));
+        return reply.code(202).send(await resendMessage(ctx, database, principal, request.params.messageId, idempotencyKey(request.headers), request.body?.mayReceiveTwice));
       },
     );
 

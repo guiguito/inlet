@@ -30,7 +30,7 @@ export type IncidentRow = typeof analyticsIncidents.$inferSelect;
  */
 async function enqueueIncidentNotification(tx: Tx, databaseId: string, incidentId: number, resolution: boolean): Promise<void> {
   await tx.execute(sql`
-    insert into notification_deliveries (kind, analytics_incident_id, analytics_resolution, feedback_database_id)
+    insert into notification_deliveries (kind, analytics_incident_id, resolution, feedback_database_id)
     select 'analytics_data_health'::inlet_delivery_kind, ${incidentId}, ${resolution}, ${databaseId}
     where exists (
       select 1 from slack_notifications

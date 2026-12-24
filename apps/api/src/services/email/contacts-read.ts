@@ -8,6 +8,7 @@ import {
   emailConsentRecords,
   emailContacts,
   emailContactTags,
+  emailDatabases,
   emailLists,
   emailSourceEnum,
   emailSubscriptions,
@@ -16,7 +17,7 @@ import {
   type EmailContactRow,
   type EmailDatabaseRow,
 } from '../../db/schema.js';
-import type { Principal } from '../access.js';
+import { listAccessibleEmailDatabaseIds, type Principal } from '../access.js';
 import { usageProfilesOfUser } from '../analytics-profiles.js';
 import { findIdentityLinks } from '../identity-links.js';
 import { apiError } from '../../lib/errors.js';
@@ -138,6 +139,18 @@ export async function contactLinks(ctx: AppContext, principal: Principal, databa
   if (userId === null) return { userId, crashGroups: [], submissions: [], truncated: { crashGroups: false, submissions: false }, profiles: [] };
   const [links, { profiles }] = await Promise.all([findIdentityLinks(ctx, principal, database.projectId, { installationIds: [], userIds: [userId] }), usageProfilesOfUser(ctx, principal, database.projectId, userId)]);
   return { userId, ...links, profiles };
+}
+
+/** Hub 8.1, the other way round: who a user ID is, in the email databases of a project that the caller may open. */
+export async function contactsOfUser(ctx: AppContext, principal: Principal, projectId: string, userId: string) {
+  const readable = await listAccessibleEmailDatabaseIds(ctx.db, principal);
+  if (readable.length === 0) return [];
+  return ctx.db
+    .select({ emailDatabaseId: emailDatabases.id, emailDatabaseName: emailDatabases.name, contactId: emailContacts.id })
+    .from(emailContacts)
+    .innerJoin(emailDatabases, eq(emailDatabases.id, emailContacts.emailDatabaseId))
+    .where(and(eq(emailContacts.userId, userId), eq(emailDatabases.projectId, projectId), inArray(emailDatabases.id, readable)))
+    .orderBy(asc(emailDatabases.name), asc(emailDatabases.id));
 }
 
 export type TimelineEntry = {

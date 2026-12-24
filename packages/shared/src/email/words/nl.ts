@@ -25,6 +25,7 @@ export const nl: Words = {
     doneBody: 'U ontvangt voortaan {list}.',
     expiredTitle: 'Deze link werkt niet meer.',
     expiredBody: 'De link is verlopen of al gebruikt. Meld u opnieuw aan om een nieuwe te ontvangen.',
+    expiredAgain: 'Stuur mij een nieuwe link',
   },
   alreadySubscribedMessage: {
     subject: 'U bent al aangemeld voor {list}',
