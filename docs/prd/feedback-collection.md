@@ -7,7 +7,7 @@
 **Foundations:** Every shared rule (accounts, roles, keys, notifications plumbing, export, deletion, deployment, brand, SDK and MCP conventions) is on the Foundations PRD and is not repeated here.
 **Notion page:** https://app.notion.com/p/3ddd33dfffca81c98977df8dac6975b0
 **Repository mirror:** `docs/prd/feedback-collection.md`
-**Last revised:** September 28, 2026
+**Last revised:** December 23, 2026
 
 > Section numbers are shared with the Foundations PRD, so that cross-references in the text, in `docs/DECISIONS.md`, and in the code (`FR-xxx`) stay valid. A gap in the numbering means that section lives on the Foundations page; section 25 is the SDK module.
 
@@ -130,7 +130,7 @@ Sections 8.1, 8.2, 8.3, 8.7, 8.8 and 8.11 are on the Foundations PRD. Deleting a
 ### 8.6 Response Collection and Review
 - **FR-060:** No respondent account or identity is required. A submission becomes contactable only when the form contains an email question and the respondent provides an address. The observed request IP address is recorded as operational metadata.
 - **FR-061:** The service shall store submitted answers in JSON or an equivalent flexible structured representation.
-- **FR-062:** Each submission shall record its feedback database, form version, submission intent, server-side submission timestamp, observed request IP address, answers, optional client context, and, when supplied, the installation, session and user IDs of the SDK identity (FR-204), the installation and session IDs stored as lowercase dashed text whatever form the client sends (UX Analytics §9.1).
+- **FR-062:** Each submission shall record its feedback database, form version, submission intent, server-side submission timestamp, observed request IP address except as FR-212 says, answers, optional client context, and, when supplied, the installation, session and user IDs of the SDK identity (FR-204), the installation and session IDs stored as lowercase dashed text whatever form the client sends (UX Analytics §9.1).
 - **FR-062A:** Client applications may provide an arbitrary JSON `clientContext` object of up to 16 KiB when serialized as UTF-8, for values such as their own user ID, browser information, respondent IP as observed by the integrator, or application metadata. A `clientContext` nested more than 64 levels deep, the object itself being the first level, shall be refused with `validation_failed` and a detail naming the path at which the bound is passed; the intent stays usable.
 - **FR-062B:** The platform shall preserve `clientContext` as supplied, except that in it and in the answers every string has its lone surrogates replaced with U+FFFD and its U+0000 characters removed, as crash reports do (Crash Reports CR-011), because PostgreSQL refuses both in `jsonb`; and it shall make clear that the integrating platform user is responsible for its contents and lawful use.
 - **FR-062C:** The observed request IP shall be resolved after applying the deployment's trusted-proxy configuration. For server-to-server submissions it identifies the integrating server, not the respondent; the platform shall not present it as respondent location.
@@ -491,6 +491,7 @@ A hosted form is **an additional way to collect, not a replacement for the API**
 - **FR-146:** A hosted form shall accept an optional source query parameter and record its value with the submission.
 - **FR-147:** A hosted form shall accept query parameters that prefill answers, so that a link in an email can carry a first answer. A prefilled answer is an ordinary answer, shown to the respondent, changeable before submission, and subject to the same validation.
 - **FR-148:** A hosted form shall record operational client context automatically: that the submission arrived through a hosted form, the source when supplied, the user agent, the language, the viewport, and the origin of the embedding page when framed. It shall not record the embedding page's full address, and it shall not derive anything further about the respondent.
+- **FR-212:** A hosted form shall accept a signed reference, issued by an email database of the same project in the link of a question block (Email EM-664), and record with the submission the contact's user ID, when it has one, as the SDK identity would, and the message as its source. A reference that is altered, that belongs to another form, or whose contact is gone shall be ignored, and the form shall work as if it were absent. With one, the network address of the visitor shall not be stored, since the submission already says whose it is. It identifies nobody to the page, which shows no name or address, and the page shall say that the answer is linked to the reader. Opening the link stores nothing (FR-147).
 - **FR-149:** A hosted form shall be subject to non-configurable security rate limits, applied per requesting address and per slug.
 - **FR-150:** A hosted form shall not establish respondent uniqueness. Repeat submissions through a public link are expected and out of scope, as they are for the client API.
 **Management**

@@ -1,6 +1,8 @@
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { DrizzleQueryError } from 'drizzle-orm';
+import { stdSerializers } from 'pino';
 import Fastify, { type FastifyError, type FastifyInstance } from 'fastify';
 import cookie from '@fastify/cookie';
 import multipart from '@fastify/multipart';
@@ -24,6 +26,7 @@ import {
   type ResolvedHostedForm,
 } from './services/hosted-forms.js';
 import type { AppContext } from './context.js';
+import { PLATFORM_CEILING } from './env.js';
 import { ApiError } from './lib/errors.js';
 import { authRoutes } from './routes/auth.js';
 import { clientRoutes } from './routes/client.js';
@@ -48,8 +51,31 @@ import { configRoutes } from './routes/config.js';
 import { configDraftRoutes } from './routes/config-draft.js';
 import { configPublishRoutes } from './routes/config-publish.js';
 import { configFetchRoutes } from './routes/config-fetch.js';
+import { emailBrandRoutes } from './routes/email/brands.js';
+import { emailContentRoutes } from './routes/email/content.js';
+import { emailContactRoutes } from './routes/email/contacts.js';
+import { emailDatabaseRoutes } from './routes/email/databases.js';
+import { emailListRoutes } from './routes/email/lists.js';
+import { emailSuppressionRoutes } from './routes/email/suppressions.js';
+import { emailSegmentRoutes } from './routes/email/segments.js';
+import { emailBulkRoutes } from './routes/email/bulk.js';
+import { emailExportRoutes } from './routes/email/exports.js';
+import { emailImportRoutes } from './routes/email/imports.js';
+import { emailMediaRoutes, publicMediaRoute } from './routes/email/media.js';
+import { emailTemplateRoutes } from './routes/email/templates.js';
+import { emailConnectionRoutes } from './routes/email/connections.js';
+import { emailDomainRoutes } from './routes/email/domains.js';
+import { emailMessageRoutes } from './routes/email/messages.js';
+import { emailProviderEventRoutes } from './routes/email/provider-events.js';
+import { emailWebhookRoutes } from './routes/email/webhooks.js';
+import { emailReportRoutes } from './routes/email/reports.js';
+import { emailDeliverabilityRoutes } from './routes/email/deliverability.js';
+import { publicEmailRoutes } from './public-email/routes.js';
+import { linkDomainAnswerRoute, onlyLinksOnLinkDomains } from './public-email/link-domain.js';
+import { LINK_PATHS } from './services/email/link-domain.js';
 import { erasureRoutes } from './routes/erasures.js';
-import { requireAnalyticsDatabase, requireConfigDatabase, requireCrashDatabase } from './services/access.js';
+import { requireAnalyticsDatabase, requireConfigDatabase, requireCrashDatabase, requireEmailDatabase } from './services/access.js';
+import { heldDatabases } from './services/email/hold.js';
 import { mcpRoutes } from './routes/mcp.js';
 import { projectRoutes } from './routes/projects.js';
 import { attachmentRoutes, submissionRoutes } from './routes/submissions.js';
@@ -64,14 +90,15 @@ import { openapiDocument } from './openapi.js';
 export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
   const app = Fastify({
     // AN-019, CR-015: one request serializer for every route.
-    loggerInstance: ctx.log.child({}, { serializers: { req: serializeRequest } }),
-    // FR-062C: the deployment decides which proxies may report the client address.
-    // A hop count is valid at runtime but missing from Fastify's option type.
-    trustProxy: ctx.env.trustProxy as boolean | string | string[],
+    loggerInstance: ctx.log.child({}, { serializers: { req: serializeRequest, err: serializeError } }),
+    // FR-062C: the deployment decides which proxies may report the client address. A hop count is
+    // given as a function: Fastify 5.12 takes a number and then trusts nobody.
+    trustProxy: hopsOrList(ctx.env.trustProxy),
     bodyLimit: 1024 * 1024,
     // Remote Config RC-010: a parameter key of up to 128 characters is a path segment of the
-    // draft routes; the router's default of 100 would answer 414 before the route is reached.
-    routerOptions: { maxParamLength: 256 },
+    // draft routes; the router's default of 100 would answer 414 before the route is reached. The
+    // token of a public email link has 236 (EM-042), and more when a mail program glues words to it.
+    routerOptions: { maxParamLength: 8_192 },
   });
 
   app.setValidatorCompiler(validatorCompiler);
@@ -94,7 +121,7 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
   if (!ctx.env.INLET_DISABLE_RATE_LIMITS) {
     await app.register(rateLimit, {
       global: true,
-      max: 1000,
+      max: PLATFORM_CEILING,
       timeWindow: '1 minute',
       // A project credential identifies a server-to-server integrator better than an
       // IP does; fall back to the IP for browser clients.
@@ -105,6 +132,7 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
     });
   }
 
+  onlyLinksOnLinkDomains(app, ctx.env.linkDomains);
   registerCrossOriginCollection(app);
   await registerDocs(app, ctx);
   registerErrorHandler(app);
@@ -118,9 +146,12 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
         // UX Analytics 9.4), and still through a later outage: failing or shrinking the probe then
         // would restart the container, or make an SDK think the deployment lost the capability.
         // 'config' unconditionally: Remote Config needs no optional service (RC-049, FD-009).
-        const capabilities = ['feedback', 'crash', 'mcp', 'config'];
+        // 'email' likewise: an email database works on PostgreSQL alone (Email EM-002).
+        const capabilities = ['feedback', 'crash', 'mcp', 'config', 'email'];
         if (ctx.eventStore?.readySinceStart) capabilities.push('analytics');
-        return { status: 'ok', capabilities };
+        // Email PRD section 11: a restored deployment that nobody has released sends nothing, which a monitor should say.
+        const held = await heldDatabases(ctx);
+        return { status: 'ok', capabilities, ...(held === null ? {} : { heldEmailDatabases: held }) };
       });
 
       await v1.register(authRoutes(ctx), { prefix: '/auth' });
@@ -185,13 +216,57 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
         }),
         { prefix: '/config-databases' },
       );
+      // Email, Release 10: email databases (EM-001 to EM-006, EM-120).
+      await v1.register(emailDatabaseRoutes(ctx));
+      // Contacts, lists with their subscriptions, and suppressions (EM-010 to EM-037, EM-050 to EM-057).
+      await v1.register(emailContactRoutes(ctx));
+      await v1.register(emailListRoutes(ctx));
+      await v1.register(emailSuppressionRoutes(ctx));
+      // Segments, what is done to many contacts at once, imports and exports (EM-060 to EM-068, EM-022, EM-017, EM-143).
+      await v1.register(emailSegmentRoutes(ctx));
+      await v1.register(emailBulkRoutes(ctx));
+      await v1.register(emailImportRoutes(ctx));
+      await v1.register(emailExportRoutes(ctx));
+      // Content, templates, brands and media (EM-400 to EM-441).
+      await v1.register(emailContentRoutes(ctx));
+      await v1.register(emailTemplateRoutes(ctx));
+      await v1.register(emailBrandRoutes(ctx));
+      await v1.register(emailMediaRoutes(ctx));
+      // Connections, streams and senders, messages and their log, and what providers report (EM-070 to EM-094, EM-200 to EM-235).
+      await v1.register(emailConnectionRoutes(ctx));
+      // Sending domains, the inspector and the link domain (EM-240 to EM-246, EM-273).
+      await v1.register(emailDomainRoutes(ctx));
+      await v1.register(emailMessageRoutes(ctx));
+      await v1.register(emailProviderEventRoutes(ctx));
+      // Outbound webhooks (EM-130 to EM-132, Foundations FD-034).
+      await v1.register(emailWebhookRoutes(ctx));
+      // Reports and the Overview, deliverability, sending limits and warm-up (EM-100 to EM-108, EM-260 to EM-272).
+      await v1.register(emailReportRoutes(ctx));
+      await v1.register(emailDeliverabilityRoutes(ctx));
+      // And a fifth time for email databases (EM-121). Their messages carry no content either (EM-122).
+      await v1.register(
+        slackNotificationRoutes(ctx, async (principal, databaseId) => {
+          const { database } = await requireEmailDatabase(ctx.db, principal, databaseId, 'creator');
+          return { name: database.name };
+        }),
+        { prefix: '/email-databases' },
+      );
     },
     { prefix: '/v1' },
   );
 
+  // The files messages show, at an address without a credential (EM-431).
+  await app.register(publicMediaRoute(ctx));
+  // The pages and the tracked links that messages lead to (EM-035, EM-040 to EM-046, EM-250 to EM-255).
+  await app.register(publicEmailRoutes(ctx));
+  await app.register(linkDomainAnswerRoute(ctx));
   await registerSpa(app, ctx);
 
   return app;
+}
+
+function hopsOrList(trust: boolean | number | string[]): boolean | string[] | ((address: string, hop: number) => boolean) {
+  return typeof trust === 'number' ? (_address, hop) => hop < trust : trust;
 }
 
 /**
@@ -212,6 +287,21 @@ export function serializeRequest(request: {
   routeOptions?: { url?: string };
 }): { method: string; route: string } {
   return { method: request.method, route: request.routeOptions?.url ?? '(no route)' };
+}
+
+/**
+ * An error as it reaches the log, from a route or a worker. A failed query names the query and what
+ * PostgreSQL said, and not the values it was given: Drizzle puts them all in its message, and
+ * PostgreSQL the whole row in `detail`, where an email address, a session or the signing secret of
+ * an email database would be printed (Foundations 12.1, Email PRD section 11).
+ */
+export function serializeError(error: Error): object {
+  if (error instanceof DrizzleQueryError) {
+    const cause = error.cause && (serializeError(error.cause) as { message?: string });
+    return { type: 'DrizzleQueryError', message: `Failed query: ${cause?.message ?? 'no answer'}`, query: error.query, cause, stack: error.stack?.split(error.message).at(-1) };
+  }
+  const { detail, where, internalQuery, ...rest } = stdSerializers.err(error) as Record<string, unknown>;
+  return rest;
 }
 
 /** OpenAPI 3.1 generated from the same Zod schemas the routes validate against. */
@@ -374,6 +464,12 @@ function registerErrorHandler(app: FastifyInstance): void {
       });
     }
 
+    // U+0000, in text or in jsonb: the one character PostgreSQL stores nowhere. A schema that keeps text
+    // removes it (`sanitizeText`); in an ID, a search or a cursor it finds nothing, on every route.
+    if (error instanceof DrizzleQueryError && ['22021', '22P05'].includes((error.cause as { code?: string } | undefined)?.code ?? '')) {
+      return reply.code(400).send({ error: { code: 'validation_failed', message: 'The request holds a null character (U+0000), which stands in no text. Remove it.' } });
+    }
+
     const mapped = mapFrameworkError(error as FastifyError);
     if (mapped) return reply.code(statusForErrorCode(mapped.code)).send({ error: mapped });
 
@@ -407,7 +503,7 @@ function mapFrameworkError(
     case 'FST_REQ_FILE_TOO_LARGE':
       return {
         code: 'file_too_large',
-        message: `A screenshot may be at most ${Math.floor(LIMITS.imageMaxSourceBytes / (1024 * 1024))} MB.`,
+        message: `A file may be at most ${Math.floor(LIMITS.imageMaxSourceBytes / (1024 * 1024))} MB.`,
       };
     case 'FST_ERR_CTP_INVALID_MEDIA_TYPE':
       return {
@@ -575,7 +671,9 @@ async function registerSpa(app: FastifyInstance, ctx: AppContext): Promise<void>
     const isApiPath =
       request.url.startsWith('/v1/') ||
       request.url.startsWith('/openapi') ||
-      request.url.startsWith('/docs');
+      request.url.startsWith('/docs') ||
+      // Email EM-246: these answer on link domains, where the interface is never shown.
+      LINK_PATHS.some((prefix) => request.url.startsWith(prefix));
 
     // Only a navigation falls through to the single-page app. A missing script or
     // stylesheet must be a real 404: answering it with index.html turns a stale asset

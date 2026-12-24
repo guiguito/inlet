@@ -14,6 +14,7 @@ import {
 } from '@inlet/shared';
 import type { AppContext } from '../context.js';
 import { crashDatabases, crashGroups, crashReports } from '../db/schema.js';
+import { PLATFORM_CEILING } from '../env.js';
 import { ApiError, apiError } from '../lib/errors.js';
 import {
   listAccessibleCrashDatabaseIds,
@@ -363,6 +364,8 @@ export function crashRoutes(ctx: AppContext): FastifyPluginAsyncZod {
     app.post(
       '/crash-databases/:databaseId/reports',
       {
+        // Every installation shares one key: the ceiling of the platform follows its limit where the operator raised it (FD-032), or it would refuse first.
+        config: { rateLimit: { max: Math.max(PLATFORM_CEILING, ctx.env.limits.crashPerKeyFiveMinutes) } },
         bodyLimit: SINGLE_BODY_LIMIT,
         schema: {
           tags: ['Crash ingest'],

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
-import { LIMITS, toClientDefinition } from '@inlet/shared';
+import { toClientDefinition } from '@inlet/shared';
 import type { AppContext } from '../context.js';
 import { requireClientDatabase } from '../services/access.js';
 import { requireProjectCredential } from '../services/principal.js';
@@ -14,6 +14,7 @@ import {
 import { discardPendingAttachment, uploadAttachment } from '../services/attachments.js';
 import { apiError } from '../lib/errors.js';
 import { observedIp } from '../lib/ip.js';
+import { readUpload } from '../lib/multipart.js';
 import {
   clientFormSchema,
   createIntentBodySchema,
@@ -136,27 +137,8 @@ export function clientRoutes(ctx: AppContext): FastifyPluginAsyncZod {
           );
         }
 
-        const parts = request.parts();
-        let questionId: string | undefined;
-        let file: Buffer | undefined;
-
-        for await (const part of parts) {
-          if (part.type === 'field' && part.fieldname === 'questionId') {
-            questionId = String(part.value);
-          } else if (part.type === 'file' && part.fieldname === 'file') {
-            file = await part.toBuffer();
-            if (part.file.truncated) {
-              throw apiError(
-                'file_too_large',
-                `A screenshot may be at most ${Math.floor(LIMITS.imageMaxSourceBytes / (1024 * 1024))} MB.`,
-              );
-            }
-          } else if (part.type === 'file') {
-            // Drain unexpected file parts so the request stream can finish.
-            await part.toBuffer();
-          }
-        }
-
+        const { file, fields } = await readUpload(request);
+        const questionId = fields.get('questionId');
         if (!questionId) {
           throw apiError('validation_failed', 'Send the target question as a "questionId" field.', [
             { path: 'questionId', code: 'required', message: 'questionId is required.' },

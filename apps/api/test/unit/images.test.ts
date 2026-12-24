@@ -38,7 +38,7 @@ describe('processScreenshot', () => {
   });
 
   it('rejects an empty file', async () => {
-    expect(await codeFor(Buffer.alloc(0))).toBe('upload_failed');
+    expect(await codeFor(Buffer.alloc(0))).toBe('unsupported_image_format');
   });
 
   it('rejects an unsupported format such as GIF', async () => {

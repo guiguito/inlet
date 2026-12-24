@@ -27,6 +27,13 @@ export const DEFAULT_SLACK_WEBHOOK_ORIGIN = 'https://hooks.slack.com';
 export const SLACK_CONTENT_LEVELS = ['link_only', 'answers', 'answers_with_email'] as const;
 export type SlackContentLevel = (typeof SLACK_CONTENT_LEVELS)[number];
 
+/**
+ * What an email database announces (Email EM-121, EM-123), each of which can be switched off. The other types
+ * announce one thing each, and are switched off as a whole.
+ */
+export const EMAIL_NOTIFICATION_KINDS = ['email_connection_problem', 'email_domain_problem', 'email_transactional_guard', 'email_key_ceiling', 'email_webhook_disabled'] as const;
+export type EmailNotificationKind = (typeof EMAIL_NOTIFICATION_KINDS)[number];
+
 export const NOTIFICATION_LIMITS = {
   /** A custom heading. May contain Slack mention syntax, since an operator owns it. */
   messageTitleMaxLength: 120,

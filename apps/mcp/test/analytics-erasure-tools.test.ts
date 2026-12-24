@@ -43,6 +43,7 @@ describe('erasure and event export tools', () => {
       expect(description).toContain('the active version still active');
     }
     expect(configs.get('preview_erasure')!.description).toContain('`draftRules` and `versionRules`');
+    expect(configs.get('preview_erasure')!.inputSchema.kind.safeParse('address').success).toBe(true);
     expect(configs.get('erase_identity')!.annotations).toMatchObject({ destructiveHint: true });
     expect(configs.get('preview_erasure')!.annotations).toMatchObject({ readOnlyHint: true });
     expect(configs.get('export_analytics_events')!.description).toContain('1,000 per call');
@@ -53,10 +54,13 @@ describe('erasure and event export tools', () => {
     const { handlers } = register(calls);
     await handlers.get('preview_erasure')!({ projectId: 'prj_1', kind: 'user', id: 'u1' });
     await handlers.get('erase_identity')!({ projectId: 'prj_1', kind: 'user', id: 'u1', confirm: 'u1', databases: ['cdb_1', 'adb_1'] });
+    // EM-145: an address.
+    await handlers.get('erase_identity')!({ projectId: 'prj_1', kind: 'address', id: 'ada@example.com', confirm: 'ada@example.com', databases: ['eml_1'] });
     await handlers.get('export_analytics_events')!({ analyticsDatabaseId: 'adb_1', userId: 'a b', from: '2026-09-01', cursor: 'c1' });
     expect(calls).toEqual([
       { method: 'POST', path: '/v1/projects/prj_1/erasures/preview', body: { kind: 'user', id: 'u1' } },
       { method: 'POST', path: '/v1/projects/prj_1/erasures', body: { kind: 'user', id: 'u1', confirm: 'u1', databases: ['cdb_1', 'adb_1'] } },
+      { method: 'POST', path: '/v1/projects/prj_1/erasures', body: { kind: 'address', id: 'ada@example.com', confirm: 'ada@example.com', databases: ['eml_1'] } },
       { method: 'GET', path: '/v1/analytics-databases/adb_1/exports/events?userId=a+b&from=2026-09-01&cursor=c1&limit=1000', body: undefined },
     ]);
   });

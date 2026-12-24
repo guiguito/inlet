@@ -1,9 +1,9 @@
 import { request } from '@/lib/api';
 
-/** The project's erasure (Foundations FD-033, UX Analytics AN-183 to AN-185, Remote Config RC-100) and the event export (AN-210), as the API answers them. */
+/** The project's erasure (Foundations FD-033, UX Analytics AN-183 to AN-185, Remote Config RC-100, Email EM-145) and the event export (AN-210), as the API answers them. */
 
-export type ErasureKind = 'installation' | 'user';
-export type ErasureDatabaseType = 'crash' | 'feedback' | 'analytics' | 'config';
+export type ErasureKind = 'installation' | 'user' | 'address';
+export type ErasureDatabaseType = 'crash' | 'feedback' | 'analytics' | 'config' | 'email';
 
 export type ErasurePreview = {
   kind: ErasureKind;
@@ -14,7 +14,10 @@ export type ErasurePreview = {
     name: string;
     status: 'counted' | 'unreachable';
     counts: Record<string, number> | null;
+    note?: string;
   }[];
+  /** EM-145: of the contacts an address belongs to, to be erased in the other databases too. */
+  userIds: string[];
   notice: string;
   limits: string;
 };

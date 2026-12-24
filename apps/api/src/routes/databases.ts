@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { and, count, eq } from 'drizzle-orm';
-import { BRANDING_LIMITS, LIMITS, maskWebhookUrl, validateParsedTemplate } from '@inlet/shared';
+import { BRANDING_LIMITS, EMAIL_NOTIFICATION_KINDS, maskWebhookUrl, validateParsedTemplate, type EmailNotificationKind } from '@inlet/shared';
 import type { AppContext } from '../context.js';
 import {
   notificationDeliveries,
@@ -9,6 +9,7 @@ import {
   type SlackNotificationRow,
 } from '../db/schema.js';
 import { apiError } from '../lib/errors.js';
+import { readUpload } from '../lib/multipart.js';
 import { requireDatabase, type Principal } from '../services/access.js';
 import { requireManagementPrincipal } from '../services/principal.js';
 import {
@@ -415,7 +416,7 @@ export function hostedFormRoutes(ctx: AppContext): FastifyPluginAsyncZod {
           tags: ['Hosted form'],
           summary: 'Upload the hosted form’s logo',
           description:
-            'Multipart, with a `file` part and an optional `alt` field. Validated by content and re-encoded to WebP, exactly as a screenshot is.',
+            `Multipart, with a \`file\` part and an optional \`alt\` field of at most ${BRANDING_LIMITS.logoAltMaxLength} characters. Validated by content and re-encoded to WebP, exactly as a screenshot is.`,
           params: databaseIdParam,
           consumes: ['multipart/form-data'],
           response: { 200: hostedFormSchema, ...errorsFor(400, 401, 403, 404, 413, 415) },
@@ -425,32 +426,19 @@ export function hostedFormRoutes(ctx: AppContext): FastifyPluginAsyncZod {
         const principal = await requireManagementPrincipal(ctx, request);
         await requireDatabase(ctx.db, principal, request.params.databaseId, 'creator');
 
-        let file: Buffer | undefined;
-        let alt: string | null = null;
-
-        for await (const part of request.parts()) {
-          if (part.type === 'field' && part.fieldname === 'alt') {
-            alt = String(part.value).trim() || null;
-          } else if (part.type === 'file' && part.fieldname === 'file') {
-            file = await part.toBuffer();
-            if (part.file.truncated) {
-              throw apiError(
-                'file_too_large',
-                `A logo may be at most ${Math.floor(LIMITS.imageMaxSourceBytes / (1024 * 1024))} MB.`,
-              );
-            }
-          } else if (part.type === 'file') {
-            await part.toBuffer();
-          }
+        const { file, fields } = await readUpload(request);
+        const alt = z.string().trim().max(BRANDING_LIMITS.logoAltMaxLength).safeParse(fields.get('alt') ?? '');
+        if (!alt.success) {
+          const message = `The logo's alternative text has at most ${BRANDING_LIMITS.logoAltMaxLength} characters.`;
+          throw apiError('validation_failed', message, [{ path: 'alt', code: 'too_big', message }]);
         }
-
         if (!file) {
           throw apiError('validation_failed', 'Send the logo as a "file" part.', [
             { path: 'file', code: 'required', message: 'file is required.' },
           ]);
         }
 
-        return view(await uploadLogo(ctx, request.params.databaseId, file, alt));
+        return view(await uploadLogo(ctx, request.params.databaseId, file, alt.data || null));
       },
     );
 
@@ -511,6 +499,7 @@ export function slackNotificationRoutes(
     channel: row.channel,
     username: row.username,
     iconEmoji: row.iconEmoji,
+    ...(row.feedbackDatabaseId.startsWith('eml_') ? { emailKinds: Object.fromEntries(EMAIL_NOTIFICATION_KINDS.map((kind) => [kind, !row.mutedKinds.includes(kind)])) as Record<EmailNotificationKind, boolean> } : {}),
     lastDeliveryAt: row.lastDeliveryAt,
     lastErrorAt: row.lastErrorAt,
     lastError: row.lastError,

@@ -5,6 +5,7 @@ import {
   BRANDING_LIMITS,
   COLOR_SCHEMES,
   NOTIFICATION_LIMITS,
+  EMAIL_NOTIFICATION_KINDS,
   SLACK_CONTENT_LEVELS,
   CORNER_RADII,
   EMBEDDING_MODES,
@@ -26,6 +27,7 @@ import { registerCrashTools } from './crash-tools.js';
 import { registerConfigTools } from './config-tools.js';
 import { registerConfigDraftTools } from './config-draft-tools.js';
 import { registerConfigPublishTools } from './config-publish-tools.js';
+import { registerEmailTools } from './email-tools.js';
 
 /**
  * The MCP tool surface (FR-120 to FR-125).
@@ -50,7 +52,7 @@ import { registerConfigPublishTools } from './config-publish-tools.js';
 const projectId = z.string().describe('The project identifier, like prj_5waxfxyby3st.');
 const databaseId = z
   .string()
-  .describe('The database identifier: a feedback database like fdb_n8b3mj3axdfh, or, for members, invitations, Slack settings and deletion impact, a crash database like cdb_9rdayr4rstbv, an analytics database like adb_4kq2m8vx7ncd or a config database like cfg_7hq3m2vx8ncd.');
+  .describe('The database identifier: a feedback database like fdb_n8b3mj3axdfh, or, for members, invitations, Slack settings and deletion impact, a crash database like cdb_9rdayr4rstbv, an analytics database like adb_4kq2m8vx7ncd, a config database like cfg_7hq3m2vx8ncd or an email database like eml_3vq8n2mx7kcd.');
 const submissionId = z.string().describe('The submission identifier, like sub_bzq1whs3129d.');
 const userId = z.string().describe('The account identifier, like usr_bz33m9801wz9.');
 const roleArg = z.enum(ROLES).describe('admin, creator or viewer.');
@@ -110,6 +112,7 @@ function databasePath(id: string): string {
   if (id.startsWith('cdb_')) return `/v1/crash-databases/${id}`;
   if (id.startsWith('adb_')) return `/v1/analytics-databases/${id}`;
   if (id.startsWith('cfg_')) return `/v1/config-databases/${id}`;
+  if (id.startsWith('eml_')) return `/v1/email-databases/${id}`;
   return `/v1/feedback-databases/${id}`;
 }
 
@@ -124,6 +127,7 @@ export function registerTools(server: McpServer, client: InletClient): void {
   registerConfigTools(server, client);
   registerConfigDraftTools(server, client);
   registerConfigPublishTools(server, client);
+  registerEmailTools(server, client);
 
   // --- Reading ------------------------------------------------------------
 
@@ -336,7 +340,7 @@ export function registerTools(server: McpServer, client: InletClient): void {
     {
       title: 'Check what deleting a database would destroy',
       description:
-        'In the type’s own units: responses and screenshots for a feedback database, groups and reports for a crash database, events, installations, user IDs, funnels and cohorts for an analytics database (null counts mean its event store is unreachable, which does not block deletion), versions and the parameters of the draft and of the active version for a config database, with the history export to offer first. Read this before any delete tool.',
+        'In the type’s own units: responses and screenshots for a feedback database, groups and reports for a crash database, events, installations, user IDs, funnels and cohorts for an analytics database (null counts mean its event store is unreachable, which does not block deletion), versions and the parameters of the draft and of the active version for a config database, with the history export to offer first, contacts, subscribed contacts and messages for an email database, with the sendings in progress that would refuse its deletion, the day until which its unsubscribe links are still required, and what stays at the mail provider. Read this before any delete tool.',
       inputSchema: { databaseId },
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
@@ -408,7 +412,7 @@ export function registerTools(server: McpServer, client: InletClient): void {
       title: 'Change someone’s role',
       description: [
         'With projectId, changes their project role. Downgrading the last Admin is refused (FR-014).',
-        'With databaseId, assigns a role on that database only (feedback, crash, analytics or config), overriding their project role (FR-071). Refused for a project Admin, whose access cannot be narrowed (FR-071A).',
+        'With databaseId, assigns a role on that database only (feedback, crash, analytics, config or email), overriding their project role (FR-071). Refused for a project Admin, whose access cannot be narrowed (FR-071A).',
       ].join('\n'),
       inputSchema: {
         userId,
@@ -927,6 +931,10 @@ export function registerTools(server: McpServer, client: InletClient): void {
           ),
         username: z.string().nullable().optional(),
         iconEmoji: z.string().nullable().optional().describe('An emoji name like :inbox_tray:.'),
+        emailKinds: z
+          .partialRecord(z.enum(EMAIL_NOTIFICATION_KINDS), z.boolean())
+          .optional()
+          .describe('For an email database only: which conditions it announces, each when it begins and when it ends. Those left out stay as they are.'),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     },

@@ -27,6 +27,26 @@ export const ID_PREFIXES = {
   analyticsCohort: 'aco',
   configDatabase: 'cfg',
   configCondition: 'cnd',
+  // --- Email (Release 10, Email PRD section 9.1; docs/plans/email-release-10.md) ---
+  emailDatabase: 'eml',
+  emailContact: 'ctc',
+  emailList: 'lst',
+  emailSegment: 'seg',
+  emailMessage: 'msg',
+  emailConnection: 'ecn',
+  emailDomain: 'edm',
+  emailSender: 'snd',
+  emailTemplate: 'tpl',
+  emailContentVersion: 'ecv',
+  emailLink: 'lnk',
+  emailBrand: 'brd',
+  emailMedia: 'med',
+  emailImport: 'imp',
+  emailSendBatch: 'ebt',
+  emailWarmup: 'wup',
+  emailIncident: 'inc',
+  webhookEndpoint: 'whk',
+  webhookDelivery: 'whd',
 } as const;
 
 export type IdKind = keyof typeof ID_PREFIXES;

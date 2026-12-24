@@ -4,7 +4,8 @@ Inlet is one container plus PostgreSQL and an S3-compatible object store. There 
 build step to run on the server, no queue broker, and no separate worker process.
 Analytics, which is optional, adds one more service: ClickHouse, the event store
 (see [Analytics](#analytics)). Remote config needs nothing beyond PostgreSQL; its fetch
-route is answered from the API's memory (see [The config fetch](#the-config-fetch)).
+route is answered from the API's memory (see [The config fetch](#the-config-fetch)). Email needs an
+account at Amazon SES or Resend, added in the interface, only to deliver.
 
 - [What you need](#what-you-need)
 - [The fastest path: Docker Compose](#the-fastest-path-docker-compose)
@@ -27,12 +28,12 @@ route is answered from the API's memory (see [The config fetch](#the-config-fetc
 | --- | --- |
 | PostgreSQL | 14 or newer. Developed and tested against 18. |
 | Object storage | Any S3-compatible store that supports object tagging and lifecycle rules filtered by tag: AWS S3, RustFS, and most others. The bundled deployment includes RustFS. |
-| ClickHouse | Only for analytics: 26.8 LTS or newer. The bundled deployment includes it behind the `analytics` profile. |
+| ClickHouse | Only for analytics, and for the hourly detail of email reports: 26.8 LTS or newer. The bundled deployment includes it behind the `analytics` profile. |
 | A container runtime | Or Node.js 22+ if you would rather run it directly. |
 | TLS | Terminate it in front of Inlet. Inlet speaks plain HTTP. |
 
-Resource use is modest: the API is idle between submissions, and the two background
-workers wake on a timer. A small VM is enough for a team's feedback.
+Resource use is modest: the API is idle between requests, and its background workers wake on a
+timer. 2 vCPU and 4 GB hold the whole stack without ClickHouse.
 
 ## The fastest path: Docker Compose
 
@@ -94,7 +95,8 @@ read its [release notes](https://github.com/rustfs/rustfs/releases) and move the
 
 ## Configuration
 
-Every setting is an environment variable. Two are required and have no default.
+Every setting is an environment variable. Four are required and have no default; the bundled
+`docker-compose.yml` sets all of them but the session secret.
 
 ### Required
 
@@ -136,6 +138,100 @@ Every setting is an environment variable. Two are required and have no default.
 | `INLET_S3_FORCE_PATH_STYLE` | `true` | `true` for RustFS and most self-hosted stores. `false` for AWS S3 virtual-hosted style. |
 | `INLET_S3_CREATE_BUCKET` | `true` | Creates the bucket if absent. Set `false` if the credentials are not allowed to. |
 
+### Amazon SES with the server's own AWS identity
+
+| Variable | Default | Notes |
+| --- | --- | --- |
+| `INLET_EMAIL_AWS_AMBIENT` | `false` | `true` lets an Admin of any project choose, for an Amazon SES connection, the AWS identity of this server in place of an access key: the role of its instance or task, or the `AWS_*` variables of the container. |
+
+Leave it off unless every project of the deployment may send mail as that identity, since it belongs to the deployment and not to a
+project. Give the role no more than the policy the connection form shows. Turning it off again stops the connections that use
+it. In every other case Inlet reads neither the `AWS_*` variables nor `~/.aws`, and they cannot redirect its calls: they go to
+`email.`, `sqs.` and `sns.<region>.amazonaws.com`, over HTTPS, which a firewall must let through.
+
+### Link domains for Email
+
+| Variable | Default | Notes |
+| --- | --- | --- |
+| `INLET_EMAIL_LINK_DOMAINS` | — | Comma-separated host names, such as `links.example.com,news.example.org`, that an Admin of an email database may choose for its links, pages and images in place of `INLET_PUBLIC_URL`. |
+
+They are host names alone, without `https://`, a port or a path. The host of `INLET_PUBLIC_URL` is refused at startup, since nobody could sign in there. For each one, point its DNS at the proxy,
+give the proxy a certificate for it, and bring `/e/` and `/m/` to Inlet with the `Host` header as it came:
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name links.example.com;
+    # ssl_certificate and ssl_certificate_key for links.example.com
+
+    location ~ ^/(e|m)/ {
+        access_log off;
+        proxy_pass http://127.0.0.1:3000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+    location / { return 404; }
+}
+```
+
+Inlet answers `/e/` and `/m/` on these hosts and nothing else, also when the proxy brings it more: no interface, no API, no hosted form. It knows them by the `Host`
+header, and does not use a link domain whose proxy hides it. The check asks `https://<host>/e/host/…` from this server, which must be able to reach its own proxy.
+It is made when an Admin chooses the host and then daily. When the host stops answering as this deployment, the links of new messages lead to `INLET_PUBLIC_URL` until it is back, so
+**let readers open `/e/` and `/m/` there too**, even when the interface is kept to a private network. Otherwise links go on leading to the link domain, and work again once you have repaired it.
+**Keep a host you no longer use answering**: links in messages already sent go on leading there. A host taken off the list is no longer used for new messages.
+
+Inlet also looks up the DNS of sending domains, with the resolver of the container.
+
+### Holding email after a restore
+
+| Variable | Default | Notes |
+| --- | --- | --- |
+| `INLET_EMAIL_HOLD` | — | A label, at most 64 letters, digits and `. : _ -`. While it is set, no message and no webhook leaves an email database until an Admin releases it for this label. Set a new one before you start Inlet on a restored backup: see [Restoring a backup](#restoring-a-backup). |
+
+### Encryption of stored credentials
+
+| Variable | Default | Notes |
+| --- | --- | --- |
+| `INLET_ENCRYPTION_KEY` | — | Encrypts, in PostgreSQL, the credentials Inlet presents to outside services: the key of a mail provider, the secret of an outbound webhook. 32 random bytes in base64: `openssl rand -base64 32`. Unset, Inlet runs, and refuses to store such a credential with `encryption_key_missing`. |
+
+An email database needs no key until you connect a mail provider to it. A key that is not 32
+bytes, or is an example or a passphrase, stops the server at startup.
+
+**Keep it apart from the database's backups**, or a stolen backup gives the credentials away,
+and keep it: without it those credentials cannot be read, and an Admin enters them again.
+Nothing else is lost, and unsubscribe links go on working, since they do not depend on it.
+
+To **rotate** it, set the new key, a comma, and the old one, and restart:
+
+```
+INLET_ENCRYPTION_KEY=<new key>,<old key>
+```
+
+At start Inlet encrypts again, with the first, what the second protects, and logs `stored secrets
+are now encrypted with the first key`. Then remove the old key and restart. If the log says that
+some stored secrets cannot be read, it names them, and the key they were stored with is missing:
+put it back.
+
+### Outbound webhooks
+
+| Variable | Default | Notes |
+| --- | --- | --- |
+| `INLET_WEBHOOK_ORIGINS` | — | Comma-separated list of the exact origins an email database may send [webhooks](EMAIL.md#telling-your-own-programs-webhooks) to, such as `https://hooks.example.com,https://crm.example.com:8443`. Unset, webhooks go nowhere and none can be created. |
+
+Webhooks carry the addresses of your contacts, and make this server send requests, so you say where they may go, and an
+Admin of a project cannot. The origin is compared when a webhook is saved and again before each request: take one off the list, restart, and nothing more goes
+there. Redirects are not followed. An entry is a scheme, a host and a port: a wildcard, a missing `https://` or plain HTTP to another machine stops the server at startup.
+
+**A name on the list may lead anywhere your DNS says, a private address included.** Inlet does not look at what it resolves to, as for
+Slack: listing `https://crm.internal.example` is how you allow a program of your own network, and a host that is not listed never receives a request,
+whatever it resolves to. So list only names whose DNS you trust, and never a service that forwards requests for anybody.
+An Admin of an email database chooses the path, and reads the first 500 characters of each answer: list no program whose answers to a `POST` they may not read.
+
+Webhooks also need `INLET_ENCRYPTION_KEY`, above. Each event costs one insert where it happens. Its row is kept for 30 days and takes about 0.8 KB with its indexes: an
+endpoint of all events, at 2,000,000 messages a month with two events each, is 3.3 GB. An endpoint that needs only
+bounces and unsubscribes is a few megabytes.
+
 ### Limits and lifecycles
 
 | Variable | Default | Notes |
@@ -147,10 +243,12 @@ Every setting is an environment variable. Two are required and have no default.
 ### Operator limits
 
 The limits of the collection routes, the bounds of crash retention, the analytics
-limits and storage settings, and the Remote Config refresh interval and fetch limits are platform defaults that people using Inlet cannot change.
+limits and storage settings, the Remote Config refresh interval and fetch limits, and the limits of Email are platform defaults that people using Inlet cannot change.
 You, the operator, can, through the variables below (Foundations FD-032). A value outside the hard limits stops the server at
 startup with a message naming the variable, as does a set of retention bounds whose
-minimum, default and maximum are out of order. Leave a variable unset to keep its default.
+minimum, default and maximum are out of order. Leave a variable unset to keep its default. With the
+bundled `docker-compose.yml`, name the ones you set under `environment` of the `inlet` service too: `.env`
+fills in the variables that file names, and passes no other to the container.
 
 The feedback limits apply both to the API collection routes and to the hosted form
 routes, since they are the same operations reached two ways. Every rate limit is counted
@@ -204,6 +302,37 @@ in memory on the API process (see Health and observability).
 | `INLET_LIMIT_CONFIG_PER_KEY_HOUR` | `9000000` | 1,000 to 1,000,000,000 | Config fetches per key per hour |
 | `INLET_LIMIT_CONFIG_PER_INSTALLATION_5M` | `30` | 5 to 100,000 | Config fetches per installation per 5 minutes |
 | `INLET_LIMIT_CONFIG_PER_ADDRESS_PER_MINUTE` | `6000` | 60 to 1,000,000 | Config fetch requests per client address per minute, applied only behind a trusted proxy |
+| `INLET_EMAIL_CONTACTS_MAX` | `1000000` | 100 to 10,000,000 | Contacts in one email database |
+| `INLET_EMAIL_LISTS_MAX` | `100` | 1 to 1,000 | Lists in one email database |
+| `INLET_EMAIL_SEGMENTS_MAX` | `200` | 1 to 2,000 | Segments in one email database |
+| `INLET_EMAIL_NEWSLETTERS_MAX` | `50` | 1 to 1,000 | Newsletters in one email database (from Release 11) |
+| `INLET_EMAIL_ACTIVE_FLOWS_MAX` | `100` | 1 to 1,000 | Active flows in one email database (from Release 12) |
+| `INLET_EMAIL_DOMAINS_MAX` | `100` | 1 to 1,000 | Sending domains in one email database |
+| `INLET_LIMIT_EMAIL_SEND_PER_KEY_MINUTE` | `600` | 10 to 100,000 | Transactional messages per key per minute, over all its email databases |
+| `INLET_LIMIT_EMAIL_SEND_PER_KEY_HOUR` | `20000` | 10 to 1,000,000 | Transactional messages per key per hour, over all its email databases |
+| `INLET_EMAIL_KEY_ADDRESSES_PER_DAY_DEFAULT` | `10000` | 1 to 10,000,000 | Different addresses a key reaches in a day, per email database, until an Admin changes it |
+| `INLET_EMAIL_KEY_ADDRESSES_PER_DAY_MAX` | `1000000` | 1 to 10,000,000 | The most an Admin may set there |
+| `INLET_EMAIL_KEY_CRITICAL_ADDRESSES_PER_DAY_DEFAULT` | `2000` | 1 to 10,000,000 | Further addresses a day for messages marked critical, until an Admin changes it |
+| `INLET_EMAIL_KEY_CRITICAL_ADDRESSES_PER_DAY_MAX` | `1000000` | 1 to 10,000,000 | The most an Admin may set there |
+| `INLET_EMAIL_AUTOMATIC_PER_HOUR_DEFAULT` | `100` | 1 to 1,000,000 | People an hour who receive an automatic message because of a key’s calls, while key sending is off, until an Admin changes it |
+| `INLET_EMAIL_AUTOMATIC_PER_HOUR_MAX` | `100000` | 1 to 1,000,000 | The most an Admin may set there |
+| `INLET_EMAIL_AUTOMATIC_PER_DAY_DEFAULT` | `500` | 1 to 10,000,000 | The same in a day |
+| `INLET_EMAIL_AUTOMATIC_PER_DAY_MAX` | `1000000` | 1 to 10,000,000 | The most an Admin may set there |
+| `INLET_EMAIL_MESSAGE_MONTHS_MIN` | `1` | 1 to 120 | Shortest retention of messages a team may set, in months |
+| `INLET_EMAIL_MESSAGE_MONTHS_MAX` | `60` | 1 to 120 | Longest retention of messages |
+| `INLET_EMAIL_MESSAGE_MONTHS_DEFAULT` | `13` | 1 to 120 | Retention of messages in a new email database |
+| `INLET_EMAIL_CONTENT_DAYS_MIN` | `0` | 0 to 3,650 | Shortest retention of the content and values of messages, in days; 0 deletes them once the outcome is known |
+| `INLET_EMAIL_CONTENT_DAYS_MAX` | `365` | 0 to 3,650 | Longest retention of content |
+| `INLET_EMAIL_CONTENT_DAYS_DEFAULT` | `30` | 0 to 3,650 | Retention of content in a new email database; never longer than its messages’ |
+| `INLET_EMAIL_EVENT_DAYS_MIN` | `30` | 7 to 3,650 | Shortest retention of message events in PostgreSQL, in days |
+| `INLET_EMAIL_EVENT_DAYS_MAX` | `395` | 7 to 3,650 | Longest retention of message events in PostgreSQL |
+| `INLET_EMAIL_EVENT_DAYS_DEFAULT` | `90` | 7 to 3,650 | Retention of message events in a new email database |
+| `INLET_EMAIL_EVENT_STORE_DAYS` | `395` | 30 to 3,650 | Days the event store keeps its copy of message events, for every email database; without ClickHouse there is no copy |
+| `INLET_LIMIT_EMAIL_SUBSCRIBE_PER_ADDRESS_PER_MINUTE` | `10` | 1 to 100,000 | Subscribe forms sent per client address per minute, applied only behind a trusted proxy |
+| `INLET_LIMIT_EMAIL_PREFERENCES_PER_ADDRESS_PER_MINUTE` | `60` | 1 to 100,000 | Preference and unsubscribe pages per client address per minute, applied only behind a trusted proxy. One-click unsubscribes are never limited |
+| `INLET_LIMIT_EMAIL_FAILURES_PER_MINUTE` | `60` | 1 to 100,000 | Requests per minute whose token or provider signature is wrong; valid ones are never limited |
+| `INLET_LIMIT_EMAIL_EVENTS_PER_MESSAGE_PER_MINUTE` | `60` | 1 to 100,000 | Clicks and opens of one message stored one by one in a minute; the rest are counted together, and none is refused |
+| `INLET_LIMIT_EMAIL_EVENTS_PER_LINK_PER_MINUTE` | `6000` | 60 to 10,000,000 | The same for one link, every recipient together |
 
 Narrowing the retention bounds rewrites nobody's setting. A crash database whose stored
 cap or age now falls outside them is enforced at the nearest bound, and its retention
@@ -216,7 +345,9 @@ lateness must not exceed the default maximum age, or the server refuses to start
 refresh interval follows the same rules: its triple keeps MIN ≤ DEFAULT ≤ MAX, and narrowing
 the bounds rewrites no database; each reports, and is fetched at, its interval at the
 nearest bound. The fetch limits are enforced by the fetch route; see [The config
-fetch](#the-config-fetch).
+fetch](#the-config-fetch). Email's three retention triples follow the same rules, and each
+`INLET_EMAIL_*_DEFAULT` must not exceed its `_MAX`. A database whose Admin set no limit of
+its own follows your default as you change it.
 
 ### The config fetch
 
@@ -276,7 +407,7 @@ Only for analytics; see [Analytics](#analytics) for what each one does.
 
 | Variable | Default | Notes |
 | --- | --- | --- |
-| `INLET_SLACK_WEBHOOK_ORIGINS` | `https://hooks.slack.com` | Space- or comma-separated allowlist of origins a webhook URL may point at. Widening this weakens a server-side request forgery control — only do it to reach a deliberate Slack-compatible relay. |
+| `INLET_SLACK_WEBHOOK_ORIGINS` | `https://hooks.slack.com` | Comma-separated allowlist of origins a webhook URL may point at. Widening this weakens a server-side request forgery control — only do it to reach a deliberate Slack-compatible relay. |
 
 ## Behind a reverse proxy
 
@@ -289,7 +420,9 @@ links and screenshot URLs will carry the internal one.
 **`INLET_TRUSTED_PROXIES` decides whether `X-Forwarded-For` is believed.** It is
 `false` by default, which is the safe choice: without it, anyone could spoof the IP
 recorded against a response. Set it to your proxy's address, a CIDR range, a
-comma-separated list, or `true` to trust the immediate hop.
+comma-separated list, or the number of proxies in front of Inlet, `1` for a single one.
+`true` believes the whole header, which anyone can write: use it only where your proxy
+replaces `X-Forwarded-For` rather than adding to it.
 
 ```dotenv
 INLET_TRUSTED_PROXIES=10.0.0.0/8
@@ -306,13 +439,14 @@ location / {
     proxy_set_header   Host $host;
     proxy_set_header   X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header   X-Forwarded-Proto $scheme;
-    client_max_body_size 12m;   # screenshots are accepted up to 10 MB
+    client_max_body_size 52m;   # an import of email contacts holds up to 50 MB, a batch of them 24 MB, a screenshot 10 MB
 }
 ```
 
 That `client_max_body_size` matters. The default of 1 MB rejects most phone
 screenshots before they reach Inlet, and the respondent sees a proxy error rather than
-Inlet's own message.
+Inlet's own message. 52 MB is just above the most Inlet takes in one request, so whatever is
+too large is refused by Inlet, which says why.
 
 **Name the proxy, for analytics too.** Behind a trusted proxy, analytics ingest applies a
 generous ceiling of 6,000 requests a minute per client address
@@ -324,6 +458,31 @@ proxy is also what makes Inlet believe a country header (below).
 
 The config fetch has a ceiling of its own, `INLET_LIMIT_CONFIG_PER_ADDRESS_PER_MINUTE`, under
 the same rule ([The config fetch](#the-config-fetch)).
+
+**Email needs the proxy to pass `/m/`** besides the interface and `/v1`: the images of messages are served
+there, to anyone who has their address. Put no sign-in in front of it, and leave its `Cache-Control` as it
+is, so that a CDN or the proxy can keep the files. The location above passes everything already.
+
+**And `/e/`**, where every message leads: unsubscribing, preferences, confirmations and tracked links. Put no sign-in, no
+bot check and no cache in front of it, and let `POST` through: mail companies unsubscribe their users with a `POST` that
+carries no cookie, many of them from one address. Its addresses hold tokens that act for a reader, so **leave the path out of the
+proxy's access log**, as Inlet leaves it out of its own. With nginx:
+
+```nginx
+location /e/ {
+    access_log off;
+    proxy_pass http://127.0.0.1:3000;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
+
+Tracked links in messages already sent go through this path, so they stop while Inlet is down.
+
+A mail provider that reports deliveries and bounces by webhook posts them to `/v1/email-provider-events/`. Put no sign-in,
+IP filter or bot check in front of it, and do not rewrite the body: Inlet checks the provider's signature over the exact bytes.
+The provider must be able to reach that address from the internet.
 
 **Do not add CORS headers at the proxy.** Inlet sets them itself, on crash ingest, analytics
 ingest and the config fetch (`POST` only), the four feedback collection routes and `/v1/health`, so that the
@@ -346,6 +505,13 @@ Expect `204` and exactly one `access-control-allow-origin: *`. The same request 
 Nothing in Inlet assumes the bundled services. Drop `postgres` and `storage` from the
 compose file, or run the image alone, and point the variables at your providers.
 
+**PostgreSQL behind a pooler**, PgBouncer or the pooled address of a provider such as Neon, works, in transaction mode too. Inlet runs its queries without
+JIT, PostgreSQL's compilation of costly queries, which slows its workers down beside long queues and which PostgreSQL 19 turns off by itself. It says so on each connection, and the
+migrations write it for Inlet's role in Inlet's database alone, since a pooler shares connections between clients. The connections a pooler already
+had keep the old value until it closes them. When the migrations run as another role than Inlet does, say it once yourself,
+as Inlet's role: `ALTER ROLE CURRENT_USER IN DATABASE inlet SET jit = off;`. A provider that refuses it keeps nothing from starting: the log says so at startup. To have JIT all the same, set it `on` there: the migrations leave a value they find.
+It then applies to pooled connections alone.
+
 **AWS S3:**
 
 ```dotenv
@@ -363,11 +529,14 @@ INLET_S3_REGION=auto
 INLET_S3_FORCE_PATH_STYLE=true
 ```
 
-Inlet installs one lifecycle rule on the bucket, to expire uploads that were never
+Inlet installs two lifecycle rules on the bucket. One expires uploads that were never
 attached to a submission. It is filtered by object *tag*, not by key prefix. If your
 provider does not support tag-filtered lifecycle rules, Inlet says so at startup
 rather than pretending: unreferenced uploads would otherwise accumulate forever, and
-you should then expire them yourself.
+you should then expire them yourself. The other drops, after a day, the parts of a large
+upload that never ended, such as a file of contacts whose server was stopped: they hold
+addresses, and no list of objects shows them. If your provider refuses that rule, set the same
+one yourself.
 
 ## The first account
 
@@ -396,7 +565,7 @@ docker compose --profile malware-scanning up -d
 Then set `INLET_CLAMAV_HOST=clamav`. Give it a few minutes on first start — it
 downloads virus definitions before it accepts connections.
 
-An infected upload is refused with `malware_detected` and never stored. If the scanner
+The images added to an email database and the attachments of messages are scanned in the same way. An infected upload is refused with `malware_detected` and never stored. If the scanner
 is unreachable, the default is to accept the upload and record `scanStatus: "error"` on
 it; set `INLET_MALWARE_SCAN_REQUIRED=true` to refuse instead.
 
@@ -547,7 +716,7 @@ ClickHouse holds the analytics events and what derives from them; PostgreSQL hol
 analytics databases themselves, their event names, funnels and cohorts. Back up both.
 
 ClickHouse backs itself up with `BACKUP DATABASE`. Into the bundled RustFS, under a prefix
-of the bucket Inlet already uses (its lifecycle rule only touches pending uploads):
+of the bucket Inlet already uses (its lifecycle rules only touch pending and unfinished uploads):
 
 ```bash
 docker compose exec clickhouse clickhouse-client --query "
@@ -575,11 +744,11 @@ ClickHouse**, with Inlet stopped:
 
 ```bash
 docker compose stop inlet
-# 1. restore PostgreSQL as in "Backups and what is where" below
+# 1. restore PostgreSQL as in "Restoring a backup" below, INLET_EMAIL_HOLD included
 docker compose exec clickhouse clickhouse-client --query "DROP DATABASE IF EXISTS inlet SYNC"
 docker compose exec clickhouse clickhouse-client --query \
   "RESTORE DATABASE inlet FROM S3('http://storage:9000/inlet/clickhouse-backups/2026-09-26', '<key>', '<secret>')"
-docker compose start inlet
+docker compose up -d --wait inlet
 ```
 
 Events of a database the PostgreSQL backup does not know are unreadable in Inlet, and events
@@ -587,6 +756,24 @@ missing from the ClickHouse backup are simply gone from the charts. The daily or
 (below) then removes what ClickHouse holds for databases and event names PostgreSQL no longer
 knows, and moves PostgreSQL's key sequences past them, so a database created afterwards never
 inherits an old key's events.
+
+### Email events in the event store
+
+Email works without ClickHouse. When it runs, the events of every email database are also copied there, into the table `email_events`, for the
+detail that reports then add. There is nothing to switch on: enabling the event store copies what PostgreSQL still holds, 90 days by default.
+
+- **PostgreSQL stays the source.** Each event is marked once it is copied. During an outage the marks wait and sending, reports and unsubscribing go on; the log says so once,
+  and again when the copy is back. Nothing is lost as long as the outage is shorter than the retention of events.
+- **Kept for** `INLET_EMAIL_EVENT_STORE_DAYS`, 395 by default, for every email database. Reads stop there, and a month leaves the disk once all of it is older.
+- **After losing or replacing ClickHouse, or restoring a backup**, have PostgreSQL's events copied again. An event copied twice counts once. Back up ClickHouse first and PostgreSQL after it: the other way round,
+  the copy keeps events of minutes that PostgreSQL has forgotten, which the detail may count twice and no figure of a report does.
+
+  ```bash
+  docker compose exec postgres psql -U inlet inlet -c "update email_message_events set copied_to_event_store = false"
+  ```
+- **"The event store was created by an earlier version of Inlet and has no table for email events"**, once in the log: the start of Inlet should have added it. Everything but that detail works. Either ClickHouse refused the
+  table, and a line at startup says why, or `INLET_MIGRATE_ON_START` is `false`: start Inlet once with it `true`, as a ClickHouse user who may create tables.
+- **Erasures** reach the copy: the rows of an erased contact are deleted, and leave the files within `INLET_ANALYTICS_ERASURE_BOUND_DAYS`, as analytics events do. No address is ever there.
 
 ### Sizing storage, and how retention works on disk
 
@@ -725,8 +912,10 @@ docker compose up -d --build
 Migrations apply at startup. **Back up the database first** — Inlet does not roll
 migrations back for you.
 
-Until Inlet's first external installation, each store has one baseline migration, edited in
-place, so a change of schema is not an upgrade: a deployment is reinstalled from scratch,
+**From the version before Email, a deployment upgrades itself and keeps its data**: see [To the release with Email](#to-the-release-with-email).
+
+That is an exception. Until Inlet's first external installation, each store has one baseline migration, edited in
+place, so any other change of schema is not an upgrade: a deployment is reinstalled from scratch,
 which deletes its data. Read the release notes; when they say to reinstall, export what you
 want to keep first (responses, crash reports, config templates), then:
 
@@ -738,6 +927,119 @@ docker compose --profile analytics up -d --build
 
 Drop `--profile analytics` from both commands on a deployment without analytics.
 
+### To the release with Email
+
+**A deployment of the version before (commit `369f878`) upgrades itself when the new version starts.** Its projects, keys, database IDs, members, responses, screenshots, crash reports, analytics, configuration
+and Slack settings stay as they are, and the applications you have shipped go on without a change. There is nothing to run.
+
+1. **Take a backup**: [Taking a backup](#taking-a-backup). The upgrade needs none, and going back does not either; it is for what nobody foresees. Without a shell on the machine, take a snapshot of it from your host.
+2. **Deploy the new version**, as [above](#upgrading). Keep the `analytics` profile if you have it. No variable is required: see [the new ones](#new-variables), and [two things to check](#two-things-to-check).
+3. **Read the log.** The third line comes at every start, the others once:
+
+   ```text
+   This database is of the version before Email: upgrading it in place. Its data stays, and nothing changes unless all of it succeeds.
+   The database is upgraded to the version with Email.
+   database schema is up to date
+   The table of email events was added to the event store.
+   ```
+
+   and `/v1/health` lists `email` among its capabilities.
+
+**How long.** The upgrade itself took 0.12 seconds, and 0.23 with a million Slack announcements in the database. Nothing answers while the containers are exchanged, as at every deployment: a second or so when only Inlet's is, longer when PostgreSQL or ClickHouse are
+started again too, as some hosts do. Analytics refuses events for two seconds more.
+The SDK sends both again.
+
+**What it does.** In one transaction it adds the tables of Email and a few columns, values and indexes to the tables that were there, and changes no row. In ClickHouse it adds one table, `email_events`.
+
+**When it does not succeed**, Inlet does not start, has changed nothing, and says why:
+
+```text
+Error: The upgrade of the database to the version with Email did not succeed, and changed nothing: canceling statement due to lock timeout (55P03). …
+```
+
+Docker starts it again until it succeeds. With `lock timeout` or `deadlock detected`, that is all it takes: something else was using a table, such as a backup under way. If the same line keeps coming, start the previous version again. It
+runs on the database as before; then open an issue with that line. The container may be stopped or killed in the middle of the upgrade too: the next start, of either version, finds the database as it was.
+
+#### Going back
+
+**Start the previous version again**: in Coolify, redeploy the previous commit; with Docker Compose:
+
+```bash
+git checkout 369f878
+docker compose --profile analytics up -d --build
+```
+
+Keep the image of the previous version until you are sure: building it again downloads the country database of its month, which its publisher takes offline after some months.
+
+The previous version runs on the upgraded database, and nothing has to be restored: collection, sign-in, Slack, publishing and everything it did before work, on what was collected since too. What it does not know is Email:
+
+- Unsubscribe links, preference pages and images of messages already sent answer `404`. **If you have sent marketing mail, do not stay there.**
+- Messages that wait, scheduled ones included, stay in the database and leave when the new version is back, late.
+- Slack announcements about Email that were waiting are dropped, and an invitation to an email database cannot be accepted.
+- Do not delete a project that has an email database: its images would stay in the bucket, and its events in ClickHouse.
+
+Deploy the new version again when you like: it finds the database upgraded and goes on.
+
+**To have the database exactly as it was before**, stop Inlet and put the backup back with step 3 of [Restoring a backup](#restoring-a-backup), then start the previous version. Everything received since the backup is lost, except analytics events,
+which ClickHouse keeps. A backup of the previous version also restores under the new one, which upgrades it when it starts.
+
+The upgrade itself is not undone: no command removes the tables of Email. They do no harm to the previous version.
+
+#### From an older or an unknown schema
+
+Inlet knows one older schema, by what it recorded when it was installed. On any other it stops at startup with `type "…" already exists` and changes nothing, so the version you had still works. Such a deployment is **reinstalled**, which deletes its data:
+
+1. **Export what you want to keep, while the old version runs.** `down -v` deletes everything, and a backup of the old database does not restore into the new one.
+
+   | What | How |
+   | --- | --- |
+   | Responses | Each feedback database, **Export**, or `GET /v1/feedback-databases/{id}/submissions/export?format=json` |
+   | Screenshots | **Not in that export, which holds their addresses alone.** Download the ones you need, or copy the bucket |
+   | Forms, hosted form settings and logos | `GET /v1/feedback-databases/{id}/form/draft`, `…/form/versions` and `…/hosted-form`; the logo as a file |
+   | Crash reports | `GET /v1/crash-databases/{id}/groups/export` and `…/reports/export` |
+   | Analytics | `GET /v1/analytics-databases/{id}/exports/catalog` and `…/exports/events`: every event kept, one a line |
+   | Remote configuration | `GET /v1/config-databases/{id}/export?source=active&format=json` for the template, `source=draft` when nothing was published, and `…/export/history` for the past |
+
+   The new version takes back, as they were exported, configuration templates (`POST …/draft/import`, then publish) and forms (`PUT …/form/draft`, then publish). A hosted form takes its settings (`PATCH …/hosted-form`),
+   its logo, and its old address, given as `slug`: links to it then go on working. The rest is for your own records.
+
+2. **Note what you will create again by hand**: projects, databases, members, API keys, Slack addresses, funnels, cohorts and retention settings.
+   IDs and keys are all new, and so is the address of a hosted form until you give it the old one, so **every application needs its new key and database ID**. An application that is not updated
+   is refused until it is: plan the release of your applications with it.
+3. **Set the [variables below](#new-variables)** that concern you: the first five in `.env`, and the others also under `environment` in `docker-compose.yml`, which [does not name them](#operator-limits). Then run the three commands of [Upgrading](#upgrading).
+   **A PostgreSQL, a bucket or a ClickHouse of your own** is not emptied by `down -v`. Give Inlet a new database in each and a new bucket. Do not keep the ClickHouse database: Inlet would take its old
+   tables for the new ones, start, and copy no event of Email.
+
+#### New variables
+
+| New variable | Default | Set it when |
+| --- | --- | --- |
+| `INLET_ENCRYPTION_KEY` | — | You will connect a mail provider or a webhook: [Encryption of stored credentials](#encryption-of-stored-credentials) |
+| `INLET_WEBHOOK_ORIGINS` | — | Email databases may call your programs: [Outbound webhooks](#outbound-webhooks) |
+| `INLET_EMAIL_LINK_DOMAINS` | — | Links in messages should lead to a host of yours: [Link domains](#link-domains-for-email) |
+| `INLET_EMAIL_AWS_AMBIENT` | `false` | Amazon SES is to be used with the AWS identity of the server: [Amazon SES](#amazon-ses-with-the-servers-own-aws-identity) |
+| `INLET_EMAIL_HOLD` | — | Only after restoring a backup: [Holding email](#holding-email-after-a-restore) |
+| `INLET_EMAIL_CONTACTS_MAX`, `_LISTS_MAX`, `_SEGMENTS_MAX`, `_NEWSLETTERS_MAX`, `_ACTIVE_FLOWS_MAX` | 1,000,000, 100, 200, 50, 100 | An email database should hold more or fewer |
+| `INLET_LIMIT_EMAIL_SEND_PER_KEY_MINUTE`, `_HOUR` | 600, 20,000 | A key sends more |
+| `INLET_EMAIL_KEY_ADDRESSES_PER_DAY_DEFAULT`, `_MAX`; `INLET_EMAIL_KEY_CRITICAL_ADDRESSES_PER_DAY_DEFAULT`, `_MAX` | 10,000, 1,000,000; 2,000, 1,000,000 | A key reaches more people in a day |
+| `INLET_EMAIL_AUTOMATIC_PER_HOUR_DEFAULT`, `_MAX`; `INLET_EMAIL_AUTOMATIC_PER_DAY_DEFAULT`, `_MAX` | 100, 100,000; 500, 1,000,000 | A key's calls cause more automatic messages |
+| `INLET_EMAIL_MESSAGE_MONTHS_MIN`, `_MAX`, `_DEFAULT` | 1, 60, 13 | Messages are kept for longer or shorter |
+| `INLET_EMAIL_CONTENT_DAYS_MIN`, `_MAX`, `_DEFAULT` | 0, 365, 30 | The same for their content |
+| `INLET_EMAIL_EVENT_DAYS_MIN`, `_MAX`, `_DEFAULT`; `INLET_EMAIL_EVENT_STORE_DAYS` | 30, 395, 90; 395 | The same for their events, in PostgreSQL and in ClickHouse |
+| `INLET_LIMIT_EMAIL_SUBSCRIBE_PER_ADDRESS_PER_MINUTE`, `INLET_LIMIT_EMAIL_PREFERENCES_PER_ADDRESS_PER_MINUTE`, `INLET_LIMIT_EMAIL_FAILURES_PER_MINUTE` | 10, 60, 60 | Readers come from few addresses |
+| `INLET_LIMIT_EMAIL_EVENTS_PER_MESSAGE_PER_MINUTE`, `INLET_LIMIT_EMAIL_EVENTS_PER_LINK_PER_MINUTE` | 60, 6,000 | More clicks and opens should be stored one by one |
+
+None is required: without them Inlet runs as before, and Email waits for its key. [Operator limits](#operator-limits) has the bounds of the limits.
+
+#### Two things to check
+
+**If `INLET_TRUSTED_PROXIES` is a number, it now does what it says.** Before, a number was read and then trusted no proxy at all: responses recorded the address of
+your proxy in place of the visitor's, no country was derived, and the ceilings per address of analytics ingest and of the config fetch counted all visitors
+as one. Now the recorded addresses are those of the visitors. Check that the number is exact, since one too many
+lets a visitor write their own address: `1` for a single proxy, `2` for a CDN in front of it. `false`, `true` and lists of addresses do what they did.
+
+**The proxy must let `/e/` and `/m/` through**, `POST` included, and requests of 52 MB: see [Behind a reverse proxy](#behind-a-reverse-proxy).
+
 ## Backups and what is where
 
 Three things hold state, four with analytics, and losing any one of them loses something
@@ -745,24 +1047,113 @@ different.
 
 | | Holds | Lose it and |
 | --- | --- | --- |
-| PostgreSQL | Accounts, projects, forms and every version, responses, crash reports, config drafts, versions and reach counts, API key hashes, settings | Everything is gone |
-| Object storage | Screenshot files and hosted form logos | Responses survive with broken screenshot links |
+| PostgreSQL | Accounts, projects, forms and every version, responses, crash reports, config drafts, versions and reach counts, contacts with their consent, email templates and messages, API key hashes, settings | Everything is gone |
+| Object storage | Screenshot files, hosted form logos and the images of email messages | Responses survive with broken screenshot links, and messages already sent lose their images |
 | ClickHouse, with analytics | Analytics events and the installation records derived from them | Charts, funnels and cohorts start again from empty; everything else is untouched. See [Analytics → Backups](#backups) |
 | `INLET_SESSION_SECRET` | Nothing, but it signs sessions | Everyone is signed out |
+| `INLET_ENCRYPTION_KEY` | Nothing, but it opens the credentials stored in PostgreSQL | Mail provider keys and webhook secrets are entered again. See [Encryption of stored credentials](#encryption-of-stored-credentials) |
 
-Back up PostgreSQL with `pg_dump`:
+### Taking a backup
+
+Run these in the directory of `docker-compose.yml`, every day, and copy both files off the machine. Change `-U inlet inlet` if you set `POSTGRES_USER` or `POSTGRES_DB`.
 
 ```bash
-docker compose exec postgres pg_dump -U inlet inlet | gzip > inlet-$(date +%F).sql.gz
+docker compose exec -T postgres pg_dump -U inlet inlet | gzip > inlet-$(date +%F).sql.gz
 ```
 
-Back up the bucket with whatever your provider offers. For the bundled store, copy it with
-any S3 client (`rclone sync`, `aws s3 sync --endpoint-url`), or archive its volume while it
-is stopped:
-`docker run --rm -v <project>_storagedata:/data -v "$PWD":/backup alpine tar czf /backup/storage.tgz -C /data .`. The
-two are consistent enough to back up independently: a screenshot whose response is
-missing is orphaned bytes, and a response whose screenshot is missing renders a broken
-image. Neither corrupts the other.
+It is one consistent moment of the database, taken while Inlet runs. Keep `-T`: without it a terminal may alter the file.
+
+Then the files. Back up the bucket with whatever your provider offers. For the bundled store, copy it with any S3 client (`rclone sync`,
+`aws s3 sync --endpoint-url`), or archive its volume while it is stopped, some seconds during which uploads fail:
+
+```bash
+docker compose stop storage
+docker run --rm -v "$(docker compose config --format json | jq -r .volumes.storagedata.name)":/data -v "$PWD":/backup alpine tar czf /backup/storage-$(date +%F).tgz -C /data .
+docker compose start storage
+```
+
+The two are consistent enough to back up independently: a screenshot whose response is missing is orphaned bytes, and a response
+whose screenshot is missing renders a broken image. Neither corrupts the other. Keep `.env` too, apart from them.
+
+### Restoring a backup
+
+**If Inlet sends email, a restore is not only a copy back.** The backup holds messages that have left since it was taken, and does not know who unsubscribed
+since. Started as it is, Inlet would send those messages a second time. So it is started with a *hold*: no message and no webhook leaves an email
+database until an Admin releases it. Without email databases, skip steps 1 and 6; the label does no harm.
+
+1. **Choose a label that was never used**, such as the date, and write it in `.env`, in place of the one of an earlier restore:
+
+   ```
+   INLET_EMAIL_HOLD=2026-12-24
+   ```
+
+2. **Stop Inlet**, and leave the rest running:
+
+   ```bash
+   docker compose stop inlet
+   ```
+
+3. **Put the database back.** This deletes the one that is there:
+
+   ```bash
+   docker compose exec -T postgres dropdb -U inlet --if-exists --force inlet
+   docker compose exec -T postgres createdb -U inlet inlet
+   gunzip -c inlet-2026-12-24.sql.gz | docker compose exec -T postgres psql -U inlet -d inlet -q -v ON_ERROR_STOP=1 --single-transaction > /dev/null
+   ```
+
+   It prints nothing when all went well. After an error the database is empty: correct it and run the three lines again.
+
+4. **Put the files back**, if they were lost too. Files newer than the backup do no harm, so leave them if the store is intact:
+
+   ```bash
+   docker compose stop storage
+   docker run --rm -v "$(docker compose config --format json | jq -r .volumes.storagedata.name)":/data -v "$PWD":/backup alpine sh -c 'find /data -mindepth 1 -delete && tar xzf /backup/storage-2026-12-24.tgz -C /data'
+   docker compose start storage
+   ```
+
+   With analytics, restore ClickHouse now: see [Analytics → Backups](#backups).
+
+5. **Start it again.** `up`, and not `start`, which would not read `.env` again:
+
+   ```bash
+   docker compose up -d --wait
+   curl -s http://localhost:3000/v1/health
+   ```
+
+   The answer has `"heldEmailDatabases"` with the number of email databases that send nothing: all of them. An old label left in `.env` holds them too, because the database of step 3 is a new one. After a restore of another
+   kind, such as a snapshot of the volume, it holds nothing, and what waited in the backup has begun to leave: if the number is 0, stop Inlet at once and go back to step 1.
+   Everything else works: contacts, pages, unsubscribe links, and your programs, whose new messages are accepted and wait.
+
+6. **Release each email database**, as an Admin of it who is signed in, from its page. An API key cannot. Read first what the page says: when the backup was last alive, what was waiting then, since when unsubscribes are
+   lost. The same with the API:
+
+   ```bash
+   curl -s -c cookies.txt -H 'content-type: application/json' -d '{"email": "you@example.com", "password": "…"}' http://localhost:3000/v1/auth/sign-in
+   curl -s -b cookies.txt http://localhost:3000/v1/email-databases/eml_…/hold
+   curl -s -b cookies.txt -H 'content-type: application/json' -d '{"label": "2026-12-24"}' http://localhost:3000/v1/email-databases/eml_…/hold/release
+   rm cookies.txt
+   ```
+
+What the release does:
+
+- Messages that were waiting in the backup, scheduled ones included, become `unknown`: they may have left. None is sent by itself. A signed-in person can send a transactional one again from its page.
+- Messages accepted after the restart leave.
+- Webhooks that were waiting leave, under the IDs they had: a receiver that has one already recognises it.
+- The suppression lists of your mail providers are read again, once when the server starts, which the release waits for, and once at the release.
+
+What nobody can give back, and you should do:
+
+- **Unsubscribes made after the backup are lost**, and no provider keeps them. If your own programs received them by [webhook](EMAIL.md#telling-your-own-programs-webhooks), import them as suppressions before the release.
+- **Slack messages that were waiting in the backup are sent again.** The hold is for email and its webhooks only.
+- **People erased after the backup are back.** Keep a list of the erasure requests of the last weeks, as long as you keep backups, and erase them again.
+- A program that repeats a request made after the backup, with its `Idempotency-Key`, sends a second message: the key is not known any more.
+
+Leave the variable as it is afterwards, or remove it once `heldEmailDatabases` is 0. **Removing it sooner lets everything leave**, and the log says so. Do not change it before the release either:
+Inlet takes that for a second restore, and what was accepted since the first becomes `unknown` too. The next restore needs another label.
+
+To **try a restore** on another machine, do the same with a copy of `.env`, and do not release anything. **If the real deployment uses a PostgreSQL, a bucket or a ClickHouse
+outside this Compose file, give the trial others**: it would delete files whose time has come from the same bucket, and from the same ClickHouse the events of every database its backup does not know. Under the hold Inlet takes no event
+out of an Amazon SES queue, so the real deployment misses nothing. It does ask the providers for their state and their lists, and it writes to your Slack channels.
 
 A JSON or CSV export of one feedback database is available from the interface and the
 API, but it is a data export and not a backup — **it does not include screenshot
@@ -776,9 +1167,10 @@ GET /v1/health
 
 Returns 200 when the process is up and can reach PostgreSQL. Use it as your container
 health check and your load balancer probe. Its `capabilities` list always includes `config`,
-which the SDK's config module checks before its first fetch, and includes `analytics`
+which the SDK's config module checks before its first fetch, and `email`, and includes `analytics`
 once the analytics event store has answered and been migrated since Inlet started, and
-keeps it through a later ClickHouse outage, which never fails the probe.
+keeps it through a later ClickHouse outage, which never fails the probe. While `INLET_EMAIL_HOLD` is set, `heldEmailDatabases`
+says how many email databases still wait to be released after a restore, and send nothing: alert when it stays above 0.
 
 Logs are structured JSON on stdout (pino). Ship them wherever you ship logs. Webhook
 URLs, passwords and tokens are redacted before anything is written. A request is logged
@@ -798,8 +1190,18 @@ objects after a deletion, one delivers Slack notifications with backoff, one run
 the crash-report retention pass at start and then hourly, evicting reports past a crash
 database's age limit or cap in bounded steps, one runs the analytics passes, and one writes
 the config fetch counts to PostgreSQL every ten seconds (and, every minute, when each key last
-fetched) and deletes counts older than 30 days daily. All are idempotent and safe across
-restarts. A shutdown waits for the Slack work in flight before closing the database pool.
+fetched) and deletes counts older than 30 days daily. One prepares the monthly partitions of
+`email_message_events` at start and daily, and drops those that every email database is past. One deletes, every minute and in batches of a thousand that give way to sending, the content, messages
+and events past their retention: a day of 2,000,000 messages a month takes seconds. One removes in batches the messages of a deleted email
+database, which can take minutes for millions of them. The email workers send the queue, read what providers report,
+check each connection every 15 minutes, settle messages whose outcome is not known, and send the outbound webhooks. All are idempotent and safe across
+restarts. A shutdown waits for the Slack work in flight, and for the email messages being handed to a provider, before
+closing the database pool. A call to a provider lasts 10 seconds at most, so give the container more than Docker's default
+of 10 seconds to stop: the Compose file sets `stop_grace_period: 30s`. If it is killed before, no message is lost: those whose answer was not
+written are `unknown` until the provider's events or a repeat under the same key settle them.
+
+The rate toward each mail provider is paced in memory too: run one API container, or the rate is exceeded and the provider
+answers "slow down", which delays messages without losing them.
 
 Crash ingest is rate limited per key and per crash fingerprint in memory on the API
 process. With one API container, which is what this guide deploys, that is the whole
@@ -811,6 +1213,7 @@ story; a second instance would need a shared store, which is documented in
 Before you point real people at it:
 
 - [ ] `INLET_SESSION_SECRET` is random and at least 32 characters, and not the example
+- [ ] `INLET_ENCRYPTION_KEY`, if you set one, is stored apart from the database's backups
 - [ ] TLS terminates in front of Inlet
 - [ ] `INLET_PUBLIC_URL` is the external HTTPS address
 - [ ] `INLET_TRUSTED_PROXIES` matches your actual proxy, and is not `true` on an
@@ -819,7 +1222,9 @@ Before you point real people at it:
 - [ ] PostgreSQL and the object store are not reachable from the internet
 - [ ] `INLET_DISABLE_RATE_LIMITS` is not set
 - [ ] `INLET_SLACK_WEBHOOK_ORIGINS` is left at its default unless you know why
-- [ ] Database backups are running and you have restored one at least once
+- [ ] `INLET_WEBHOOK_ORIGINS`, if you set it, holds only origins that may learn your contacts' addresses
+- [ ] Every host in `INLET_EMAIL_LINK_DOMAINS` has its own certificate, and its proxy passes on the `Host` header
+- [ ] Database backups are running and you have [restored one](#restoring-a-backup) at least once, with `INLET_EMAIL_HOLD` if you send email
 - [ ] Your respondents are told not to put sensitive personal data in screenshots
 
 Secret server keys carry project Admin authority. They are shown once and stored only

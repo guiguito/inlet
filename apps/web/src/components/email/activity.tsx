@@ -1,0 +1,155 @@
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { deliveryApi, type ActivityEntry, type Stream } from '@/lib/email-delivery';
+import { formatDateTime, pluralize } from '@/lib/format';
+import { cn } from '@/lib/utils';
+import { EmptyState } from '@/components/empty-state';
+import { Badge } from '@/components/ui/badge';
+import { Card } from '@/components/ui/card';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { STREAM_WORDS, useConnections, useSenders } from './delivery-parts';
+import { Failed, Pager, peopleKey, usePages, usePeople } from './parts';
+
+const PAGE = 50;
+
+/** EM-120: who changed what. Readable by a Viewer, kept for the life of the email database, and without an address. */
+export function ActivityPanel() {
+  const { database } = usePeople();
+  const pages = usePages('activity', '');
+  const log = useQuery({ queryKey: peopleKey(database.id, 'activity', pages.cursor), queryFn: () => deliveryApi.activity(database.id, { cursor: pages.cursor, limit: PAGE }), placeholderData: keepPreviousData });
+  const rows = log.data?.activity ?? [];
+  // An entry holds the ID of what it is about, and its name only when it was made or deleted.
+  const [connections, senders] = [useConnections(), useSenders()];
+  const nameOf = (id: string | null) => connections.data?.find((one) => one.id === id)?.name ?? senders.data?.find((one) => one.id === id)?.label;
+  return (
+    <div className="space-y-4">
+      <p className="max-w-[84ch] text-sm text-muted-foreground">Who changed what in this email database, kept for as long as it exists. It holds counts and settings, and never the address of a contact.</p>
+      {log.error ? (
+        <Failed error={log.error} retry={log.refetch} />
+      ) : !log.data ? (
+        <Skeleton className="h-64" />
+      ) : rows.length === 0 ? (
+        <EmptyState title="Nothing yet" description="Changes to settings, connections, domains and webhooks appear here, with imports and changes to many contacts." />
+      ) : (
+        <Card className={cn(log.isPlaceholderData && 'opacity-60')} aria-busy={log.isPlaceholderData}>
+          <Table region="Activity">
+            <caption className="sr-only">Activity, newest first</caption>
+            <TableHeader>
+              <TableRow>
+                <TableHead>What</TableHead>
+                <TableHead>Who</TableHead>
+                <TableHead>When</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {rows.map((entry) => (
+                <TableRow key={entry.id} data-testid="activity-row">
+                  <TableCell className="min-w-64 max-w-2xl whitespace-normal break-words">{sentence(entry, nameOf(entry.subjectId))}</TableCell>
+                  <TableCell className="whitespace-nowrap">
+                    {entry.actor === null ? (
+                      <span className="text-muted-foreground">Inlet itself</span>
+                    ) : entry.actor.kind === 'key' ? (
+                      <>
+                        <Badge variant="outline">Key</Badge> {entry.actor.name ?? 'since deleted'}
+                      </>
+                    ) : (
+                      (entry.actor.name ?? 'Somebody who left')
+                    )}
+                  </TableCell>
+                  <TableCell className="numeric whitespace-nowrap text-muted-foreground">{formatDateTime(entry.createdAt)}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+          <Pager pages={pages} size={PAGE} shown={rows.length} next={log.data.nextCursor} noun="entries" busy={log.isPlaceholderData} />
+        </Card>
+      )}
+    </div>
+  );
+}
+
+// --- Words -----------------------------------------------------------------------
+
+type Facts = Record<string, unknown>;
+const t = (value: unknown, otherwise = '') => (typeof value === 'string' && value !== '' ? value : otherwise);
+const n = (value: unknown) => (typeof value === 'number' ? value : 0);
+const facts = (value: unknown): Facts => (typeof value === 'object' && value !== null ? (value as Facts) : {});
+const list = (values: unknown) => (Array.isArray(values) ? new Intl.ListFormat('en').format(values.map((value) => FIELD_WORDS[String(value)] ?? String(value))) : '');
+/** Names of settings, where the API's are not a person's. */
+const FIELD_WORDS: Record<string, string> = {
+  fromName: 'From name', fromAddress: 'From address', fromDomain: 'its domain', replyTo: 'reply-to address', postalAddress: 'postal address', brandId: 'brand',
+  accessKeyId: 'credential', secretAccessKey: 'its secret', apiKey: 'credential', signingSecret: 'signing secret', configurationSet: 'configuration set', queueUrl: 'event queue', dailyLimit: 'daily limit', monthlyLimit: 'monthly limit',
+  trackingOff: 'the statement that tracking is off', url: 'address', listIds: 'lists', messageMonths: 'messages', contentDays: 'their content', eventDays: 'events',
+  addressesPerDay: 'different addresses a day', criticalAddressesPerDay: 'further addresses a day for critical messages', automaticPerHour: 'automatic messages an hour', automaticPerDay: 'automatic messages a day',
+  bouncePercent: 'refused for good, in %', complaintPercent: 'reported as spam, in %',
+};
+/** Of two sets of settings, those that differ: "messages from 13 to 6". */
+function differences({ before, after }: Facts): string {
+  const [was, is] = [facts(before), facts(after)];
+  return Object.keys(is)
+    .filter((key) => is[key] !== was[key])
+    .map((key) => `${FIELD_WORDS[key] ?? key} from ${String(was[key] ?? 'none')} to ${String(is[key] ?? 'none')}`)
+    .join(', ');
+}
+const BULK: Record<string, string> = { add_tags: 'Tags added to', remove_tags: 'Tags removed from', subscribe: 'Subscribed:', unsubscribe: 'Recorded as having left:', take_off: 'Taken off a list:', delete: 'Deleted:' };
+const counts = (details: Facts) => (['created', 'updated', 'unchanged', 'refused', 'leftAlone'] as const).filter((key) => n(details[key]) > 0).map((key) => `${n(details[key]).toLocaleString()} ${key === 'leftAlone' ? 'left alone' : key}`).join(', ');
+
+/** `subject`: the name of the connection or the sender, while it exists and whoever reads may see it. */
+function sentence({ kind, details: d }: ActivityEntry, subject?: string): string {
+  const name = t(d.name, t(d.label, t(d.domain)));
+  const connection = subject ? `The connection ${subject}` : 'A connection';
+  switch (kind) {
+    case 'tracking_changed': return `Tracking changed: ${differences(d)}.`;
+    case 'retention_changed': return `Retention changed: ${differences(d)}.`;
+    case 'key_sending_changed': return d.keySending ? 'Keys may send to many people.' : 'Keys may no longer send to many people.';
+    case 'key_limits_changed': return `Limits of keys changed: ${differences(d)}.`;
+    case 'guard_limits_changed': return `The guard changed: ${differences(d)}.`;
+    case 'member_invited': return `Somebody was invited as ${t(d.role)}${d.scope === 'project' ? ' of the project' : ''}.`;
+    case 'contacts_batch': return `Contacts written together: ${counts(d)}.${n(d.confirmations) > 0 ? ` ${pluralize(n(d.confirmations), 'person', 'people')} asked to confirm.` : ''}`;
+    case 'contacts_bulk': return `${BULK[t(d.action)] ?? 'Changed:'} ${pluralize(n(d.changed), 'contact')}${n(d.refused) > 0 ? `, ${n(d.refused).toLocaleString()} refused` : ''}.${d.finished === false ? ' It was not finished.' : ''}`;
+    case 'contact_deleted': return `${pluralize(Math.max(1, n(d.contacts)), 'contact')} deleted.`;
+    case 'list_deleted': return `The list ${name} was deleted, with ${pluralize(n(d.subscribed), 'subscription')}.`;
+    case 'suppression_lifted': return `A suppression was lifted: ${t(d.reason).replaceAll('_', ' ')}.`;
+    case 'provider_suppressions_read': return `The provider’s own list was read: ${pluralize(n(d.added), 'address', 'addresses')} added to the suppressions.`;
+    case 'import_finished': return `An import of ${t(d.kind, 'contacts')} finished: ${counts(d) || 'nothing changed'}.`;
+    case 'import_failed': return `An import stopped before its end${counts(d) ? `: ${counts(d)}` : ''}.`;
+    case 'confirmation_published': return `The confirmation message of ${name} was published.`;
+    case 'connection_added': return `The connection ${name} was added.`;
+    case 'connection_changed': return `${connection} was changed: ${list(d.changed)}.`;
+    case 'connection_deleted': return `The connection ${name} was deleted.`;
+    case 'connection_paused': return `${connection} was paused${d.by === 'person' ? '' : ' by its provider'}.`;
+    case 'connection_resumed': return `${connection} sends again.`;
+    case 'stream_assigned': {
+      const moved = facts(d.before).connectionId !== facts(d.after).connectionId;
+      const messages = `${STREAM_WORDS[t(d.stream) as Stream]?.name ?? 'Some'} messages`;
+      return moved && subject ? `${messages} leave through ${subject}.` : `${messages} were given another ${moved ? 'connection' : 'default sender'}.`;
+    }
+    case 'sender_created': return `The sender ${name} was created.`;
+    case 'sender_changed': return `${subject ? `The sender ${subject}` : 'A sender'} was changed: ${list(d.changed)}.`;
+    case 'sender_deleted': return `The sender ${name} was deleted.`;
+    case 'test_sent': return `${pluralize(Math.max(1, n(d.messages)), 'test message')} sent.`;
+    case 'diagnostic_sent': return 'A diagnostic message was sent.';
+    case 'domain_added': return `The domain ${name} was added.`;
+    case 'domain_changed': return d.returnPath ? `The return path of ${name} is now ${t(d.returnPath)}.` : `The return path of ${name} is the provider’s own again.`;
+    case 'domain_paused': return `Marketing and service messages from ${name} were paused: receivers refuse its mail.`;
+    case 'domain_resumed': return `Messages leave from ${name} again.`;
+    case 'domain_deleted': return `The domain ${name} was deleted.`;
+    case 'link_domain_changed': return d.after ? `The link domain is now ${t(d.after)}.` : 'Links lead to the address of this Inlet again.';
+    case 'warmup_started': return `A warm-up of ${name} was started: ${n(d.firstVolume).toLocaleString()} to ${n(d.targetVolume).toLocaleString()} messages a day in ${n(d.days)} days.`;
+    case 'warmup_changed': {
+      const [was, is] = [facts(d.before), facts(d.after)];
+      const what = is.state !== was.state ? (is.state === 'paused' ? 'was paused' : 'goes on') : is.day !== was.day ? `went to day ${n(is.day)}` : is.advisory ? 'only warns now' : 'holds again';
+      return `The warm-up of ${name} ${what}.`;
+    }
+    case 'warmup_ended': return d.reached ? 'A warm-up reached its last day.' : `The warm-up of ${name} was ended.`;
+    case 'webhook_created': return `The webhook ${name} was created, to ${t(d.origin)}.`;
+    case 'webhook_changed': return `The webhook ${name} was changed: ${list(d.changed)}.`;
+    case 'webhook_secret_rotated': return `The secret of the webhook ${name} was rotated.`;
+    case 'webhook_paused': return `The webhook ${name} was paused.`;
+    case 'webhook_resumed': return `The webhook ${name} was resumed.`;
+    case 'webhook_disabled': return `The webhook ${name} was disabled after three days of failures.`;
+    case 'webhook_deleted': return `The webhook ${name} was deleted.`;
+    case 'restore_released': return `Released after a restore from a backup: ${pluralize(n(d.unknown), 'message')} marked as unknown.`;
+    default: return `${kind.replaceAll('_', ' ').replace(/^./, (first) => first.toUpperCase())}.`;
+  }
+}

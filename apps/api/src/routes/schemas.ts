@@ -8,6 +8,7 @@ import {
   LIMITS,
   NOTIFICATION_LIMITS,
   ROLES,
+  EMAIL_NOTIFICATION_KINDS,
   SLACK_CONTENT_LEVELS,
   TYPEFACES,
   answersInputSchema,
@@ -69,6 +70,8 @@ export const errorResponseSchema = z
           z.object({
             questionId: z.string().optional(),
             path: z.string().optional(),
+            line: z.int().optional().describe('Email `content_invalid` (EM-407): the place in the text at `path`, counted from 1.'),
+            column: z.int().optional(),
             code: z.string(),
             message: z.string(),
             // Remote Config `config_template_invalid` (RC-015, RC-016, RC-019): what the problem concerns.
@@ -271,12 +274,13 @@ export const createInvitationBodySchema = z.object({ role: z.enum(ROLES) });
 export const invitationSchema = z.object({
   id: z.string(),
   role: z.enum(ROLES),
-  scope: z.enum(['project', 'feedback_database', 'crash_database', 'analytics_database', 'config_database']),
+  scope: z.enum(['project', 'feedback_database', 'crash_database', 'analytics_database', 'config_database', 'email_database']),
   projectId: z.string().nullable(),
   feedbackDatabaseId: z.string().nullable(),
   crashDatabaseId: z.string().nullable(),
   analyticsDatabaseId: z.string().nullable(),
   configDatabaseId: z.string().nullable(),
+  emailDatabaseId: z.string().nullable(),
   scopeName: z.string().describe('The name of what the invitation grants access to.'),
   status: z.enum(['pending', 'redeemed', 'revoked', 'expired']),
   createdAt: z.date(),
@@ -293,7 +297,7 @@ export const invitationWithLinkSchema = invitationSchema.extend({
 
 export const invitationPreviewSchema = z.object({
   role: z.enum(ROLES),
-  scope: z.enum(['project', 'feedback_database', 'crash_database', 'analytics_database', 'config_database']),
+  scope: z.enum(['project', 'feedback_database', 'crash_database', 'analytics_database', 'config_database', 'email_database']),
   scopeName: z.string(),
   projectName: z.string(),
   expiresAt: z.date(),
@@ -441,6 +445,10 @@ export const slackNotificationsSchema = z.object({
   channel: z.string().nullable(),
   username: z.string().nullable(),
   iconEmoji: z.string().nullable(),
+  emailKinds: z
+    .record(z.enum(EMAIL_NOTIFICATION_KINDS), z.boolean())
+    .optional()
+    .describe('Of an email database only: what it announces, each when it begins and when it ends (Email EM-121).'),
   lastDeliveryAt: z.date().nullable(),
   lastErrorAt: z.date().nullable(),
   lastError: z.string().nullable().describe('What Slack said about the last failure.'),
@@ -476,6 +484,10 @@ export const updateSlackNotificationsBodySchema = z
       .describe('Legacy custom integration webhooks only; Slack app webhooks ignore it.'),
     username: slackUsernameSchema.nullable().optional(),
     iconEmoji: slackIconEmojiSchema.nullable().optional(),
+    emailKinds: z
+      .partialRecord(z.enum(EMAIL_NOTIFICATION_KINDS), z.boolean())
+      .optional()
+      .describe('For an email database only: false switches one announcement off. Those left out stay as they are.'),
   })
   .strict();
 

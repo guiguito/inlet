@@ -147,6 +147,54 @@ export const ERROR_STATUS = {
   /** RC-002: a delivery setting outside the deployment's bounds, which the message and details name. */
   setting_out_of_bounds: 400,
 
+  // --- Email (Release 10, Email PRD section 7.3) -----------------------------
+  email_database_not_found: 404,
+  email_database_inaccessible: 403,
+  /** EM-011. */
+  invalid_email_address: 400,
+  /** EM-012: another contact holds the user ID; the message names it. */
+  user_id_taken: 409,
+  /** EM-023: the new address, or the two identities given, belong to two contacts. */
+  contact_conflict: 409,
+  /** EM-023: an upsert would change an address without `changeAddress: true`. */
+  address_change_required: 409,
+  /** EM-032: only the person undoes their own unsubscribe. */
+  contact_unsubscribed: 409,
+  /** EM-074: with the reason of EM-050. */
+  recipient_suppressed: 409,
+  /** EM-063: with the path of what is wrong. */
+  segment_invalid: 400,
+  /** EM-068. */
+  segment_in_use: 409,
+  /** EM-037. */
+  list_in_use: 409,
+  /** EM-072: the same key with another body. */
+  idempotency_key_reused: 409,
+  /** EM-407: content that cannot be compiled or sent, with each problem's path. */
+  content_invalid: 400,
+  /** EM-440: with the checks that failed. */
+  preflight_failed: 409,
+  /** EM-151: with the current count. */
+  recipient_count_mismatch: 409,
+  /** EM-150: the message links to the page where a person can do it. */
+  key_sending_disabled: 403,
+  /** EM-005. */
+  email_sending_in_progress: 409,
+  /** An action the sending's state does not allow, naming the state. */
+  sending_state_conflict: 409,
+  /** EM-405: a save on an older revision. */
+  stale_revision: 409,
+  /** EM-203. */
+  connection_not_ready: 409,
+  /** EM-243. */
+  domain_not_verified: 409,
+  /** A mail provider refused a configuration call; the message carries its words. */
+  provider_refused: 502,
+  /** Foundations FD-035: storing a secret on a deployment without INLET_ENCRYPTION_KEY. */
+  encryption_key_missing: 409,
+  /** EM-007: names the limit reached. */
+  email_limit_reached: 409,
+
   // --- Notifications -------------------------------------------------------
   /**
    * Slack refused a message. The Slack error string travels in the message and the
@@ -167,6 +215,9 @@ export type ErrorDetail = {
   questionId?: string;
   /** Dotted request path when the problem is with a request field. */
   path?: string;
+  /** Where in the text at `path`, counted from 1, when the problem is with email content (EM-407). */
+  line?: number;
+  column?: number;
   code: string;
   message: string;
 };

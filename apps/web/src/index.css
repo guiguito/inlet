@@ -9,7 +9,7 @@
 /**
  * Design tokens (PRD section 20.5, apps/web/DESIGN.md).
  *
- * One ink, four channels. Surfaces are sea-grey neutrals and every primary action is ink.
+ * One ink, five channels. Surfaces are sea-grey neutrals and every primary action is ink.
  * `--primary` is the accent: teal for Inlet itself, and the hue of the database type being
  * read otherwise (`data-module` on the root, set by the shell), so selection, charts and
  * the mark's dot always say which kind of evidence is on screen. Each hue is also written
@@ -31,6 +31,7 @@
   --crash: oklch(0.537 0.182 32);
   --analytics: oklch(0.52 0.17 256);
   --config: oklch(0.53 0.18 300);
+  --email: oklch(0.49 0.18 340);
   --brand: oklch(0.51 0.088 192);
 
   --primary: var(--brand);
@@ -82,6 +83,7 @@
   --crash: oklch(0.745 0.15 35);
   --analytics: oklch(0.745 0.125 252);
   --config: oklch(0.765 0.125 302);
+  --email: oklch(0.735 0.16 342);
   --brand: oklch(0.8 0.1 190);
 
   --primary-foreground: oklch(0.205 0.013 235);
@@ -127,6 +129,9 @@
 [data-module='config'] {
   --primary: var(--config);
 }
+[data-module='email'] {
+  --primary: var(--email);
+}
 
 @theme inline {
   --font-sans: 'Hanken Grotesk Variable', ui-sans-serif, system-ui, sans-serif;
@@ -137,6 +142,7 @@
   --color-crash: var(--crash);
   --color-analytics: var(--analytics);
   --color-config: var(--config);
+  --color-email: var(--email);
   --color-brand: var(--brand);
 
   --color-background: var(--background);
@@ -178,6 +184,11 @@
   html {
     scrollbar-color: color-mix(in oklch, var(--muted-foreground) 45%, transparent) transparent;
     accent-color: var(--primary);
+  }
+
+  /* What the page scrolls to by itself, such as the line being typed, stays clear of the header and of tools that stick under it. */
+  html:has([data-sticky-tools]) {
+    scroll-padding-top: 8.5rem;
   }
 
   body {
@@ -242,6 +253,10 @@
     background-position: right 0.5rem center;
     background-repeat: no-repeat;
     background-size: 1rem;
+  }
+  /* The browser draws the calendar's button itself, in black unless told. */
+  .dark input:is([type='date'], [type='datetime-local']) {
+    color-scheme: dark;
   }
   .select-native option {
     background: var(--popover);

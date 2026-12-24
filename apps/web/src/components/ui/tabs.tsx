@@ -2,7 +2,24 @@ import * as React from 'react';
 import * as TabsPrimitive from '@radix-ui/react-tabs';
 import { cn } from '@/lib/utils';
 
-export const Tabs = TabsPrimitive.Root;
+/**
+ * Radix asks twice for one click on a tab, on the press and on the focus that follows it before React
+ * has shown the first. Where a tab is in the address, that made two entries, and Back had to be pressed twice.
+ */
+export function Tabs({ onValueChange, ...props }: React.ComponentProps<typeof TabsPrimitive.Root>) {
+  const asked = React.useRef<string>(undefined);
+  return (
+    <TabsPrimitive.Root
+      onValueChange={(value) => {
+        if (asked.current === value) return;
+        asked.current = value;
+        window.setTimeout(() => (asked.current = undefined));
+        onValueChange?.(value);
+      }}
+      {...props}
+    />
+  );
+}
 
 /**
  * Three levels, three shapes, so nested tabs never read as the same control twice:

@@ -24,6 +24,12 @@ import {
   type FormDefinition,
   type StoredAnswers,
 } from '@inlet/shared';
+import { emailDatabases, emailIncidents } from './schema-email.js';
+import { cornerRadiusEnum, deliveryStatusEnum, roleEnum, scanStatusEnum, typefaceEnum } from './schema-enums.js';
+
+export * from './schema-enums.js';
+/** Email (Release 10): every table of it. */
+export * from './schema-email.js';
 
 /**
  * The Inlet schema (PRD section 10).
@@ -37,23 +43,12 @@ import {
  * contract are called out where they occur.
  */
 
-export const roleEnum = pgEnum('inlet_role', ['admin', 'creator', 'viewer']);
 export const credentialTypeEnum = pgEnum('inlet_credential_type', ['publishable', 'secret']);
 export const intentStatusEnum = pgEnum('inlet_intent_status', ['active', 'finalized']);
 export const purgeStatusEnum = pgEnum('inlet_purge_status', ['pending', 'failed']);
-export const scanStatusEnum = pgEnum('inlet_scan_status', ['skipped', 'clean', 'error']);
 export const colorSchemeEnum = pgEnum('inlet_color_scheme', ['light', 'dark', 'system']);
-export const cornerRadiusEnum = pgEnum('inlet_corner_radius', ['sharp', 'soft', 'round']);
-export const typefaceEnum = pgEnum('inlet_typeface', ['sans', 'serif', 'mono']);
 export const embeddingEnum = pgEnum('inlet_embedding', ['anywhere', 'listed', 'nowhere']);
 export const slackContentEnum = pgEnum('inlet_slack_content', SLACK_CONTENT_LEVELS);
-/**
- * A delivery's own status. Deliberately not `inlet_purge_status`, even though the values
- * match: a Slack column typed as a purge status is the kind of thing somebody has to
- * decode at three in the morning.
- */
-export const deliveryStatusEnum = pgEnum('inlet_delivery_status', ['pending', 'sent', 'failed']);
-
 /**
  * Foundations FD-006: what a delivery announces. One queue, one renderer per kind.
  * `submission_received` is the Release 4 behaviour and the column default, so every
@@ -69,6 +64,12 @@ export const deliveryKindEnum = pgEnum('inlet_delivery_kind', [
   'config_published',
   'config_rolled_back',
   'config_unpublished',
+  // Email EM-123: an incident of an email database, opened or over.
+  'email_connection_problem',
+  'email_domain_problem',
+  'email_transactional_guard',
+  'email_key_ceiling',
+  'email_webhook_disabled',
 ]);
 
 /** CR-026. */
@@ -502,10 +503,14 @@ export const invitations = pgTable(
     crashDatabaseId: text('crash_database_id').references(() => crashDatabases.id, { onDelete: 'cascade' }),
     /** FD-007: the fourth scope (Release 8). */
     analyticsDatabaseId: text('analytics_database_id').references(() => analyticsDatabases.id, { onDelete: 'cascade' }),
-    /** Foundations 10.6: the fifth scope (Release 9). Exactly one of the five scope columns is set. */
+    /** Foundations 10.6: the fifth scope (Release 9). */
     configDatabaseId: text('config_database_id').references(() => configDatabases.id, { onDelete: 'cascade' }),
+    /** Foundations 10.6: the sixth scope (Release 10). Exactly one of the six scope columns is set. */
+    emailDatabaseId: text('email_database_id').references(() => emailDatabases.id, { onDelete: 'cascade' }),
     role: roleEnum('role').notNull(),
     createdBy: text('created_by').references(() => users.id, { onDelete: 'set null' }),
+    /** Foundations 10.2: the key that created it, when a key did. No foreign key: it outlives the key. */
+    createdByCredentialId: text('created_by_credential_id'),
     expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
     redeemedBy: text('redeemed_by').references(() => users.id, { onDelete: 'set null' }),
     redeemedAt: timestamp('redeemed_at', { withTimezone: true }),
@@ -550,6 +555,9 @@ export const slackNotifications = pgTable('slack_notifications', {
   username: text('username'),
   iconEmoji: text('icon_emoji'),
 
+  /** Email EM-121: what an email database does not announce. The kinds left out, so that a new one is announced. */
+  mutedKinds: text('muted_kinds').array().notNull().default(sql`'{}'::text[]`),
+
   // --- Delivery outcome, written by the worker (FR-169) ---
   lastDeliveryAt: timestamp('last_delivery_at', { withTimezone: true }),
   lastErrorAt: timestamp('last_error_at', { withTimezone: true }),
@@ -586,15 +594,17 @@ export const notificationDeliveries = pgTable(
     crashGroupId: text('crash_group_id').references(() => crashGroups.id, { onDelete: 'cascade' }),
     /** AN-192: the source of an `analytics_data_health` delivery; it goes with its incident. */
     analyticsIncidentId: integer('analytics_incident_id').references(() => analyticsIncidents.id, { onDelete: 'cascade' }),
+    /** Email EM-123: the source of an `email_*` delivery; it goes with its incident. */
+    emailIncidentId: text('email_incident_id').references(() => emailIncidents.id, { onDelete: 'cascade' }),
     /**
-     * AN-191: an `analytics_data_health` delivery announces the incident's resolution rather
-     * than its opening. Stored because the message is rendered at send time, when an opening
-     * delivery held back by a Slack outage may meet an incident already resolved.
+     * AN-191, EM-123: the delivery announces the incident's end rather than its opening. Stored because the message is rendered at send time, when an opening
+     * delivery held back by a Slack outage may meet an incident already resolved. The column keeps the name it had for
+     * analytics alone, so that the version before Email still runs on this database (DECISIONS 37.20).
      */
-    analyticsResolution: boolean('analytics_resolution').notNull().default(false),
+    resolution: boolean('analytics_resolution').notNull().default(false),
     /** RC-080, FD-006: the source of a `config_*` delivery; it goes with its activity. */
     configActivityId: integer('config_activity_id').references(() => configActivity.id, { onDelete: 'cascade' }),
-    /** The database whose Slack settings render and receive the message; `fdb_`, `cdb_`, `adb_` or `cfg_`. */
+    /** The database whose Slack settings render and receive the message; `fdb_`, `cdb_`, `adb_`, `cfg_` or `eml_`. */
     feedbackDatabaseId: text('feedback_database_id').notNull(),
     status: deliveryStatusEnum('status').notNull().default('pending'),
     attempts: integer('attempts').notNull().default(0),
@@ -836,7 +846,7 @@ export const crashReports = pgTable(
 // what is small, mutable or needs a transaction (DECISIONS 31.2).
 // ---------------------------------------------------------------------------
 
-export const erasureKindEnum = pgEnum('inlet_erasure_kind', ['installation', 'user']);
+export const erasureKindEnum = pgEnum('inlet_erasure_kind', ['installation', 'user', 'address']);
 /** AN-169. */
 export const analyticsIncidentKindEnum = pgEnum('inlet_analytics_incident_kind', [
   'storage_cap_reached',
@@ -1271,7 +1281,8 @@ export const configActivity = pgTable(
     createdAt,
   },
   (table) => [
-    index('config_activity_db_created_idx').on(table.configDatabaseId, table.createdAt.desc(), table.id.desc()),
+    // Newest first is this index read backwards. Never `.desc()`: schema-email.ts says why.
+    index('config_activity_db_idx').on(table.configDatabaseId, table.id),
     check('config_activity_one_actor', sql`num_nonnulls(${table.actorUserId}, ${table.actorCredentialId}) = 1`),
   ],
 );

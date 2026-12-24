@@ -1,9 +1,12 @@
 import { and, eq, sql } from 'drizzle-orm';
 import {
+  EMAIL_NOTIFICATION_KINDS,
   NOTIFICATION_LIMITS,
   escapeSlackText,
   isAllowedWebhookOrigin,
+  sanitizeText,
   type ConfigChangeSummary,
+  type EmailNotificationKind,
   type SlackContentLevel,
 } from '@inlet/shared';
 import type { AppContext } from '../context.js';
@@ -14,6 +17,8 @@ import {
   configActivity,
   configDatabases,
   configVersions,
+  emailDatabases,
+  emailIncidents,
   formVersions,
   notificationDeliveries,
   crashGroups,
@@ -28,6 +33,7 @@ import { submissionUrl } from './export.js';
 import { buildCrashSlackMessage, buildSlackMessage, type SlackMessage } from './slack-message.js';
 import { buildAnalyticsSlackMessage, type IncidentFigures } from './analytics-slack-message.js';
 import { buildConfigSlackMessage } from './config-slack-message.js';
+import { buildEmailSlackMessage } from './email-slack-message.js';
 
 /**
  * Slack notifications (FR-155 to FR-172).
@@ -109,13 +115,18 @@ export type SlackNotificationPatch = {
   channel?: string | null;
   username?: string | null;
   iconEmoji?: string | null;
+  /** Email EM-121. */
+  emailKinds?: Partial<Record<EmailNotificationKind, boolean>>;
 };
 
 export async function updateSlackNotifications(
   ctx: AppContext,
   databaseId: string,
-  patch: SlackNotificationPatch,
+  { emailKinds, ...patch }: SlackNotificationPatch,
 ): Promise<SlackNotificationRow> {
+  if (emailKinds && !databaseId.startsWith('eml_')) {
+    throw apiError('validation_failed', 'Only an email database announces several things, each of which can be switched off.', [{ path: 'emailKinds', code: 'not_applicable', message: 'Leave it out.' }]);
+  }
   const current = await getSlackNotifications(ctx, databaseId);
 
   if (typeof patch.webhookUrl === 'string') {
@@ -141,6 +152,7 @@ export async function updateSlackNotifications(
     .set({
       ...patch,
       ...(clearing ? { webhookUrl: null, enabled: false } : {}),
+      ...(emailKinds ? { mutedKinds: EMAIL_NOTIFICATION_KINDS.filter((kind) => !(emailKinds[kind] ?? !current.mutedKinds.includes(kind))) } : {}),
       enabled,
       updatedAt: new Date(),
     })
@@ -212,8 +224,6 @@ export type SlackSendResult =
   | { kind: 'permanent'; reason: string };
 
 /**
- * The only outbound HTTP the product makes.
- *
  * Returns a verdict instead of throwing, so the retry-or-give-up decision is one
  * exhaustive switch that a test can drive directly rather than an exception taxonomy.
  *
@@ -257,7 +267,8 @@ export async function sendSlackWebhook(
     return { kind: 'permanent', reason: 'unexpected_redirect' };
   }
 
-  const body = (await readBounded(response, NOTIFICATION_LIMITS.responseReadMaxBytes)).trim();
+  // Kept in `lastError`: with a null character it could not be written, and the message would be sent again for ever.
+  const body = sanitizeText(await readBounded(response, NOTIFICATION_LIMITS.responseReadMaxBytes)).trim();
 
   if (response.ok) {
     if (body === 'ok') return { kind: 'ok' };
@@ -283,12 +294,10 @@ export async function sendSlackWebhook(
 }
 
 /**
- * Reads at most a kilobyte of the response.
- *
- * `response.text()` buffers whatever arrives before anything can bound it. Slack's
- * answers are one short word, so a kilobyte is generous and the cap costs nothing.
+ * Reads at most `maxBytes` of the response. `response.text()` buffers whatever arrives before anything can bound it.
+ * Slack's answers are one short word, so a kilobyte is generous there.
  */
-async function readBounded(response: Response, maxBytes: number): Promise<string> {
+export async function readBounded(response: Response, maxBytes: number): Promise<string> {
   if (!response.body) return '';
   const reader = response.body.getReader();
   const chunks: Buffer[] = [];
@@ -348,10 +357,11 @@ export async function runNotificationBatch(
         limit ${BATCH_SIZE}
         for update skip locked
      )
-    returning id, kind, submission_id, crash_group_id, analytics_incident_id, analytics_resolution, config_activity_id, feedback_database_id, attempts
+    returning id, kind, submission_id, crash_group_id, analytics_incident_id, email_incident_id, analytics_resolution as resolution, config_activity_id, feedback_database_id, attempts
   `);
 
-  const rows = (claimed as unknown as { rows: DeliveryClaim[] }).rows ?? [];
+  // `returning` promises no order, and an incident is announced before its end.
+  const rows = ((claimed as unknown as { rows: DeliveryClaim[] }).rows ?? []).sort((a, b) => a.id - b.id);
   if (rows.length === 0) return 0;
 
   let delivered = 0;
@@ -372,11 +382,13 @@ type DeliveryClaim = {
     | 'analytics_data_health'
     | 'config_published'
     | 'config_rolled_back'
-    | 'config_unpublished';
+    | 'config_unpublished'
+    | EmailNotificationKind;
   submission_id: string | null;
   crash_group_id: string | null;
   analytics_incident_id: number | null;
-  analytics_resolution: boolean;
+  email_incident_id: string | null;
+  resolution: boolean;
   config_activity_id: number | null;
   feedback_database_id: string;
   attempts: number;
@@ -467,6 +479,7 @@ async function render(
   }
   if (claim.kind === 'analytics_data_health') return renderAnalytics(ctx, claim);
   if (claim.kind === 'config_published' || claim.kind === 'config_rolled_back' || claim.kind === 'config_unpublished') return renderConfig(ctx, claim);
+  if (claim.email_incident_id !== null) return renderEmail(ctx, claim.kind as EmailNotificationKind, claim.email_incident_id, claim.resolution);
   if (!claim.submission_id) return 'nothing';
   const rows = await ctx.db
     .select({
@@ -589,7 +602,7 @@ async function renderAnalytics(ctx: AppContext, claim: DeliveryClaim): Promise<'
       databaseName: found.databaseName,
       storageUrl: analyticsStorageUrl(ctx, found.incident.analyticsDatabaseId),
       incident: { ...found.incident, figures: found.incident.figures as IncidentFigures },
-      resolution: claim.analytics_resolution,
+      resolution: claim.resolution,
       settings: found.settings,
     }),
   };
@@ -643,6 +656,24 @@ async function renderConfig(ctx: AppContext, claim: DeliveryClaim): Promise<'not
       summary: (found.summary as unknown as ConfigChangeSummary | null) ?? null,
       settings: found.settings,
     }),
+  };
+}
+
+/** Email EM-121 to EM-123: from the incident as it stands. A kind switched off since is not sent, as when all are. */
+async function renderEmail(ctx: AppContext, kind: EmailNotificationKind, incidentId: string, resolution: boolean): Promise<'nothing' | { url: string; message: SlackMessage }> {
+  const [found] = await ctx.db
+    .select({ incident: emailIncidents, settings: slackNotifications, databaseName: emailDatabases.name, keyLabel: projectCredentials.label, endedBy: users.displayName })
+    .from(emailIncidents)
+    .innerJoin(emailDatabases, eq(emailDatabases.id, emailIncidents.emailDatabaseId))
+    .innerJoin(slackNotifications, eq(slackNotifications.feedbackDatabaseId, emailIncidents.emailDatabaseId))
+    .leftJoin(projectCredentials, sql`${projectCredentials.id} = ${emailIncidents.figures} ->> 'credentialId'`)
+    .leftJoin(users, sql`${users.id} = ${emailIncidents.figures} ->> 'endedBy'`)
+    .where(eq(emailIncidents.id, incidentId));
+  if (!found || !found.settings.enabled || !found.settings.webhookUrl || found.settings.mutedKinds.includes(kind)) return 'nothing';
+  const { incident, settings, databaseName, keyLabel, endedBy } = found;
+  return {
+    url: settings.webhookUrl!,
+    message: buildEmailSlackMessage(kind, { databaseName, databaseUrl: `${ctx.env.INLET_PUBLIC_URL.replace(/\/$/, '')}/email-databases/${incident.emailDatabaseId}`, incident, resolution, keyLabel, endedBy, settings }),
   };
 }
 
@@ -721,8 +752,10 @@ export async function sendTestMessage(
 
   // Foundations §23: an analytics database announces data-health incidents only, so its test
   // is one of those, with example figures, rather than the feedback sample; a config
-  // database's is a sample publish.
-  const message = databaseId.startsWith('cfg_')
+  // database's is a sample publish, an email database's says what it will announce.
+  const message = databaseId.startsWith('eml_')
+    ? emailTestMessage(ctx, databaseId, databaseName, settings)
+    : databaseId.startsWith('cfg_')
     ? configTestMessage(ctx, databaseId, databaseName, settings)
     : databaseId.startsWith('adb_')
     ? buildAnalyticsSlackMessage({
@@ -777,6 +810,21 @@ function configTestMessage(ctx: AppContext, databaseId: string, databaseName: st
     // The heading is not escaped (it is the operator's), so the database name in the default one is.
     settings: { ...settings, messageTitle: settings.messageTitle?.trim() || `Test message from Inlet · ${escapeSlackText(databaseName)}` },
   });
+}
+
+/** Email EM-121, EM-122: what the real messages will be about, with no address and no figure. */
+function emailTestMessage(ctx: AppContext, databaseId: string, databaseName: string, settings: SlackNotificationRow): SlackMessage {
+  const name = escapeSlackText(databaseName);
+  const heading = settings.messageTitle?.trim() || `Test message from Inlet · ${name}`;
+  const url = `${ctx.env.INLET_PUBLIC_URL.replace(/\/$/, '')}/email-databases/${databaseId}`;
+  const text = `*${heading}*\n${name}: messages arrive here when a mail connection, a domain or a webhook needs attention, or a key nears its daily limit. Never for one message or one contact.\n<${url}|Open in Inlet>`;
+  return {
+    text: heading,
+    blocks: [{ type: 'section', text: { type: 'mrkdwn', text } }],
+    ...(settings.channel ? { channel: settings.channel } : {}),
+    ...(settings.username ? { username: settings.username } : {}),
+    ...(settings.iconEmoji ? { icon_emoji: settings.iconEmoji } : {}),
+  };
 }
 
 /** FR-168: the feedback sample, placeholder text and never a real submission. */

@@ -107,7 +107,8 @@ export function AnalyticsDatabasePage({ user }: { user: CurrentUser }) {
     >
       {database.isLoading ? (
         <Skeleton className="h-64" />
-      ) : database.error ? (
+      ) : database.error && !database.data ? (
+        // Read once, it stays: a second read that fails must not take the page away with what somebody is typing in it.
         <EmptyState
           title="This analytics database could not be loaded"
           description={database.error instanceof ApiError ? database.error.message : 'Try reloading the page.'}
@@ -139,7 +140,7 @@ export function AnalyticsDatabasePage({ user }: { user: CurrentUser }) {
                 {entry.value === 'collect' ? (
                   <CollectPanel databaseId={databaseId} projectId={database.data.projectId} />
                 ) : entry.value === 'users' ? (
-                  <UsersPanel databaseId={databaseId} unreachable={EVENT_STORE_UNREACHABLE} eraseIn={role === 'admin' ? database.data.projectId : undefined} />
+                  <UsersPanel databaseId={databaseId} unreachable={EVENT_STORE_UNREACHABLE} projectId={database.data.projectId} eraseIn={role === 'admin' ? database.data.projectId : undefined} />
                 ) : (
                   <Tabs
                     value={panel ?? entry.panels[0].value}

@@ -1,6 +1,9 @@
 import { Readable } from 'node:stream';
 import {
+  AbortMultipartUploadCommand,
+  CompleteMultipartUploadCommand,
   CreateBucketCommand,
+  CreateMultipartUploadCommand,
   DeleteObjectCommand,
   DeleteObjectsCommand,
   GetBucketLifecycleConfigurationCommand,
@@ -10,6 +13,9 @@ import {
   PutObjectCommand,
   PutObjectTaggingCommand,
   S3Client,
+  UploadPartCommand,
+  type CompletedPart,
+  type LifecycleRule,
 } from '@aws-sdk/client-s3';
 import type { Env } from '../env.js';
 
@@ -28,6 +34,9 @@ import type { Env } from '../env.js';
 export const PENDING_TAG = { key: 'inlet-state', value: 'pending' } as const;
 export const BOUND_TAG_VALUE = 'bound';
 const LIFECYCLE_RULE_ID = 'inlet-expire-pending-uploads';
+const ABORT_RULE_ID = 'inlet-abort-unfinished-uploads';
+/** S3 takes no part under 5 MB but the last. */
+const PART_BYTES = 8 * 1024 * 1024;
 
 export type ObjectBody = { stream: Readable; contentType: string; contentLength?: number };
 
@@ -72,50 +81,37 @@ export class Storage {
   }
 
   /**
-   * Installs the pending-upload expiry rule. Idempotent: an existing rule with the
-   * same ID and expiry is left alone so a restart does not rewrite bucket policy.
+   * Installs the pending-upload expiry rule, and one that drops the parts of an upload that never
+   * ended, such as a contact file whose server stopped: no object shows them and nothing else would
+   * delete them. Idempotent: rules already there are left alone so a restart does not rewrite bucket
+   * policy.
    *
    * Returns false when the backend rejects tag-filtered lifecycle rules, which is
    * reported at startup rather than silently ignored: without it, unreferenced
-   * uploads would accumulate.
+   * uploads would accumulate. A backend may refuse the second rule and keep the first.
    */
   async ensureLifecycleRule(): Promise<boolean> {
-    const desired = {
-      ID: LIFECYCLE_RULE_ID,
-      Status: 'Enabled' as const,
-      Filter: { Tag: { Key: PENDING_TAG.key, Value: PENDING_TAG.value } },
-      Expiration: { Days: this.expiryDays },
-    };
+    const expire: LifecycleRule = { ID: LIFECYCLE_RULE_ID, Status: 'Enabled', Filter: { Tag: { Key: PENDING_TAG.key, Value: PENDING_TAG.value } }, Expiration: { Days: this.expiryDays } };
+    const abort: LifecycleRule = { ID: ABORT_RULE_ID, Status: 'Enabled', Filter: { Prefix: '' }, AbortIncompleteMultipartUpload: { DaysAfterInitiation: 1 } };
+    const days = (rule: LifecycleRule | undefined) => (rule?.Status === 'Enabled' ? (rule.Expiration?.Days ?? rule.AbortIncompleteMultipartUpload?.DaysAfterInitiation) : undefined);
 
+    let existing: LifecycleRule[] = [];
     try {
-      const existing = await this.client.send(
-        new GetBucketLifecycleConfigurationCommand({ Bucket: this.bucket }),
-      );
-      const current = existing.Rules?.find((rule) => rule.ID === LIFECYCLE_RULE_ID);
-      if (current?.Expiration?.Days === this.expiryDays && current.Status === 'Enabled') {
-        return true;
-      }
-      const others = (existing.Rules ?? []).filter((rule) => rule.ID !== LIFECYCLE_RULE_ID);
-      await this.client.send(
-        new PutBucketLifecycleConfigurationCommand({
-          Bucket: this.bucket,
-          LifecycleConfiguration: { Rules: [...others, desired] },
-        }),
-      );
-      return true;
+      existing = (await this.client.send(new GetBucketLifecycleConfigurationCommand({ Bucket: this.bucket }))).Rules ?? [];
     } catch (error) {
-      const name = (error as { name?: string }).name;
-      if (name === 'NoSuchLifecycleConfiguration') {
-        await this.client.send(
-          new PutBucketLifecycleConfigurationCommand({
-            Bucket: this.bucket,
-            LifecycleConfiguration: { Rules: [desired] },
-          }),
-        );
-        return true;
-      }
-      return false;
+      if ((error as { name?: string }).name !== 'NoSuchLifecycleConfiguration') return false;
     }
+    const others = existing.filter((rule) => rule.ID !== LIFECYCLE_RULE_ID && rule.ID !== ABORT_RULE_ID);
+    for (const desired of [[expire, abort], [expire]]) {
+      if (desired.every((rule) => days(rule) === days(existing.find(({ ID }) => ID === rule.ID)))) return true;
+      try {
+        await this.client.send(new PutBucketLifecycleConfigurationCommand({ Bucket: this.bucket, LifecycleConfiguration: { Rules: [...others, ...desired] } }));
+        return true;
+      } catch {
+        // Without the second rule, then.
+      }
+    }
+    return false;
   }
 
   /** Uploads an object tagged pending, so the lifecycle rule owns it until it is bound. */
@@ -129,6 +125,41 @@ export class Storage {
         Tagging: `${PENDING_TAG.key}=${PENDING_TAG.value}`,
       }),
     );
+  }
+
+  /**
+   * `putPending` for a file whose size is known only at its end: write its chunks as they come, then
+   * `finish`, or `abort` and nothing is stored. One part of 8 MB at most is in memory.
+   */
+  openPending(key: string, contentType: string): { write: (chunk: Uint8Array) => Promise<void>; finish: () => Promise<void>; abort: () => Promise<void> } {
+    const target = { Bucket: this.bucket, Key: key };
+    const parts: CompletedPart[] = [];
+    let uploadId: string | undefined;
+    let held: Uint8Array[] = [];
+    let size = 0;
+    const flush = async (): Promise<void> => {
+      uploadId ??= (await this.client.send(new CreateMultipartUploadCommand({ ...target, ContentType: contentType, Tagging: `${PENDING_TAG.key}=${PENDING_TAG.value}` }))).UploadId;
+      const PartNumber = parts.length + 1;
+      // The SDK gives each part a CRC32, and S3 then wants it again at the end.
+      const { ETag, ChecksumCRC32 } = await this.client.send(new UploadPartCommand({ ...target, UploadId: uploadId, PartNumber, Body: Buffer.concat(held) }));
+      parts.push({ ETag, ChecksumCRC32, PartNumber });
+      [held, size] = [[], 0];
+    };
+    return {
+      write: async (chunk) => {
+        held.push(chunk);
+        size += chunk.length;
+        if (size >= PART_BYTES) await flush();
+      },
+      finish: async () => {
+        if (uploadId === undefined) return this.putPending(key, Buffer.concat(held), contentType);
+        if (size > 0) await flush();
+        await this.client.send(new CompleteMultipartUploadCommand({ ...target, UploadId: uploadId, MultipartUpload: { Parts: parts } }));
+      },
+      abort: async () => {
+        if (uploadId !== undefined) await this.client.send(new AbortMultipartUploadCommand({ ...target, UploadId: uploadId }));
+      },
+    };
   }
 
   /**

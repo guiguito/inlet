@@ -101,6 +101,7 @@ const SCOPE_LABEL: Record<InvitationPreview['scope'], string> = {
   crash_database: 'crash database',
   analytics_database: 'analytics database',
   config_database: 'config database',
+  email_database: 'email database',
 };
 
 function RedeemCard({

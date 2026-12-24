@@ -12,6 +12,7 @@ import { Storage } from '../../src/lib/storage.js';
 import { analyticsIngestTimings, resetAnalyticsIngestState } from '../../src/services/analytics-ingest.js';
 import { resetAnalyticsQueryState } from '../../src/services/analytics-query.js';
 import { bootstrapAdmin } from '../../src/services/bootstrap.js';
+import { dnsLookups } from '../../src/services/email/domain-inspection.js';
 import { resetConfigDeliveryState } from '../../src/services/config-delivery.js';
 import { ADMIN_EMAIL, ADMIN_PASSWORD, TEST_ENV } from './config.js';
 
@@ -19,6 +20,9 @@ import { ADMIN_EMAIL, ADMIN_PASSWORD, TEST_ENV } from './config.js';
  * One harness for every integration test: a real app, a real database, real object
  * storage, and helpers for the setup each test would otherwise repeat.
  */
+
+/** No test asks the real DNS: one that needs an answer starts `fake-dns.ts`. */
+dnsLookups.servers = ['127.0.0.1:9'];
 
 export type Harness = {
   app: FastifyInstance;
@@ -32,6 +36,48 @@ export type Harness = {
 
 const TABLES = [
   'notification_deliveries',
+  'email_webhook_deliveries',
+  'email_webhook_endpoints',
+  'email_activity',
+  'email_key_reach',
+  'email_confirmations_sent',
+  'email_recipients',
+  'email_counters',
+  'email_provider_events',
+  'email_message_events',
+  'email_send_batches',
+  'email_idempotency_keys',
+  'email_attachments',
+  'email_messages',
+  'email_incidents',
+  'email_warmups',
+  'email_domains',
+  'email_stream_assignments',
+  'email_senders',
+  'email_connections',
+  'email_links',
+  'email_content_versions',
+  'email_template_versions',
+  'email_templates',
+  'email_brands',
+  'email_media',
+  'email_segments',
+  'email_import_problems',
+  'email_imports',
+  'email_opt_outs',
+  'email_suppressions',
+  'email_confirmations',
+  'email_consent_records',
+  'email_list_daily',
+  'email_subscriptions',
+  'email_lists',
+  'email_attribute_keys',
+  'email_contact_tags',
+  'email_contacts',
+  'email_pending_erasures',
+  'email_database_removals',
+  'email_database_memberships',
+  'email_databases',
   'config_reach',
   'config_activity',
   'config_versions',
@@ -82,7 +128,7 @@ const TABLES = [
  * Every event-store table that holds data (UX Analytics 11: the harness resets the tables
  * of a real ClickHouse). `events_ingest` stores nothing and the views hold no rows.
  */
-const EVENT_STORE_TABLES = ['events', 'installations', 'installation_users', 'installation_first', 'user_first', 'version_first', 'analytics_erasure_targets', 'installation_index', 'session_rollup'];
+const EVENT_STORE_TABLES = ['events', 'installations', 'installation_users', 'installation_first', 'user_first', 'version_first', 'analytics_erasure_targets', 'installation_index', 'session_rollup', 'email_events'];
 
 /**
  * `overrides` replaces TEST_ENV's values. `{ INLET_CLICKHOUSE_URL: '' }` builds an app with

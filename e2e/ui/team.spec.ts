@@ -295,7 +295,7 @@ test.describe('managing roles', () => {
       .getByTestId(`member-${member.email}`)
       .getByRole('button', { name: /Remove .* from the project/ })
       .click();
-    await expect(page.getByText(/lose access to every feedback database/)).toBeVisible();
+    await expect(page.getByText(/lose access to every database/)).toBeVisible();
     await page.getByRole('button', { name: 'Remove from project' }).click();
     await expect(page.getByText('Removed from the project.')).toBeVisible();
 

@@ -5,7 +5,7 @@ import { ArrowLeftIcon, TrashIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { api, ApiError, type CrashReport, type CrashStateChange, type CurrentUser } from '@/lib/api';
 import { profilesApi } from '@/lib/analytics-profiles';
-import { UsageProfileLinks } from '@/components/usage-profile-link';
+import { EmailContactLinks, UsageProfileLinks } from '@/components/usage-profile-link';
 import { AppShell, PageHeader } from '@/components/app-shell';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { CrashTimelineChart, type TimelineRange } from '@/components/crash-timeline';
@@ -266,7 +266,7 @@ export function CrashGroupPage({ user }: { user: CurrentUser }) {
                       {openReport === report.id ? (
                         <tr className="border-b">
                           <td colSpan={5} className="p-0">
-                            <ReportView report={report} />
+                            <ReportView report={report} projectId={database.data?.projectId} />
                           </td>
                         </tr>
                       ) : null}
@@ -308,7 +308,7 @@ export function CrashGroupPage({ user }: { user: CurrentUser }) {
 }
 
 /** CR-042: frames as a stack, tags and context as key-value pairs, raw JSON on request. */
-function ReportView({ report }: { report: CrashReport }) {
+function ReportView({ report, projectId }: { report: CrashReport; projectId: string | undefined }) {
   const [raw, setRaw] = useState(false);
   const { databaseId } = useParams();
   const e = report.envelope;
@@ -393,6 +393,10 @@ function ReportView({ report }: { report: CrashReport }) {
                 </div>
               </div>
             ) : null}
+            {/* Email 8.1: whoever it hit, when they are a contact. */}
+            <div className="text-xs">
+              <EmailContactLinks projectId={projectId} userId={report.userId} />
+            </div>
             {e.tags && Object.keys(e.tags).length > 0 ? <KeyValues title="Tags" entries={Object.entries(e.tags)} /> : null}
             </div>
             {e.context && Object.keys(e.context).length > 0 ? (

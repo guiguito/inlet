@@ -53,6 +53,8 @@ COPY --from=build /app/packages/shared/dist packages/shared/dist
 COPY --from=build /app/apps/api/package.json apps/api/package.json
 COPY --from=build /app/apps/api/dist apps/api/dist
 COPY --from=build /app/apps/api/drizzle apps/api/drizzle
+# The baseline before Email, by which the one upgrade in place knows an older database (DECISIONS 37.20).
+COPY --from=build /app/apps/api/upgrade apps/api/upgrade
 # The event store's migrations, which the API applies at start when ClickHouse is configured.
 COPY --from=build /app/apps/api/clickhouse apps/api/clickhouse
 COPY --from=build /app/apps/api/ip-country apps/api/ip-country

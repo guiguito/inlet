@@ -42,7 +42,7 @@ What runs where, all on 127.0.0.1 only:
 | RustFS | 9010 | `inletdev` / `inletdevsecret` | `.dev/storage` |
 | ClickHouse | 8124 (HTTP), 9124 (native, for `.dev/bin/clickhouse client --port 9124 --user inlet --password inlet`) | writer `inlet` / `inlet`, read-only `inlet_reader` / `inlet_reader` | `.dev/clickhouse` |
 
-ClickHouse, the analytics event store, is sized for a laptop (a 4 GB ceiling, small caches,
+ClickHouse, the analytics event store, is sized for a laptop (a 6 GB ceiling, small caches,
 no system log tables). The tests use its `inlet_test` database and the end-to-end server
 `inlet_e2e`. To use analytics with `npm run dev`, uncomment the `INLET_CLICKHOUSE_*` lines
 in `.env`.
@@ -84,10 +84,13 @@ Give each run its own slot, an integer from 1 to 9:
 test -w @inlet/api` in the other, and the same for `npx playwright test`. A slot suffixes the
 PostgreSQL and ClickHouse databases (`inlet_test_1`, `inlet_e2e_1`) and the buckets
 (`inlet-test-1`, `inlet-e2e-1`), serves the end-to-end server on port 3100 + slot with the fake
-Slack on 3110 + slot, and writes Playwright's output to `test-results-<slot>`. The end-to-end server
+Slack on 3110 + slot and the receiver of outbound webhooks on 3130 + slot, looks for the mail providers, the DNS and a link domain on 3150, 3170, 3190 and 3210 + slot, where a test starts a fake (`e2e/server-fakes.mjs`), and writes Playwright's output to `test-results-<slot>`. The end-to-end server
 builds and serves the web app from `apps/web/dist-<slot>`, so one run's build never empties
 the files another run is serving. The services stay the ones above. Without the variable
 nothing changes.
+
+Restart the services after a day of suites (`npm run services:down`, then `up`): the local ClickHouse keeps more and more memory, and in
+the end refuses the largest inserts of the analytics tests with `query_limit_exceeded`.
 
 ### The live Slack test
 
@@ -102,12 +105,42 @@ With the variable unset it skips, which is why `test:all` stays green without a 
 workspace. Put the URL in `.env` — not tracked — and never in a committed file. A
 webhook URL is the whole authorization to post in a workspace.
 
+### The live Resend test
+
+Opt-in too: `INLET_TEST_RESEND=1 npx vitest run test/live/resend.test.ts` in `apps/api` sends seven
+messages to Resend's own test addresses with the `RESEND_API_KEY` of `.env`. They count toward that
+account's quota, and webhooks other applications have there are told of them. Nothing on the account is
+created or changed.
+
 **Committed test fixtures must not look like real credentials.** The Slack fixture in
 `test/unit/notifications.test.ts` carries hyphens in its last path segment on purpose:
 secret scanners recognise a Slack webhook by its shape and cannot tell a fixture from a
 live URL, so an all-alphanumeric one blocks pushes from this repository *and from every
 fork of it*. If you add a fixture shaped like a credential, break the shape somewhere
 the code under test does not care about.
+
+### The figures of the Email acceptance criteria
+
+`email-acceptance.test.ts`, `email-acceptance-gaps.test.ts` and `email-acceptance-kill.test.ts` run smaller than the criteria they
+prove, to keep the suite short. With `INLET_ACCEPTANCE_FULL=1` they use the criteria's own figures, such as 20,000 messages marked
+critical or fifty kills of the server for each provider. In `apps/api`, about five minutes:
+
+```bash
+INLET_ACCEPTANCE_FULL=1 INLET_TEST_SLOT=1 npx vitest run test/integration/email-acceptance
+```
+
+### The live Amazon SES test
+
+It proves that AWS still answers as `test/setup/fake-ses.ts` does. It needs `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and
+`AWS_REGION` in `.env`, and an address on a domain verified in that account:
+
+```bash
+INLET_TEST_SES_FROM=inlet@mail.example.com npm run test:live -w @inlet/api
+```
+
+It writes five messages to the mailbox simulator, creates a topic, a queue and a configuration set named `inlet-ecn_…`, and
+deletes them. If it is interrupted, delete those by hand. The payloads in `test/fixtures/ses-events.json` were recorded so, with
+addresses and account numbers replaced.
 
 **Tests are not optional for logic.** The unit, integration and end-to-end suites are
 the reason the project can be changed confidently.
@@ -122,11 +155,13 @@ the PRD can catch up.
 **One baseline migration per store, edited in place.** Until Inlet's first external
 installation, PostgreSQL and ClickHouse each have exactly one migration that creates the
 whole schema, and every deployment is reinstalled from scratch when it changes: there is no
-upgrade path, backfill or compatibility shim to write. For PostgreSQL, change
-`apps/api/src/db/schema.ts`, delete `apps/api/drizzle/`, and run `npx drizzle-kit generate --name
-initial_schema` in `apps/api` to regenerate `0000_initial_schema.sql`, its snapshot and the
-journal. Then
-drop your local databases (below). The rule and its end are in
+upgrade path, backfill or compatibility shim to write. The one exception is the upgrade in place from the version before
+Email, `apps/api/src/db/upgrade-to-email.ts` ([DECISIONS.md](docs/DECISIONS.md) §37.20): if `upgrade-to-email.test.ts` fails
+after your change, a table that existed before Email changed, and the statement for it belongs in `CHANGED` there. For PostgreSQL, change
+`apps/api/src/db/schema.ts` (or `schema-email.ts`) and run `npm run db:generate`, which regenerates
+`apps/api/drizzle/` whole and partitions `email_message_events`, which drizzle-kit cannot express
+(`apps/api/src/db/baseline.ts`). The test suites recreate their own databases when the baseline
+changed; drop your development database yourself (below). The rule and its end are in
 [DECISIONS.md](docs/DECISIONS.md) §35.
 
 **The ClickHouse baseline is written by hand.** Drizzle manages PostgreSQL only. The event
@@ -150,7 +185,8 @@ person, present tense, plain words, no exclamation marks.
 
 ## Load tests
 
-Two scripts measure the budgets the PRDs set, against a running Inlet.
+Three scripts measure the budgets the PRDs set, against a running Inlet. Other programs on the machine decide such figures as much as Inlet does:
+note `uptime` with each, and repeat a miss in a quiet minute before believing it.
 
 ### Analytics
 
@@ -214,6 +250,45 @@ are listed in the script's header. Against Docker Compose, mount the probe into 
 service, set `NODE_OPTIONS` and `LOAD_PROBE_LISTEN=0.0.0.0:9464`, and publish that port to the
 host's loopback. Run the client on another machine to keep its CPU out of the figures.
 
+### Email
+
+`scripts/email-load.mjs` measures the budgets of the Email PRD (9.3) on its reference workload: 200,000 contacts, 2,000,000 messages of the last month,
+and a campaign of 100,000 on the test connection, which delivers nothing. The last runs and what they found are in [DECISIONS.md](docs/DECISIONS.md) §37.19.
+
+It writes most of its data straight into PostgreSQL, so give it a deployment you can throw away. To hold the bundled stack to the 2 vCPU and 4 GB of the PRD, put this in
+`load.yml`, and start both files together: `docker compose -f docker-compose.yml -f load.yml up -d --build`.
+
+```yaml
+services:
+  postgres: { cpuset: '0,1', mem_limit: 1536m, ports: ['127.0.0.1:55432:5432'] }
+  storage: { cpuset: '0,1', mem_limit: 512m }
+  inlet:
+    cpuset: '0,1'
+    mem_limit: 1536m
+    ports: ['127.0.0.1:9464:9464']
+    volumes: ['./scripts/config-load-probe.mjs:/probe/config-load-probe.mjs:ro']
+    healthcheck: { disable: true } # It would load the probe too.
+    environment:
+      NODE_OPTIONS: --import /probe/config-load-probe.mjs
+      LOAD_PROBE_LISTEN: 0.0.0.0:9464
+      INLET_LIMIT_CRASH_PER_KEY_5M: 100000
+      INLET_LIMIT_CRASH_PER_KEY_HOUR: 1000000
+      INLET_LIMIT_CRASH_PER_FINGERPRINT_BURST: 10000
+```
+
+Then set `LOAD_ADMIN_EMAIL`, `LOAD_ADMIN_PASSWORD` and `LOAD_DATABASE_URL=postgresql://inlet:inlet@127.0.0.1:55432/inlet`, and run the steps in order:
+
+```bash
+node scripts/email-load.mjs setup      # two minutes, 3.7 GB
+node scripts/email-load.mjs reads      # segments, searches and reports, nothing else running
+node scripts/email-load.mjs campaign   # the campaign, with receipts, pages and 100 crash reports a second
+```
+
+Run `scripts/config-load.mjs run` beside the last one for the config fetches (set `LOAD_PROBE=` for the email script then, since both would reset the probe). `LOAD_CAMPAIGN=1` gives the
+figures of the same minute without a campaign, to compare with. The script's header lists the settings.
+
+`INLET_LOAD=1 npx vitest run test/load`, in `apps/api`, measures the parts one by one against the local services: the queue against a provider that takes its time, the reports, retention and webhooks.
+
 ## Repository layout
 
 | Path | What lives there |
@@ -225,7 +300,7 @@ host's loopback. Run the client on another machine to keep its CPU out of the fi
 | `apps/mcp` | `inlet-mcp`, a thin layer over the HTTP API. Runs as a stdio process, and the API serves the same tools at `/v1/mcp`. |
 | `e2e` | Playwright suites: the HTTP contract, the SDK in Node and in a real browser, and the interface in a browser. |
 | `docs` | PRD, API guide, MCP guide, deployment guide, technical decisions, generated OpenAPI. |
-| `scripts` | Local PostgreSQL, RustFS and ClickHouse, the end-to-end server, the analytics storage measurement (`analytics-seed.mjs`) and load test (`analytics-load.mjs`), the config fetch load test (`config-load.mjs`). |
+| `scripts` | Local PostgreSQL, RustFS and ClickHouse, the end-to-end server, the analytics storage measurement (`analytics-seed.mjs`) and load test (`analytics-load.mjs`), the load tests of the config fetch (`config-load.mjs`) and of Email (`email-load.mjs`). |
 | `deploy` | Configuration files the bundled services mount, such as ClickHouse's settings and users. |
 
 ## Regenerating the API document
@@ -236,7 +311,8 @@ host's loopback. Run the client on another machine to keep its CPU out of the fi
 npm run openapi
 ```
 
-Commit the result alongside a route or schema change.
+Commit the result alongside a route or schema change. It reads nothing of your `.env`, so it is the same
+on every machine.
 
 ## Publishing `inlet-sdk`
 

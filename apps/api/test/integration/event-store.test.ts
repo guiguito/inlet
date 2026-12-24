@@ -20,7 +20,7 @@ import { TEST_CLICKHOUSE_DATABASE, TEST_ENV } from '../setup/config.js';
  * either shows up here.
  */
 
-const BASE_CAPABILITIES = ['feedback', 'crash', 'mcp', 'config'];
+const BASE_CAPABILITIES = ['feedback', 'crash', 'mcp', 'config', 'email'];
 const UNREACHABLE = 'http://inlet:inlet@127.0.0.1:1';
 
 function expectApiError(fn: () => unknown, code: string): ApiError {
@@ -111,13 +111,63 @@ describe('the event store, configured and ready', () => {
       expect(recorded).toEqual([{ version: 1, name: '0001_events' }]);
       const tables = await scratch.query<{ name: string }>('SELECT name FROM system.tables WHERE database = {database:String} ORDER BY name', { database });
       expect(tables.map((t) => t.name)).toEqual([
-        'analytics_erasure_targets', 'events', 'events_ingest', 'events_mv', 'inlet_migrations', 'installation_first', 'installation_first_mv',
+        'analytics_erasure_targets', 'email_events', 'events', 'events_ingest', 'events_mv', 'inlet_migrations', 'installation_first', 'installation_first_mv',
         'installation_index', 'installation_index_mv', 'installation_users', 'installation_users_mv', 'installations', 'installations_mv',
         'session_rollup', 'session_rollup_mv', 'user_first', 'user_first_mv', 'version_first', 'version_first_mv',
       ]);
     } finally {
       await store.command('DROP DATABASE IF EXISTS {database:Identifier}', { database });
       await scratch.close();
+    }
+  });
+
+  it('gives a store of the version before Email its table, and that alone (DECISIONS 37.20)', async () => {
+    const database = `${TEST_CLICKHOUSE_DATABASE}_upgrade`;
+    const said: string[] = [];
+    const log = Object.assign(pino({ level: 'silent' }), { info: (message: string) => said.push(message) });
+    const scratch = new EventStore({ url: TEST_ENV.INLET_CLICKHOUSE_URL, database, migrate: true, log });
+    const tables = () => scratch.query("SELECT name, create_table_query, toString(uuid) AS uuid FROM system.tables WHERE database = {database:String} AND name != 'email_events' ORDER BY name", { database });
+    const made = async () => (await scratch.query<{ q: string }>("SELECT create_table_query AS q FROM system.tables WHERE database = {database:String} AND name = 'email_events'", { database }))[0]?.q;
+    await store.command('DROP DATABASE IF EXISTS {database:Identifier} SYNC', { database });
+    try {
+      await scratch.connect();
+      const [fresh, others] = [await made(), await tables()];
+      // The baseline before Email is today's without this table.
+      await scratch.command('DROP TABLE email_events SYNC');
+      await scratch.connect();
+      expect(await made()).toBe(fresh);
+      expect(await tables()).toEqual(others);
+      await scratch.connect();
+      expect(said).toEqual(['The table of email events was added to the event store.']);
+    } finally {
+      await store.command('DROP DATABASE IF EXISTS {database:Identifier} SYNC', { database });
+      await scratch.close();
+    }
+  });
+
+  it('is ready without that table when ClickHouse refuses it, says why, and asks again at the next start (DECISIONS 37.20)', async () => {
+    const database = `${TEST_CLICKHOUSE_DATABASE}_refused`;
+    const said: string[] = [];
+    const say = (about: unknown, message?: string) => said.push(message === undefined ? String(about) : `${message} ${JSON.stringify(about)}`);
+    const log = Object.assign(pino({ level: 'silent' }), { info: say, warn: say });
+    const open = (limits = '') => new EventStore({ url: `${TEST_ENV.INLET_CLICKHOUSE_URL}/${limits}`, database, migrate: true, log });
+    // The one statement longer than this server takes.
+    const [scratch, refused] = [open(), open('?ch_max_query_size=600')];
+    const has = async () => (await scratch.query('SELECT 1 FROM system.tables WHERE database = {database:String} AND name = {name:String}', { database, name: 'email_events' })).length === 1;
+    await store.command('DROP DATABASE IF EXISTS {database:Identifier} SYNC', { database });
+    try {
+      await scratch.connect();
+      await scratch.command('DROP TABLE email_events SYNC');
+      await refused.connect();
+      expect(refused.state).toBe('ready');
+      expect(said).toEqual([expect.stringMatching(/^The event store refused the table of email events.*next start asks again.*query size/)]);
+      expect(await has()).toBe(false);
+      expect(await refused.query('SELECT count() AS n FROM events')).toEqual([{ n: '0' }]);
+      await scratch.connect();
+      expect(await has()).toBe(true);
+    } finally {
+      await store.command('DROP DATABASE IF EXISTS {database:Identifier} SYNC', { database });
+      await Promise.all([scratch.close(), refused.close()]);
     }
   });
 

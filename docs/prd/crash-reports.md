@@ -8,7 +8,7 @@
 **Sources:** the HappyVibe "Crashreporting?" proposal (revised September 16, 2026), the competitor research in Appendix A, and the Inlet codebase as of Release 5.
 **Notion page:** https://app.notion.com/p/3ddd33dfffca81129df2c8a1e4af25cb
 **Repository mirror:** `docs/prd/crash-reports.md`
-**Last revised:** September 28, 2026
+**Last revised:** December 23, 2026
 
 > **Positioning in one line.** Collect, group, notify, hand off. Inlet tells you that your application broke, how often, on which versions and systems, and for how many users, then hands the developer a content-free report and gets out of the way. It is not Sentry: it never receives a minidump, never symbolicates, never traces, never replays, and never stores a line of your users' content.
 
@@ -118,6 +118,7 @@ The first consumer, the HappyVibe desktop application, measured the gap directly
 - **CR-047:** An Admin shall be able to delete a group, which deletes its reports, rollups and user associations. Individual reports are not deletable, except through the project's erasure of an installation or user ID (Foundations FD-033, UX Analytics AN-183), which deletes the reports carrying it and its group-user associations, adjusts affected users and leaves every other aggregate unchanged; otherwise they expire under retention.
 - **CR-048:** The Groups tab shall open with a timeline chart of the crash database: reports per day and new groups per day as two series over a selectable range of 7, 30 or 90 days, with a vertical marker on the day each release was first seen. The chart shall honour the list's filters, so narrowing to a release, system, kind or state reshapes it. It is served from the daily rollup and never scans reports.
 - **CR-049:** The group detail shall show the same timeline for that group alone, with the same range control and release markers, in place of a fixed sparkline. Rows in the Groups list keep a small sparkline of the last 30 days.
+- **CR-121:** When the project has an email database, a group shall show how many of its affected users (CR-024) are contacts there and offer Write to the people affected, to a reader who is a Creator or Admin of that email database (Email EM-663). Resolving a group in a release shall start the flows that listen to it (Email EM-641), and a regression shall stop those of their messages that have not left. When a server key resolves it and may not write to many, those flows hold the people it hit until a person confirms their number (Email EM-150). Neither changes the group. No exception text, frame or context is offered to the message.
 
 ### 6.5 Notifications
 - **CR-050:** A crash database's notification settings shall announce a new group and a regression, and nothing else. There is no content level.

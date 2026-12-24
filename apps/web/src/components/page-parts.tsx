@@ -1,4 +1,7 @@
-import type { ReactNode } from 'react';
+import { Component, Suspense, type ReactNode } from 'react';
+import { EmptyState } from '@/components/empty-state';
+import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
 
 /** Settings: its panels listed on the left, the open one with the rest of the width. */
@@ -12,4 +15,35 @@ export function StateDot({ tone, children }: { tone: 'on' | 'off'; children: Rea
       {children}
     </span>
   );
+}
+
+/** Why something did not work, where it was asked for. */
+export function Problem({ children }: { children: ReactNode }) {
+  return children ? (
+    <p role="alert" className="text-[13px] text-destructive">
+      {children}
+    </p>
+  ) : null;
+}
+
+/** A panel whose code is loaded when it is shown. After an upgrade of Inlet, the files an open page names are gone. */
+export class LazyPanel extends Component<{ children: ReactNode }, { failed: boolean }> {
+  override state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  override render() {
+    if (!this.state.failed) return <Suspense fallback={<Skeleton className="h-64" />}>{this.props.children}</Suspense>;
+    return (
+      <EmptyState
+        title="This part of the page did not load"
+        description="Inlet may have been upgraded since you opened it."
+        action={
+          <Button variant="outline" onClick={() => window.location.reload()}>
+            Reload the page
+          </Button>
+        }
+      />
+    );
+  }
 }

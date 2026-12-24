@@ -22,7 +22,17 @@ export type Volume = {
   appVersion?: string;
 };
 
+/**
+ * Rows of one statement. Every view and projection holds a statement's rows until it ends: 600,000 at once took 1.2 GB,
+ * which a test server that several suites share does not always have left of its 4.
+ */
+const AT_ONCE = 100_000;
+
 export async function insertVolume(h: Harness, volume: Volume): Promise<void> {
+  for (let from = 0; from < volume.events; from += AT_ONCE) await insertRows(h, volume, from, Math.min(AT_ONCE, volume.events - from));
+}
+
+async function insertRows(h: Harness, volume: Volume, from: number, count: number): Promise<void> {
   await h.ctx.eventStore!.command(
     `INSERT INTO events_ingest (database_key, local_day, effective_time, received_time, event_id, event_name_id, category, installation_id,
        installation_kind, ephemeral, user_id, session_id, platform, os_name, platform_version, runtime_name, runtime_version, app_id,
@@ -32,12 +42,13 @@ export async function insertVolume(h: Harness, volume: Volume): Promise<void> {
        {name:UInt32}, '', toUUID(concat('0192f5a0-0000-7000-8000-', leftPad(toString({base:UInt32} + number % {installations:UInt32}), 12, '0'))),
        'device', false, {userId:String}, NULL, 'ios', '', '', '', '', '', {appVersion:String}, '', '', '', '', [], [], map(),
        NULL, NULL, NULL, false, 'cred_volume', false
-     FROM (SELECT number, addDays({day:Date}, number % {days:UInt32}) AS d FROM numbers({n:UInt64}))`,
+     FROM (SELECT number, addDays({day:Date}, number % {days:UInt32}) AS d FROM numbers({from:UInt64}, {n:UInt64}))`,
     {
       key: volume.databaseKey,
       day: volume.day,
       days: volume.days ?? 1,
-      n: volume.events,
+      from,
+      n: count,
       name: volume.eventNameId ?? 1,
       base: volume.installationBase ?? 0,
       installations: volume.installations ?? 20,

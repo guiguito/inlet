@@ -1,0 +1,175 @@
+import { resolveLanguage } from './language.js';
+import { ar } from './words/ar.js';
+import { da } from './words/da.js';
+import { de } from './words/de.js';
+import { en } from './words/en.js';
+import { es } from './words/es.js';
+import { fi } from './words/fi.js';
+import { fr } from './words/fr.js';
+import { hi } from './words/hi.js';
+import { it } from './words/it.js';
+import { ja } from './words/ja.js';
+import { ko } from './words/ko.js';
+import { nl } from './words/nl.js';
+import { no } from './words/no.js';
+import { pl } from './words/pl.js';
+import { pt } from './words/pt.js';
+import { sv } from './words/sv.js';
+import { tr } from './words/tr.js';
+import { zh } from './words/zh.js';
+
+/**
+ * Everything Inlet itself says to a reader, in messages and on public pages (EM-450). One table per
+ * language, and one type for all: a missing string does not build. `{list}`, `{sender}`, `{email}`,
+ * `{date}` and `{time}` are places for `fillWords`; a test holds every language to the same ones.
+ *
+ * The voice is Foundations 20.6: plain words, present tense, no exclamation mark, and what to do next.
+ */
+export interface Words {
+  /** The language's own name, for the choice of language. */
+  name: string;
+  footer: {
+    /** `{list}`. */
+    whySubscribed: string;
+    /** `{sender}`. */
+    whyService: string;
+    unsubscribe: string;
+    preferences: string;
+    website: string;
+    sentWithInlet: string;
+  };
+  /** The message of EM-464, until the team writes its own. */
+  confirmationMessage: {
+    /** `{list}`. */
+    subject: string;
+    /** `{list}`. */
+    body: string;
+    button: string;
+    /** A link lives seven days (EM-035). */
+    expiry: string;
+    ignore: string;
+  };
+  confirmationPage: {
+    title: string;
+    /** `{list}`, which may name several. */
+    body: string;
+    button: string;
+    doneTitle: string;
+    /** `{list}`. */
+    doneBody: string;
+    expiredTitle: string;
+    expiredBody: string;
+    /** The button of an expired link that asks for another message. */
+    expiredAgain: string;
+  };
+  /** The message a person already subscribed receives (EM-462). */
+  alreadySubscribedMessage: {
+    /** `{list}`. */
+    subject: string;
+    /** `{list}`. */
+    body: string;
+    button: string;
+  };
+  preferencesPage: {
+    title: string;
+    /** `{email}`. */
+    intro: string;
+    listsTitle: string;
+    subscribed: string;
+    notSubscribed: string;
+    pending: string;
+    /** Beside a list that is not public. */
+    leaveOnly: string;
+    /** After joining a list that asks for a confirmation. */
+    checkInbox: string;
+    pauseTitle: string;
+    pauseNone: string;
+    pause30: string;
+    pause90: string;
+    /** `{date}`. */
+    pausedUntil: string;
+    detailsTitle: string;
+    firstName: string;
+    language: string;
+    trackingTitle: string;
+    /** `{sender}`. */
+    trackingQuestion: string;
+    trackingExplanation: string;
+    trackingAllow: string;
+    trackingRefuse: string;
+    /** EM-251: individual records are deleted within a day. */
+    trackingWithdrawal: string;
+    save: string;
+    saved: string;
+    leaveAllTitle: string;
+    leaveAllBody: string;
+    leaveAllButton: string;
+  };
+  unsubscribePage: {
+    title: string;
+    /** `{list}`. */
+    question: string;
+    button: string;
+    doneTitle: string;
+    /** `{list}`. */
+    doneBody: string;
+    doneAllBody: string;
+    reasonTitle: string;
+    reasons: { tooMany: string; notRelevant: string; neverSignedUp: string; other: string };
+    reasonSend: string;
+    reasonThanks: string;
+    undo: string;
+    /** `{list}`. */
+    undone: string;
+    managePreferences: string;
+  };
+  errors: {
+    invalidLinkTitle: string;
+    invalidLinkBody: string;
+    notFoundTitle: string;
+    notFoundBody: string;
+    tooManyTitle: string;
+    /** For a minute at most, and `{time}` for longer: "55 minutes". */
+    tooManyBody: string;
+    tooManyWait: string;
+    failedTitle: string;
+    failedBody: string;
+  };
+}
+
+/** EM-455: a language that was not reviewed is withdrawn by removing its line here, and nothing else. */
+const WORDS = {
+  en,
+  fr,
+  es,
+  de,
+  it,
+  pt,
+  nl,
+  pl,
+  sv,
+  da,
+  no,
+  fi,
+  tr,
+  ja,
+  ko,
+  zh,
+  ar,
+  hi,
+} satisfies Record<string, Words> & { en: Words };
+
+export type WordsLanguage = keyof typeof WORDS;
+/** The languages Inlet speaks to readers. A content may be written in any other. */
+export const WORDS_LANGUAGES = Object.keys(WORDS) as WordsLanguage[];
+
+/** Inlet's words nearest to a language, English when it has none. */
+export function wordsFor(language: string | null | undefined): { language: WordsLanguage; words: Words } {
+  const nearest = resolveLanguage(language, WORDS_LANGUAGES, 'en') as WordsLanguage;
+  return { language: nearest, words: WORDS[nearest] };
+}
+
+/** Fills the places of a string, once: what a value holds is not read again. Escaping is the caller's. */
+export function fillWords(text: string, values: Readonly<Record<string, string>>): string {
+  return text.replace(/\{(\w+)\}/g, (place, name: string) => (Object.hasOwn(values, name) ? values[name]! : place));
+}

@@ -764,8 +764,30 @@ export const USAGE_PROFILE_TIMEOUT_MS = 1_500;
  */
 export async function usageProfiles(ctx: AppContext, principal: Principal, projectId: string, installationId: string | null): Promise<{ profiles: UsageProfile[] }> {
   const id = installationId === null ? null : normalizeUuid(installationId);
+  if (id === null) return { profiles: [] };
+  const found = await profilesSeen(ctx, principal, projectId, (p, scopes) => `SELECT database_key, ifNull(max(last_seen), max(last_event)) AS seen FROM installations
+       WHERE installation_id = ${p.add(id, 'UUID')} AND (${scopes((skip) => skip.installations(p))})
+       GROUP BY database_key, installation_id
+       HAVING max(has_qualifying) = 1 AND max(installation_kind) != 'test'
+       ORDER BY seen DESC, database_key`);
+  return { profiles: found.map((profile) => ({ ...profile, installationId: id })) };
+}
+
+/** Email EM-020: the same for a user ID, for the contact that carries it. */
+export async function usageProfilesOfUser(ctx: AppContext, principal: Principal, projectId: string, userId: string): Promise<{ profiles: Omit<UsageProfile, 'installationId'>[] }> {
+  return {
+    profiles: await profilesSeen(ctx, principal, projectId, (p, scopes) => `SELECT database_key, max(last_seen) AS seen FROM installation_users
+       WHERE user_id = ${p.add(userId, 'String')} AND (${scopes((skip) => `${skip.users(p)} AND ${skip.installations(p)}`)})
+       GROUP BY database_key
+       ORDER BY seen DESC, database_key`),
+  };
+}
+
+type Scopes = (skipped: (skip: ReadSkip) => string) => string;
+
+async function profilesSeen(ctx: AppContext, principal: Principal, projectId: string, query: (p: SqlParams, scopes: Scopes) => string): Promise<Omit<UsageProfile, 'installationId'>[]> {
   const store = ctx.eventStore;
-  if (id === null || !store?.readySinceStart) return { profiles: [] };
+  if (!store?.readySinceStart) return [];
   const readable = await listAccessibleAnalyticsDatabaseIds(ctx.db, principal);
   const databases =
     readable.length === 0
@@ -774,38 +796,27 @@ export async function usageProfiles(ctx: AppContext, principal: Principal, proje
           .select({ id: analyticsDatabases.id, key: analyticsDatabases.key, name: analyticsDatabases.name })
           .from(analyticsDatabases)
           .where(and(eq(analyticsDatabases.projectId, projectId), inArray(analyticsDatabases.id, readable)));
-  if (databases.length === 0) return { profiles: [] };
+  if (databases.length === 0) return [];
 
-  const lookup = async (): Promise<UsageProfile[]> => {
+  const lookup = async (): Promise<Omit<UsageProfile, 'installationId'>[]> => {
     if (!(await store.reachable(USAGE_PROFILE_TIMEOUT_MS))) return [];
     const p = new SqlParams();
-    const scopes: string[] = [];
-    for (const database of databases) {
-      const skip = await readSkip(ctx, database.key);
-      scopes.push(`(database_key = ${p.add(database.key, 'UInt32')} AND ${skip.installations(p)})`);
-    }
-    const rows = await store.query<{ database_key: number; seen: string }>(
-      `SELECT database_key, ifNull(max(last_seen), max(last_event)) AS seen FROM installations
-       WHERE installation_id = ${p.add(id, 'UUID')} AND (${scopes.join(' OR ')})
-       GROUP BY database_key, installation_id
-       HAVING max(has_qualifying) = 1 AND max(installation_kind) != 'test'
-       ORDER BY seen DESC, database_key`,
-      p.values,
-      await querySettings(ctx, store, 'query'),
-    );
+    const skips = await Promise.all(databases.map(async (database) => ({ database, skip: await readSkip(ctx, database.key) })));
+    const scopes: Scopes = (skipped) => skips.map(({ database, skip }) => `(database_key = ${p.add(database.key, 'UInt32')} AND ${skipped(skip)})`).join(' OR ');
+    const rows = await store.query<{ database_key: number; seen: string }>(query(p, scopes), p.values, await querySettings(ctx, store, 'query'));
     const byKey = new Map(databases.map((database) => [database.key, database]));
     return rows.flatMap((row) => {
       const database = byKey.get(Number(row.database_key));
-      return database ? [{ analyticsDatabaseId: database.id, analyticsDatabaseName: database.name, installationId: id, lastSeen: rfc3339(row.seen)! }] : [];
+      return database ? [{ analyticsDatabaseId: database.id, analyticsDatabaseName: database.name, lastSeen: rfc3339(row.seen)! }] : [];
     });
   };
 
   let timer: NodeJS.Timeout | undefined;
-  const timeout = new Promise<UsageProfile[]>((resolve) => {
+  const timeout = new Promise<[]>((resolve) => {
     timer = setTimeout(() => resolve([]), USAGE_PROFILE_TIMEOUT_MS * 2);
   });
   try {
-    return { profiles: await Promise.race([lookup().catch(() => []), timeout]) };
+    return await Promise.race([lookup().catch(() => []), timeout]);
   } finally {
     clearTimeout(timer);
   }

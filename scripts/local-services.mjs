@@ -315,9 +315,11 @@ async function ensureClickhouseBinary() {
 /**
  * The server's configuration, written on every start so it always matches this script.
  *
- * Sized for a laptop running the test suite beside PostgreSQL and a browser: a 4 GB memory
+ * Sized for a laptop running the test suite beside PostgreSQL and a browser: a 6 GB memory
  * ceiling, small caches, a small background pool, and none of the system log tables, which
- * on an idle server are most of its disk writes. Loopback only, HTTP on 8124 (8123 is the
+ * on an idle server are most of its disk writes. The server holds 1 to 3 GB. The ceiling is above
+ * that for suites that run at once in several slots: each truncates the tables between its tests, a server
+ * up for hours then keeps some twenty thousand dead parts, and at 4 GB the largest inserts were refused. Loopback only, HTTP on 8124 (8123 is the
  * port a contributor's own ClickHouse would use), native TCP on 9124, and no interserver,
  * MySQL or PostgreSQL port at all: none is configured, so none is opened.
  *
@@ -344,7 +346,7 @@ function clickhouseConfig(config, dataDir) {
   <user_files_path>${xml(path.join(dataDir, 'user_files'))}/</user_files_path>
   <format_schema_path>${xml(path.join(dataDir, 'format_schemas'))}/</format_schema_path>
   <user_directories><users_xml><path>users.xml</path></users_xml></user_directories>
-  <max_server_memory_usage>4294967296</max_server_memory_usage>
+  <max_server_memory_usage>6442450944</max_server_memory_usage>
   <mark_cache_size>268435456</mark_cache_size>
   <index_mark_cache_size>67108864</index_mark_cache_size>
   <uncompressed_cache_size>0</uncompressed_cache_size>

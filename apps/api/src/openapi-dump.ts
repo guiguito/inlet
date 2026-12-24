@@ -10,12 +10,13 @@ import { loadEnv } from './env.js';
 import { MalwareScanner } from './lib/malware.js';
 import { Storage } from './lib/storage.js';
 
+// Nothing of this machine: the committed document is the same whoever writes it, and names no
+// address or setting of theirs. These values are never used, since nothing is called.
 const env = loadEnv({
-  ...process.env,
-  INLET_DATABASE_URL: process.env.INLET_DATABASE_URL ?? 'postgresql://inlet:inlet@127.0.0.1:5433/inlet',
-  INLET_SESSION_SECRET: process.env.INLET_SESSION_SECRET ?? 'x'.repeat(32),
-  INLET_S3_ACCESS_KEY_ID: process.env.INLET_S3_ACCESS_KEY_ID ?? 'unused',
-  INLET_S3_SECRET_ACCESS_KEY: process.env.INLET_S3_SECRET_ACCESS_KEY ?? 'unused',
+  INLET_DATABASE_URL: 'postgresql://unused@127.0.0.1/unused',
+  INLET_SESSION_SECRET: 'x'.repeat(32),
+  INLET_S3_ACCESS_KEY_ID: 'unused',
+  INLET_S3_SECRET_ACCESS_KEY: 'unused',
   INLET_WEB_DIST: '',
 });
 

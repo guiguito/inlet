@@ -1,10 +1,10 @@
 import { z } from 'zod';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
-import { LIMITS } from '@inlet/shared';
 import type { AppContext } from '../context.js';
 import { apiError } from '../lib/errors.js';
 import { observedIp } from '../lib/ip.js';
+import { readUpload } from '../lib/multipart.js';
 import {
   assertIntentUsable,
   authorizeIntent,
@@ -248,24 +248,8 @@ export function hostedRoutes(ctx: AppContext): FastifyPluginAsyncZod {
           );
         }
 
-        let questionId: string | undefined;
-        let file: Buffer | undefined;
-
-        for await (const part of request.parts()) {
-          if (part.type === 'field' && part.fieldname === 'questionId') {
-            questionId = String(part.value);
-          } else if (part.type === 'file' && part.fieldname === 'file') {
-            file = await part.toBuffer();
-            if (part.file.truncated) {
-              throw apiError(
-                'file_too_large',
-                `A screenshot may be at most ${Math.floor(LIMITS.imageMaxSourceBytes / (1024 * 1024))} MB.`,
-              );
-            }
-          } else if (part.type === 'file') {
-            await part.toBuffer();
-          }
-        }
+        const { file, fields } = await readUpload(request);
+        const questionId = fields.get('questionId');
 
         if (!questionId || !file) {
           throw apiError('validation_failed', 'Send a "questionId" field and a "file" part.', [

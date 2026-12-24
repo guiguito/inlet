@@ -70,7 +70,7 @@ export async function processImage(
   const noun = limits.noun ?? 'image';
 
   if (source.length === 0) {
-    throw apiError('upload_failed', 'The uploaded file is empty.');
+    throw apiError('unsupported_image_format', 'The uploaded file is empty.');
   }
   if (source.length > limits.maxSourceBytes) {
     throw apiError(
@@ -118,7 +118,8 @@ export async function processImage(
   try {
     encoded = await encodeWithinBudget(source, limits.maxStoredBytes);
   } catch {
-    throw apiError('upload_failed', `That ${noun} could not be converted for storage.`);
+    // Its header was read, and what follows is damaged or cut short.
+    throw apiError('unsupported_image_format', 'That file is not a readable image.');
   }
 
   return {

@@ -1,10 +1,13 @@
 import * as React from 'react';
 import { cn } from '@/lib/utils';
 
-/** Compact tables for submission lists (PRD section 20.5, density). */
-export function Table({ className, ...props }: React.ComponentProps<'table'>) {
+/**
+ * Compact tables for submission lists (PRD section 20.5, density). `region`: the name of one whose rows hold
+ * no link or button, so that the keyboard can reach it to scroll it.
+ */
+export function Table({ className, region, ...props }: React.ComponentProps<'table'> & { region?: string }) {
   return (
-    <div className="scroll-hint relative w-full overflow-x-auto">
+    <div className="scroll-hint relative w-full overflow-x-auto" {...(region ? { role: 'region', 'aria-label': region, tabIndex: 0 } : {})}>
       <table data-slot="table" className={cn('w-full caption-bottom text-sm', className)} {...props} />
     </div>
   );

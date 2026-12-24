@@ -36,3 +36,25 @@ export function formatBytes(bytes: number): string {
 export function pluralize(count: number, singular: string, plural = `${singular}s`): string {
   return `${count.toLocaleString()} ${count === 1 ? singular : plural}`;
 }
+
+/** The language's name in English, or null while what is typed names none. */
+export function languageName(code: string): string | null {
+  try {
+    return new Intl.DisplayNames(['en'], { type: 'language', fallback: 'none' }).of(code.trim()) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * An RFC 3339 instant as the value of a `datetime-local` input, in the browser's time zone, with
+ * its seconds when it has any, so saving it untouched keeps the instant.
+ * ponytail: milliseconds are dropped; an instant the API was given to the millisecond moves to its second.
+ */
+export function toLocalInput(value: unknown): string {
+  const date = new Date(String(value));
+  if (Number.isNaN(date.getTime())) return '';
+  const offset = date.getTimezoneOffset() * 60_000;
+  const local = new Date(date.getTime() - offset).toISOString().slice(0, 19);
+  return local.endsWith(':00') ? local.slice(0, 16) : local;
+}

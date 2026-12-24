@@ -3,15 +3,18 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { ROLES } from '@inlet/shared';
 import type { AppContext } from '../context.js';
 import { apiError } from '../lib/errors.js';
-import { requireAnalyticsDatabase, requireConfigDatabase, requireCrashDatabase, requireDatabase, requireProject } from '../services/access.js';
+import { requireAnalyticsDatabase, requireConfigDatabase, requireCrashDatabase, requireDatabase, requireEmailDatabase, requireProject } from '../services/access.js';
 import { requireManagementPrincipal } from '../services/principal.js';
 import {
   clearAnalyticsDatabaseRole,
   listAnalyticsDatabaseMembers,
   setAnalyticsDatabaseRole,
   clearConfigDatabaseRole,
+  clearEmailDatabaseRole,
   listConfigDatabaseMembers,
+  listEmailDatabaseMembers,
   setConfigDatabaseRole,
+  setEmailDatabaseRole,
   clearCrashDatabaseRole,
   clearDatabaseRole,
   listCrashDatabaseMembers,
@@ -210,7 +213,7 @@ export function memberRoutes(ctx: AppContext): FastifyPluginAsyncZod {
           tags: ['Access'],
           summary: 'Invite someone to a project',
           description:
-            'Returns a single-use link that expires. Send it through your own channel; Inlet sends no email. The link is shown once.',
+            'Returns a single-use link that expires. Send it through your own channel: Inlet does not send it. The link is shown once.',
           params: projectIdParam,
           body: createInvitationBodySchema,
           response: { 201: invitationWithLinkSchema, ...errorsFor(400, 401, 403, 404) },
@@ -223,7 +226,7 @@ export function memberRoutes(ctx: AppContext): FastifyPluginAsyncZod {
           ctx,
           { kind: 'project', projectId: request.params.projectId },
           request.body.role,
-          principal.kind === 'user' ? principal.userId : null,
+          principal,
         );
         return reply.code(201).send({
           ...created.invitation,
@@ -280,7 +283,7 @@ export function memberRoutes(ctx: AppContext): FastifyPluginAsyncZod {
           tags: ['Access'],
           summary: 'Invite someone to one feedback database',
           description:
-            'The role applies to this feedback database only. Use a project invitation to grant access across a whole project.',
+            'The role applies to this database only. Use a project invitation to grant access across a whole project.',
           params: databaseIdParam,
           body: createInvitationBodySchema,
           response: { 201: invitationWithLinkSchema, ...errorsFor(400, 401, 403, 404) },
@@ -293,7 +296,7 @@ export function memberRoutes(ctx: AppContext): FastifyPluginAsyncZod {
           ctx,
           { kind: 'feedbackDatabase', feedbackDatabaseId: request.params.databaseId },
           request.body.role,
-          principal.kind === 'user' ? principal.userId : null,
+          principal,
         );
         return reply.code(201).send({
           ...created.invitation,
@@ -413,7 +416,7 @@ export function memberRoutes(ctx: AppContext): FastifyPluginAsyncZod {
           ctx,
           { kind: 'crashDatabase', crashDatabaseId: request.params.databaseId },
           request.body.role,
-          principal.kind === 'user' ? principal.userId : null,
+          principal,
         );
         return reply.code(201).send({ ...created.invitation, token: created.token, url: invitationUrl(ctx, created.token) });
       },
@@ -526,7 +529,7 @@ export function memberRoutes(ctx: AppContext): FastifyPluginAsyncZod {
           ctx,
           { kind: 'analyticsDatabase', analyticsDatabaseId: request.params.databaseId },
           request.body.role,
-          principal.kind === 'user' ? principal.userId : null,
+          principal,
         );
         return reply.code(201).send({ ...created.invitation, token: created.token, url: invitationUrl(ctx, created.token) });
       },
@@ -639,7 +642,7 @@ export function memberRoutes(ctx: AppContext): FastifyPluginAsyncZod {
           ctx,
           { kind: 'configDatabase', configDatabaseId: request.params.databaseId },
           request.body.role,
-          principal.kind === 'user' ? principal.userId : null,
+          principal,
         );
         return reply.code(201).send({ ...created.invitation, token: created.token, url: invitationUrl(ctx, created.token) });
       },
@@ -659,6 +662,119 @@ export function memberRoutes(ctx: AppContext): FastifyPluginAsyncZod {
         const principal = await requireManagementPrincipal(ctx, request);
         await requireConfigDatabase(ctx.db, principal, request.params.databaseId, 'admin');
         return revokeInvitation(ctx, request.params.invitationId, { kind: 'configDatabase', configDatabaseId: request.params.databaseId });
+      },
+    );
+
+    // --- Email databases: the sixth scope (Foundations 10.6) ----------------
+
+    app.get(
+      '/email-databases/:databaseId/members',
+      {
+        schema: {
+          tags: ['Access'],
+          summary: 'List who can reach one email database',
+          params: databaseIdParam,
+          response: { 200: z.array(memberSchema), ...errorsFor(401, 403, 404) },
+        },
+      },
+      async (request) => {
+        const principal = await requireManagementPrincipal(ctx, request);
+        await requireEmailDatabase(ctx.db, principal, request.params.databaseId, 'viewer');
+        return listEmailDatabaseMembers(ctx, request.params.databaseId);
+      },
+    );
+
+    app.put(
+      '/email-databases/:databaseId/members/:userId',
+      {
+        schema: {
+          tags: ['Access'],
+          summary: 'Assign a role on one email database',
+          params: databaseIdParam.extend({ userId: z.string().min(1) }),
+          body: setRoleBodySchema,
+          response: { 200: memberSchema, ...errorsFor(400, 401, 403, 404) },
+        },
+      },
+      async (request) => {
+        const principal = await requireManagementPrincipal(ctx, request);
+        await requireEmailDatabase(ctx.db, principal, request.params.databaseId, 'admin');
+        return setEmailDatabaseRole(ctx, request.params.databaseId, request.params.userId, request.body.role);
+      },
+    );
+
+    app.delete(
+      '/email-databases/:databaseId/members/:userId',
+      {
+        schema: {
+          tags: ['Access'],
+          summary: 'Clear an email-database assignment',
+          params: databaseIdParam.extend({ userId: z.string().min(1) }),
+          response: { 200: okSchema, ...errorsFor(401, 403, 404) },
+        },
+      },
+      async (request) => {
+        const principal = await requireManagementPrincipal(ctx, request);
+        await requireEmailDatabase(ctx.db, principal, request.params.databaseId, 'admin');
+        await clearEmailDatabaseRole(ctx, request.params.databaseId, request.params.userId);
+        return { ok: true as const };
+      },
+    );
+
+    app.get(
+      '/email-databases/:databaseId/invitations',
+      {
+        schema: {
+          tags: ['Access'],
+          summary: 'List an email database’s invitations',
+          params: databaseIdParam,
+          response: { 200: z.array(invitationSchema), ...errorsFor(401, 403, 404) },
+        },
+      },
+      async (request) => {
+        const principal = await requireManagementPrincipal(ctx, request);
+        await requireEmailDatabase(ctx.db, principal, request.params.databaseId, 'admin');
+        return listInvitations(ctx, { kind: 'emailDatabase', emailDatabaseId: request.params.databaseId });
+      },
+    );
+
+    app.post(
+      '/email-databases/:databaseId/invitations',
+      {
+        schema: {
+          tags: ['Access'],
+          summary: 'Invite someone to one email database',
+          params: databaseIdParam,
+          body: createInvitationBodySchema,
+          response: { 201: invitationWithLinkSchema, ...errorsFor(400, 401, 403, 404) },
+        },
+      },
+      async (request, reply) => {
+        const principal = await requireManagementPrincipal(ctx, request);
+        await requireEmailDatabase(ctx.db, principal, request.params.databaseId, 'admin');
+        const created = await createInvitation(
+          ctx,
+          { kind: 'emailDatabase', emailDatabaseId: request.params.databaseId },
+          request.body.role,
+          principal,
+        );
+        return reply.code(201).send({ ...created.invitation, token: created.token, url: invitationUrl(ctx, created.token) });
+      },
+    );
+
+    app.post(
+      '/email-databases/:databaseId/invitations/:invitationId/revoke',
+      {
+        schema: {
+          tags: ['Access'],
+          summary: 'Revoke an unredeemed email-database invitation',
+          params: databaseIdParam.extend({ invitationId: z.string().min(1) }),
+          response: { 200: invitationSchema, ...errorsFor(401, 403, 404, 409) },
+        },
+      },
+      async (request) => {
+        const principal = await requireManagementPrincipal(ctx, request);
+        await requireEmailDatabase(ctx.db, principal, request.params.databaseId, 'admin');
+        return revokeInvitation(ctx, request.params.invitationId, { kind: 'emailDatabase', emailDatabaseId: request.params.databaseId });
       },
     );
 

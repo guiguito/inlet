@@ -175,6 +175,36 @@ describe('the MCP endpoint', () => {
     expect(await call('get_config_database', { configDatabaseId: created.id })).toContain('config_database_not_found');
   });
 
+  it('lists the email tools only once the project has an email database, decided at each listing (Email EM-155)', async () => {
+    const emailTools = async (key: string) => {
+      const answer = result((await rpc(h.app, key, { jsonrpc: '2.0', id: 9, method: 'tools/list' })).json()) as { tools: { name: string }[] };
+      return answer.tools.map((tool) => tool.name).filter((name) => /email/.test(name)).sort();
+    };
+    const call = async (name: string, args: Record<string, unknown>) =>
+      toolText((await rpc(h.app, ctx.secretKey, { jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name, arguments: args } })).json());
+    expect(await emailTools(ctx.secretKey)).toEqual(['create_email_database', 'list_email_databases']);
+
+    expect(await call('create_email_database', { projectId: ctx.projectId, name: 'Harbour mail' })).toContain('List the tools again');
+    const databases = JSON.parse(await call('list_email_databases', { projectId: ctx.projectId })) as { id: string }[];
+    expect(databases).toEqual([expect.objectContaining({ id: expect.stringMatching(/^eml_/), name: 'Harbour mail', keySending: false })]);
+    expect(await emailTools(ctx.secretKey)).toEqual(expect.arrayContaining(['delete_email_database', 'get_email_database', 'list_email_activity', 'update_email_database']));
+    // Another project of the same deployment is still shown two.
+    const other = await setupPublishedForm(h, referenceDefinition(ids()));
+    expect(await emailTools(other.secretKey)).toHaveLength(2);
+
+    const emailDatabaseId = databases[0]!.id;
+    expect(JSON.parse(await call('update_email_database', { emailDatabaseId, retention: { contentDays: 7 }, keyLimits: { automaticPerDay: 50 } }))).toMatchObject({ retention: { contentDays: 7 }, keyLimits: { automaticPerDay: 50 } });
+    expect(await call('update_email_database', { emailDatabaseId, keyLimits: { automaticPerDay: 60 } })).toContain('insufficient_scope');
+    expect(await call('list_email_activity', { emailDatabaseId })).toContain('key_limits_changed');
+    // The shared tools reach it by its prefix.
+    expect(JSON.parse(await call('get_deletion_impact', { databaseId: emailDatabaseId }))).toMatchObject({ contacts: 0, messages: 0 });
+    expect(await call('invite_member', { databaseId: emailDatabaseId, role: 'viewer' })).toContain('/invitations/');
+
+    expect(await call('delete_email_database', { emailDatabaseId, confirm: 'harbour mail' })).toContain('confirmation_mismatch');
+    expect(await call('delete_email_database', { emailDatabaseId, confirm: 'Harbour mail' })).toContain('"deleted": true');
+    expect(await emailTools(ctx.secretKey)).toHaveLength(2);
+  });
+
   it('refuses a publishable key, a missing key and a session cookie', async () => {
     const publishable = await rpc(h.app, ctx.publishableKey, INITIALIZE);
     expect(publishable.statusCode).toBe(403);

@@ -108,7 +108,8 @@ export function CrashDatabasePage({ user }: { user: CurrentUser }) {
     >
       {database.isLoading ? (
         <Skeleton className="h-64" />
-      ) : database.error ? (
+      ) : database.error && !database.data ? (
+        // Read once, it stays: a second read that fails must not take the page away with what somebody is typing in it.
         <EmptyState
           title="This crash database could not be loaded"
           description={database.error instanceof ApiError ? database.error.message : 'Try reloading the page.'}

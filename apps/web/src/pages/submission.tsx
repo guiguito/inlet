@@ -9,7 +9,7 @@ import { AppShell, PageHeader } from '@/components/app-shell';
 import { AnswerList } from '@/components/answer-view';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { EmptyState } from '@/components/empty-state';
-import { UsageProfileLinks } from '@/components/usage-profile-link';
+import { EmailContactLinks, UsageProfileLinks } from '@/components/usage-profile-link';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -202,6 +202,7 @@ export function SubmissionPage({ user }: { user: CurrentUser }) {
                       load={() => profilesApi.submissionLink(databaseId, submissionId)}
                     />
                   ) : null}
+                  <EmailContactLinks projectId={database.data?.projectId} userId={submission.data.userId} />
                   <MetaRow
                     label="Screenshots"
                     value={pluralize(submission.data.attachments.length, 'file')}

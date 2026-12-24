@@ -17,6 +17,7 @@ import type {
   ConfigTemplateDiff,
   ConfigChangeSummary,
   CornerRadius,
+  EmailNotificationKind,
   EmbeddingMode,
   ErrorDetail,
   FormDefinition,
@@ -64,12 +65,14 @@ type RequestOptions = {
 
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const { method = 'GET', body, headers = {}, signal, credentials = 'same-origin' } = options;
+  // A file goes as it is; the browser names the type, with the boundary of its parts.
+  const file = body instanceof FormData;
 
   const response = await fetch(path, {
     method,
     credentials,
-    headers: body === undefined ? headers : { 'content-type': 'application/json', ...headers },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    headers: body === undefined || file ? headers : { 'content-type': 'application/json', ...headers },
+    ...(body === undefined ? {} : { body: file ? body : JSON.stringify(body) }),
     ...(signal ? { signal } : {}),
   });
 
@@ -215,12 +218,13 @@ export type Member = {
 export type Invitation = {
   id: string;
   role: Role;
-  scope: 'project' | 'feedback_database' | 'crash_database' | 'analytics_database' | 'config_database';
+  scope: 'project' | 'feedback_database' | 'crash_database' | 'analytics_database' | 'config_database' | 'email_database';
   projectId: string | null;
   feedbackDatabaseId: string | null;
   crashDatabaseId: string | null;
   analyticsDatabaseId: string | null;
   configDatabaseId: string | null;
+  emailDatabaseId: string | null;
   scopeName: string;
   status: 'pending' | 'redeemed' | 'revoked' | 'expired';
   createdAt: string;
@@ -234,7 +238,7 @@ export type InvitationWithLink = Invitation & { token: string; url: string };
 
 export type InvitationPreview = {
   role: Role;
-  scope: 'project' | 'feedback_database' | 'crash_database' | 'analytics_database' | 'config_database';
+  scope: 'project' | 'feedback_database' | 'crash_database' | 'analytics_database' | 'config_database' | 'email_database';
   scopeName: string;
   projectName: string;
   expiresAt: string;
@@ -356,10 +360,13 @@ export type SlackNotifications = {
   lastErrorAt: string | null;
   lastError: string | null;
   failedCount: number;
+  /** An email database only (EM-121): what it announces, each switched by itself. */
+  emailKinds?: Record<EmailNotificationKind, boolean>;
   updatedAt: string;
 };
 
 export type SlackNotificationsPatch = {
+  emailKinds?: Partial<Record<EmailNotificationKind, boolean>>;
   enabled?: boolean;
   /** Write-only. Null clears it and switches notifications off. */
   webhookUrl?: string | null;
@@ -380,8 +387,55 @@ function databaseBase(databaseId: string): string {
   if (databaseId.startsWith('cdb_')) return `/v1/crash-databases/${databaseId}`;
   if (databaseId.startsWith('adb_')) return `/v1/analytics-databases/${databaseId}`;
   if (databaseId.startsWith('cfg_')) return `/v1/config-databases/${databaseId}`;
+  if (databaseId.startsWith('eml_')) return `/v1/email-databases/${databaseId}`;
   return `/v1/feedback-databases/${databaseId}`;
 }
+
+// --- Email (Release 10) ------------------------------------------------------------
+
+export type EmailKeyLimits = { addressesPerDay: number; criticalAddressesPerDay: number; automaticPerHour: number; automaticPerDay: number };
+export type EmailRetention = { messageMonths: number; contentDays: number; eventDays: number };
+export type EmailTrackingMode = 'off' | 'total' | 'individual';
+
+export type EmailDatabase = {
+  id: string;
+  projectId: string;
+  name: string;
+  type: 'email';
+  timezone: string;
+  defaultLanguage: string;
+  tracking: { clicks: EmailTrackingMode; opens: EmailTrackingMode };
+  retention: EmailRetention;
+  retentionBounds: Record<keyof EmailRetention, { min: number; max: number }>;
+  keySending: boolean;
+  keyLimits: EmailKeyLimits;
+  keyLimitMaximums: EmailKeyLimits;
+  /** Hub section 11: restored from a backup, and not released yet. */
+  hold: { label: string; since: string | null } | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type EmailDatabasePatch = {
+  name?: string;
+  timezone?: string;
+  defaultLanguage?: string;
+  tracking?: Partial<EmailDatabase['tracking']>;
+  retention?: Partial<EmailRetention>;
+  keySending?: boolean;
+  keyLimits?: { [K in keyof EmailKeyLimits]?: number | null };
+};
+
+/** EM-004 to EM-006. */
+export type EmailDeletionImpact = {
+  contacts: number;
+  subscribedContacts: number;
+  messages: number;
+  sendingsInProgress: number;
+  unsubscribeLinksUntil: string | null;
+  remainsAtProvider: { connectionId: string; connection: string; kind: string; name: string }[];
+  notice: string;
+};
 
 // --- Remote Config (Release 9) ---------------------------------------------------
 
@@ -769,6 +823,16 @@ export const api = {
     request<ConfigDatabase>(`/v1/config-databases/${databaseId}`, { method: 'PATCH', body: patch }),
   deleteConfigDatabase: (databaseId: string) => request<{ deleted: true }>(`/v1/config-databases/${databaseId}`, { method: 'DELETE' }),
   configDeletionImpact: (databaseId: string) => request<ConfigDeletionImpact>(`/v1/config-databases/${databaseId}/deletion-impact`),
+
+  // --- Email databases (EM-001 to EM-006) ---
+  listEmailDatabases: (projectId: string) => request<EmailDatabase[]>(`/v1/projects/${projectId}/email-databases`),
+  createEmailDatabase: (projectId: string, body: { name: string; timezone?: string }) =>
+    request<EmailDatabase>(`/v1/projects/${projectId}/email-databases`, { method: 'POST', body }),
+  getEmailDatabase: (databaseId: string) => request<EmailDatabase>(`/v1/email-databases/${databaseId}`),
+  updateEmailDatabase: (databaseId: string, patch: EmailDatabasePatch) =>
+    request<EmailDatabase>(`/v1/email-databases/${databaseId}`, { method: 'PATCH', body: patch }),
+  deleteEmailDatabase: (databaseId: string) => request<{ deleted: true }>(`/v1/email-databases/${databaseId}`, { method: 'DELETE' }),
+  emailDeletionImpact: (databaseId: string) => request<EmailDeletionImpact>(`/v1/email-databases/${databaseId}/deletion-impact`),
 
   // --- Config draft, publishing, preview and reach (RC-050 to RC-060, RC-072) ---
   getConfigDraft: (databaseId: string) => request<ConfigDraft>(`/v1/config-databases/${databaseId}/draft`),

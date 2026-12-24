@@ -1,6 +1,6 @@
 ---
 name: Inlet
-description: One ink, four channels. The management interface of a self-hosted place your apps report to.
+description: One ink, five channels. The management interface of a self-hosted place your apps report to.
 colors:
   rail: "oklch(0.966 0.005 215)"
   background: "oklch(0.992 0.002 215)"
@@ -13,6 +13,7 @@ colors:
   crash-coral: "oklch(0.537 0.182 32)"
   analytics-blue: "oklch(0.52 0.17 256)"
   config-violet: "oklch(0.53 0.18 300)"
+  email-magenta: "oklch(0.49 0.18 340)"
   destructive: "oklch(0.53 0.2 25)"
 typography:
   headline:
@@ -69,8 +70,8 @@ behind them are `docs/prd/foundations.md`, sections 20.4 and 20.5.
 
 ## Overview
 
-**One ink, four channels.** The frame is quiet: sea-grey neutrals, ink type, ink buttons. Colour is
-spent on one question, which of the four kinds of evidence is on screen, and answers it the same way
+**One ink, five channels.** The frame is quiet: sea-grey neutrals, ink type, ink buttons. Colour is
+spent on one question, which of the five kinds of evidence is on screen, and answers it the same way
 on every page.
 
 ## Colors
@@ -82,6 +83,11 @@ on every page.
 - **Rail** is the sidebar, code and table heads; **background** the page; **card** panels and fields.
 - `--series-1` to `--series-10` are for charts with two or more series, in that order. One series
   uses the accent.
+
+- The five hues are set apart by eye, not by hue alone: under a colour-vision deficiency some pairs
+  meet (violet and blue, magenta and teal), which is why the next rule holds everywhere. Email's
+  magenta reads at 6.8:1 on the page and 6.9:1 on a card in the light theme, 7.1:1 and 6.6:1 in the
+  dark one. A sixth hue has no free place left; a sixth type needs another idea.
 
 **The Never Alone Rule.** A hue always has an icon and a word beside it.
 
@@ -117,6 +123,9 @@ and rounded at the data end.
 - **PageHeader** is the only page title. With `module` it shows the type's icon.
 - **CodeBlock** always has its copy button; **RuntimeSnippets** shows one runtime at a time.
 - **EmptyState** says what would be here and offers the one next step.
+- **A block of a message** has one frame, and its texts have none until the pointer or the cursor is on them (`QUIET`). A table of short fields names its columns once, at its head.
+- **AskBeforeLeaving** stands in every form whose changes a press elsewhere would lose, one on a page: the router holds a single one. A dialog gives the focus back
+  to what opened it; what removes a line moves it to the button that adds one.
 - **Logo** is one path and one circle, shared with `public/favicon.svg`. Keep them, and the README's `docs/logo-light.svg` and `docs/logo-dark.svg`, in step.
 
 ## Do's and Don'ts

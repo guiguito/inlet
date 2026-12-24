@@ -1,7 +1,7 @@
 # Using Inlet
 
-For the person collecting the feedback, triaging crashes, reading analytics and changing
-remote config. If you are deploying it, read [DEPLOYMENT.md](DEPLOYMENT.md) first. If you are
+For the person collecting the feedback, triaging crashes, reading analytics, changing
+remote config and writing email. If you are deploying it, read [DEPLOYMENT.md](DEPLOYMENT.md) first. If you are
 integrating it into an application, [API.md](API.md) is the reference, and
 [the SDK README](../packages/sdk/README.md) covers `inlet-sdk`.
 
@@ -16,6 +16,7 @@ integrating it into an application, [API.md](API.md) is the reference, and
 - [Analytics databases](#analytics-databases)
 - [Config databases](#config-databases), starting with
   [Your first config in ten minutes](#your-first-config-in-ten-minutes)
+- [Email databases](#email-databases): the people your product writes to
 - [Honouring an erasure request](#honouring-an-erasure-request)
 - [Sharing access](#sharing-access)
 - [Exporting and deleting](#exporting-and-deleting)
@@ -38,6 +39,9 @@ application instead of answers from a person. They sit beside the feedback datab
 the project page, share its API keys and access rules, and are described in
 [Crash reports](#crash-reports). And it can hold **analytics databases**, which count how
 an application is used from the events it sends; see [Analytics databases](#analytics-databases).
+And it can hold **email databases**, one per product or brand: the people it writes to, the
+lists they agreed to be on, and the mail sent to them. A new
+database starts on a test connection that delivers nothing. See [Email databases](#email-databases).
 And it can hold **config databases**, its apps' remote configuration: **parameters**, each a
 value with a default, and **conditions** that decide who gets another value (a version range,
 a platform, a list of user IDs, 10% of installations). You edit a draft, review it and
@@ -57,7 +61,7 @@ database you can open, by name or by ID. On a phone, or once you hide the sideba
 at the top of a database page does the same for the current project.
 
 The accent color follows the type of the open database: ochre for feedback, coral for crash
-reports, blue for analytics, violet for remote config.
+reports, blue for analytics, violet for remote config, magenta for email.
 
 ## Your first form in five minutes
 
@@ -1209,10 +1213,239 @@ by the rewritten rules from the next fetch.
   alone, or give a project member another role here. A Viewer reads and previews, a Creator
   also edits and publishes, an Admin also changes the delivery settings and deletes.
 
+## Email databases
+
+An email database holds the people your product writes to and what each agreed to receive. Create one from
+the project page with **New email database**. While it is empty it opens on **People**, where you bring your contacts in; afterwards on
+**Messages**. It works at once on a test connection that delivers nothing; **Delivery** takes you from there to
+[your first real message](#sending-real-mail). Newsletters, campaigns and automatic series come with later releases. [EMAIL.md](EMAIL.md) is the same
+for whoever writes the code.
+
+Five words are enough to begin:
+
+| Word | What it is |
+| --- | --- |
+| **Contact** | One person at one address, with your own facts about them: tags, and attributes such as `plan` |
+| **List** | Something a person agrees to receive, such as "Product updates". Unsubscribing leaves one list |
+| **Consent** | The proof behind each subscription: where and when the person agreed. Inlet keeps every change |
+| **Segment** | A saved question, such as "on the Pro plan, added in the last 30 days", answered each time it is used |
+| **Suppression** | An address that must not be written to, whatever the list |
+
+### Your first message in five minutes
+
+1. **Messages → Templates and media → New template.** Choose **Receipt** and press **Create the template**. It is ready to send but for its
+   example addresses.
+2. Change what you like. The message is beside you as the reader will get it, and the page saves itself.
+3. **Send a test** to yourself, then **Publish**. Nothing is sent with a template before it is published.
+4. **Messages → Transactional → Send a message.** Type an address and the values, such as the order number. The page of the message follows it until
+   it is delivered. On a new email database it goes to the test connection, which delivers nothing: the page says so.
+5. **Code samples**, on the same page, has the request your backend sends, with your IDs in it. It runs as it is printed once you have put a secret
+   key in `INLET_SECRET_KEY`.
+
+### Writing a message
+
+A template holds the words of a message, one version for each language. Your code names it by its **key**.
+
+| To | Do this |
+| --- | --- |
+| Add something | **Add a block**: it goes where the cursor is, and cuts a text in two when the cursor is in the middle of one. Enter twice begins another paragraph, and once after a heading |
+| Move a block | Drag its handle, press Alt, Shift and an arrow, or open its menu, which also moves it into the callout or the columns above |
+| Delete one | Its menu |
+| Take something back | **Undo** and **Redo** in the toolbar, or Ctrl or Cmd with Z: what you typed, moved, pasted, deleted or duplicated, saved or not |
+| Bring a text from Google Docs, Word or a web page | Paste it into a text. Headings, lists, links, bold and italics come along; colours and fonts do not. A picture of a Google document has to be added from your computer, since its address stops working |
+| Add a picture | Paste it, drop it, or choose it from the library. You are asked what it says, for whoever does not see it. **The file becomes public** |
+| Write to each person | **Tag** adds their name or an attribute of yours. `{{first_name \| "there"}}` says "there" to whoever has no name |
+| Show words to some people only | Select them and press **Condition**, or add a **Condition** block |
+| Work in Markdown | **Markdown**, above the body. Nothing is lost between the two |
+| Translate | **Add a language** begins with a copy, and **The English one** shows the original beside it. A language without a subject or a body is not sent: its readers get the default |
+
+**It saves itself** a second and a half after you stop, and says so beside the name. Leave the page when you like: what you typed last is saved on the way. When it cannot be, because the network is gone
+or your session has ended, a corner of the window says so, what you typed stays on the page, and it is saved by itself once it can be. A mistake is shown at its block, and is saved all the same: it
+only stops the publication. If somebody else saved meanwhile, you are told and nothing is lost: compare the two, keep yours as a copy, read theirs, or replace it.
+
+**The preview** is made by the code that sends. See it on a phone, on a dark ground, as plain text, or for one of your contacts. **Checks** lists what would
+stop the message and what filters distrust.
+
+**Expected values** are what your code gives with each message. A request without a required one is refused, so nobody receives "Order ,".
+
+**Publish** shows what changes since the version in use. Every version stays under **Versions**, where you can compare and restore one. Under **Details** you
+change the name, the format and the key: from the moment the key changes, requests that use the old one are refused, so change your code to the ID first.
+
+### Your brand
+
+**Messages → Templates and media → New brand**: logo, colours for light and dark, type, corners, links and footer, with a message beside them that wears it before you save.
+Then choose it on a sender, under **Delivery → Domains and senders**. What is already published keeps its look, and each template offers to take the new one up.
+
+A picture's own page says where it is used. Deleting one that a sent message shows takes it away from the mailboxes too, which the question says.
+
+### Following what was sent
+
+**Messages → Overview** says how much left, what became of it against the days before, who joined and left each list, and first of all what needs you. Each figure says what it is a
+figure of. Messages of the test connection are in none of them: **Transactional → Test connection** has those.
+
+**Transactional** has a report for each template and each label. Clicks are counted only for a template that asks for it, under **What is counted**.
+
+**Log** has every message. Look for an address, a user ID or an ID, whole. A message's page says where it stands in words, what it waits for and until when, and what the provider said.
+What it said opens on a press, because it is somebody's mail: its pictures load when you ask, and its links do not open. **Cancel it** works until it is handed to the provider.
+**Send again** makes a new message; when nobody knows whether the first arrived, you are told that the person may receive it twice.
+**Save as a template** makes a draft of a message whose text your code wrote itself, with its values as expected values and none of what this person was sent. Look for a name written in the text
+itself: it is copied, and stays when the message is deleted. A message sent with a template has **Open its template** instead.
+
+### Bringing your contacts in
+
+**People → Contacts → Import a CSV**, with the file your former tool exports.
+
+1. Choose the file, or paste the rows, and press **Read the file**. Nothing is written yet.
+2. **Say what each column is.** Inlet guesses from the names. A column marked "Not read" is lost, so look at
+   each one. The one that matters most says who unsubscribed or bounced: choose **Status** for it.
+3. **Say what each status means**, when Inlet does not know the word. You cannot start before. The page shows the words of
+   the first thousand lines; add one that comes later under **A word that comes later in the file**.
+4. Choose the list to subscribe them to, or nobody, and write **where they agreed**. That sentence stays on each
+   person as the proof, so write "Sign-up form of example.com, 2024 to 2026" rather than "import". If you cannot say it, choose
+   **Ask each of them to confirm**: you read how many people would receive a message before anything leaves.
+5. Start. You can leave the page. At the end you read how many were created, updated and refused, with the line
+   and the reason of each refusal.
+
+Nobody who left comes back through an import, and no message is sent unless you ask people to confirm. Import the addresses that bounced or complained
+too, from **Suppressions → Import a CSV**. Each file is deleted seven days after its import; its figures stay
+under **Past imports**.
+
+You can also add one person with **Add a contact**, or let your backend create them.
+
+### Finding and changing contacts
+
+Search takes any part of an address, a name, a company or a user ID. The filters add to it: a list and a state on
+it, a segment, a tag, a language, a suppression, how the contact was added. The filters are in the page's
+address, so you can send a view to a colleague; the search is not, since it often holds somebody's address.
+
+Tick contacts, or press **Select all** for everything the filters match on every page, then **Change them**: add or remove tags,
+subscribe, take off a list, record that they left, delete. The button names the exact number, "Subscribe 1,203
+contacts". If the number changes before you press, nothing happens and you read the new one. Keep the page open while it
+runs: it asks before you leave, and stops when you do. If you stop it or the connection drops, it says how far it went, and **Go on** does the rest.
+
+A contact's page shows their fields, their lists with the proof of each, what they received, and what
+your other databases hold for the same user ID: crashes, submissions, usage.
+
+### Two ways off a list
+
+| Choose | When | Can you put them back? |
+| --- | --- | --- |
+| **Take them off** | You added them by mistake | Yes |
+| **Record that they left** | They asked you to stop, by phone or by reply | No. Only they can come back |
+
+Inlet remembers who left even after you delete the contact. **Changing a person's address** carries what they
+left and complained about to the new one. If somebody else has that address, Inlet names them and changes nothing.
+
+### Lists
+
+**Ask for a confirmation** is on for a new list: the person receives a message and is subscribed when they press Confirm.
+Without it you cannot prove that the address belongs to whoever gave it. The message is in Inlet's words, in 18 languages, until you press **Write it** on the list: the
+editor is the one of templates, and nobody receives your words before you publish them. **Anyone can join** shows the
+list where people choose what they receive. **Also subscribe to** adds new subscribers to other lists.
+
+Deleting a list ends its subscriptions. A list you create later with the same name does not know who left the old one.
+
+### Segments
+
+Pick a field, a condition and a value; the number of contacts follows as you write, with the 25 newest. Rules go in
+groups, and each group holds when every rule, or at least one, is true. A mistake is shown at its rule, and never
+selects everybody. Rules about clicks and opens know only the people who accepted individual tracking: the editor says how many it
+can judge.
+
+A saved segment is a filter of the contacts, and so of an export and of a change to many. If a colleague saves other rules while you
+write yours, you are told before either is lost.
+
+### Suppressions
+
+Bounces and complaints are added by themselves, and so are those on your mail provider's own list, which Inlet reads each day. Add an address by hand with a note for your team. An Admin lifts a
+suppression; for a bounce or a complaint they type the address again, because writing to it harms the delivery of all
+your other mail. The same question offers to remove it from the provider's list, which would refuse it otherwise. Nobody lifts "Left everything" but the person.
+People you erased cannot be listed, since only a fingerprint of their address is kept: **Lift one by its address** asks you for it.
+
+### Sending real mail
+
+Open **Delivery**. A list of six steps says what is done and what to do now. You can stop at any step and come back, and
+somebody else can go on.
+
+1. **Connect a mail provider.** Choose Amazon SES or Resend. The page says step by step how to make a credential there, with a policy to
+   copy where there is one. Paste the credential and connect: Inlet checks it and says in words what the account may do, such
+   as "in the sandbox: 200 messages a day, to verified addresses only". Only an Admin does this.
+2. **Let news come back.** **Set up events** lists what would be created at the provider, by name, before anything is. If the credential may
+   not create it, the same page gives a template or the steps to do it by hand.
+3. **Prove that a domain is yours.** Add a name such as `mail.example.com`, and copy each record to your DNS provider with its buttons: that is where
+   the domain was bought, or where its site is managed. Every record has a whole name and a short one: if your provider adds the domain itself, paste the
+   short one. A DMARC record is proposed with the others when there is none. Inlet looks by itself and the page changes when it finds them. After an hour without
+   success, open **What usually goes wrong**.
+4. **Create a sender**: the name and address your readers see, and the postal address that marketing messages must show.
+5. **Choose what leaves through it.** Until you do, everything still goes to the test connection and reaches nobody. Start with **Transactional**. Marketing belongs on another connection, or at least another domain: people
+   complain about marketing, and your receipts would pay for it.
+6. **See it work.** Press **Send it** under the diagnostic message of the connection. It goes to you, and two lines answer as it happens: does it leave,
+   and does news come back? In the sandbox of Amazon SES, verify your own address there first, or it is refused.
+
+"This server cannot keep a secret yet" means that whoever runs Inlet has not set `INLET_ENCRYPTION_KEY`. The page has the command that makes one.
+
+### When mail does not leave
+
+**Delivery → Health** begins with what needs attention, each with a link to where it is put right. What was accepted before waits in its order, and none
+goes through another connection. While a connection does not work, or is paused without a known end, **new requests are refused** with `connection_not_ready`, receipts
+included: your backend has to send them again. The page of the connection says how many wait, and **Pause** says all this before it stops anything.
+
+| You see | What to do |
+| --- | --- |
+| **Does not work** | Open the connection. If its credential is refused, **Replace** it: the old one is never shown, and its messages and history stay |
+| **Paused by your team** | An Admin presses **Resume** |
+| **Paused by the provider** | Read its words on the page. With a time, it goes on by itself |
+| A domain is **Paused** | Correct the records shown under "What public DNS says", or press **Resume** if they are right |
+| **Not enough mail to judge** | Nothing is wrong. There is a score from 200 messages in 30 days |
+
+**The score** starts at 100. Under it stands each thing that lowered it, how much it took off, and what to do. Gmail tells senders nothing about
+complaints, so verify your domain in Google Postmaster Tools too; Health links to it.
+
+**Inspect any domain**, under **Domains and senders**, reads the mail records of any domain, yours or not.
+
+### A new domain: warm it up
+
+A domain that suddenly writes to thousands ends in spam folders. **Delivery → Sending limits → Plan a warm-up**: choose the first day, the last day and
+how many days, and see every day's volume before you start. Marketing and service messages beyond the day wait for the next; receipts never do. The
+plan shows how many more may be sent today, and you can pause it, begin the next day at once, or end it. A plan does not go back a day. Ending it, or making it only
+warn, lets everything that waits leave: the question says how many.
+
+### Telling your own programs
+
+**Settings → Webhooks** sends a signed request to a program of yours when somebody subscribes or leaves, or a message bounces. Whoever runs
+Inlet first lists its address in `INLET_WEBHOOK_ORIGINS`. The secret is shown once, so copy it before you leave or reload the page. If it is lost, **Rotate the secret** gives another. **Send a test** says
+within a second or two whether your program took it; each delivery shows what your program answered, and can be sent again. [EMAIL.md](EMAIL.md#telling-your-own-programs-webhooks)
+has the events and a function that checks the signature.
+
+### What is counted about readers
+
+**Settings → Tracking and consent**. By default Inlet counts clicks in total and openings not at all: you know how often a link was followed, and not by whom.
+"Also know who clicked" applies only to people who agreed, and no setting changes that.
+
+**Settings → Notifications** switches each kind of Slack message by itself, **Keys and agents** says what an API key can do, and **Activity** says who changed what.
+
+### After a restore from a backup
+
+A yellow panel over every page says that nothing is sent. Waiting loses nothing, so take the time to read it. It gives the last activity in the backup: people who
+unsubscribed after it are not known here. If you have them elsewhere, import them under **Suppressions** first, and erase again whoever was erased since. Then an Admin presses **Release it** and types the label shown. What waited in the backup may have left
+already, so none of it is sent by itself. [DEPLOYMENT.md](DEPLOYMENT.md) says how the operator starts a restored server.
+
+### Who may do what
+
+| | Viewer | Creator | Admin |
+| --- | --- | --- | --- |
+| Read, search and export | Yes | Yes | Yes |
+| Add, edit, import, subscribe; write lists and segments; suppress | | Yes | Yes |
+| Write and publish templates, brands and confirmation messages; add pictures; send a message, cancel one, send one again | | Yes | Yes |
+| Delete contacts, lift a suppression | | | Yes |
+| See the health, the domains and their records, the activity; inspect a domain | Yes | Yes | Yes |
+| Add domains and senders, plan a warm-up, check or pause a connection, send a diagnostic message | | Yes | Yes |
+| Connect a provider, replace a credential, resume a connection, choose the streams, webhooks, tracking, retention | | | Yes |
+
 ## Honouring an erasure request
 
-When someone asks you to delete their data, erase their user ID, or the installation ID of their
-device, across the project: **Project → Settings → Erase an installation or user ID**. From an
+When someone asks you to delete their data, erase their user ID, their email address, or the installation ID of their
+device, across the project: **Project → Settings → Erase a person’s data**. From an
 analytics profile, an Admin's **Erase** opens the same erasure over the profile, with the ID filled
 in, that analytics database selected and the preview shown — the way in for a database Admin who is
 not a member of the project.
@@ -1220,11 +1453,13 @@ not a member of the project.
 1. **Find the ID.** The user ID is the one your app sets after sign-in; paste it into an analytics
    database's **Users**, or read it on a crash report or a submission. Without analytics, the
    crash and feedback screens filter by user ID too.
-2. **Preview.** Choose **User ID** or **Installation ID**, paste the ID and choose **Preview**. It
-   lists every crash, feedback, analytics and config database of the project that you administer,
+2. **Preview.** Choose **User ID**, **Installation ID** or **Email address**, paste it and choose **Preview**. It
+   lists every crash, feedback, analytics, config and email database of the project that you administer,
    with what the erasure would delete in each: crash reports, the user's place in each crash group's
    affected users, submissions and their screenshots, analytics events and installations, and
-   the config rules that name the ID in the draft and across the versions.
+   the config rules that name the ID in the draft and across the versions, and in an email database the contact
+   and their messages. An address is looked for in email databases only: when its contact has a user ID, the panel
+   offers to preview that ID in the other databases.
 3. **Select** the databases to erase in, **type the ID** again, and choose **Erase**. The panel
    shows what each database lost.
 
@@ -1251,8 +1486,12 @@ What it does:
   number, who published it, its note — and the active version stays active: from the next fetch,
   the person is answered as the rewritten rules say, no longer as a named member of the list. If
   the draft named the ID it moves to a new revision, so reopen it before you publish.
+- **In an email database** the contact goes with what their messages said, their webhook deliveries and
+  imported files. Messages stay in the reports without an address, and what the person unsubscribed from is
+  remembered as a code that names nobody, so that an import cannot subscribe them again
+  ([EMAIL.md](EMAIL.md#forgetting-a-person)). The dialog that deletes a contact opens this erasure too.
 - **Each erasure is recorded** with who did it, when and what it deleted in each database, never
-  the ID itself.
+  the ID or the address itself.
 
 What it does not do:
 
@@ -1260,7 +1499,8 @@ What it does not do:
   crash reports and submissions carrying the same IDs arrive and are kept. To stop an app
   sending, have it call `setEnabled(false, {forget: true})`, which also forgets its installation
   ID.
-- It does **not reach backups, files you exported earlier, or Slack messages already sent**.
+- It does **not reach backups, files you exported earlier, Slack messages already sent, the logs and lists of your
+  mail provider, or webhooks your programs received**.
   Deal with those separately if your policy requires it.
 
 A database Admin sees and erases only the databases they administer; a project Admin covers
@@ -1277,8 +1517,8 @@ you send yourself — there is no public sign-up.
 | Role | Can |
 | --- | --- |
 | **Admin** | Everything in their scope, including access and deletion |
-| **Creator** | Build and publish forms and configs, read responses, configure collection |
-| **Viewer** | Read responses, configs and history, and export. Change nothing |
+| **Creator** | Build and publish forms, configs and email templates, send messages, read responses, configure collection |
+| **Viewer** | Read responses, configs, contacts and history, and export. Change nothing |
 
 Grant at the project level for someone working across it, or at a single database for
 someone who should only see one form or one config. A database-level grant can widen or
@@ -1318,7 +1558,7 @@ claude mcp add inlet \
   -- node "$PWD/apps/mcp/dist/server.js"
 ```
 
-It authenticates with a secret server key and exposes 123 tools, feedback, crash reports, analytics and remote config together. Read-only tools are
+It authenticates with a secret server key and exposes 196 tools: feedback, crash reports, analytics, remote config and, once the project has an email database, email. Read-only tools are
 marked as such, so an agent can explore without changing anything, and the destructive
 ones require confirmation. Full list in [MCP.md](MCP.md).
 

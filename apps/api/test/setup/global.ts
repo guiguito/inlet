@@ -1,3 +1,7 @@
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { readMigrationFiles } from 'drizzle-orm/migrator';
 import { Client } from 'pg';
 import { pino } from 'pino';
 import { startLocalServices } from '../../../../scripts/local-services.mjs';
@@ -22,7 +26,10 @@ export default async function setup(): Promise<void> {
   const existing = await admin.query('select 1 from pg_database where datname = $1', [
     TEST_DATABASE,
   ]);
-  if (existing.rowCount === 0) {
+  // A schema change edits the one baseline in place (DECISIONS 35.2), so a database created from
+  // another baseline is dropped rather than migrated.
+  if (existing.rowCount === 0 || !(await hasCurrentBaseline())) {
+    await admin.query(`drop database if exists ${TEST_DATABASE} with (force)`);
     await admin.query(`create database ${TEST_DATABASE}`);
   }
   await admin.end();
@@ -40,5 +47,29 @@ export default async function setup(): Promise<void> {
     log: pino({ level: 'silent' }),
   });
   await eventStore.connect();
+  // Its baseline is edited in place too, and the store records its version alone: the hash of the text is kept beside it.
+  const hash = createHash('sha256').update(await readFile(new URL('../../clickhouse/0001_events.sql', import.meta.url))).digest('hex');
+  await eventStore.command('CREATE TABLE IF NOT EXISTS test_baseline (hash String) ENGINE = TinyLog');
+  if (!(await eventStore.query<{ hash: string }>('SELECT hash FROM test_baseline')).some((row) => row.hash === hash)) {
+    await eventStore.command('DROP DATABASE {database:Identifier} SYNC', { database: TEST_CLICKHOUSE_DATABASE });
+    await eventStore.connect();
+    await eventStore.command('CREATE TABLE test_baseline (hash String) ENGINE = TinyLog');
+    await eventStore.insert('test_baseline', [{ hash }]);
+  }
   await eventStore.close();
+}
+
+/** Whether the test database was created from the baseline of this working tree, by what the migrator compares and by its text. */
+async function hasCurrentBaseline(): Promise<boolean> {
+  const [baseline] = readMigrationFiles({ migrationsFolder: fileURLToPath(new URL('../../drizzle', import.meta.url)) });
+  const client = new Client({ connectionString: TEST_ENV.INLET_DATABASE_URL });
+  await client.connect();
+  try {
+    const applied = await client.query<{ hash: string; created_at: string }>('select hash, created_at from drizzle.inlet_migrations');
+    return applied.rows.length === 1 && applied.rows[0]!.hash === baseline!.hash && Number(applied.rows[0]!.created_at) === baseline!.folderMillis;
+  } catch {
+    return false;
+  } finally {
+    await client.end();
+  }
 }

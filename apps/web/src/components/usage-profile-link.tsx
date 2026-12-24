@@ -1,5 +1,6 @@
 import { Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
+import { contactsOfUser } from '@/lib/email-messages';
 import { profileHref, type UsageProfileLink } from '@/lib/analytics-profiles';
 
 /**
@@ -19,6 +20,22 @@ export function UsageProfileLinks({ queryKey, load }: { queryKey: readonly unkno
       {profiles.map((profile) => (
         <Link key={profile.analyticsDatabaseId} className="underline underline-offset-4" to={profileHref(profile.analyticsDatabaseId, { kind: 'installation', id: profile.installationId })}>
           {profiles.length > 1 ? `Usage profile in ${profile.analyticsDatabaseName}` : 'Usage profile'}
+        </Link>
+      ))}
+    </span>
+  );
+}
+
+/** Email 8.1: who a user ID is, in the email databases of the project that the reader may open. Nobody, or a failure: the link is left out. */
+export function EmailContactLinks({ projectId, userId }: { projectId: string | undefined; userId: string | null | undefined }) {
+  const found = useQuery({ queryKey: ['email-contacts-of', projectId, userId], queryFn: () => contactsOfUser(projectId!, userId!), enabled: Boolean(projectId && userId), retry: false, staleTime: 60_000 });
+  const contacts = found.data ?? [];
+  if (contacts.length === 0) return null;
+  return (
+    <span className="flex flex-wrap gap-3" data-testid="email-contact-links">
+      {contacts.map((contact) => (
+        <Link key={contact.emailDatabaseId} className="underline underline-offset-4" to={`/email-databases/${contact.emailDatabaseId}?tab=people&open=${contact.contactId}`}>
+          Contact in {contact.emailDatabaseName}
         </Link>
       ))}
     </span>

@@ -182,6 +182,8 @@ export class EventStore {
       const result = await this.reader.query({
         query: sql,
         query_params: params,
+        // Past 4 KB they go in the body: a list of erased people does not fit an address.
+        use_multipart_params_auto: true,
         clickhouse_settings: settings,
         format: 'JSONEachRow',
         abort_signal: abort,
@@ -254,7 +256,7 @@ export class EventStore {
   async connect(): Promise<void> {
     if (this.options.migrate) {
       await ensureDatabase(this.options.url, this.database);
-      await applyMigrations(this.writer);
+      await applyMigrations(this.writer, this.options.log);
     } else {
       const pending = await pendingMigrations(this.writer);
       if (pending.length > 0) {
@@ -485,9 +487,10 @@ async function appliedVersions(writer: ClickHouseClient): Promise<Set<number>> {
  * Statements are idempotent (`IF NOT EXISTS`), so a file interrupted part-way is applied
  * again from the start. One API instance (Foundations §4) means no two runners race.
  */
-async function applyMigrations(writer: ClickHouseClient): Promise<void> {
+async function applyMigrations(writer: ClickHouseClient, log: FastifyBaseLogger): Promise<void> {
   await writer.command({ query: MIGRATIONS_TABLE });
   const applied = await appliedVersions(writer);
+  if (applied.has(1)) await addEmailEvents(writer, log);
   for (const migration of await migrationFiles()) {
     if (applied.has(migration.version)) continue;
     for (const statement of splitStatements(await readFile(migration.file, 'utf8'))) {
@@ -497,6 +500,24 @@ async function applyMigrations(writer: ClickHouseClient): Promise<void> {
       query: 'INSERT INTO inlet_migrations (version, name) SELECT {version:UInt32}, {name:String}',
       query_params: { version: migration.version, name: migration.name },
     });
+  }
+}
+
+/**
+ * The part of the one upgrade in place that is ClickHouse's (DECISIONS 37.20): a store of the version before Email has recorded
+ * the baseline without the table of email events. A server that refuses it keeps nothing from starting, analytics included:
+ * `services/email/event-store.ts` does without the table.
+ */
+async function addEmailEvents(writer: ClickHouseClient, log: FastifyBaseLogger): Promise<void> {
+  const found = await writer.query({ query: "SELECT count() AS n FROM system.tables WHERE database = currentDatabase() AND name = 'email_events'", format: 'JSONEachRow' });
+  if (Number((await found.json<{ n: string }>())[0]!.n) > 0) return;
+  const baseline = splitStatements(await readFile(path.join(migrationsFolder, '0001_events.sql'), 'utf8'));
+  try {
+    for (const statement of baseline.filter((one) => /^CREATE TABLE IF NOT EXISTS email_events\s/.test(one))) await writer.command({ query: statement });
+    log.info('The table of email events was added to the event store.');
+  } catch (error) {
+    if (!(error instanceof ClickHouseError)) throw error;
+    log.warn({ reason: error.message }, 'The event store refused the table of email events. Everything else works, and the next start asks again.');
   }
 }
 

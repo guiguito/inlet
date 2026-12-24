@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import { ANALYTICS_DEFAULTS as A, CONFIG_DEFAULTS as C, DEFAULT_SLACK_WEBHOOK_ORIGIN } from '@inlet/shared';
+import { domainToAscii, isWebhookAddress } from '@inlet/shared/email';
+import { parseEncryptionKeys, type EncryptionKeys } from './lib/secrets.js';
 
 /**
  * Deployment configuration (PRD section 12.6).
@@ -118,6 +120,13 @@ const envSchema = z.object({
   INLET_SLACK_WEBHOOK_ORIGINS: z.string().default(DEFAULT_SLACK_WEBHOOK_ORIGIN),
 
   /**
+   * Which origins an outbound webhook may be posted to (FD-034): the same rule as for Slack, and none by default, so
+   * that no project can make this server send anything anywhere until its operator says where. A name on
+   * the list may resolve to a private address: listing it is what allows that.
+   */
+  INLET_WEBHOOK_ORIGINS: z.string().default(''),
+
+  /**
    * The analytics event store (UX Analytics 9.4). Unset means none: analytics is off and
    * everything else runs unchanged (FD-009). The URL carries the credentials of the user
    * that writes — inserts, deletes and the migrations' DDL — as
@@ -137,6 +146,25 @@ const envSchema = z.object({
     .default('inlet'),
 
   /**
+   * EM-280: whether an Admin may let an SES connection use the AWS identity of this server, such as the
+   * role of its instance, in place of an access key of their own. Off by default: that identity
+   * belongs to the deployment, and may do more than send mail.
+   */
+  INLET_EMAIL_AWS_AMBIENT: bool.default(false),
+
+  /**
+   * EM-246: the host names, separated by commas, that an email database may use for its links, pages and images in place of
+   * INLET_PUBLIC_URL. The reverse proxy must bring each here. On these hosts Inlet answers those addresses and nothing else.
+   */
+  INLET_EMAIL_LINK_DOMAINS: z.string().default(''),
+
+  /**
+   * Email PRD section 11: set to a new label, such as the date, before starting on a database restored from a backup.
+   * No message and no outbound webhook of an email database leaves until an Admin releases it for that label.
+   */
+  INLET_EMAIL_HOLD: z.string().trim().regex(/^[\w.:-]{0,64}$/, 'must be a short label such as 2026-12-24, of letters, digits and . : _ -').default(''),
+
+  /**
    * UX Analytics AN-033, Foundations §12.1, FD-032: the header in which a trusted reverse
    * proxy reports the client's country, such as Cloudflare's `CF-IPCountry`. Honoured only
    * for a request whose address was resolved through a proxy INLET_TRUSTED_PROXIES names.
@@ -150,6 +178,13 @@ const envSchema = z.object({
    */
   INLET_IP_COUNTRY_DB: z.string().default(''),
 
+  /**
+   * Foundations FD-035: encrypts the credentials of outside services in PostgreSQL. One base64
+   * key of 32 random bytes, or the new and the old one separated by a comma while rotating.
+   * Unset, Inlet runs and refuses to store such a credential. Read through `env.encryptionKeys`.
+   */
+  INLET_ENCRYPTION_KEY: z.string().default(''),
+
   /** Directory holding the built management interface. Empty disables SPA serving. */
   INLET_WEB_DIST: z.string().default(''),
 
@@ -159,6 +194,9 @@ const envSchema = z.object({
    */
   INLET_DISABLE_RATE_LIMITS: bool.default(false),
 });
+
+/** FR-088: requests a minute of one key, or of one address without a key, on every route that has no limit of its own. */
+export const PLATFORM_CEILING = 1_000;
 
 /**
  * Foundations FD-032: what the deployment operator may override, and the hard limits
@@ -242,7 +280,51 @@ export const OPERATOR_LIMITS = {
   configFetchPerKeyHour: { env: 'INLET_LIMIT_CONFIG_PER_KEY_HOUR', default: 9_000_000, min: 1_000, max: 1_000_000_000 },
   configFetchPerInstallationFiveMinutes: { env: 'INLET_LIMIT_CONFIG_PER_INSTALLATION_5M', default: 30, min: 5, max: 100_000 },
   configFetchPerAddressPerMinute: { env: 'INLET_LIMIT_CONFIG_PER_ADDRESS_PER_MINUTE', default: 6_000, min: 60, max: 1_000_000 },
+
+  // --- Email (Email PRD section 14's defaults; DECISIONS 37.2 justifies each hard limit) ---
+  /** EM-007: what one email database holds. Newsletters apply from Release 11, active flows from Release 12. */
+  emailContactsMax: { env: 'INLET_EMAIL_CONTACTS_MAX', default: 1_000_000, min: 100, max: 10_000_000 },
+  emailListsMax: { env: 'INLET_EMAIL_LISTS_MAX', default: 100, min: 1, max: 1_000 },
+  emailSegmentsMax: { env: 'INLET_EMAIL_SEGMENTS_MAX', default: 200, min: 1, max: 2_000 },
+  emailNewslettersMax: { env: 'INLET_EMAIL_NEWSLETTERS_MAX', default: 50, min: 1, max: 1_000 },
+  emailActiveFlowsMax: { env: 'INLET_EMAIL_ACTIVE_FLOWS_MAX', default: 100, min: 1, max: 1_000 },
+  emailDomainsMax: { env: 'INLET_EMAIL_DOMAINS_MAX', default: 100, min: 1, max: 1_000 },
+  /** EM-079: the transactional route, per credential. */
+  emailSendPerKeyMinute: { env: 'INLET_LIMIT_EMAIL_SEND_PER_KEY_MINUTE', default: 600, min: 10, max: 100_000 },
+  emailSendPerKeyHour: { env: 'INLET_LIMIT_EMAIL_SEND_PER_KEY_HOUR', default: 20_000, min: 10, max: 1_000_000 },
+  /** EM-079: different addresses a key reaches in a day, and further ones by critical messages. The default holds until an Admin raises it, to MAX at most. */
+  emailKeyAddressesPerDayDefault: { env: 'INLET_EMAIL_KEY_ADDRESSES_PER_DAY_DEFAULT', default: 10_000, min: 1, max: 10_000_000 },
+  emailKeyAddressesPerDayMax: { env: 'INLET_EMAIL_KEY_ADDRESSES_PER_DAY_MAX', default: 1_000_000, min: 1, max: 10_000_000 },
+  emailKeyCriticalAddressesPerDayDefault: { env: 'INLET_EMAIL_KEY_CRITICAL_ADDRESSES_PER_DAY_DEFAULT', default: 2_000, min: 1, max: 10_000_000 },
+  emailKeyCriticalAddressesPerDayMax: { env: 'INLET_EMAIL_KEY_CRITICAL_ADDRESSES_PER_DAY_MAX', default: 1_000_000, min: 1, max: 10_000_000 },
+  /** EM-153: people who receive an automatic message because of a key's calls. */
+  emailAutomaticPerHourDefault: { env: 'INLET_EMAIL_AUTOMATIC_PER_HOUR_DEFAULT', default: 100, min: 1, max: 1_000_000 },
+  emailAutomaticPerHourMax: { env: 'INLET_EMAIL_AUTOMATIC_PER_HOUR_MAX', default: 100_000, min: 1, max: 1_000_000 },
+  emailAutomaticPerDayDefault: { env: 'INLET_EMAIL_AUTOMATIC_PER_DAY_DEFAULT', default: 500, min: 1, max: 10_000_000 },
+  emailAutomaticPerDayMax: { env: 'INLET_EMAIL_AUTOMATIC_PER_DAY_MAX', default: 1_000_000, min: 1, max: 10_000_000 },
+  /** EM-140. Ten years at most, as the other types' retention. */
+  emailMessageMonthsMin: { env: 'INLET_EMAIL_MESSAGE_MONTHS_MIN', default: 1, min: 1, max: 120 },
+  emailMessageMonthsMax: { env: 'INLET_EMAIL_MESSAGE_MONTHS_MAX', default: 60, min: 1, max: 120 },
+  emailMessageMonthsDefault: { env: 'INLET_EMAIL_MESSAGE_MONTHS_DEFAULT', default: 13, min: 1, max: 120 },
+  emailContentDaysMin: { env: 'INLET_EMAIL_CONTENT_DAYS_MIN', default: 0, min: 0, max: 3_650 },
+  emailContentDaysMax: { env: 'INLET_EMAIL_CONTENT_DAYS_MAX', default: 365, min: 0, max: 3_650 },
+  emailContentDaysDefault: { env: 'INLET_EMAIL_CONTENT_DAYS_DEFAULT', default: 30, min: 0, max: 3_650 },
+  emailEventDaysMin: { env: 'INLET_EMAIL_EVENT_DAYS_MIN', default: 30, min: 7, max: 3_650 },
+  emailEventDaysMax: { env: 'INLET_EMAIL_EVENT_DAYS_MAX', default: 395, min: 7, max: 3_650 },
+  emailEventDaysDefault: { env: 'INLET_EMAIL_EVENT_DAYS_DEFAULT', default: 90, min: 7, max: 3_650 },
+  /** EM-105, EM-140: how long the event store keeps its copy of the events, for every email database. */
+  emailEventStoreDays: { env: 'INLET_EMAIL_EVENT_STORE_DAYS', default: 395, min: 30, max: 3_650 },
+  /** Email PRD 7.1 and 14: the public pages. Per address only behind a trusted proxy. */
+  emailPublicSubscribePerMinute: { env: 'INLET_LIMIT_EMAIL_SUBSCRIBE_PER_ADDRESS_PER_MINUTE', default: 10, min: 1, max: 100_000 },
+  emailPublicPreferencesPerMinute: { env: 'INLET_LIMIT_EMAIL_PREFERENCES_PER_ADDRESS_PER_MINUTE', default: 60, min: 1, max: 100_000 },
+  emailPublicFailuresPerMinute: { env: 'INLET_LIMIT_EMAIL_FAILURES_PER_MINUTE', default: 60, min: 1, max: 100_000 },
+  /** Past these, clicks and opens are counted together and not stored one by one; nothing is refused. */
+  emailTrackedPerMessageMinute: { env: 'INLET_LIMIT_EMAIL_EVENTS_PER_MESSAGE_PER_MINUTE', default: 60, min: 1, max: 100_000 },
+  emailTrackedPerLinkMinute: { env: 'INLET_LIMIT_EMAIL_EVENTS_PER_LINK_PER_MINUTE', default: 6_000, min: 60, max: 10_000_000 },
 } as const;
+
+/** The days in a number of average months: 1 is 30, 13 are 395. How EM-140's months and days compare. */
+export const daysInMonths = (months: number): number => Math.floor((months * 365) / 12);
 
 export type OperatorLimits = { -readonly [K in keyof typeof OPERATOR_LIMITS]: number };
 
@@ -270,6 +352,9 @@ export function parseOperatorLimits(source: NodeJS.ProcessEnv): OperatorLimits {
     ['INLET_ANALYTICS_MAX_EVENTS', out.analyticsMaxEventsMin, out.analyticsMaxEventsDefault, out.analyticsMaxEventsMax],
     ['INLET_ANALYTICS_LATENESS_DAYS', out.analyticsLatenessDaysMin, out.analyticsLatenessDaysDefault, out.analyticsLatenessDaysMax],
     ['INLET_CONFIG_REFRESH_MINUTES', out.configRefreshMinutesMin, out.configRefreshMinutesDefault, out.configRefreshMinutesMax],
+    ['INLET_EMAIL_MESSAGE_MONTHS', out.emailMessageMonthsMin, out.emailMessageMonthsDefault, out.emailMessageMonthsMax],
+    ['INLET_EMAIL_CONTENT_DAYS', out.emailContentDaysMin, out.emailContentDaysDefault, out.emailContentDaysMax],
+    ['INLET_EMAIL_EVENT_DAYS', out.emailEventDaysMin, out.emailEventDaysDefault, out.emailEventDaysMax],
   ] as const) {
     if (problems.length === 0 && !(min <= def && def <= max)) {
       problems.push(`  ${prefix}_*: MIN ≤ DEFAULT ≤ MAX must hold; got ${min}, ${def}, ${max}`);
@@ -281,13 +366,30 @@ export function parseOperatorLimits(source: NodeJS.ProcessEnv): OperatorLimits {
       `  INLET_ANALYTICS_LATENESS_DAYS_DEFAULT: must not exceed INLET_ANALYTICS_MAX_AGE_DAYS_DEFAULT; got ${out.analyticsLatenessDaysDefault} and ${out.analyticsMaxAgeDaysDefault}`,
     );
   }
+  // EM-079, EM-153: a ceiling's default is one an Admin could set.
+  for (const [prefix, def, max] of [
+    ['INLET_EMAIL_KEY_ADDRESSES_PER_DAY', out.emailKeyAddressesPerDayDefault, out.emailKeyAddressesPerDayMax],
+    ['INLET_EMAIL_KEY_CRITICAL_ADDRESSES_PER_DAY', out.emailKeyCriticalAddressesPerDayDefault, out.emailKeyCriticalAddressesPerDayMax],
+    ['INLET_EMAIL_AUTOMATIC_PER_HOUR', out.emailAutomaticPerHourDefault, out.emailAutomaticPerHourMax],
+    ['INLET_EMAIL_AUTOMATIC_PER_DAY', out.emailAutomaticPerDayDefault, out.emailAutomaticPerDayMax],
+  ] as const) {
+    if (problems.length === 0 && def > max) problems.push(`  ${prefix}_*: DEFAULT ≤ MAX must hold; got ${def}, ${max}`);
+  }
+  // EM-140: the content of a message is never kept longer than the message.
+  if (problems.length === 0 && out.emailContentDaysDefault > daysInMonths(out.emailMessageMonthsDefault)) {
+    problems.push(`  INLET_EMAIL_CONTENT_DAYS_DEFAULT: must not exceed INLET_EMAIL_MESSAGE_MONTHS_DEFAULT; got ${out.emailContentDaysDefault} days and ${out.emailMessageMonthsDefault} months`);
+  }
   if (problems.length > 0) throw new Error(`Invalid Inlet configuration:\n${problems.join('\n')}`);
   return out;
 }
 
-export type Env = z.infer<typeof envSchema> & {
+export type Env = Omit<z.infer<typeof envSchema>, 'INLET_ENCRYPTION_KEY'> & {
   trustProxy: boolean | number | string[];
   slackWebhookOrigins: string[];
+  webhookOrigins: string[];
+  linkDomains: string[];
+  /** FD-035: opaque key objects, so that nothing printing the configuration prints a key. Empty when none is set. */
+  encryptionKeys: EncryptionKeys;
   limits: OperatorLimits;
 };
 
@@ -299,7 +401,7 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
     const lines = parsed.error.issues.map((i) => `  ${i.path.join('.')}: ${i.message}`);
     throw new Error(`Invalid Inlet configuration:\n${lines.join('\n')}`);
   }
-  const env = parsed.data;
+  const { INLET_ENCRYPTION_KEY: encryptionKey, ...env } = parsed.data;
   if (env.NODE_ENV !== 'test' && env.INLET_DISABLE_RATE_LIMITS) {
     throw new Error('INLET_DISABLE_RATE_LIMITS is only honored when NODE_ENV=test.');
   }
@@ -307,8 +409,19 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
     ...env,
     trustProxy: parseTrustProxy(env.INLET_TRUSTED_PROXIES),
     slackWebhookOrigins: parseOrigins(env.INLET_SLACK_WEBHOOK_ORIGINS),
+    webhookOrigins: parseWebhookOrigins(env.INLET_WEBHOOK_ORIGINS),
+    linkDomains: parseLinkDomains(env.INLET_EMAIL_LINK_DOMAINS, env.INLET_PUBLIC_URL),
+    encryptionKeys: readEncryptionKeys(encryptionKey),
     limits: parseOperatorLimits(source),
   };
+}
+
+function readEncryptionKeys(raw: string): EncryptionKeys {
+  try {
+    return parseEncryptionKeys(raw);
+  } catch (error) {
+    throw new Error(`Invalid Inlet configuration:\n  ${(error as Error).message}`);
+  }
 }
 
 export function env(): Env {
@@ -322,7 +435,7 @@ export function resetEnvCache(): void {
 }
 
 /** Normalises the allowlist to origins, so a trailing path in configuration cannot widen it. */
-export function parseOrigins(raw: string): string[] {
+export function parseOrigins(raw: string, variable = 'INLET_SLACK_WEBHOOK_ORIGINS'): string[] {
   return raw
     .split(',')
     .map((entry) => entry.trim())
@@ -331,9 +444,27 @@ export function parseOrigins(raw: string): string[] {
       try {
         return new URL(entry).origin;
       } catch {
-        throw new Error(`INLET_SLACK_WEBHOOK_ORIGINS contains an invalid origin: ${entry}`);
+        throw new Error(`${variable} contains an invalid origin: ${entry}`);
       }
     });
+}
+
+/** FD-034: exact origins, over HTTPS but for this machine. One that could never match is refused at start, not found out later. */
+function parseWebhookOrigins(raw: string): string[] {
+  const origins = parseOrigins(raw, 'INLET_WEBHOOK_ORIGINS');
+  const wrong = origins.find((origin) => origin.includes('*') || !isWebhookAddress(origin));
+  if (wrong !== undefined) throw new Error(`INLET_WEBHOOK_ORIGINS holds ${wrong === 'null' ? 'an entry without https://' : wrong}. Give exact origins such as https://hooks.example.com, separated by commas; a wildcard matches nothing.`);
+  return origins;
+}
+
+/** EM-246: names and no addresses. The host of the interface among them would shut everybody out of it. */
+function parseLinkDomains(raw: string, publicUrl: string): string[] {
+  return raw.split(',').map((entry) => entry.trim()).filter((entry) => entry !== '').map((entry) => {
+    const host = domainToAscii(entry);
+    if (host === null) throw new Error(`INLET_EMAIL_LINK_DOMAINS holds ${entry}. Give host names such as links.example.com, separated by commas, without https://, a port or a path.`);
+    if (host === new URL(publicUrl).hostname) throw new Error(`INLET_EMAIL_LINK_DOMAINS holds ${host}, the host of INLET_PUBLIC_URL. A link domain serves links and pages alone, so nobody could sign in there.`);
+    return host;
+  });
 }
 
 export function parseTrustProxy(raw: string): boolean | number | string[] {

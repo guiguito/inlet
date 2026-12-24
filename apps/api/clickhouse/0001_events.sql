@@ -564,3 +564,43 @@ SELECT
 -- `qualifying` in a subquery, as in installations_mv: in the outer query `installation_kind` names the aggregate.
 FROM (SELECT *, toUInt8(platform != 'server' OR installation_kind = 'server') AS qualifying FROM events_ingest)
 GROUP BY database_key, installation_id;
+
+-- The copy of the events of email databases (Email EM-105, EM-107, 9.2). PostgreSQL is the source and this
+-- adds detail to its reports, so an outage delays rows and loses none. A worker may copy an event twice, or
+-- again once it turned out to be another, such as a machine's click: the event ID ends the sorting key, `time`
+-- and `sending_id` never change, and the row copied last is the one that counts, so read it with FINAL.
+-- No address, name or user ID is here: a person is their contact's ID, which an erasure deletes (EM-146).
+CREATE TABLE IF NOT EXISTS email_events
+(
+    -- `email_databases.key`. Not `database_key`, which is that of analytics databases.
+    email_database_key  UInt32,
+    -- Empty for a message of no sending, such as a transactional one with its own content.
+    sending_id          String CODEC(ZSTD(1)),
+    -- When it happened, and when PostgreSQL recorded it: a withdrawal deletes what was recorded before it.
+    time                DateTime64(3, 'UTC') CODEC(Delta, ZSTD(1)),
+    recorded_time       DateTime64(3, 'UTC') CODEC(Delta, ZSTD(1)),
+    event_id            UUID CODEC(ZSTD(1)),
+    type                LowCardinality(String),
+    sending_kind        LowCardinality(String),
+    stream              LowCardinality(String),
+    step                LowCardinality(String),
+    wave                UInt32,
+    variant             LowCardinality(String),
+    language            LowCardinality(String),
+    -- Empty for an opening or a click counted in total, which is of no message (EM-251).
+    message_id          String CODEC(ZSTD(1)),
+    contact_id          String CODEC(ZSTD(1)),
+    recipient_domain    String CODEC(ZSTD(1)),
+    connection_id       LowCardinality(String),
+    link_id             String CODEC(ZSTD(1)),
+    bounce_class        LowCardinality(String),
+    machine             Bool,
+    test_connection     Bool,
+    -- How many it stands for, when several were counted together.
+    count               UInt32,
+    copied_time         DateTime64(3, 'UTC') CODEC(Delta, ZSTD(1)),
+    INDEX contact_id_bloom contact_id TYPE bloom_filter GRANULARITY 4
+)
+ENGINE = ReplacingMergeTree(copied_time)
+PARTITION BY (email_database_key, toYYYYMM(time))
+ORDER BY (email_database_key, sending_id, time, event_id);

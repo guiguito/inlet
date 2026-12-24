@@ -37,6 +37,7 @@ places where the PRD deliberately left the decision to technical design.
 25. [Release 7: the feedback SDK](#25-release-7-the-feedback-sdk)
 26. [`inlet-sdk` 0.1.2: what the first external integration found](#26-inlet-sdk-012-what-the-first-external-integration-found)
 27. [Remote MCP](#27-remote-mcp)
+37. [Release 10: Email](#37-release-10-email)
 
 ---
 
@@ -1730,7 +1731,8 @@ choice with a plausible performance cost, so it was measured rather than argued:
 reports per second at 5 in flight with a 9.7 ms p95, 709 at 50 in flight, and 377 while
 eviction ran on every request past the cap. The PRD asks for 100. Reads on a database at
 its 10,000-report cap take 2 to 20 ms. The lock stays; the upsert-with-returning upgrade
-path stays documented and unbuilt.
+path stays documented and unbuilt. Since Release 10, two reports of a database at most hold a
+connection while they wait for the lock (37.19).
 
 ### 24.12 Crash ingest is the one cross-origin surface
 
@@ -5594,7 +5596,7 @@ of five, integration test on the development machine).
 **Review (piece 3 verification, September 27, 2026).** The tester found and fixed, each with a
 test that failed first: a parameter key of 101 to 128 characters could not be set or deleted
 per part (the router's `maxParamLength` of 100 answered 414 before the route; now
-`routerOptions.maxParamLength` is 256 in `app.ts`); the 2 MiB bound was measured on the body
+`routerOptions.maxParamLength` in `app.ts`, 256 then and 8,192 since the tokens of 37.10); the 2 MiB bound was measured on the body
 as sent rather than on the template as stored, so a draft accepted just under it was stored
 over it, and then every per-part change, the import of its own export and its publish were
 refused `template_too_large` (now `checkTemplateForSave` measures its normalised output, in
@@ -6546,6 +6548,9 @@ included, is reinstalled from scratch. This replaces the rule that migrations ar
 (30.3 had already reset PostgreSQL once). The migrators stay, since a fresh install still
 applies the baseline and a start cut short applies it again.
 
+**One exception, made in December 2026**: the running deployment is upgraded in place to Release 10, from exactly the
+baseline before it (37.20). The rule stays for everything else.
+
 Folding was checked, not assumed: the old chain and the new baseline were applied to scratch
 databases and their catalogs compared. PostgreSQL differed only by the two `environment`
 columns and the crash rollup's key; ClickHouse only by the column and its tuple elements, and
@@ -6613,3 +6618,1399 @@ runtime, so they choose it. Every runtime is still there, one click away.
 Hanken Grotesk and JetBrains Mono replace Geist, bundled from Fontsource as Geist was. Mona
 Sans was tried first and dropped: its tabular figures switch to a different, slab-like drawing,
 which made every table and count look set in a second typeface.
+
+## 37. Release 10: Email
+
+December 2026. Email databases, built in the pieces of `docs/plans/email-release-10.md`; each has its
+section here.
+
+### 37.1 The content contract
+
+Everything a message is made of before it is anyone's: the schema of a content, Markdown both ways, tags
+and conditions, the compiler, the checks and Inlet's own words. It is pure code in
+`packages/shared/src/email/`, imported as `@inlet/shared/email`, so that the interface converts and
+validates with what the server sends with. `docs/EMAIL.md` describes it to those who write; this is why
+it is so.
+
+**The text of a block is stored as Markdown.** `{type: 'text', text: 'Hello **you**'}`, and not a tree of
+styled runs. The two views of EM-400 then differ only in how blocks are delimited, and one rule makes that
+lossless: a line of a text that would read as a block is written with one more backslash, which reading
+removes. Rejected: a tree of runs, which needs an editor library to type in, a second grammar to convert,
+and is what an agent writes wrong.
+
+**Structure is paired before it is parsed.** One pass matches every fence and condition with what closes
+it, then blocks are built. A recursive parser that backs out of an unclosed fence doubles its work with
+each one, and a body is 512 KiB of whatever somebody sends. A line that is no block becomes a `broken`
+block, which holds what was typed, compiles to a problem and is written back as it was: EM-407 keeps
+drafts that have problems, and dropping the line, or turning it into text, would lose or send it.
+
+**Tags are parsed once, and masked.** A scan of the source gives marks: where each tag stands and what it
+means. Every other parser, of Markdown or of HTML, then reads a copy in which each mark is as many inert
+characters, so offsets agree and a quote inside a fallback confuses nobody. Rendering concatenates a
+compiled list of literals, values, addresses and conditions. It never looks for braces, which is why no
+value can be read as a tag (EM-411).
+
+**The place decides the escaping, at compile time.** Each value carries `html`, `text`, `url`, `mailto`
+or `tel`, and a subject is put on one line as a whole, whether a value or the content broke it. A whole
+address is a part of its own, with the attribute around it: when its value is refused, the attribute goes
+with it and the link is text. A tag in the domain of an address is refused, since encoding makes a value
+harmless as a component and not as the place a link leads to.
+
+**Author HTML is refused or sent as written, never cleaned.** A sanitiser's output is safe if the next
+parser reads it as the sanitiser did, which is where such libraries keep breaking. Here nothing is
+rewritten, so the question does not arise: the tokenizer of parse5, which follows the WHATWG standard
+state by state, says what every tag and attribute is. Elements that change how the rest is read (scripts,
+foreign content, `noscript`, `template`) are refused in every case, so tokens alone decide and no tree is
+needed. A condition must open and close in the same text or the same attribute, so that no choice of
+branches changes how what follows is read, and a bare `<` is written `&lt;`, since a value or an empty
+branch could complete it. A test renders thousands of random documents under hostile values and looks for
+a script in what a browser would build. The raw HTML block is an allowlist on the same reading, balanced
+so that it cannot close the table around it.
+
+What the tokenizer drops is refused too, since the source is what is sent: a tag that never ends, and in
+the raw HTML block an attribute written twice. Two blocks that each left a quote open once made an
+attribute, `onmouseover` included, of a first name. For the same reason "is this value quoted" follows
+HTML's own list of spaces and names, and not a regular expression's: `title=` then a no-break space is an
+unquoted value, and `<p ="` begins a name.
+
+**parse5 is the one new dependency.** MIT, no Node.js import, one dependency of its own (`entities`).
+Rejected: regular expressions; `htmlparser2`, four dependencies, whose reading differs from a browser's by
+design; DOMPurify, which needs a DOM the server does not have. Its `Tokenizer` is exported but marked
+internal: the lockfile pins it, and the tests of `email-html.test.ts` would show a change.
+
+**A link is a position.** Links of the content are numbered in `template.links`, with whether each may be
+tracked, and `renderTemplate` takes replacements by number. It ignores one for a link that may not be
+tracked, so EM-252 does not depend on the caller. The links of the footer are not in the list at all.
+
+**Addresses and languages use the platform.** `URL` converts an international domain (UTS #46) in Node.js
+and browsers alike, and `Intl` knows languages, regions and timezones. Rejected: a punycode library and
+tables of codes.
+
+**Contrast is computed, not checked.** Every text colour is the brand's where it reaches 4.5:1 on what is
+behind it, else black or white, whichever reads: the rule of hosted forms (FR-139) for all text. An accent
+too pale for a link leaves it in the text colour, underlined.
+
+**The footer is Inlet's in `blocks` and `text`, the author's in `html`** (EM-402). So pre-flight reads the
+HTML for its unsubscribe link in the text a reader sees and outside any condition, not in the source,
+where a comment would satisfy it.
+
+**What the PRD left open.** Do not track is `{untracked}` after a link and `data-untracked` in HTML. A tag
+name alone in a test is false for empty text and for `false`, and true for `0`. `contains` on `tag` and
+`list` means membership. `>` and `<` compare numbers, or dates. A mailbox takes the unquoted characters of
+RFC 5322 only, which also keeps `,` and `<` out of a `To` header. Chinese is written in simplified
+characters, Portuguese as in Brazil, and both serve every region of theirs.
+
+### 37.2 Email databases
+
+The fifth type follows the config databases of 34.2 where it can: the access functions, the shared Slack
+plugin, the interface's shell. This is what differs.
+
+**Four tables have no foreign key, and a worker empties them.** Deleting a database deletes its row, and
+everything else by cascade. Measured on 300,000 messages with three events each and 200,000 contacts, on a
+busy laptop: a cascade through messages and events took 14 s, about 45 µs a message, which is 10 to 20
+minutes for the 26 million messages of the reference workload at 13 months. No proxy waits for that. Without them the
+same deletion takes 2.5 s, contacts included. So `email_messages`, `email_message_events`,
+`email_send_batches` and `email_provider_events` are emptied afterwards in batches of 5,000, at about
+200,000 rows a second, by the way analytics databases already go (AN-004): the deleting transaction leaves a
+record, and nothing can read a row whose database is gone. The record is kept for a day after the tables are
+empty, because a transaction that began before the deletion may still commit a row. Rejected: cascading and
+asking operators to raise their timeouts; a partition of messages for each database, which makes every
+creation a change of schema; marking a database deleted and filtering every query.
+
+Consequences: no message has a foreign key to its contact either, so deleting a contact is an update the
+service makes, which it must make anyway to remove the address; and whoever inserts a message locks the
+database's row first.
+
+**Indexes were measured too.** A message that went through its states (queued, sending, accepted, delivered:
+four versions of its row) costs 1.2 KB with its indexes, 0.9 KB compacted, and an event 285 bytes, against
+0.8 KB and 0.2 KB estimated (Email PRD 9.3): the reference workload is about 39 GB. The
+address and the provider's ID have hash indexes, 35 bytes a row instead of 130 and 89, because both are only
+ever compared whole. Searching 200,000 contacts by a part of a name takes 45 to 65 ms without an index, so
+there is no trigram extension to ask an operator for.
+
+**No index is declared descending.** drizzle-kit writes `.desc()` as `DESC NULLS LAST`, and `order by
+created_at desc` means nulls first, so PostgreSQL does not use the one for the other, `not null` or not. On
+two million messages the first page of the log read the whole table: 150 ms with everything in memory,
+against 0.05 ms from an ascending index read backwards, which also takes half the space, since times arrive
+in order. `email-schema.test.ts` keeps the hot reads on their index. The log's filters by state and by
+stream have partial indexes of the values that can be rare: looking for a failed message where none failed
+would otherwise read every message.
+
+**`email_message_events` is partitioned on the time Inlet recorded the event**, not the provider's. A late or
+badly dated event then falls in the current month, and is not dropped with an old one. A month is created as
+a table, filled with what the default partition caught, and attached: `CREATE TABLE … PARTITION OF` fails
+when the default partition holds a row of that month. That partition is locked first, or an event being
+written there meanwhile would make attaching fail. drizzle-kit cannot say `PARTITION BY`, so
+`npm run db:generate` regenerates the baseline whole and rewrites one statement, and fails if it does not
+find it. When the schema has not changed it puts the previous files back, because the migrator goes by the
+time in the journal and would run the same baseline again on a database that has it. Rejected: a second migration, which 35.2 rules out, and a hand-edited baseline, which the next
+generation would undo.
+
+**Counters are rows of one dimension**, with a column for each outcome: the total of a sending, and the same
+messages by language, recipient domain, sending domain, link or label. Rejected: a row for each combination,
+which multiplies domains by links; and a row for each outcome, whose keys outweigh its counts.
+
+**An opt-out has no "everything".** Hub 9.1 lists a list, everything, or a suppression reason. Leaving
+everything is the suppression `unsubscribed_all` (EM-043), so a second name for it could only disagree.
+
+**A lifted suppression keeps its row**, with the time of the lift: that is how a provider's older entry is
+known to be older (EM-236).
+
+**The guard's percentages, the hold and the link domain have their columns; the frequency cap, quiet hours,
+the linked analytics database, replies and the welcome message do not.** Those come with the releases that
+give them a meaning.
+
+**A stored secret names its key and is bound to its place.** AES-256-GCM, with the table, column and row
+authenticated: a ciphertext copied over another connection's does not open. The value carries a fingerprint
+of its key, so a rotation knows what is left without trying each. `INLET_ENCRYPTION_KEY` refuses text and
+counting sequences besides wrong lengths: 32 random bytes are readable text once in 10^10, and every example
+and passphrase is, with the line break `echo` adds too. Rejected: deriving a key from any passphrase, which accepts a weak one in silence; and a
+list of known examples, which is always one short. A secret no key opens is a warning at start and not a
+refusal to start: a wrong key must not stop receipts that need none.
+
+**A key that repeats a setting is not changing it.** The rows of 7.2 are checked on what a request would
+change, so an agent that sends back the settings it read is not refused for one it left alone, and the
+activity records only changes. Nor is a limit stored that repeats the operator's default, which would stop
+following it.
+
+**A failed query is logged without its values.** Drizzle's message holds every parameter and PostgreSQL's
+`detail` the whole row, so one refused insert printed an address and the database's signing secret.
+`serializeError` (`app.ts`) turns every error into its log line, for routes and workers, and leaves the query
+and PostgreSQL's words. Rejected: catching in each route, as the erasure and config fetch routes do, which
+every new route would have to remember.
+
+**A project is not deleted while one of its email databases is sending** (`email_sending_in_progress`). EM-005
+says it of the database; without this, deleting the project was the way round it.
+
+**The activity names the key behind an invitation** (EM-150) in every email database the invitation opens: its
+own, or all of the project's for an invitation to the project made by a key. `invitations` now records the
+credential that created one, as Foundations 10.2 says.
+
+**The list of MCP tools is decided in the server, by wrapping one handler** (EM-155). `McpServer` computes the
+list; its handler is wrapped as it is installed, and leaves out the email tools while the project has no
+email database, which costs two requests a listing. Rejected: `tool.disable()`, which is one state for a
+stdio process that serves many listings and refuses the call as well; registering tools late, which the
+endpoint, a new server for each request, would do from another place than stdio. A tool that was not listed
+can still be called, and the API answers for it. When the project cannot be read, everything is listed: an
+outage must not look like a missing capability.
+
+**Magenta is the fifth hue**: `oklch(0.49 0.18 340)` in the light theme and `oklch(0.735 0.16 342)` in the dark
+one. Contrast as text, on the page and on a card: 6.8 and 6.9, 7.1 and 6.6. It was chosen by distance from the
+four hues, the brand's teal, and the destructive and success colours (OKLab, times 100): at least 12.9 in the
+light theme, from violet, and 10.7 in the dark one, no closer than the closest two of the four were already
+(11.4 and 10.8). Rejected: olive (7 to 10 from ochre and success) and cyan (6 from teal). No hue is left apart
+from teal, violet and red under every colour-vision deficiency: magenta meets teal for deuteranopes in the light
+theme, as violet met blue. The icon and the name are always there for that.
+
+### 37.3 People
+
+**What stops an address is in one table.** `email_opt_outs` has a row, by keyed hash, for each list an address
+left and each reason it is suppressed for, contact or not, erased or not. Every writer goes through
+`subscriptionChanged` or `suppressAddress`, so "may this address receive this" reads that table, the
+subscription and the marketing pause, and nothing else. `email_suppressions` is what people read: when, why, by
+whom. Rejected: asking both tables, where an erased address is in one only and each caller would have to
+remember it.
+
+**One SQL expression answers for one address and for 200,000** (`refusalSql`). The queue gives it a list of
+messages, a segment gives it a table. Counting an audience of 200,000 contacts took 0.5 s at the median and 1.2 s at worst.
+Rejected: a function in TypeScript for one and a query for many, which is two rules that drift.
+
+**An address is locked before a contact exists.** An unsubscribe through an old link and the creation of a
+contact at that address touch no common row, so each could miss the other and leave a person subscribed who
+had just left. Both take a lock named by the address's hash (`contacts-transaction.ts`), then the contact's
+row. Taking that lock out makes two tests fail, which hold one transaction open while the other runs. What
+is left, two contacts taking one user ID, a constraint catches and the work runs again. Rejected:
+serializable transactions, which would retry imports against each other for nothing.
+
+**The day's figures of a list are written last.** Every subscriber of a list adds to one row a day. Written with
+each change, two people joining the same two lists in opposite orders waited for each other: twelve at once took
+40 seconds and ten of them failed. `contactTransaction` now keeps the figures and writes them before it ends, in
+the order of the lists. Rejected: sorting the lists of a request, since "Also subscribe to" adds others on the way.
+
+**Leaving everything is not a reason like the others.** A bounce, a complaint and a manual suppression change no
+subscription. `unsubscribed_all` ends them all, on the contact who has the address or had it; otherwise lifting it by
+rejoining one list would bring the others back. So `suppressAddress` does not accept it, by its type, and
+`recordLeftEverything` is what a team's record or a file calls.
+
+**The rules are checked against a second writing of them.** `email-consent-model.test.ts` plays random sequences of
+everything that can happen to four addresses on the server and on a model written from the PRD, and compares them
+after each step. It found that a team's record at a former address left the subscriptions in place, that a provider's
+list brought back a lifted complaint after a change of address, and that a reason come back without a contact was
+not shown.
+
+**The unsubscribe that stops is the person's; every other writer asks `subscribe`.** `personJoins` is the only
+function that forgets an opt-out, and only a public page calls it. `subscriptionChanged` writes and records,
+and decides nothing: a mistake in it cannot bring anyone back, since the opt-out would still be there.
+
+**A single request is all or nothing, a batch is not.** EM-024 says that a batch writes the contact and refuses
+the subscription. For one contact an error with half the work done would have to be explained in each answer.
+
+**Reads that may carry an address are `POST`.** Hub 7.1 lists `/contacts` for listing. A search text is often an
+address, and a query string is in every proxy's log, which `serializeRequest` does not reach. So
+`/contacts/search` and `/suppressions/search`, and cursors in the body as well.
+
+**A refusal of tracking is treated as an unsubscribe.** EM-014 puts the choice "under EM-032", so nobody but
+the person turns `refused` into `granted`. It is not an opt-out: deleting the contact forgets it, and a new
+one starts at `unknown`, which is counted in total only.
+
+**A list that asks nothing does not open one that asks.** "Also subscribe to" from a list with single opt-in to
+one with double opt-in leaves the second `pending` and asks for its confirmation; in a batch it is left out.
+EM-036 lets the confirmation cover the lists named, and here there was none.
+
+**A complaint follows a person who has moved.** EM-023 copies complaints when the address changes. One about a
+message sent before arrives after, for the old address: the kept hash of that address finds the contact, and
+the present address is suppressed as well. A hard bounce is about the mailbox and stays with it. An entry
+that a provider's list repeats every day follows nobody a second time: it may have been lifted there since. Once somebody
+else holds the old address, what comes for it is theirs alone, except an unsubscribe link, which names its contact.
+
+**The limit on contacts is counted once.** Counting a million rows takes a tenth of a second, so each process
+counts a database once, adds and subtracts, and counts again when it reaches the limit, every ten seconds at
+most. Contacts being created during a count can pass the limit by as many. Rejected: a counter in the
+database's row, which every import would queue for; a trigger, for the same reason.
+
+**Search has no index.** On 200,000 contacts with a page and a total, over HTTP: 107 to 126 ms at the median and
+192 ms at worst for a text, 22 to 72 ms for the filters alone, against a budget of 300 ms. A parallel scan of
+12,000 pages, whatever the text. A trigram index would need an extension from the operator and cost every write.
+
+### 37.4 Templates, brands and media
+
+**An SVG is drawn in a process of its own, which is killed after ten seconds.** librsvg opens no file and no
+address for a drawing given as bytes, refuses entities and stops at 500,000 references; a test confirms
+each. Time is what it does not bound: 4 MB of ordinary paths kept it busy for 17 seconds, and neither it nor
+libvips can be interrupted in the middle of a tile. In the API's process that is one of the four threads
+that images, passwords and file reads share. So the drawing runs in a Node.js process with an empty environment,
+one at a time. Memory is the other thing librsvg does not bound: 500 bytes of nested groups fill 2 GB on the
+way. On Linux the process therefore asks to be the first the kernel ends when memory runs out: in a container
+of 400 MB the API was the one killed without that, and lives with it. Rejected: sharp's own `timeout`, which is
+looked at between tiles; limits on the number of elements, since one path was enough; `ulimit`, since
+Node.js reserves gigabytes it never uses; a worker thread, which cannot be stopped while native code runs.
+At most twenty drawings wait, since each holds a request.
+
+**No side is longer than 16,383 pixels**, the most WebP allows and so what screenshots have always had. 25
+megapixels alone let through a PNG of 39 KB, one pixel wide and 20 million long, that the encoder, which writes
+row by row, needed 25 seconds for, on one of those four threads.
+
+**What an SVG may not hold is refused, not dropped.** librsvg would leave out a picture from elsewhere, an
+embedded GIF or WebP, and HTML in a `foreignObject`, and draw text in another font or, in our image, which has
+none, not at all. A logo that lost its name is found in the inbox. The text before the root element is cut off, so no DOCTYPE, encoding or style sheet reaches the parser.
+
+**An SVG is drawn at twice its size**, up to 1,200 pixels. A drawing has no pixels of its own, and most
+logos declare 100 to 200, which looks soft on every telephone.
+
+**An animated GIF is copied block by block**: its screen, colours, timings, frames and repetition. EM-430
+asks for it as it is and without metadata, and encoding it again changes its colours and its timing. The
+size counted is the one its header declares, or a frame's own when it claims more: libvips answers that of the
+frames, which let a screen of 4,000 pixels square with 900 frames pass as 40 by 30.
+
+**Media is not under `/v1`** and has no ceiling per address, for the reason Email PRD 7.1 gives for tracked
+images. Nothing is limited in its place: a key is 256 random bits, and a miss costs one read of an index.
+
+**Where a file is used is searched when it is asked**, in the text of drafts, versions and frozen contents,
+by its random key. A table of uses would have to be written by everything that saves content, and one writer
+that forgot it would call a used file unused. "Sent" means that the template, list or sending which a
+frozen content belongs to has a message, or a counter, which stays when retention has taken the messages: it
+may warn for a version that nobody received, never the reverse, except for content given in the request of
+one message, which is not searched.
+
+**A template version keeps two contents**: the author's, to edit and compare, and the content version, which is
+what is sent. Publishing and restoring go through one function, `freezeContent`, which knows nothing of
+templates. The version's hash covers what it is frozen for, the renderer, the compiled content, the sender
+and the tracking, so "an update is available" is one comparison: compile the published content again and
+look at the hash. Rejected: comparing the times of changes, which offers an update after a brand was
+changed and changed back, and misses a new layout.
+
+**Restoring publishes**, as the matrix of 7.2 has it, and as a config rollback does. The draft follows only
+when it had nothing unpublished. Restoring the published version is therefore the "update" that EM-453
+asks to be offered, and it needs no route of its own.
+
+**The last save sent again is accepted on the revision it had.** An autosave whose answer was lost would
+otherwise show a conflict with oneself. Only that one, by the same person: any other save on an old revision is
+refused, even when it asks for what is stored already. Its answer would hand over the new revision, and the
+next save of an editor still showing the old text would erase a colleague's.
+
+**The purpose of a template does not change.** It decides the tags that are allowed and what a published
+version may be used for. Rejected: checking again at each change, for something a copy does.
+
+**A preview's links lead to `preview.invalid`**, a name that cannot exist (RFC 2606). Rejected: `#`, which the
+compiler refuses as an address, so previews would need a way round the code that sends; and real pages in
+a harmless mode, which piece 10 would have to keep harmless.
+
+**The values of one message may add 4 MB to it.** Forty thousand times one tag and a value of 10,000
+characters are 400 MB, from a request a Viewer may make. The renderer refuses it, so the transactional
+route is covered too.
+
+**Starters exist in four languages**, English, French, German and Spanish: those their author could write
+without a translation showing. They wait for the reading by a fluent person that EM-455 asks for.
+
+### 37.5 The delivery core
+
+**Three short transactions for a message, and no lock while a provider is called.** Claim: a lease of two minutes, taken
+with `for update skip locked`. Attempt: everything is looked at again (EM-228), and the batch, its key and the hash of the
+request are written. Answer: the outcomes. So `sending` holds two situations, told apart by `batch_id`: null means claimed
+and never attempted, and such a message may still be canceled, skipped or given back; set means that the provider may have
+it. An expired lease gives back the first and puts the second in doubt. A test kills a sending process 108 times, at eighteen
+points between the claim and the record of the answer, and checks at the provider that no message was lost and none left twice;
+another kills the whole server at random moments (37.18). Rejected: one transaction around the
+call, which holds a connection to PostgreSQL for as long as the provider is slow; a job queue such as pg-boss, whose retry is
+exactly what must not happen after a call without an answer.
+
+**A message without an answer is `unknown` at once**, not after a wait. It is what is true, and an event may settle it at any
+time. With a provider that remembers keys, the same request is then sent again under the same key: the batch keeps what the
+render depends on, and the hash proves that the bytes are the same. If they are not, it is not sent. Rejected: rendering
+again without a proof, since a key used with another body is refused by one provider and ignored by the next.
+
+**An outage counts as ten failures, however many calls it cut.** Thirty-two calls may be under way when a provider disappears. Those that
+fail after the pause has begun say nothing new, and do not lengthen it: the first try comes after 30 seconds, and only a try that fails
+doubles the wait. Counting each of them made the first try wait ten minutes.
+
+**Events are ranked, and never compared by time.** Hard bounce, soft bounce, delivered, failed, accepted: the higher one stays,
+whatever arrives first, since the clocks of providers and the order of queues prove nothing. A test applies every order of
+every set of events and expects one state. An event of a message that is `queued` again after an attempt settles it too:
+the provider had it after all.
+
+**A bounce that says nothing is outranked by the delivery.** One of undetermined class without an SMTP status is, in practice, an
+automatic reply the provider could not recognise: Amazon SES reports its own out-of-office address so. Alone it counts as soft. With a
+delivery it is information, whichever comes first: the message goes back from `bounced` to `delivered`, its counters with it, and its history says
+`informational`. One that carries a status is stored as `soft`, so `undetermined` in a row means "said nothing" and needs no
+second column. It counts toward the five soft bounces that suppress only from the next message on, since the news of its delivery may still be on
+its way. Rejected: a rule in one adapter, since the others classify as badly; waiting some minutes before believing such a bounce, which settles
+nothing when the delivery is later still.
+
+**Counters are a function of the row.** `figuresOf(message)` says which figures a message counts in; each change writes the
+difference between before and after. So nothing is counted twice when an event is repeated, and a recount from the log gives the
+same figures, which a test does. Rejected: an increment beside each change of state, where one forgotten path is a wrong report
+for ever; counting when a report is read, which 9.3 excludes at a million messages.
+
+**The names in counters are bounded.** Recipient domains and labels are written by whoever sends, and each would be a row a day.
+A sending counts by name the first 100 domains it meets besides 16 large mailbox providers, and an email database its first 200
+labels; the rest are counted together under an empty name, so totals stay right. Labels are bounded over the whole database, because
+their report adds up the templates: one is told apart in all of them or in none. Rejected: refusing a message for its label.
+
+**Two lanes for each connection**, one for transactional messages and one for the rest, that share one budget of rate. The bulk
+lane never takes the last tenth of the rate or of the daily quota, and a receipt never waits behind a batch. With 100,000
+marketing messages queued, on an idle laptop, half the receipts were handed over within 69 ms and the slowest in 124 ms, while marketing
+left at 466 messages a second with a provider that answers in 50 ms; in batches of 100 with a provider that takes 150 ms, 253 ms, 360 ms
+and 535 a second. With the machine saturated by other work, the slowest took 1.5 s and marketing fell to 289 a second. The rate is kept in memory, as one API container is what we deploy; the quota is in PostgreSQL.
+
+**`connection_not_ready` is for a pause whose end is not known.** During an outage or once a quota is used up, a message is taken
+and waits, because the caller has nothing better to do and would lose it. When a person paused the connection, or the
+credential is refused, only somebody's action helps, and the caller must hear of it.
+
+**The provider decides through a contract**, one of seven outcomes for each message, and the queue never knows a provider's name;
+a test looks for the names. The same suite of tests runs on every adapter. An event of a type an adapter does not know is
+`informational`, so that a provider's novelty is never read as a bounce.
+
+**A domain that receivers refuse for its authentication is paused, and its recipients are not suppressed.** It is tried again each
+hour with one message, or at once when its records are found right. Otherwise a mistake in DNS would suppress a whole list. The one
+message is taken by moving the end of the pause (`tryDomain`), so that neither the other lane nor the next claim sends a second.
+
+**Values stand in for the fields of the contact.** `values.first_name` is used in place of the contact's: the request is about
+this message. A value no tag reads and no template declares is taken, so that a backend may send one object to several
+templates, and the answer names it in `unusedValues`: an optional value whose key is misspelt would otherwise show its fallback and
+nobody would know. A value that a tag needs and nobody gave refuses the message.
+
+**The critical ceiling begins where the ordinary one ends.** Critical messages use the ordinary allowance first, then 2,000 more
+addresses. Counting them apart would let a key reach 12,000 with nothing critical in 10,000 of them.
+
+**A message whose secret content expires is canceled** with `content_expired`: 24 hours after it was asked, a sign-in link must not
+leave, and there is nothing left to send.
+
+**What may have left is never said not to have.** A critical message on its way out a second time can still be refused, by a hard
+bounce or because its contact was deleted. It goes back to `unknown`, not to `skipped`, which would say that nobody received it and
+would leave the events of its first attempt unread. For the same reason it can no longer be canceled. One rule, in `writeMessages`.
+
+**One message, one connection or one email database never holds the others.** A file that is gone fails its message; object storage
+that does not answer makes only messages with files wait; a lane waits for an answer or for a new message, whichever comes first;
+batches in doubt are rendered again beside the queue. The files in memory are 30 MB at most for all lanes: two hundred invoices of
+5 MB, claimed at once, took a gigabyte. A provider's words are cleaned before they are written, since one byte PostgreSQL refuses
+would lose the answers written in the same transaction, and put messages that had been accepted in doubt.
+
+**Finding what is due does not read the queue of another connection.** Every email database keeps its test connection, which has no
+stream once a provider is connected. Asking the queue "is anything mine?" for it read every row due: 1.7 s each second with 300,000
+of them. Streams are looked up first, and the few messages bound to a connection have an index of their own.
+
+**A quota counts what the provider took.** Messages it sent back (a 429, a pause, a refusal) are taken off again. While a quota of
+any 24 hours stays used up, the same pause is prolonged at each check, and so announced once.
+
+**A provider's words are shown without the links they quote.** Filters answer with the address they dislike, and that address may
+unsubscribe or confirm (EM-092).
+
+**The rate of a key is over all its email databases**, since a key can create one. The number of different addresses is for each, as
+EM-079 says; a new database has only the test connection until a person assigns another.
+
+**Tests leave in the lane of transactional messages, through the connection of the stream their content is for.** A person waits
+for them, and what they test is that connection. The 50 of a day are counted from the activity, so no table is needed.
+
+**Transactional messages are not in the activity.** The log has each of them with who caused it; one entry a message would bury
+what the activity is for.
+
+**The events of the test connection live in memory**, as a provider's would live elsewhere. A restart in the second between a
+message and its event leaves it `accepted`.
+
+**Errors of adapters are logged by their name and code only.** Their text quotes the request, and with it an address.
+
+### 37.6 Segments, bulk actions, imports and exports
+
+**A segment is one SQL condition, compared with a second evaluator.** `segment-sql.ts` turns a definition into a
+condition over `email_contacts`, so a count, a page of contacts, a bulk action and an export are the same rule, and
+an audience will be too. `email-segments.test.ts` evaluates random definitions on random contacts in PostgreSQL and
+in 60 lines of TypeScript written from the PRD, which share no code. Rejected: evaluating in Node.js, which EM-067
+excludes; a table of who is in which segment, which is wrong as soon as time passes.
+
+**"Missing" is one idea: a negation is exactly the contrary of what it negates.** `not_equals`, `not_contains` and
+`not_exists` are written `not coalesce(…, false)`, and every other rule is false without a value. An attribute of
+another type is missing for a comparison: `"3"` is not equal to 3, so `not_equals 3` holds for it.
+
+**What could hold for everyone by mistake is refused, not only what is unknown.** Every object of a definition is
+strict, so `lits` in place of `list` is a mistake and not a wider rule. `not_equals` with a language, a domain or an
+address that cannot exist, an attribute no contact ever had, a sending that was never sent and a list that has gone
+are refused too: each would select everyone. So are `not_contains` with a character the field cannot hold, such as the
+`@` of a domain, and a negation with a type the attribute never had, `not_equals "3"` where every contact has a number.
+Names are compared as they are stored, without the space a paste brings. It costs one thing: a segment on an attribute
+cannot be saved before the first contact that has it. A tag nobody carries is not refused, since "not tagged veteran" is
+asked before the first veteran.
+
+**A segment is checked at each use.** A list is stored by its ID, so another list created later under the same key
+is not taken for it (EM-037), and one that has gone makes the segment `segment_invalid` in a search, a bulk action
+and an export. Rejected: cleaning segments when a list is deleted, since removing the rule widens the segment.
+
+**`last_opened_at` and `last_clicked_at` were added to the message.** "Clicked in the last 30 days" is about when
+people clicked. The message had the first time only, so somebody who opened an old message again yesterday read as
+"did not open". Events have it, but are kept 90 days against 13 months, carry no contact, and reading them for each
+message of each contact took 16 s for 40,000 contacts with 130 messages. With the two columns and three partial
+indexes, which hold only messages tracked individually, the same count takes 0.5 to 0.9 s. A machine moves neither.
+
+**"Did not" asks whether we could have known.** It holds for a contact who accepts individual tracking today and
+whom a message tracked individually reached in the window. Their present choice counts beside the message's, so
+from a refusal on nothing individual is read, whatever has not been deleted yet.
+
+Measured on 200,000 contacts, 268,000 tags, 300,000 subscriptions, 5.4 million recipients and 6.8 million messages, on
+a busy laptop, PostgreSQL with its default 128 MB:
+
+| Count | Time | Budget (hub 9.3) |
+| --- | --- | --- |
+| One attribute, or a part of a name | 20 to 35 ms | 1 s |
+| Pro, on a list, with one tag or without another | 250 to 380 ms | 1 s |
+| Fifty rules, `any`, none true, so that all are evaluated | 0.9 to 1.2 s | |
+| `received` or `not_received`, in 2 days, 7 days or ever | 0.1 to 0.8 s | 5 s |
+| `clicked` or `opened`, 30 days | 40 to 70 ms | 5 s |
+| `not_opened`, 30 days | 0.5 to 0.9 s | 5 s |
+
+The plan of the last one: the messages tracked individually in the window give the contacts, and for each of these
+one probe of `email_messages_opened_idx` on `(contact_id, last_opened_at)`. With sequential scans forbidden, as 26
+million messages would make the planner choose, it takes 0.5 s from `email_messages_tracked_idx`. A statement stops
+after 20 seconds with `query_limit_exceeded`.
+
+**A bulk action is a cursor, not a job.** Each request changes 500 contacts, one transaction each, and answers where
+it is. Nothing runs when nobody asks, so there is no job to watch, to cancel or to resume after a restart, and the
+interface shows progress by asking for the next batch. The cursor is signed with the database's secret over the
+request it belongs to: the number was confirmed for that filter and that action only. It goes by time of creation and
+ID, so contacts that leave the filter as they are changed are not skipped, and contacts created since are not reached.
+It is signed over what the words mean too: who confirmed, the ID of each list and the definition of the segment. Without
+that, a segment edited during a deletion deleted other people. The activity's entry holds the figures of the run, so one left
+half-way shows it, and how many were changed is added there and nowhere else: a cursor sent back twice, whose answer was
+lost, changes nobody twice, never more in all than were confirmed, and nothing once the run has ended. Rejected: a job table with a worker; one request for all, which a proxy cuts at a minute; one transaction
+for a batch, which would hold the counters of a list against everybody else.
+
+**The count is refused with `recipient_count_mismatch`**, the code of EM-151, since it says the same: this is not the
+number you confirmed. And consent is asked for every subscription in bulk, not only on a list with double opt-in:
+EM-022 says that it follows EM-018.
+
+**An import writes each line and its own progress in one transaction.** The line written last, the figures and the
+problems move with the contact or not at all, and the update names the line it moves from: a second worker, or one
+that wakes up after its lease, finds another line there and its contact is not written. So there is nothing to count
+again after a crash. That commit does not wait for the disk (`synchronous_commit`): if the server's crash loses it, it
+loses both, and the line is written again. Rejected: checkpoints each hundred lines, which count the lines between
+two checkpoints as "unchanged" the second time; many contacts in a transaction, against the lock order of 37.3, for little:
+of the 19 statements of a line, 2.3 ms in all, `begin` and `commit` are 0.14 ms, and the day's figures of the list, held for a
+hundred lines, would make everybody who leaves that list wait. Killing the worker 252 times and PostgreSQL 181 times
+during 8,000 lines left the same rows, figures and refusals as a run nobody disturbed.
+
+200,000 lines of 230 bytes, 46 MB, each with six fields, two tags, three attributes and a subscription: 513 s, 390 lines a second, with
+other suites running on the machine. The process held 241 MB before and 243 MB at its peak. Uploading the same file took 1.2 s and
+36 MB more; exporting the 200,000 contacts, 83 MB of CSV, 11 s and 90 MB more.
+
+**The parser is our own**, 200 lines without a dependency. It holds one record and one chunk. A quote left open is
+reported at the line it began on, and reading goes on at the next line; parsers that stop, or that read the rest of the
+file as one value, lose thousands of contacts to one character. Tests cut random files at every place and compare.
+
+**Only UTF-8 is read.** A file in Windows-1252, 1250 or Mac Roman is valid in each of the three, and the wrong one
+turns "Zoé" into something plausible. The refusal names the line and what Excel calls the right format.
+
+**Refusals are rows, without what they refused.** `email_import_problems` holds the line, the column and the reason. A
+file in object storage cannot be appended to, so a list kept there would be lost or doubled by a restart; and a row that
+quotes no address leaves an erasure less to look for. The person has the file, and the line in it.
+
+**A language, a timezone or an attribute that cannot be read is left out and said**; anything that identifies the person
+or says what they agreed to refuses the line. EM-014 says it of the first two; an attribute is of the same kind. A status
+nobody explained refuses its line, because it may be an opt-out.
+
+**`unsubscribed` without a list leaves everything.** The file does not say what they left, and the only mistake that
+matters is to write to them.
+
+**What a file says of who left is never passed over.** `list` for the whole file and a column for the same list are refused
+together: the first subscribed those whose column said `unsubscribed`. A column named "status" is one even when none of its
+words is known, and the import then does not start until they are explained: left out in silence, "Désabonné" was
+subscribed with the others. ✓ and ✗ are words. A name or a tag too long is left out rather than costing the opt-out of its line.
+
+**A CSV is neutralised where Excel cuts it, not only where we do.** With a semicolon as its separator, as in most of
+Europe, Excel cuts a comma-separated line at each `;`, tab and line break of a value, within quotes or not, so that
+`Acme;=1+1` runs. An apostrophe goes before each place, one more where there are some already, and the import takes one away:
+any text comes back. The three columns that are not imported are named `contact.…`: an attribute cannot have a dot in its
+key, and one named `source` was overwritten with `user` for everybody when the file came back.
+
+**A filter that would be none is refused in an export**, as in a bulk action: `subscription` without its list, a filter
+misspelt, one of `contacts` on `suppressions`. The file would hold more people than the person believes.
+
+**The export is written for the import.** Each cell is reversible: an apostrophe before a formula, and one more before a
+text that already begins with apostrophes and a formula; an attribute that is a text and looks like a number or a word of
+JSON between quotes; tags as a JSON list when one holds a separator. Lists take three columns, for the state, since when and
+the proof. A test imports an export of hostile values back and compares every table about people row by row, then into a new
+database. What does not travel is what belongs to the database: IDs, how each contact came, when it was last written to. In a
+new database, each consent record begins with what the person importing stated, as EM-018 asks, followed by the proof it had.
+`pending` travels as it is: nobody is asked again.
+
+**Suppressions and opt-outs are one file**, since they answer one question (EM-005). An opt-out of an address that was
+deleted has no address any more; the JSON counts them. Rejected: exporting the keyed hashes, which are of no use without the
+database's secret.
+
+**Exports read page by page, without a snapshot.** One transaction for the whole would keep PostgreSQL from cleaning up for as
+long as somebody's connection is slow.
+
+### 37.7 Amazon SES
+
+Read in the documentation, and tried against a real account in the sandbox, on December 24, 2026. `providers/ses*.ts`: `ses.ts` is the
+adapter, its form and its policies; `ses-clients.ts` the AWS clients; `ses-send.ts`, `ses-events.ts`, `ses-setup.ts`, `ses-check.ts`,
+`ses-domains.ts` one concern each.
+
+**The clients are told everything.** The AWS SDK fills in what it is not given from the environment and from `~/.aws`, a host included, and
+its SQS client calls the host written in a queue's address. So the region, the endpoint, the key, the retry mode and four more are
+always given, and `useQueueUrlAsEndpoint` is off. A test poisons both places and looks at the request. Rejected: unsetting variables at
+start, which other code may read.
+
+**A request handler of ours sends the messages,** forty lines over `node:https`. What matters after a failure is whether
+the request was written: before, it is `retry`; after, `unknown`, and a marketing message is then never sent again. The SDK's handler
+reports a time-out while connecting and one while waiting alike. Ours marks an error raised before the TLS handshake ended, because Node writes nothing
+before. It also closes a connection left alone for five seconds, since one the other end is closing puts a message in doubt. Closing the
+client, as when an Admin changes a setting in the middle of a sending, lets the calls under way end: `agent.destroy()` would cut them and leave their messages in doubt. An
+answer that AWS did not write, such as the page of a proxy or one cut short, is `retry` when its status is a refusal, and `unknown` otherwise. Rejected:
+guessing from the code of the error, where `ECONNRESET` and an abort mean both. The calls of a check and of the set-up keep the SDK's handler and its three
+attempts: SES takes one such call a second, and none does harm twice. `SendEmail` is called once.
+
+**The check tries to send, from an address that cannot exist.** No call says whether a credential may send, or may switch tracking
+off for a message (`ses:ApplyTrackingConfigurationOverrides`). A message from `check@inlet-check.invalid` is refused in any case, for its sender,
+and the refusal says whether the permission was there. It uses none of the quota. Where the override is not permitted, tracking counts as off only
+if the configuration set publishes neither opens nor clicks and the engagement metrics of Virtual Deliverability Manager are off. When SES
+does not answer the question, as when it is busy, the last answer holds. The record
+of the last check goes with each send, so that a restart does not forget which it was. If the permission is taken away meanwhile, the connection
+waits a minute and is checked, rather than sending without the override.
+
+**The proof of an event is the queue, and what it says of itself.** Whoever can write there passed the policies, which let in one
+topic and one configuration set. An event that names another account or another set is refused, counted, and deleted, as is what
+is no event: left there it would come back for 14 days. An event is known by the hash of its text, since the ID SNS and SQS give it is not
+always the same when it comes twice.
+
+**An event is stored without its headers and without most of its tags.** SES repeats the subject, the `List-Unsubscribe` address, which
+unsubscribes whoever opens it, and the address of our server.
+
+**A broken way of events does not stop the reading.** When the set, the topic and the queue are no longer linked, the connection loses
+its proof, and with it marketing, but what the queue still holds is read.
+
+**The return path stops nothing.** It is created with `USE_DEFAULT_VALUE`, and a domain whose return path is not found is `verified` with a reason. `partial` is
+for one that sends without its DKIM signature, or that is told to refuse.
+
+**Two connections on one account are noticed by its number,** taken from the queue's address or, before there is one, from the access key,
+in which AWS writes it. That form is not documented, so nothing but the notice depends on it. Rejected: `sts:GetCallerIdentity`, a
+fourth client and one more permission for a sentence.
+
+**What the live account showed.**
+
+- Both unsubscribe headers are kept as written, and `From` and `Subject` keep every character. Simple content takes the subject as UTF-8, and a
+  name as an encoded word.
+- A tag's value holds 256 characters of letters, digits, `_`, `-`, `.` and `@`; a message takes 15 headers; a file of 9 MB, 12 MB once encoded, passes in 1.5 seconds.
+- Whether the DKIM signature covers both headers cannot be seen from the simulator. The signatures of SES published by others list both in `h=`; it is
+  to be looked at in the first message to a real mailbox.
+- `ooto@simulator.amazonses.com` gives a delivery, then a bounce `Undetermined/Undetermined`, and not `Transient/AutoReply`, as documented.
+  `suppressionlist@` gives `Permanent/General`, and not `Permanent/Suppressed`. Both are read as they come. The first is then information by the rule of 37.5, and the message stays `delivered`.
+- An unverified sender is named in the error by its address, with and without its name; an unverified recipient, in the sandbox, alone.
+- SES writes "Successfully validated SNS topic" to the queue whenever a destination is created or changed.
+
+### 37.8 Resend
+
+**`node:https`, because `fetch` leaves one question open.** A name that does not resolve and a call without an answer both end at ten
+seconds, in the same error. The first is tried again; the second may have left. Node writes nothing before the connection is
+there and its TLS handshake done, and each request of `node:https` tells when that was, as the SES adapter also uses. Any doubt counts as written.
+Rejected: `fetch` with the diagnostics channel on which Node announces requests, as this was first built. The channel is experimental,
+speaks to the whole process, and its silence had to be trusted: two calls under one key at once were taken for one that never
+left. Also rejected: Resend's own library, which hides this and may repeat calls.
+
+**Only Resend's own refusals are believed.** Each of its errors has a name. The HTML page of a proxy has none, so it says nothing of
+the messages and leaves them in doubt, under their key. Read as a refusal, a `413` to a repeated batch sent
+everybody in it a second message, one by one, under new keys. For the same reason a conflict because the first call is still running
+is `unknown`, and not `retry`, which would give the messages a new key.
+
+**What is stored of an event is what is read from it.** Real events carry a `headers` field the documentation does not
+mention, with our `List-Unsubscribe` link in it. Stored, it would let whoever reads the table unsubscribe people. The
+subject and the sender are dropped too. A webhook hears of every message of the account, those of other applications included:
+without our tag, an event keeps the ID, the type and the class of a bounce, and nothing that says to whom. One that carries the reference of
+another email database's message loses what it says as soon as it finds none here. Rejected: not storing them at all, since a message
+is also found by Resend's ID, and since those read from the list of messages have no tags.
+
+**Tracking counts on the domains Inlet has on the connection**, and on no other of the account. A team may
+use one Resend account for several applications and track in another on purpose. The contract passes the names to the
+check for this, and the check answers those it found without tracking (`tracking.offFor`). The queue gives marketing and service messages of any other
+domain no turn, so one that was added since the last check waits for the next. Rejected: refusing marketing for any domain of
+the account that tracks, which would tell people to turn off what another application needs; trusting every piece that adds a domain to run a check first.
+
+**A `partially_…` domain can be verified.** Resend uses the word for a domain that sends well and whose record for
+tracking or receiving is missing, as on the account this was tried with, and for one that has one of its two CNAME records, which domains
+have since August 2026 in place of an MX and a TXT record. The adapter looks at the DKIM and SPF records.
+
+**A used-up month pauses until the next day**, and one message is then tried, as after ten calls without an answer: the others follow
+once it is accepted without word of the limit (`tryOne`). The API says neither the limit nor the day it renews. Midnight is that of Resend's clock,
+from the date of its answer: by ours, a second ahead, a quota just used up would have been tomorrow's. The limit the Admin enters is compared with the usage the answers carry, so it
+also stops a plan that would go on and bill the excess. Rejected: waiting until the first of the month, which is not when a billing cycle ends.
+
+**Only the webhook whose ID Inlet stored is ever changed.** One that posts to the same address and that Inlet did not
+create is used if it is right, and otherwise named to the person. None is deleted, as EM-006 says. The check compares its signing secret with
+the one stored: Resend lets a person replace it, and one copied wrong would refuse every event without a word.
+
+**Missed events come from the webhook itself.** Resend keeps each event with whether it was taken, under the ID it is
+posted with, so reading one again is harmless. When the webhook was turned off after days of failures there is nothing
+to read there, and the last event of each recent message is used. Rejected: that list alone, which gives neither our reference nor
+the class of a bounce. Long readings make two calls a second, since the ten a second are of every application of the account.
+
+### 37.9 Domains, the link domain and the providers' lists
+
+**Inlet never deletes a domain at the provider**, not even when asked. It would be deleted for every application of the account, and the policy for SES would need
+`ses:DeleteEmailIdentity` on all of its identities. Deleting one here says that it stays there. Both adapters lost the operation, and the policy the permission. Rejected: a second question in the
+dialog. It saves a rare visit to a console and puts a team's other mail one press away.
+
+**The provider says whether a domain is verified; DNS says whether it is ready.** The two are shown side by side and never mixed: SES calls a domain verified without a
+DMARC record, and our resolver may see a record before the provider does. `readyForBulk` needs both.
+
+**"With alignment" is what DMARC means by it**: one of SPF and DKIM proves the domain of the From address. SES without a return path of the team's own passes SPF for `amazonses.com`, unaligned, and
+DKIM for the domain. Gmail and Outlook accept that, so the domain is ready and SPF counts in the score, with a sentence that says it is not aligned. Rejected: asking for
+both, which would call most working domains unready.
+
+**The organisational domain is found by walking up**, `_dmarc.a.b.example.com`, then `_dmarc.b.example.com`, at most eight names, as RFC 9989 does, which replaced RFC 7489 in May 2026: the
+domain's own record, or else the highest one found, unless one says `psd=n` or `psd=y`. The older rule needs the list of public suffixes, which is a dependency to keep up to date. Rejected: the nearest
+record above, which is quicker and which no receiver applies when two names have one. A record without a policy is called wrong although the standard reads `none` in it, because Gmail refuses mail for it (`5.7.40`).
+
+**The relative name comes from the zone**, found by looking for its SOA record. That is what a registrar adds by itself, and it is right for `example.co.uk` and for a subdomain with a zone of its
+own. Not found, there is no relative name, rather than a wrong one.
+
+**A DKIM alias without a key may be right.** SES gives three CNAME records and publishes one key at a time; the two others hold an empty text until it changes keys. Found on
+a real account, whose working domains this check first called broken. So an alias has to lead where the provider said, and one of them has to have a key.
+
+**Each inspection is bounded, whatever the records say.** Ten SPF lookups, eight names for DMARC, twenty selectors, two tries of two seconds, ten seconds in all; what is stored of a
+record is 1,000 characters, ten records at most. An SPF record that includes itself ends at the tenth lookup, as for a receiver. `a`, `mx` and `exists` are looked up only to count those that lead nowhere: past two, receivers refuse the record.
+Somebody may inspect 60 domains a minute. **Names of private networks are neither inspected nor followed from a record** (`internal`, `local`, `home.arpa` and the like): the answer would tell any Viewer what the
+resolver of this server knows of its network.
+
+**The interval doubles the last one**, kept in `check_interval`. A press of "check" begins again at a minute, since somebody has just changed something.
+Domains of one connection are looked at one after the other: SES takes one such call a second.
+
+**A refusal for authentication has a pause of its own** (`bulk_paused_at`), which the lane of transactional messages does not read. The provider's refusal of an unverified identity
+(`paused_at`) still stops everything, since nothing would leave. They come and go apart, and so do their incidents: `figures.about` is `sending`, `verification`, `authentication` or
+`authentication_pause`. The receivers of the last hour are counted from the messages, after the last time somebody resumed; no table holds the names of receivers.
+Rejected: keeping them in the incident, where a domain of one person's own would name that person after an erasure.
+
+**Records that were right when the pause began are believed an hour later**, and twice as late each time it comes back within a week, up to a day. Otherwise the check that follows at once would end the pause at once, and a campaign would go on being refused, a batch and a
+Slack message at a time; and with an hour each time, one server that refuses every receipt would send 48 Slack messages a day. A person who presses "check" or "resume" is believed immediately. A key is not, for records that were right all along: it may not resume a domain (7.2), and an agent that looks into an incident would end the pause by its first check.
+
+**Three receivers are three organisations.** Whoever has one domain has as many names under it as they like. The end of a name tells whose it is, two labels or three under `co.uk` and its like. Rejected: the
+list of public suffixes, for a rule in which a mistake makes two receivers one and so pauses less.
+
+**A refusal of a message that was delivered is not believed.** A receiver refuses before it takes a message, and whoever got one can read where its bounces go: a forged one in Gmail's words would otherwise
+stop a team's marketing.
+
+**Which refusals name authentication** is read from the documentation of December 2026: `5.7.20` to `5.7.27` (RFC 7372), Gmail's `5.7.30`, `5.7.32` and `5.7.40`, each also as `4.7`, by which Gmail first refuses for a time; Microsoft's
+`5.7.509` and `5.7.515`; Yahoo's `5.7.9 Message not accepted for policy reasons`; and a refusal without a code of its own that names SPF, DKIM or DMARC, unless to say that they passed. Read as bounces, they would have
+suppressed people for a mistake in DNS. Refusals for spam and policy that only mention a "DKIM domain" (`5.7.28`) have their own code and stay bounces.
+
+**One domain the credential may not read is proven by a message.** A key that may only send cannot say whether a domain is verified, and a stream is not assigned without that. The provider
+refuses mail from one that is not, in the SES sandbox too, so the first message it takes, a diagnostic for instance, settles it. Rejected: a checkbox, which proves nothing. `resend.dev` is refused as a domain, since Resend
+takes mail from it to the owner of the account. What remains: SES also takes mail from a single verified address, so the guide asks for the domain, and its refusal of another address pauses the domain.
+
+**The link domain proves itself with a signature**, over a random value and the host the request arrived under. A page that happens to answer 200, a copy of Inlet and an answer
+recorded earlier all fail. The host is signed because the separation depends on it: a proxy that rewrites `Host` would serve the interface on the link domain. The key is derived from
+`INLET_SESSION_SECRET` for this alone, so what the public route answers can stand for nothing else.
+
+**A link domain is checked daily, and while it does not answer new messages lead to the deployment's own address.** A broken unsubscribe link is the worst outcome, since the person who wants to leave
+reports spam instead, and it cannot be repaired in a message that has left. The deployment that makes the check is running, at the address its team uses, whereas a host that is no longer ours may answer anything. Where readers cannot open that address
+(no HTTPS, a private network), links stay on the link domain: they work once it is back, and the others never would. One failure is asked again 20 seconds later before anything is
+said, or each restart of the proxy or of Inlet would be an incident. Repeats go from a minute to an hour, not six as for a sending domain, because each lost hour is one of links that lead elsewhere than the team wants.
+A batch that is repeated keeps the host its record holds: another would change its bytes, and the provider would send it twice or refuse the key (EM-222). Rejected: holding marketing until the host is back, which
+stops a team for a fault that harms no reader; and falling back only for unsubscribe links, two hosts in one message, which filters distrust.
+
+**Only `/e/` and `/m/` answer there**, by one hook on the root before any route. A link in a message is read by filters and strangers; the page where an Admin signs in should not be one edit of the
+address away. Rejected: a list of what to refuse, which the next route would not be on.
+
+**An address the provider suppresses and we never wrote to is a hash.** The list is of an account, and the account may serve a shop we know nothing of. The hash is enough to refuse the address, and says of nobody that they
+exist. Such entries are inserted a page at a time; the others go through `suppressAddress`, one transaction a person.
+
+**The lift of a hash-only entry asks about the provider.** Nothing remains that could say "lifted on this day", as a stored suppression does, without storing the address. And lifted here alone it helps
+nobody, since the provider refuses the message. `false` is accepted, for whoever removed it by hand.
+
+**The provider is asked before anything is lifted**, so that a refusal leaves both sides as they were.
+
+**Daily readings ask for what is new**, with a day of overlap, where the provider can say it: a list of 100,000 takes a quarter of an hour at the pace Resend allows.
+
+### 37.10 Public pages and tracking
+
+**The pages are strings of HTML from the server**, one shell and a template tag that escapes everything it is given. A
+page that acts for a reader must work in the browser of a mail app, without a script, for years. Rejected: the React shell of
+hosted forms, which needs a script; a template engine, for five pages.
+
+**The link is the authority, and nothing else about a request counts.** The token in the address proves that the message was
+received. There is no cookie, so there is nothing for another site to ride on: a forged form needs the token, and whoever has
+that needs no forgery. Each token is signed for one act, under the secret of one email database. A session of Inlet changes
+nothing here.
+
+**Each choice carries what the page showed.** The preference centre is one form with one button, and "saving one choice changes
+nothing else" (EM-040) has to hold for a tab opened yesterday. So `was.…` stands beside every field, and only what differs from
+it is written. Rejected: a form and a button for each choice, six on a telephone; comparing with the present state, which would
+undo what was done in another window.
+
+**A link to a former address can leave and can see nothing.** Whoever reads that mailbox may be somebody else. The page then has
+one button, "Unsubscribe from everything", without a name, a list or an address.
+
+The page of a confirmation that was used leads to the preferences, so every confirmation of a contact is deleted when
+the address changes, and not the open ones alone. There is no undo on such a link either, and the page says what is true, that they
+are unsubscribed.
+
+**An undo gives back what was there.** On a public list anybody may join. On a private one the last consent record must be
+the unsubscribe and the one before it a subscription: otherwise a link from years ago would put back somebody the
+team had taken off. Leaving everything counts and is undone for a person who was on no list too. A press repeated by a double
+click answers the lists that the first one ended, read from the consent records, or the undo of the page that the browser shows would
+give back nothing.
+
+**A page names what will happen.** A list may bring others (EM-036), but not to somebody who left them, and nobody who left
+everything comes back to more than one. The page of a confirmation, the page after it and the wording kept as proof name the
+lists that are joined, by the function that joins them.
+
+**The secret of a confirmation is computed, not kept.** It is an HMAC of the message's ID; the table holds its hash. A batch
+repeated after a time-out must have the same bytes (EM-222), so a random secret would have had to be stored in clear with the
+message, where the log could show it. The seven days begin when the message leaves: the attempt moves the expiry in its own
+transaction, so a message that waited a week still brings a link that works. Rejected: another secret at each attempt, which a
+repeat cannot reproduce.
+
+**The limits of EM-035 count messages, and follow the address.** One that still waits to leave blocks another whatever its age:
+with a paused connection, one an hour would otherwise arrive as twenty at once. A deleted contact takes its address off its
+messages, which then say nothing of whom they reached; so the confirmations of the last day are noted in
+`email_confirmations_sent` as they go, by the keyed hash of the address, and forgotten a day later. Rejected: a hash on every
+message, which an erasure would leave for thirteen months; a memory in the process, which a restart empties.
+
+**A confirmation leaves from the transactional stream's present address, whatever was published.** Publishing freezes the
+words, the brand and the name (EM-453); the address must be one that is verified today (EM-033). When the two differ, the content
+version is copied with the new address. Rejected: compiling again, which would take up a new brand nobody published.
+
+**Confirmations to many are counted before anything is written**, by one SQL condition used for a batch, a file and a
+table of contacts. An import reads its whole file for it: a number confirmed must be exact (EM-151), and a person is waiting for it.
+A key that reaches its ceiling half-way has the rest refused whole, since a subscription waiting for a message that never left would
+look like a person who did not answer.
+
+**A tracked link in total is an ID and nothing else**, the same for everybody. One tied to a person adds the message and a
+signature. The image that counts opens is a row of `email_links` at position -1, so that both have one form, one cache and one
+read. The address it leads to is only ever the stored one: nothing in the request is read.
+
+**Whether an event is a person's is decided when it is written**, two seconds later, with the contact's row held. The
+withdrawal holds the same row, so either the click is there to be deleted or it is written in total. A test runs both at once.
+The rendering looks at the choice twice for the same reason: once to write the message, once in the transaction that lets it go.
+
+**A withdrawal leaves the counters alone**, those of the messages tracked individually included. They name nobody, and a report
+of last year must not change because a reader changed their mind.
+
+**What waits in memory is bounded by links, not by readers.** Past 50,000, an opening or a click is counted in total and
+together with the others of its link. Told apart by message, an outage of PostgreSQL during a large campaign would have grown the
+process by an entry for each reader.
+
+**Clicks are counted by what the link knows**: sending, stream, variant, language and link. A click tied to a person could also be
+counted by wave and domain, and a table that held those of some readers and not of others would read as if the others had not clicked.
+
+**A burst is corrected afterwards.** "More than half of the links within five seconds" is known at the last of them, and the first
+may be written by then. The flush reads the clicks of the last seconds again and moves those of a burst to the machines, with the
+counters and the first and last times. Rejected: holding events back five seconds, past the two of EM-254. A message with one link
+has no burst. The delivery a click itself implies is not a time of delivery, or every second click would come "within ten seconds".
+
+**Apple Mail's proxy is known by its bare `Mozilla/5.0`.** Its addresses change, and Inlet does not look at addresses. The rules
+are in `machines.ts` with a version.
+
+**Rate limits refuse no valid link.** Exempt routes are out of the platform's ceiling. What is limited is the tokens that are not
+ours, everywhere, and the other pages for each client address, behind a named proxy only. Where the proxy is not named, everybody's
+wrong tokens count together: whoever sends sixty a minute makes the page of another broken link say "too many requests", and
+stops no link that works.
+
+**Nothing happens to a message before it was accepted.** The acceptance is written once the provider's answer was read, a few
+milliseconds after the delivery that a fast server reports. `eventTime` in `states.ts` places every event after it, so that
+the log, the timeline and an export tell them in their order.
+
+**Text on a page is never paler than the brand allows.** `brandPalette` makes the text readable on the card, just, and on
+nothing else. So no text is dimmed, and everything stands on the card but the name of the brand, which has a colour of its own.
+
+**`/held` waits for Release 11.** The automatic messages a key's call can cause in Release 10 are confirmations, which count toward
+EM-079 and are refused beyond it. Nothing can be held yet, so there is no route, no tool and no hold; the two ceilings
+are stored settings that nothing reads.
+
+### 37.11 Reports and reputation
+
+**The day of a counter is the email database's.** It was the UTC day. "Today" in New York at eleven in the evening is tomorrow in UTC, so a report of today would have missed what was sent a
+minute ago. A figure can also be taken back later, on the day it was counted, so the zones an email database had are kept with when each ended (`previous_timezones`), and a moment
+always falls on the same day. Rejected: counters by hour, or by quarter of an hour for India and Nepal, up to 96 times the rows for the total alone, and breakdowns by language and domain that would
+still be cut at midnight UTC; refusing a change of timezone, which EM-003 allows.
+
+**One reader for every report.** A sending is a condition over the counters. Waves and variants are read for all kinds, and are null where there are none, so that Release 11 adds where a
+name is found and nothing else. The figures of a table carry their rates as numbers, and the whole carries each with its basis and a sentence: 117 domains with eleven sentences each
+would be 200 KB for an agent to read.
+
+**Null where nobody counted.** Whether clicks were counted is read from the content versions of the sending, not guessed from a zero.
+
+**A few complaints make "watch" and take nothing off.** B.1 says that a rate lowers the score from 3 complaints or 5 bounces only, and that 85 is healthy only while complaints are below 0.1% and bounces below 2%.
+Above those rates and minimums the penalties already bring the score under 85, so the second sentence can only be about figures below the minimums. The cause is listed with a penalty of 0, or the page would say "watch"
+without a reason.
+
+**Rates are compared in whole numbers.** `0.07% of 10,000` in floating point is above or below 7 depending on the figures. The guard acts "above" its limit, so exactly at it must be exact.
+
+**The last hour is left out by looking at its events.** The counters are by day and a message accepted a minute ago has no news yet. Those of the last hour are found by their events, whose key begins with the
+time, and taken off. Rejected: an index on `accepted_at` over 26 million messages for one page.
+
+**What is given up counts as undelivered.** "Not delivered an hour after acceptance, bounces excepted" includes a message the provider took and later failed.
+
+**The overall score has the DNS of the domains that sent**, each line at its worst. A domain added yesterday and not used yet lowers its own score alone.
+
+**The effect of a sending is the score's own judgement of it**: `harmful` where its complaints or hard bounces alone would cost 22 or 16, the rates at which the score leaves "healthy", `watch` for any smaller cause.
+
+**The guard on the transactional stream is a pass, twice a minute**, and not a check at each event: it stops nothing, so half a minute late costs nothing, and a receipt never waits for it.
+
+**A warm-up day holds messages by not taking them.** The queue passes over a domain whose volume is used, as it does over a paused one, and the messages keep their place and their time. Rejected: moving them to
+tomorrow. A campaign of 100,000 on the first day of a plan would be rewritten whole each night, and those moved after others of the same sending were claimed would leave in another order. The cost is that they are read past
+each second and at each message queued: 13 ms for 100,000 beside a million others, here and in PostgreSQL's official image. With them, a receipt is handed over within 283 ms at the 95th percentile, in place of 179.
+
+**The provider's refusals are given back to the day.** An hour of `429` would otherwise use up a day's volume with nothing sent.
+
+**A paused plan still holds.** Pausing means that the day comes again. If it let everything leave, "pause" would be the most dangerous button of the page, and a key may press it.
+
+**Whether a day advances is judged on seven days of the domain**, the window of the guard, whatever the stream: complaints come days after the message. A domain with a bad week repeats its day until that week is behind it.
+
+**A key may advance a plan and not end it.** Advancing stays within volumes that were chosen. Ending, or `advisory`, leaves nothing to hold the mail. A plan's volumes cannot be edited: end it and start another, which is a person's, and so is raising a volume.
+
+**The copy is a `ReplacingMergeTree`, marked in PostgreSQL.** Rows are read by their mark and never from a last position, since a transaction that began earlier may commit later. The insert comes first and the mark after, so a crash or a lost
+answer copies twice and never misses; the event's ID ends the sorting key and the last copy counts. That also carries corrections: a click found to be a machine's, a bounce that said nothing. The mark is only set if the row is still what was copied.
+Rejected: holding the rows locked during the insert, which would make a click wait for ClickHouse; ClickHouse's own deduplication of blocks, which needs the same rows in the same batch.
+
+**Copy, then delete, in one pass of one process**, so that a deletion never overtakes an insert. An erasure is closed ten minutes after the last row was seen gone, in case an insert whose answer was lost arrives.
+
+**An undone unsubscribe deletes its copy**, by the event's ID. The counter goes back, so the detail has to.
+
+**The event store's rows of email databases PostgreSQL no longer knows are dropped**, and their keys never given again, as for analytics (31.5): restored from an older backup, PostgreSQL would hand an old key to a new email database.
+
+**Detail shares the slots of analytics queries** and their limits of time and memory, so that a chart of emails cannot starve the rest.
+
+**Detail counts events and not messages.** An outcome is one event, so counting them is exact but for a delivery that only a click or a complaint proved. Rejected: counting each message with any event that implies one, as the
+counters do. By day it counts a message accepted on Monday and clicked on Tuesday and Friday three times, and over ten months of two million messages it needs more than the 768 MB a query may have.
+
+**A share is never above the whole.** A figure counts on the day it came, so twelve people may unsubscribe on a day when three messages were delivered. `value` is null and `says` tells why: 400% is no rate, and moving the
+outcome to the day its message left would change figures already reported.
+
+**A timezone changes a second after it is set.** Whoever is counting at that moment reads the old zone, and a correction made later must find the same day.
+
+**When a warm-up ends is estimated with the receipts of a usual day** taken off, the mean of seven: on a domain that sends 700 of them, a plan of 100 a day leaves nothing for a campaign, and "tomorrow" would be false for weeks.
+
+**The event store keeps the ID of a contact who was deleted**, and erasure deletes its rows. EM-021 keeps the counts, and the ID is random: once the contact is gone nothing says whose it was. Rejected: deleting the rows
+with the contact, which would take them from sendings whose reports still count them.
+
+**A store without the table says so once** and is asked again every fifteen seconds, like one that is away. Rejected at the time: creating the table outside the baseline, which 35.2 rules out. The one upgrade in place now does it (37.20), so what is left is a store that refuses the table.
+
+**Test databases of ClickHouse are created again when the baseline changed.** The migrator records a version, and the baseline is edited in place (35.2), so a test database would have kept the old tables.
+
+### 37.12 Outbound webhooks and notifications
+
+**Message events come from `writeMessages`, not from the history.** Every outcome of a message passes through that one function with the
+row before and after, so the difference says what is new: a bounce heard twice is one event, and a hard one after a soft one is another.
+`recordMessageEvents`, which piece 5 had offered, knows neither the person nor the list, and holds rows that are no outcome. Clicks are the exception, since each is an
+event: they are told where they are written.
+
+**What is told of people is kept until their transaction ends** (`announce`), then queued in one statement, as the day's figures of the lists are.
+An import writes one transaction a contact, with several events each. On a busy machine the cost was within the noise: 4.5 to 6 s for 1,000 contacts with a webhook of
+all events, 5 to 8 s without; 58 to 71 µs a message without, 75 to 83 µs with.
+
+**An import, a batch and a bulk action cause the same events as one contact.** Rejected: leaving them out, as some services do. The receiver keeps a copy of who may be
+written to, and a bulk unsubscribe it is not told of is mail to somebody who left. `source` tells them apart, and an endpoint chooses its events. The price is that
+what follows a large import waits behind it in that endpoint. A lane for urgent events was rejected too: a second endpoint is one, already.
+
+**The log has no foreign key and four indexes.** It grows with the mail, so a cascade over millions of rows would hold the request that deletes a webhook, and each insert would
+check and lock the endpoint. The claim joins the endpoint, and `forgetOldDeliveries` empties what is 30 days old and what has no endpoint, which it finds by one index lookup for each. The index by contact went:
+whatever names a person has the hash of the address, and a contact holds the hashes of its former ones. The one by hash is a hash index, less than half the size of the other.
+A row is 585 bytes and its indexes 225.
+
+**One queue, one claim, a share for each endpoint.** `claimSql` takes at most eight for each endpoint, one while it fails, and a hundred in all, those with the fewest
+under way first. It reads each endpoint's own part of the index, so 500,000 rows waiting for a dead one cost another nothing. A failure holds the endpoint's slot for a second, so
+that a program that is down is not asked for its backlog at full speed, which would use up the nine attempts of each. One endpoint that answers at once is sent
+about 330 a second. Rejected: a lane for each endpoint, as the message queue has for each connection. There is no quota to pace, and nothing to order.
+
+**A test and one sent again are rows of the same queue**, due at the epoch: before the others, and while the endpoint is paused or disabled, which is when somebody
+wants to know whether the receiver works. So nothing leaves on the path of a request, and what will hold webhooks back after a restore has one place to be.
+
+**A delivery sent again keeps its ID**, and is the same row. A receiver that has it drops it, which is what the ID is for. Rejected: a new delivery that names the first, for which the
+schema had a column: whoever presses the button because a program lost its answer would have the event twice.
+
+**While an endpoint is paused or disabled, its events wait.** FD-034 does not say. Dropping them would make a pause for maintenance a loss nobody sees. They are kept no longer than a healthy
+endpoint's log, 30 days. A key can pause and not resume, as for a connection, since 7.2 does not list it.
+
+**Three days are counted from the first failure since the last success**, and an endpoint is disabled by a failure and not by a clock. So one with little traffic whose only event failed is disabled at the next failure, days later.
+Resuming and a new address start the count again.
+
+**Every answer but a 2xx is retried, `410` and a redirect included**, as FD-034 says. Some services take `410` for "stop": a proxy whose upstream is gone answers it too.
+
+**The status is the answer.** A body that is slow, endless, cut or a bomb is read up to 2,000 bytes within the same eight seconds, and a `200` before it is a success.
+
+**Filters leave alone what they do not name.** A limit to one list applies to subscriptions and messages; `contact.created` is about no list and comes if it was asked for. Rejected: refusing whatever has no list,
+with which a limit to a stream would silence every subscription of the same endpoint.
+
+**Name resolution is the operator's**, as for Slack (21.6): an exact list of origins, and no look at where they lead. A block list of private addresses would refuse the most useful receiver, a program beside Inlet, and
+can be got round between the look and the request. Plain HTTP is accepted to this machine only, for trying it out.
+
+**Names for signatures.** `v1=<hex>`, several separated by commas, over `id.timestamp.body` with the secret as it is shown, `whsec_` included, so that nobody has to guess whether to decode it. The lines that verify one are taken from
+`EMAIL.md` by the tests, so what is documented is what is proven.
+
+**Slack: `notices.ts` is the only caller**, and an incident the only source, with `resolution` saying which end of it is announced (the column analytics had, `analytics_resolution`, whose name stays in the database: 37.20). Deleting a connection or a webhook closes its incidents
+in silence, since nothing works again. What is muted is stored, not what is announced, so that a kind a later release adds is on. What looks like an address in a provider's words is taken out when the message is written.
+
+**The guard of the transactional stream has its own kind, `email_transactional_guard`.** EM-123 has `email_sending_paused` for the guard, and that one pauses nothing (EM-261).
+
+*Found by the review of this piece:*
+
+**A refusal that lasts is announced once, whatever the account's check says.** A provider can refuse every message while its account looks well, as Resend does with a `403` that names no domain. The check of every 15 minutes
+then ended the pause, the next message began it again, and Slack was told twice each time. As for a domain, a check nobody asked for ends only what a check found; otherwise it lets one message try, and that message ends the
+pause when it is taken. A check a person asks for, and a new credential, still end it at once.
+
+**What comes and goes is one thing.** A quota of any 24 hours frees a little at a time, so the connection truly works and stops every quarter of an hour. When a condition had ended within the hour before it began again, its next
+end waits half an hour in the queue, and is taken back when it begins again: a day of it is four messages, not two hundred. The first end is told at once, since most troubles come once, and so is an end a person made and
+another cause. Rejected: telling every end late, and a figure of flaps in the message. Domains are left out: piece 9 looks at them again later each time.
+
+**A click that waits is deleted when the person withdraws their agreement** (EM-251), in that transaction. The log of what was sent stays its 30 days, as the PRD says; but an endpoint that was paused would have been told of an
+individual's clicks weeks after they had said no.
+
+**The claim's inner `limit` is a constant.** PostgreSQL takes a `limit` computed from a column for a tenth of the table. Beside a million waiting rows it put the claim above `jit_above_cost`, and the official image compiled it at
+each look: 214 ms in place of 0.2, up to fifty times a second. No measurement on a developer's machine showed it, since the local binaries have no JIT; a test looks at the estimated cost instead.
+
+**An address is stored as it is asked for**, so that `https://listed.example\@other.example/` is not shown as something else than where it goes.
+
+### 37.13 Retention, erasure and restore
+
+**Retention: batches of a thousand, a pause as long as each took, and never a wait.** Rows are taken with `skip locked`, so the pass waits for nobody and nobody for long. Each email database has its turn after each batch,
+so one that lowers its retention does not hold back the others. Beside a campaign, among two million messages, a day (67,000 messages, the content of as many, 200,000 events, 67,000 batches) went in 6 seconds, with transactional
+requests answered in 11 ms at the 95th percentile. Rejected: a nightly window, which a deployment of several countries does not have; partitions of `email_messages`, which the log, the queue and the reports would all pay for.
+
+**Months of events are dropped once every email database is past them, and rows deleted before that.** The months are shared and the retention is each database's. `DROP TABLE` needs the parent for an instant, so it gives up after half a second and is tried a minute later;
+`DETACH … CONCURRENTLY` is refused by PostgreSQL while there is a default partition.
+
+**A message whose batch may be repeated keeps its content, even when its own outcome is known.** A batch is made again whole or not at all (EM-224). At 0 days, one member settled early would otherwise have left the others in doubt for good.
+
+**Records of batches go after seven days**, as provider events do. Nothing reads them after one.
+
+**The fact that a contact received a sending is written again when its message goes** (EM-142), with `on conflict do nothing`. Release 11 writes it when it stages; this costs nothing and makes a gap there harmless.
+
+**An erasure finds a person, not a row.** The contact who has the address, else the one who had it, with every address Inlet can tell was theirs: former addresses are kept as hashes, and found in the clear in the messages and suppressions that still have them.
+A former address somebody else has now is that person's, and is left. Messages to the address asked for go whoever the contact was then.
+
+**Texts are searched for the address**: notes, incidents, the reasons of connections and domains, names of files, activity. They hold none by rule, and a provider's words break rules. The match is of the whole address, so
+`ada@example.com.au` stays. Not searched: the content of messages to other people, as for `clientContext` (AN-183). A user ID is not looked for in texts, since one may be `1`.
+
+The address is found as it is written in a text: in capitals, with its domain in its own letters, inside a link (`ada%40example.com`), between quotes, and in base64. `o'ada@example.com` is somebody else.
+
+**Rules of segments that name the address are rewritten**, as RC-100 does in a config database: they hold for whom they held without that person, and for nobody more (EM-063). `not_contains` left out `dada@example.com` as well; while such a
+contact exists the rule becomes nobody, since `exists` would have written to them. Rejected: naming those contacts one by one, which an `any` group cannot say.
+
+**A label that names the address gets a name of its own**, `customer [erased-4f2a81c0]`, on the messages and on the counters together, so that every figure stays. One word for all would have merged the labels of two people.
+
+**The example of a template's value is cleaned, and what a template says is not.** The first is data somebody pasted; the second is the team's, published, and may be the address readers answer to. The same holds for senders, webhooks, and the attributes, tags and
+consent notes of other contacts. The preview and the answer say so.
+
+**A test made of a contact is that contact's.** It goes to a colleague with the contact's name and attributes in it, and neither the address nor the contact of the message said whose they were. `shows_contact_id` does, for a deletion as for an erasure.
+
+**What is copied from a message is read again once the address is held.** A message sent again was read, the person erased, and the copy written with all it said. The erasure and the copy now take the lock of the address, and one sees the other.
+
+**Imported files are read, and deleted when they name the person.** Rewriting the file was rejected: it is there to be read again for seven days at most. An import that runs stops.
+
+**What an idempotency key protects is kept, unless the key itself names the person.** Deleting them all would let a retry of that hour write to somebody who has just asked to be forgotten.
+
+**The ceilings of a key forget the hash and keep the count** (EM-079), or a key could erase and write without end.
+
+**Events nobody could match lose their payload once they are dealt with.** An erasure finds an event by its message; one without any could be found by nothing. Those still waiting are processed first, since one may say that the address bounced for good, which has to outlive the erasure.
+
+**A message is written only while its contact is there.** A request read the contact, the erasure took it, and the request then wrote the first name into a message. `queueMessage` now holds the contact, and the transactional route begins again once without it.
+
+**An installation ID lists no email database, and an address lists no other.** FD-033 has the preview list every database; one where the answer can only be zero would be noise, and an erasure selecting it a promise.
+
+**The user ID is offered, not added.** An address may be shared by two email databases with two user IDs. Each is its own erasure, with its own confirmation.
+
+**The hold is a condition on what leaves, in one place** (`releasedSql`): the lanes of the queue, the batches in doubt, the webhooks, the queues of events. Rejected: not starting the workers, since the interface, imports and public pages must work, and each email database is
+released by itself; pausing the connections, which a person could resume without knowing.
+
+**What was staged before the restore is told by time.** The first start under a label notes it, before a request is answered; a restart does not move it. What was accepted since leaves at the release. Marking everything `unknown` at the start was rejected: an operator who set the
+variable by mistake would have lost a queue.
+
+The time is made to tell them apart whatever the clocks say: a restored machine may be hours behind the one that made the backup. What is accepted under a hold is dated after `hold_since`, or it would have become `unknown` too.
+
+**A label says nothing in another PostgreSQL database than the one it was written in** (`hold_labels_in`, the OID). The guide lets the label stay in `.env` after a restore, so the next one finds it there, and a tired person starts Inlet with a label
+that was released: everything would leave twice, in silence. `dropdb`, `createdb` and a dump make another database, so it is held again. A snapshot of the volume does not, which the guide says. Rejected: the system identifier of the cluster, which
+`pg_upgrade` changes and a restore beside does not. A label changed before the release counts as another restore, since nothing tells the two apart.
+
+**The label is written last.** Batches of 500 messages become `unknown`, each in its transaction, and the release is the transaction that finds none left. Broken off, it goes on; 49,000 messages took two seconds.
+
+**No batch in doubt is repeated after a restore, not even under its key.** The answer that the backup does not know may have been a refusal, after which the same messages left in another batch.
+
+**The release waits for the providers' lists**, read whole when the server starts, and has them read again. It does not wait for a provider that cannot be read: the page says so, and mail would otherwise hang on it. The hold also stops Inlet from taking events out of an SES queue:
+somebody who tries a restore on another machine must not empty the queue of the real one.
+
+**Webhooks that waited leave after the release**, although some may have left before. They have the same ID, which is what it is for, and dropping them would lose the others.
+
+**An import that was asking people to confirm is stopped by a restore.** It would ask again those it asked after the backup. One that asks nobody goes on: it writes the same thing twice.
+
+**A key cannot send again what a backup brought back** (`restored_from_backup`), what was in doubt in it included, since section 11 leaves it to a person. Any message in doubt asks for `mayReceiveTwice` (EM-226), which the route lacked.
+
+**Slack is not held.** What waited for it in the backup goes a second time to a channel of the team, for every type of database, and holding it would hide the news a restore makes.
+
+**Removing the variable lets everything leave.** The alternative, a hold that outlives its variable, has no way out for an operator without an Admin. The log warns, and so does the guide.
+
+### 37.14 The interface: People
+
+**One parameter says what is open.** `?tab=people&panel=contacts&open=ctc_…`: the prefix of the ID says whether it is a
+contact, a list, a segment or an import, over whichever panel led there, so that Back returns to it. Rejected: a
+route per screen, since every other database page keeps its place in the query.
+
+**A search is not in the address of the page.** It is often somebody's address, and a page's URL reaches the log of the
+proxy on a reload. It is kept in memory for the way back from a contact. The filters are in the URL. For the same reason the
+CSV export, a plain link, follows the filters and not the search, and its menu says so.
+
+**The page that adds a contact looks for it first.** `POST /contacts` updates an address it knows. In a form called
+"Add", that would overwrite somebody's name in silence.
+
+**The words of a conflict are the interface's.** The API answers a program: "send `moveUserId: true`". `errorText` says the
+same to a person for the few codes concerned, and the other contact is a link with its address.
+
+**A bulk action is asked for its number as soon as it can be read**, and the number is on the button. The dialog asks for
+the batches one after the other and keeps the last cursor, so "Go on" repeats the batch whose answer was lost.
+When the segment or the list changed on the way, it does not offer to go on: the rest is a new question.
+
+**Leaving a field commits nothing.** A tag typed without Enter became a chip when the field lost the focus: the page moved
+under the pointer, and the press that had left the field was lost. What is typed is now counted when the form is
+sent (`tagsOf`).
+
+**A segment is edited as text and read back by `readSegment`.** The check of the server runs in the page, so a mistake is
+at its rule while it is typed; what only the server knows comes back with the same paths. A rule the form cannot give
+back exactly, such as `one_of` with `"3"` and `3`, is shown as it was written and kept. Rejected: converting it, which would
+change whom it selects. Goals are not offered, since none exists before Release 11.
+
+**The words of a `status` column moved to `@inlet/shared/email`** (`import-statuses.ts`), unchanged. The page shows what each
+word means before the start, and a second table would drift.
+
+**Everybody would be subscribed: said before the start, with the columns that are not read.** A column whose name may say who
+left ("State", "Left on", "Désabonné") gets a stronger sentence. The name is a hint, not a decision.
+
+**The code of People loads when it is shown.** `LazyPanel` wraps it, and answers a chunk that an upgrade removed with a
+button to reload. `packages/shared` now declares `sideEffects`, without which one import of the segment check brought
+the compiler and the HTML parser. The page every user loads went from 298.5 to 298.0 KB gzipped; People is 42 KB. The SDK builds to the
+same bytes with and without `sideEffects`.
+
+**Leaving with unsaved changes asks first (EM-405), so the interface has a data router.** `AskBeforeLeaving` (`components/unsaved.tsx`)
+stands in the segment editor, a list, the fields of a contact, the columns of an import, pasted rows and a bulk action that runs. It covers
+links, tabs, the back button and, in the browser's words, a reload. React Router blocks a move only under `createBrowserRouter`, whose
+one route holds the `<Routes>` that were there. It costs every page 17 KB gzipped (315.6 KB). Rejected: catching clicks and `popstate` by hand,
+which misses a way out each time one is added, and asking only on a reload. A save or a deletion passes `settled` to `go`, and is not asked.
+
+**Two people at once: only what one changed is sent.** The fields of a contact and of a list are compared with what the form was
+opened on, not with what was read since: an attribute the backend added meanwhile was read as one that this person had removed, and deleted. The rules
+of a segment are one value, so before they are saved the stored ones are read again: when they changed, the page says so and offers to read
+theirs or to replace them. `PATCH /segments/{id}` has no revision; the moment between the read and the write is left open.
+
+**One press, one act.** `useAct` wraps every mutation of People: a button shows that it is busy a moment after the press, and a
+double click made two lists, or told somebody that a deletion under way had been refused. **A bulk action stops when its page goes**: it went on
+unseen after the back button, though the dialog said that it would stop.
+
+**The keyboard keeps its place.** A dialog gives the focus back to what opened it, which Radix does for a `DialogTrigger` only; it
+is corrected in `ui/dialog.tsx`, for every dialog of Inlet. What removes a line gives the focus to the button that adds one, what adds a line gives it to the line, and the way
+back from a contact to its row. `ui/tabs.tsx` drops the second of the two events Radix sends for one click, which made Back need two presses.
+
+**Tables scroll in their panel on a phone**, as elsewhere, except two: where columns are mapped, the choices must be seen, so the
+samples went under the name of the column; and a segment without its rules is only a name, so they go under it.
+
+### 37.15 The interface: Delivery and Settings
+
+**The first-run path is a list read from what exists** (hub 5.1), not a wizard. Connect, hear news, prove a domain, create a sender, choose the streams, see a message arrive: `setup-steps.tsx`
+works out from the connections, the domains and the senders which are done, and shows the one thing to do now. Once a stream leaves through a provider it is one line, and it goes with the first news of a message. DNS takes hours,
+so whoever begins is often not whoever ends, and a wizard would have to remember where it was. It stands on Health, Connections and Domains.
+
+**Nothing in the interface knows a provider.** The form, the steps to a credential (`credentialSteps`), the permissions, the policies, the names of what is created, how to use a template (`templateSteps`) and the help
+are drawn from `GET …/providers` and `setup-events` (EM-216). A field that setting up events fills in is marked `bySetUp`, and a new connection does not ask for it. The regions of a provider are proposed and
+not imposed: it adds some, and the pattern decides. A small table says for the code of a reason which card of the page puts it right; a code that is not in it shows its sentence without a button.
+
+**`canStoreCredentials` and `canStoreSecrets` came to two answers.** `encryption_key_missing` was known only once somebody had pasted a credential and pressed Connect. The two booleans say it
+before anything is typed, with the command that makes a key for whoever runs the server, and one sentence for whoever does not. Rejected: trying a write to see, and `/v1/health`, which is public.
+
+**DNS records are blocks and not a table.** Each has a whole name, a short name and a value, every one shown whole and with its own button. In a table a DKIM value is cut, and what is
+cut cannot be compared by eye with another console. The page reads the domain again every five seconds while something is missing; the server looks at the DNS on its own intervals, and
+nobody's page makes it look more often.
+
+**The score is shown as the subtraction it is.** From 100, each cause with what it took and what to do. Rejected: a gauge, which says how bad and not why.
+
+**A form of the page says what stays at the provider before a deletion, and the page after it.** Before, from the deletion impact of the email database, by the ID of the connection: two of one name are common, and naming the
+queue of the other, for a person to remove, would have cut its events. After, from the answer.
+
+**A pause asks first and says what it stops.** EM-203 refuses new requests while nobody can say when the connection goes on, receipts included, and a Creator who pauses cannot resume. The page used to say that nothing is
+lost. It now says how many messages that were accepted wait (`waiting`, counted to 10,000 by the queue's indexes, about 9 ms at that figure) and that the rest is refused. When they will have left is said of a sending (EM-227, Release 11) and of a
+warm-up, and not of a paused connection, whose end nobody knows.
+
+**What cannot be taken back asks first**, the next day of a warm-up included. **One press is one act** even when the answer is quicker than the second click of a double click, which used to press Resume where Pause had been: `useAct`
+drops a click whose `detail` is above 1.
+
+**A field follows what is stored until somebody edits it** (`useEdits`), and a save sends what they changed. Three figures of retention sent together undid what a colleague had saved meanwhile.
+
+**The secret of a webhook belongs to the page of the webhook.** The creation leads there, so that a reload loses the secret and not the place: the form used to come back empty, and made a second webhook. The page shows how the
+secret ends and offers to rotate it.
+
+**What to create in the DNS is one list**, the proposed DMARC record included: whoever has the registrar's console open should not have to find it further down. What was found is folded away.
+
+**A shorter retention asks first.** It deletes for good within a day (hub 8.1). The question names what goes.
+
+**One question about unsaved work at a time.** React Router holds one blocker: with two `AskBeforeLeaving` on a page the last one drawn wins, and the question about a webhook's secret was never asked, because the form
+under it had nothing to lose. A page with several forms gathers them into one.
+
+**The settings left the page's own bundle**, with their code loaded on demand like the groups.
+
+**The end-to-end server is started with `--import e2e/server-fakes.mjs`**, which points the real adapters, the DNS questions and the check of a link domain at local ports where a test starts the fakes of
+`apps/api/test/setup`. The command line of `scripts/e2e-server.mjs` is the only way to it: no variable of a deployment can redirect a provider (EM-207). Rejected: a setting for the origin of a provider, even one refused in production.
+
+### 37.16 The interface: Messages
+
+**A block is its Markdown in a plain field.** What is typed is what is stored, so nothing can be lost between the blocks and the Markdown view, and the browser brings spelling, dictation and
+the screen reader. How it looks is beside it, made by the server's renderer. Rejected: `contenteditable`, whose markup differs in each browser and has to be turned back into Markdown at every key; an editor
+library, 60 to 150 KB with a document model of its own, between which and EM-403's blocks a translation could drift. A toolbar writes the marks, tags and conditions at the cursor, through the browser's own insertion. In a block, the fields of text have no frame of their own: the block has one, and boxes in boxes hid the words.
+
+**Everything dragging does has a press that does it.** Up, down, into the block above and out of it are in a menu, and Alt, Shift and an arrow move the block one is in. The step goes through every list as it is read, so a block
+can reach any place by the keyboard. After a deletion the focus is on Undo.
+
+**Undo is the editor's own, for every act and in each language.** It was the browser's at first, with a button after a deletion. But the browser knows one field: after a copy, a move, a paste or a case removed from a condition, Ctrl+Z took a letter from
+the text one had typed in before, perhaps out of sight, and left the act. The body is remembered before each act (`History`, `lib/email-blocks.ts`), typing being taken back up to its last pause, and the cursor goes to what changed. A body shares what
+did not change with the one before, so 200 of them weigh little. The Markdown view keeps the browser's, which is right for one field. Not remembered: subjects, which the browser undoes, and what a page reloaded.
+
+**What is pasted is read from its HTML** (`lib/email-paste.ts`). The plain text that Google Docs and Word give beside it has no links, no headings and one line break between paragraphs: an announcement written there lost its links without a word. The HTML is parsed
+as an inert document and only blocks come out of it, with addresses of the four schemes of EM-408, so it brings nothing that could not be typed. HTML with nothing but looks, as an editor of code gives, is left for its plain text, which is Markdown. Pictures kept
+by the other program are left out and counted out loud. Rejected: a library, for what 150 lines do.
+
+**Leaving saves first** (EM-405). A question after each sentence, about what the next second would save, teaches to press "Leave and lose it". It is asked when the save fails or takes more than 0.8 seconds, and the page goes on by itself when it succeeds meanwhile.
+What was refused for a reason that passes (no network, a server that restarts, a session that ended) is tried again every ten seconds, when the network is back and when one returns to the window; it is said in a corner too, since one writes far
+below the title. A session or a database that cannot be read again leaves the page as it is: it used to take the editor away with what was in it.
+
+**What is on screen is never replaced by an answer.** A save answers the content in its canonical form; writing it back would move the cursor. The editor keeps what was typed and the revision. It is replaced only when somebody asks
+for the other version, or when nothing is being typed and a colleague saved. Tested: Markdown being typed, which is not yet a block, stays as it is.
+
+**A conflict offers four ways, and compares first**: read theirs, keep mine as a copy, replace theirs, or go on reading. A save refused as old whose content is the same as ours is our own, its answer lost, and is taken for a save.
+
+**The previews are pages without a script, in `<iframe sandbox="">`, and with a policy written before them.** The sandbox alone lets a page load pictures and fonts, and follow a link inside the frame. The policy, first in the document so
+that nothing the message holds precedes it, allows no request but the pictures asked for; every link asks for a new window, which the sandbox refuses. Rejected: `allow-same-origin` with a listener on the clicks, which trusts the
+content with the origin of the interface.
+
+**The dark preview rewrites the media query.** A frame takes the theme of the reader's system and cannot be told another in every browser. `prefers-color-scheme` becomes a condition that holds or does not, in the preview only.
+
+**A word wider than a message is broken** (`word-break: break-word` on the two cells of the layout). A table grows with what cannot be broken: an address written out in a text widened the whole message past a phone, and past the 600 pixels of EM-404.
+`overflow-wrap` alone does not shrink a table. Not yet seen in the clients of EM-404, as the rest of the layout.
+
+**The address searched in the log is in memory**, as in People (37.14), and the filters are in the address. What is searched is chosen by hand (address, user ID, message ID, provider's ID), since a user ID may look like any of them; only an ID that begins
+with `msg_` is recognised.
+
+**The key of a template is changed on a page of its own**, not autosaved: it breaks the code that uses it at once. The question says when it was last used, and that the ID goes on working.
+
+**The code samples are run by a test as they are printed.** They use `delivered@test.inlet` and an environment variable for the key. What a key can do while key sending is off is said there, where whoever meets the question is.
+
+**`onTestConnection` in the Overview, and the two additions to the preview.** A Viewer may not read connections, and must still be told that nothing is delivered. A brand and a confirmation could not be previewed before they were saved, or with
+the name of their list. Rejected: saving a hidden draft of each.
+
+**The link from a user ID to a contact is a route of the project, asked apart**, so that a profile never waits on it. It needs no role in the project: it answers only from the email databases the caller may open, and an empty list otherwise, so that it tells nobody that
+a project exists. It never holds an address.
+
+**What a request wrote is kept beside what was made of it, on the message** (EM-422). A message with inline content has no content version: its compiled content is on its row. The source joins it there, so that retention, an erasure and the first
+outcome of a secret message, which empty that column, take it with no rule of its own; with `storeContent: false` it is never written, not even while the message waits. A message sent again carries it on.
+Its cost is the text once more, in each language given, for as long as the content is kept. Rejected: the source on `email_content_versions`, which live as long as the database (EM-253) and are never of an inline message, so that it would have needed a deletion of its own;
+making blocks again from the compiled content, which has lost them. A message sent with a template leads to the template, whose versions have the source; when the template was deleted, its content was deleted on purpose, and the refusal says so.
+The values become expected values with the types they had and empty examples; a time needs a valid one, so it is fixed. What the backend wrote in the text itself cannot be told from the team's words: the dialog and the documentation say to look for it.
+
+**What a page weighs** (gzipped): the script everybody loads 318 KB, 2 more than before email's Messages; Overview, reports and log 15 KB; the editor with the Markdown parser, the checks, undo and paste 36 KB and the other pages of templates, brands and media 12 KB,
+both on demand. The words of the 18 languages are not in it: the server has them.
+
+### 37.17 Loose ends
+
+**JIT is off for Inlet's connections.** PostgreSQL decides to compile a query by its estimated cost, and beside a long queue that has little to do with the work. Measured on `postgres:18-alpine`, with 2,100,000 messages of which 700,000
+waited, all held back by a warm-up or a pause: the claim was compiled at every look (105 functions), and so was the score (125 functions, 19 to 54 ms of each read). The webhook claim with its limit computed, as it once was, took 21 ms compiled and 0.4 without, beside a million waiting for one endpoint. None is
+compiled now. The constant limits of 37.12 stay: they are right by themselves.
+
+- *On connect, and for the role.* `createDb` says `set jit = off` in the pool's `onConnect`, awaited before the first query. Behind a pooler that shares connections by transaction it reaches one of several: through PgBouncer with four
+  server connections, one had it. So `runMigrations` also writes it for the role, in this database alone, which reached all four. Each covers what the other misses: a role that does not migrate, a connection that was open before.
+- *Rejected*: the startup option `-c jit=off`, which PgBouncer, and so Neon's pooled address, refuses with `unsupported startup parameter`; `set local` in the statements concerned, which must each be found first; `alter database`, for which one must own it; a line in
+  `docker-compose.yml`, which a managed server does not read.
+- *A refusal keeps nothing from starting.* The setting for the role may be refused, or written by two starts at once, of which PostgreSQL fails one. The log says so once, at startup.
+- *Nothing relied on it.* The local servers have no JIT (`pg_jit_available()` is false), so every budget of the other capabilities was measured without. Of their largest reads one was compiled, the crash overview over 1,800,000 rows: 1.52 s with, 1.55 without. The timeline, the
+  count and the search of 500,000 responses never were. PostgreSQL 19 has it off by default.
+
+**A lost connection to PostgreSQL ends its query, not the process.** Nobody listened to the errors of the pool's connections, and Node ends a process for one: a restart of PostgreSQL restarted Inlet, and so would a connection
+lost during `set jit`. `createDb` listens, on the pool and on each connection, for one lost between two queries of a transaction. The query says so to whoever asked, and the next opens another connection.
+
+**The queue looks less often at what is held back.** With 700,000 marketing messages held by a pause or a warm-up, finding that none may leave read them all, each second and at each receipt: 80 ms on `postgres:18-alpine`, and 0.35 to 1.7 s in a table of 2,100,000.
+A bulk lane that finds everything held comes again after twenty times what the look took, thirty seconds at most, or at once when what holds the messages changed: a domain resumed, a day of warm-up begun. That is about a twentieth of one processor whatever the length of
+the queue; a look in between takes 5 ms. Receipts have a lane of their own, which never waits for it.
+
+- *What it costs*: the first marketing message of another domain may wait those seconds, while the others are held. It leaves at the usual pace after that.
+- *Rejected*: an index by domain, one more entry at each insert and each change of state of every message, for a queue that is rarely held.
+
+**A form that cannot be read is the sender's mistake on every upload.** `lib/multipart.ts`: `readUpload` for the routes that hold a file in memory (screenshots, through a key and through a hosted form, logos, the media library), `fromForm` around the stream of an import. All but the media library
+answered 500 to a form cut short, without a boundary or with two files, and to a JSON body. Only what the form itself throws becomes a 400: an object store that fails in the middle of an import stays a failure of the server.
+
+- *One answer for a second file.* The library's own depended on when it came: `413` with its words when it followed the first, and an import kept the first and said nothing of the second. An import now reads the form to its end before it keeps the file.
+- *An empty image, or one cut short after its header, is `unsupported_image_format`.* Both answered `500 upload_failed`, which tells an application to send the same bytes again.
+
+**The activity of a config database has the index its reads ask for**, `(config_database_id, id)`: they go by the identity, never by the time. It was `(…, created_at desc, id desc)`, which nothing used: for a database quiet since 100,000
+entries of others, a page read and threw away those 100,000 (5.6 ms, 1,023 buffers), and reads 51 now (0.04 ms, 13 buffers).
+
+**What a link gives back is bounded, ten times an hour; leaving never is.** Whoever holds a link could leave and return without end, a consent record each time. An undo counts, and so do a list joined and an agreement to tracking in the preference centre, since the same loop runs through its form.
+
+- *By message*, the unsubscribe and the preference link together. By address, somebody with an old forwarded message could keep the person from returning through their own; by token, the two links would double the count.
+- *In memory*, as every limit of these pages (hub 7.1). A restart forgets it, which costs ten records.
+- *A form that does both is saved in part*: past the bound, what it leaves, refuses or says of the person is written, what it joins is not. The preference centre comes back as it now is, with `429`, "too many requests" and how long to wait. Refusing it whole would refuse to let somebody leave.
+- *Nor does any other limit refuse to let somebody leave.* The preference centre was limited for each address, its button "Unsubscribe from everything" included. Leaving, everything or a list, is now neither counted nor refused there. Past that limit a form that also changes something else is saved for the lists it leaves alone.
+- *The page says the true wait*, "Wait 55 minutes, then try again." One string more in 18 languages, whose minutes `Intl` writes with their plural.
+- *The hour is not the time of day*, but the clock of the process: somebody who sets the server's back would otherwise refuse an undo until it caught up.
+
+**The answer of a Slack webhook is cleaned before it is kept.** One with a null character could not be written as the reason, so the message stayed due and was sent again each minute, and the rest of its batch waited. Found by looking for the class; no other worker keeps a
+text from outside as it came. No other computed limit and no startup option was found in the older capabilities.
+
+### 37.18 The acceptance audit
+
+`docs/plans/email-release-10-acceptance.md` has every criterion and requirement with its evidence. Three defects came out of it.
+
+**The ceiling of a key is counted again only once nobody was added for ten seconds.** The figure is kept in memory, and read again
+from PostgreSQL when it reaches the ceiling, because a request that failed leaves it too high (37.5). That read does not see what other
+requests have not committed yet, so a burst of forty at once let a few more people through: 12,004 for a ceiling of 12,000. Adding
+somebody now puts the count off. Rejected: a lock for each key, which would make every message of a busy backend wait for the one before.
+
+**The bound on sending domains is the operator's**, `INLET_EMAIL_DOMAINS_MAX`, as EM-007 says of every bound it names. It was a constant.
+
+**A transactional request can name a version of its template** (EM-421). `version` was in the PRD and not in the route, which ignored it
+and sent the latest. The answer to the same mistake elsewhere was considered, refusing every field a body does not know: the other routes
+ignore them too, and a client that sends one more than this version knows would break.
+
+**The probes read what they check against.** The routes come from the OpenAPI document, the error codes and the tools from the PRD itself:
+a route, a code or a tool that is added without its line in the test fails it. Release 11 moves the names of its tools out of `LATER_TOOLS`.
+
+**Every route a key may call is reached by a tool, and a test says so** (EM-154, FD-021). The audit found ten operations without one. Three became tools: `delete_email_brand`, `update_email_media`,
+`set_email_return_path`. The others are an argument or a part of the answer of a tool that did the same work already, because each tool in the list costs every agent that reads it: `delivery` of
+`check_email_content` for the rows of the pre-flight, `copyOf` of `save_email_segment`, `readSuppressionList` of `check_email_connection`, `sendConfirmations` of `import_email_contacts`, and the link domain, the
+labels and the figures of a restore in the answers of `list_email_domains`, `list_email_attributes` and `get_email_database`. The acceptance test reads every request the tools make as a route of the
+OpenAPI document; one that no tool reaches needs a line with its reason. Rejected: comparing the paths written in the sources of the tools, which proves neither that they are asked for nor that they answer.
+
+**`import_email_contacts` is annotated as destructive**, all of it, since an annotation belongs to a tool and not to a call, and a call may write to many people (EM-156). A client that asks before such a tool
+now asks for the upload too. Rejected: a tool of its own for an import that asks, which would repeat its twelve arguments.
+
+**Batches and bulk actions renew the planner's statistics, as an import does.** Until PostgreSQL has gathered them, up to a minute later, it plans for the tables as they were and compares every contact with every
+other: 3,000 new contacts took a count past its 20 seconds. `contactsWritten` renews them once 1,000 contacts and a tenth of the table were written, which is autovacuum's own share, so that a
+million contacts sent a thousand at a time do not pay for a thousand analyses. A table that is being vacuumed is left alone, and a failure is logged and changes no answer. Rejected: writing that one count so
+that its plan depends on nothing, which was tried and works, but leaves the filter by tag, the segments and every later query with the same fault.
+
+### 37.19 The last verification: load, Docker, the real Amazon SES
+
+**Marketing and service messages leave at 400 a second at most, every connection together** (`pacing.ts`). Without a pace, as on the test connection, the reference campaign left at 1,444 a second on 2 vCPU,
+and took the processor of everything else: a receipt was answered in 138 ms at the 95th percentile beside a page of the interface a second, and in 2.3 s with 300 config fetches and 30 crash reports a second as well, which themselves took 1.3 s. Hub 9.3 asks for
+300 messages a second and that the rest keeps its budgets. With the pace the same campaign takes four minutes in place of one, and all of them hold. Receipts are not in it.
+
+- *Shared by the connections*, since they share the processor: two campaigns at once leave at 200 each.
+- *Counted with a clock that is never set* (`performance.now()`), as every pace of a connection now is. With the clock of the day put back an hour, a provider that had asked to slow down for two seconds would have been left alone for an hour.
+- *A constant.* A large host that has to send faster needs it to be the operator's (Foundations FD-032), which is one line in `env.ts` once somebody asks.
+- *Rejected*: a rate for the test connection alone, since Resend takes 1,000 messages a second in batches and would do the same; smaller slices of rendering, since the time goes to PostgreSQL as much as to the event loop.
+
+**Measured on the bundled stack held to 2 vCPU and 4 GB**, without ClickHouse, with `scripts/email-load.mjs` (`CONTRIBUTING.md`, "Load tests"), December 24, 2026: `postgres:18-alpine`, RustFS and Inlet pinned to the same two processors of
+Docker's virtual machine on an Apple M5, with 1.5, 0.5 and 1.5 GB; 200,000 contacts, 2,000,000 messages of the last month, 5,400,000 past receptions of campaigns, 4.3 GB. The client ran on the same laptop, outside the two processors. Another project's test suites used it too,
+so each run notes the load average, and what missed was repeated in a quieter minute. The runs beside the campaign also open a page of the interface each second.
+
+| Budget of hub 9.3, 95th percentile | Asked | Measured | Load average |
+| --- | --- | --- | --- |
+| Transactional request answered, the campaign, 300 config fetches and 30 crash reports a second running | 100 ms | 57 ms; 49 ms on the server | 2 to 7 |
+| … the campaign alone running | 100 ms | 44 ms on the server | 3 to 16 |
+| … 100 crash reports a second, without a campaign | 100 ms | 16 ms | 3 to 4 |
+| Handed to the provider, the same three running | 2 s | 91 ms | 2 to 7 |
+| Staging 100,000 recipients | 30 s | 1.8 to 1.9 s for the insertion of the rows alone: the rest comes with Release 11 | 2 to 8 |
+| Rendering and queueing | 300 a second | 400 a second, the pace; 1,444 without it | 2 to 7 |
+| Segment count: an attribute, a list and a tag | 1 s | 138 ms | 3 |
+| Segment count: did not click in 30 days; never received | 5 s | 488 ms; 690 ms | 3 |
+| Contact search | 300 ms | 114 ms | 3 |
+| A sending's report, over 30 days; over everything | 300 ms | 22 ms; 55 ms | 3 |
+| An outcome in the report, from the moment the provider took the message | 10 s | 2.0 s | 2 to 7 |
+| Memory added by the workers | 150 MB | 72 MB with the pace, 107 MB without | not a matter of load |
+| Beside the campaign, 30 crash reports a second (Crash Reports, section 11) | 50 ms | 40 ms on the server | 2 to 7 |
+| Beside the campaign, 300 config fetches a second (Remote Config 9.4) | 10 ms | 0.5 ms on the server | 2 to 7 |
+| Beside the campaign, a contact search; the report of a sending | 300 ms | 224 ms; 26 ms | 2 to 7 |
+| **Missed**: the campaign, 2,000 config fetches and 100 crash reports a second, a request answered | 100 ms | 131 and 342 ms on the server, in two runs | 2 to 7 |
+| **Missed**: the same, a crash report | 50 ms | 21 and 37 s | 2 to 7 |
+| The same, a config fetch | 10 ms | 0.5 and 0.8 ms | 2 to 7 |
+| **Missed**: 2,000 config fetches and 100 crash reports a second without a campaign, a crash report | 50 ms | 87 ms at best, seconds when anything else ran on the laptop | 3 to 6 |
+
+**The campaign does not hold beside the crash and config load tests at their own targets on this host, which hub 9.3 asks for.** Alone, 100 crash reports a second are answered in 10 ms. 2,000 config fetches a second take a whole Node thread there (75 to 105% of one
+processor), and a crash report is a dozen round trips one after the other under the lock of its database (§24), each of which waits for that thread: at 100 a second there is no room left, without a campaign already. Lifting the cap of the crash database changes nothing, though
+a full one costs three times as much (129 reports a second at most on this host, against 374: each evicts another, CR-080). Two ways out, neither taken here: a second process, or the ingest without a lock that §24.11 names. The reference workloads, a few hundred
+fetches and well under 30 reports a second, hold.
+
+**Reports of one crash database wait for one another in memory and no longer with a connection each** (`inLine` in `crashes.ts`). They held up to nine of the ten connections of the pool, all waiting for the same row, so that a crashing application made everything else wait: a receipt took
+11 s at the 95th percentile beside 100 reports a second, on a laptop that was busy for a minute. Two at once now: the one that writes, and the next, whose connection already waits for the row. As fast as before (between 200 and 370 a second either way, alternating the two builds), and a read beside
+a burst takes 3 to 5 ms in place of 140. The price is in the missed row above: with the three loads at once, reports are what waits, tens of seconds, where receipts, searches and reports all waited before (receipts 637 ms and 1.6 s, reports of crashes 358 and 755 ms). *Rejected*: five connections, which gave the same
+in the same run; a larger pool, which would only hold more of them.
+
+**A limit the operator raises is the one that counts.** The platform's ceiling of 1,000 requests a minute of one key came before the limits of a key on sending (`INLET_LIMIT_EMAIL_SEND_PER_KEY_MINUTE`) and on crash reports
+(`INLET_LIMIT_CRASH_PER_KEY_5M`), which may be raised to 100,000: past 1,000 a minute raising them changed nothing, and nothing said so. The two routes now have a ceiling that follows their limit. Found because the crash load stopped at a thousand.
+
+**Where the event store never was, a report says what would enable it; where it is away, that it is away.** The bundled stack always names its ClickHouse, whose service starts only with the `analytics` profile, so the hourly detail answered
+`analytics_unavailable`, "try again shortly", for ever, on the very deployment of reference. A store that has not answered since Inlet started is now one only if the oldest event of the email database was copied: events are copied oldest first,
+so one index read tells the two apart, across a restart during an outage too. Rejected: `readySinceStart` alone, as for creating an analytics database, which after such a restart would tell a team with a year of detail that it has none.
+
+**The test connection keeps the events it has not told yet when Inlet stops.** They are in memory, and a restart in the middle of a burst left messages `accepted` for good. Its last events are now stored like those of a provider before the process ends.
+A process that is killed still loses a second's worth, and their messages stay `accepted`: nothing depends on them, and a table for simulated events would be one more thing to erase and to keep.
+
+**What a provider does not say of a DNS record, public DNS does.** Amazon SES tells whether it found the MX record of a return path and nothing of the TXT beside it. A domain whose records are all right kept that one in the list of those to create,
+above a line saying that it is right. Seen on the first real domain with a return path of its own.
+
+**A page that was read once stays when a later read fails**, on every database and project page and in the form builder, as on the email pages since 37.16. A computer that woke up without its session showed "could not be loaded" in place of
+what somebody was typing. The form builder also said nothing at all when its first read failed: it showed its placeholder for ever.
+
+**The funnel test that failed "under the load of the other suites" had another cause.** The local ClickHouse had been running the suites for fourteen hours and held 2.6 GB at rest, 3.9 with its allocator, against 0.3 after a restart; the rows this test inserts then met the 6 GB
+of the server, alone as well as beside others. Neither its caches (0.3 GB) nor parts not deleted yet explain the rest. It is in the server and not in Inlet, whose suites create, empty and drop databases all day, which no deployment does. Restart the services after a day of suites (`CONTRIBUTING.md`).
+
+### 37.20 One upgrade in place, for the deployment that exists
+
+35.2 says that a change of schema edits the baseline and that every deployment is reinstalled, because Inlet had no users. That stopped being true: the owner's deployment runs commit 369f878,
+and applications that have shipped carry its keys and database IDs. Its data may not be wiped, and nobody can open a shell on its database. So this release upgrades that database by itself when it starts.
+
+**It is an exception for one known schema, and not a migration system.** `db/upgrade-to-email.ts` runs before the ordinary migration and does something only when the last baseline recorded is, by its hash, the one of 369f878, kept
+byte for byte in `apps/api/upgrade/before-email.sql`. A new database, one already upgraded and one it does not know go on as 35.2 has it. Delete the file, that folder, its line in the `Dockerfile` and its test once the
+deployment is upgraded. The next change of schema meets the same question, and needs its own answer: a deployment upgraded here holds the baseline of Release 10, which nothing recognises yet.
+
+**The SQL is today's baseline less the one before.** Every statement the old baseline did not have is run as it is written in the new one, so a table, an index or a foreign key added to Email cannot be forgotten, the partitioned table
+and its partition included. Ten statements written by hand change what existed: six values in two enums, four columns in three tables, one index dropped. `upgrade-to-email.test.ts` compares the whole catalog of an upgraded database
+with a new one: tables, columns, defaults, constraints, indexes, enums in their order, sequences, partitions, triggers, functions. A later edit of the baseline that the ten do not follow fails it, and another test there
+makes one difference of each kind and checks that the comparison sees it. Checked on PostgreSQL 14 to 18.
+
+**All or nothing.** One transaction, under an advisory lock, which also records the new baseline. A process killed in the middle, a lock not given within five seconds or a statement that fails leaves the old database, on which the
+version before starts again. The values added to the enums may not be used in that transaction, and nothing in it uses them. ClickHouse has no transaction: its one new table is created if it is missing, in the background as every
+start of the event store is, and a server that refuses it keeps neither Inlet nor analytics from starting.
+
+**It only adds, so that going back is starting the old image again.** Release 10 had renamed `notification_deliveries.analytics_resolution` to `resolution`. With that, the version before would have started on an upgraded database and then refused
+each response and crash report that Slack announces. The column has its old name again, and the code still calls it `resolution`. Somebody who cannot open a shell on the database has no other quick way back.
+
+Rejected:
+
+- *Reinstalling*, which is the rule: every application in people's hands would need a new key.
+- *A chain of migrations*, as before 35.2: it is for deployments nobody knows, and there is one. It would come back with a history to keep and to test, for a single step.
+- *A script to run by hand*, or a dump loaded into a new schema: both need the shell that nobody has, and minutes without collection in place of a second.
+- *A generated file of differences*, committed: one more thing to regenerate, which could fall behind the baseline it comes from.
+- *Taking any older schema whose tables look right*: a guess, on the one database that may not be lost. The hash says what was applied.
+
+**Measured** on the bundled stack in Docker, from the image of 369f878 to this one on the same volumes, with an application sending all the while: 122 to 137 ms for the upgrade, 230 ms with a million announcements and a
+hundred thousand invitations already there. Requests were refused for one second, which is the exchange of the containers, and analytics batches for three, since ingest answers `503` for the first two seconds of any start; the SDK sends both again.

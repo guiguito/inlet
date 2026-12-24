@@ -64,7 +64,7 @@ export function ProjectsPage({ user }: { user: CurrentUser }) {
         <EmptyState
           icon={<InboxIcon />}
           title="No projects yet"
-          description="Create a project, then add a database for feedback, crashes, analytics or remote config."
+          description="Create a project, then add a database for feedback, crashes, analytics, remote config or email."
           action={
             <Button onClick={() => setCreating(true)}>
               <FolderPlusIcon />

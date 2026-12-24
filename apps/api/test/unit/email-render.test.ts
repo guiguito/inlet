@@ -1,0 +1,431 @@
+import { parse, type DefaultTreeAdapterTypes as Tree } from 'parse5';
+import { describe, expect, it } from 'vitest';
+import { contrastRatio } from '@inlet/shared';
+import { alreadySubscribedEdition, compileContent, editionSchema, markdownToBlocks, renderTemplate, RENDERER_VERSION, type Block, type TemplateValues } from '@inlet/shared/email';
+import { brand, compile, context, edition, LINKS, problems, render, sender, text } from './email-fixtures.js';
+
+/** Every element of a message as a browser sees it. */
+function elements(html: string): Tree.Element[] {
+  const out: Tree.Element[] = [];
+  const walk = (node: Tree.ParentNode) => node.childNodes.forEach((child) => { if ('tagName' in child) { out.push(child); walk(child); } });
+  walk(parse(html));
+  return out;
+}
+const attr = (element: Tree.Element, name: string) => element.attrs.find((one) => one.name === name)?.value;
+const hrefs = (html: string) => elements(html).filter((one) => one.tagName === 'a').map((one) => attr(one, 'href'));
+const textOf = (node: Tree.Node): string => ('value' in node ? node.value : 'childNodes' in node ? node.childNodes.map(textOf).join('') : '');
+
+const HOSTILE = {
+  markup: '<img src=x onerror=alert(1)>',
+  tag: '{{attr.plan}}',
+  header: 'Ada\r\nBcc: victim@example.com',
+  quote: '" onmouseover="alert(1)',
+  markdown: '**bold** [x](https://evil.example)',
+};
+
+describe('EM-411: a value lands as the characters it is', () => {
+  const everywhere = edition({
+    subject: 'Hello {{first_name}}',
+    preheader: 'For {{first_name}}',
+    blocks: [
+      { type: 'text', text: 'Dear {{first_name}}, [open](https://a.example/?n={{first_name}}&k=1)' },
+      { type: 'image', src: 'https://a.example/{{first_name}}.png', alt: 'Portrait of {{first_name}}' },
+      { type: 'button', label: 'Go, {{first_name}}', href: 'https://a.example/{{first_name}}' },
+      { type: 'code', code: '{{first_name}}' },
+      { type: 'html', html: '<p title="{{first_name}}">{{first_name}}</p>' },
+    ],
+  });
+  const plainElements = elements(render(everywhere, { first_name: 'Ada', 'attr.plan': 'pro' }).html!).length;
+
+  it.each(Object.entries(HOSTILE))('a first name of %s, in HTML, text, subject and link', (_, value) => {
+    const message = render(everywhere, { first_name: value, 'attr.plan': 'pro' });
+    const all = elements(message.html!);
+    // No element and no attribute came from the value.
+    expect(all).toHaveLength(plainElements);
+    expect(all.flatMap((one) => one.attrs).filter((one) => one.name.startsWith('on'))).toEqual([]);
+    expect(textOf(all.find((one) => one.tagName === 'p')!)).toBe(`Dear ${value.replace(/\r\n/g, '\n')}, open`);
+    expect(attr(all.find((one) => one.tagName === 'p' && attr(one, 'title') !== undefined)!, 'title')).toBe(value.replace(/\r\n/g, '\n'));
+    // In plain text it is itself, and in a link one component of the address.
+    expect(message.text).toContain(`Dear ${value}, open`);
+    const [link] = hrefs(message.html!);
+    expect(new URL(link!).searchParams.get('n')).toBe(value);
+    expect(new URL(link!).searchParams.get('k')).toBe('1');
+    expect(message.text).toContain(link!);
+    // A subject is one line, whatever the value holds.
+    expect(message.subject).toBe(`Hello ${value.replace(/[\r\n]+/g, ' ')}`);
+    expect(message.preheader).not.toMatch(/[\r\n]/);
+    expect(JSON.stringify(message)).not.toContain('Hello pro');
+  });
+
+  it('keeps a subject on one line, whoever wrote what is in it', () => {
+    const list = 'Tides\r\nBcc: x@evil.example\u0085\u001b';
+    expect(render(alreadySubscribedEdition('en', list), {}, { kind: 'service' }).subject).toBe('You are already subscribed to Tides Bcc: x@evil.example');
+    expect(render(edition({ subject: 'a\u000bb {{first_name | "c\u0085d"}}' })).subject).toBe('a b c d');
+  });
+
+  it('does not read a value again, in a fallback either', () => {
+    expect(render(text('{{first_name | "{{email}} {% if tag %}"}}'), { email: 'a@b.example' }).text).toContain('{{email}} {% if tag %}');
+  });
+});
+
+describe('EM-408: addresses', () => {
+  const button = edition({ blocks: [{ type: 'button', label: 'Reset', href: '{{value.reset_url}}' }] });
+
+  it('opens the intended address with three parameters, one a merge tag', () => {
+    const [link] = hrefs(render(text('[x](https://a.example/p?a=1&email={{email}}&tags[]=b%20c)'), { email: 'a+b&c@d.example' }).html!);
+    expect(link).toBe('https://a.example/p?a=1&email=a%2Bb%26c%40d.example&tags[]=b%20c');
+  });
+
+  it('takes a whole https address as a value', () => {
+    const message = render(button, { 'value.reset_url': 'https://a.example/r?t=1&u=2' });
+    expect(hrefs(message.html!)[0]).toBe('https://a.example/r?t=1&u=2');
+    expect(message.text).toContain('Reset: https://a.example/r?t=1&u=2');
+  });
+
+  it.each(['javascript:alert(1)', 'http://a.example/r', '', 'java\nscript:alert(1)', 'https://', '//a.example', 'https://a.example/ x', 'data:text/html,x'])('refuses %j in a transactional message', (value) => {
+    const result = renderTemplate(compile(button), { 'value.reset_url': value });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.problems).toEqual([expect.objectContaining({ code: 'address_refused', path: 'value.reset_url' })]);
+  });
+
+  it('leaves the link out as text in any other message', () => {
+    const value = edition({ blocks: [{ type: 'text', text: 'See [the page]({{attr.page}}).' }] });
+    const message = render(value, { 'attr.page': 'javascript:alert(1)' }, { kind: 'marketing' });
+    const anchor = elements(message.html!).find((one) => textOf(one) === 'the page' && one.tagName === 'a')!;
+    expect(attr(anchor, 'href')).toBeUndefined();
+    expect(message.html).not.toContain('javascript');
+    expect(message.text).toContain('See the page.');
+  });
+
+  it('never sends a message without the links its stream requires', () => {
+    const result = renderTemplate(compile(text('x'), { kind: 'marketing' }), { list_name: 'Weekly', preferences_url: 'https://a.example' });
+    expect(result).toMatchObject({ ok: false, problems: [{ code: 'address_missing', path: 'unsubscribe_url' }] });
+  });
+
+  it.each([
+    ['www.example.com', 'link_scheme'], ['javascript:alert(1)', 'link_scheme'], ['ftp://a.example', 'link_scheme'], ['https://', 'link_scheme'],
+    // A browser reads this \ as /, and an encoded one as a part of the name before the @.
+    ['https://a.example\\@evil.example', 'link_scheme'],
+    ['https://{{attr.host}}/x', 'link_tag'], ['https://a.example{{attr.host}}', 'link_tag'], ['{{value.base}}/x', 'link_tag'], ['https://a.example/?u={{preferences_url}}', 'tag_not_available'], ['', 'link_scheme'],
+  ])('refuses the address %j', (href, code) => {
+    expect(problems(edition({ blocks: [{ type: 'button', label: 'x', href }] }))).toEqual([expect.objectContaining({ code, path: expect.stringMatching(/^blocks\.0\.href$/) })]);
+  });
+
+  it('keeps an international name, and encodes what an address cannot hold', () => {
+    const [link] = hrefs(render(text('[x](<https://münchen.example/straße?q=a b"c>)')).html!);
+    expect(link).toBe('https://xn--mnchen-3ya.example/stra%C3%9Fe?q=a%20b%22c');
+  });
+
+  it('writes to a mailbox and calls a number', () => {
+    const message = render(text('[w](mailto:{{email}}?subject={{first_name}}) [c](tel:{{attr.phone}})'), { email: 'a@b.example', first_name: 'A&cc=x', 'attr.phone': '+33 1;x' });
+    expect(hrefs(message.html!)).toEqual(['mailto:a@b.example?subject=A%26cc%3Dx', 'tel:+33%201%3Bx']);
+  });
+});
+
+describe('EM-252: links a sending can track', () => {
+  const body = edition({
+    blocks: [
+      { type: 'text', text: '[one](https://a.example/1) [mail](mailto:a@b.example) [me](https://a.example/?e={{email}}) [quiet](https://a.example/q){untracked}' },
+      { type: 'button', label: 'Two', href: 'https://a.example/2' },
+      { type: 'button', label: 'Leave', href: '{{unsubscribe_url}}' },
+    ],
+  });
+
+  it('knows each by its position, and which may be replaced', () => {
+    expect(compile(body, { kind: 'marketing' }).links).toEqual([
+      { address: 'https://a.example/1', trackable: true }, { address: 'mailto:a@b.example', trackable: false }, { address: 'https://a.example/?e={{email}}', trackable: false },
+      { address: 'https://a.example/q', trackable: false }, { address: 'https://a.example/2', trackable: true }, { address: '{{unsubscribe_url}}', trackable: false },
+    ]);
+  });
+
+  it('names the address that the link has when it is not replaced, whatever the author typed', () => {
+    for (const [typed, held] of [['https://a.example/50%', 'https://a.example/50%25'], ['https://a.example/x\\y', 'https://a.example/x%5Cy'], ['https://a.example/\\{{x}}', 'https://a.example/%7B%7Bx%7D%7D'], ['https://a.example/thrée?q=%C3%A9', 'https://a.example/thr%C3%A9e?q=%C3%A9']] as const) {
+      const template = compile(edition({ blocks: [{ type: 'button', label: 'Go', href: typed }] }), { kind: 'marketing' });
+      const result = renderTemplate(template, LINKS);
+      if (!result.ok) throw new Error('refused');
+      expect([hrefs(result.message.html!)[0], template.links[0]!.address], typed).toEqual([held, held]);
+    }
+  });
+
+  it('replaces those, in both parts, and never the others', () => {
+    const trackedLinks = Object.fromEntries(Array.from({ length: 6 }, (_, index) => [index, `https://go.example/c/${index}?a=1&b=2`]));
+    const result = renderTemplate(compile(body, { kind: 'marketing' }), { ...LINKS, email: 'a@b.example' }, { trackedLinks });
+    if (!result.ok) throw new Error('refused');
+    const links = hrefs(result.message.html!);
+    expect(links.slice(0, 6)).toEqual([
+      'https://go.example/c/0?a=1&b=2', 'mailto:a@b.example', 'https://a.example/?e=a%40b.example', 'https://a.example/q', 'https://go.example/c/4?a=1&b=2', LINKS.unsubscribe_url,
+    ]);
+    expect(links.slice(6)).toEqual([LINKS.unsubscribe_url, LINKS.preferences_url]);
+    expect(result.message.text).toContain('one (https://go.example/c/0?a=1&b=2)');
+    expect(result.message.text).not.toContain('go.example/c/5');
+  });
+});
+
+describe('the compiled template', () => {
+  it('is JSON, says what it reads, and carries the version of the renderer', () => {
+    const template = compile(edition({
+      subject: '{{first_name}}', preheader: '{{company | "you"}}',
+      blocks: [{ type: 'condition', branches: [{ if: 'tag == "vip" and attr.plan != "free"', blocks: [{ type: 'text', text: '{{value.order}} {{sender_name}}' }] }] }],
+    }));
+    expect(template.renderer).toBe(RENDERER_VERSION);
+    expect(template.reads).toEqual(['attr.plan', 'company', 'first_name', 'tag', 'value.order']);
+    expect(template.withoutFallback).toEqual(['first_name', 'value.order']);
+  });
+
+  it('is the same for the same content', () => {
+    const value = edition({ blocks: [{ type: 'text', text: '[a](https://a.example) {{first_name}}' }] });
+    expect(compile(value)).toEqual(compile(value));
+  });
+
+  it('keeps the sender it was compiled with (EM-453)', () => {
+    const values: TemplateValues = { sender_name: 'Mallory', postal_address: 'Elsewhere' };
+    expect(render(text('{{sender_name}}, {{postal_address}}'), values).text).toContain(`${sender.name}, ${sender.postalAddress}`);
+  });
+});
+
+describe('text of blocks', () => {
+  const body = (value: string, values: TemplateValues = {}) => /<p style="margin:0 0 16px">([^]*?)<\/p>/.exec(render(text(value), values).html!)![1]!.replace(/ (?:style|class)="[^"]*"/g, '');
+
+  it.each([
+    ['**a** *b* ~~c~~ `d`', '<strong>a</strong> <em>b</em> <del>c</del> <code>d</code>'],
+    ['***a***', '<strong><em>a</em></strong>'],
+    ['**a *b* c**', '<strong>a <em>b</em> c</strong>'],
+    ['2 * 3 * 4, a ** b', '2 * 3 * 4, a ** b'],
+    ['**open', '**open'],
+    ['*a **b* c**', '<em>a **b</em> c**'],
+    ['\\*a\\* \\[x](y)', '*a* [x](y)'],
+    ['`**a** <b>`', '<code>**a** &lt;b&gt;</code>'],
+    ['a\nb', 'a<br>\nb'],
+    ['[**a** b](https://a.example)', '<a href="https://a.example"><strong>a</strong> b</a>'],
+    ['**[a](https://a.example/x_(y))**', '<strong><a href="https://a.example/x_(y)">a</a></strong>'],
+    ['<script>x</script>', '&lt;script&gt;x&lt;/script&gt;'],
+    ['snake_case_name', 'snake_case_name'],
+    ['\\{{first_name}}', '{{first_name}}'],
+    ['**{% if first_name %}{{first_name}}{% else %}x{% endif %}**', '<strong>x</strong>'],
+    ['{% if first_name %}**a{% else %}b{% endif %}** c', 'b** c'],
+  ])('%j', (written, html) => {
+    expect(body(written)).toBe(html);
+  });
+
+  it('reports a link that is not one', () => {
+    expect(problems(text('ab [x](https://a.example "title")'))).toEqual([expect.objectContaining({ code: 'link_syntax', path: 'blocks.0.text', line: 1, column: 4 })]);
+  });
+});
+
+describe('EM-416: plain text', () => {
+  it('reads as the message does', () => {
+    const blocks: Block[] = [
+      { type: 'heading', level: 1, text: 'Title' },
+      { type: 'text', text: 'Hello **you**, https://a.example and [https://a.example](https://a.example).' },
+      { type: 'image', src: 'https://a.example/i.png', alt: 'A boat', href: 'https://a.example/boat' },
+      { type: 'button', label: 'Go', href: 'https://a.example/go' },
+      { type: 'list', ordered: true, items: [{ text: 'one', items: { ordered: false, items: ['in'] } }, { text: 'two' }] },
+      { type: 'quote', text: 'a\nb' }, { type: 'divider' }, { type: 'spacer', height: 10 },
+      { type: 'html', html: '<table><tr><td>Total</td><td><a href="https://a.example/t">12 &euro;</a></td></tr></table>' },
+    ];
+    expect(render(edition({ blocks })).text).toBe([
+      '# Title', '', 'Hello you, https://a.example and https://a.example.', '', 'A boat (https://a.example/boat)', '', 'Go: https://a.example/go', '',
+      '1. one', '   - in', '2. two', '', '> a', '> b', '', '----------', '', 'Total 12 € (https://a.example/t)', '',
+      '-- ', `${sender.name}\n${sender.postalAddress}`, '',
+    ].join('\n'));
+  });
+
+  it('leaves no gap where a condition hides blocks', () => {
+    const value = edition({ blocks: [{ type: 'text', text: 'a' }, { type: 'condition', branches: [{ if: 'tag == "x"', blocks: [{ type: 'text', text: 'b' }] }] }, { type: 'text', text: 'c' }] });
+    expect(render(value, {}).text).toContain('a\n\nc\n\n');
+    expect(render(value, { tag: ['X'] }).text).toContain('a\n\nb\n\nc\n\n');
+  });
+
+  it('sends a hand-written part as it is, with the footer its stream requires', () => {
+    const value = edition({ blocks: [{ type: 'text', text: 'body' }], plainText: 'Mine,  {{first_name}}\n\n\nEnd' });
+    const message = render(value, { first_name: 'Ada' }, { kind: 'marketing' });
+    expect(message.text).toContain('Mine,  Ada\n\n\nEnd\n\n-- \n');
+    expect(message.text).toContain(`Unsubscribe: ${LINKS.unsubscribe_url}`);
+  });
+
+  it('is all there is in the text format, where addresses are links too', () => {
+    const value = edition({ format: 'text', text: 'Hi {{first_name}}. Open https://a.example/?e={{email}}&x=1. (https://a.example/b)' });
+    const template = compile(value, { kind: 'marketing' });
+    expect(template.html).toBeNull();
+    expect(template.links).toEqual([{ address: 'https://a.example/?e={{email}}&x=1', trackable: false }, { address: 'https://a.example/b', trackable: true }]);
+    expect(render(value, { first_name: 'A', email: 'a&b@c.example' }, { kind: 'marketing' }).text).toContain('Hi A. Open https://a.example/?e=a%26b%40c.example&x=1. (https://a.example/b)');
+  });
+});
+
+describe('EM-404, Email PRD section 11: layout', () => {
+  const full = edition({
+    subject: 'A & B', preheader: 'Before',
+    blocks: [
+      { type: 'heading', level: 2, text: 'H' }, { type: 'image', src: 'https://a.example/i.png', alt: 'I' }, { type: 'button', label: 'Go', href: 'https://a.example' },
+      { type: 'columns', left: [{ type: 'text', text: 'l' }], right: [{ type: 'callout', blocks: [{ type: 'text', text: 'r [k](https://a.example)' }] }] },
+      { type: 'list', ordered: false, items: [{ text: 'i' }] }, { type: 'quote', text: 'q' }, { type: 'code', code: 'c' }, { type: 'divider' },
+      { type: 'hero', title: 'T', text: 'x', image: { src: 'https://a.example/h.png', alt: 'H' }, button: { label: 'B', href: 'https://a.example' } },
+    ],
+  });
+
+  it('declares its language and direction, its title, and marks layout tables', () => {
+    for (const [language, dir] of [['fr-CA', 'ltr'], ['ar', 'rtl'], ['he', 'rtl']] as const) {
+      const all = elements(render(full, {}, { language, kind: 'marketing' }).html!);
+      const html = all.find((one) => one.tagName === 'html')!;
+      expect([attr(html, 'lang'), attr(html, 'dir')]).toEqual([language, dir]);
+      expect(textOf(all.find((one) => one.tagName === 'title')!)).toBe('A & B');
+      expect(all.filter((one) => one.tagName === 'table' && attr(one, 'role') !== 'presentation')).toEqual([]);
+      expect(all.filter((one) => one.tagName === 'img' && attr(one, 'alt') === undefined)).toEqual([]);
+    }
+  });
+
+  it('is well-formed: every element it opens, it closes', () => {
+    const html = render(full, {}, { kind: 'marketing' }).html!.replace(/<!--[^]*?-->/g, '');
+    const stack: string[] = [];
+    for (const [, close, name] of html.matchAll(/<(\/?)([a-z][a-z0-9]*)\b[^>]*>/g)) {
+      if (['meta', 'img', 'br', 'hr'].includes(name!)) continue;
+      if (!close) stack.push(name!);
+      else expect(stack.pop()).toBe(name);
+    }
+    expect(stack).toEqual([]);
+  });
+
+  it('carries a hidden preheader, dark styles, and a width Outlook reads', () => {
+    const { html } = render(full);
+    expect(html).toMatch(/<div style="display:none[^>]*>Before/);
+    expect(html).toContain('@media (prefers-color-scheme:dark)');
+    expect(html).toContain('max-width:600px');
+    expect(html).toMatch(/\[if mso\]><table role="presentation" width="600"/);
+  });
+
+  it('breaks a word wider than the message, such as an address written out, in place of widening the message', () => {
+    const { html } = render(full, {}, { kind: 'marketing' });
+    // A table grows with what cannot be broken, past the width of a phone. The rule is inherited from the two cells that hold every text.
+    expect(html!.match(/<td class="i-(?:sf i-pd|mu)"[^>]*;word-break:break-word">/g)).toHaveLength(2);
+  });
+
+  it('keeps every text legible, whatever the brand', () => {
+    for (const accent of ['#FFFF00', '#C2410C', '#777777', '#000000', '#FFFFFF']) {
+      for (const surface of ['#FFFFFF', '#000000', '#808080']) {
+        const colors = { accent, background: surface, surface, text: '#7F7F7F' };
+        const { html } = render(full, {}, { kind: 'marketing', brand: { ...brand, light: colors, dark: colors } });
+        const styles = elements(html!).map((one) => ({ one, style: attr(one, 'style') ?? '' }));
+        const walk = (node: Tree.Element, on: string, color: string): void => {
+          const style = attr(node, 'style') ?? '';
+          const background = /background-color:(#\w{6})/.exec(style)?.[1] ?? on;
+          const own = /(?:^|;)color:(#\w{6})/.exec(style)?.[1] ?? color;
+          if (node.childNodes.some((child) => 'value' in child && child.value.trim() !== '') && !style.includes('display:none')) expect(contrastRatio(own, background), `${accent} on ${surface}: ${node.tagName} ${own} on ${background}`).toBeGreaterThanOrEqual(4.5);
+          node.childNodes.forEach((child) => { if ('tagName' in child) walk(child, background, own); });
+        };
+        walk(styles.find(({ one }) => one.tagName === 'body')!.one, surface, '#000000');
+      }
+    }
+  });
+
+  it('gives columns the whole width of a phone, one under the other', () => {
+    const { html } = render(full);
+    expect(html).toMatch(/@media \(max-width:480px\)\{[^@]*\.i-co\{max-width:100%!important\}/);
+    expect(elements(html!).filter((one) => attr(one, 'class') === 'i-co')).toHaveLength(2);
+  });
+
+  it('never enlarges an image it knows the size of', () => {
+    const { html } = render(full, {}, { images: { 'https://a.example/i.png': { width: 200, height: 100 } } });
+    expect(html).toContain('alt="I" width="200"');
+    expect(html).toContain('alt="H" width="536"');
+  });
+});
+
+describe('the footer', () => {
+  const footed = (kind: 'transactional' | 'service' | 'marketing' | 'confirmation', over = {}) => render(text('x'), {}, { kind, ...over });
+
+  it('is as each stream requires (EM-040, EM-077)', () => {
+    const marketing = footed('marketing');
+    expect(hrefs(marketing.html!)).toEqual([LINKS.unsubscribe_url, LINKS.preferences_url]);
+    expect(marketing.text).toContain('because you subscribed to Weekly.');
+    expect(hrefs(footed('service').html!)).toEqual([LINKS.preferences_url]);
+    for (const kind of ['transactional', 'confirmation'] as const) {
+      const message = footed(kind, { brand: { ...brand, footerText: { en: 'Buy more' }, links: [{ kind: 'x', url: 'https://x.example' }] } });
+      expect(hrefs(message.html!)).toEqual([]);
+      expect(message.text).not.toMatch(/unsubscribe|preferences|Buy more/i);
+      expect(message.text).toContain(sender.name);
+    }
+  });
+
+  it('shows the brand, in the language of the edition', () => {
+    const message = footed('marketing', { language: 'fr-CA', brand: { ...brand, sentWithInlet: true, footerText: { fr: 'Le port <b>' }, links: [{ kind: 'website', url: 'https://harbour.example' }, { kind: 'github', url: 'https://github.example' }] } });
+    expect(message.text).toContain('Le port <b>');
+    expect(message.html).toContain('Le port &lt;b&gt;');
+    expect(message.text).toContain('Site web: https://harbour.example');
+    expect(message.text).toContain('Se désabonner');
+    expect(message.text).toContain('Envoyé avec Inlet');
+  });
+});
+
+describe('EM-407: problems', () => {
+  it('stops at a hundred, however many there are', () => {
+    const started = performance.now();
+    expect(problems(text('{{nope}} '.repeat(50_000)))).toHaveLength(100);
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
+  it('refuses compiled HTML over 1 MB (EM-409)', () => {
+    expect(problems(text('&'.repeat(300_000)))).toEqual([expect.objectContaining({ code: 'html_too_large' })]);
+  });
+
+  it.each(['*', '**a', '[', '[a](', '`', '~~', '\\', '[a]', '![', '*a* ', '[a](https://a.example) ', '{{first_name}} '])('compiles a body of %j in time proportional to its length', (unit) => {
+    const started = performance.now();
+    compileContent(text(unit.repeat(Math.floor(200_000 / unit.length))), context());
+    expect(performance.now() - started).toBeLessThan(2_000);
+  });
+
+  it('reads an address, a fence and a subject made of what they may end with', () => {
+    const started = performance.now();
+    compile(edition({ format: 'text', text: `https://a.example/${'.'.repeat(200_000)}x` }));
+    markdownToBlocks(`\`\`\`${' '.repeat(200_000)}x y\n- ${' '.repeat(200_000)}\u2028x\u2028`);
+    expect(editionSchema.safeParse({ format: 'text', subject: `a${' '.repeat(200_000)}b`, text: '' }).success).toBe(false);
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
+  it('compiles or refuses a list of as many items as a body holds, and never breaks on it', () => {
+    const item = { type: 'list', ordered: false, items: Array.from({ length: 43_000 }, () => ({ text: '' })) };
+    const nested = { type: 'list', ordered: true, items: [{ text: '', items: { ordered: false, items: Array.from({ length: 170_000 }, () => '') } }] };
+    for (const list of [item, nested]) expect(problems(edition({ blocks: [list] }))).toEqual([expect.objectContaining({ code: 'html_too_large' })]);
+  });
+
+  it('says where a block cannot stand', () => {
+    const columns = { type: 'columns', left: [{ type: 'columns', left: [], right: [] }], right: [{ type: 'broken', markdown: ':::x' }] };
+    expect(problems(edition({ blocks: [columns] }))).toEqual([
+      expect.objectContaining({ code: 'block_place', path: 'blocks.0.left.0' }), expect.objectContaining({ code: 'unknown_block', path: 'blocks.0.right.0' }),
+    ]);
+  });
+});
+
+describe('what values may add to a message', () => {
+  it.each([
+    ['a text', '{{value.a}}', 'x'.repeat(10_000)],
+    ['a part of an address, nine times longer once encoded', '[l](https://a.example/{{value.a}})', '\u20AC'.repeat(1_200)],
+    ['a whole address', '[l]({{value.a}})', `https://a.example/${'x'.repeat(10_000)}`],
+  ])('is bounded for %s repeated thousands of times', (_, source, value) => {
+    const template = compile(edition({ subject: 's', blocks: [{ type: 'text', text: `${source} `.repeat(4_000) }] }));
+    const result = renderTemplate(template, { 'value.a': value });
+    expect(result).toMatchObject({ ok: false, problems: [{ code: 'html_too_large', path: 'value.a' }] });
+    expect(renderTemplate(template, { 'value.a': 'https://a.example/' }).ok).toBe(true);
+  });
+});
+
+describe('speed', () => {
+  it('renders well over 300 messages a second on one core', () => {
+    const template = compile(edition({
+      subject: 'Hello {{first_name}}',
+      blocks: Array.from({ length: 20 }, (_, index) => [
+        { type: 'text', text: `Paragraph ${index} for {{first_name | "you"}} of {{company}}, **at length**. [Read](https://a.example/${index}?e={{email}}) ${'word '.repeat(60)}` },
+        { type: 'condition', branches: [{ if: 'attr.plan in ["pro", "team"] and tag == "vip"', blocks: [{ type: 'button', label: 'Go', href: `https://a.example/${index}` }] }] },
+      ]).flat(),
+    }), { kind: 'marketing' });
+    const count = 2_000;
+    const started = performance.now();
+    let bytes = 0;
+    for (let index = 0; index < count; index += 1) {
+      const result = renderTemplate(template, { ...LINKS, first_name: `Ada ${index}`, company: 'A & B', email: `a${index}@b.example`, 'attr.plan': 'pro', tag: ['vip'] }, { trackedLinks: { 1: 'https://go.example/c/1' } });
+      if (result.ok) bytes += result.message.html!.length;
+    }
+    const rate = Math.round(count / ((performance.now() - started) / 1_000));
+    console.log(`email rendering: ${rate} messages/s of ${Math.round(bytes / count / 1_000)} KB on one core`);
+    expect(rate).toBeGreaterThan(1_000);
+  });
+});

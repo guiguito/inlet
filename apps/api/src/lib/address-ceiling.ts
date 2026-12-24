@@ -43,8 +43,11 @@ export function createAddressCeiling(options: {
   }
   return {
     limitPerMinute: on ? options.limitPerMinute : null,
-    check(address, now = Date.now()) {
+    check(given, now = Date.now()) {
       if (!on) return null;
+      // A copy, no longer than an address is. What the proxy names is a piece of a header of kilobytes, which
+      // the piece would hold in memory, and where every proxy is trusted it is whatever the client wrote.
+      const address = Buffer.from(given.slice(0, 45)).toString();
       const wait = counters.waitMs(address, 1, options.limitPerMinute, now);
       if (wait > 0) return Math.ceil(wait / 1000);
       counters.add(address, 1, now);

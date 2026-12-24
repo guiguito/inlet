@@ -16,6 +16,19 @@ describe('parseTrustProxy', () => {
   });
 });
 
+describe('INLET_WEBHOOK_ORIGINS (FD-034)', () => {
+  const origins = (value: string) => loadEnv({ ...TEST_ENV, INLET_WEBHOOK_ORIGINS: value }).webhookOrigins;
+
+  it('is empty by default, and holds exact origins, a path in one changing nothing', () => {
+    expect(loadEnv(TEST_ENV).webhookOrigins).toEqual([]);
+    expect(origins('https://hooks.example.com/path, https://crm.example.com:8443,http://127.0.0.1:3130')).toEqual(['https://hooks.example.com', 'https://crm.example.com:8443', 'http://127.0.0.1:3130']);
+  });
+
+  it.each(['hooks.example.com', 'hooks.example.com:443', 'http://hooks.example.com', 'https://*.example.com', 'https://a b'])('refuses %s, which would allow nothing, or too much', (value) => {
+    expect(() => origins(value)).toThrow(/INLET_WEBHOOK_ORIGINS/);
+  });
+});
+
 describe('loadEnv', () => {
   it('rejects a configuration that is missing what the deployment needs', () => {
     expect(() => loadEnv({ NODE_ENV: 'production' })).toThrow(/Invalid Inlet configuration/);
@@ -139,5 +152,48 @@ describe('the config operator limits', () => {
     expect(() => parseOperatorLimits({ INLET_CONFIG_REFRESH_MINUTES_DEFAULT: '2' })).toThrow(/INLET_CONFIG_REFRESH_MINUTES_\*: MIN ≤ DEFAULT ≤ MAX/);
     expect(() => parseOperatorLimits({ INLET_CONFIG_REFRESH_MINUTES_MAX: '30' })).toThrow(/INLET_CONFIG_REFRESH_MINUTES_\*/);
     expect(parseOperatorLimits({ INLET_CONFIG_REFRESH_MINUTES_DEFAULT: '5' }).configRefreshMinutesDefault).toBe(5);
+  });
+});
+
+/** Foundations FD-032: the Email rows of OPERATOR_LIMITS (Email PRD 14, EM-007, EM-079, EM-140, EM-153). */
+describe('the email operator limits', () => {
+  it('default to the Email PRD', () => {
+    expect(parseOperatorLimits({})).toMatchObject({
+      emailContactsMax: 1_000_000,
+      emailListsMax: 100,
+      emailSegmentsMax: 200,
+      emailNewslettersMax: 50,
+      emailActiveFlowsMax: 100,
+      emailDomainsMax: 100,
+      emailSendPerKeyMinute: 600,
+      emailSendPerKeyHour: 20_000,
+      emailKeyAddressesPerDayDefault: 10_000,
+      emailKeyCriticalAddressesPerDayDefault: 2_000,
+      emailAutomaticPerHourDefault: 100,
+      emailAutomaticPerDayDefault: 500,
+      emailMessageMonthsMin: 1,
+      emailMessageMonthsMax: 60,
+      emailMessageMonthsDefault: 13,
+      emailContentDaysMin: 0,
+      emailContentDaysMax: 365,
+      emailContentDaysDefault: 30,
+      emailEventDaysMin: 30,
+      emailEventDaysMax: 395,
+      emailEventDaysDefault: 90,
+      emailEventStoreDays: 395,
+      emailPublicSubscribePerMinute: 10,
+      emailPublicPreferencesPerMinute: 60,
+      emailPublicFailuresPerMinute: 60,
+      emailTrackedPerMessageMinute: 60,
+      emailTrackedPerLinkMinute: 6_000,
+    });
+  });
+
+  it('refuses a value outside its hard limits, and defaults outside their bounds', () => {
+    expect(() => parseOperatorLimits({ INLET_EMAIL_CONTACTS_MAX: '99' })).toThrow(/INLET_EMAIL_CONTACTS_MAX: must be an integer from 100 to 10000000/);
+    expect(() => parseOperatorLimits({ INLET_EMAIL_MESSAGE_MONTHS_DEFAULT: '61' })).toThrow(/INLET_EMAIL_MESSAGE_MONTHS_\*: MIN ≤ DEFAULT ≤ MAX/);
+    expect(() => parseOperatorLimits({ INLET_EMAIL_KEY_ADDRESSES_PER_DAY_MAX: '9000' })).toThrow(/INLET_EMAIL_KEY_ADDRESSES_PER_DAY_\*: DEFAULT ≤ MAX/);
+    expect(() => parseOperatorLimits({ INLET_EMAIL_CONTENT_DAYS_DEFAULT: '60', INLET_EMAIL_MESSAGE_MONTHS_DEFAULT: '1' })).toThrow(/INLET_EMAIL_CONTENT_DAYS_DEFAULT: must not exceed/);
+    expect(parseOperatorLimits({ INLET_EMAIL_CONTENT_DAYS_DEFAULT: '30', INLET_EMAIL_MESSAGE_MONTHS_DEFAULT: '1' }).emailContentDaysDefault).toBe(30);
   });
 });
