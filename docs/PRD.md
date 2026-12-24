@@ -15,6 +15,9 @@ code. If the two disagree, Notion is newer.
 | [Email Delivery and Providers](prd/email-delivery.md) ([Notion](https://app.notion.com/p/43fd33dfffca81a6becec2a26e5c83c0)) | The provider adapter, Amazon SES and Resend, the queue, events, domains, tracking, reputation (`EM-200` to `EM-299`) |
 | [Email Content and Newsletters](prd/email-newsletters.md) ([Notion](https://app.notion.com/p/43fd33dfffca8148831ed8bbab0c9fc4)) | Blocks, merge tags, conditions, templates, languages, newsletters, issues and their public pages (`EM-400` to `EM-499`) |
 | [Email Campaigns and Flows](prd/email-campaigns.md) ([Notion](https://app.notion.com/p/43fd33dfffca814c904dcaed8e7f5f55)) | Campaigns in waves, tests, goals, holdouts, flows, and signals from crashes and feedback (`EM-600` to `EM-699`) |
+| [Customer Support](prd/customer-support.md) ([Notion](https://app.notion.com/p/440d33dfffca81c289dcf00d6167e9a8)) | Support databases, conversations from the application and by email, the inbox, context, replies, figures, MCP, `inlet-sdk/support` and user tokens (`SU-xxx`). Release 13, specified |
+| [In-App Messages](prd/in-app-messages.md) ([Notion](https://app.notion.com/p/440d33dfffca81eab829e06f25b1900b)) | In-app databases, prompts and the feed, audiences, triggers, pacing, question prompts, holdouts, MCP and `inlet-sdk/inapp` (`IM-xxx`). Release 14, specified |
+| [Experiments](prd/experiments.md) ([Notion](https://app.notion.com/p/440d33dfffca8156b3ecf1bf64fe629b)) | Experiments that measure the splits of Remote Config with the events of UX Analytics: enrolment, metrics, planning, verdicts, decisions, MCP (`EX-xxx`). Release 15, specified |
 
 Foundations and Feedback Collection share one section numbering, so that `FR-xxx` citations in
 the source, the tests and [DECISIONS.md](DECISIONS.md) resolve. A gap in the numbering means
