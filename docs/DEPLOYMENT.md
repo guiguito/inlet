@@ -771,8 +771,8 @@ detail that reports then add. There is nothing to switch on: enabling the event 
   ```bash
   docker compose exec postgres psql -U inlet inlet -c "update email_message_events set copied_to_event_store = false"
   ```
-- **"The event store was created by an earlier version of Inlet and has no table for email events"**, once in the log: the schema changed since this ClickHouse was made. Everything but that detail works. Reinstall as
-  [Upgrading](#upgrading) says.
+- **"The event store was created by an earlier version of Inlet and has no table for email events"**, once in the log: the start of Inlet should have added it. Everything but that detail works. Either ClickHouse refused the
+  table, and a line at startup says why, or `INLET_MIGRATE_ON_START` is `false`: start Inlet once with it `true`, as a ClickHouse user who may create tables.
 - **Erasures** reach the copy: the rows of an erased contact are deleted, and leave the files within `INLET_ANALYTICS_ERASURE_BOUND_DAYS`, as analytics events do. No address is ever there.
 
 ### Sizing storage, and how retention works on disk
@@ -912,8 +912,10 @@ docker compose up -d --build
 Migrations apply at startup. **Back up the database first** — Inlet does not roll
 migrations back for you.
 
-Until Inlet's first external installation, each store has one baseline migration, edited in
-place, so a change of schema is not an upgrade: a deployment is reinstalled from scratch,
+**From the version before Email, a deployment upgrades itself and keeps its data**: see [To the release with Email](#to-the-release-with-email).
+
+That is an exception. Until Inlet's first external installation, each store has one baseline migration, edited in
+place, so any other change of schema is not an upgrade: a deployment is reinstalled from scratch,
 which deletes its data. Read the release notes; when they say to reinstall, export what you
 want to keep first (responses, crash reports, config templates), then:
 
@@ -927,9 +929,65 @@ Drop `--profile analytics` from both commands on a deployment without analytics.
 
 ### To the release with Email
 
-**A running deployment is reinstalled.** The baselines of both stores changed, PostgreSQL's and ClickHouse's. On the database of the release
-before, Inlet stops at startup with `type "…" already exists` and changes nothing, so going back to the previous version still works
-at that point.
+**A deployment of the version before (commit `369f878`) upgrades itself when the new version starts.** Its projects, keys, database IDs, members, responses, screenshots, crash reports, analytics, configuration
+and Slack settings stay as they are, and the applications you have shipped go on without a change. There is nothing to run.
+
+1. **Take a backup**: [Taking a backup](#taking-a-backup). The upgrade needs none, and going back does not either; it is for what nobody foresees. Without a shell on the machine, take a snapshot of it from your host.
+2. **Deploy the new version**, as [above](#upgrading). Keep the `analytics` profile if you have it. No variable is required: see [the new ones](#new-variables), and [two things to check](#two-things-to-check).
+3. **Read the log.** The third line comes at every start, the others once:
+
+   ```text
+   This database is of the version before Email: upgrading it in place. Its data stays, and nothing changes unless all of it succeeds.
+   The database is upgraded to the version with Email.
+   database schema is up to date
+   The table of email events was added to the event store.
+   ```
+
+   and `/v1/health` lists `email` among its capabilities.
+
+**How long.** The upgrade itself took 0.12 seconds, and 0.23 with a million Slack announcements in the database. Nothing answers while the containers are exchanged, as at every deployment: a second or so when only Inlet's is, longer when PostgreSQL or ClickHouse are
+started again too, as some hosts do. Analytics refuses events for two seconds more.
+The SDK sends both again.
+
+**What it does.** In one transaction it adds the tables of Email and a few columns, values and indexes to the tables that were there, and changes no row. In ClickHouse it adds one table, `email_events`.
+
+**When it does not succeed**, Inlet does not start, has changed nothing, and says why:
+
+```text
+Error: The upgrade of the database to the version with Email did not succeed, and changed nothing: canceling statement due to lock timeout (55P03). …
+```
+
+Docker starts it again until it succeeds. With `lock timeout` or `deadlock detected`, that is all it takes: something else was using a table, such as a backup under way. If the same line keeps coming, start the previous version again. It
+runs on the database as before; then open an issue with that line. The container may be stopped or killed in the middle of the upgrade too: the next start, of either version, finds the database as it was.
+
+#### Going back
+
+**Start the previous version again**: in Coolify, redeploy the previous commit; with Docker Compose:
+
+```bash
+git checkout 369f878
+docker compose --profile analytics up -d --build
+```
+
+Keep the image of the previous version until you are sure: building it again downloads the country database of its month, which its publisher takes offline after some months.
+
+The previous version runs on the upgraded database, and nothing has to be restored: collection, sign-in, Slack, publishing and everything it did before work, on what was collected since too. What it does not know is Email:
+
+- Unsubscribe links, preference pages and images of messages already sent answer `404`. **If you have sent marketing mail, do not stay there.**
+- Messages that wait, scheduled ones included, stay in the database and leave when the new version is back, late.
+- Slack announcements about Email that were waiting are dropped, and an invitation to an email database cannot be accepted.
+- Do not delete a project that has an email database: its images would stay in the bucket, and its events in ClickHouse.
+
+Deploy the new version again when you like: it finds the database upgraded and goes on.
+
+**To have the database exactly as it was before**, stop Inlet and put the backup back with step 3 of [Restoring a backup](#restoring-a-backup), then start the previous version. Everything received since the backup is lost, except analytics events,
+which ClickHouse keeps. A backup of the previous version also restores under the new one, which upgrades it when it starts.
+
+The upgrade itself is not undone: no command removes the tables of Email. They do no harm to the previous version.
+
+#### From an older or an unknown schema
+
+Inlet knows one older schema, by what it recorded when it was installed. On any other it stops at startup with `type "…" already exists` and changes nothing, so the version you had still works. Such a deployment is **reinstalled**, which deletes its data:
 
 1. **Export what you want to keep, while the old version runs.** `down -v` deletes everything, and a backup of the old database does not restore into the new one.
 
@@ -948,9 +1006,11 @@ at that point.
 2. **Note what you will create again by hand**: projects, databases, members, API keys, Slack addresses, funnels, cohorts and retention settings.
    IDs and keys are all new, and so is the address of a hosted form until you give it the old one, so **every application needs its new key and database ID**. An application that is not updated
    is refused until it is: plan the release of your applications with it.
-3. **Set the variables below** that concern you: the first five in `.env`, and the others also under `environment` in `docker-compose.yml`, which [does not name them](#operator-limits). Then run the three commands above.
+3. **Set the [variables below](#new-variables)** that concern you: the first five in `.env`, and the others also under `environment` in `docker-compose.yml`, which [does not name them](#operator-limits). Then run the three commands of [Upgrading](#upgrading).
    **A PostgreSQL, a bucket or a ClickHouse of your own** is not emptied by `down -v`. Give Inlet a new database in each and a new bucket. Do not keep the ClickHouse database: Inlet would take its old
    tables for the new ones, start, and copy no event of Email.
+
+#### New variables
 
 | New variable | Default | Set it when |
 | --- | --- | --- |
@@ -970,6 +1030,8 @@ at that point.
 | `INLET_LIMIT_EMAIL_EVENTS_PER_MESSAGE_PER_MINUTE`, `INLET_LIMIT_EMAIL_EVENTS_PER_LINK_PER_MINUTE` | 60, 6,000 | More clicks and opens should be stored one by one |
 
 None is required: without them Inlet runs as before, and Email waits for its key. [Operator limits](#operator-limits) has the bounds of the limits.
+
+#### Two things to check
 
 **If `INLET_TRUSTED_PROXIES` is a number, it now does what it says.** Before, a number was read and then trusted no proxy at all: responses recorded the address of
 your proxy in place of the visitor's, no country was derived, and the ceilings per address of analytics ingest and of the config fetch counted all visitors

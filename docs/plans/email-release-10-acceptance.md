@@ -940,6 +940,11 @@ Piece 17c. The scripts that drove these were thrown away; what they found became
 | A receipt to `success@`, one to `bounce@` | Delivered; bounced with `550 5.1.1`, and the address suppressed |
 | Afterwards | The configuration set, the topic and the queue are gone: each answers that it does not exist. The key may not list topics or queues, so that nothing else was left is shown for configuration sets only. The domain is as it was before |
 
+**From the release before, in place** (DECISIONS 37.20), with images built from 369f878 and from this tree, on the same volumes: two projects with 60 responses, 12 screenshots, 50 crash reports, 4,000 analytics events, a published configuration,
+members, pending invitations and a Slack message that waited. 144 reads of a project that nothing wrote to gave the same answers before and after, 8,102 values, with the same session, keys and IDs; the screenshots were the same to the byte; the Slack message left; both pending
+kinds of invitation still opened and one was accepted. An application that sent all the while was refused for a second. Killed twice in the middle, held by a lock, and blocked by a table of the same name: the schema was
+the old one each time, and the old image started and took every kind of write. The old image also ran on the upgraded database, and on the backup restored. PostgreSQL 14, 15, 16, 17 and 18 by `upgrade-to-email.test.ts`.
+
 **Docker from nothing**, `docker compose up -d --build` in an empty copy of the tree, with four variables and no `INLET_ENCRYPTION_KEY`.
 
 | Case | Seen |

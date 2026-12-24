@@ -598,9 +598,10 @@ export const notificationDeliveries = pgTable(
     emailIncidentId: text('email_incident_id').references(() => emailIncidents.id, { onDelete: 'cascade' }),
     /**
      * AN-191, EM-123: the delivery announces the incident's end rather than its opening. Stored because the message is rendered at send time, when an opening
-     * delivery held back by a Slack outage may meet an incident already resolved.
+     * delivery held back by a Slack outage may meet an incident already resolved. The column keeps the name it had for
+     * analytics alone, so that the version before Email still runs on this database (DECISIONS 37.20).
      */
-    resolution: boolean('resolution').notNull().default(false),
+    resolution: boolean('analytics_resolution').notNull().default(false),
     /** RC-080, FD-006: the source of a `config_*` delivery; it goes with its activity. */
     configActivityId: integer('config_activity_id').references(() => configActivity.id, { onDelete: 'cascade' }),
     /** The database whose Slack settings render and receive the message; `fdb_`, `cdb_`, `adb_`, `cfg_` or `eml_`. */

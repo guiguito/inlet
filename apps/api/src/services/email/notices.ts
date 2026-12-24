@@ -38,7 +38,7 @@ async function announceIncident(tx: Db, { databaseId, kind }: Pick<Condition, 'd
     select 1 from email_incidents i join email_incidents b on b.email_database_id = i.email_database_id and b.kind = i.kind and b.subject = i.subject and b.id <> i.id
     where i.id = ${incidentId} and b.closed_at > i.opened_at - interval '1 hour')`;
   await tx.execute(sql`
-    insert into notification_deliveries (kind, email_incident_id, resolution, feedback_database_id, next_attempt_at)
+    insert into notification_deliveries (kind, email_incident_id, analytics_resolution, feedback_database_id, next_attempt_at)
     select ${ANNOUNCED_AS[kind]}::inlet_delivery_kind, ${incidentId}, ${over}, feedback_database_id, ${settles ? sql`case when ${comesAndGoes} then now() + interval '30 minutes' else now() end` : sql`now()`} from slack_notifications
     where feedback_database_id = ${databaseId} and enabled and webhook_url is not null and not ${ANNOUNCED_AS[kind]} = any(muted_kinds)`);
 }
@@ -47,7 +47,7 @@ async function announceIncident(tx: Db, { databaseId, kind }: Pick<Condition, 'd
 async function takeBackEnds(tx: Db, incidents: SQL | undefined): Promise<{ id: string; code: string | null }[]> {
   const { rows } = await tx.execute<{ id: string; code: string | null }>(sql`
     delete from notification_deliveries d using email_incidents
-    where ${emailIncidents.id} = d.email_incident_id and ${incidents} and d.resolution and d.status = 'pending' and d.attempts = 0 and d.next_attempt_at > now()
+    where ${emailIncidents.id} = d.email_incident_id and ${incidents} and d.analytics_resolution and d.status = 'pending' and d.attempts = 0 and d.next_attempt_at > now()
     returning ${emailIncidents.id} as id, ${emailIncidents.figures} ->> 'code' as code`);
   return rows;
 }

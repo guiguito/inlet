@@ -1,5 +1,5 @@
 {
-  "id": "5e64b6ef-767d-4fc5-9eb5-aca865c9e142",
+  "id": "3dd5663b-6722-48ce-afb8-73b20e2d8a05",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -4247,8 +4247,8 @@
           "primaryKey": false,
           "notNull": false
         },
-        "resolution": {
-          "name": "resolution",
+        "analytics_resolution": {
+          "name": "analytics_resolution",
           "type": "boolean",
           "primaryKey": false,
           "notNull": true,

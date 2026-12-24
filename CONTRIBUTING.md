@@ -155,7 +155,9 @@ the PRD can catch up.
 **One baseline migration per store, edited in place.** Until Inlet's first external
 installation, PostgreSQL and ClickHouse each have exactly one migration that creates the
 whole schema, and every deployment is reinstalled from scratch when it changes: there is no
-upgrade path, backfill or compatibility shim to write. For PostgreSQL, change
+upgrade path, backfill or compatibility shim to write. The one exception is the upgrade in place from the version before
+Email, `apps/api/src/db/upgrade-to-email.ts` ([DECISIONS.md](docs/DECISIONS.md) §37.20): if `upgrade-to-email.test.ts` fails
+after your change, a table that existed before Email changed, and the statement for it belongs in `CHANGED` there. For PostgreSQL, change
 `apps/api/src/db/schema.ts` (or `schema-email.ts`) and run `npm run db:generate`, which regenerates
 `apps/api/drizzle/` whole and partitions `email_message_events`, which drizzle-kit cannot express
 (`apps/api/src/db/baseline.ts`). The test suites recreate their own databases when the baseline

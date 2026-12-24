@@ -41,7 +41,7 @@ A piece that departs from one says so in its report and in `docs/DECISIONS.md` s
 | Path | What |
 | --- | --- |
 | `packages/shared/src/email/` | Contracts and pure logic, exported as `@inlet/shared/email` and never from the barrel, so `inlet-sdk` does not grow. Content, segments, addresses, words, scoring, warm-up volumes. No Node-only import: the web app uses it too |
-| `apps/api/src/db/schema-email.ts` | Every email table, re-exported by `schema.ts`. The one baseline migration is regenerated, never added to |
+| `apps/api/src/db/schema-email.ts` | Every email table, re-exported by `schema.ts`. The one baseline migration is regenerated, never added to. The deployment of the release before is upgraded in place, once (DECISIONS 37.20) |
 | `apps/api/src/services/email/` | Services and workers; `providers/` holds one module per provider |
 | `apps/api/src/routes/email/` | Routes, one plugin per area |
 | `apps/api/src/public-email/` | The public pages, rendered on the server |
@@ -909,7 +909,7 @@ Days go by with `vi.useFakeTimers({ toFake: ['Date'] })`, in the past, since Pos
 ### From piece 12
 
 `docs/DECISIONS.md` 37.12 has the reasons. Schema: `email_webhook_deliveries` lost its foreign key, `redelivery_of` and two indexes; `notification_deliveries`
-has `email_incident_id`, and `resolution` in place of `analytics_resolution`; `slack_notifications.muted_kinds`; five kinds in `inlet_delivery_kind`.
+has `email_incident_id`, and `resolution` in the code for the column `analytics_resolution`, which keeps its name (37.20); `slack_notifications.muted_kinds`; five kinds in `inlet_delivery_kind`.
 
 **What webhooks tell** (`webhook-events.ts`)
 
@@ -1112,6 +1112,14 @@ not proven. `docs/DECISIONS.md` 37.18 has the three defects found.
 - **A page of a database**: `error && !data` before the error is shown, or a later read that fails takes away what somebody is typing.
 - **A route with a limit of its own that the operator may raise** takes `config: { rateLimit: { max: Math.max(PLATFORM_CEILING, thatLimit) } }`, or the platform's ceiling comes first.
 - **`readySinceStart` says that the event store answered since the start, not that there is one**: `hasEventStore` in `event-store-reads.ts` is the question for Email.
+
+### From the upgrade in place
+
+`docs/DECISIONS.md` 37.20 has the reasons and the figures. No deployment of the release before is reinstalled any more: it upgrades itself when it starts.
+
+- **An edit of the baseline that touches a table or an enum from before Email** needs its statement in `CHANGED` (`db/upgrade-to-email.ts`), and the catalog test fails until it has one. What is new follows by itself.
+- **It may only add**, as long as going back to the version before is promised in `docs/DEPLOYMENT.md`.
+- **Release 11 changes the schema of a deployment that holds data.** Decide how before its first edit of the baseline: nothing recognises the baseline of Release 10 yet.
 
 ## Loose ends for piece 17
 

@@ -1,6 +1,6 @@
 import net from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
-import { sql } from 'drizzle-orm';
+import { sql, type SQL } from 'drizzle-orm';
 import { Client } from 'pg';
 import { createDb, type Db } from '../../src/db/index.js';
 import { runMigrations } from '../../src/db/migrate.js';
@@ -52,8 +52,8 @@ describe('connections to PostgreSQL', () => {
   it('starts all the same, and says so once, where the role may not have it', async () => {
     const { db, pool } = createDb(TEST_ENV.INLET_DATABASE_URL);
     const said: string[] = [];
-    const refused = Object.assign(Object.create(db) as Db, { execute: () => Promise.reject(new Error('permission denied')) });
-    await runMigrations(refused, { warn: (_, message) => said.push(message) });
+    const refused = Object.assign(Object.create(db) as Db, { execute: (query: SQL) => (JSON.stringify(query).includes('alter role') ? Promise.reject(new Error('permission denied')) : db.execute(query)) });
+    await runMigrations(refused, { info: () => undefined, warn: (_, message) => said.push(message) });
     await pool.end();
     expect(said).toEqual([expect.stringContaining('DEPLOYMENT.md')]);
   });

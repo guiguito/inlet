@@ -6548,6 +6548,9 @@ included, is reinstalled from scratch. This replaces the rule that migrations ar
 (30.3 had already reset PostgreSQL once). The migrators stay, since a fresh install still
 applies the baseline and a start cut short applies it again.
 
+**One exception, made in December 2026**: the running deployment is upgraded in place to Release 10, from exactly the
+baseline before it (37.20). The rule stays for everything else.
+
 Folding was checked, not assumed: the old chain and the new baseline were applied to scratch
 databases and their catalogs compared. PostgreSQL differed only by the two `environment`
 columns and the crash rollup's key; ClickHouse only by the column and its tuple elements, and
@@ -7517,7 +7520,7 @@ outcome to the day its message left would change figures already reported.
 **The event store keeps the ID of a contact who was deleted**, and erasure deletes its rows. EM-021 keeps the counts, and the ID is random: once the contact is gone nothing says whose it was. Rejected: deleting the rows
 with the contact, which would take them from sendings whose reports still count them.
 
-**A store without the table says so once** and is asked again every fifteen seconds, like one that is away. Rejected: creating the table outside the baseline, which 35.2 rules out.
+**A store without the table says so once** and is asked again every fifteen seconds, like one that is away. Rejected at the time: creating the table outside the baseline, which 35.2 rules out. The one upgrade in place now does it (37.20), so what is left is a store that refuses the table.
 
 **Test databases of ClickHouse are created again when the baseline changed.** The migrator records a version, and the baseline is edited in place (35.2), so a test database would have kept the old tables.
 
@@ -7571,7 +7574,7 @@ can be got round between the look and the request. Plain HTTP is accepted to thi
 **Names for signatures.** `v1=<hex>`, several separated by commas, over `id.timestamp.body` with the secret as it is shown, `whsec_` included, so that nobody has to guess whether to decode it. The lines that verify one are taken from
 `EMAIL.md` by the tests, so what is documented is what is proven.
 
-**Slack: `notices.ts` is the only caller**, and an incident the only source, with `resolution` saying which end of it is announced (the column analytics had, renamed). Deleting a connection or a webhook closes its incidents
+**Slack: `notices.ts` is the only caller**, and an incident the only source, with `resolution` saying which end of it is announced (the column analytics had, `analytics_resolution`, whose name stays in the database: 37.20). Deleting a connection or a webhook closes its incidents
 in silence, since nothing works again. What is muted is stored, not what is announced, so that a kind a later release adds is on. What looks like an address in a provider's words is taken out when the message is written.
 
 **The guard of the transactional stream has its own kind, `email_transactional_guard`.** EM-123 has `email_sending_paused` for the guard, and that one pauses nothing (EM-261).
@@ -7979,3 +7982,35 @@ what somebody was typing. The form builder also said nothing at all when its fir
 
 **The funnel test that failed "under the load of the other suites" had another cause.** The local ClickHouse had been running the suites for fourteen hours and held 2.6 GB at rest, 3.9 with its allocator, against 0.3 after a restart; the rows this test inserts then met the 6 GB
 of the server, alone as well as beside others. Neither its caches (0.3 GB) nor parts not deleted yet explain the rest. It is in the server and not in Inlet, whose suites create, empty and drop databases all day, which no deployment does. Restart the services after a day of suites (`CONTRIBUTING.md`).
+
+### 37.20 One upgrade in place, for the deployment that exists
+
+35.2 says that a change of schema edits the baseline and that every deployment is reinstalled, because Inlet had no users. That stopped being true: the owner's deployment runs commit 369f878,
+and applications that have shipped carry its keys and database IDs. Its data may not be wiped, and nobody can open a shell on its database. So this release upgrades that database by itself when it starts.
+
+**It is an exception for one known schema, and not a migration system.** `db/upgrade-to-email.ts` runs before the ordinary migration and does something only when the last baseline recorded is, by its hash, the one of 369f878, kept
+byte for byte in `apps/api/upgrade/before-email.sql`. A new database, one already upgraded and one it does not know go on as 35.2 has it. Delete the file, that folder, its line in the `Dockerfile` and its test once the
+deployment is upgraded. The next change of schema meets the same question, and needs its own answer: a deployment upgraded here holds the baseline of Release 10, which nothing recognises yet.
+
+**The SQL is today's baseline less the one before.** Every statement the old baseline did not have is run as it is written in the new one, so a table, an index or a foreign key added to Email cannot be forgotten, the partitioned table
+and its partition included. Ten statements written by hand change what existed: six values in two enums, four columns in three tables, one index dropped. `upgrade-to-email.test.ts` compares the whole catalog of an upgraded database
+with a new one: tables, columns, defaults, constraints, indexes, enums in their order, sequences, partitions, triggers, functions. A later edit of the baseline that the ten do not follow fails it, and another test there
+makes one difference of each kind and checks that the comparison sees it. Checked on PostgreSQL 14 to 18.
+
+**All or nothing.** One transaction, under an advisory lock, which also records the new baseline. A process killed in the middle, a lock not given within five seconds or a statement that fails leaves the old database, on which the
+version before starts again. The values added to the enums may not be used in that transaction, and nothing in it uses them. ClickHouse has no transaction: its one new table is created if it is missing, in the background as every
+start of the event store is, and a server that refuses it keeps neither Inlet nor analytics from starting.
+
+**It only adds, so that going back is starting the old image again.** Release 10 had renamed `notification_deliveries.analytics_resolution` to `resolution`. With that, the version before would have started on an upgraded database and then refused
+each response and crash report that Slack announces. The column has its old name again, and the code still calls it `resolution`. Somebody who cannot open a shell on the database has no other quick way back.
+
+Rejected:
+
+- *Reinstalling*, which is the rule: every application in people's hands would need a new key.
+- *A chain of migrations*, as before 35.2: it is for deployments nobody knows, and there is one. It would come back with a history to keep and to test, for a single step.
+- *A script to run by hand*, or a dump loaded into a new schema: both need the shell that nobody has, and minutes without collection in place of a second.
+- *A generated file of differences*, committed: one more thing to regenerate, which could fall behind the baseline it comes from.
+- *Taking any older schema whose tables look right*: a guess, on the one database that may not be lost. The hash says what was applied.
+
+**Measured** on the bundled stack in Docker, from the image of 369f878 to this one on the same volumes, with an application sending all the while: 122 to 137 ms for the upgrade, 230 ms with a million announcements and a
+hundred thousand invitations already there. Requests were refused for one second, which is the exchange of the containers, and analytics batches for three, since ingest answers `503` for the first two seconds of any start; the SDK sends both again.

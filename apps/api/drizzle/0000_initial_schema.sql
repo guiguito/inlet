@@ -468,7 +468,7 @@ CREATE TABLE "notification_deliveries" (
 	"crash_group_id" text,
 	"analytics_incident_id" integer,
 	"email_incident_id" text,
-	"resolution" boolean DEFAULT false NOT NULL,
+	"analytics_resolution" boolean DEFAULT false NOT NULL,
 	"config_activity_id" integer,
 	"feedback_database_id" text NOT NULL,
 	"status" "inlet_delivery_status" DEFAULT 'pending' NOT NULL,

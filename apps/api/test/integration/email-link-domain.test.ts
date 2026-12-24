@@ -217,7 +217,7 @@ describe('the link domain', () => {
       expect(said(false)).toContain('the link domain links.example.com no longer answers as Inlet. Something other than this deployment answers at links.example.com (HTTP 502).');
       expect(said(false)).toContain('lead to inlet.example.org until it does.');
       expect(said(true)).toContain('links lead to links.example.com again.');
-      const told = await h.ctx.db.execute<{ kind: string; resolution: boolean }>(sql`select kind, resolution from notification_deliveries where email_incident_id is not null order by id`);
+      const told = await h.ctx.db.execute<{ kind: string; resolution: boolean }>(sql`select kind, analytics_resolution as resolution from notification_deliveries where email_incident_id is not null order by id`);
       expect(told.rows).toEqual([{ kind: 'email_domain_problem', resolution: false }, { kind: 'email_domain_problem', resolution: true }]);
     });
 

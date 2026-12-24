@@ -23,9 +23,9 @@ import { grouped } from './suppressions.js';
  */
 
 const TABLE = 'email_events';
-/** UNKNOWN_TABLE: the one baseline was edited since this store was made (DECISIONS 35.2), and nothing here adds a table to it. */
+/** UNKNOWN_TABLE: a store of the version before Email that refused the table, or that Inlet may not migrate (DECISIONS 37.20). */
 export const isOutdated = (error: unknown): boolean => error instanceof ClickHouseError && error.code === '60';
-export const OUTDATED = 'The event store was created by an earlier version of Inlet and has no table for email events, so none is copied and their detail is not available. Sending, reports and everything else go on. Reinstall as "Upgrading" in docs/DEPLOYMENT.md says.';
+export const OUTDATED = 'The event store was created by an earlier version of Inlet and has no table for email events, so none is copied and their detail is not available. Sending, reports and everything else go on. See "To the release with Email" in docs/DEPLOYMENT.md.';
 const BATCH = 5_000;
 /** During an outage: how long until the store is asked again. */
 const AGAIN_MS = 15_000;

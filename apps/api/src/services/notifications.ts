@@ -357,7 +357,7 @@ export async function runNotificationBatch(
         limit ${BATCH_SIZE}
         for update skip locked
      )
-    returning id, kind, submission_id, crash_group_id, analytics_incident_id, email_incident_id, resolution, config_activity_id, feedback_database_id, attempts
+    returning id, kind, submission_id, crash_group_id, analytics_incident_id, email_incident_id, analytics_resolution as resolution, config_activity_id, feedback_database_id, attempts
   `);
 
   // `returning` promises no order, and an incident is announced before its end.

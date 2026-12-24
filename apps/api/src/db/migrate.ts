@@ -3,11 +3,16 @@ import path from 'node:path';
 import { sql } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { createDb, type Db } from './index.js';
+import { upgradeToEmail } from './upgrade-to-email.js';
 import { loadEnv } from '../env.js';
 
 const migrationsFolder = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../drizzle');
 
-export async function runMigrations(db: Db, log: { warn(about: object, message: string): void } = console): Promise<void> {
+type Log = Record<'info' | 'warn', (about: object, message: string) => void>;
+const consoleLog: Log = { info: (_, message) => console.log(message), warn: (about, message) => console.warn(message, about) };
+
+export async function runMigrations(db: Db, log: Log = consoleLog): Promise<void> {
+  await upgradeToEmail(db, migrationsFolder, log);
   await migrate(db, { migrationsFolder, migrationsTable: 'inlet_migrations' });
   // What `createDb` sets for a connection, for every new one of this role in this database: behind a pooler, which
   // shares them, nothing else reaches them all. Any role may set its own defaults. Written once, and left alone after.

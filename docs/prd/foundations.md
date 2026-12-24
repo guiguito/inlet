@@ -341,7 +341,7 @@ Inlet is successful as a platform when a second capability ships without a new c
 - `/v1/health` lists `analytics` only once its event store is configured and ready (FD-015).
 - The operator sets the defaults as well as the bounds of the analytics storage settings, to size a deployment to its machine (FD-032).
 - Erasure by installation or user ID is a project-level action, so that a deployment without the event store can still honour an erasure request for its crash reports and submissions (FD-033).
-- Until the first external installation, each store has one baseline migration and every deployment is reinstalled from scratch; the SDK matches the server of its release, with no compatibility path for older servers or modules.
+- Until the first external installation, each store has one baseline migration and every deployment is reinstalled from scratch, except the deployment of the release before Email, which Release 10 upgrades in place, once; the SDK matches the server of its release, with no compatibility path for older servers or modules.
 
 **Decisions on configuration and environments**
 - A config database is a fourth database type. A publishable key may fetch the values its active version resolves to for a context, and nothing else; the template, the draft and the versions stay behind a secret key or a signed-in role (FR-082).
