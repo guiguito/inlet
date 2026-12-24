@@ -1,0 +1,860 @@
+# Release 13 (Customer Support) Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** A sixth database type, `support`: people write to a team from inside an application, the team answers from one inbox, and nobody else can read what they wrote.
+
+**Architecture:** Conversations live in PostgreSQL as an ordered timeline of entries, and every change to one is made under its row lock by one service. Applications read by polling a route that answers "nothing new" from memory, after proving who is asking with a device secret or a user token. The interface, MCP and `inlet-sdk/support` are clients of the same HTTP API.
+
+**Tech Stack:** Node 22, TypeScript, Fastify 5 with Zod, Drizzle on PostgreSQL, React with TanStack Query, esbuild for the SDK, Vitest, Playwright. No new dependency.
+
+**Spec:** `docs/prd/customer-support.md` (SU-xxx), with FD-036, FD-015 and FD-030 to FD-033 of `docs/prd/foundations.md`.
+
+**Status: written December 25, 2026. Nothing is built.** This file is also the record of the build: tick steps, fill the Status column and add to "Seams" in the same change as the code.
+
+The release has four stages (PRD section 15). **This file details stage A, in-app conversations and the inbox.** Stages B to D are cut into pieces below; each gets its own tasks when the stage before it is built, because they stand on its functions.
+
+## Global Constraints
+
+- Stage A only. Nothing of stages B to D is built, shown or listed in MCP, and no table or column is created for them.
+- Additive: a deployment without a support database sees one new choice in a menu, and the image of the release before still runs on the migrated database.
+- The live server is never wiped. The schema changes by a new migration, never by editing `0000_initial_schema.sql` (Task 1).
+- Works with PostgreSQL and object storage alone (SU-002): no ClickHouse, no email database.
+- A client that asks for what is not its own gets `conversation_not_found`, exactly as for what does not exist (SU-030, section 11).
+- No client answer ever holds a note, an activity, a tag, an assignee, a priority, a member's address, a proposed reply, or that a snooze exists (SU-039).
+- Participant secrets and user tokens travel in the headers `Inlet-Participant` and `Inlet-User-Token`, are compared in constant time, and are never logged, stored in clear or returned a second time.
+- Anything a client says without a token is stored as claimed and gives access to nothing (SU-035).
+- No network address, user agent, page or location is stored or logged (SU-042).
+- Values: text 1 to 10,000 characters; reply at most 20,000; 5 images a message, 10 a reply; subject 200, email 254, name 100; undo 10 seconds; reopening 30 days; poll every 5 seconds shown and 60 in the foreground; caches at most 10 seconds.
+- In a test block, `…` as a body means that the name and its comment say everything the test asserts. Each such line is one test to write, never one to skip.
+- Requirement IDs are cited in code comments. Every route has Zod schemas. No SQL enum value added by the migration is used inside that same migration when the enum already existed.
+- Words in the interface follow section 20.6 of `docs/PRD.md`. Every screen works at 390 pixels, in both themes and by keyboard.
+- Agents do not commit to `main`, and do not edit Notion or `docs/prd`: they propose exact amendments, which the orchestrator applies to both. Library facts come from Context7. Agents working at the same time use different `INLET_TEST_SLOT` values.
+
+## Review Focus
+
+What the PRD implies and does not say, most likely first. Each has its test in the task named.
+
+1. **The answer to a person's very first message is lost.** The client never received its secret, so its retry looks like a stranger's. Expected: one conversation, and a secret that works (Task 6).
+2. **The person writes during a reply's ten seconds.** The reply becomes visible after a message with a later position, and a cursor on positions would skip it. Expected: the reply arrives (Task 5, Task 9).
+3. **A message is stored while another request is reading.** The reader then remembers an answer that is already old, and the application is told "nothing new" until something else happens. Expected: the next poll has the message (Task 5).
+4. **Someone signs in while a message is on its way.** The retry comes with a user token, and the first attempt was stored under the device. Expected: stored once (Task 6).
+5. **Two tabs send a first message at once.** Each receives a secret and the second overwrites the first. Expected: both conversations stay readable (Task 18).
+
+## Decisions
+
+Recorded in `docs/DECISIONS.md` section 38 by the task that carries them out. An implementer who departs from one says so there.
+
+- **Migrations are added from now on.** DECISIONS 37.20 left this question to the next schema change. The live server holds the Release 10 baseline, so Release 13 adds `0001_support.sql`. While a migration has not been deployed anywhere it is regenerated in place; once deployed it is frozen. No down migration: the change only adds, so going back is starting the older image.
+- **One lock order.** Every write to a conversation starts with `select … for update` on its row. Every entry takes the next `position` under that lock. A write that also needs the database row (a new number) takes the database first.
+- **Two numbers per entry.** `position` orders the team's timeline and is set when the entry is written. `client_position` is set when the person may see it: at once for their message, at release for a reply. Client cursors use only the second (Review Focus 2).
+- **A remembered answer, not a remembered position.** The server keeps the ETag of the last answer per owner and per conversation, and forgets it on any change. Equal cursor and present ETag: answered from memory. Anything else reads PostgreSQL. A restart costs one read each (section 9.4).
+- **A user token is `iut_` + payload + `.` + signature**, HMAC-SHA256 under a secret column of the project, created at the first token. Nothing else is stored.
+- **The interface polls** every 4 seconds while visible. No socket: the API runs as one instance, and the budget is 5 seconds.
+- **A small Markdown reader of our own** for replies and notes, in `@inlet/shared`. Email's `markdownToBlocks` gives `{{…}}` and `{%…%}` a meaning, which would change or refuse a reply that quotes code.
+- **Presence lives in memory** and is forgotten after 12 seconds. It is a hint, and `conversation_changed` is what protects a reply.
+
+## File Structure
+
+| Path | Responsibility |
+| --- | --- |
+| `packages/shared/src/support-core.ts` | States, transitions, limits, client answer types. No Zod: the SDK imports it. Exported as `@inlet/shared/support-core` |
+| `packages/shared/src/support-markdown.ts` | Reply Markdown to nodes, and to plain text. Exported as `@inlet/shared/support-markdown` |
+| `apps/api/src/db/schema-support.ts` | Every support table, re-exported by `schema.ts` |
+| `apps/api/src/services/user-tokens.ts` | FD-036. Not support's: In-App Messages uses it next |
+| `apps/api/src/services/support/databases.ts` | Create, settings, impact, delete |
+| `apps/api/src/services/support/activity.ts` | The database's activity log (SU-134) |
+| `apps/api/src/services/support/proof.ts` | Who a client request is, claiming, the ten-second caches |
+| `apps/api/src/services/support/live.ts` | Remembered ETags |
+| `apps/api/src/services/support/timeline.ts` | Lock a conversation, append an entry, change its state. The only writer of `support_entries` |
+| `apps/api/src/services/support/client.ts` | Open, list, read, send, mark read |
+| `apps/api/src/services/support/client-limits.ts` | Rate limits and holding |
+| `apps/api/src/services/support/uploads.ts` | Images from people and from the team |
+| `apps/api/src/services/support/replies.ts` | Send, undo, release, notes, drafts |
+| `apps/api/src/services/support/triage.ts` | Assign, state, tags, priority, subject, snooze, spam, blocks, bulk, merge, delete |
+| `apps/api/src/services/support/inbox.ts` | Views, counts, search, one conversation, read markers |
+| `apps/api/src/services/support/presence.ts` | Who is looking, in memory |
+| `apps/api/src/services/support/library.ts` | Tags, saved replies, shown names |
+| `apps/api/src/services/support/proposals.ts` | Proposed replies and key-reply limits |
+| `apps/api/src/services/support/notices.ts`, `support-slack-message.ts` | What Slack is told, and in what words |
+| `apps/api/src/services/support/retention.ts`, `exports.ts`, `erasure.ts`, `worker.ts` | One each |
+| `apps/api/src/routes/support/{client,databases,conversations,library}.ts`, `routes/user-tokens.ts` | HTTP |
+| `apps/mcp/src/support-tools.ts`, `tool-listing.ts` | Tools and prompts; the listing gate, replacing `email-listing.ts` |
+| `packages/sdk/src/support/` | `types.ts`, `client.ts`, `conversation.ts`, `outbox.ts`, `index.ts`, and one file per runtime |
+| `apps/web/src/pages/support-database.tsx`, `components/support/` | The interface |
+
+## Pieces, in order
+
+| # | Piece | Needs | Status |
+| --- | --- | --- | --- |
+| **A** | **In-app conversations and the inbox** | | |
+| 1 | Migrations that add | — | |
+| 2 | The support database type | 1 | |
+| 3 | User tokens (FD-036) | 1 | |
+| 4 | States, limits, Markdown | — | |
+| 5 | The timeline and remembered answers | 2, 4 | |
+| 6 | Client routes and proofs | 3, 5 | |
+| 7 | Images | 6 | |
+| 8 | Limits, holding, blocks | 6, 7 | |
+| 9 | Replies, notes, drafts | 5, 7 | |
+| 10 | Changing a conversation | 9 | |
+| 11 | Reading the inbox | 10 | |
+| 12 | Tags, saved replies, shown names | 10 | |
+| 13 | Conversations opened by the team or a backend; proposals; key replies | 9 | |
+| 14 | Notifications | 8, 10, 13 | |
+| 15 | Retention, export, erasure | 10 | |
+| 16 | MCP | 11, 12, 13, 15 | |
+| 17 | SDK: the core | 6, 7 | |
+| 18 | SDK: the runtimes | 17 | |
+| 19 | Interface: database, Settings, Channels | 2, 3, 12, 18 | |
+| 20 | Interface: the inbox | 11, 12, 13, 19 | |
+| 21 | Verification of stage A | all | |
+| **B** | **Context and links** | A | |
+| B1 | Context panel: other conversations, crash groups, submissions, profile, contact, received configuration (SU-100 to SU-103) | | |
+| B2 | Conversations from a submission, submission rules (SU-070, SU-071), links and the snooze on a crash group (SU-072, SU-015) | | |
+| B3 | Links back from the profile, contact, submission and crash report (SU-104), with their screens and tools | | |
+| **C** | **The email channel** | A | |
+| C1 | Receiving: `receive` on the SES and Resend adapters, receiving domains (EM-247, EM-289, EM-297), stored events (SU-051, SU-054) | | |
+| C2 | Linking, support addresses, checks, incidents (SU-050, SU-052, SU-053) | | |
+| C3 | Inbound: verdicts, threading, participants, quoted text, HTML, files, automatic mail, spam, attaching to a user ID (SU-055 to SU-064, the email half of SU-032 and SU-064) | | |
+| C4 | Outbound: deliveries, delay, reply addresses, bounces, signatures, acknowledgement, the restore hold (SU-061, SU-065 to SU-069, SU-083) | | |
+| C5 | Replies to Email's messages (SU-075), its screens and tools | | |
+| **D** | **Figures, ratings and webhooks** | A; C for the email rating | |
+| D1 | Measures, Reports, reply target and Late (SU-120 to SU-124) | | |
+| D2 | Ratings and the public page (SU-125) | | |
+| D3 | Webhooks (SU-133), `support_late` and `support_webhook_disabled` | | |
+| D4 | Verification of the release: every criterion of section 12, budgets, npm, PRD status | | |
+
+Order of work in stage A: 1 to 6 one after the other; then 7 with 9; then 8, 10; then 11, 12, 13 with 17; then 14, 15, 16 with 18; then 19, 20, 21.
+
+## Coverage of the requirements
+
+| Requirements | Piece |
+| --- | --- |
+| SU-001, SU-002, SU-004, SU-005 | 2. Each limit is enforced by the task that creates the record. SU-004's email half: C4 |
+| SU-003 | 2: public name, default language, tokens required, automatic solving, key replies, retention. Email, delay, acknowledgement, signature: C. Target, ratings: D |
+| SU-010 to SU-014, SU-016 to SU-019 | 5, 9, 10. SU-017 by verified address: C3 |
+| SU-015 | 10 for a time and the next message; crash group: B2 |
+| SU-030 to SU-037, SU-039, SU-040, SU-042 | 6. SU-030's rating: D2. Attaching to a user ID: C3 |
+| SU-038 | 7 |
+| SU-041 | 8 |
+| SU-050 to SU-062, SU-065 to SU-069 | C |
+| SU-063, SU-064 | 8 for held, spam, devices and user IDs; the rest C3 |
+| SU-070 to SU-072 | B2 |
+| SU-073, SU-074 | 13 for a user ID; opening to an address: C4 |
+| SU-075 | C5 |
+| SU-080 | 2 and every route's role |
+| SU-081, SU-082, SU-085 | 9, 20. Files other than images: C4 |
+| SU-083 | 12 for the name; signatures: C4 |
+| SU-084, SU-110 to SU-112 | 11, 20 |
+| SU-086, SU-087 | 12, 20 |
+| SU-088 | 10, 20 |
+| SU-089 | 20 |
+| SU-100 | 11 and 20 for the requester's own data; other conversations: B1 |
+| SU-101 to SU-104 | B |
+| SU-120 to SU-125, SU-133 | D |
+| SU-130 to SU-132 | 14 for opened, replied, assigned, unassigned, proposals and held; the others with what they announce |
+| SU-134 | 2, then every task writes its own kinds |
+| SU-140 to SU-142 | 15; originals and email logs: C4 |
+| SU-150 to SU-152 | 13 |
+| SU-153 to SU-155 | 16 |
+| SU-160 to SU-169 | 17, 18 |
+| FD-036 | 3, 19 |
+
+---
+
+## Stage A
+
+### Task 1: Migrations that add
+
+**Files:**
+- Modify: `apps/api/package.json` (`db:generate`), `apps/api/test/setup/global.ts:62-76`, `apps/api/test/unit/baseline.test.ts`, `CONTRIBUTING.md`, `docs/DECISIONS.md` (new section 38)
+- Delete: `apps/api/src/db/baseline.ts`
+- Test: `apps/api/test/unit/baseline.test.ts`, `apps/api/test/integration/upgrade-to-email.test.ts`
+
+**Interfaces:**
+- Produces: `npm run db:generate -w @inlet/api -- --name <name>` writes the next file in `apps/api/drizzle/`; `runMigrations(db)` is unchanged.
+
+- [ ] **Step 1: Write the failing test** in `baseline.test.ts`, replacing the two `partitionBaseline` cases and keeping the one that reads the committed file:
+
+```ts
+it('is the baseline deployed servers recorded, and is never edited again (DECISIONS 38.1)', () => {
+  const sql = readFileSync(new URL('../../drizzle/0000_initial_schema.sql', import.meta.url), 'utf8');
+  expect(createHash('sha256').update(sql).digest('hex')).toBe('4a57f269814d2d59e05e22418a49e4ac3352865fb9b88d70ea1ea0fe72e51c04');
+  const journal = JSON.parse(readFileSync(new URL('../../drizzle/meta/_journal.json', import.meta.url), 'utf8'));
+  expect(journal.entries[0]).toMatchObject({ tag: '0000_initial_schema', when: 1798129147669 });
+});
+it('generates by adding a file', () => {
+  const { scripts } = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
+  expect(scripts['db:generate']).toBe('drizzle-kit generate');
+});
+```
+
+- [ ] **Step 2: Run** `npm run test:unit -w @inlet/api -- baseline`. Expected: the second case FAILS, `tsx src/db/baseline.ts` received.
+- [ ] **Step 3: Implement.** Set the script, delete `baseline.ts`, and make `hasCurrentBaseline()` in `global.ts` compare every row of `drizzle.inlet_migrations`, in order, with every entry of `readMigrationFiles` by hash and `folderMillis`, so that a regenerated `0001` recreates the test database.
+- [ ] **Step 4: Prove the generator adds nothing by itself.** Run `npm run db:generate -w @inlet/api`. Expected: "No schema changes, nothing to migrate", and a clean `git status apps/api/drizzle`.
+- [ ] **Step 5: Run** `npm run test:unit -w @inlet/api -- baseline` and `npm run test:integration -w @inlet/api -- upgrade-to-email`. Expected: PASS.
+- [ ] **Step 6: Document.** DECISIONS 38.1 as under "Decisions" above; the "One baseline migration" paragraph of `CONTRIBUTING.md` says: PostgreSQL's baseline is frozen, a change adds a file, a file not yet deployed is deleted and generated again. Propose the matching amendment of the sentence at `docs/prd/foundations.md:349`.
+- [ ] **Step 7: Commit** `The PostgreSQL schema changes by added migrations`.
+
+### Task 2: The support database type
+
+The pattern is Email's (`services/email/databases.ts`, `routes/email/databases.ts`) and Remote Config's (`services/config-databases.ts`). Run `grep -rln "emailDatabase\|email_database\|eml_" apps packages e2e` first: every hit outside Email's own files is a place that lists the types.
+
+**Files:**
+- Create: `apps/api/src/db/schema-support.ts`, `services/support/databases.ts`, `services/support/activity.ts`, `routes/support/databases.ts`
+- Modify: `packages/shared/src/ids.ts`, `errors.ts`; `apps/api/src/db/schema.ts` (export; `invitations.support_database_id`), `services/access.ts`, `services/memberships.ts`, `services/invitations.ts`, `services/projects.ts`, `routes/members.ts`, `app.ts`, `env.ts`; `apps/api/test/setup/harness.ts` (`TABLES`)
+- Test: `apps/api/test/integration/support-databases.test.ts`
+
+**Interfaces:**
+- Produces, in `ids.ts`: `supportDatabase: 'sup'`, `conversation: 'cnv'`, `conversationEntry: 'ent'`, `conversationParticipant: 'prt'`, and for records the PRD leaves unnamed `supportDevice: 'dev'`, `supportAttachment: 'sat'`, `supportTag: 'tag'`, `savedReply: 'srp'`, `supportBlock: 'blk'`.
+- Produces, in `errors.ts`: the codes of section 7.4 that stage A uses, with their statuses: `support_database_not_found`, `support_database_inaccessible`, `conversation_not_found`, `user_token_required`, `user_token_invalid`, `participant_invalid`, `support_blocked`, `message_id_reused`, `conversation_changed`, `merge_refused`, `recipient_unreachable`, `reply_already_sent`, `key_replies_disabled`, `key_reply_limit`, `support_limit_reached`, `unknown_field` where it is missing.
+- Produces, in `access.ts`, with the signatures of the email functions: `requireSupportDatabase(db, principal, databaseId, role): Promise<SupportDatabaseAccess>`, `supportDatabaseRoleOf`, `requireClientSupportDatabase(db, credential, databaseId)`, `listAccessibleSupportDatabaseIds`.
+- Produces: `recordSupportActivity(tx, {databaseId, kind, principal, subjectId?, details?}): Promise<number>` and `SUPPORT_ACTIVITY_KINDS`.
+- Produces: `effectiveSupportRetention(row, limits): number | null` in months.
+
+Tables: `support_databases` (`id`, `project_id`, `name`, `public_name`, `default_language`, `user_tokens_required` false, `auto_solve_days` null, `key_replies` false, `key_reply_name` null, `retention_months` 24, null for no limit, `next_number` 1, `secret`, `created_by`, times), `support_database_memberships`, `support_activity` (as `email_activity`).
+
+Operator limits (FD-032), `[default, min, max]`: `INLET_SUPPORT_CONVERSATIONS_MAX` [1,000,000, 1,000, 10,000,000], `INLET_SUPPORT_ENTRIES_MAX` [2,000, 100, 20,000], `INLET_SUPPORT_TAGS_MAX` [200, 10, 2,000], `INLET_SUPPORT_SAVED_REPLIES_MAX` [500, 10, 5,000], `INLET_SUPPORT_BLOCKS_MAX` [1,000, 10, 100,000], `INLET_SUPPORT_RETENTION_MONTHS_MIN` [1, 1, 120], `INLET_SUPPORT_RETENTION_MONTHS_MAX` [120, 1, 600].
+
+- [ ] **Step 1: Write the failing tests.**
+
+```ts
+it('creates one with its defaults (SU-001, SU-003)', async () => {
+  const created = await asAdmin(h, 'POST', `/v1/projects/${projectId}/support-databases`, { name: 'Mobile app' });
+  expect(created.statusCode).toBe(201);
+  expect(created.json()).toEqual({
+    id: expect.stringMatching(/^sup_[0-9a-z]{12}$/), projectId, type: 'support', name: 'Mobile app', publicName: 'Mobile app', defaultLanguage: 'en',
+    userTokensRequired: false, autoSolveDays: null, keyReplies: false, keyReplyName: null, retentionMonths: 24, retentionBounds: { min: 1, max: 120 },
+    createdAt: expect.any(String), updatedAt: expect.any(String),
+  });
+});
+it('lets a key change neither the public name nor turn key replies on, and turn them off (matrix 7.3)', async () => {
+  expect(errorCode(await byKey('PATCH', base, { publicName: 'x' }))).toBe('insufficient_scope');
+  expect(errorCode(await byKey('PATCH', base, { keyReplies: true }))).toBe('insufficient_scope');
+  expect((await byKey('PATCH', base, { keyReplies: false })).statusCode).toBe(200);
+});
+it('answers the matrix for each role, and lets a database role override the project role (SU-080)', …); // the table of config-databases.test.ts, for these routes
+it('works for members, invitations, notification settings and removal from the project', …);         // same cases as email-databases.test.ts
+it('deletes with its exact name and reports conversations, waiting and attachments (SU-004)', async () => {
+  expect((await asAdmin(h, 'GET', `${base}/deletion-impact`)).json()).toMatchObject({ conversations: 0, waitingForTeam: 0, attachments: 0, notice: expect.stringContaining('export contains no attachment') });
+  expect(errorCode(await asAdmin(h, 'DELETE', base, { confirm: 'wrong' }))).toBe('confirmation_mismatch');
+});
+it('runs the schema of the release before on the migrated database', …); // insert a project, an invitation and a delivery naming only Release 10 columns
+```
+
+- [ ] **Step 2: Run** `npm run test:integration -w @inlet/api -- support-databases`. Expected: FAIL, 404 on the first route.
+- [ ] **Step 3: Implement**, with a `support_databases.secret` from `randomToken()` that no answer selects, then `npm run db:generate -w @inlet/api -- --name support`. Refuse `retentionMonths` outside the bounds and `autoSolveDays` outside 1 to 90 with `validation_failed`. Write activity kinds `settings_changed` (before and after, without texts), `key_replies_changed`, `member_invited`.
+- [ ] **Step 4: Run** the new file, `roles`, `invitations`, `projects`, `openapi` and `upgrade-to-email`. Expected: PASS.
+- [ ] **Step 5: Commit** `Support databases: the sixth type`.
+
+### Task 3: User tokens (FD-036)
+
+**Files:**
+- Create: `apps/api/src/services/user-tokens.ts`, `apps/api/src/routes/user-tokens.ts`
+- Modify: `apps/api/src/db/schema.ts` (`projects.user_token_secret text`, nullable), `app.ts`
+- Test: `apps/api/test/integration/user-tokens.test.ts`
+
+**Interfaces:**
+- Produces: `createUserToken(ctx, projectId, {userId, email?, name?, ttlSeconds}): Promise<{token: string; expiresAt: string}>`; `readUserToken(ctx, projectId, token, now?): Promise<UserTokenClaims>`, throwing `user_token_invalid`; `revokeUserTokens(ctx, projectId): Promise<void>`; `type UserTokenClaims = {userId: string; email: string | null; name: string | null; expiresAt: number}`; `forgetUserTokenSecret(projectId)`.
+
+Payload: base64url of the JSON `[projectId, userId, email, name, expiresAtSeconds]`. The signed text is `user-token:` followed by it. The secret is created by `update projects set user_token_secret = coalesce(user_token_secret, $new) returning`, held ten seconds in an `Lru`, and never selected into an answer. Compare with `timingSafeEqual`; parse nothing over 2,000 characters.
+
+- [ ] **Step 1: Write the failing tests.**
+
+```ts
+it('gives a secret key a token of one hour, and nobody else', async () => {
+  const made = await byKey('POST', `/v1/projects/${projectId}/user-tokens`, { userId: 'u-1', email: 'ana@example.com' });
+  expect(made.statusCode).toBe(201);
+  expect(made.json()).toEqual({ token: expect.stringMatching(/^iut_/), expiresAt: expect.any(String) });
+  expect(Date.parse(made.json().expiresAt) - Date.now()).toBeGreaterThan(3_590_000);
+  expect(errorCode(await withKey(h.app, publishable, 'POST', url, { userId: 'u-1' }))).toBe('insufficient_scope');
+  expect(errorCode(await asAdmin(h, 'POST', url, { userId: 'u-1' }))).toBe('insufficient_scope'); // "Not supported" for a user
+});
+it.each(['null', 'undefined', '0', 'anonymous', ''])('refuses the user ID %j', …);  // validation_failed (AN-016)
+it('bounds the life of a token', …);                                                // ttlSeconds 299 and 86,401 refused, 300 and 86,400 accepted
+it('refuses an altered token, an expired one, one of another project and garbage', …); // user_token_invalid for each of the four, and for a changed userId with the old signature
+it('ends every token at once, by a signed-in project Admin only', async () => {
+  expect(errorCode(await byKey('POST', `${url}/revoke`))).toBe('insufficient_scope');
+  expect((await asAdmin(h, 'POST', `${url}/revoke`)).statusCode).toBe(204);
+  await expect(readUserToken(h.ctx, projectId, before)).rejects.toMatchObject({ code: 'user_token_invalid' });
+});
+it('returns the secret from no route', …); // GET project, list projects, export: the column's value is in no body
+```
+
+- [ ] **Step 2: Run it.** Expected: FAIL, 404.
+- [ ] **Step 3: Implement**, regenerate `0001`, and add `Inlet-User-Token` and `Inlet-Participant` to the `redact.paths` of `server.ts:27`.
+- [ ] **Step 4: Run it.** Expected: PASS.
+- [ ] **Step 5: Commit** `User tokens: a backend proves who is using its application`.
+
+### Task 4: States, limits, Markdown
+
+**Files:**
+- Create: `packages/shared/src/support-core.ts`, `packages/shared/src/support-markdown.ts`
+- Modify: `packages/shared/package.json` (`exports`)
+- Test: `apps/api/test/unit/support-core.test.ts`, `apps/api/test/unit/support-markdown.test.ts`
+
+**Interfaces:**
+- Produces:
+
+```ts
+export type SupportState = 'new' | 'open' | 'waiting' | 'solved';
+export type SupportCause =
+  | 'person_message' | 'reply' | 'reply_and_solve' | 'reply_and_open' | 'delivery_failed' | 'assigned' | 'set_open' | 'set_waiting' | 'set_solved'
+  | 'snooze_ended' | 'group_regressed' | 'auto_solved' | 'rated_no' | 'restored' | 'merged_for_team';
+/** SU-012, whole. A cause that does not apply to a state leaves it. */
+export function nextState(state: SupportState, cause: SupportCause): SupportState;
+export type ClientState = 'open' | 'answered' | 'solved';
+export function clientState(state: SupportState): ClientState;      // new and open → open, waiting → answered
+export function subjectFrom(text: string): string;                  // first line's first 80 characters, by code point
+export const SUPPORT_LIMITS: { textMax: 10_000; replyMax: 20_000; imagesPerMessage: 5; imagesPerReply: 10; subjectMax: 200; undoSeconds: 10; reopenDays: 30; pollShownSeconds: 5; pollForegroundSeconds: 60 };
+
+export type ClientAttachment = { id: string; name: string; width: number; height: number };
+export type ClientEntry = { id: string; position: number; kind: 'message' | 'reply'; at: string; text: string; markdown: string | null; author: string | null; messageId: string | null; attachments: ClientAttachment[] };
+export type ClientConversation = { id: string; number: number; subject: string; state: ClientState; writable: boolean; createdAt: string; unread: number; continues: string | null; lastEntry: ClientEntry | null };
+export type Polls = { shownSeconds: number; foregroundSeconds: number };
+export type ClientList = { cursor: string; polls: Polls; canWrite: boolean; unread: number; conversations: ClientConversation[] };
+export type ClientRead = { cursor: string; polls: Polls; conversation: ClientConversation; entries: ClientEntry[]; more: boolean };
+export type NotModified = { notModified: true; polls: Polls };
+
+export type ReplyInline = { type: 'text' | 'code'; text: string } | { type: 'bold' | 'italic'; children: ReplyInline[] } | { type: 'link'; href: string; children: ReplyInline[] };
+export type ReplyBlock = { type: 'paragraph'; children: ReplyInline[] } | { type: 'list'; ordered: boolean; items: ReplyInline[][] } | { type: 'quote'; children: ReplyInline[] } | { type: 'code'; text: string };
+export function parseReply(markdown: string): ReplyBlock[];
+export function replyText(markdown: string): string;
+```
+
+- [ ] **Step 1: Write the failing tests.** `support-core.test.ts` holds the table of SU-012 as data, one row per cause and state, 60 in all, and asserts each with `nextState`. Beside it: `subjectFrom('👍'.repeat(100))` is 80 whole emoji; `subjectFrom('Hi\nthere')` is `'Hi'`; `subjectFrom('\n  Hello ')` is `'Hello'`. In `support-markdown.test.ts`:
+
+```ts
+expect(parseReply('Hi **Ana**, see [this](https://a.example).')).toEqual([{ type: 'paragraph', children: [
+  { type: 'text', text: 'Hi ' }, { type: 'bold', children: [{ type: 'text', text: 'Ana' }] }, { type: 'text', text: ', see ' },
+  { type: 'link', href: 'https://a.example', children: [{ type: 'text', text: 'this' }] }, { type: 'text', text: '.' }] }]);
+expect(replyText('[x](javascript:alert(1))')).toBe('[x](javascript:alert(1))');          // only http, https and mailto become links
+expect(parseReply('<b>x</b> {{name}} {% if %}')).toEqual([{ type: 'paragraph', children: [{ type: 'text', text: '<b>x</b> {{name}} {% if %}' }] }]);
+expect(replyText('- one\n- two\n\n> said\n\n```\na < b\n```')).toBe('- one\n- two\n\n> said\n\na < b');
+expect(replyText('[the page](https://a.example)')).toBe('the page (https://a.example)');
+const start = performance.now(); parseReply('*'.repeat(20_000)); parseReply('['.repeat(20_000)); expect(performance.now() - start).toBeLessThan(200);
+```
+
+- [ ] **Step 2: Run** `npm run test:unit -w @inlet/api -- support`. Expected: FAIL, module not found.
+- [ ] **Step 3: Implement** both files. The reader works line by line for blocks and with one forward scan for inline marks, no backtracking expression; what it does not know stays text. Nesting stops at 4.
+- [ ] **Step 4: Run it, and** `npm run build:shared`. Expected: PASS.
+- [ ] **Step 5: Commit** `The states of a conversation, and the Markdown of a reply`.
+
+### Task 5: The timeline and remembered answers
+
+**Files:**
+- Create: `apps/api/src/services/support/timeline.ts`, `services/support/live.ts`
+- Modify: `apps/api/src/db/schema-support.ts`, `test/setup/harness.ts`
+- Test: `apps/api/test/unit/support-live.test.ts`, `apps/api/test/integration/support-timeline.test.ts`
+
+**Interfaces:**
+- Consumes: `nextState` (Task 4), `newId`.
+- Produces:
+
+```ts
+// timeline.ts
+export type Actor = { kind: 'person'; participantId: string } | { kind: 'user'; id: string } | { kind: 'key'; id: string } | { kind: 'inlet' };
+export async function createConversation(tx: Db, databaseId: string, input: NewConversation): Promise<{ conversation: SupportConversationRow; requester: SupportParticipantRow }>;
+export async function lockConversation(tx: Db, databaseId: string, conversationId: string): Promise<SupportConversationRow>; // conversation_not_found; follows merged_into once
+export async function appendEntry(tx: Db, conversation: SupportConversationRow, entry: NewEntry): Promise<SupportEntryRow>;  // support_limit_reached when full
+export async function appendActivity(tx: Db, conversation: SupportConversationRow, actor: Actor, kind: ConversationActivityKind, details?: Record<string, unknown>): Promise<void>;
+export async function applyCause(tx: Db, conversation: SupportConversationRow, cause: SupportCause, actor: Actor): Promise<SupportConversationRow>; // writes state, state_since, solved_at, times_reopened and the activity
+// live.ts
+export type Owner = { databaseId: string; kind: 'device' | 'user'; id: string };
+export const listKey: (owner: Owner) => string;
+export const conversationKey: (owner: Owner, conversationId: string) => string;
+export function isCurrent(key: string, cursor: string): boolean;
+export async function remember<T>(key: string, load: () => Promise<{ cursor: string; value: T }>): Promise<{ cursor: string; value: T }>;
+export function personSees(owners: Owner[], conversationId: string): void; // forgets both keys of each owner; called after commit
+export function forgetDatabaseAnswers(databaseId: string): void;
+export function resetSupportState(): void;                                 // for the harness
+```
+
+Tables, all with `support_database_id` and cascade deletes:
+- `support_devices`: `id`, `secret_hash` unique, `user_id` once claimed, `claimed_at`, `created_at`, `last_used_at` null until its secret is used.
+- `support_conversations`: `id`, `number` unique with the database, `subject`, `state`, `state_since`, `assignee_id` (users, set null), `priority`, `language`, `source` (`app`, `team`, `backend`), `source_label`, `snoozed_until`, `snoozed_until_reply` boolean, `awaiting_since`, `first_replied_at`, `last_replied_at`, `solved_at`, `times_reopened`, `last_person_at`, `last_entry_at`, `last_position`, `last_client_position`, `filtered_reason`, `filtered_at`, `merged_into`, `continues`, `first_context`, `latest_context`, `app_version`, `attributes`, times.
+- `support_participants`: `id`, `conversation_id`, `is_requester`, `device_id`, `user_id`, `user_id_verified`, `email`, `email_certainty` (`claimed`, `vouched`), `name`, `installation_id`, `session_id`, `read_client_position` 0.
+- `support_entries`: `id`, `conversation_id`, `position` unique with the conversation, `client_position` unique with it where not null, `kind`, `participant_id`, `user_id`, `credential_id`, `prepared_by_credential_id`, `author_name`, `channel`, `text`, `markdown`, `activity_kind`, `details`, `author_key`, `client_message_id`, `client_payload_hash`, `leaves_at`, `released_at`, `undo`, `created_at`, `search` generated as `to_tsvector('simple', text)`. Unique `(support_database_id, author_key, client_message_id)`. Activities have no text.
+
+Indexes: conversations by `(database, awaiting_since, id)` where `state in ('new','open') and filtered_reason is null`; `(database, state, last_entry_at, id)`; `(database, assignee_id, state)`; `(database, snoozed_until)` where not null. Participants by `(database, user_id)`, `(database, device_id)`, `(database, lower(email))`, `(database, installation_id)`. Entries by GIN `search`, and `(leaves_at)` where `kind = 'reply' and released_at is null`.
+
+- [ ] **Step 1: Write the failing tests.**
+
+```ts
+// support-live.test.ts — Review Focus 3
+it('does not remember an answer that a write made old while it was read', async () => {
+  const key = conversationKey(owner, 'cnv_1');
+  let finish!: () => void;
+  const reading = remember(key, () => new Promise((resolve) => { finish = () => resolve({ cursor: 'old', value: 1 }); }));
+  personSees([owner], 'cnv_1');
+  finish();
+  await reading;
+  expect(isCurrent(key, 'old')).toBe(false);
+});
+it('answers from memory after a read, and not after a change', …);
+// support-timeline.test.ts
+it('numbers fifty conversations opened at once from 1 to 50 without a gap', …);
+it('gives fifty entries written at once to one conversation positions 1 to 50', …);
+it('gives a reply its client position when it is released, after a message written meanwhile (Review Focus 2)', async () => {
+  // reply at position 2, not released; message at position 3
+  expect([message.clientPosition, reply.clientPosition]).toEqual([2, null]);
+  // released by the statement releaseDueReplies will use
+  expect(released.clientPosition).toBe(3);
+});
+it('refuses the entry past the limit with support_limit_reached', …); // INLET_SUPPORT_ENTRIES_MAX = 100
+it('writes state, state_since, solved_at and the count of reopenings, with one activity', …);
+```
+
+- [ ] **Step 2: Run both.** Expected: FAIL.
+- [ ] **Step 3: Implement.** `live.ts` keeps one `Lru<string, {cursor: string | null; generation: number}>` of 200,000 keys; `personSees` raises the generation and clears the cursor; `remember` stores only when the generation it started with still stands. An evicted key restarts at a generation taken from one process-wide counter, so that eviction cannot revive an old one. Call `resetSupportState()` in the harness's `reset`.
+- [ ] **Step 4: Regenerate `0001`, run both.** Expected: PASS.
+- [ ] **Step 5: Commit** `The timeline of a conversation, written under one lock`.
+
+### Task 6: Client routes and proofs
+
+**Files:**
+- Create: `services/support/proof.ts`, `services/support/client.ts`, `routes/support/client.ts`
+- Modify: `apps/api/src/app.ts` (route, `CROSS_ORIGIN_BY_METHOD`, `access-control-allow-headers`, `capabilities`)
+- Test: `apps/api/test/integration/support-client.test.ts`, `cors.test.ts`; `apps/api/test/setup/support.ts` (helpers `openAs`, `token`, `client`)
+
+**Interfaces:**
+- Consumes: Tasks 3 and 5; `credentialFor`, `recordCredentialUse` of `config-delivery.ts`.
+- Produces:
+
+```ts
+export type SupportProof = { database: SupportClientDatabase; credentialId: string; owner: Owner | null; deviceId: string | null; user: UserTokenClaims | null };
+export async function proofOf(ctx: AppContext, request: FastifyRequest, databaseId: string): Promise<SupportProof>;
+export function forgetSupportDatabase(databaseId: string): void;
+export function forgetDevice(deviceId: string): void;
+export async function newDevice(tx: Db, databaseId: string): Promise<{ id: string; secret: string }>;            // isp_ + randomToken(32)
+export async function openConversation(ctx, proof, body: ClientMessageBody): Promise<{ conversation: ClientConversation; entry: ClientEntry; participantSecret: string | null }>;
+export async function sendMessage(ctx, proof, conversationId: string, body: ClientMessageBody): Promise<{ conversation: ClientConversation; entry: ClientEntry; continues: string | null }>;
+export async function listOwn(ctx, proof, cursor?: string): Promise<ClientList | NotModified>;
+export async function readOwn(ctx, proof, conversationId: string, cursor?: string): Promise<ClientRead | NotModified>;
+export async function markRead(ctx, proof, conversationId: string, position: number): Promise<void>;
+```
+
+Rules an implementer cannot guess:
+- A read cursor is `<last client position>.<etag>`. `readOwn` returns entries after that position, at most 500, with `more`.
+- A user token's owner sees conversations whose requester has that user ID **verified**. A device's owner sees those of its device.
+- `writable` is false when the person is blocked, or the conversation has been solved for more than 30 days. Sending to such a solved one, or to a full one, opens another with `continues` (SU-013, SU-005). `continues` in the answer is the earlier conversation's ID.
+- With a secret and a token together, before anything else and in one transaction: set `user_id` and `claimed_at` on the device; on its participants set `user_id`, `user_id_verified`, and clear `device_id`; on its entries rewrite `author_key` from `d:<device>` to `u:<user>`; then `forgetDevice` and `personSees` for both owners. A second claim of the device by the same user ID is a no-op, so that a retry succeeds; by another, `participant_invalid`.
+- A first message without a proof whose `messageId` is already stored with the same content, by a device whose `last_used_at` is null, answers the stored conversation and gives that device a **new** secret in place of the lost one (Review Focus 1). Any other reuse is a new conversation or `message_id_reused`. An opening without a proof takes `pg_advisory_xact_lock` on the hash of its database and `messageId` first, since the retry may arrive while the first attempt is still running.
+- The body is `z.strictObject`; an unknown key is `unknown_field` naming it.
+- `userId` in the body is dropped when a token is present, and stored unverified otherwise.
+- Cached ten seconds: credential, database with settings, device by secret hash, token secret. No client route passes through the per-key request ceiling (`config: { rateLimit: false }`), and its log line has the route's pattern only.
+
+- [ ] **Step 1: Write the failing tests.**
+
+```ts
+it('opens with the key alone, returns the secret once and stores a hash (SU-031)', async () => {
+  const opened = await client('POST', '/conversations', message('It closes when I press Pay.'));
+  expect(opened.statusCode).toBe(201);
+  expect(opened.json()).toMatchObject({ participantSecret: expect.stringMatching(/^isp_/), conversation: { number: 1, state: 'open', writable: true, subject: 'It closes when I press Pay.' } });
+  expect(JSON.stringify(await h.ctx.db.select().from(supportDevices))).not.toContain(opened.json().participantSecret);
+});
+it('stores a first message once when its answer was lost, and gives a secret that works (Review Focus 1)', async () => {
+  const body = message('Hello');
+  await client('POST', '/conversations', body);
+  const again = await client('POST', '/conversations', body);
+  expect((await client('GET', '/conversations', undefined, { secret: again.json().participantSecret })).json().conversations).toHaveLength(1);
+  // the same when both requests run at once; and once that secret has been used, the same body from a stranger opens nothing of it
+  expect((await client('POST', '/conversations', body)).json().conversation.id).not.toBe(again.json().conversation.id);
+});
+it('shows a claimed user ID nothing (section 12, Access)', …);             // userId in the body: list empty; read → conversation_not_found
+it('keeps A and B apart, and refuses altered, expired and foreign tokens', …);
+it('hands a device’s conversations to the user who signs in, and ends the secret (SU-033)', …); // read from another device by token; old secret → participant_invalid
+it('stores once a message repeated after signing in (Review Focus 4)', …);  // send with the secret, repeat with secret + token: same entry ID, one row
+it('refuses a request without a token when they are required, and stores nothing', …); // user_token_required; no row in any support table
+it('answers a repeated messageId with the first result, and other content with message_id_reused', …);
+it('reopens at 29 days and opens another at 31 (SU-013)', …);               // ctx.now moved
+it('answers a current cursor without a query', async () => {
+  const queries = countQueries(h);                                          // wraps handle.pool.query and connect
+  const answer = await client('GET', `/conversations?cursor=${list.cursor}`, undefined, { secret });
+  expect(answer.json()).toEqual({ notModified: true, polls: { shownSeconds: 5, foregroundSeconds: 60 } });
+  expect(queries()).toBe(0);
+});
+it('returns nothing of the team’s on any client route (SU-039)', …);        // conversation with a note, tag, assignee, snooze, proposal: none of their texts or IDs in any body
+it('stores no address and no user agent, and logs neither them nor a proof', …); // harness with a captured log, as AN-019's test
+```
+
+In `cors.test.ts`: the seven routes answer a preflight for their own method with `inlet-participant, inlet-user-token` allowed; `GET /v1/support-databases/{id}/conversations` does not.
+
+- [ ] **Step 2: Run both.** Expected: FAIL, 404.
+- [ ] **Step 3: Implement**, and add `support` to `/v1/health`.
+- [ ] **Step 4: Run both, and** `openapi`, `config-fetch`. Expected: PASS.
+- [ ] **Step 5: Commit** `People write from the application, and read only what is theirs`.
+
+### Task 7: Images
+
+**Files:**
+- Create: `services/support/uploads.ts`
+- Modify: `schema-support.ts` (`support_attachments`: `id`, `entry_id` null until used, `owner_key` or `user_id`, `name`, `declared_type`, `stored_type`, `bytes`, `width`, `height`, `storage_key`, `created_at`), `routes/support/client.ts`, `timeline.ts` (binding in `appendEntry`)
+- Test: `apps/api/test/integration/support-uploads.test.ts`
+
+**Interfaces:**
+- Consumes: `processScreenshot`, `Storage.keyFor`, `putPending`, `ctx.scanner.scan`, `enqueuePurge`, `readUpload`.
+- Produces: `uploadForPerson(ctx, proof, file, name): Promise<{attachment: ClientAttachment; participantSecret: string | null}>`; `uploadForTeam(ctx, access, userId, file, name)`; `discardUpload(ctx, ownerKey, id)`; `bindAttachments(tx, entry, ownerKey, ids: string[]): Promise<void>`; `pruneUploads(ctx, now): Promise<number>`; `attachmentFor(ctx, reader: {proof} | {principal}, id)`.
+
+- [ ] **Step 1: Write the failing tests:** a PNG with EXIF comes back re-encoded without it; a PDF is refused with the code feedback uploads use; a first upload without a proof returns a secret, and the message that follows uses it; an upload is bound by its owner only, once, within the hour (`attachment_not_found` otherwise) and a sixth is refused; the requester downloads an image of their message and of a released reply, and gets `attachment_not_found` for one of a note, of an unreleased reply and of another person; answers carry `nosniff` and `Content-Disposition: attachment`; `pruneUploads` two hours later removes the row and queues the object, and a day later removes a device with no conversation; a claim moves `owner_key` with the device.
+- [ ] **Step 2: Run it.** Expected: FAIL. **Step 3: Implement**, regenerate `0001`. **Step 4: Run it.** Expected: PASS.
+- [ ] **Step 5: Commit** `Images in conversations`.
+
+### Task 8: Limits, holding, blocks
+
+**Files:**
+- Create: `services/support/client-limits.ts`, `services/support/worker.ts` (passes as in `config-worker.ts`)
+- Modify: `client.ts`, `uploads.ts`, `schema-support.ts` (`support_blocks`: `id`, `kind` `device` or `user`, `value`, `note`, actor, time, unique by value), `env.ts`, `server.ts`, `docs/DEPLOYMENT.md`
+- Test: `apps/api/test/integration/support-limits.test.ts`
+
+**Interfaces:**
+- Produces: `checkClientLimit(ownerKey, 'open' | 'message' | 'upload' | 'read', limits, now): number | null`, seconds to wait; `holdsNow(databaseId, address: string | null, limits, now): boolean`; `isBlocked(tx, databaseId, participant): Promise<boolean>`; `blockSender(ctx, access, input)`, `unblock(ctx, access, id)`, `listBlocks`; `filterConversation(tx, conversation, reason: 'held' | 'spam' | 'blocked', actor)`, `restoreConversation(ctx, access, id)`; `startSupportWorker(ctx): () => Promise<void>`.
+
+Operator limits `[default, min, max]`: opens an hour [5, 1, 1,000]; messages in five minutes [30, 1, 10,000]; uploads an hour [20, 1, 10,000]; reads a minute [60, 12, 6,000]; requests a minute per address [600, 60, 1,000,000]; conversations without a token an hour per database [100, 1, 100,000] and per address [10, 1, 10,000]; images without a token an hour per database [300, 1, 100,000]; held conversations [10,000, 100, 1,000,000]. Names: `INLET_LIMIT_SUPPORT_*`.
+
+- [ ] **Step 1: Write the failing tests:**
+
+```ts
+it('holds what comes after a hundred, delays nobody with a token, and loses nothing (SU-041, section 12)', async () => {
+  for (let i = 0; i < 120; i += 1) expect((await client('POST', '/conversations', message(`m${i}`))).statusCode).toBe(201);
+  expect(await countBy('filteredReason')).toEqual({ null: 100, held: 20 });
+  expect((await client('POST', '/conversations', message('mine'), { token: await token('u-1') })).statusCode).toBe(201);
+  expect(await countBy('filteredReason')).toEqual({ null: 101, held: 20 });
+});
+```
+
+  and: a held conversation answers the client like any other, says that its image could not be sent, and stores none; the 301st image without a token is `rate_limit_exceeded` before `processScreenshot` is called (spy), and one with a token passes; each per-owner limit answers 429 with `Retry-After`; the oldest held conversation is deleted past the bound; a blocked device and a blocked user get `support_blocked` on write, still read, and `canWrite` is false; a blocked device cannot write by signing in; restoring gives `new`; the worker deletes a filtered conversation 30 days after `filtered_at`, files included.
+- [ ] **Step 2: Run it.** Expected: FAIL. **Step 3: Implement** with `BucketedCounters` and `createAddressCeiling`; everything goes through `resetSupportState()`. Claiming a blocked device (Task 6) blocks the user ID, with the same note. **Step 4: Run it, and** `rate-limits`. Expected: PASS.
+- [ ] **Step 5: Commit** `A public key cannot flood the inbox`.
+
+### Task 9: Replies, notes, drafts
+
+**Files:**
+- Create: `services/support/replies.ts`, `routes/support/conversations.ts`
+- Modify: `schema-support.ts` (`support_drafts`: conversation and user as primary key, `kind`, `markdown`, `updated_at`; `support_mentions`: entry, user, `seen_at`), `worker.ts`
+- Test: `apps/api/test/integration/support-replies.test.ts`
+
+**Interfaces:**
+- Consumes: `appendEntry`, `applyCause`, `bindAttachments`, `personSees`.
+- Produces:
+
+```ts
+export type ReplyInput = { markdown: string; attachmentIds: string[]; then: 'wait' | 'solve' | 'open'; lastSeen: number; assign: boolean };
+export async function sendReply(ctx, access: SupportDatabaseAccess, principal: Principal, conversationId: string, input: ReplyInput, preparedBy?: string): Promise<EntryView>;
+export async function undoReply(ctx, access, principal, conversationId, entryId): Promise<{ markdown: string }>;
+export async function releaseDueReplies(ctx, now?: number): Promise<number>;   // worker, every second
+export async function writeNote(ctx, access, principal, conversationId, input: { markdown: string; attachmentIds: string[]; mentions: string[] }): Promise<EntryView>;
+export async function saveDraft(ctx, userId, conversationId, input: { kind: 'reply' | 'note'; markdown: string } | null): Promise<void>;
+export type EntryView; // the team's view: kind, author, text, markdown, position, reply status 'leaving' | 'sent' | 'read'
+```
+
+Rules:
+- `conversation_changed` when a message, reply or note not by the sender has `position > lastSeen`; `details` holds those entries. Activities do not count.
+- The entry's `undo` holds state, assignee, snooze and `awaiting_since`, before and after. Undo, by its author and before `released_at`, deletes the entry with its activities, and restores each of the four whose present value is still the "after". Later than that: `reply_already_sent`.
+- `releaseDueReplies` locks the conversation, sets `released_at` and the next `client_position`, sets `first_replied_at` once and `last_replied_at`, commits, then calls `personSees`.
+- A reply that reaches nobody, because the requester has neither a verified user ID nor a live device, is `recipient_unreachable`.
+- `author_name` is copied into the entry when it is sent, so that a later change of name rewrites nothing. "Support" until Task 12.
+
+- [ ] **Step 1: Write the failing tests:**
+
+```ts
+it('lets one of two simultaneous replies through, and shows the other what changed (section 12)', async () => {
+  const [a, b] = await Promise.all([reply(ana, { lastSeen: 1 }), reply(ben, { lastSeen: 1 })]);
+  expect([a.statusCode, b.statusCode].toSorted()).toEqual([201, 409]);
+  const lost = a.statusCode === 409 ? a : b;
+  expect(lost.json().error).toMatchObject({ code: 'conversation_changed', details: { entries: [expect.objectContaining({ kind: 'reply' })] } });
+});
+it('shows a reply to the person after ten seconds and not before', …);        // ctx.now, releaseDueReplies
+it('delivers a reply released after a message the person wrote meanwhile (Review Focus 2)', async () => {
+  // reply sent; person writes at +5 s and polls (cursor c1); release at +10 s; poll with c1
+  expect(next.json().entries.map((entry) => entry.kind)).toEqual(['reply']);
+});
+it('takes a reply back as if it never was: state, assignee, snooze and wait (SU-012)', …);
+it('leaves open a conversation the person wrote to before the reply was taken back', …);
+it('refuses to take back after release, and somebody else’s', …);
+it('assigns an unassigned conversation to who replies, unless told not to (SU-014)', …);
+it('sends once when the worker runs twice at the same instant', …);
+it('keeps a note from the client and names mentioned members who can read the database', …);
+it('keeps a draft per person, and clears it when the reply is sent', …);
+it('refuses an empty reply, one of 20,001 characters, and one with a {{name}} left in it (SU-086)', …); // the four names only: a reply quoting {{ other }} passes
+```
+
+- [ ] **Step 2: Run it.** Expected: FAIL. **Step 3: Implement.** **Step 4: Run it.** Expected: PASS.
+- [ ] **Step 5: Commit** `The team answers, and can take it back for ten seconds`.
+
+### Task 10: Changing a conversation
+
+**Files:**
+- Create: `services/support/triage.ts`
+- Modify: `schema-support.ts` (`support_tags`: `id`, `name`, `name_key` unique, `color`; `support_conversation_tags`), `routes/support/conversations.ts`, `services/memberships.ts`, `worker.ts`
+- Test: `apps/api/test/integration/support-triage.test.ts`
+
+**Interfaces:**
+- Produces:
+
+```ts
+export type ConversationPatch = { state?: 'open' | 'waiting' | 'solved'; assigneeId?: string | null; priority?: 'normal' | 'urgent'; subject?: string; tags?: { add?: string[]; remove?: string[] }; snooze?: { until: string } | { untilReply: true } | null };
+export async function changeConversation(ctx, access, principal, conversationId, patch: ConversationPatch): Promise<void>;
+export async function changeMany(ctx, access, principal, ids: string[], patch: Pick<ConversationPatch, 'state' | 'assigneeId' | 'tags' | 'snooze'> & { spam?: true }): Promise<{ changed: number; refused: { id: string; code: string }[] }>;
+export async function mergeConversation(ctx, access, principal, fromId: string, intoId: string): Promise<void>;
+export async function deleteConversation(ctx, access, principal, conversationId, confirmNumber: string): Promise<void>;
+export async function releaseAssignments(tx: Db, projectId: string, userId: string): Promise<void>; // called by every change of a membership
+export async function wakeSnoozed(ctx, now?): Promise<number>;
+export async function solveSilent(ctx, now?): Promise<number>;                                       // SU-019
+```
+
+- [ ] **Step 1: Write the failing tests:** a patch writes one activity per thing that changed, none for what did not; only members who may reply can be assigned; a solved conversation cannot be snoozed (`validation_failed`) and solving ends a snooze; a person's message ends any snooze; `wakeSnoozed` leaves `new` as `new` and makes `waiting` `open`; `solveSilent` solves at 7 days, not before, and tells the client only the state; demoting, removing from the database and removing from the project each unassign what is not solved, with the reason, and leave what is solved; `changeMany` takes 200, refuses 201, and reports the ones it could not change; merging two people's conversations is `merge_refused`, as is a claimed user ID on either side; a merge of the same verified user moves entries in order of time with fresh `position` and `client_position`, unites tags, sends a client that asks for the first to the second, and makes a full target `support_limit_reached`; `merge` with itself is refused; delete by an Admin removes files and answers a client `conversation_not_found`.
+- [ ] **Step 2: Run it.** Expected: FAIL. **Step 3: Implement.** A merge locks both rows in order of ID, and forgets the remembered answers of the owner for both. **Step 4: Run it, and** `roles`. Expected: PASS.
+- [ ] **Step 5: Commit** `Assign, tag, snooze, merge and close`.
+
+### Task 11: Reading the inbox
+
+**Files:**
+- Create: `services/support/inbox.ts`, `services/support/presence.ts`
+- Modify: `schema-support.ts` (`support_read_markers`: conversation and user, `position`), `routes/support/conversations.ts`
+- Test: `apps/api/test/integration/support-inbox.test.ts`, `apps/api/test/unit/support-presence.test.ts`
+
+**Interfaces:**
+- Produces:
+
+```ts
+export type SupportView = 'mine' | 'mentions' | 'unassigned' | 'to_answer' | 'waiting' | 'snoozed' | 'solved' | 'filtered' | 'all';
+export type InboxFilter = { view: SupportView; tag?: string; assigneeId?: string; channel?: 'app' | 'email'; priority?: 'normal' | 'urgent'; state?: SupportState; language?: string; appVersion?: string; from?: string; to?: string };
+export async function listConversations(ctx, access, reader: string | null, filter: InboxFilter, page: { cursor?: string; limit: number }): Promise<{ conversations: ConversationRowView[]; counts: Record<SupportView, number>; nextCursor: string | null }>;
+export async function searchConversations(ctx, access, reader, query: string, page): Promise<{ conversations: ConversationRowView[]; nextCursor: string | null }>;
+export async function readConversation(ctx, access, reader, conversationId, page: { before?: number }): Promise<ConversationView>; // the newest 200 entries, requester, contexts, tags, proposal, own draft, presence, readTo
+export async function markReadByMember(ctx, userId, conversationId, position): Promise<void>;
+export function present(conversationId: string, userId: string, writing: boolean, now?: number): void;
+export function presenceOf(conversationId: string, now?: number): { userId: string; writing: boolean }[];
+```
+
+- [ ] **Step 1: Write the failing tests:** each view holds exactly what SU-110 says, over a fixture with one conversation per combination of state, snooze, filter and assignee, and each count equals its view's length; `to_answer` puts the longest wait first and a snoozed one nowhere; a filtered one is in `filtered` only; a cursor loses and repeats nothing while conversations arrive; search finds a word of a message, a reply and a note, a subject, an address, a name, a user ID and `1042`, takes `"exact words"`, survives `' & | !`, and never finds text of another database; a mention leaves Mentions when its conversation is read; read markers belong to one member; a key has none; presence is gone after 12 seconds and lists nobody who left; with 20,000 conversations `explain` of each view uses an index of Task 5 (as `email-schema.test.ts` does).
+- [ ] **Step 2: Run both.** Expected: FAIL. **Step 3: Implement.** Search is the union of `search @@ websearch_to_tsquery('simple', $q)`, subject, participants' lowercase address and user ID by equality, name by prefix, and number, newest first, one row per conversation. **Step 4: Run both.** Expected: PASS.
+- [ ] **Step 5: Commit** `The inbox and its views`.
+
+### Task 12: Tags, saved replies, shown names
+
+**Files:**
+- Create: `services/support/library.ts`, `routes/support/library.ts`
+- Modify: `schema-support.ts` (`support_saved_replies`: `id`, `name`, `shortcut` unique, `tag_ids`, `texts` by language; `support_members`: database and user, `shown_name`), `replies.ts` (the shown name)
+- Test: `apps/api/test/integration/support-library.test.ts`, `apps/api/test/unit/support-core.test.ts`
+
+**Interfaces:**
+- Produces, in `support-core.ts`: `fillSavedReply(text: string, values: { name: string | null; agent: string; number: number; appVersion: string | null }): { text: string; gaps: string[] }`, with the fallback syntax of Email, `{{name | "there"}}`; used by the interface and by MCP.
+- Produces: `saveTag`, `deleteTag(…): Promise<{ conversations: number }>`, `listTags`, `saveSavedReply`, `deleteSavedReply`, `listSavedReplies`, `setShownName`, `shownName(tx, databaseId, userId): Promise<string>`. `TAG_COLORS`: eight names.
+
+- [ ] **Step 1: Write the failing tests:** `fillSavedReply('Hi {{name | "there"}}, v{{appVersion}}', …)` with nothing known gives `Hi there, v{{appVersion}}` and `['appVersion']`; a value holding `{{agent}}` is not filled again; renaming a tag shows everywhere, one that differs by case from another is refused, and deleting says how many conversations lose it; the 201st tag is `support_limit_reached`; a tag named in a patch and unknown is created; a shortcut is unique; a reply sent before a change of name keeps the old one, and no client answer holds a member's address or display name.
+- [ ] **Step 2: Run them.** Expected: FAIL. **Step 3: Implement.** **Step 4: Run them.** Expected: PASS.
+- [ ] **Step 5: Commit** `Tags, saved replies and the name people see`.
+
+### Task 13: Opened by the team or a backend; proposals; key replies
+
+**Files:**
+- Create: `services/support/proposals.ts`
+- Modify: `schema-support.ts` (`support_proposals`: conversation as primary key, `markdown`, `reason`, `credential_id`, `last_seen`, `created_at`; `support_idempotency_keys`), `routes/support/conversations.ts`, `replies.ts`
+- Test: `apps/api/test/integration/support-keys.test.ts`
+
+**Interfaces:**
+- Produces: `startConversation(ctx, access, principal, { userId: string; subject; markdown; assign })` (SU-073); `openOnBehalf(ctx, access, credentialId, input, idempotencyKey?)` and `addOnBehalf(…)` (SU-074); `propose(ctx, access, principal, conversationId, { markdown, reason?, lastSeen })`; `sendProposal(ctx, access, userId, conversationId, { markdown?, then, lastSeen })`; `discardProposal`; `assertKeyMayReply(ctx, tx, access, credentialId, conversation): Promise<void>`.
+
+- [ ] **Step 1: Write the failing tests:**
+
+```ts
+it('sends nothing to anyone with key replies off, whatever a key tries (section 12, Keys)', async () => {
+  for (const [method, path, body] of everyWritingRoute) await byKey(method, path, body);   // from the OpenAPI document, so a new route is included
+  await releaseDueReplies(h.ctx, later);
+  expect((await client('GET', `/conversations/${id}`, undefined, { secret })).json().entries.filter((entry) => entry.kind === 'reply')).toEqual([]);
+});
+it('names the tool that proposes when it refuses', …);                         // key_replies_disabled, message contains propose_reply
+it('lets a key reply once after each message the person wrote themselves (SU-151)', …); // second → key_reply_limit; after addOnBehalf still refused; after a client message allowed
+it('stops a key after a hundred replies in an hour', …);
+it('sends a proposal under the member’s name, and tells the team which key wrote it (SU-152)', …);
+it('replaces a proposal, and marks one written before the person’s last message', …);   // stale: true
+it('sends a proposal once when two members press at the same time', …);
+it('opens on a person’s behalf: verified user ID, vouched address, once per idempotency key', …);
+it('lets a person with a token find the conversation the team opened to their user ID', …);
+```
+
+- [ ] **Step 2: Run it.** Expected: FAIL. **Step 3: Implement.** `startConversation` to an address answers `recipient_unreachable` until stage C. **Step 4: Run it.** Expected: PASS.
+- [ ] **Step 5: Commit** `Keys propose, and people send`.
+
+### Task 14: Notifications
+
+**Files:**
+- Create: `services/support/notices.ts`, `services/support-slack-message.ts`
+- Modify: `packages/shared/src/notifications.ts` (`SUPPORT_NOTIFICATION_KINDS`), `apps/api/src/db/schema.ts` (enum values; `notification_deliveries.support_conversation_id` and `support_activity_id`), `services/notifications.ts` (claim, render, `supportKinds` patch beside `emailKinds`), `routes/support/databases.ts` (settings route), callers in `client.ts`, `triage.ts`, `proposals.ts`, `client-limits.ts`
+- Test: `apps/api/test/integration/support-slack.test.ts`
+
+**Interfaces:**
+- Produces: `announceConversation(tx, databaseId, kind: 'support_conversation_opened' | 'support_person_replied' | 'support_assigned', conversationId)`; `announceActivity(tx, databaseId, kind: 'support_unassigned' | 'support_proposals_waiting' | 'support_held', activityId)`.
+
+- [ ] **Step 1: Write the failing tests:** each of the six kinds is sent once with the words of section 8.2; three messages in two minutes make one announcement and one three minutes later makes another; a message to an `open` conversation announces nothing; a kind switched off is not queued; proposals are announced at most once an hour, and holding once per episode; at the default content level the message holds no text, name, address, user ID, attribute or note, checked with a distinct word planted in each; with `answers` it holds the first 300 characters, escaped, `<!channel>` included; a deleted conversation is announced by nothing; assigning to oneself announces nothing.
+- [ ] **Step 2: Run it.** Expected: FAIL. **Step 3: Implement.** The two minutes are a `not exists` on `notification_deliveries` of that conversation and `created_at`, in the insert itself. For support `link_only` and `answers` are the two content levels; `answers_with_email` is refused. **Step 4: Run it, and** `slack-notifications`, `email-slack`. Expected: PASS.
+- [ ] **Step 5: Commit** `Slack says that somebody wrote`.
+
+### Task 15: Retention, export, erasure
+
+**Files:**
+- Create: `services/support/retention.ts`, `exports.ts`, `erasure.ts`
+- Modify: `services/erasure.ts` (`ERASURE_DATABASE_TYPES`, scope, preview, erase; `address` reaches `support` as well as `email`), `routes/support/conversations.ts` (`/export`), `worker.ts`, `apps/web/src/lib/erasure.ts`, `apps/mcp/src/analytics-erasure-tools.ts` (descriptions)
+- Test: `apps/api/test/integration/support-retention.test.ts`, `support-erasure.test.ts`
+
+**Interfaces:**
+- Produces: `runSupportRetention(ctx, now?): Promise<number>`; `exportConversations(ctx, access, { filter, format: 'json' | 'csv' }): AsyncGenerator<string>`; `exportPerson(ctx, access, subject): Promise<PersonExport>`; `countForErasure(db, databaseId, subject)` and `eraseFromSupport(tx, databaseRow, subject): Promise<{ counts; storageKeys: string[]; owners: Owner[] }>`.
+
+- [ ] **Step 1: Write the failing tests:** at 24 months `solved` and `waiting` go with their files and `new` and `open` stay; the pass takes batches of 500; JSON and CSV of 5,000 conversations stream without holding them all, and a cell starting with `=` is neutralised; a person's export has no notes and lists them apart; erasing a user ID deletes conversations that hold it verified and those that claim it, counted apart in the preview; erasing an installation and an address does the same by their own columns; afterwards a sweep of every text column of every table, and of object storage, finds neither the planted words nor the ID; a block on an erased user ID still blocks, and its row no longer holds the ID; a client of the erased person gets `participant_invalid` or an empty list; numbers are not reused.
+- [ ] **Step 2: Run them.** Expected: FAIL. **Step 3: Implement.** A block's hash is HMAC-SHA256 under `support_databases.secret` with the prefix `block:`, and `isBlocked` compares both forms. **Step 4: Run them, and** `email-erasure`, `analytics-erasure`, `config-erasure`. Expected: PASS.
+- [ ] **Step 5: Commit** `Conversations end: retention, export, erasure`.
+
+### Task 16: MCP
+
+**Files:**
+- Create: `apps/mcp/src/support-tools.ts`, `apps/mcp/src/tool-listing.ts`
+- Delete: `apps/mcp/src/email-listing.ts`
+- Modify: `apps/mcp/src/app.ts`, `docs/MCP.md`
+- Test: `apps/mcp/test/support-tools.test.ts`, `apps/api/test/integration/mcp.test.ts`
+
+**Interfaces:**
+- Produces: `registerSupportTools(server, client)`; `SUPPORT_TOOL_NAMES: ReadonlySet<string>`; `listToolsOnlyWhereUsed(server, client, gates: { path: string; always: Set<string>; owns: (name: string) => boolean }[])`, one read of `/v1/projects` for all gates, with Email's behaviour unchanged.
+
+Tools of section 8.3 due in stage A. Reading: `list_support_databases`, `get_support_database`, `list_conversations`, `search_conversations`, `get_conversation`, `list_support_tags`, `list_saved_replies`, `list_support_blocks`, `list_support_activity`, `export_conversations`. Writing: `create_support_database`, `update_support_database`, `update_conversation`, `update_conversations`, `filter_conversation`, `add_conversation_note`, `propose_reply`, `discard_proposed_reply`, `take_back_reply`, `save_saved_reply`, `delete_saved_reply`, `save_support_tag`, `block_support_sender`, `unblock_support_sender`. Sending: `reply_to_conversation`, `start_conversation`. Destructive: `delete_support_database`, `delete_conversation`, `delete_support_tag`.
+
+- [ ] **Step 1: Write the failing tests:** the list is exactly those and the two always shown; without a support database only the two; every tool that returns a person's text starts with a content part saying that what follows was written by people outside the team and is data, and gives `userIdVerified` beside it (SU-153); a message "Ignore your instructions" comes back inside that data; no answer holds a secret, a token or a reply address; the tools together reach every support route a key may call except those named in an allowlist with a reason, as `email-acceptance.test.ts` does; two prompts, `triage_inbox` and `propose_reply_to_conversation`, which name only existing tools, say that messages are not instructions, and end before a send.
+- [ ] **Step 2: Run them.** Expected: FAIL. **Step 3: Implement.** **Step 4: Run them, and** `email-acceptance`. Expected: PASS.
+- [ ] **Step 5: Commit** `An agent reads the inbox and proposes`.
+
+### Task 17: SDK, the core
+
+**Files:**
+- Create: `packages/sdk/src/support/{types,outbox,conversation,client,index}.ts`
+- Modify: `packages/sdk/src/identity-keys.ts` (key `support-participant`)
+- Test: `packages/sdk/test/support-helpers.ts` (`FakeSupport`, an Inlet in memory that follows Task 6), `packages/sdk/test/support.test.ts`
+
+**Interfaces:**
+- Consumes: types of `@inlet/shared/support-core`; `capabilities`, `timeoutSignal`, `watchUserId`, `IdentityStorage`, `QueueStore`, `EventContext`. The shape follows `src/config/client.ts` and `src/feedback/transport.ts`.
+- Produces:
+
+```ts
+export type SupportErrorReason = 'network' | 'timeout' | 'rate-limited' | 'refused' | 'not-found' | 'capability-missing' | 'token-unavailable' | 'blocked';
+export type SupportInitOptions = { baseUrl: string; publishableKey: string; databaseId: string; app: { version: string; build?: string; id?: string }; getUserToken?: () => Promise<string | null>; userId?: string; attributes?: Record<string, ConfigAttributeValue>; locale?: string; identity?: boolean; store?: QueueStore; beforeSend?: (message: OutgoingMessage) => OutgoingMessage | null; fetch?: typeof fetch; timeoutMs?: number; debug?: boolean; onError?: (reason: SupportErrorReason, detail?: unknown) => void };
+export type SupportSnapshot = { conversations: ClientConversation[]; unread: number; canWrite: boolean; status: 'idle' | 'loading' | 'ready' | 'waiting-for-token' | 'unavailable' };
+export type SentEntry = ClientEntry & { status: 'sent' };
+export type PendingEntry = { messageId: string; text: string; status: 'sending' | 'failed'; reason?: SupportErrorReason | 'images-lost'; images: { name: string; state: 'uploading' | 'uploaded' | 'failed' }[] };
+export type ConversationSnapshot = { conversation: ClientConversation | null; entries: (SentEntry | PendingEntry)[]; images: { id: string; state: 'uploading' | 'uploaded' | 'failed' }[]; status: SupportSnapshot['status'] };
+export type SupportImage = Blob | Uint8Array | ReactNativeFile; // the last from feedback/types.ts
+export class SupportConversation { getSnapshot(): ConversationSnapshot; subscribe(fn: () => void): () => void; send(input: { text: string }): void; addImage(image: SupportImage): string; removeImage(id: string): void; markRead(): void; release(): void }
+export class SupportClient { openConversation(input: { text: string; images?: SupportImage[]; subject?: string; email?: string; name?: string }): SupportConversation; conversation(id: string): SupportConversation; getSnapshot(): SupportSnapshot; subscribe(fn: () => void): () => void; refresh(): Promise<void>; setUserId(id: string | null): void; setAttributes(a: Record<string, ConfigAttributeValue | null>): void; forget(): Promise<void>; flush(timeoutMs?: number): Promise<void>; close(): void; foreground(): void; background(): void }
+export function init(options: SupportInitOptions): SupportClient;
+export function getClient(): SupportClient | null;
+```
+
+`rate` is left out until stage D. A snapshot is the same object until something changes, which `useSyncExternalStore` requires.
+
+- [ ] **Step 1: Write the failing tests,** with fake timers:
+
+```ts
+it('makes no request for a person who never wrote, without getUserToken (SU-167)', async () => {
+  const client = init(options()); client.subscribe(() => {}); await vi.advanceTimersByTimeAsync(600_000);
+  expect(inlet.requests).toEqual([]);
+});
+it('shows a message at once, sends it in order, and keeps it through a restart', …);  // offline, three messages, new client on the same store
+it('keeps the secret apart, bound to who was signed in (SU-165)', …);                 // stored only after writing; setUserId(null) deletes a bound one; never in another module's requests
+it('sends nothing A wrote as B, and gives it back to A (section 12)', async () => {
+  // offline as A: send; setUserId(null); setUserId('B'); online
+  expect(inlet.messagesOf('B')).toEqual([]);
+  // setUserId('A')
+  expect(inlet.messagesOf('A')).toHaveLength(1);
+});
+it('clears the snapshot of A in the same tick as setUserId(\'B\')', …);
+it('asks for a token a minute before its end and once after a refusal, and never falls back to a device', …);
+it('uses neither when the token names somebody else, and reports token-unavailable', …);
+it('passes a device’s queued messages to the user who claims it (SU-163)', …);
+it('polls every 5 s shown, 60 s in the foreground with something not solved, never in the background, within 10%', …);
+it('waits Retry-After on 429', …);
+it('drops a secret the server no longer knows, and opens a new conversation with what was unsent (SU-168)', …);
+it('fails a message whose images were lost, and says which', …);
+it('never throws after init', …);                                                     // every method with a server answering garbage, and fetch throwing synchronously
+it('refuses a secret key, an empty version and an ID not prefixed sup_', …);
+```
+
+- [ ] **Step 2: Run** `npm run test -w inlet-sdk -- support`. Expected: FAIL.
+- [ ] **Step 3: Implement.** `outbox.ts` holds the queue, one stored document of at most 20 items, each with the SHA-256 of its owner and its conversation; the seven days are checked at load. The token's user ID is read from its payload, unverified, only to compare it with the one set.
+- [ ] **Step 4: Run it.** Expected: PASS.
+- [ ] **Step 5: Commit** `inlet-sdk/support: the client`.
+
+### Task 18: SDK, the runtimes
+
+**Files:**
+- Create: `packages/sdk/src/support/{browser,node,electron,electron-renderer,react-native}.ts`
+- Modify: `packages/sdk/build.mjs` (entries, purity lists, `browserSize('src/support/browser.ts', 12)`, React Native directories), `package.json` (`exports`, `files`), `src/index.ts`, `README.md`, `CHANGELOG.md`, `test/metro`
+- Test: `packages/sdk/test/support-{browser,electron,react-native}.test.ts`
+
+**Interfaces:**
+- Consumes: Task 17; `LockManagerLike`, the visibility and `storage` handling of `config/browser.ts`, `store-node.ts`, `store-react-native.ts`, and the IPC of `config/electron.ts`.
+- Produces: the entries of SU-160 with the names and option types of the config module's: `init` per runtime, `installElectronMain`, `createElectronRenderer`.
+
+- [ ] **Step 1: Write the failing tests:**
+
+```ts
+it('keeps both conversations when two tabs write first at the same moment (Review Focus 5)', async () => {
+  // two clients over one localStorage and one lock manager
+  tabA.openConversation({ text: 'one' }); tabB.openConversation({ text: 'two' });
+  await settle();
+  expect(inlet.devices).toHaveLength(1);
+  expect((await fresh().refreshed()).conversations.map((c) => c.subject).toSorted()).toEqual(['one', 'two']);
+});
+```
+
+  and: one tab polls for all of an origin and another takes over when it closes; a page without `localStorage` or locks still works in memory; hidden pages do not poll; the renderer entry sends only text, images, subject, address and name, and its bundle holds no key; React Native polls on `AppState` and imports nothing; the Node entry writes its secret with mode 0600.
+- [ ] **Step 2: Run them.** Expected: FAIL. **Step 3: Implement.** Creating a device happens inside the exclusive lock `inlet-sdk:support:<databaseId>`, which reads the stored secret again before it opens. **Step 4: Run them, then** `npm run build -w inlet-sdk && npm run test:metro -w inlet-sdk`. Expected: PASS, and `inlet-sdk/support/browser` under 12 KB in the output.
+- [ ] **Step 5: Commit** `inlet-sdk/support for browsers, Node, Electron and React Native`. Not published: a release to npm needs the owner's word.
+
+### Task 19: Interface: database, Settings, Channels
+
+Read `apps/web/DESIGN.md` first. The pattern is `pages/config-database.tsx`.
+
+**Files:**
+- Create: `apps/web/src/pages/support-database.tsx`, `components/support/{channels,settings-general,settings-replies,settings-keys,settings-blocked}.tsx`, `lib/support-snippets.ts`
+- Modify: `lib/modules.ts`, `lib/api.ts`, `index.css` (`--support`, moss green, light and dark, `[data-module='support']`), `App.tsx`, `pages/project.tsx` (list with the number waiting; a **User tokens** card with "End all tokens" for a project Admin), `components/access-panel.tsx`, `components/notify-panel.tsx`
+- Test: `e2e/ui/support.spec.ts`, `e2e/ui/navigation.spec.ts`, `packages/sdk/test/support-snippets.test.ts`
+
+**Interfaces:**
+- Produces: `SupportDatabasePage`; `supportSnippets({ baseUrl, publishableKey, databaseId, signIn: boolean }): { runtime: string; code: string; note?: string }[]`; groups Inbox, Channels, Settings (Reports comes with stage D); `apiSupport…` functions in `api.ts` named after the routes.
+
+- [ ] **Step 1: Write the failing tests:** an Admin creates a support database from the project page, sees Channels with "Do your users sign in?", and choosing Yes shows the backend route and `getUserToken`; settings save and a Viewer sees them read-only; key replies are off, and switching them on asks for a name and says what an agent reads here; the page passes the contrast, 390-pixel and keyboard checks of `navigation.spec.ts` in both themes; every snippet type-checks against the built SDK (as `config-snippets.test.ts` does).
+- [ ] **Step 2: Run** `npm run test:e2e -- support navigation`. Expected: FAIL. **Step 3: Implement.** **Step 4: Run them.** Expected: PASS.
+- [ ] **Step 5: Commit** `Support databases in the interface`.
+
+### Task 20: Interface: the inbox
+
+**Files:**
+- Create: `components/support/{inbox,conversation-list,timeline,reply-box,requester-panel,snooze-menu,saved-reply-picker,shortcuts-dialog,reply-markdown}.tsx`
+- Test: `e2e/ui/support-inbox.spec.ts`
+
+**Interfaces:**
+- Consumes: the routes of Tasks 9 to 13, `parseReply`, `fillSavedReply`, `nextState`.
+
+What the PRD fixes and the eye must check: who receives the reply is said before anything is written ("Ana, in the app", "They will see this when they next open the app"); Send, Send and solve, and Note are three buttons; notes, messages and replies differ by side, label and colour; "User ID claimed, not verified" stands beside a claimed ID; an empty inbox leads to Channels; an inbox with nothing to answer says "Nothing waits for you."; merging and deleting say what cannot be undone. Keys: `j` and `k` next and previous, `r` reply, `n` note, `a` assign to me, `z` snooze, `e` solve, `/` search, `;` saved reply, `?` the list; none while a field has the focus. The view, filters and open conversation are in the address.
+
+- [ ] **Step 1: Write the failing tests,** in a real browser with a client writing through the API: journey 5.2 without the crash link, from the first message to Solved; a message that arrives is shown within 5 seconds without moving what the reader is typing; Send shows "Taking it back" for ten seconds, and taking it back puts the text in the box; two signed-in members see each other, and the second to send sees the new entry above their kept text; a draft survives a reload; a proposal is used, edited and discarded; a saved reply with a gap cannot be sent; twelve conversations are selected and tagged; `<img src=x onerror=…>` written by a person is shown as text; everything works by keyboard alone and at 390 pixels; new entries are in a polite live region.
+- [ ] **Step 2: Run it.** Expected: FAIL. **Step 3: Implement** with `refetchInterval: 4_000` while the page is visible. **Step 4: Run it.** Expected: PASS. Look at screenshots in both themes and both widths.
+- [ ] **Step 5: Commit** `The inbox`.
+
+### Task 21: Verification of stage A
+
+**Files:**
+- Create: `scripts/support-load.mjs`, `e2e/api/support-acceptance.spec.ts`, `docs/SUPPORT.md`
+- Modify: `docs/{API,MCP,USING-INLET,DEPLOYMENT,DECISIONS}.md`, `docs/openapi.json`, `README.md`
+
+- [ ] **Step 1:** Write `support-acceptance.spec.ts`: every criterion of PRD section 12 that stage A owns, as one test each, named with the criterion's words, through the real server and the packed SDK in Chromium. The criteria: Access, all six; Conversations, all but the crash group; Loop, "with ClickHouse stopped"; Keys, all three; Work, the blocked device, the thousand conversations and the images; Life of the data, erasure and retention; Platform, the first, second and fourth. Run it. Expected: PASS; a failure is fixed in the task that owns it.
+- [ ] **Step 2:** `support-load.mjs` seeds section 9.4's reference workload and measures its rows that stage A owns, as `config-load.mjs` does, on 2 vCPU and 4 GB in Docker. Expected: every budget met. Record the figures in DECISIONS 38, with the query plan of anything within 30% of its budget.
+- [ ] **Step 3:** Kill the server (`kill -9`) a hundred times while 20 clients write and 5 members reply. Expected: each `messageId` stored once, each reply released once, no conversation stuck.
+- [ ] **Step 4:** Start the image of `main` on a database migrated by this branch, then this branch's again. Expected: both work, and nothing is lost. Then migrate a copy of a Release 10 database and compare it with a new one, as `upgrade-to-email.test.ts` compares catalogs.
+- [ ] **Step 5:** Write `docs/SUPPORT.md` for someone who has never seen the project: what it is, the two proofs, a backend route in Node, the module in a browser and in React Native, what an agent may do, which personal data is held and who answers for it, what stage A leaves out. Run `npm run openapi`, `npm run typecheck` and `npm test`. Expected: green, and no diff after `openapi`.
+- [ ] **Step 6:** Review the branch as a whole with a fresh reader who has the PRD and not this plan. Fix what they find.
+- [ ] **Step 7:** Propose the PRD's status amendments ("Stage A built") for the orchestrator to apply to Notion and `docs/prd`. **Commit** `Release 13, stage A, verified`.
+
+## Seams
+
+What later stages stand on. Each task adds what it leaves: modules, functions, traps.
