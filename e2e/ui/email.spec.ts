@@ -44,11 +44,14 @@ for (const look of [
       await dialog.getByLabel('Name').fill('Harbour');
       await dialog.getByRole('button', { name: 'Create' }).click();
 
-      // It opens on Settings, the only group until later pieces add theirs, with the browser's timezone.
+      // Empty, it opens where its contacts will be (8.1).
       await expect(page.getByRole('heading', { name: 'Harbour', level: 1 })).toBeVisible();
+      await expect(page.getByText('No contacts yet')).toBeVisible();
       const databaseId = new URL(page.url()).pathname.split('/').pop()!;
       expect(databaseId).toMatch(/^eml_/);
       expect(await page.evaluate(() => document.documentElement.dataset.module)).toBe('email');
+      await page.getByRole('tab', { name: 'Settings' }).click();
+      // The browser's timezone.
       await expect(page.getByLabel('Timezone')).toHaveValue('Europe/Paris');
       const general = page.getByRole('tabpanel', { name: 'General' });
       await seen('general');
@@ -109,7 +112,7 @@ for (const look of [
       const redeemed = await guest.request.post(`/v1/invitations/${token}/redeem`, { data: { email: `email-${look.theme}-${Date.now()}@example.com`, password: 'a-long-enough-password' } });
       expect(redeemed.status()).toBe(200);
       const theirs = await guest.newPage();
-      await theirs.goto(`/email-databases/${databaseId}`);
+      await theirs.goto(`/email-databases/${databaseId}?tab=settings`);
       await expect(theirs.getByRole('heading', { name: 'Harbour notes', level: 1 })).toBeVisible();
       await expect(theirs.getByText('Only an Admin can change these settings.')).toBeVisible();
       await expect(theirs.getByLabel('Name', { exact: true })).toBeDisabled();
@@ -123,6 +126,10 @@ for (const look of [
       const confirm = page.getByRole('dialog');
       await expect(confirm.getByText('This deletes 0 contacts, 0 of them subscribed, and 0 messages.')).toBeVisible();
       await expect(confirm.getByText(/suppressions and opt-outs go too/)).toBeVisible();
+      const download = page.waitForEvent('download');
+      await confirm.getByRole('link', { name: 'the suppressions and opt-outs' }).click();
+      expect((await download).suggestedFilename()).toMatch(new RegExp(`^inlet-${databaseId}-suppressions-.*\\.csv$`));
+      await expect(confirm.getByRole('link', { name: 'the contacts with their consent' })).toBeVisible();
       await seen('delete');
       const destroy = confirm.getByRole('button', { name: 'Delete', exact: true });
       await confirm.getByLabel(/to confirm/).fill('Harbour');

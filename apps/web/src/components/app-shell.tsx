@@ -236,8 +236,8 @@ function Sidebar({ user, projectId, onSearch }: { user: CurrentUser; projectId: 
       <div className="flex shrink-0 items-center gap-1 border-t px-2 py-2">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="ghost" className="h-9 min-w-0 flex-1 justify-start gap-2.5 px-2 font-normal" aria-label="Account">
-              <span className="grid size-6 shrink-0 place-items-center rounded-full bg-foreground text-[11px] font-semibold text-background">{user.displayName.slice(0, 1).toUpperCase()}</span>
+            <Button variant="ghost" className="h-9 min-w-0 flex-1 justify-start gap-2.5 px-2 font-normal" aria-label={`Account of ${user.displayName}`}>
+              <span aria-hidden="true" className="grid size-6 shrink-0 place-items-center rounded-full bg-foreground text-[11px] font-semibold text-background">{user.displayName.slice(0, 1).toUpperCase()}</span>
               <span className="truncate text-[13px]">{user.displayName}</span>
             </Button>
           </DropdownMenuTrigger>

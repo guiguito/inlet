@@ -24,6 +24,7 @@ export function ConfirmDialog({
   description,
   children,
   confirmLabel = 'Delete',
+  cancelLabel = 'Cancel',
   confirmText,
   onConfirm,
   pending = false,
@@ -35,6 +36,7 @@ export function ConfirmDialog({
   description: ReactNode;
   children?: ReactNode;
   confirmLabel?: string;
+  cancelLabel?: string;
   confirmText?: string;
   onConfirm: () => void;
   pending?: boolean;
@@ -83,7 +85,7 @@ export function ConfirmDialog({
 
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={pending}>
-            Cancel
+            {cancelLabel}
           </Button>
           <Button variant="destructive" onClick={onConfirm} disabled={!ready || pending}>
             {pending ? pendingLabel : confirmLabel}

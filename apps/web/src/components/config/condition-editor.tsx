@@ -17,6 +17,7 @@ import {
   type ConfigUnit,
 } from '@inlet/shared';
 import { api, ApiError, type ConfigConditionBody, type ConfigDraft } from '@/lib/api';
+import { toLocalInput } from '@/lib/format';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -62,19 +63,6 @@ function operatorsOf(rule: Pick<RuleForm, 'attribute' | 'valueType'>): ConfigOpe
 
 function familyOf(rule: RuleForm): ConfigOperatorFamily {
   return familiesOf(rule).find((family) => (CONFIG_OPERATOR_FAMILIES[family] as readonly string[]).includes(rule.operator)) ?? 'equality';
-}
-
-/**
- * An RFC 3339 instant as the value of a `datetime-local` input, in the browser's time zone, with
- * its seconds when it has any, so saving the condition untouched keeps the instant.
- * ponytail: milliseconds are dropped; an instant the API was given to the millisecond moves to its second.
- */
-function toLocalInput(value: unknown): string {
-  const date = new Date(String(value));
-  if (Number.isNaN(date.getTime())) return '';
-  const offset = date.getTimezoneOffset() * 60_000;
-  const local = new Date(date.getTime() - offset).toISOString().slice(0, 19);
-  return local.endsWith(':00') ? local.slice(0, 16) : local;
 }
 
 function ruleForm(rule?: ConfigRule): RuleForm {

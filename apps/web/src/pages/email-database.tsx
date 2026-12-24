@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { lazy, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { TrashIcon } from 'lucide-react';
@@ -11,7 +11,7 @@ import { ConfirmDialog } from '@/components/confirm-dialog';
 import { DatabaseSwitcher } from '@/components/database-switcher';
 import { EmptyState } from '@/components/empty-state';
 import { NotifyPanel } from '@/components/notify-panel';
-import { SETTINGS_LAYOUT } from '@/components/page-parts';
+import { LazyPanel, Problem, SETTINGS_LAYOUT } from '@/components/page-parts';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -19,14 +19,27 @@ import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { pluralize } from '@/lib/format';
+import { languageName, pluralize } from '@/lib/format';
+
+// Loaded when it is shown: the rules of segments weigh on nobody who came for something else.
+const PeoplePanel = lazy(() => import('@/components/email/people'));
 
 /**
  * One email database (Email PRD 8.1). It has at most four groups: Messages, People, Delivery and
  * Settings. Each piece that fills one adds its entry here, before Settings, and the first entry
- * is where the page opens; Settings is the only one until then.
+ * is where the page opens. Once Messages is first, a database without contacts opens on People.
  */
 const TABS = [
+  {
+    value: 'people',
+    label: 'People',
+    panels: [
+      { value: 'contacts', label: 'Contacts' },
+      { value: 'lists', label: 'Lists' },
+      { value: 'segments', label: 'Segments' },
+      { value: 'suppressions', label: 'Suppressions' },
+    ],
+  },
   {
     value: 'settings',
     label: 'Settings',
@@ -89,11 +102,41 @@ export function EmailDatabasePage({ user }: { user: CurrentUser }) {
           <Tabs value={tab.value} onValueChange={(next) => show(next)}>
             <TabsList look="line" className={BLEED}>
               {TABS.map((entry) => (
-                <TabsTrigger key={entry.value} value={entry.value}>
+                <TabsTrigger key={entry.value} value={entry.value} onClick={() => entry.value === tab.value && params.has('open') && show(entry.value)}>
                   {entry.label}
                 </TabsTrigger>
               ))}
             </TabsList>
+            <TabsContent value="people">
+              <Tabs value={panel} onValueChange={(next) => show('people', next)}>
+                <TabsList aria-label="People">
+                  {panels.map((sub) => (
+                    // The tab one is in leads back to its panel from what is open over it.
+                    <TabsTrigger key={sub.value} value={sub.value} onClick={() => sub.value === panel && params.has('open') && show('people', sub.value)}>
+                      {sub.label}
+                    </TabsTrigger>
+                  ))}
+                </TabsList>
+                <TabsContent value={panel} className="mt-5">
+                  {/* Until the role is known, an Admin would read that only an Admin may do this. */}
+                  {members.isLoading ? (
+                    <Skeleton className="h-64" />
+                  ) : (
+                    <LazyPanel>
+                      {members.error ? (
+                        <div role="alert" className="mb-4 flex flex-wrap items-center gap-3 rounded-md border border-destructive/40 px-3 py-2 text-sm">
+                          <span className="min-w-0 flex-1">Your role here could not be read, so nothing can be changed.</span>
+                          <Button variant="outline" size="sm" onClick={() => void members.refetch()}>
+                            Try again
+                          </Button>
+                        </div>
+                      ) : null}
+                      <PeoplePanel database={database.data} panel={panel} role={role} members={members.data ?? []} />
+                    </LazyPanel>
+                  )}
+                </TabsContent>
+              </Tabs>
+            </TabsContent>
             <TabsContent value="settings">
               <Tabs orientation="vertical" className={SETTINGS_LAYOUT} value={panel} onValueChange={(next) => show('settings', next)}>
                 <TabsList look="side">
@@ -138,14 +181,6 @@ function useUpdate(database: EmailDatabase, success: string | ((patch: EmailData
   return { ...update, problem: update.error ? (update.error instanceof ApiError ? update.error.message : 'The change did not complete. Try again.') : null };
 }
 
-function Problem({ children }: { children: string | null }) {
-  return children ? (
-    <p role="alert" className="text-[13px] text-destructive">
-      {children}
-    </p>
-  ) : null;
-}
-
 function OnlyAdmins({ role }: { role: Role | undefined }) {
   return role !== undefined && role !== 'admin' ? <p className="text-[13px] text-muted-foreground">Only an Admin can change these settings.</p> : null;
 }
@@ -184,15 +219,6 @@ function GeneralSettings({ database, role }: { database: EmailDatabase; role: Ro
       {role === 'admin' ? <DeletePanel database={database} /> : null}
     </div>
   );
-}
-
-/** The language's name in English, or null while what is typed names none. */
-function languageName(code: string): string | null {
-  try {
-    return new Intl.DisplayNames(['en'], { type: 'language', fallback: 'none' }).of(code.trim()) ?? null;
-  } catch {
-    return null;
-  }
 }
 
 function LocaleSettings({ database, role }: { database: EmailDatabase; role: Role | undefined }) {
@@ -449,6 +475,17 @@ function DeletePanel({ database }: { database: EmailDatabase }) {
                   <p className="text-destructive">{pluralize(impact.data.sendingsInProgress, 'sending')} in progress. Pause or stop before deleting.</p>
                 ) : null}
                 <p>{impact.data.notice}</p>
+                <p>
+                  Export{' '}
+                  <a className="font-medium text-foreground underline underline-offset-4" href={`/v1/email-databases/${database.id}/export/suppressions`} download>
+                    the suppressions and opt-outs
+                  </a>{' '}
+                  and{' '}
+                  <a className="font-medium text-foreground underline underline-offset-4" href={`/v1/email-databases/${database.id}/export/contacts`} download>
+                    the contacts with their consent
+                  </a>
+                  , as CSV.
+                </p>
                 {impact.data.unsubscribeLinksUntil ? (
                   <p>
                     Marketing messages were sent in the last 60 days. Several countries require their unsubscribe links to work for 30 to 60 days; that no longer applies from{' '}

@@ -64,12 +64,14 @@ type RequestOptions = {
 
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const { method = 'GET', body, headers = {}, signal, credentials = 'same-origin' } = options;
+  // A file goes as it is; the browser names the type, with the boundary of its parts.
+  const file = body instanceof FormData;
 
   const response = await fetch(path, {
     method,
     credentials,
-    headers: body === undefined ? headers : { 'content-type': 'application/json', ...headers },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    headers: body === undefined || file ? headers : { 'content-type': 'application/json', ...headers },
+    ...(body === undefined ? {} : { body: file ? body : JSON.stringify(body) }),
     ...(signal ? { signal } : {}),
   });
 

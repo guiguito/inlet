@@ -7,11 +7,16 @@ export const Dialog = DialogPrimitive.Root;
 export const DialogTrigger = DialogPrimitive.Trigger;
 export const DialogClose = DialogPrimitive.Close;
 
+/**
+ * Radix gives the focus back to a `DialogTrigger` only. Most dialogs here are opened by a state, so the
+ * control that had the focus is remembered: without it the keyboard starts again from the top of the page (PRD 12.5).
+ */
 export function DialogContent({
   className,
   children,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content>) {
+  const opener = React.useRef<Element>(null);
   return (
     <DialogPrimitive.Portal>
       <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-[oklch(0.15_0.02_235/0.55)] duration-150 data-[state=open]:animate-in data-[state=open]:fade-in-0" />
@@ -22,6 +27,19 @@ export function DialogContent({
           'overflow-y-auto rounded-lg border bg-popover p-6 shadow-lg duration-200 ease-out data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-[0.98]',
           className,
         )}
+        onOpenAutoFocus={() => {
+          const from = document.activeElement;
+          // An item of a menu goes with its menu; the button of the menu stays.
+          const menu = from?.closest('[role="menu"]')?.getAttribute('aria-labelledby');
+          opener.current = menu ? document.getElementById(menu) : from;
+        }}
+        onCloseAutoFocus={(event) => {
+          // A tab is opened by the focus itself, so one that was refused is not given it back: the open one is.
+          const back = opener.current?.closest('[role="tablist"]')?.querySelector('[aria-selected="true"]') ?? opener.current;
+          if (!(back instanceof HTMLElement) || !back.isConnected) return;
+          event.preventDefault();
+          back.focus();
+        }}
         {...props}
       >
         {children}

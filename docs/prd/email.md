@@ -354,7 +354,7 @@ An email database has the four groups Foundations 20.5 allows: **Messages**, **P
 - **The send dialog** is one component for issues and campaigns. It shows the pre-flight results, the exact count of recipients with how many are skipped and why, the languages they will receive, the connection and its remaining quota, how long it will take at the connection's rate, and a button that names the act: "Send to 4,812 people".
 - **Dates.** A schedule is set with a date, a time and a timezone chosen from a list, and the page states the result in both that zone and the reader's. A time that a clock change skips or repeats is named and resolved to the first valid instant.
 - **From other databases.** A crash group's page offers *Write to the people affected* and shows how many are contacts. A submission carrying a user ID that is a contact offers *Reply by email* (EM-662). An analytics profile links to the contact, and the contact to the profile.
-- Every destructive or irreversible action asks first and says what it does. Every list pages through everything it holds. Every failure is shown where the action was taken.
+- Every destructive or irreversible action asks first and says what it does. Every list pages through everything it holds. Every failure is shown where the action was taken. A form with unsaved changes asks before it is left, and a save changes only what the person changed.
 
 ### 8.2 Slack Message
 "Harbour Notes: issue 14, Winter tides, was sent to 4,812 people. 98.9% delivered, 61 skipped." A pause reads: "Campaign Offline mode is paused. 2.6% of messages hard bounced, above the 2% limit. 1,204 of 8,000 were sent." Then `Open in Inlet`. No subject that carries personal data, no address (EM-122).

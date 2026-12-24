@@ -16,6 +16,7 @@ integrating it into an application, [API.md](API.md) is the reference, and
 - [Analytics databases](#analytics-databases)
 - [Config databases](#config-databases), starting with
   [Your first config in ten minutes](#your-first-config-in-ten-minutes)
+- [Email databases](#email-databases): the people your product writes to
 - [Honouring an erasure request](#honouring-an-erasure-request)
 - [Sharing access](#sharing-access)
 - [Exporting and deleting](#exporting-and-deleting)
@@ -40,7 +41,7 @@ the project page, share its API keys and access rules, and are described in
 an application is used from the events it sends; see [Analytics databases](#analytics-databases).
 And it can hold **email databases**, one per product or brand: the people it writes to, the
 lists they agreed to be on, and the mail sent to them. This capability is being built; a new
-database starts on a test connection that delivers nothing.
+database starts on a test connection that delivers nothing. See [Email databases](#email-databases).
 And it can hold **config databases**, its apps' remote configuration: **parameters**, each a
 value with a default, and **conditions** that decide who gets another value (a version range,
 a platform, a list of user IDs, 10% of installations). You edit a draft, review it and
@@ -1211,6 +1212,99 @@ by the rewritten rules from the next fetch.
 - **Access.** The same panel as every database: invite someone to this config database
   alone, or give a project member another role here. A Viewer reads and previews, a Creator
   also edits and publishes, an Admin also changes the delivery settings and deletes.
+
+## Email databases
+
+An email database holds the people your product writes to and what each agreed to receive. Create one from
+the project page with **New email database**. It opens on **People**, where you bring your contacts in. The
+screens to write and send messages, and to connect a mail provider, are being built; the API already sends:
+see [EMAIL.md](EMAIL.md).
+
+Five words are enough to begin:
+
+| Word | What it is |
+| --- | --- |
+| **Contact** | One person at one address, with your own facts about them: tags, and attributes such as `plan` |
+| **List** | Something a person agrees to receive, such as "Product updates". Unsubscribing leaves one list |
+| **Consent** | The proof behind each subscription: where and when the person agreed. Inlet keeps every change |
+| **Segment** | A saved question, such as "on the Pro plan, added in the last 30 days", answered each time it is used |
+| **Suppression** | An address that must not be written to, whatever the list |
+
+### Bringing your contacts in
+
+**People → Contacts → Import a CSV**, with the file your former tool exports.
+
+1. Choose the file, or paste the rows, and press **Read the file**. Nothing is written yet.
+2. **Say what each column is.** Inlet guesses from the names. A column marked "Not read" is lost, so look at
+   each one. The one that matters most says who unsubscribed or bounced: choose **Status** for it.
+3. **Say what each status means**, when Inlet does not know the word. You cannot start before. The page shows the words of
+   the first thousand lines; add one that comes later under **A word that comes later in the file**.
+4. Choose the list to subscribe them to, or nobody, and write **where they agreed**. That sentence stays on each
+   person as the proof, so write "Sign-up form of example.com, 2024 to 2026" rather than "import".
+5. Start. You can leave the page. At the end you read how many were created, updated and refused, with the line
+   and the reason of each refusal.
+
+Nobody who left comes back through an import, and no message is sent. Import the addresses that bounced or complained
+too, from **Suppressions → Import a CSV**. Each file is deleted seven days after its import; its figures stay
+under **Past imports**.
+
+You can also add one person with **Add a contact**, or let your backend create them.
+
+### Finding and changing contacts
+
+Search takes any part of an address, a name, a company or a user ID. The filters add to it: a list and a state on
+it, a segment, a tag, a language, a suppression, how the contact was added. The filters are in the page's
+address, so you can send a view to a colleague; the search is not, since it often holds somebody's address.
+
+Tick contacts, or press **Select all** for everything the filters match on every page, then **Change them**: add or remove tags,
+subscribe, take off a list, record that they left, delete. The button names the exact number, "Subscribe 1,203
+contacts". If the number changes before you press, nothing happens and you read the new one. Keep the page open while it
+runs: it asks before you leave, and stops when you do. If you stop it or the connection drops, it says how far it went, and **Go on** does the rest.
+
+A contact's page shows their fields, their lists with the proof of each, what they received, and what
+your other databases hold for the same user ID: crashes, submissions, usage.
+
+### Two ways off a list
+
+| Choose | When | Can you put them back? |
+| --- | --- | --- |
+| **Take them off** | You added them by mistake | Yes |
+| **Record that they left** | They asked you to stop, by phone or by reply | No. Only they can come back |
+
+Inlet remembers who left even after you delete the contact. **Changing a person's address** carries what they
+left and complained about to the new one. If somebody else has that address, Inlet names them and changes nothing.
+
+### Lists
+
+**Ask for a confirmation** is on for a new list: the person receives a message and is subscribed when they press Confirm.
+Without it you cannot prove that the address belongs to whoever gave it. **Anyone can join** shows the
+list where people choose what they receive. **Also subscribe to** adds new subscribers to other lists.
+
+Deleting a list ends its subscriptions. A list you create later with the same name does not know who left the old one.
+
+### Segments
+
+Pick a field, a condition and a value; the number of contacts follows as you write, with the 25 newest. Rules go in
+groups, and each group holds when every rule, or at least one, is true. A mistake is shown at its rule, and never
+selects everybody. Rules about clicks and opens know only the people who accepted individual tracking: the editor says how many it
+can judge.
+
+A saved segment is a filter of the contacts, and so of an export and of a change to many. If a colleague saves other rules while you
+write yours, you are told before either is lost.
+
+### Suppressions
+
+Bounces and complaints are added by themselves. Add an address by hand with a note for your team. An Admin lifts a
+suppression; for a bounce or a complaint they type the address again, because writing to it harms the delivery of all
+your other mail. Nobody lifts "Left everything" but the person.
+
+### Who may do what
+
+| | Viewer | Creator | Admin |
+| --- | --- | --- | --- |
+| Read, search and export | Yes | Yes | Yes |
+| Add, edit, import, subscribe; write lists and segments; suppress | | Yes | Yes |
+| Delete contacts, lift a suppression | | | Yes |
 
 ## Honouring an erasure request
 
