@@ -62,6 +62,11 @@ export function formatDate(date: Date, language: string, timezone = 'UTC'): stri
   return new Intl.DateTimeFormat(language, { dateStyle: 'long', timeZone: timezone }).format(date);
 }
 
+/** "55 minutes". */
+export function formatMinutes(minutes: number, language: string): string {
+  return new Intl.NumberFormat(language, { style: 'unit', unit: 'minute', unitDisplay: 'long' }).format(minutes);
+}
+
 /** "A, B et C". */
 export function formatList(items: readonly string[], language: string): string {
   return new Intl.ListFormat(language, { type: 'conjunction' }).format(items);

@@ -12,7 +12,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Label } from '@/components/ui/label';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { BULK_ACTIONS } from './contacts-bulk';
-import { ConsentField, errorText, Field, MenuWords, SOURCE_WORDS, STATE_WORDS, useAct, useLists, usePeople, useRefresh } from './parts';
+import { Choice, ConsentField, errorText, Field, MenuWords, SOURCE_WORDS, STATE_WORDS, useAct, useLists, usePeople, useRefresh } from './parts';
 
 /** One contact and the lists (EM-020, EM-030 to EM-034): each state with the proof behind it, and the acts that change it. */
 
@@ -45,20 +45,6 @@ export function JoinFields({ list, join, onChange }: { list: EmailList; join: Jo
         <Choice value="confirmed" label="They agreed already" explains="And confirmed that the address is theirs. Nobody writes to them." />
       </RadioGroup>
       {join.confirmed ? <ConsentField value={join.consent} onChange={(consent) => onChange({ ...join, consent })} example="Ticked at checkout, address confirmed by a link" /> : null}
-    </div>
-  );
-}
-
-export function Choice({ value, label, explains }: { value: string; label: string; explains: string }) {
-  return (
-    <div className="flex gap-2.5">
-      <RadioGroupItem id={`choice-${value}`} value={value} className="mt-0.5" aria-describedby={`choice-${value}-hint`} />
-      <div className="space-y-0.5">
-        <Label htmlFor={`choice-${value}`}>{label}</Label>
-        <p id={`choice-${value}-hint`} className="text-[13px] text-muted-foreground">
-          {explains}
-        </p>
-      </div>
     </div>
   );
 }

@@ -88,6 +88,7 @@ export const no: Words = {
     notFoundBody: 'Kontroller adressen, eller gå tilbake til e-posten som førte deg hit.',
     tooManyTitle: 'For mange forespørsler.',
     tooManyBody: 'Vent ett minutt og prøv igjen.',
+    tooManyWait: 'Vent {time} og prøv igjen.',
     failedTitle: 'Forespørselen din kunne ikke fullføres.',
     failedBody: 'Ingenting er endret. Prøv igjen om noen minutter.',
   },

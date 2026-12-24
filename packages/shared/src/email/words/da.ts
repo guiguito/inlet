@@ -88,6 +88,7 @@ export const da: Words = {
     notFoundBody: 'Kontrollér adressen, eller gå tilbage til den e-mail, der førte dig hertil.',
     tooManyTitle: 'For mange anmodninger.',
     tooManyBody: 'Vent et minut, og prøv igen.',
+    tooManyWait: 'Vent {time}, og prøv igen.',
     failedTitle: 'Din anmodning kunne ikke gennemføres.',
     failedBody: 'Intet er ændret. Prøv igen om et par minutter.',
   },

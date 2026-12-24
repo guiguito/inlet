@@ -3,8 +3,8 @@ import { Link } from 'react-router';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { BanIcon, FileUpIcon, PlusIcon } from 'lucide-react';
 import { toast } from 'sonner';
-import { emailApi, type SuppressionReason } from '@/lib/email';
-import { formatDateTime } from '@/lib/format';
+import { emailApi, type EmailSource, type SuppressionReason } from '@/lib/email';
+import { formatDateTime, pluralize } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { EmptyState } from '@/components/empty-state';
@@ -12,24 +12,26 @@ import { Problem } from '@/components/page-parts';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { RadioGroup } from '@/components/ui/radio-group';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Textarea } from '@/components/ui/textarea';
-import { Choice } from './contact-subscriptions';
-import { ContactLink, errorText, ExportMenu, Failed, Field, Pager, peopleKey, reasonOptions, REASONS, SOURCE_WORDS, useAct, useKept, usePages, usePeople, usePlace, useRefresh } from './parts';
+import { Choice, ContactLink, errorText, ExportMenu, Failed, Field, Pager, peopleKey, reasonOptions, REASONS, SOURCE_WORDS, useAct, useKept, usePages, usePeople, usePlace, useRefresh } from './parts';
 
 const PAGE = 50;
 
 /** EM-050 to EM-057: every address that must not be written to, with why, and the acts of a team on them. */
 export function SuppressionsPanel() {
-  const { database, canEdit } = usePeople();
+  const { database, canEdit, isAdmin } = usePeople();
   const { params, go, to } = usePlace();
   const [search, setSearch] = useKept('suppressions-search', '');
   const [typed, setTyped] = useState(search);
   const [adding, setAdding] = useState(false);
+  const [lifting, setLifting] = useState(false);
   const wanted = params.get('reason');
   const reason = wanted !== null && wanted in REASONS ? (wanted as SuppressionReason) : undefined;
 
@@ -46,6 +48,8 @@ export function SuppressionsPanel() {
   });
   const rows = found.data?.suppressions ?? [];
   const filtered = search !== '' || reason !== undefined;
+  // Counted with the first page only.
+  const byHashOnly = found.data?.byHashOnly ?? 0;
 
   return (
     <div className="space-y-4">
@@ -122,7 +126,7 @@ export function SuppressionsPanel() {
                   <TableCell className="whitespace-nowrap">{SOURCE_WORDS[one.source]}</TableCell>
                   <TableCell className="numeric whitespace-nowrap text-muted-foreground">{formatDateTime(one.createdAt)}</TableCell>
                   <TableCell className="text-right">
-                    <LiftButton address={one.address} reason={one.reason} />
+                    <LiftButton address={one.address} reason={one.reason} source={one.source} />
                   </TableCell>
                 </TableRow>
               ))}
@@ -131,6 +135,17 @@ export function SuppressionsPanel() {
           <Pager pages={pages} size={PAGE} shown={rows.length} total={found.data.total} next={found.data.nextCursor} noun="suppressions" busy={found.isPlaceholderData} />
         </Card>
       )}
+      {byHashOnly > 0 ? (
+        <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted-foreground">
+          {pluralize(byHashOnly, 'more address', 'more addresses')} {byHashOnly === 1 ? 'receives' : 'receive'} nothing and cannot be listed: they were erased, or your provider refuses them and you never wrote to them. Only a fingerprint of each is kept.
+          {isAdmin ? (
+            <Button variant="outline" size="sm" onClick={() => setLifting(true)}>
+              Lift one by its address
+            </Button>
+          ) : null}
+        </p>
+      ) : null}
+      {lifting ? <LiftByAddress onClose={() => setLifting(false)} /> : null}
       {adding ? <AddSuppressionDialog onClose={() => setAdding(false)} /> : null}
     </div>
   );
@@ -198,13 +213,15 @@ const LIFTING: Record<Exclude<SuppressionReason, 'unsubscribed_all'>, string> = 
 };
 
 /** EM-055: an Admin lifts one reason. Only the person takes back leaving everything (EM-043). */
-export function LiftButton({ address, reason }: { address: string; reason: SuppressionReason }) {
+export function LiftButton({ address, reason, source }: { address: string; reason: SuppressionReason; source: EmailSource }) {
   const { database, isAdmin } = usePeople();
   const refresh = useRefresh();
   const [open, setOpen] = useState(false);
   const grave = reason === 'hard_bounce' || reason === 'complaint';
+  // What came from the provider's list comes back from it, unless it is removed there.
+  const [atProvider, setAtProvider] = useState(source === 'provider');
   const lift = useAct({
-    mutationFn: () => emailApi.liftSuppression(database.id, { address, reason, ...(grave ? { confirm: address } : {}) }),
+    mutationFn: () => emailApi.liftSuppression(database.id, { address, reason, ...(grave ? { confirm: address, atProvider } : {}) }),
     onSuccess: async ({ inForce }) => {
       setOpen(false);
       await refresh();
@@ -236,8 +253,83 @@ export function LiftButton({ address, reason }: { address: string; reason: Suppr
           </>
         }
       >
+        {grave ? <AtProvider checked={atProvider} onChange={setAtProvider} /> : null}
         <Problem>{lift.error ? errorText(lift.error) : null}</Problem>
       </ConfirmDialog>
     </>
+  );
+}
+
+/** EM-055, EM-236: Inlet writes to the provider's own list on this request only. */
+function AtProvider({ checked, onChange }: { checked: boolean; onChange: (checked: boolean) => void }) {
+  return (
+    <div className="flex items-start gap-2.5">
+      <Checkbox id="lift-at-provider" className="mt-0.5" checked={checked} aria-describedby="lift-at-provider-hint" onCheckedChange={(on) => onChange(on === true)} />
+      <div className="space-y-0.5">
+        <Label htmlFor="lift-at-provider">Also remove it from your mail provider’s own list</Label>
+        <p id="lift-at-provider-hint" className="text-[13px] text-muted-foreground">
+          That list counts for every application of the account. While the address is on it, the provider refuses it whatever is lifted here.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+/** For those of whom only a hash is kept (EM-057): the address has to be given, since nobody can read it here. */
+function LiftByAddress({ onClose }: { onClose: () => void }) {
+  const { database } = usePeople();
+  const refresh = useRefresh();
+  const [address, setAddress] = useState('');
+  const [reason, setReason] = useState<Exclude<SuppressionReason, 'unsubscribed_all'>>('hard_bounce');
+  const [atProvider, setAtProvider] = useState(false);
+  const grave = reason !== 'manual';
+  const lift = useAct({
+    mutationFn: () => emailApi.liftSuppression(database.id, { address: address.trim(), reason, ...(grave ? { confirm: address.trim(), atProvider } : {}) }),
+    onSuccess: async ({ inForce }) => {
+      await refresh();
+      toast.success(inForce ? `Lifted. The address stays suppressed: ${REASONS[inForce].label.toLowerCase()}.` : 'Lifted. This address can be written to again.');
+      onClose();
+    },
+  });
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Lift a suppression by its address</DialogTitle>
+          <DialogDescription>For somebody you erased, or whom your provider’s list holds: Inlet keeps only a fingerprint of the address, and recognises it when you type it.</DialogDescription>
+        </DialogHeader>
+        <form
+          id="lift-by-address"
+          className="space-y-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            lift.mutate();
+          }}
+        >
+          <Field label="Address">{(id) => <Input id={id} type="text" inputMode="email" autoComplete="off" spellCheck={false} maxLength={254} value={address} onChange={(event) => setAddress(event.target.value)} />}</Field>
+          <Field label="Reason to lift" hint={LIFTING[reason]}>
+            {(id, hint) => (
+              <select id={id} className="select-native w-full" aria-describedby={hint} value={reason} onChange={(event) => setReason(event.target.value as typeof reason)}>
+                {(['hard_bounce', 'complaint', 'manual'] as const).map((one) => (
+                  <option key={one} value={one}>
+                    {REASONS[one].label}
+                  </option>
+                ))}
+              </select>
+            )}
+          </Field>
+          {grave ? <AtProvider checked={atProvider} onChange={setAtProvider} /> : null}
+          <Problem>{lift.error ? errorText(lift.error) : null}</Problem>
+        </form>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" form="lift-by-address" variant="destructive" disabled={lift.isPending || address.trim() === ''}>
+            Lift the suppression
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

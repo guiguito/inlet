@@ -88,6 +88,7 @@ export const fr: Words = {
     notFoundBody: 'Vérifiez l’adresse, ou revenez à l’e-mail qui vous a conduit ici.',
     tooManyTitle: 'Trop de demandes.',
     tooManyBody: 'Patientez une minute, puis réessayez.',
+    tooManyWait: 'Patientez {time}, puis réessayez.',
     failedTitle: 'Votre demande n’a pas pu aboutir.',
     failedBody: 'Rien n’a été modifié. Réessayez dans quelques minutes.',
   },

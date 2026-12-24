@@ -3,13 +3,14 @@ import { Link } from 'react-router';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { DownloadIcon, TrashIcon } from 'lucide-react';
 import { toast } from 'sonner';
-import { api, ApiError } from '@/lib/api';
+import { ApiError } from '@/lib/api';
 import { profileHref } from '@/lib/analytics-profiles';
 import { emailApi, type ContactDetail, type TimelineEntry } from '@/lib/email';
 import { formatDateTime, formatRelative, pluralize } from '@/lib/format';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { CopyField } from '@/components/copy-field';
 import { EmptyState } from '@/components/empty-state';
+import { ERASE_PURPOSE, ErasePanel } from '@/components/erase-panel';
 import { Problem } from '@/components/page-parts';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -18,8 +19,9 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { RadioGroup } from '@/components/ui/radio-group';
 import { Skeleton } from '@/components/ui/skeleton';
 import { FieldsCard } from './contact-fields';
-import { Choice, Proof, SubscriptionsCard } from './contact-subscriptions';
-import { ConsentField, errorText, Failed, fullName, peopleKey, REASONS, SOURCE_WORDS, STATE_WORDS, SuppressionBadge, TRACKING_WORDS, useAct, usePeople, usePlace, useRefresh, ViewHeader } from './parts';
+import { Proof, SubscriptionsCard } from './contact-subscriptions';
+import { EVENT_WORDS, inWords, KIND_WORDS, stateWords, whyWords } from './message-words';
+import { Choice, ConsentField, errorText, Failed, fullName, peopleKey, REASONS, SOURCE_WORDS, STATE_WORDS, SuppressionBadge, TRACKING_WORDS, useAct, usePeople, usePlace, useRefresh, ViewHeader } from './parts';
 import { AddSuppressionDialog, LiftButton } from './suppressions';
 
 /** EM-020, EM-021: one person: who they are, what they agreed to, what they received, and what else the project knows of them. */
@@ -94,8 +96,8 @@ function DeleteContact({ contact, onClose }: { contact: ContactDetail; onClose: 
   const { database } = usePeople();
   const { go } = usePlace();
   const refresh = useRefresh();
-  // As the page above asks it. Somebody invited to this database alone cannot open the project.
-  const project = useQuery({ queryKey: ['project', database.projectId], queryFn: () => api.getProject(database.projectId) });
+  const [erasing, setErasing] = useState(false);
+  const [erased, setErased] = useState(false);
   const remove = useAct({
     mutationFn: () => emailApi.deleteContact(database.id, contact.id),
     onSuccess: () => {
@@ -105,6 +107,26 @@ function DeleteContact({ contact, onClose }: { contact: ContactDetail; onClose: 
       void refresh();
     },
   });
+  // EM-021, EM-145. In place, since an Admin of this database alone cannot open the project; and the address is never in the address bar.
+  if (erasing) {
+    const close = () => {
+      onClose();
+      if (!erased) return;
+      go({ open: null }, { replace: true, settled: true });
+      void refresh();
+    };
+    return (
+      <Dialog open onOpenChange={(open) => !open && close()}>
+        <DialogContent className="max-h-[90vh] max-w-3xl overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Erase this person</DialogTitle>
+            <DialogDescription>{ERASE_PURPOSE}</DialogDescription>
+          </DialogHeader>
+          <ErasePanel projectId={database.projectId} initial={{ kind: 'address', id: contact.address, databaseId: database.id }} framed={false} onErased={() => setErased(true)} />
+        </DialogContent>
+      </Dialog>
+    );
+  }
   return (
     <ConfirmDialog
       open
@@ -120,15 +142,11 @@ function DeleteContact({ contact, onClose }: { contact: ContactDetail; onClose: 
             <strong className="text-foreground">What stays.</strong> The messages sent still count in reports, without the address. The lists they left and their suppressions are remembered, so that adding or importing the address again cannot subscribe them.
           </p>
           <p>
-            If the person asked to be forgotten, erase them instead, from{' '}
-            {project.isError ? (
-              'the settings of the project, which only its own members open: ask one of its Admins'
-            ) : (
-              <Link className="font-medium text-foreground underline underline-offset-4" to={`/projects/${database.projectId}?tab=settings`}>
-                the settings of the project
-              </Link>
-            )}
-            .
+            If the person asked to be forgotten,{' '}
+            <button type="button" className="rounded-sm font-medium text-foreground underline underline-offset-4" onClick={() => setErasing(true)}>
+              erase them instead
+            </button>
+            : it also removes them from suppressions, webhooks and imported files, and offers the project’s other databases.
           </p>
         </>
       }
@@ -161,7 +179,7 @@ function SuppressionsCard({ contact }: { contact: ContactDetail }) {
                   </p>
                   {one.note ? <p className="break-words text-[13px]">{one.note}</p> : null}
                 </div>
-                <LiftButton address={contact.address} reason={one.reason} />
+                <LiftButton address={contact.address} reason={one.reason} source={one.source} />
               </li>
             ))}
           </ul>
@@ -239,31 +257,15 @@ function TrackingCard({ contact }: { contact: ContactDetail }) {
 
 // --- What they received -----------------------------------------------------
 
-const KIND_WORDS: Record<string, string> = { transactional: 'Message', confirmation: 'Confirmation message', test: 'Test message', diagnostic: 'Diagnostic message' };
-const MESSAGE_WORDS: Record<string, string> = {
-  pending: 'Held',
-  queued: 'Waiting to leave',
-  sending: 'Leaving',
-  accepted: 'Taken by the provider',
-  delivered: 'Delivered',
-  bounced: 'Bounced',
-  failed: 'Failed',
-  unknown: 'Outcome unknown',
-  canceled: 'Canceled',
-  skipped: 'Not sent',
-};
-const WHY_WORDS: Record<string, string> = { suppressed: 'suppressed', not_subscribed: 'not subscribed', marketing_paused: 'marketing paused', contact_deleted: 'contact deleted' };
-const EVENT_WORDS: Record<string, string> = {
-  accepted: 'Taken by the provider',
-  delayed: 'Delayed',
-  delivered: 'Delivered',
-  bounced: 'Bounced',
-  complained: 'Reported as spam',
-  opened: 'Opened',
-  clicked: 'Clicked',
-  unsubscribed: 'Unsubscribed from a message',
-};
-const inWords = (code: string) => code.replaceAll('_', ' ').replace(/^./, (first) => first.toUpperCase());
+/** To its page in the log. */
+function MessageLink({ id, children }: { id: string; children: ReactNode }) {
+  const { to } = usePlace();
+  return (
+    <Link className="break-words font-medium underline-offset-4 hover:underline" to={to({ tab: 'messages', panel: 'log', open: id })}>
+      {children}
+    </Link>
+  );
+}
 
 function Older({ query }: { query: { hasNextPage: boolean; isFetchingNextPage: boolean; fetchNextPage: () => unknown; isFetchNextPageError: boolean; error: unknown } }) {
   return query.hasNextPage ? (
@@ -301,11 +303,11 @@ function MessagesCard({ contactId }: { contactId: string }) {
           <ul className="divide-y text-sm">
             {rows.map((message) => (
               <li key={message.id} className="space-y-0.5 py-2.5 first:pt-0 last:pb-0">
-                <p className="break-words font-medium">{message.subject ?? 'Content deleted'}</p>
+                <MessageLink id={message.id}>{message.subject ?? 'Content deleted'}</MessageLink>
                 <p className="numeric flex flex-wrap items-center gap-x-2 text-[13px] text-muted-foreground">
                   <span>
-                    {MESSAGE_WORDS[message.state] ?? inWords(message.state)}
-                    {message.reason ? `, ${WHY_WORDS[message.reason] ?? inWords(message.reason).toLowerCase()}` : ''}
+                    {stateWords(message.state)}
+                    {message.reason ? `, ${whyWords(message.reason)}` : ''}
                   </span>
                   <span>{formatDateTime(message.stateAt)}</span>
                   {message.test ? <Badge variant="outline">test</Badge> : null}
@@ -369,8 +371,8 @@ function describeEntry({ kind, details }: TimelineEntry, subjects: Map<unknown, 
   if (kind === 'message') {
     return (
       <>
-        <span className="font-medium">{details.subject ?? 'A message whose content is deleted'}</span>{' '}
-        {muted(`${KIND_WORDS[code(details.sendingKind)] ?? 'Message'}. ${MESSAGE_WORDS[code(details.state)] ?? inWords(code(details.state))}${details.stateReason ? `, ${WHY_WORDS[code(details.stateReason)] ?? inWords(code(details.stateReason)).toLowerCase()}` : ''}.`)}
+        <MessageLink id={code(details.messageId)}>{details.subject ?? 'A message whose content is deleted'}</MessageLink>{' '}
+        {muted(`${KIND_WORDS[code(details.sendingKind)] ?? 'Message'}. ${stateWords(code(details.state))}${details.stateReason ? `, ${whyWords(code(details.stateReason))}` : ''}.`)}
       </>
     );
   }

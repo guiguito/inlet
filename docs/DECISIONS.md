@@ -6944,8 +6944,9 @@ without a translation showing. They wait for the reading by a fluent person that
 with `for update skip locked`. Attempt: everything is looked at again (EM-228), and the batch, its key and the hash of the
 request are written. Answer: the outcomes. So `sending` holds two situations, told apart by `batch_id`: null means claimed
 and never attempted, and such a message may still be canceled, skipped or given back; set means that the provider may have
-it. An expired lease gives back the first and puts the second in doubt. A test kills a sending process 108 times at
-random moments and checks at the provider that no message was lost and none left twice. Rejected: one transaction around the
+it. An expired lease gives back the first and puts the second in doubt. A test kills a sending process 108 times, at eighteen
+points between the claim and the record of the answer, and checks at the provider that no message was lost and none left twice;
+another kills the whole server at random moments (37.18). Rejected: one transaction around the
 call, which holds a connection to PostgreSQL for as long as the provider is slow; a job queue such as pg-boss, whose retry is
 exactly what must not happen after a call without an answer.
 
@@ -7780,12 +7781,24 @@ under it had nothing to lose. A page with several forms gathers them into one.
 
 ### 37.16 The interface: Messages
 
-**A block is its Markdown in a plain field.** What is typed is what is stored, so nothing can be lost between the blocks and the Markdown view, and the browser brings undo, spelling, dictation and
+**A block is its Markdown in a plain field.** What is typed is what is stored, so nothing can be lost between the blocks and the Markdown view, and the browser brings spelling, dictation and
 the screen reader. How it looks is beside it, made by the server's renderer. Rejected: `contenteditable`, whose markup differs in each browser and has to be turned back into Markdown at every key; an editor
-library, 60 to 150 KB with a document model of its own, between which and EM-403's blocks a translation could drift. A toolbar writes the marks, tags and conditions at the cursor, through the browser's own insertion, so that they can be undone.
+library, 60 to 150 KB with a document model of its own, between which and EM-403's blocks a translation could drift. A toolbar writes the marks, tags and conditions at the cursor, through the browser's own insertion. In a block, the fields of text have no frame of their own: the block has one, and boxes in boxes hid the words.
 
 **Everything dragging does has a press that does it.** Up, down, into the block above and out of it are in a menu, and Alt, Shift and an arrow move the block one is in. The step goes through every list as it is read, so a block
-can reach any place by the keyboard. After a deletion the focus is on Undo, which puts the block back where it was. Ctrl+Z was not taken over: in a field it undoes typing.
+can reach any place by the keyboard. After a deletion the focus is on Undo.
+
+**Undo is the editor's own, for every act and in each language.** It was the browser's at first, with a button after a deletion. But the browser knows one field: after a copy, a move, a paste or a case removed from a condition, Ctrl+Z took a letter from
+the text one had typed in before, perhaps out of sight, and left the act. The body is remembered before each act (`History`, `lib/email-blocks.ts`), typing being taken back up to its last pause, and the cursor goes to what changed. A body shares what
+did not change with the one before, so 200 of them weigh little. The Markdown view keeps the browser's, which is right for one field. Not remembered: subjects, which the browser undoes, and what a page reloaded.
+
+**What is pasted is read from its HTML** (`lib/email-paste.ts`). The plain text that Google Docs and Word give beside it has no links, no headings and one line break between paragraphs: an announcement written there lost its links without a word. The HTML is parsed
+as an inert document and only blocks come out of it, with addresses of the four schemes of EM-408, so it brings nothing that could not be typed. HTML with nothing but looks, as an editor of code gives, is left for its plain text, which is Markdown. Pictures kept
+by the other program are left out and counted out loud. Rejected: a library, for what 150 lines do.
+
+**Leaving saves first** (EM-405). A question after each sentence, about what the next second would save, teaches to press "Leave and lose it". It is asked when the save fails or takes more than 0.8 seconds, and the page goes on by itself when it succeeds meanwhile.
+What was refused for a reason that passes (no network, a server that restarts, a session that ended) is tried again every ten seconds, when the network is back and when one returns to the window; it is said in a corner too, since one writes far
+below the title. A session or a database that cannot be read again leaves the page as it is: it used to take the editor away with what was in it.
 
 **What is on screen is never replaced by an answer.** A save answers the content in its canonical form; writing it back would move the cursor. The editor keeps what was typed and the revision. It is replaced only when somebody asks
 for the other version, or when nothing is being typed and a colleague saved. Tested: Markdown being typed, which is not yet a block, stays as it is.
@@ -7797,6 +7810,9 @@ that nothing the message holds precedes it, allows no request but the pictures a
 content with the origin of the interface.
 
 **The dark preview rewrites the media query.** A frame takes the theme of the reader's system and cannot be told another in every browser. `prefers-color-scheme` becomes a condition that holds or does not, in the preview only.
+
+**A word wider than a message is broken** (`word-break: break-word` on the two cells of the layout). A table grows with what cannot be broken: an address written out in a text widened the whole message past a phone, and past the 600 pixels of EM-404.
+`overflow-wrap` alone does not shrink a table. Not yet seen in the clients of EM-404, as the rest of the layout.
 
 **The address searched in the log is in memory**, as in People (37.14), and the filters are in the address. What is searched is chosen by hand (address, user ID, message ID, provider's ID), since a user ID may look like any of them; only an ID that begins
 with `msg_` is recognised.
@@ -7811,5 +7827,74 @@ the name of their list. Rejected: saving a hidden draft of each.
 **The link from a user ID to a contact is a route of the project, asked apart**, so that a profile never waits on it. It needs no role in the project: it answers only from the email databases the caller may open, and an empty list otherwise, so that it tells nobody that
 a project exists. It never holds an address.
 
-**What a page weighs** (gzipped): the page everybody loads 320 KB, 4 more than before email's Messages; Overview, reports and log 15 KB; the editor with the Markdown parser and the checks 31 KB and the other pages of templates, brands and media 12 KB,
+**What a request wrote is kept beside what was made of it, on the message** (EM-422). A message with inline content has no content version: its compiled content is on its row. The source joins it there, so that retention, an erasure and the first
+outcome of a secret message, which empty that column, take it with no rule of its own; with `storeContent: false` it is never written, not even while the message waits. A message sent again carries it on.
+Its cost is the text once more, in each language given, for as long as the content is kept. Rejected: the source on `email_content_versions`, which live as long as the database (EM-253) and are never of an inline message, so that it would have needed a deletion of its own;
+making blocks again from the compiled content, which has lost them. A message sent with a template leads to the template, whose versions have the source; when the template was deleted, its content was deleted on purpose, and the refusal says so.
+The values become expected values with the types they had and empty examples; a time needs a valid one, so it is fixed. What the backend wrote in the text itself cannot be told from the team's words: the dialog and the documentation say to look for it.
+
+**What a page weighs** (gzipped): the script everybody loads 318 KB, 2 more than before email's Messages; Overview, reports and log 15 KB; the editor with the Markdown parser, the checks, undo and paste 36 KB and the other pages of templates, brands and media 12 KB,
 both on demand. The words of the 18 languages are not in it: the server has them.
+
+### 37.17 Loose ends
+
+**JIT is off for Inlet's connections.** PostgreSQL decides to compile a query by its estimated cost, and beside a long queue that has little to do with the work. Measured on `postgres:18-alpine`, with 2,100,000 messages of which 700,000
+waited, all held back by a warm-up or a pause: the claim was compiled at every look (105 functions), and so was the score (125 functions, 19 to 54 ms of each read). The webhook claim with its limit computed, as it once was, took 21 ms compiled and 0.4 without, beside a million waiting for one endpoint. None is
+compiled now. The constant limits of 37.12 stay: they are right by themselves.
+
+- *On connect, and for the role.* `createDb` says `set jit = off` in the pool's `onConnect`, awaited before the first query. Behind a pooler that shares connections by transaction it reaches one of several: through PgBouncer with four
+  server connections, one had it. So `runMigrations` also writes it for the role, in this database alone, which reached all four. Each covers what the other misses: a role that does not migrate, a connection that was open before.
+- *Rejected*: the startup option `-c jit=off`, which PgBouncer, and so Neon's pooled address, refuses with `unsupported startup parameter`; `set local` in the statements concerned, which must each be found first; `alter database`, for which one must own it; a line in
+  `docker-compose.yml`, which a managed server does not read.
+- *A refusal keeps nothing from starting.* The setting for the role may be refused, or written by two starts at once, of which PostgreSQL fails one. The log says so once, at startup.
+- *Nothing relied on it.* The local servers have no JIT (`pg_jit_available()` is false), so every budget of the other capabilities was measured without. Of their largest reads one was compiled, the crash overview over 1,800,000 rows: 1.52 s with, 1.55 without. The timeline, the
+  count and the search of 500,000 responses never were. PostgreSQL 19 has it off by default.
+
+**A lost connection to PostgreSQL ends its query, not the process.** Nobody listened to the errors of the pool's connections, and Node ends a process for one: a restart of PostgreSQL restarted Inlet, and so would a connection
+lost during `set jit`. `createDb` listens, on the pool and on each connection, for one lost between two queries of a transaction. The query says so to whoever asked, and the next opens another connection.
+
+**The queue looks less often at what is held back.** With 700,000 marketing messages held by a pause or a warm-up, finding that none may leave read them all, each second and at each receipt: 80 ms on `postgres:18-alpine`, and 0.35 to 1.7 s in a table of 2,100,000.
+A bulk lane that finds everything held comes again after twenty times what the look took, thirty seconds at most, or at once when what holds the messages changed: a domain resumed, a day of warm-up begun. That is about a twentieth of one processor whatever the length of
+the queue; a look in between takes 5 ms. Receipts have a lane of their own, which never waits for it.
+
+- *What it costs*: the first marketing message of another domain may wait those seconds, while the others are held. It leaves at the usual pace after that.
+- *Rejected*: an index by domain, one more entry at each insert and each change of state of every message, for a queue that is rarely held.
+
+**A form that cannot be read is the sender's mistake on every upload.** `lib/multipart.ts`: `readUpload` for the routes that hold a file in memory (screenshots, through a key and through a hosted form, logos, the media library), `fromForm` around the stream of an import. All but the media library
+answered 500 to a form cut short, without a boundary or with two files, and to a JSON body. Only what the form itself throws becomes a 400: an object store that fails in the middle of an import stays a failure of the server.
+
+- *One answer for a second file.* The library's own depended on when it came: `413` with its words when it followed the first, and an import kept the first and said nothing of the second. An import now reads the form to its end before it keeps the file.
+- *An empty image, or one cut short after its header, is `unsupported_image_format`.* Both answered `500 upload_failed`, which tells an application to send the same bytes again.
+
+**The activity of a config database has the index its reads ask for**, `(config_database_id, id)`: they go by the identity, never by the time. It was `(…, created_at desc, id desc)`, which nothing used: for a database quiet since 100,000
+entries of others, a page read and threw away those 100,000 (5.6 ms, 1,023 buffers), and reads 51 now (0.04 ms, 13 buffers).
+
+**What a link gives back is bounded, ten times an hour; leaving never is.** Whoever holds a link could leave and return without end, a consent record each time. An undo counts, and so do a list joined and an agreement to tracking in the preference centre, since the same loop runs through its form.
+
+- *By message*, the unsubscribe and the preference link together. By address, somebody with an old forwarded message could keep the person from returning through their own; by token, the two links would double the count.
+- *In memory*, as every limit of these pages (hub 7.1). A restart forgets it, which costs ten records.
+- *A form that does both is saved in part*: past the bound, what it leaves, refuses or says of the person is written, what it joins is not. The preference centre comes back as it now is, with `429`, "too many requests" and how long to wait. Refusing it whole would refuse to let somebody leave.
+- *Nor does any other limit refuse to let somebody leave.* The preference centre was limited for each address, its button "Unsubscribe from everything" included. Leaving, everything or a list, is now neither counted nor refused there. Past that limit a form that also changes something else is saved for the lists it leaves alone.
+- *The page says the true wait*, "Wait 55 minutes, then try again." One string more in 18 languages, whose minutes `Intl` writes with their plural.
+- *The hour is not the time of day*, but the clock of the process: somebody who sets the server's back would otherwise refuse an undo until it caught up.
+
+**The answer of a Slack webhook is cleaned before it is kept.** One with a null character could not be written as the reason, so the message stayed due and was sent again each minute, and the rest of its batch waited. Found by looking for the class; no other worker keeps a
+text from outside as it came. No other computed limit and no startup option was found in the older capabilities.
+
+### 37.18 The acceptance audit
+
+`docs/plans/email-release-10-acceptance.md` has every criterion and requirement with its evidence. Three defects came out of it.
+
+**The ceiling of a key is counted again only once nobody was added for ten seconds.** The figure is kept in memory, and read again
+from PostgreSQL when it reaches the ceiling, because a request that failed leaves it too high (37.5). That read does not see what other
+requests have not committed yet, so a burst of forty at once let a few more people through: 12,004 for a ceiling of 12,000. Adding
+somebody now puts the count off. Rejected: a lock for each key, which would make every message of a busy backend wait for the one before.
+
+**The bound on sending domains is the operator's**, `INLET_EMAIL_DOMAINS_MAX`, as EM-007 says of every bound it names. It was a constant.
+
+**A transactional request can name a version of its template** (EM-421). `version` was in the PRD and not in the route, which ignored it
+and sent the latest. The answer to the same mistake elsewhere was considered, refusing every field a body does not know: the other routes
+ignore them too, and a client that sends one more than this version knows would break.
+
+**The probes read what they check against.** The routes come from the OpenAPI document, the error codes and the tools from the PRD itself:
+a route, a code or a tool that is added without its line in the test fails it. Release 11 moves the names of its tools out of `LATER_TOOLS`.

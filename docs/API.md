@@ -556,7 +556,7 @@ single hyphens, 3 to 64 characters; a taken or reserved one returns
 stops working immediately, which is how you revoke a link that spread further than you
 meant.
 
-A logo is `multipart/form-data` with a `file` part and an optional `alt` field. It is
+A logo is `multipart/form-data` with a `file` part and an optional `alt` field, of at most 200 characters. It is
 validated by content and re-encoded to WebP exactly as a screenshot is, under the same
 10 MB source and 2 MB stored ceilings, with a tighter 4-megapixel decoded limit because
 a logo is a small mark.
@@ -2922,7 +2922,7 @@ revoked key too), `malformed_json`, `payload_too_large` and `rate_limit_exceeded
 ## Email databases
 
 An email database holds the people a product writes to, the lists they agreed to be on, and every
-message sent to them (Email PRD). It is being built; what is below works. It needs PostgreSQL only,
+message sent to them (Email PRD). It needs PostgreSQL only,
 and no mail provider to start: a new one works on a test connection that delivers nothing.
 
 **No route of an email database accepts a publishable key** (`403 insufficient_scope`): an address
@@ -3129,7 +3129,8 @@ POST   …/content/convert      {markdown} or {blocks} → {blocks, markdown, pr
 GET    …/content/reference    the blocks, the tags with your attributes, the conditions, the lists
 
 GET    …/templates            {templates, starters}
-POST   …/templates            {name, purpose, key?, content?, values?, tracking?} or {starter}
+POST   …/templates            {name, purpose, key?, content?, values?, tracking?} or {starter} or {name, fromMessageId}
+                              `fromMessageId`: a transactional message sent with `content`; 409 sending_state_conflict when its content is not kept
 GET    …/templates/{idOrKey}
 PATCH  …/templates/{idOrKey}  {revision, …what changes}
 DELETE …/templates/{idOrKey}  ?confirm=<key> for a transactional template
@@ -3189,15 +3190,16 @@ GET    /e/o/{token}      the transparent image that counts an opening
 ```
 
 A token that Inlet did not write is `404`, and `429` past `INLET_LIMIT_EMAIL_FAILURES_PER_MINUTE` a minute from one address. A
-valid unsubscribe, tracked link or image is never refused for its rate. The other pages are limited for each client address
-where `INLET_TRUSTED_PROXIES` names the proxy. The request log has the pattern of the route, never the token.
+valid unsubscribe, tracked link or image is never refused for its rate, nor is leaving from the preference centre, everything or one list. The other pages, and what else is pressed on them, are limited for each client address
+where `INLET_TRUSTED_PROXIES` names the proxy. What the links of one message give back (an undo, a list joined, an agreement to tracking) is limited to
+ten times an hour, then `429` with `Retry-After`. Past either limit a form that also leaves a list is saved for that part, and the page answered with `429` shows what was saved. The request log has the pattern of the route, never the token.
 
 ### Messages, connections and senders
 
 [`docs/EMAIL.md`](EMAIL.md#sending-one-message) explains them with examples: the states, the idempotency key, the test addresses.
 
 ```
-POST   …/messages                         {to, template | content, values?, …} + Idempotency-Key → 202 {id, state, scheduledAt, unusedValues}
+POST   …/messages                         {to, template + version? | content, values?, …} + Idempotency-Key → 202 {id, state, scheduledAt, unusedValues}
 POST   …/messages/search                  {address?, userId?, contactId?, messageId?, sendingId?, stream?, state?, label?, …} → {messages, nextCursor}
 GET    …/messages/{messageId}             its state, why, what it waits for, its attachments and its events
 GET    …/messages/{messageId}/events      {events}
@@ -3550,7 +3552,7 @@ The codes you are most likely to handle:
 | `unknown_field` | 400 | A crash envelope carried a top-level field the API does not accept; `details` names it. |
 | `invalid_envelope` | 400 | A crash envelope field is out of bounds or of the wrong shape; `details` carries the path. |
 | `envelope_too_large` | 413 | A crash envelope over 64 KiB serialized. |
-| `unsupported_image_format`, `animated_image_rejected`, `image_too_many_pixels`, `file_too_large` | 400 / 413 | The screenshot was refused. |
+| `unsupported_image_format`, `animated_image_rejected`, `image_too_many_pixels`, `file_too_large` | 400 / 413 | The image was refused. An empty or damaged one is `unsupported_image_format`. |
 | `too_many_uploads` | 429 | Over ten uploads on one intent. |
 | `attachment_reference_invalid` | 400 | The screenshot does not belong to this intent and question. |
 | `rate_limit_exceeded` | 429 | Back off and retry. |

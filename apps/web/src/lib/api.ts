@@ -17,6 +17,7 @@ import type {
   ConfigTemplateDiff,
   ConfigChangeSummary,
   CornerRadius,
+  EmailNotificationKind,
   EmbeddingMode,
   ErrorDetail,
   FormDefinition,
@@ -359,10 +360,13 @@ export type SlackNotifications = {
   lastErrorAt: string | null;
   lastError: string | null;
   failedCount: number;
+  /** An email database only (EM-121): what it announces, each switched by itself. */
+  emailKinds?: Record<EmailNotificationKind, boolean>;
   updatedAt: string;
 };
 
 export type SlackNotificationsPatch = {
+  emailKinds?: Partial<Record<EmailNotificationKind, boolean>>;
   enabled?: boolean;
   /** Write-only. Null clears it and switches notifications off. */
   webhookUrl?: string | null;
@@ -391,7 +395,7 @@ function databaseBase(databaseId: string): string {
 
 export type EmailKeyLimits = { addressesPerDay: number; criticalAddressesPerDay: number; automaticPerHour: number; automaticPerDay: number };
 export type EmailRetention = { messageMonths: number; contentDays: number; eventDays: number };
-type EmailTrackingMode = 'off' | 'total' | 'individual';
+export type EmailTrackingMode = 'off' | 'total' | 'individual';
 
 export type EmailDatabase = {
   id: string;
@@ -406,6 +410,8 @@ export type EmailDatabase = {
   keySending: boolean;
   keyLimits: EmailKeyLimits;
   keyLimitMaximums: EmailKeyLimits;
+  /** Hub section 11: restored from a backup, and not released yet. */
+  hold: { label: string; since: string | null } | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -427,7 +433,7 @@ export type EmailDeletionImpact = {
   messages: number;
   sendingsInProgress: number;
   unsubscribeLinksUntil: string | null;
-  remainsAtProvider: { connection: string; kind: string; name: string }[];
+  remainsAtProvider: { connectionId: string; connection: string; kind: string; name: string }[];
   notice: string;
 };
 

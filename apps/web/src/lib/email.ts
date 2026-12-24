@@ -119,12 +119,14 @@ export type Suppression = { address: string; reason: SuppressionReason; inForce:
 
 export type BulkAction =
   | { do: 'add_tags' | 'remove_tags'; tags: string[] }
-  | { do: 'subscribe'; list: string; consent: string }
+  | { do: 'subscribe'; list: string; consent?: string }
   | { do: 'unsubscribe' | 'take_off'; list: string }
   | { do: 'delete' };
 export type BulkTarget = { contactIds: string[] } | { filter: ContactFilter };
 export type BulkAnswer = {
   contacts: number;
+  /** With `sendConfirmations`: how many would receive a message now (EM-151). */
+  recipients: number | null;
   started: boolean;
   changed: number;
   unchanged: number;
@@ -161,6 +163,9 @@ export type ImportStart = {
   columns: ImportColumn[];
   list?: string;
   consent?: string;
+  /** EM-024: ask each person instead of stating where they agreed, with the exact number of them. */
+  sendConfirmations?: true;
+  confirmRecipientCount?: number;
   statuses?: Record<string, ImportStatus>;
   reason?: SuppressionReason;
   tags?: string[];
@@ -188,7 +193,7 @@ export const emailApi = {
   contactMessages: (id: string, contactId: string, cursor?: string) =>
     request<{ messages: ContactMessage[]; nextCursor: string | null }>(at(id, '/messages/search'), { method: 'POST', body: { contactId, limit: 10, ...(cursor ? { cursor } : {}) } }),
   contactExportHref: (id: string, contactId: string) => at(id, `/contacts/${contactId}/export`),
-  bulk: (id: string, body: BulkTarget & { action: BulkAction; confirmContactCount?: number; cursor?: string }) => request<BulkAnswer>(at(id, '/contacts/bulk'), { method: 'POST', body }),
+  bulk: (id: string, body: BulkTarget & { action: BulkAction; confirmContactCount?: number; sendConfirmations?: true; confirmRecipientCount?: number; cursor?: string }) => request<BulkAnswer>(at(id, '/contacts/bulk'), { method: 'POST', body }),
 
   attributes: (id: string) => request<{ attributes: { key: string; types: string[] }[] }>(at(id, '/attributes')).then((answer) => answer.attributes),
   tags: (id: string) => request<{ tags: { tag: string; contacts: number }[] }>(at(id, '/tags?limit=200')).then((answer) => answer.tags),
@@ -210,9 +215,9 @@ export const emailApi = {
   previewSegment: (id: string, definition: unknown, signal: AbortSignal) => request<SegmentPreview>(at(id, '/segments/preview'), { method: 'POST', body: { definition }, signal }),
 
   searchSuppressions: (id: string, body: { search?: string; reason?: SuppressionReason; cursor?: string | undefined }) =>
-    request<{ suppressions: Suppression[]; total: number; nextCursor: string | null }>(at(id, '/suppressions/search'), { method: 'POST', body }),
+    request<{ suppressions: Suppression[]; total: number; byHashOnly: number | null; nextCursor: string | null }>(at(id, '/suppressions/search'), { method: 'POST', body }),
   addSuppression: (id: string, body: { address: string; reason: 'manual' | 'unsubscribed_all'; note?: string }) => request<{ added: boolean; inForce: SuppressionReason }>(at(id, '/suppressions'), { method: 'POST', body }),
-  liftSuppression: (id: string, body: { address: string; reason: SuppressionReason; confirm?: string }) => request<{ inForce: SuppressionReason | null }>(at(id, '/suppressions/remove'), { method: 'POST', body }),
+  liftSuppression: (id: string, body: { address: string; reason: SuppressionReason; confirm?: string; atProvider?: boolean }) => request<{ inForce: SuppressionReason | null; removedAtProvider: string[] }>(at(id, '/suppressions/remove'), { method: 'POST', body }),
 
   uploadImport: (id: string, kind: ImportKind, separator: string, file: File) => {
     const body = new FormData();

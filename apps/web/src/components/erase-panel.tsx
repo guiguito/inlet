@@ -14,8 +14,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 
 /**
- * The project's erasure of an installation or user ID (Foundations FD-033, UX Analytics AN-183 to
- * AN-185, 5.8, 8.1): the ID, the preview with what each database would lose and a checkbox to
+ * The project's erasure of an installation ID, a user ID or an address (Foundations FD-033, UX Analytics
+ * AN-183 to AN-185, 5.8, 8.1, Email EM-145, EM-146): the ID, the preview with what each database would lose and a checkbox to
  * select it, the sentence saying it matches identity fields only, the ID typed to confirm, what
  * erasure does not reach, and what was deleted in each database. An analytics profile's Erase
  * opens it in a dialog (`framed={false}`) with the ID filled in, the profile's database selected
@@ -30,11 +30,17 @@ const UNITS: Record<string, [string, string?]> = {
   attachments: ['screenshot'],
   events: ['event'],
   installations: ['installation'],
+  contacts: ['contact'],
+  messages: ['message'],
+  suppressions: ['suppression'],
+  webhookDeliveries: ['webhook delivery', 'webhook deliveries'],
+  importFiles: ['imported file'],
 };
-const TYPE_LABELS = { crash: 'Crash', feedback: 'Feedback', analytics: 'Analytics', config: 'Config' } as const;
+const TYPE_LABELS = { crash: 'Crash', feedback: 'Feedback', analytics: 'Analytics', config: 'Config', email: 'Email' } as const;
+const KINDS: Record<ErasureKind, { name: string; field: string }> = { user: { name: 'User ID', field: 'ID' }, installation: { name: 'Installation ID', field: 'ID' }, address: { name: 'Email address', field: 'Address' } };
 
 export const ERASE_PURPOSE =
-  'To honour a person’s request to delete their data: deletes the crash reports, feedback submissions and analytics events carrying their ID, and removes it from the config rules that name it, in the databases you select and administer.';
+  'To honour a person’s request to delete their data: deletes the crash reports, feedback submissions and analytics events carrying their ID, removes it from the config rules that name it, and in email databases deletes the contact, by user ID or address. Only in the databases you select and administer.';
 
 /** RC-100, RC-044: said under the preview when it lists a config database. */
 export const CONFIG_ERASURE_NOTE =
@@ -59,11 +65,14 @@ export function ErasePanel({
   projectId,
   initial,
   framed = true,
+  onErased,
 }: {
   projectId: string;
   initial?: { kind: ErasureKind; id: string; databaseId?: string } | undefined;
   /** False inside a dialog, which carries its own title. */
   framed?: boolean;
+  /** Something was erased: what is behind may be gone. */
+  onErased?: () => void;
 }) {
   const [kind, setKind] = useState<ErasureKind>(initial?.kind ?? 'user');
   const [id, setId] = useState(initial?.id ?? '');
@@ -72,10 +81,14 @@ export function ErasePanel({
   const [typed, setTyped] = useState('');
   const [result, setResult] = useState<ErasureResult | null>(null);
 
+  /** EM-145: kept after the erasure, which takes the contact that said it. */
+  const [userIds, setUserIds] = useState<string[]>([]);
+
   const look = useMutation({
-    mutationFn: () => erasureApi.preview(projectId, kind, id.trim()),
+    mutationFn: (asked: { kind: ErasureKind; id: string }) => erasureApi.preview(projectId, asked.kind, asked.id),
     onSuccess: (answer) => {
       setPreview(answer);
+      setUserIds(answer.userIds);
       setResult(null);
       setTyped('');
       // From a profile, its database starts selected; otherwise the Admin selects each one.
@@ -87,19 +100,35 @@ export function ErasePanel({
     onSuccess: (answer) => {
       setResult(answer);
       setPreview(null);
+      onErased?.();
       setTyped('');
     },
   });
 
   // AN-183, 8.1: from a profile, Erase opens the preview itself.
   useEffect(() => {
-    if (initial) look.mutate();
+    if (initial) look.mutate(initial);
   }, []);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (id.trim() !== '') look.mutate();
+    if (id.trim() !== '') look.mutate({ kind, id: id.trim() });
   };
+  const everywhere = (userId: string) => {
+    setKind('user');
+    setId(userId);
+    look.mutate({ kind: 'user', id: userId });
+  };
+  const offer = (preview ?? result)?.kind === 'address' && userIds.length > 0 ? (
+    <div className="space-y-2 rounded-md border px-3 py-2 text-sm">
+      <p>{result ? 'This address belonged to a contact with a user ID' : 'The contact of this address has a user ID'}, which other databases of the project may know them by. An address is not looked for there.</p>
+      {userIds.map((userId) => (
+        <Button key={userId} type="button" variant="outline" size="sm" className="h-auto max-w-full whitespace-normal py-1 text-left" disabled={look.isPending} onClick={() => everywhere(userId)}>
+          <SearchIcon /> <span className="min-w-0 break-all">Preview the erasure of {userId}</span>
+        </Button>
+      ))}
+    </div>
+  ) : null;
   const toggle = (databaseId: string, on: boolean) => {
     const next = new Set(selected);
     if (on) next.add(databaseId);
@@ -112,19 +141,29 @@ export function ErasePanel({
         <form className="flex flex-wrap items-end gap-2" onSubmit={submit}>
           <div className="space-y-1.5">
             <Label htmlFor="erase-kind">Kind</Label>
-            <Select value={kind} onValueChange={(next) => setKind(next as ErasureKind)}>
+            <Select
+              value={kind}
+              onValueChange={(next) => {
+                setKind(next as ErasureKind);
+                // What was looked up is of the other kind.
+                setPreview(null);
+              }}
+            >
               <SelectTrigger id="erase-kind" className="w-44">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="user">User ID</SelectItem>
-                <SelectItem value="installation">Installation ID</SelectItem>
+                {Object.entries(KINDS).map(([value, { name }]) => (
+                  <SelectItem key={value} value={value}>
+                    {name}
+                  </SelectItem>
+                ))}
               </SelectContent>
             </Select>
           </div>
           <div className="min-w-64 flex-1 space-y-1.5">
-            <Label htmlFor="erase-id">ID</Label>
-            <Input id="erase-id" value={id} maxLength={128} autoComplete="off" className="font-mono" onChange={(event) => setId(event.target.value)} />
+            <Label htmlFor="erase-id">{KINDS[kind].field}</Label>
+            <Input id="erase-id" value={id} maxLength={kind === 'address' ? 320 : 128} autoComplete="off" spellCheck={false} className="font-mono" onChange={(event) => setId(event.target.value)} />
           </div>
           <Button type="submit" variant="outline" disabled={look.isPending || id.trim() === ''}>
             <SearchIcon /> Preview
@@ -166,6 +205,7 @@ export function ErasePanel({
                       </Label>
                     </TableCell>
                     <TableCell className="numeric text-sm">
+                      {database.note ? <p className="font-medium">{database.note}</p> : null}
                       {database.counts
                         ? database.type === 'config'
                           ? `${rulesText(database.counts)} name the ID`
@@ -176,9 +216,10 @@ export function ErasePanel({
                 ))}
               </TableBody>
             </Table>
-            {preview.databases.length === 0 ? <p className="text-sm text-muted-foreground">You administer no database of this project.</p> : null}
+            {preview.databases.length === 0 ? <p className="text-sm text-muted-foreground">{preview.kind === 'address' ? 'You administer no email database of this project, and an address is looked for in no other.' : 'You administer no database of this project where it could be.'}</p> : null}
             {preview.databases.some((database) => database.type === 'config') ? <p className="text-sm text-muted-foreground">{CONFIG_ERASURE_NOTE}</p> : null}
             <p className="text-sm text-muted-foreground">{preview.limits}</p>
+            {offer}
             <div className="space-y-1.5">
               <Label htmlFor="erase-confirm">
                 Type <span className="break-all font-mono text-foreground">{preview.id}</span> to confirm
@@ -212,8 +253,10 @@ export function ErasePanel({
               ))}
             </ul>
             <p className="text-sm text-muted-foreground">
-              Analytics events are unreadable from now on and leave the event store’s files within the deployment’s bound. {result.limits}
+              {result.databases.some((database) => database.type === 'analytics') ? 'Analytics events are unreadable from now on and leave the event store’s files within the deployment’s bound. ' : ''}
+              {result.limits}
             </p>
+            {offer}
           </div>
         ) : null}
     </>
@@ -229,7 +272,7 @@ export function ErasePanel({
   return (
     <Card data-testid="erase-panel" id="erase">
       <CardHeader>
-        <CardTitle>Erase an installation or user ID</CardTitle>
+        <CardTitle>Erase a person’s data</CardTitle>
         <CardDescription>{ERASE_PURPOSE}</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">{body}</CardContent>

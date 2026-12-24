@@ -88,6 +88,7 @@ export const en: Words = {
     notFoundBody: 'Check the address, or go back to the email that led you here.',
     tooManyTitle: 'Too many requests.',
     tooManyBody: 'Wait a minute, then try again.',
+    tooManyWait: 'Wait {time}, then try again.',
     failedTitle: 'Your request could not be completed.',
     failedBody: 'Nothing was changed. Try again in a few minutes.',
   },

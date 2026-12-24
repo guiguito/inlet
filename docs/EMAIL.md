@@ -258,6 +258,18 @@ Messages already sent or waiting keep their content.
 
 In the interface: **Messages → Templates and media**. [Using Inlet](USING-INLET.md#writing-a-message) shows the editor.
 
+### From a message already sent
+
+A message whose request gave its own `content` can become a template, while its content is kept:
+
+```bash
+curl -s -X POST "$API/templates" -H "$AUTH" -H "$JSON" -d '{"name": "Seat changed", "fromMessageId": "msg_…"}'
+```
+
+The draft has every language the request gave. Each `{{value.…}}` becomes an expected value with the type it had, required when it has no fallback; its example is empty (`0` for a number, `false`, or a fixed time), never
+what the recipient was sent. What your code wrote in the text itself is copied as it is: send what is personal in `values`, and check the draft. The template stays when the message or its contact is deleted.
+`409 sending_state_conflict` when the message was sent with `storeContent: false`, or its content was removed since. A message sent with a template is refused: the answer names the template.
+
 ### Starters
 
 `product-launch`, `founder-note`, `targeted-offer`, `win-back`, `weekly-digest`, `receipt`,
@@ -447,6 +459,7 @@ them. Only deleting the email database stops them.
 theirs. In a test message the pages open and change nothing.
 
 An unsubscribe counts for the message whose link was used, once, with its reason. Undone at once, it is not counted.
+Leaving is never refused, and leaving again writes nothing more. The links of one message take back an unsubscribe, join a list or agree to tracking ten times an hour together; after that the page says how many minutes to wait.
 
 ## Counting opens and clicks
 
@@ -638,7 +651,8 @@ restart of the server neither loses a line nor counts one twice.
   where they agreed, not "import".
 - **Nobody who left comes back.** They are written, not subscribed, and counted in `leftAlone`; so are suppressed
   addresses, and people who refused individual tracking.
-- **An empty cell changes nothing**, an address is never changed, and no message is sent.
+- **An empty cell changes nothing**, an address is never changed, and no message is sent unless you ask
+  people to confirm with `sendConfirmations`.
 - **A name too long, a tag, a language or an attribute that cannot be read is left out**, the contact is written, and
   `problems` says so with `refused: false`.
 - **Say who is on a list once**: with `list` for the whole file, or with a column of the file. Both for one list are refused.
@@ -662,7 +676,7 @@ The file and the refusals are deleted seven days after the import. Its figures s
 ```bash
 curl -s "$API/export/contacts?format=csv" -H "$AUTH" -o contacts.csv
 curl -s "$API/export/suppressions?format=csv" -H "$AUTH" -o suppressions.csv
-curl -s "$API/export/messages?sending=tpl_…&format=json" -H "$AUTH" -o receipts.json
+curl -s "$API/export/messages?sending=tpl_…&format=json" -H "$AUTH" -o receipts.json     # or sending=inline
 curl -s "$API/export/templates?format=json" -H "$AUTH" -o templates.json
 curl -s "$API/contacts/ctc_…/export" -H "$AUTH" -o ada.json
 ```
@@ -722,6 +736,7 @@ taken, so that one object can serve several templates, and `unusedValues` names 
 | --- | --- |
 | `to`, `name` | One address, which need not be a contact, and the name beside it |
 | `template` or `content` | The key of a published transactional template, or the content of this message alone |
+| `version` | With `template`: the number of one of its versions, in place of the published one |
 | `values` | What `{{value.key}}` reads. When the address is a contact, its own fields are there too, and a value with the name of a field or an attribute stands in for it |
 | `language` | Left out: the contact's, else the default |
 | `senderId`, `replyTo` | Left out: the default sender of transactional messages |

@@ -88,6 +88,7 @@ export const ko: Words = {
     notFoundBody: '주소를 확인하거나 링크가 있던 이메일로 돌아가 주세요.',
     tooManyTitle: '요청이 너무 많습니다.',
     tooManyBody: '1분 후에 다시 시도해 주세요.',
+    tooManyWait: '{time} 후에 다시 시도해 주세요.',
     failedTitle: '요청을 완료하지 못했습니다.',
     failedBody: '변경된 내용은 없습니다. 몇 분 후에 다시 시도해 주세요.',
   },

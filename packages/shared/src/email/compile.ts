@@ -395,9 +395,9 @@ function layout(edition: Edition, context: CompileContext, body: Part[], foot: P
     `${TABLE} class="i-bg" style="background-color:${light.background}"><tr><td align="center" style="padding:24px 12px">\n`,
     `<!--[if mso]><table role="presentation" width="${WIDTH}" cellpadding="0" cellspacing="0" border="0" align="center"><tr><td><![endif]-->\n`,
     `${TABLE} dir="${dir}" style="max-width:${WIDTH}px;margin:0 auto;border-collapse:separate">\n`,
-    `<tr><td class="i-sf i-pd" align="${dir === 'rtl' ? 'right' : 'left'}" style="background-color:${light.surface};color:${light.text};border-radius:${RADIUS_PX[brand.cornerRadius]}px;padding:32px ${PADDING}px 16px;font-family:${FONT_STACK[brand.typeface]};font-size:16px;line-height:1.6">\n`,
+    `<tr><td class="i-sf i-pd" align="${dir === 'rtl' ? 'right' : 'left'}" style="background-color:${light.surface};color:${light.text};border-radius:${RADIUS_PX[brand.cornerRadius]}px;padding:32px ${PADDING}px 16px;font-family:${FONT_STACK[brand.typeface]};font-size:16px;line-height:1.6;word-break:break-word">\n`,
     `<div style="margin:0 0 24px;text-align:${align}">${header}</div>\n`, body, '</td></tr>\n',
-    `<tr><td class="i-mu" align="${align}" style="color:${light.muted};padding:20px ${PADDING}px;font-family:${FONT_STACK[brand.typeface]};font-size:13px;line-height:1.6;text-align:${align}">\n`, foot, '</td></tr>\n',
+    `<tr><td class="i-mu" align="${align}" style="color:${light.muted};padding:20px ${PADDING}px;font-family:${FONT_STACK[brand.typeface]};font-size:13px;line-height:1.6;text-align:${align};word-break:break-word">\n`, foot, '</td></tr>\n',
     '</table>\n<!--[if mso]></td></tr></table><![endif]-->\n</td></tr></table>\n</div>\n</body>\n</html>\n',
   );
 }

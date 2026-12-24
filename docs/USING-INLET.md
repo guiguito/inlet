@@ -1248,16 +1248,19 @@ A template holds the words of a message, one version for each language. Your cod
 
 | To | Do this |
 | --- | --- |
-| Add something | **Add a block**: it goes where the cursor is, and cuts a text in two when the cursor is in the middle of one. Enter twice begins another paragraph |
+| Add something | **Add a block**: it goes where the cursor is, and cuts a text in two when the cursor is in the middle of one. Enter twice begins another paragraph, and once after a heading |
 | Move a block | Drag its handle, press Alt, Shift and an arrow, or open its menu, which also moves it into the callout or the columns above |
-| Delete one | Its menu, then **Undo** if you did not mean it |
+| Delete one | Its menu |
+| Take something back | **Undo** and **Redo** in the toolbar, or Ctrl or Cmd with Z: what you typed, moved, pasted, deleted or duplicated, saved or not |
+| Bring a text from Google Docs, Word or a web page | Paste it into a text. Headings, lists, links, bold and italics come along; colours and fonts do not. A picture of a Google document has to be added from your computer, since its address stops working |
 | Add a picture | Paste it, drop it, or choose it from the library. You are asked what it says, for whoever does not see it. **The file becomes public** |
 | Write to each person | **Tag** adds their name or an attribute of yours. `{{first_name \| "there"}}` says "there" to whoever has no name |
 | Show words to some people only | Select them and press **Condition**, or add a **Condition** block |
 | Work in Markdown | **Markdown**, above the body. Nothing is lost between the two |
 | Translate | **Add a language** begins with a copy, and **The English one** shows the original beside it. A language without a subject or a body is not sent: its readers get the default |
 
-**It saves itself** a second and a half after you stop, and says so beside the name. A mistake is shown at its block, and is saved all the same: it
+**It saves itself** a second and a half after you stop, and says so beside the name. Leave the page when you like: what you typed last is saved on the way. When it cannot be, because the network is gone
+or your session has ended, a corner of the window says so, what you typed stays on the page, and it is saved by itself once it can be. A mistake is shown at its block, and is saved all the same: it
 only stops the publication. If somebody else saved meanwhile, you are told and nothing is lost: compare the two, keep yours as a copy, read theirs, or replace it.
 
 **The preview** is made by the code that sends. See it on a phone, on a dark ground, as plain text, or for one of your contacts. **Checks** lists what would
@@ -1285,6 +1288,8 @@ figure of. Messages of the test connection are in none of them: **Transactional 
 **Log** has every message. Look for an address, a user ID or an ID, whole. A message's page says where it stands in words, what it waits for and until when, and what the provider said.
 What it said opens on a press, because it is somebody's mail: its pictures load when you ask, and its links do not open. **Cancel it** works until it is handed to the provider.
 **Send again** makes a new message; when nobody knows whether the first arrived, you are told that the person may receive it twice.
+**Save as a template** makes a draft of a message whose text your code wrote itself, with its values as expected values and none of what this person was sent. Look for a name written in the text
+itself: it is copied, and stays when the message is deleted. A message sent with a template has **Open its template** instead.
 
 ### Bringing your contacts in
 

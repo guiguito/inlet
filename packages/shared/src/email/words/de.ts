@@ -88,6 +88,7 @@ export const de: Words = {
     notFoundBody: 'Prüfen Sie die Adresse, oder kehren Sie zu der E-Mail zurück, die Sie hierher geführt hat.',
     tooManyTitle: 'Zu viele Anfragen.',
     tooManyBody: 'Warten Sie eine Minute und versuchen Sie es dann erneut.',
+    tooManyWait: 'Warten Sie {time} und versuchen Sie es dann erneut.',
     failedTitle: 'Ihre Anfrage konnte nicht ausgeführt werden.',
     failedBody: 'Es wurde nichts geändert. Versuchen Sie es in einigen Minuten erneut.',
   },

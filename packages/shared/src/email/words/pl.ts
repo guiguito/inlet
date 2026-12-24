@@ -88,6 +88,7 @@ export const pl: Words = {
     notFoundBody: 'Prosimy sprawdzić adres albo wrócić do wiadomości, z której prowadził link.',
     tooManyTitle: 'Zbyt wiele żądań.',
     tooManyBody: 'Prosimy odczekać minutę i spróbować ponownie.',
+    tooManyWait: 'Prosimy odczekać {time} i spróbować ponownie.',
     failedTitle: 'Nie udało się zrealizować żądania.',
     failedBody: 'Nic nie zostało zmienione. Prosimy spróbować ponownie za kilka minut.',
   },

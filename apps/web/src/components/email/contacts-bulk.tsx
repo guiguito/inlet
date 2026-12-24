@@ -7,7 +7,8 @@ import { Problem } from '@/components/page-parts';
 import { AskBeforeLeaving } from '@/components/unsaved';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { ConsentField, ContactLink, errorText, Failed, Field, peopleKey, tagsDraft, TagsField, tagsOf, useLists, usePeople, useRefresh } from './parts';
+import { RadioGroup } from '@/components/ui/radio-group';
+import { Choice, ConsentField, ContactLink, errorText, Failed, Field, peopleKey, Progress, tagsDraft, TagsField, tagsOf, useLists, usePeople, useRefresh } from './parts';
 
 export type BulkKind = BulkAction['do'];
 
@@ -17,7 +18,7 @@ export const BULK_ACTIONS: Record<BulkKind, Words> = {
   remove_tags: { label: 'Remove tags', explains: 'The other tags stay.', does: (n) => `Remove from ${n}`, doing: 'Removing tags', changed: 'changed', unchanged: 'did not have them' },
   subscribe: {
     label: 'Subscribe to a list',
-    explains: 'They are subscribed at once and nobody is asked to confirm, so say where they agreed. Whoever left the list, or is suppressed, stays as they are.',
+    explains: 'Whoever left the list, or is suppressed, stays as they are.',
     does: (n) => `Subscribe ${n}`,
     doing: 'Subscribing',
     changed: 'subscribed',
@@ -62,6 +63,8 @@ export function BulkDialog({ kind, target: chosen, onDone, onClose }: { kind: Bu
   const tags = tagsOf(draft);
   const [list, setList] = useState('');
   const [consent, setConsent] = useState('');
+  // EM-024: they agreed already and that is stated, or each of them is asked by a message.
+  const [ask, setAsk] = useState(false);
   const [answer, setAnswer] = useState<BulkAnswer | null>(null);
   const [refusals, setRefusals] = useState<BulkAnswer['refusals']>([]);
   const [running, setRunning] = useState(false);
@@ -81,16 +84,18 @@ export function BulkDialog({ kind, target: chosen, onDone, onClose }: { kind: Bu
       ? tags.length > 0 ? { do: kind, tags } : null
       : kind === 'delete'
         ? { do: kind }
-        : list === '' ? null : kind === 'subscribe' ? { do: kind, list, consent: consent.trim() || '…' } : { do: kind, list };
-  const ready = action !== null && (kind !== 'subscribe' || consent.trim() !== '');
+        : list === '' ? null : kind === 'subscribe' ? (ask ? { do: kind, list } : { do: kind, list, consent: consent.trim() || '…' }) : { do: kind, list };
+  const ready = action !== null && (kind !== 'subscribe' || ask || consent.trim() !== '');
+  const asking = ask ? { sendConfirmations: true as const } : {};
   // Asked once the action can be read, and again when the number is refused. The number does not depend on the tags or the words.
   const count = useQuery({
-    queryKey: peopleKey(database.id, 'bulk-count', target, kind, list),
-    queryFn: () => emailApi.bulk(database.id, { ...target, action: action! }),
+    queryKey: peopleKey(database.id, 'bulk-count', target, kind, list, ask),
+    queryFn: () => emailApi.bulk(database.id, { ...target, action: action!, ...asking }),
     enabled: action !== null && answer === null,
     staleTime: 0,
   });
   const contacts = count.data?.contacts;
+  const recipients = count.data?.recipients ?? 0;
   /** Nobody in the team can take it back. */
   const final = kind === 'delete' || kind === 'unsubscribe';
 
@@ -103,7 +108,7 @@ export function BulkDialog({ kind, target: chosen, onDone, onClose }: { kind: Bu
     let last = from;
     try {
       do {
-        last = await emailApi.bulk(database.id, { ...target, action: action!, confirmContactCount: last?.contacts ?? contacts!, ...(last?.nextCursor ? { cursor: last.nextCursor } : {}) });
+        last = await emailApi.bulk(database.id, { ...target, action: action!, confirmContactCount: last?.contacts ?? contacts!, ...asking, ...(ask ? { confirmRecipientCount: last?.recipients ?? recipients } : {}), ...(last?.nextCursor ? { cursor: last.nextCursor } : {}) });
         setAnswer(last);
         onDone();
         const { refusals: more } = last;
@@ -164,7 +169,18 @@ export function BulkDialog({ kind, target: chosen, onDone, onClose }: { kind: Bu
                   )}
                 </Field>
               ) : null}
-              {kind === 'subscribe' ? <ConsentField value={consent} onChange={setConsent} /> : null}
+              {kind === 'subscribe' ? (
+                <RadioGroup aria-label="How they agree" value={ask ? 'ask' : 'agreed'} onValueChange={(value) => setAsk(value === 'ask')}>
+                  <Choice value="agreed" label="They agreed already" explains="They are subscribed at once, and no message is sent. Say where they agreed." />
+                  <Choice value="ask" label="Ask each of them to confirm" explains="They receive the confirmation message of the list, and are subscribed once they press Confirm. Whoever was asked in the last hour is not asked again." />
+                </RadioGroup>
+              ) : null}
+              {kind === 'subscribe' && !ask ? <ConsentField value={consent} onChange={setConsent} /> : null}
+              {ask && count.data ? (
+                <p className="numeric text-sm" role="status" data-testid="recipients">
+                  {recipients === 0 ? 'Nobody would receive a message: they are subscribed, have left, are suppressed or were asked a moment ago.' : <><strong>{pluralize(recipients, 'person', 'people')}</strong> would receive a message now, of {pluralize(count.data.contacts, 'contact')} chosen.</>}
+                </p>
+              ) : null}
             </fieldset>
             {count.error ? <Failed error={count.error} retry={count.refetch} /> : null}
           </form>
@@ -181,7 +197,7 @@ export function BulkDialog({ kind, target: chosen, onDone, onClose }: { kind: Bu
               </p>
               <p className="numeric text-muted-foreground">
                 {[
-                  `${answer.changed.toLocaleString()} ${words.changed}`,
+                  `${answer.changed.toLocaleString()} ${ask ? 'asked to confirm' : words.changed}`,
                   answer.unchanged > 0 ? `${answer.unchanged.toLocaleString()} ${words.unchanged}` : null,
                   answer.refused > 0 ? `${answer.refused.toLocaleString()} left as they were` : null,
                 ]
@@ -202,8 +218,8 @@ export function BulkDialog({ kind, target: chosen, onDone, onClose }: { kind: Bu
               <Button variant="outline" disabled={running} onClick={close}>
                 Cancel
               </Button>
-              <Button type="submit" form="bulk-form" variant={final ? 'destructive' : 'default'} disabled={!ready || !contacts || count.isFetching || running}>
-                {running ? words.doing : contacts === undefined ? words.label : words.does(pluralize(contacts, 'contact'))}
+              <Button type="submit" form="bulk-form" variant={final ? 'destructive' : 'default'} disabled={!ready || !contacts || (ask && recipients === 0) || count.isFetching || running}>
+                {running ? words.doing : contacts === undefined ? words.label : ask ? `Send to ${pluralize(recipients, 'person', 'people')}` : words.does(pluralize(contacts, 'contact'))}
               </Button>
             </>
           ) : running ? (
@@ -244,14 +260,5 @@ function Refusals({ refusals, total }: { refusals: BulkAnswer['refusals']; total
         ))}
       </ul>
     </details>
-  );
-}
-
-export function Progress({ value, max, label }: { value: number; max: number; label: string }) {
-  const share = max === 0 ? 100 : Math.min(100, (value / max) * 100);
-  return (
-    <div role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={max} aria-valuenow={value} className="h-2 overflow-hidden rounded-full bg-secondary">
-      <div className="h-full bg-primary transition-[width]" style={{ width: `${share}%` }} />
-    </div>
   );
 }

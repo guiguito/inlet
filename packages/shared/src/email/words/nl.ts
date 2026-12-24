@@ -88,6 +88,7 @@ export const nl: Words = {
     notFoundBody: 'Controleer het adres of ga terug naar de e-mail die u hierheen bracht.',
     tooManyTitle: 'Te veel verzoeken.',
     tooManyBody: 'Wacht een minuut en probeer het opnieuw.',
+    tooManyWait: 'Wacht {time} en probeer het opnieuw.',
     failedTitle: 'Uw verzoek kon niet worden uitgevoerd.',
     failedBody: 'Er is niets gewijzigd. Probeer het over een paar minuten opnieuw.',
   },

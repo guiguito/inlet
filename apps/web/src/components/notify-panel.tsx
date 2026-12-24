@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2Icon, ExternalLinkIcon, SendIcon, TriangleAlertIcon } from 'lucide-react';
 import { toast } from 'sonner';
-import { NOTIFICATION_LIMITS, type SlackContentLevel } from '@inlet/shared';
+import { EMAIL_NOTIFICATION_KINDS, NOTIFICATION_LIMITS, type EmailNotificationKind, type SlackContentLevel } from '@inlet/shared';
 import {
   api,
   ApiError,
@@ -128,7 +128,6 @@ export function NotifyPanel({
     },
   });
 
-  if (notifications.isLoading || !draft) return <Skeleton className="h-96" />;
   if (notifications.error) {
     return (
       <p className="text-sm text-muted-foreground">
@@ -138,6 +137,7 @@ export function NotifyPanel({
       </p>
     );
   }
+  if (notifications.isLoading || !draft) return <Skeleton className="h-96" />;
 
   const saved = notifications.data as SlackNotifications;
   const set = <K extends keyof SlackNotifications>(key: K, value: SlackNotifications[K]) =>
@@ -234,7 +234,7 @@ export function NotifyPanel({
               checked={draft.enabled}
               disabled={!saved.webhookConfigured || save.isPending}
               onCheckedChange={(next) => save.mutate({ enabled: next })}
-              aria-label="Notify Slack when a response arrives"
+              aria-label={hideContentLevel ? 'Notify Slack' : 'Notify Slack when a response arrives'}
             />
             <span className="space-y-0.5">
               <span className="block text-sm font-medium">
@@ -242,7 +242,9 @@ export function NotifyPanel({
               </span>
               <span className="block text-xs text-muted-foreground">
                 {saved.webhookConfigured
-                  ? 'Every new response posts a message, however it was collected.'
+                  ? saved.emailKinds
+                    ? 'Each problem chosen below posts a message, and another when it is over.'
+                    : 'Every new response posts a message, however it was collected.'
                   : 'Save a webhook URL first.'}
               </span>
             </span>
@@ -283,6 +285,37 @@ export function NotifyPanel({
       </Card>
       )}
 
+      {saved.emailKinds ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>What is announced</CardTitle>
+            <CardDescription>
+              When something goes wrong, and again when it is over. Never a message, a contact or an unsubscribe, and
+              never an address.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {EMAIL_NOTIFICATION_KINDS.map((kind) => (
+              <div key={kind} className="flex items-start gap-3">
+                <Switch
+                  id={kind}
+                  checked={saved.emailKinds![kind]}
+                  disabled={save.isPending}
+                  aria-describedby={`${kind}-hint`}
+                  onCheckedChange={(on) => save.mutate({ emailKinds: { [kind]: on } })}
+                />
+                <div className="space-y-0.5">
+                  <Label htmlFor={kind}>{EMAIL_KINDS[kind].label}</Label>
+                  <p id={`${kind}-hint`} className="text-[13px] text-muted-foreground">
+                    {EMAIL_KINDS[kind].note}
+                  </p>
+                </div>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      ) : null}
+
       <Card>
         <CardHeader>
           <CardTitle>Appearance</CardTitle>
@@ -294,7 +327,7 @@ export function NotifyPanel({
             <Input
               id="slack-title"
               maxLength={NOTIFICATION_LIMITS.messageTitleMaxLength}
-              placeholder="New response in this feedback database"
+              placeholder={saved.emailKinds ? 'Mail connection, or what the message is about' : 'New response in this feedback database'}
               value={draft.messageTitle ?? ''}
               onChange={(event) =>
                 set('messageTitle', event.target.value === '' ? null : event.target.value)
@@ -302,8 +335,8 @@ export function NotifyPanel({
             />
             <p className="text-xs text-muted-foreground">
               Slack mention syntax works here, so <code>&lt;!here&gt;</code> notifies the
-              channel. Answers a respondent typed are always escaped and can never mention
-              anyone.
+              channel.
+              {saved.emailKinds ? '' : ' Answers a respondent typed are always escaped and can never mention anyone.'}
             </p>
           </div>
 
@@ -372,6 +405,30 @@ export function NotifyPanel({
     </div>
   );
 }
+
+/** EM-121, EM-123: each is switched by itself. */
+const EMAIL_KINDS: Record<EmailNotificationKind, { label: string; note: string }> = {
+  email_connection_problem: {
+    label: 'A connection stops sending',
+    note: 'Its credential is refused, the provider pauses it, its quota is used up, or no news of your messages comes back.',
+  },
+  email_domain_problem: {
+    label: 'A domain has a problem',
+    note: 'It is no longer verified, receivers refuse its mail, or the link domain stops answering.',
+  },
+  email_transactional_guard: {
+    label: 'Too many receipts bounce or are reported',
+    note: 'Over seven days, above the limits under Delivery, Sending limits. Nothing is stopped.',
+  },
+  email_key_ceiling: {
+    label: 'An API key is near its limit of the day',
+    note: 'Past it, its messages are refused until midnight UTC.',
+  },
+  email_webhook_disabled: {
+    label: 'A webhook is disabled',
+    note: 'Your program did not answer for three days, and its events wait.',
+  },
+};
 
 /** The fields the Save button sends. The enable switch and the webhook save on their own. */
 const DIRTY_FIELDS = [

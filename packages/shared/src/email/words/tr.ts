@@ -88,6 +88,7 @@ export const tr: Words = {
     notFoundBody: 'Adresi denetleyin veya sizi buraya getiren e-postaya dönün.',
     tooManyTitle: 'Çok fazla istek var.',
     tooManyBody: 'Bir dakika bekleyip yeniden deneyin.',
+    tooManyWait: '{time} bekleyip yeniden deneyin.',
     failedTitle: 'İsteğiniz tamamlanamadı.',
     failedBody: 'Hiçbir şey değiştirilmedi. Birkaç dakika sonra yeniden deneyin.',
   },

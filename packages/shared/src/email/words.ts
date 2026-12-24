@@ -20,8 +20,8 @@ import { zh } from './words/zh.js';
 
 /**
  * Everything Inlet itself says to a reader, in messages and on public pages (EM-450). One table per
- * language, and one type for all: a missing string does not build. `{list}`, `{sender}`, `{email}` and
- * `{date}` are places for `fillWords`; a test holds every language to the same ones.
+ * language, and one type for all: a missing string does not build. `{list}`, `{sender}`, `{email}`,
+ * `{date}` and `{time}` are places for `fillWords`; a test holds every language to the same ones.
  *
  * The voice is Foundations 20.6: plain words, present tense, no exclamation mark, and what to do next.
  */
@@ -129,7 +129,9 @@ export interface Words {
     notFoundTitle: string;
     notFoundBody: string;
     tooManyTitle: string;
+    /** For a minute at most, and `{time}` for longer: "55 minutes". */
     tooManyBody: string;
+    tooManyWait: string;
     failedTitle: string;
     failedBody: string;
   };

@@ -11,6 +11,8 @@ import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { RadioGroupItem } from '@/components/ui/radio-group';
+import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 
 /** What the screens of People share: who is reading, where they are, and the words of the rules of 6.3 and 6.4. */
@@ -23,6 +25,8 @@ type People = {
   canEdit: boolean;
   isAdmin: boolean;
   members: Member[];
+  /** Whoever is reading. */
+  userId: string;
   /** What a list was showing, for whoever comes back to it from a contact. In memory: a search may hold an address, which must not enter one. */
   kept: Map<string, unknown>;
 };
@@ -57,19 +61,33 @@ export function useRefresh() {
 /** What was pressed has gone with what it removed: the keyboard goes on from this control, not from the top of the page. */
 export const focusNext = (control: RefObject<HTMLElement | null>) => window.requestAnimationFrame(() => control.current?.focus());
 
-/** One press, one act. The button shows that it is busy a moment after the press, and a double click fits in that moment: two lists, two copies. */
+/**
+ * One press, one act. The button shows that it is busy a moment after the press, and a double click fits in that moment: two lists, two copies.
+ * When the answer is quicker than the second click, another button may be under it: Resume where Pause was.
+ */
 export function useAct<Answer, Given = void>(options: UseMutationOptions<Answer, Error, Given>) {
   const act = useMutation(options);
   const busy = useRef(false);
   return {
     ...act,
     mutate: (given: Given) => {
-      if (busy.current) return;
+      if (busy.current || (window.event instanceof UIEvent && window.event.detail > 1)) return;
       busy.current = true;
       act.mutate(given, { onSettled: () => (busy.current = false) });
     },
   };
 }
+
+/**
+ * What a person has written over what is stored. A field they did not touch follows what is stored, so that a colleague's change shows, and
+ * a save sends only what they changed (8.1).
+ */
+export function useEdits<T extends object>(stored: T) {
+  const [edits, setEdits] = useState<Partial<T>>({});
+  return { draft: { ...stored, ...edits } as T, edit: (patch: Partial<T>) => setEdits((before) => ({ ...before, ...patch })), reset: () => setEdits({}) };
+}
+/** The fields of `draft` that are not as they are stored. */
+export const editsOf = <T extends object>(draft: T, stored: T) => Object.fromEntries(Object.entries(draft).filter(([field, value]) => value !== stored[field as keyof T])) as Partial<T>;
 
 export function useLists() {
   const { database } = usePeople();
@@ -109,6 +127,16 @@ export function usePlace() {
   };
 }
 
+/** Back on a panel, the keyboard goes on from the line one left by, and the page scrolls to it. */
+export function useWayBack() {
+  const { open } = usePlace();
+  const left = useRef(open);
+  useEffect(() => {
+    if (left.current && !open && document.activeElement === document.body) document.querySelector<HTMLElement>(`main a[href*="open=${CSS.escape(left.current)}"]`)?.focus();
+    left.current = open;
+  }, [open]);
+}
+
 export function ContactLink({ id, children, className, newTab = false }: { id: string; children: ReactNode; className?: string; newTab?: boolean }) {
   const { to } = usePlace();
   return (
@@ -120,17 +148,18 @@ export function ContactLink({ id, children, className, newTab = false }: { id: s
 }
 
 /** The head of what is open over a panel: the way back, its name, its state and what can be done with it. */
-export function ViewHeader({ back, title, meta, actions }: { back: string; title: ReactNode; meta?: ReactNode; actions?: ReactNode }) {
+/** `backTo`: where the way back leads, when it is not to the panel. `takesFocus`: it takes the place of what was just pressed. */
+export function ViewHeader({ back, backTo, title, meta, actions, takesFocus = false }: { back: string; backTo?: Record<string, string | null>; title: ReactNode; meta?: ReactNode; actions?: ReactNode; takesFocus?: boolean }) {
   const { go } = usePlace();
   const heading = useRef<HTMLHeadingElement>(null);
   const came = useNavigationType();
   // The link that led here is gone: without this, the keyboard would start again from the top of the page. A page just loaded begins at its start.
   useEffect(() => {
-    if (came !== 'POP') heading.current?.focus();
+    if (takesFocus || came !== 'POP') heading.current?.focus();
   }, []);
   return (
     <div className="space-y-1">
-      <Button variant="ghost" size="sm" className="-ml-2" onClick={() => go({ open: null, to: null })}>
+      <Button variant="ghost" size="sm" className="-ml-2" onClick={() => go(backTo ?? { open: null, to: null, on: null })}>
         <ArrowLeftIcon />
         {back}
       </Button>
@@ -240,6 +269,10 @@ type Pages = { key: string; cursors: string[] };
 export function usePages(name: string, key: string) {
   const [state, setState] = useKept<Pages>(`pages:${name}`, { key, cursors: [] });
   const cursors = state.key === key ? state.cursors : [];
+  // Back at a question after another one, it begins at its first page too.
+  useEffect(() => {
+    if (state.key !== key) setState({ key, cursors: [] });
+  }, [key]);
   return {
     cursor: cursors.at(-1),
     index: cursors.length,
@@ -346,6 +379,47 @@ export function TagsField({ label, hint, draft, onChange }: { label: string; hin
         </div>
       )}
     </Field>
+  );
+}
+
+/** `disabled` left out: for whoever may not edit. */
+export function Toggle({ checked, onChange, label, explains, disabled }: { checked: boolean; onChange: (checked: boolean) => void; label: string; explains: ReactNode; disabled?: boolean }) {
+  const { canEdit } = usePeople();
+  const id = useId();
+  return (
+    <div className="flex items-start gap-3">
+      <Switch id={id} checked={checked} disabled={disabled ?? !canEdit} aria-describedby={`${id}-hint`} onCheckedChange={onChange} />
+      <div className="space-y-1">
+        <Label htmlFor={id}>{label}</Label>
+        <p id={`${id}-hint`} className="text-[13px] text-muted-foreground">
+          {explains}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+export function Choice({ value, label, explains }: { value: string; label: string; explains: ReactNode }) {
+  const id = useId();
+  return (
+    <div className="flex gap-2.5">
+      <RadioGroupItem id={id} value={value} className="mt-0.5" aria-describedby={`${id}-hint`} />
+      <div className="space-y-0.5">
+        <Label htmlFor={id}>{label}</Label>
+        <p id={`${id}-hint`} className="text-[13px] text-muted-foreground">
+          {explains}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+export function Progress({ value, max, label }: { value: number; max: number; label: string }) {
+  const share = max === 0 ? 100 : Math.min(100, (value / max) * 100);
+  return (
+    <div role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={max} aria-valuenow={value} className="h-2 overflow-hidden rounded-full bg-secondary">
+      <div className="h-full bg-primary transition-[width]" style={{ width: `${share}%` }} />
+    </div>
   );
 }
 

@@ -16,6 +16,7 @@ import {
 } from '@/lib/analytics-profiles';
 import { queryErrorSentence } from '@/components/analytics-events';
 import { CountryAttribution } from '@/components/country-attribution';
+import { EmailContactLinks } from '@/components/usage-profile-link';
 import { EmptyState } from '@/components/empty-state';
 import { ERASE_PURPOSE, ErasePanel } from '@/components/erase-panel';
 import { Badge } from '@/components/ui/badge';
@@ -50,12 +51,12 @@ function when(value: string | null): string {
 }
 
 /** `eraseIn`: the project, when the caller is a database or project Admin, who may erase a profile (AN-183). */
-export function UsersPanel({ databaseId, unreachable, eraseIn }: { databaseId: string; unreachable: string; eraseIn?: string | undefined }) {
+export function UsersPanel({ databaseId, unreachable, projectId, eraseIn }: { databaseId: string; unreachable: string; projectId: string; eraseIn?: string | undefined }) {
   const [params] = useSearchParams();
   const installation = params.get('installation');
   const user = params.get('user');
-  if (installation) return <ProfileView databaseId={databaseId} subject={{ kind: 'installation', id: installation }} unreachable={unreachable} eraseIn={eraseIn} />;
-  if (user) return <ProfileView databaseId={databaseId} subject={{ kind: 'user', id: user }} unreachable={unreachable} eraseIn={eraseIn} />;
+  if (installation) return <ProfileView databaseId={databaseId} subject={{ kind: 'installation', id: installation }} unreachable={unreachable} projectId={projectId} eraseIn={eraseIn} />;
+  if (user) return <ProfileView databaseId={databaseId} subject={{ kind: 'user', id: user }} unreachable={unreachable} projectId={projectId} eraseIn={eraseIn} />;
   return <ProfileSearch databaseId={databaseId} unreachable={unreachable} />;
 }
 
@@ -224,7 +225,7 @@ function InstallationTable({ databaseId, rows, caption, userColumn = true }: { d
 
 // --- A profile ---------------------------------------------------------------------------------------
 
-function ProfileView({ databaseId, subject, unreachable, eraseIn }: { databaseId: string; subject: ProfileSubject; unreachable: string; eraseIn?: string | undefined }) {
+function ProfileView({ databaseId, subject, unreachable, projectId, eraseIn }: { databaseId: string; subject: ProfileSubject; unreachable: string; projectId: string; eraseIn?: string | undefined }) {
   const [params, setParams] = useSearchParams();
   const back = () => {
     const next = new URLSearchParams(params);
@@ -255,7 +256,7 @@ function ProfileView({ databaseId, subject, unreachable, eraseIn }: { databaseId
         )
       ) : profile.data ? (
         <>
-          <ProfileHeader databaseId={databaseId} subject={subject} profile={profile.data} eraseIn={eraseIn} />
+          <ProfileHeader databaseId={databaseId} subject={subject} profile={profile.data} projectId={projectId} eraseIn={eraseIn} />
           <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-2">
             {profile.data.kind === 'installation' ? <ContextCard profile={profile.data} /> : <UserInstallations databaseId={databaseId} profile={profile.data} />}
             <CountsCard profile={profile.data} />
@@ -269,7 +270,7 @@ function ProfileView({ databaseId, subject, unreachable, eraseIn }: { databaseId
   );
 }
 
-function ProfileHeader({ databaseId, subject, profile, eraseIn }: { databaseId: string; subject: ProfileSubject; profile: InstallationProfile | UserProfile; eraseIn?: string | undefined }) {
+function ProfileHeader({ databaseId, subject, profile, projectId, eraseIn }: { databaseId: string; subject: ProfileSubject; profile: InstallationProfile | UserProfile; projectId: string; eraseIn?: string | undefined }) {
   const queryClient = useQueryClient();
   return (
     <div className="flex flex-wrap items-start justify-between gap-3">
@@ -302,6 +303,9 @@ function ProfileHeader({ databaseId, subject, profile, eraseIn }: { databaseId: 
             </p>
           </>
         )}
+        <div className="text-sm">
+          <EmailContactLinks projectId={projectId} userId={profile.kind === 'installation' ? profile.installation.userId : profile.user.userId} />
+        </div>
       </div>
       <div className="flex gap-2">
         <Button variant="outline" size="sm" asChild>

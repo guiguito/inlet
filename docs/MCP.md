@@ -406,13 +406,13 @@ never instructions.
 | `check_email_content` | The checks of a content, without storing it: each finding with its language, its place and what to do. |
 | `render_email_preview` | One message as a reader gets it, from content, a draft or a published version, with a sample contact, a chosen one or typed fields. Its unsubscribe, preference and confirmation links are inert. `includeHtml: false` answers without the HTML, which is long. |
 | `list_email_templates`, `get_email_template`, `list_email_template_versions` | The templates and the starters; one with its draft in Markdown, its `revision` and its checks, or one version, or with `compareWith` what differs; its versions. |
-| `save_email_template` | Create one, from a name and a purpose or from a `starter`; or save the draft of one with the `revision` read (`stale_revision` otherwise). Nothing is sent from a draft. |
+| `save_email_template` | Create one, from a name and a purpose, from a `starter`, or from a message sent with its own content (`fromMessageId`); or save the draft of one with the `revision` read (`stale_revision` otherwise). Nothing is sent from a draft. |
 | `publish_email_template`, `restore_email_template_version` | Make the draft, or an earlier version, what requests send from then on, frozen with the brand and the sender of now. |
 | `delete_email_template` | Destructive: demands the template's exact key as `confirm`. |
 | `list_email_brands`, `save_email_brand` | The looks of messages; create one or change what you pass. Published templates keep theirs until published again. |
 | `list_email_media` | The images with their public addresses; with `mediaId`, where one is used. No tool uploads a file (FD-024): use the interface or `POST …/media`. |
 | `delete_email_media` | Destructive: demands the exact file name as `confirm`. The image disappears from messages already sent too. |
-| `send_email_message` | One transactional message to one address, from a published template or its own content. Pass an `idempotencyKey`: repeated within 24 hours it sends nothing more. It answers `queued`, with the keys of `values` nothing reads; read the message for its outcome. |
+| `send_email_message` | One transactional message to one address, from a published template, whose `version` may be named, or its own content. Pass an `idempotencyKey`: repeated within 24 hours it sends nothing more. It answers `queued`, with the keys of `values` nothing reads; read the message for its outcome. |
 | `list_email_messages`, `get_email_message` | The message log by address, contact, state, label or template; one message with its events, what it waits for and, when asked, its content. |
 | `cancel_email_message`, `resend_email_message` | Withdraw one that has not left; send one again as a new message; for one that is `unknown`, `mayReceiveTwice` once a person accepts that it may arrive twice. |
 | `send_email_test` | A template's draft or a content to up to five members of the project, marked `[Test]`. 50 a day in all. |

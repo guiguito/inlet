@@ -186,6 +186,11 @@
     accent-color: var(--primary);
   }
 
+  /* What the page scrolls to by itself, such as the line being typed, stays clear of the header and of tools that stick under it. */
+  html:has([data-sticky-tools]) {
+    scroll-padding-top: 8.5rem;
+  }
+
   body {
     @apply bg-background text-foreground font-sans antialiased;
     caret-color: var(--primary);

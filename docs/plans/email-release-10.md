@@ -154,8 +154,8 @@ A piece that departs from one says so in its report and in `docs/DECISIONS.md` s
 | 12 | Webhooks and notifications | FD-034 with its worker; the Slack kinds of EM-123 that Release 10 raises; MCP | 5 | built, to be verified |
 | 13 | Retention, erasure, restore | EM-140 to EM-146, FD-033 with an address, `INLET_EMAIL_HOLD` | 3, 5, 10, 11, 12 | built, to be verified |
 | 14 | Interface: People | Contacts, a contact, Lists, Segments, Suppressions, imports | 3, 6 | verified |
-| 15 | Interface: Delivery and Settings | Health, Connections, Domains and senders, Sending limits; Tracking, Keys and agents, Webhooks; the restore release | 7 to 13 | built, to be verified |
-| 16 | Interface: Messages | Overview, Transactional, the block editor, a list's confirmation message, Templates and media, Log; the link from an analytics profile to its contact (hub 8.1) | 4, 5, 11 | built, to be verified |
+| 15 | Interface: Delivery and Settings | Health, Connections, Domains and senders, Sending limits; Tracking, Keys and agents, Webhooks; the restore release | 7 to 13 | verified |
+| 16 | Interface: Messages | Overview, Transactional, the block editor, a list's confirmation message, Templates and media, Log; the link from an analytics profile to its contact (hub 8.1) | 4, 5, 11 | verified |
 | 17 | Full verification | Every acceptance criterion against the running product, load and kill tests, Docker, live providers, the documentation, PRD status | all | |
 
 Pieces 1 and 2 run together, then 3 and 4, then 5 with 6; 7 to 10 and 12 follow 5 and share few files.
@@ -1047,7 +1047,7 @@ The last two are typed, so that a new one without words does not compile.
 (`email-hold.spec.ts`). `email-delivery.spec.ts` leaves a picture of each screen.
 
 **Left out**: editing the filter of a webhook by names that no longer exist (a deleted list stays in the filter until the lists are saved again); in the activity, the name of a connection or a sender that no longer exists, and of any for a Viewer, when only its ID was recorded; when what waits behind a
-paused connection will have left. **The limits of automatic messages** under Keys and agents (piece 2) set nothing before Release 11, and the page speaks of a welcome message that does not exist yet: hide them, or say so.
+paused connection will have left. **The limits of automatic messages** under Keys and agents set nothing before Release 11, and the page says so: change its words (`KeySettings`) with the welcome message.
 
 ### From piece 16
 
@@ -1062,7 +1062,9 @@ paused connection will have left. **The limits of automatic messages** under Key
 - `ContentEditor` (`content-editor.tsx`) edits a `Content` in every language and knows nothing of templates: give it the `kind`, the `checks` of the last save and, after `useDraft`, `key={draft.generation}`.
   Beside it: `Preview` (`preview.tsx`), `ChecksCard` (`template.tsx`), `SendTestDialog`, `Beside`. `confirmation.tsx` is the shortest example of all of them together.
 - `useDraft` (`draft.tsx`) is the autosave of EM-405: `save` answers something with a `revision`, `read` what a colleague saved. Call `flush()` before a publication, and `adopt(answer, inPlace)` with what a
-  publication or a restoration answers. `Conflict` and `SaveStateLine` show it, and `AskBeforeLeaving` asks while the state is not `saved`.
+  publication or a restoration answers. `Conflict` and `SaveStateLine` show it, one `SaveStateLine` on a page, and `<AskDraft draft when>` saves before one leaves and asks when it cannot (`save` of `AskBeforeLeaving`, for any editor that saves by itself).
+- `ContentEditor` keeps the undo of each language. An act on blocks goes through `change` of `block-editor.tsx`, which `EditionFields` remembers; nothing else is needed for a new block.
+- `htmlToBlocks` (`lib/email-paste.ts`) reads HTML into blocks, in a browser only.
 - A new block: an entry of `BLOCKS` and a case of `BlockFields` (`block-editor.tsx`), and its lists in `partsOf` (`lib/email-blocks.ts`) if it holds blocks. The question block (EM-664) is one.
 - `Newsletters`, `Campaigns` and `Flows` join `TABS` of `pages/email-database.tsx` and `Screen` of `messages.tsx`; their reports join `REPORT_KINDS` and the address `report:{id}` of `report.tsx`, which tells a list from a template by its prefix.
 - `StreamChart` shows a stream once it has messages, and `Overview` leaves room under the rates for sendings in progress and last.
@@ -1075,18 +1077,43 @@ paused connection will have left. **The limits of automatic messages** under Key
 
 **Tests**: `e2e/ui/email-messages.spec.ts`. Its last test leaves a picture of each screen at 1440, 390 and 1920 pixels.
 
-**Left out**: saving a sent message as a template (EM-422), which needs the content before it was compiled, and no route gives it; two people typing in one text at once, who meet at the save.
+**A sent message as a template (EM-422)**: `fromMessageId` in `POST …/templates`, from `inlineContent.source` of the message, which goes with its content. For Release 11: an issue or a campaign keeps its own content, so take it from there;
+`contentOfMessage` (`services/email/templates.ts`) refuses their messages with `wrong_kind`.
+
+**Left out**: two people typing in one text at once, who meet at the save. The pages of the other databases still give way to an error when a second read of the database fails (`email-database.tsx` keeps the page it has): the form builder and the config editor
+hold typed text too, and deserve the same line.
+
+### From piece 17b
+
+`docs/plans/email-release-10-acceptance.md` is the audit: each criterion and requirement with its evidence, what waits for Releases 11 and 12, and what is
+not proven. `docs/DECISIONS.md` 37.18 has the three defects found.
+
+- **A new route** gets a row in `matrix` of `email-acceptance.test.ts`: who may call it by 7.2, a body, and what it destroys. The same row is what the program that tries to
+  write to many calls, and what the search for an erased person and for a credential reads.
+- **A new tool, or an error code** is read from the PRD: take the tool out of `LATER_TOOLS`, call it in the test, and cause the code.
+- **Release 11**: every act of EM-150 joins the program (`a program that tries every way a key has`), with the limits of EM-153 beside the two ceilings. `email-acceptance-kill.test.ts` starts the whole
+  server on the fakes of SES and Resend (`test/setup/server-fakes.ts`): stage a real campaign there instead of rows.
 
 ## Loose ends for piece 17
 
 Found along the way, outside the piece that found them:
 
 - The upload routes of feedback screenshots and hosted-form logos may answer 500 to a malformed form, as the media route did (piece 4's review). Test, and fix if so.
+  **Settled** (17a, 37.17): they did, and so did the hosted form's upload and the CSV import. `readUpload` and `fromForm` in `lib/multipart.ts`; `upload-forms.test.ts` has every route that takes a file: add a new one there.
 - `config_activity_db_created_idx` is descending, which no `order by … desc` uses (piece 2's review).
+  **Settled** (17a, 37.17): `config_activity_db_idx (config_database_id, id)`, the only one that was declared so.
 - The holder of an unsubscribe link can leave and undo without end, a consent record each time (piece 10's review): bound the undo per link; leaving is never refused.
+  **Settled** (17a, 37.17): ten times an hour for the links of one message, lists joined and tracking agreed to included. A new act of a page that gives something back goes through `mayGiveBack` in `public-email/routes.ts`.
+  Leaving is refused by no limit, from the preference centre either: a new way to leave goes on a route without `limited`, and calls `over(request)` for what else it does.
 - PostgreSQL's official image compiles queries (JIT) that local binaries do not: one computed `limit` cost 214 ms a look (piece 12's review). Run the load tests against `postgres:18-alpine` and check every worker query there.
   Piece 11's were: beside 2.1 million messages no pass of the worker and no report is compiled; the read of the last hour behind the score is (30 ms of 450). The claim costs 14,800 with 100,000 messages waiting for a warm-up, so near 700,000 it would be compiled at each look.
   Turning JIT off for Inlet's own connections would settle all of them.
+  **Settled** (17a, 37.17): off in `createDb` and, for poolers, for the role in `runMigrations`.
+- A look at the queue beside 700,000 messages that are all held back cost 80 ms to 0.9 s each second. **Settled** (17a's review, 37.17): the bulk lane comes again after twenty times what the look took (`held` in `delivery.ts`), or at once when what holds them changed.
+  For Release 11: beside such a queue the first message of a sending from another domain may wait up to thirty seconds. If that is too long, `held` is what the release of a wave has to clear.
 - Hub 9.3's figures measured again on the whole product, one idle machine.
+- `GET /e/u/…` with a valid token is exempt from the limit per address (hub 7.1 as amended); `email-webhooks.test.ts` near line 196 sorts by event name only and is flaky.
+- Journey 5.1 once in a browser against the real SES account in its sandbox: connection, events, the diagnostic message to the simulator. **Left to the final verification.**
+- **Settled** (17a): a null character in Slack's answer had its message sent again each minute; the upgrade note is in `docs/DEPLOYMENT.md`, "To the release with Email".
 
 For the owner, not built: a webhook event for a changed address; the home page of somebody invited to a single database says "No projects yet".

@@ -305,6 +305,7 @@ in memory on the API process (see Health and observability).
 | `INLET_EMAIL_SEGMENTS_MAX` | `200` | 1 to 2,000 | Segments in one email database |
 | `INLET_EMAIL_NEWSLETTERS_MAX` | `50` | 1 to 1,000 | Newsletters in one email database (from Release 11) |
 | `INLET_EMAIL_ACTIVE_FLOWS_MAX` | `100` | 1 to 1,000 | Active flows in one email database (from Release 12) |
+| `INLET_EMAIL_DOMAINS_MAX` | `100` | 1 to 1,000 | Sending domains in one email database |
 | `INLET_LIMIT_EMAIL_SEND_PER_KEY_MINUTE` | `600` | 10 to 100,000 | Transactional messages per key per minute, over all its email databases |
 | `INLET_LIMIT_EMAIL_SEND_PER_KEY_HOUR` | `20000` | 10 to 1,000,000 | Transactional messages per key per hour, over all its email databases |
 | `INLET_EMAIL_KEY_ADDRESSES_PER_DAY_DEFAULT` | `10000` | 1 to 10,000,000 | Different addresses a key reaches in a day, per email database, until an Admin changes it |
@@ -501,6 +502,13 @@ Expect `204` and exactly one `access-control-allow-origin: *`. The same request 
 
 Nothing in Inlet assumes the bundled services. Drop `postgres` and `storage` from the
 compose file, or run the image alone, and point the variables at your providers.
+
+**PostgreSQL behind a pooler**, PgBouncer or the pooled address of a provider such as Neon, works, in transaction mode too. Inlet runs its queries without
+JIT, PostgreSQL's compilation of costly queries, which slows its workers down beside long queues and which PostgreSQL 19 turns off by itself. It says so on each connection, and the
+migrations write it for Inlet's role in Inlet's database alone, since a pooler shares connections between clients. The connections a pooler already
+had keep the old value until it closes them. When the migrations run as another role than Inlet does, say it once yourself,
+as Inlet's role: `ALTER ROLE CURRENT_USER IN DATABASE inlet SET jit = off;`. A provider that refuses it keeps nothing from starting: the log says so at startup. To have JIT all the same, set it `on` there: the migrations leave a value they find.
+It then applies to pooled connections alone.
 
 **AWS S3:**
 
@@ -914,6 +922,59 @@ docker compose --profile analytics up -d --build
 ```
 
 Drop `--profile analytics` from both commands on a deployment without analytics.
+
+### To the release with Email
+
+**A running deployment is reinstalled.** The baselines of both stores changed, PostgreSQL's and ClickHouse's. On the database of the release
+before, Inlet stops at startup with `type "…" already exists` and changes nothing, so going back to the previous version still works
+at that point.
+
+1. **Export what you want to keep, while the old version runs.** `down -v` deletes everything, and a backup of the old database does not restore into the new one.
+
+   | What | How |
+   | --- | --- |
+   | Responses | Each feedback database, **Export**, or `GET /v1/feedback-databases/{id}/submissions/export?format=json` |
+   | Screenshots | **Not in that export, which holds their addresses alone.** Download the ones you need, or copy the bucket |
+   | Forms, hosted form settings and logos | `GET /v1/feedback-databases/{id}/form/draft`, `…/form/versions` and `…/hosted-form`; the logo as a file |
+   | Crash reports | `GET /v1/crash-databases/{id}/groups/export` and `…/reports/export` |
+   | Analytics | `GET /v1/analytics-databases/{id}/exports/catalog` and `…/exports/events`: every event kept, one a line |
+   | Remote configuration | `GET /v1/config-databases/{id}/export?source=active&format=json` for the template, `source=draft` when nothing was published, and `…/export/history` for the past |
+
+   The new version takes back, as they were exported, configuration templates (`POST …/draft/import`, then publish) and forms (`PUT …/form/draft`, then publish). A hosted form takes its settings (`PATCH …/hosted-form`),
+   its logo, and its old address, given as `slug`: links to it then go on working. The rest is for your own records.
+
+2. **Note what you will create again by hand**: projects, databases, members, API keys, Slack addresses, funnels, cohorts and retention settings.
+   IDs and keys are all new, and so is the address of a hosted form until you give it the old one, so **every application needs its new key and database ID**. An application that is not updated
+   is refused until it is: plan the release of your applications with it.
+3. **Set the variables below** that concern you: the first five in `.env`, and the others also under `environment` in `docker-compose.yml`, which [does not name them](#operator-limits). Then run the three commands above.
+   **A PostgreSQL, a bucket or a ClickHouse of your own** is not emptied by `down -v`. Give Inlet a new database in each and a new bucket. Do not keep the ClickHouse database: Inlet would take its old
+   tables for the new ones, start, and copy no event of Email.
+
+| New variable | Default | Set it when |
+| --- | --- | --- |
+| `INLET_ENCRYPTION_KEY` | — | You will connect a mail provider or a webhook: [Encryption of stored credentials](#encryption-of-stored-credentials) |
+| `INLET_WEBHOOK_ORIGINS` | — | Email databases may call your programs: [Outbound webhooks](#outbound-webhooks) |
+| `INLET_EMAIL_LINK_DOMAINS` | — | Links in messages should lead to a host of yours: [Link domains](#link-domains-for-email) |
+| `INLET_EMAIL_AWS_AMBIENT` | `false` | Amazon SES is to be used with the AWS identity of the server: [Amazon SES](#amazon-ses-with-the-servers-own-aws-identity) |
+| `INLET_EMAIL_HOLD` | — | Only after restoring a backup: [Holding email](#holding-email-after-a-restore) |
+| `INLET_EMAIL_CONTACTS_MAX`, `_LISTS_MAX`, `_SEGMENTS_MAX`, `_NEWSLETTERS_MAX`, `_ACTIVE_FLOWS_MAX` | 1,000,000, 100, 200, 50, 100 | An email database should hold more or fewer |
+| `INLET_LIMIT_EMAIL_SEND_PER_KEY_MINUTE`, `_HOUR` | 600, 20,000 | A key sends more |
+| `INLET_EMAIL_KEY_ADDRESSES_PER_DAY_DEFAULT`, `_MAX`; `INLET_EMAIL_KEY_CRITICAL_ADDRESSES_PER_DAY_DEFAULT`, `_MAX` | 10,000, 1,000,000; 2,000, 1,000,000 | A key reaches more people in a day |
+| `INLET_EMAIL_AUTOMATIC_PER_HOUR_DEFAULT`, `_MAX`; `INLET_EMAIL_AUTOMATIC_PER_DAY_DEFAULT`, `_MAX` | 100, 100,000; 500, 1,000,000 | A key's calls cause more automatic messages |
+| `INLET_EMAIL_MESSAGE_MONTHS_MIN`, `_MAX`, `_DEFAULT` | 1, 60, 13 | Messages are kept for longer or shorter |
+| `INLET_EMAIL_CONTENT_DAYS_MIN`, `_MAX`, `_DEFAULT` | 0, 365, 30 | The same for their content |
+| `INLET_EMAIL_EVENT_DAYS_MIN`, `_MAX`, `_DEFAULT`; `INLET_EMAIL_EVENT_STORE_DAYS` | 30, 395, 90; 395 | The same for their events, in PostgreSQL and in ClickHouse |
+| `INLET_LIMIT_EMAIL_SUBSCRIBE_PER_ADDRESS_PER_MINUTE`, `INLET_LIMIT_EMAIL_PREFERENCES_PER_ADDRESS_PER_MINUTE`, `INLET_LIMIT_EMAIL_FAILURES_PER_MINUTE` | 10, 60, 60 | Readers come from few addresses |
+| `INLET_LIMIT_EMAIL_EVENTS_PER_MESSAGE_PER_MINUTE`, `INLET_LIMIT_EMAIL_EVENTS_PER_LINK_PER_MINUTE` | 60, 6,000 | More clicks and opens should be stored one by one |
+
+None is required: without them Inlet runs as before, and Email waits for its key. [Operator limits](#operator-limits) has the bounds of the limits.
+
+**If `INLET_TRUSTED_PROXIES` is a number, it now does what it says.** Before, a number was read and then trusted no proxy at all: responses recorded the address of
+your proxy in place of the visitor's, no country was derived, and the ceilings per address of analytics ingest and of the config fetch counted all visitors
+as one. Now the recorded addresses are those of the visitors. Check that the number is exact, since one too many
+lets a visitor write their own address: `1` for a single proxy, `2` for a CDN in front of it. `false`, `true` and lists of addresses do what they did.
+
+**The proxy must let `/e/` and `/m/` through**, `POST` included, and requests of 52 MB: see [Behind a reverse proxy](#behind-a-reverse-proxy).
 
 ## Backups and what is where
 

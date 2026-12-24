@@ -942,7 +942,7 @@ function SettingsTab({ projectId, name }: { projectId: string; name: string }) {
         </CardContent>
       </Card>
 
-      {/* Foundations FD-033: the project's erasure of an installation or user ID. */}
+      {/* Foundations FD-033: the project's erasure of an installation ID, a user ID or an address. */}
       <ErasePanel projectId={projectId} />
 
       <Card className="border-destructive/40">

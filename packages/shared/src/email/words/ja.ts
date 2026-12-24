@@ -88,6 +88,7 @@ export const ja: Words = {
     notFoundBody: 'アドレスを確認するか、リンク元のメールに戻ってください。',
     tooManyTitle: 'リクエストが多すぎます。',
     tooManyBody: '1分ほど待ってから、もう一度お試しください。',
+    tooManyWait: '{time}ほど待ってから、もう一度お試しください。',
     failedTitle: 'リクエストを完了できませんでした。',
     failedBody: '変更は行われていません。数分後にもう一度お試しください。',
   },

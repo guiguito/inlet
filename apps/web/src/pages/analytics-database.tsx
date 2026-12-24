@@ -139,7 +139,7 @@ export function AnalyticsDatabasePage({ user }: { user: CurrentUser }) {
                 {entry.value === 'collect' ? (
                   <CollectPanel databaseId={databaseId} projectId={database.data.projectId} />
                 ) : entry.value === 'users' ? (
-                  <UsersPanel databaseId={databaseId} unreachable={EVENT_STORE_UNREACHABLE} eraseIn={role === 'admin' ? database.data.projectId : undefined} />
+                  <UsersPanel databaseId={databaseId} unreachable={EVENT_STORE_UNREACHABLE} projectId={database.data.projectId} eraseIn={role === 'admin' ? database.data.projectId : undefined} />
                 ) : (
                   <Tabs
                     value={panel ?? entry.panels[0].value}

@@ -27,6 +27,7 @@ export function ConfirmDialog({
   cancelLabel = 'Cancel',
   confirmText,
   onConfirm,
+  blocked = false,
   pending = false,
   pendingLabel = 'Deleting',
 }: {
@@ -39,6 +40,8 @@ export function ConfirmDialog({
   cancelLabel?: string;
   confirmText?: string;
   onConfirm: () => void;
+  /** While something inside has still to be answered. */
+  blocked?: boolean;
   pending?: boolean;
   /** The button's text while `pending`; deletions keep the default. */
   pendingLabel?: string;
@@ -87,7 +90,7 @@ export function ConfirmDialog({
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={pending}>
             {cancelLabel}
           </Button>
-          <Button variant="destructive" onClick={onConfirm} disabled={!ready || pending}>
+          <Button variant="destructive" onClick={onConfirm} disabled={!ready || blocked || pending}>
             {pending ? pendingLabel : confirmLabel}
           </Button>
         </DialogFooter>

@@ -54,6 +54,8 @@ function useSession() {
       }
     },
     staleTime: 60_000,
+    // A computer that wakes up with an ended session keeps what is on screen: a form would go with what was typed in it.
+    refetchOnReconnect: false,
   });
 }
 
@@ -70,7 +72,7 @@ function AuthenticatedRoutes() {
 
   if (session.isLoading) return <Splash />;
   if (!session.data) {
-    return <Navigate to="/sign-in" replace state={{ from: location.pathname }} />;
+    return <Navigate to="/sign-in" replace state={{ from: location.pathname + location.search }} />;
   }
 
   const user = session.data;

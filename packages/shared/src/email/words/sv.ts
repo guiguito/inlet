@@ -88,6 +88,7 @@ export const sv: Words = {
     notFoundBody: 'Kontrollera adressen eller gå tillbaka till mejlet som ledde hit.',
     tooManyTitle: 'För många förfrågningar.',
     tooManyBody: 'Vänta en minut och försök igen.',
+    tooManyWait: 'Vänta {time} och försök igen.',
     failedTitle: 'Din begäran kunde inte slutföras.',
     failedBody: 'Ingenting har ändrats. Försök igen om några minuter.',
   },

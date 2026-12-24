@@ -1,10 +1,11 @@
-import { useRef, useState } from 'react';
+import { lazy, Suspense, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { FileUpIcon, PlusIcon, TrashIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { ApiError } from '@/lib/api';
 import { emailApi, type EmailList, type EmailListChange, type SubscriptionState } from '@/lib/email';
+import { messagesApi } from '@/lib/email-messages';
 import { formatDateTime, languageName, pluralize } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { ConfirmDialog } from '@/components/confirm-dialog';
@@ -19,10 +20,12 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Switch } from '@/components/ui/switch';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Textarea } from '@/components/ui/textarea';
-import { errorText, Failed, Field, focusNext, peopleKey, STATE_WORDS, useAct, useLists, usePeople, usePlace, useRefresh, useSegments, ViewHeader } from './parts';
+import { errorText, Failed, Field, focusNext, peopleKey, STATE_WORDS, Toggle, useAct, useLists, usePeople, usePlace, useRefresh, useSegments, ViewHeader } from './parts';
+
+// The editor of messages, loaded with the first message that is opened.
+const ConfirmationPage = lazy(() => import('./confirmation'));
 
 /** EM-030: every list, with who is on it. */
 export function ListsPanel() {
@@ -99,7 +102,7 @@ export function ListsPanel() {
 
 export function ListPage({ listId }: { listId: string | null }) {
   const { database, canEdit } = usePeople();
-  const { to } = usePlace();
+  const { to, params } = usePlace();
   const [deleting, setDeleting] = useState(false);
   const list = useQuery({ queryKey: peopleKey(database.id, 'list', listId), queryFn: () => emailApi.list(database.id, listId!), enabled: listId !== null });
   if (listId === null) {
@@ -122,6 +125,13 @@ export function ListPage({ listId }: { listId: string | null }) {
     );
   }
   const { data } = list;
+  if (params.get('on') === 'confirmation') {
+    return (
+      <Suspense fallback={<Skeleton className="h-96" />}>
+        <ConfirmationPage list={data} />
+      </Suspense>
+    );
+  }
   const figure = (state: SubscriptionState) => (
     <Link key={state} className="space-y-1 px-3 py-4 hover:bg-muted/60 focus-visible:-outline-offset-2 sm:px-5" to={to({ panel: 'contacts', open: null, list: data.id, subscription: state })}>
       <span className="numeric block text-xl font-semibold leading-none">{data.counts[state].toLocaleString()}</span>
@@ -275,8 +285,9 @@ function ListForm({ list }: { list: EmailList | null }) {
               checked={form.doubleOptIn}
               onChange={(on) => set({ doubleOptIn: on })}
               label="Ask for a confirmation"
-              explains={form.doubleOptIn ? 'People receive a message and are subscribed once they press Confirm. It is written in Inlet’s own words, in their language.' : 'People are subscribed at once.'}
+              explains={form.doubleOptIn ? 'People receive a message and are subscribed once they press Confirm. You can write it yourself, below.' : 'People are subscribed at once.'}
             />
+            {list ? <ConfirmationLine list={list} /> : null}
             {form.doubleOptIn ? null : (
               <p role="note" className="rounded-md border border-warning/60 bg-warning/10 px-3 py-2 text-[13px]">
                 Without a confirmation you have no proof that an address belongs to the person who gave it. Anyone can sign up somebody else, mistyped addresses bounce, and several countries expect that proof.
@@ -349,18 +360,25 @@ function ListForm({ list }: { list: EmailList | null }) {
   );
 }
 
-function Toggle({ checked, onChange, label, explains }: { checked: boolean; onChange: (checked: boolean) => void; label: string; explains: string }) {
-  const { canEdit } = usePeople();
-  const id = label.toLowerCase().replaceAll(' ', '-');
+/** EM-464: which words people receive, and the way to them. */
+function ConfirmationLine({ list }: { list: EmailList }) {
+  const { database, canEdit } = usePeople();
+  const { to } = usePlace();
+  const message = useQuery({ queryKey: peopleKey(database.id, 'confirmation-state', list.id), queryFn: () => messagesApi.confirmation(database.id, list.id) });
+  const words = !message.data
+    ? 'The message that asks.'
+    : message.data.publishedAt === null || (!message.data.ownWords && !message.data.hasUnpublishedChanges)
+      ? `It is written in Inlet’s own words, in the language of each person.${message.data.ownWords ? ' Yours are a draft, not published yet.' : ''}`
+      : `It is in your words, published ${formatDateTime(message.data.publishedAt)}.${message.data.hasUnpublishedChanges ? ' Changes since are not published yet.' : ''}`;
   return (
-    <div className="flex items-start gap-3">
-      <Switch id={id} checked={checked} disabled={!canEdit} aria-describedby={`${id}-hint`} onCheckedChange={onChange} />
-      <div className="space-y-1">
-        <Label htmlFor={id}>{label}</Label>
-        <p id={`${id}-hint`} className="text-[13px] text-muted-foreground">
-          {explains}
-        </p>
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border px-3 py-2.5" data-testid="confirmation-line">
+      <div className="min-w-0 flex-1 basis-60 space-y-0.5 text-sm">
+        <p className="font-medium">The confirmation message</p>
+        <p className="text-[13px] text-muted-foreground">{words}</p>
       </div>
+      <Button size="sm" variant="outline" asChild>
+        <Link to={to({ on: 'confirmation' })}>{canEdit ? 'Write it' : 'Read it'}</Link>
+      </Button>
     </div>
   );
 }

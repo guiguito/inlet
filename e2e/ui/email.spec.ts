@@ -75,6 +75,9 @@ for (const look of [
       await expect(general.getByRole('alert')).toHaveText('The content of messages is kept from 0 to 365 days on this deployment.');
       await content.fill('7');
       await general.getByRole('button', { name: 'Save' }).last().click();
+      // Shorter means deleted, so it asks.
+      await expect(page.getByRole('dialog')).toContainText('the text and values of messages older than 7 days');
+      await page.getByRole('dialog').getByRole('button', { name: 'Shorten and delete' }).click();
       await expect(page.getByText('Retention saved.')).toBeVisible();
       await expect(general.getByRole('alert')).toHaveCount(0);
 

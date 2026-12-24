@@ -1,5 +1,5 @@
 import { useId } from 'react';
-import { axisTicks, useWidth } from '@/lib/chart';
+import { axisTicks, roundedTop, useWidth } from '@/lib/chart';
 import type { CrashTimeline as Timeline } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -158,12 +158,6 @@ export function CrashTimelineChart({
       </div>
     </div>
   );
-}
-
-/** A bar square at its baseline and rounded at its data end. */
-function roundedTop(x: number, y: number, width: number, height: number): string {
-  const r = Math.min(3, width / 2, height);
-  return `M${x},${y + height}V${y + r}Q${x},${y} ${x + r},${y}H${x + width - r}Q${x + width},${y} ${x + width},${y + r}V${y + height}Z`;
 }
 
 /** CR-049: the small per-row sparkline, with its numbers as the accessible name. */

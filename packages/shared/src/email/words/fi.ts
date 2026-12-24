@@ -88,6 +88,7 @@ export const fi: Words = {
     notFoundBody: 'Tarkista osoite tai palaa sähköpostiin, josta tulit tänne.',
     tooManyTitle: 'Liian monta pyyntöä.',
     tooManyBody: 'Odota minuutti ja yritä uudelleen.',
+    tooManyWait: 'Odota {time} ja yritä uudelleen.',
     failedTitle: 'Pyyntöäsi ei voitu suorittaa.',
     failedBody: 'Mitään ei muutettu. Yritä uudelleen muutaman minuutin kuluttua.',
   },

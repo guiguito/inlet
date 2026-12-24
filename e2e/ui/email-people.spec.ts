@@ -175,7 +175,7 @@ test('takes off, records that somebody left, stops writing to them and lifts it,
 
   await page.getByRole('button', { name: 'Delete' }).click();
   await expect(dialog).toContainText('The lists they left and their suppressions are remembered');
-  await expect(dialog.getByRole('link', { name: 'the settings of the project' })).toHaveAttribute('href', new RegExp(s.projectId));
+  await expect(dialog.getByRole('button', { name: 'erase them instead' })).toBeVisible();
   await dialog.getByRole('button', { name: 'Delete the contact' }).click();
   await expect(page.getByText('No contacts yet')).toBeVisible();
   // Added again, they are still gone.
@@ -911,8 +911,12 @@ test('a Creator does everything but delete people and lift, and an Admin of the 
   const admin = await as('admin');
   await admin.goto(s.address(`&open=${contact.id}`));
   await admin.getByRole('button', { name: 'Delete' }).click();
-  await expect(admin.getByRole('dialog')).toContainText('ask one of its Admins');
+  // The erasure opens over it (EM-145): the settings of the project, which has it too, are not theirs to open.
   await expect(admin.getByRole('dialog').getByRole('link')).toHaveCount(0);
+  await admin.getByRole('dialog').getByRole('button', { name: 'erase them instead' }).click();
+  await expect(admin.getByRole('dialog').getByTestId('erase-preview')).toContainText('1 contact');
+  await admin.getByRole('dialog').getByRole('button', { name: 'Close' }).click();
+  await admin.getByRole('button', { name: 'Delete' }).click();
 
   const viewer = await as('viewer');
   await viewer.goto(s.address('&panel=lists&open=new-list'));

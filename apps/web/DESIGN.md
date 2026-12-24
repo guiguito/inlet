@@ -123,7 +123,8 @@ and rounded at the data end.
 - **PageHeader** is the only page title. With `module` it shows the type's icon.
 - **CodeBlock** always has its copy button; **RuntimeSnippets** shows one runtime at a time.
 - **EmptyState** says what would be here and offers the one next step.
-- **AskBeforeLeaving** stands in every form whose changes a press elsewhere would lose. A dialog gives the focus back
+- **A block of a message** has one frame, and its texts have none until the pointer or the cursor is on them (`QUIET`). A table of short fields names its columns once, at its head.
+- **AskBeforeLeaving** stands in every form whose changes a press elsewhere would lose, one on a page: the router holds a single one. A dialog gives the focus back
   to what opened it; what removes a line moves it to the button that adds one.
 - **Logo** is one path and one circle, shared with `public/favicon.svg`. Keep them, and the README's `docs/logo-light.svg` and `docs/logo-dark.svg`, in step.
 

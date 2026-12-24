@@ -88,6 +88,7 @@ export const zh: Words = {
     notFoundBody: '请检查地址，或返回将您带到此处的邮件。',
     tooManyTitle: '请求过多。',
     tooManyBody: '请稍等一分钟再试。',
+    tooManyWait: '请等待{time}后再试。',
     failedTitle: '您的请求未能完成。',
     failedBody: '未做任何更改。请过几分钟再试。',
   },
