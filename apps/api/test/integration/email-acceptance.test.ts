@@ -400,15 +400,16 @@ describe('Release 10 acceptance', () => {
     expect(asked.length).toBeGreaterThan(25);
     // `preflight_failed` belongs to a sending to many (Release 11). No route of an email database is a client's, the only one that answers
     // `…_inaccessible` for the other types. A segment that takes 20 seconds: `email-segments.test.ts`.
-    const elsewhere = ['preflight_failed', 'email_database_inaccessible', 'query_limit_exceeded'];
+    // `support_replies_pending` needs a linked support database (Release 13), which adds the code.
+    const elsewhere = ['preflight_failed', 'email_database_inaccessible', 'query_limit_exceeded', 'support_replies_pending'];
     expect(asked.filter(([code]) => !elsewhere.includes(code)).toSorted()).toEqual([...seen].toSorted());
-    for (const [code, status] of asked.filter(([one]) => one !== 'email_database_inaccessible')) expect([code, ERROR_STATUS[code as keyof typeof ERROR_STATUS]]).toEqual([code, status]);
+    for (const [code, status] of asked.filter(([one]) => !['email_database_inaccessible', 'support_replies_pending'].includes(one))) expect([code, ERROR_STATUS[code as keyof typeof ERROR_STATUS]]).toEqual([code, status]);
   });
 
   // --- 8.3 -----------------------------------------------------------------------------
 
   /** Tools 8.3 names whose feature is a later release's: they are listed nowhere yet. */
-  const LATER_TOOLS = /newsletter|campaign|flow|calendar|audience|_events?_|track_email_event|event_names|reply_settings|held_email|^preflight_email_sending$|_sending$|_sending_|email_wave|email_variant/;
+  const LATER_TOOLS = /newsletter|campaign|flow|calendar|audience|_events?_|track_email_event|event_names|reply_settings|held_email|^preflight_email_sending$|_sending$|_sending_|email_wave|email_variant|receiving_domain/;
 
   async function rpc(method: string, params: Json, secret = key.secret) {
     const answer = await h.app.inject({ method: 'POST', url: '/v1/mcp', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${secret}` }, payload: { jsonrpc: '2.0', id: 1, method, params } });
@@ -435,7 +436,7 @@ describe('Release 10 acceptance', () => {
     const permitted = [...new Set((await matrix(at, 'usr_x')).filter(([may]) => may.includes('k')).map(([, route]) => route))];
     const named = [...new Set([...section('### 8.3', '## 9.').matchAll(/`([a-z_]+)`/g).map(([, name]) => name!)].filter((name) => name.includes('_') && name !== 'eml_'))];
     const due = named.filter((name) => !LATER_TOOLS.test(name)).toSorted();
-    expect([named.length, due.length]).toEqual([120, 73]);
+    expect([named.length, due.length]).toEqual([122, 73]);
     const listed = (await rpc('tools/list', {})).tools as { name: string; annotations?: Json; description: string }[];
     const mine = listed.filter(({ name }) => /(^|_)(emails?|newsletters?)(_|$)/.test(name));
     expect(mine.map(({ name }) => name).toSorted()).toEqual(due);

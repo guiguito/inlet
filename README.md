@@ -323,7 +323,7 @@ repeat the exact name of what it is about to delete. See [docs/MCP.md](docs/MCP.
 | [packages/sdk](packages/sdk/README.md) | `inlet-sdk` for integrators: every module and runtime, what is sent and what never is. |
 | [API.md](docs/API.md) | The HTTP integration guide, with the retry contract in full. The interactive reference is at `/docs` on a running instance, and the OpenAPI document in [docs/openapi.json](docs/openapi.json). |
 | [MCP.md](docs/MCP.md) | Every MCP tool and what it may do. |
-| [PRD.md](docs/PRD.md) | The product requirements, split into [Foundations](docs/prd/foundations.md), [Feedback Collection](docs/prd/feedback-collection.md), [Crash Reports](docs/prd/crash-reports.md), [UX Analytics](docs/prd/ux-analytics.md), [Remote Config](docs/prd/remote-config.md) and [Email](docs/prd/email.md); cited by ID throughout the source. |
+| [PRD.md](docs/PRD.md) | The product requirements, split into [Foundations](docs/prd/foundations.md), [Feedback Collection](docs/prd/feedback-collection.md), [Crash Reports](docs/prd/crash-reports.md), [UX Analytics](docs/prd/ux-analytics.md), [Remote Config](docs/prd/remote-config.md), [Email](docs/prd/email.md) and, specified and not built yet, [Customer Support](docs/prd/customer-support.md), [In-App Messages](docs/prd/in-app-messages.md) and [Experiments](docs/prd/experiments.md); cited by ID throughout the source. |
 | [DECISIONS.md](docs/DECISIONS.md) | Every technical choice, its reasoning, and the rejected alternatives. |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Running it for development, the test suites, the load tests and the repository layout. |
 
