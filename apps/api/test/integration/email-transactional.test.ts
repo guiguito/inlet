@@ -4,6 +4,7 @@ import { emailActivity, emailAttachments, emailIncidents, emailKeyReach, emailMe
 import { apiError } from '../../src/lib/errors.js';
 import { forgetReach } from '../../src/services/email/key-ceilings.js';
 import { forgetSendRates } from '../../src/services/email/messages.js';
+import { runEmailRetention } from '../../src/services/email/retention.js';
 import { forgetSecretContent } from '../../src/services/email/secret-content.js';
 import { asAdmin, createCredential, createProject, withKey } from '../setup/api.js';
 import { TEST_ENCRYPTION_KEYS } from '../setup/config.js';
@@ -304,6 +305,94 @@ describe('transactional messages', () => {
       expect([(await read(unknown)).values, (await read(waiting)).values]).toEqual([null, null]);
       await ok(byKey('POST', `/messages/${scheduled}/cancel`), 200);
       expect(await traces()).toEqual([]);
+    });
+  });
+
+  describe('a template made of a message (EM-422)', () => {
+    const inline = {
+      en: { subject: 'Order {{value.order}}', preheader: 'p', markdown: 'Hello {{first_name | "you"}}, **{{value.total}}** due {{value.at | "soon"}}.\n\n{% if value.gift %}\nWrapped.\n{% endif %}' },
+      fr: { subject: 'Commande {{value.order}}', preheader: 'p', markdown: 'Le code {{value.code}}' },
+    };
+    const values = { order: 'ORDER-OF-ADA', total: 4321, at: '2031-05-06T09:00:00Z', gift: true, code: 'CODE-OF-ADA' };
+    const make = (fromMessageId: string, more: object = {}) => call('POST', '/templates', { name: 'Kept', fromMessageId, ...more });
+
+    it('holds what the request wrote in every language, and the names and types of its values but none of them', async () => {
+      await connectFake(h.ctx, id);
+      const { id: message } = await ok(byKey('POST', '/messages', body({ content: inline, values })));
+      // Before it leaves as after, and of the one sent again too.
+      const early = await ok(make(message, { name: 'Early' }), 201);
+      await deliver(h.ctx);
+      const again = await ok(byKey('POST', `/messages/${message}/resend`));
+      for (const [from, key] of [[message, 'kept'], [again.id, 'kept-2']] as const) {
+        const made = await ok(byKey('POST', '/templates?body=markdown', { name: 'Kept', fromMessageId: from }), 201);
+        expect(made).toMatchObject({ key, purpose: 'transactional', publishedVersion: null, sendable: true, content: { en: { ...inline.en, format: 'blocks' }, fr: { ...inline.fr, format: 'blocks' } } });
+        expect(made.values).toEqual([
+          { key: 'at', type: 'instant', required: false, example: '2027-01-31T09:00:00Z' },
+          // Read by the French edition alone, which this person did not receive.
+          { key: 'code', type: 'string', required: true, example: '' },
+          { key: 'gift', type: 'boolean', required: false, example: false },
+          { key: 'order', type: 'string', required: true, example: '' },
+          { key: 'total', type: 'number', required: true, example: 0 },
+        ]);
+        expect(JSON.stringify(made)).not.toMatch(/OF-ADA|4321|2031-05/);
+      }
+      // It is a template as any other: published, and sent with.
+      await ok(call('POST', `/templates/${early.id}/publish`, { revision: 0 }), 200);
+      const next = await ok(byKey('POST', '/messages', { to: 'bob@example.com', template: 'early', values: { ...values, order: 'B-2' } }));
+      expect((await read(next.id)).subject).toBe('Order B-2');
+    });
+
+    it('is refused once the content is gone or was never to be kept, and leaves no trace of it', async () => {
+      await connectFake(h.ctx, id);
+      const traces = async () => Number((await h.ctx.db.execute<{ n: string }>(sql`select count(*) as n from email_messages t where t::text ~ 'WRITTEN'`)).rows[0]!.n);
+      const written = { content: { en: { format: 'text', subject: 'S', preheader: '', text: 'x {% if value.no %}WRITTEN{% endif %}' }, fr: { format: 'text', subject: 'S', preheader: '', text: 'WRITTEN IN FRENCH' } }, values: {} };
+      const why = async (message: string, code: string, status = 409, error = 'sending_state_conflict') => expect((await refused(make(message), status, error)).details).toMatchObject([{ path: 'fromMessageId', code }]);
+
+      // EM-078: refused while it waits too, and the other language is stored nowhere.
+      const { id: secret } = await ok(byKey('POST', '/messages', body({ ...written, storeContent: false })));
+      expect(await h.ctx.db.execute(sql`select 1 from email_messages t where t::text ~ 'IN FRENCH'`)).toMatchObject({ rows: [] });
+      await why(secret, 'content_not_stored');
+      await deliver(h.ctx);
+      expect(await traces()).toBe(0);
+      await why(secret, 'content_not_stored');
+
+      const { id: old } = await ok(byKey('POST', '/messages', body(written)));
+      await deliver(h.ctx);
+      expect(await traces()).toBe(1);
+      await h.ctx.db.execute(sql`update email_messages set state = 'delivered', created_at = created_at - interval '400 days', state_at = state_at - interval '400 days', last_attempt_at = last_attempt_at - interval '400 days' where id = ${old}`);
+      await ok(call('PATCH', '', { retention: { contentDays: 1, messageMonths: 25 } }), 200);
+      await runEmailRetention(h.ctx);
+      expect(await traces()).toBe(0);
+      await why(old, 'content_removed');
+
+      const { id: erased } = await ok(byKey('POST', '/messages', body({ ...written, to: 'eve@example.com' })));
+      await deliver(h.ctx);
+      await ok(asAdmin(h, 'POST', `/v1/projects/${projectId}/erasures`, { kind: 'address', id: 'eve@example.com', confirm: 'eve@example.com', databases: [id] }), 200);
+      await vi.waitFor(async () => expect(await traces()).toBe(0));
+      await why(erased, 'content_removed');
+    });
+
+    it('is refused for a message that has a template, is no message of a backend, or is of another database, and to a Viewer', async () => {
+      await connectFake(h.ctx, id);
+      await receipt();
+      const { id: templated } = await ok(byKey('POST', '/messages', { to: 'ada@example.com', template: 'receipt', values: { order: 'A', total: 1 } }));
+      const named = await refused(make(templated), 400, 'validation_failed');
+      expect([named.message, named.details![0]!.code]).toEqual([expect.stringContaining('the template receipt (tpl_'), 'has_template']);
+      await ok(call('DELETE', '/templates/receipt?confirm=receipt'), 200);
+      expect((await refused(make(templated), 400, 'validation_failed')).message).toContain('deleted since');
+
+      const { id: message } = await ok(byKey('POST', '/messages', body()));
+      for (const more of [{ content }, { values: [] }, { starter: 'receipt' }, { purpose: 'campaign' }]) await refused(make(message, more), 400, 'validation_failed');
+      await h.ctx.db.update(emailMessages).set({ sendingKind: 'test' }).where(eq(emailMessages.id, message));
+      expect((await refused(make(message), 400, 'validation_failed')).details![0]!.code).toBe('wrong_kind');
+      await h.ctx.db.update(emailMessages).set({ sendingKind: 'transactional' }).where(eq(emailMessages.id, message));
+
+      const other = (await asAdmin(h, 'POST', `/v1/projects/${projectId}/email-databases`, { name: 'Other' })).json().id;
+      await refused(asAdmin(h, 'POST', `/v1/email-databases/${other}/templates`, { name: 'Kept', fromMessageId: message }), 404, 'not_found');
+      const { token } = await ok(call('POST', '/invitations', { role: 'viewer' }), 201);
+      await h.app.inject({ method: 'POST', url: `/v1/invitations/${token}/redeem`, payload: { email: 'viewer@example.com', password: 'a-long-enough-password' } });
+      const cookie = await signIn(h.app, 'viewer@example.com', 'a-long-enough-password');
+      await refused(h.app.inject({ method: 'POST', url: `/v1/email-databases/${id}/templates`, headers: { cookie }, payload: { name: 'Kept', fromMessageId: message } }), 403, 'forbidden');
     });
   });
 

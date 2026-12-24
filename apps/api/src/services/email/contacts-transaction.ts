@@ -51,6 +51,31 @@ export async function contactTransaction<T>(ctx: AppContext, work: (tx: Db) => P
   }
 }
 
+/** Fewer contacts written than this, and a plan made for the tables as they were does no harm. */
+const ANALYZE_FROM = 1_000;
+let written = 0;
+
+/** The planner's figures of the tables about people, renewed at once. A table that is being vacuumed or analyzed already is left alone. */
+export async function renewStatistics(ctx: AppContext): Promise<void> {
+  written = 0;
+  // What was asked for is done: this makes the next reads fast, and nothing depends on it.
+  await ctx.db
+    .execute(sql`analyze (skip_locked) email_contacts, email_contact_tags, email_subscriptions, email_consent_records, email_opt_outs, email_suppressions`)
+    .catch((err: unknown) => ctx.log.warn({ err }, 'the statistics of the tables about people could not be renewed'));
+}
+
+/**
+ * After a write to many contacts. PostgreSQL renews its figures within a minute, and until then plans a filter for a table
+ * as small as it was, comparing everybody with everybody: 3,000 contacts take 20 seconds. By its own rule, a tenth of the
+ * table, so that a million contacts written a thousand at a time are not analyzed a thousand times.
+ */
+export async function contactsWritten(ctx: AppContext, contacts: number): Promise<void> {
+  written += contacts;
+  if (written < ANALYZE_FROM) return;
+  const { rows } = await ctx.db.execute<{ known: number }>(sql`select reltuples as known from pg_class where oid = 'email_contacts'::regclass`);
+  if (written >= rows[0]!.known / 10) await renewStatistics(ctx);
+}
+
 /** Until the transaction ends. The hash is keyed by the database's secret, so two databases never share one. */
 export async function lockAddress(tx: Db, addressHash: string): Promise<void> {
   await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${addressHash}, 0))`);

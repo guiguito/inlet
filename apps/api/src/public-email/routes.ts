@@ -4,6 +4,7 @@ import { DEFAULT_BRAND, fillWords, wordsFor } from '@inlet/shared/email';
 import type { AppContext } from '../context.js';
 import { emailLists, type EmailDatabaseRow, type EmailListRow } from '../db/schema.js';
 import { createAddressCeiling } from '../lib/address-ceiling.js';
+import { BucketedCounters } from '../lib/buckets.js';
 import { loadBrand } from '../services/email/brands.js';
 import type { Proof } from '../services/email/consent.js';
 import { senderOfList } from '../services/email/content.js';
@@ -16,7 +17,7 @@ import { addressHash } from '../services/email/suppressions.js';
 import { noteTracked } from '../services/email/tracking.js';
 import { trackedLink } from '../services/email/tracked-links.js';
 import {
-  askAgain, confirm, giveReason, hasLeft, leave, leaveAll, listOf, listsConfirmed, mayReturn, NOBODY, NotAccepted, openConfirmation, openLink, savePreferences, shownLists, undoLeaving, type OpenConfirmation, type OpenLink,
+  askAgain, asksBack, confirm, giveReason, hasLeft, leave, leaveAll, leavesList, listOf, listsConfirmed, mayReturn, NOBODY, NotAccepted, onlyLeaves, openConfirmation, openLink, savePreferences, shownLists, undoLeaving, type OpenConfirmation, type OpenLink,
 } from './acts.js';
 import { guarded, send } from './page.js';
 import * as views from './views.js';
@@ -25,14 +26,18 @@ import * as views from './views.js';
  * The public addresses of messages (hub 7.1): `/e/u/` unsubscribe, `/e/p/` preference centre, `/e/c/`
  * confirmation, `/e/l/` tracked links and `/e/o/` tracked images. No `GET` changes anything a person decides.
  *
- * Rate limits are in memory only (hub 7.1). Unsubscribing, tracked links and images are never refused, since the
- * proxies of mail companies bring many people's from a few addresses; the other pages are limited for each
- * address where the deployment names its proxy; and a token that is not ours is limited everywhere.
+ * Rate limits are in memory only (hub 7.1). Leaving, from either page, the page that offers it, tracked links and images are never refused, since
+ * the proxies of mail companies bring many people's from a few addresses; the other pages, and what else is pressed on
+ * them, are limited for each address where the deployment names its proxy; and a token that is not ours is limited
+ * everywhere. What one link gives back in an hour is bounded too, or its holder could leave and return without end, a
+ * consent record each time.
  */
 
 /** A one-click `POST` holds two words, the largest form a line for each of a thousand lists. */
 const BODY_LIMIT = 256 * 1024;
 const CONTENT_TYPE = /^[\w!#$%&'*+.^`|~-]+\/[\w!#$%&'*+.^`|~-]+\s*(;|$)/;
+/** How often in an hour one link may take back an unsubscribe, join a list or agree to tracking. Leaving and refusing are never counted. */
+const RETURNS_PER_HOUR = 10;
 /** What the consent records say of the wording: Inlet's own words, and their edition. */
 const WORDING_VERSION = 'inlet-1';
 
@@ -62,8 +67,22 @@ export function publicEmailRoutes(ctx: AppContext): FastifyPluginAsync {
   // Whatever the proxy: only what is not ours is counted here, and nobody's link is refused for it.
   const failures = createAddressCeiling({ name: 'failed email links', limitPerMinute: ctx.env.limits.emailPublicFailuresPerMinute, trustProxy: true, log: ctx.log });
 
+  const returns = new BucketedCounters(5 * 60_000, 12, 100_000);
+  /** Counts something a link gives back, or answers the seconds to wait. The links of one message count together. */
+  function mayGiveBack({ database, link }: OpenLink): number | null {
+    if (!limits || link.test) return null;
+    // Not the time of day, which somebody may set back.
+    const [key, now] = [`${database.id} ${link.messageId} ${link.addressHash}`, performance.now()];
+    const wait = returns.waitMs(key, 1, RETURNS_PER_HOUR, now);
+    if (wait > 0) return Math.ceil(wait / 1000);
+    returns.add(key, 1, now);
+    return null;
+  }
+
   /** Inlet's look and the reader's browser, while nobody is known. */
   const plainLook = (request: FastifyRequest): views.Look => ({ ...wordsFor(wantedLanguage(request)), brand: { ...DEFAULT_BRAND, name: 'Email' } });
+
+  const tooMany = (request: FastifyRequest, reply: FastifyReply, wait: number, look: views.Look = plainLook(request)) => send(reply.header('retry-after', String(wait)), views.tooMany(look, wait));
 
   /** EM-040, EM-453: the contact's language, and the brand of who writes to them as it is now. */
   async function lookOf(request: FastifyRequest, database: EmailDatabaseRow, language: string | null, list: EmailListRow | null): Promise<views.Look & { sender: string }> {
@@ -73,14 +92,15 @@ export function publicEmailRoutes(ctx: AppContext): FastifyPluginAsync {
 
   function invalid(request: FastifyRequest, reply: FastifyReply) {
     const wait = limits ? failures.check(request.ip) : null;
-    if (wait !== null) return send(reply.header('retry-after', String(wait)), views.problem(plainLook(request), 'tooMany', 429));
+    if (wait !== null) return tooMany(request, reply, wait);
     return send(reply, views.problem(plainLook(request), 'invalidLink', 404));
   }
 
-  /** The pages of hub 7.1 that are limited for each address, and what is pressed on them. */
+  /** The pages of hub 7.1 that are limited for each address, and what is pressed on them but to leave: the seconds to wait. */
+  const over = (request: FastifyRequest): number | null => (limits ? pages.check(request.ip) : null);
   const limited = async (request: FastifyRequest, reply: FastifyReply) => {
-    const wait = limits ? pages.check(request.ip) : null;
-    if (wait !== null) await send(reply.header('retry-after', String(wait)), views.problem(plainLook(request), 'tooMany', 429));
+    const wait = over(request);
+    if (wait !== null) await tooMany(request, reply, wait);
   };
 
   const preferencesLink = ({ database, link }: OpenLink) => emailPublicUrl(ctx, database, linkPath('preferences', writeLinkToken(database, 'preferences', link)));
@@ -129,7 +149,7 @@ export function publicEmailRoutes(ctx: AppContext): FastifyPluginAsync {
     const free = { bodyLimit: BODY_LIMIT, config: { rateLimit: false as const }, schema: { hide: true } };
     const counted = { ...free, preHandler: limited };
 
-    app.get('/e/u/:token', counted, async (request: TokenRequest, reply) => {
+    app.get('/e/u/:token', free, async (request: TokenRequest, reply) => {
       const open = await openLink(ctx, 'unsubscribe', request.params.token);
       if (!open) return invalid(request, reply);
       return unsubscribePage(request, reply, open, { done: !open.link.test && ((await hasLeft(ctx, open)) || (await deletedList(open))) });
@@ -149,6 +169,8 @@ export function publicEmailRoutes(ctx: AppContext): FastifyPluginAsync {
       }
       if (form.get('act') === 'undo') {
         const list = link.listId === null ? null : await listOf(ctx.db, database.id, link.listId);
+        const wait = mayGiveBack(open);
+        if (wait !== null) return tooMany(request, reply, wait, await lookOf(request, database, contact?.language ?? null, list));
         const undone = await undoLeaving(ctx, open, link.listId === null ? { everything: [] } : { listId: link.listId }, proofOf(open, language, '/e/u', { placement: 'undo' }));
         if (!undone) return unsubscribePage(request, reply, open, { done: true });
         const look = await lookOf(request, database, contact?.language ?? null, list);
@@ -167,7 +189,7 @@ export function publicEmailRoutes(ctx: AppContext): FastifyPluginAsync {
 
     // --- The preference centre --------------------------------------------------------
 
-    async function preferencesPage(request: FastifyRequest, reply: FastifyReply, token: string, more: { saved?: boolean; failed?: boolean } = {}) {
+    async function preferencesPage(request: FastifyRequest, reply: FastifyReply, token: string, more: { saved?: boolean; failed?: boolean; wait?: number } = {}) {
       // Read again: the page shows what is true now, in the language that was just chosen.
       const open = await openLink(ctx, 'preferences', token);
       if (!open) return invalid(request, reply);
@@ -175,17 +197,22 @@ export function publicEmailRoutes(ctx: AppContext): FastifyPluginAsync {
       const list = link.listId === null ? null : await listOf(ctx.db, database.id, link.listId);
       const look = await lookOf(request, database, contact?.language ?? null, list);
       const page = views.preferences(look, { database, contact, lists: contact ? await shownLists(ctx.db, database, contact) : [], sender: look.sender, ...more });
-      return send(reply, more.failed ? { ...page, status: 400 } : page);
+      if (more.wait) reply.header('retry-after', String(more.wait));
+      return send(reply, more.failed || more.wait ? { ...page, status: more.failed ? 400 : 429 } : page);
     }
 
     app.get('/e/p/:token', counted, async (request: TokenRequest, reply) => preferencesPage(request, reply, request.params.token));
 
-    app.post('/e/p/:token', counted, async (request: TokenRequest, reply) => {
+    app.post('/e/p/:token', free, async (request: TokenRequest, reply) => {
       const { token } = request.params;
       const open = await openLink(ctx, 'preferences', token);
       if (!open) return invalid(request, reply);
       const { database, link, contact } = open;
       const form = await readForm(request);
+      // Leaving is never refused, nor counted: everything, or a list among what else a form saves, which then waits.
+      const saves = form.get('act') === 'save';
+      const crowded = form.get('act') === 'leave' || (saves && onlyLeaves(form)) ? null : over(request);
+      if (crowded !== null && !(saves && leavesList(form))) return tooMany(request, reply, crowded);
       const list = link.listId === null ? null : await listOf(ctx.db, database.id, link.listId);
       const look = await lookOf(request, database, contact?.language ?? null, list);
       const proof = (placement: string, wording?: string) => proofOf(open, look.language, '/e/p', { placement, ...(wording ? { wording, wordingVersion: WORDING_VERSION } : {}) });
@@ -201,17 +228,23 @@ export function publicEmailRoutes(ctx: AppContext): FastifyPluginAsync {
           if (reason) await giveReason(ctx, open, reason);
           return left(ended, reason !== undefined);
         }
-        case 'undo':
+        case 'undo': {
+          const wait = mayGiveBack(open);
+          if (wait !== null) return tooMany(request, reply, wait, look);
           await undoLeaving(ctx, open, { everything: ended }, proof('undo'));
           return preferencesPage(request, reply, token, { saved: true });
-        case 'save':
+        }
+        case 'save': {
+          const wait = crowded ?? (asksBack(form) ? mayGiveBack(open) : null);
           try {
-            await savePreferences(ctx, open, form, (wording) => proof('preferences', wording), fillWords(look.words.preferencesPage.trackingQuestion, { sender: look.sender }));
+            await savePreferences(ctx, open, form, crowded !== null ? 'leaving' : wait !== null ? 'taking' : 'all', (wording) => proof('preferences', wording), fillWords(look.words.preferencesPage.trackingQuestion, { sender: look.sender }));
           } catch (error) {
             if (error instanceof NotAccepted) return preferencesPage(request, reply, token, { failed: true });
             throw error;
           }
-          return preferencesPage(request, reply, token, { saved: true });
+          // What was saved of it stands on the page.
+          return preferencesPage(request, reply, token, wait === null ? { saved: true } : { wait });
+        }
         default:
           return preferencesPage(request, reply, token, { failed: true });
       }

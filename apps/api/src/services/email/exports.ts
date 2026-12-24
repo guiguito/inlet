@@ -23,7 +23,7 @@ import { contactNotFound } from './contacts.js';
 import { contactsMatching, withTags, type ContactFilter } from './contacts-read.js';
 import { attributeCell, consentCell, neutralCell, tagsCell, userIdCell } from './import-cells.js';
 import type { RangeInput } from './days.js';
-import { readReport, REPORT_FIGURES, reportLines, type ReportKind, type ReportLine } from './reports.js';
+import { INLINE, readReport, REPORT_FIGURES, reportLines, type ReportKind, type ReportLine } from './reports.js';
 import { boundedRead } from './segment-sql.js';
 import { grouped, readCursor, writeCursor } from './suppressions.js';
 
@@ -217,12 +217,19 @@ const MESSAGE = {
 };
 type ExportedMessage = { [K in keyof typeof MESSAGE]: unknown };
 
+/**
+ * As the reports name them: `inline` is every transactional message without a template.
+ * ponytail: those have no index of their own, so a page is looked for in the log; where nearly every message has a template,
+ * that is the whole log, once an export.
+ */
+const messagesOf = (sending: string) => (sending === INLINE ? sql`${emailMessages.sendingId} is null and ${emailMessages.sendingKind} = 'transactional'` : eq(emailMessages.sendingId, sending));
+
 async function messagesPage(db: Db, databaseId: string, of: { sending: string } | { contact: string }, cursor: string | undefined, limit: number): Promise<Page<ExportedMessage & { id: string }>> {
   const after = readCursor(cursor, 2);
   const rows = await db
     .select({ message: MESSAGE, at: sql<string>`${emailMessages.createdAt}::text` })
     .from(emailMessages)
-    .where(and('sending' in of ? eq(emailMessages.sendingId, of.sending) : eq(emailMessages.contactId, of.contact), eq(emailMessages.emailDatabaseId, databaseId), after && sql`(${emailMessages.createdAt}, ${emailMessages.id}) > (${after[0]}::timestamptz, ${after[1]})`))
+    .where(and('sending' in of ? messagesOf(of.sending) : eq(emailMessages.contactId, of.contact), eq(emailMessages.emailDatabaseId, databaseId), after && sql`(${emailMessages.createdAt}, ${emailMessages.id}) > (${after[0]}::timestamptz, ${after[1]})`))
     .orderBy(asc(emailMessages.createdAt), asc(emailMessages.id))
     .limit(limit + 1);
   const shown = rows.slice(0, limit);
@@ -233,7 +240,7 @@ async function messagesPage(db: Db, databaseId: string, of: { sending: string } 
 const cellOf = (value: unknown): string | null => (value === null || value === undefined ? null : value instanceof Date ? value.toISOString() : Array.isArray(value) ? tagsCell(value as string[]) : String(value));
 
 function messagesExport(ctx: AppContext, database: EmailDatabaseRow, sending: string | undefined): Export<ExportedMessage> {
-  if (sending === undefined) throw apiError('validation_failed', 'Name the sending whose messages these are in `sending`: the ID of a template, of a list for its confirmations, of an issue or a campaign.', [{ path: 'sending', code: 'required', message: 'sending is required.' }]);
+  if (sending === undefined) throw apiError('validation_failed', 'Name the sending whose messages these are in `sending`: the ID of a template, of a list for its confirmations, of an issue or a campaign, or `inline` for transactional messages without a template.', [{ path: 'sending', code: 'required', message: 'sending is required.' }]);
   return {
     read: (cursor, limit) => messagesPage(ctx.db, database.id, { sending }, cursor, limit),
     header: async () => Object.keys(MESSAGE),

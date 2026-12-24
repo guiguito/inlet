@@ -114,15 +114,19 @@ export function registerEmailPeopleTools(server: McpServer, client: InletClient)
   server.registerTool(
     'list_email_attributes',
     {
-      title: 'List the attributes and tags contacts carry',
-      description: 'Every attribute key with the types seen, at most 500, and the tags with how many contacts carry each. Read it before writing a merge tag, a condition or a filter. `cursor` continues the tags.',
+      title: 'List the attributes, tags and labels in use',
+      description: 'Every attribute key of contacts with the types seen, at most 500; the tags with how many contacts carry each; and the labels of messages with how many carry each, the 200 most used. Read it before writing a merge tag, a condition or a filter. `cursor` continues the tags.',
       inputSchema: { emailDatabaseId, limit, cursor },
       annotations: reads,
     },
     async ({ emailDatabaseId: id, ...page }) =>
       guard(async () => {
-        const [{ attributes }, { tags, nextCursor }] = await Promise.all([client.request<{ attributes: unknown[] }>('GET', at(id, '/attributes')), client.request<{ tags: unknown[]; nextCursor: string | null }>('GET', at(id, `/tags${query(page)}`))]);
-        return data({ attributes, tags, nextCursor });
+        const [{ attributes }, { tags, nextCursor }, { labels }] = await Promise.all([
+          client.request<{ attributes: unknown[] }>('GET', at(id, '/attributes')),
+          client.request<{ tags: unknown[]; nextCursor: string | null }>('GET', at(id, `/tags${query(page)}`)),
+          client.request<{ labels: unknown[] }>('GET', at(id, '/labels')),
+        ]);
+        return data({ attributes, tags, nextCursor, labels });
       }),
   );
 

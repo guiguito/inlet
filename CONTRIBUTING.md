@@ -116,6 +116,16 @@ live URL, so an all-alphanumeric one blocks pushes from this repository *and fro
 fork of it*. If you add a fixture shaped like a credential, break the shape somewhere
 the code under test does not care about.
 
+### The figures of the Email acceptance criteria
+
+`email-acceptance.test.ts`, `email-acceptance-gaps.test.ts` and `email-acceptance-kill.test.ts` run smaller than the criteria they
+prove, to keep the suite short. With `INLET_ACCEPTANCE_FULL=1` they use the criteria's own figures, such as 20,000 messages marked
+critical or fifty kills of the server for each provider. In `apps/api`, about five minutes:
+
+```bash
+INLET_ACCEPTANCE_FULL=1 INLET_TEST_SLOT=1 npx vitest run test/integration/email-acceptance
+```
+
 ### The live Amazon SES test
 
 It proves that AWS still answers as `test/setup/fake-ses.ts` does. It needs `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and

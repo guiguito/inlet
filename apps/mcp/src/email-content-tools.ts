@@ -50,11 +50,11 @@ export function registerEmailContentTools(server: McpServer, client: InletClient
     'check_email_content',
     {
       title: 'Check email content',
-      description: 'Checks content without storing it: tags, conditions, links, size, images, plain text, languages and words that filters distrust. Each finding names its language, its place and what to do. `sendable` false means a check fails; warnings do not stop a sending.',
-      inputSchema: { emailDatabaseId, content, kind, ...look, values: z.array(z.string()).optional().describe('For transactional: the keys {{value.key}} may use. Left out: any.') },
+      description: 'Checks content without storing it: tags, conditions, links, size, images, plain text, languages and words that filters distrust. Each finding names its language, its place and what to do. `sendable` false means a check fails; warnings do not stop a sending. With `delivery`, also what it would leave through now: the connection of its stream, the public address of links, the sending domain and the sender.',
+      inputSchema: { emailDatabaseId, content, kind, ...look, delivery: z.boolean().optional(), values: z.array(z.string()).optional().describe('For transactional: the keys {{value.key}} may use. Left out: any.') },
       annotations: read,
     },
-    async ({ emailDatabaseId: id, ...body }) => guard(async () => json(await client.request('POST', path(id, '/content/check'), body))),
+    async ({ emailDatabaseId: id, delivery, ...body }) => guard(async () => json(await client.request('POST', path(id, delivery ? '/preflight' : '/content/check'), body))),
   );
 
   server.registerTool(
@@ -132,12 +132,13 @@ export function registerEmailContentTools(server: McpServer, client: InletClient
     {
       title: 'Create an email template, or save its draft',
       description:
-        'Without templateId, creates one from a name and a purpose, or from a starter. With templateId, saves what you pass and needs the `revision` you read: stale_revision means somebody saved since, so read it again. A draft with problems is saved and its checks name them. Nothing is sent from a draft: publish_email_template does that. A purpose does not change after creation.',
+        'Without templateId, creates one from a name and a purpose, from a starter, or from a message that was sent with its own content (a name and fromMessageId). With templateId, saves what you pass and needs the `revision` you read: stale_revision means somebody saved since, so read it again. A draft with problems is saved and its checks name them. Nothing is sent from a draft: publish_email_template does that. A purpose does not change after creation.',
       inputSchema: {
         emailDatabaseId,
         templateId: templateId.optional(),
         revision: z.int().min(0).optional().describe('Required with templateId.'),
         starter: z.string().optional().describe('For a creation: the id of a starter of list_email_templates, such as receipt.'),
+        fromMessageId: z.string().optional().describe('For a creation: a transactional message sent with inline content, in place of content and values. Its values become expected values with empty examples. Refused when its content is no longer kept.'),
         purpose: z.enum(['campaign', 'newsletter', 'flow', 'transactional']).optional().describe('For a creation. transactional is what send requests use.'),
         name: z.string().min(1).max(200).optional(),
         key: z.string().optional().describe('What a backend names it by: lowercase letters, digits, - and _. Made from the name when left out.'),
@@ -151,11 +152,11 @@ export function registerEmailContentTools(server: McpServer, client: InletClient
       },
       annotations: write,
     },
-    async ({ emailDatabaseId: id, templateId: template, revision, starter, purpose, ...body }) =>
+    async ({ emailDatabaseId: id, templateId: template, revision, starter, fromMessageId, purpose, ...body }) =>
       guard(async () => {
-        if (template === undefined) return json(await client.request('POST', path(id, '/templates?body=markdown'), { ...body, starter, purpose }));
+        if (template === undefined) return json(await client.request('POST', path(id, '/templates?body=markdown'), { ...body, starter, fromMessageId, purpose }));
         if (revision === undefined) throw new InletError(400, 'validation_failed', 'Pass the revision you read with get_email_template, so that nobody’s work is overwritten.');
-        if (starter !== undefined || purpose !== undefined) throw new InletError(400, 'validation_failed', 'A starter and a purpose are for a new template. Leave templateId out to create one.');
+        if (starter !== undefined || fromMessageId !== undefined || purpose !== undefined) throw new InletError(400, 'validation_failed', 'A starter, a message and a purpose are for a new template. Leave templateId out to create one.');
         return json(await client.request('PATCH', path(id, `/templates/${one(template)}?body=markdown`), { ...body, revision }));
       }),
   );
@@ -252,6 +253,23 @@ export function registerEmailContentTools(server: McpServer, client: InletClient
   );
 
   server.registerTool(
+    'delete_email_brand',
+    {
+      title: 'Delete an email brand',
+      description: 'The senders in its usedBySenders go back to the default look, and drafts with them. What was published with it keeps it. Pass its exact name as confirm.',
+      inputSchema: { emailDatabaseId, brandId: z.string(), confirm: z.string().describe('The brand’s exact name.') },
+      annotations: destroy,
+    },
+    async ({ emailDatabaseId: id, brandId, confirm }) =>
+      guard(async () => {
+        const at = path(id, `/brands/${one(brandId)}`);
+        const { name } = await client.request<{ name: string }>('GET', at);
+        if (confirm.trim() !== name) throw new InletError(400, 'confirmation_mismatch', `Refusing to continue. This brand is "${name}", but the confirmation said "${confirm.trim()}". Read it first, then pass its name exactly.`);
+        return json(await client.request('DELETE', at));
+      }),
+  );
+
+  server.registerTool(
     'list_email_media',
     {
       title: 'List the files of the email library',
@@ -272,6 +290,17 @@ export function registerEmailContentTools(server: McpServer, client: InletClient
         const query = new URLSearchParams({ ...(search ? { q: search } : {}), ...(limit === undefined ? {} : { limit: String(limit) }), ...(cursor ? { cursor } : {}) }).toString();
         return json(await client.request('GET', path(id, `/media${query && `?${query}`}`)));
       }),
+  );
+
+  server.registerTool(
+    'update_email_media',
+    {
+      title: 'Rename a file of the email library, or say what it shows',
+      description: 'Pass what changes. The alternative text is what somebody who does not see the image reads: a logo uses this one, and an image in a content keeps the text written there. The address does not change.',
+      inputSchema: { emailDatabaseId, mediaId: z.string(), filename: z.string().min(1).max(200).optional(), alternativeText: z.string().max(500).optional() },
+      annotations: { ...write, idempotentHint: true },
+    },
+    async ({ emailDatabaseId: id, mediaId, ...body }) => guard(async () => json(await client.request('PATCH', path(id, `/media/${one(mediaId)}`), body))),
   );
 
   server.registerTool(

@@ -596,6 +596,17 @@ describe('slack notifications', () => {
     }
   });
 
+  it('gives up on an answer holding a null character, which PostgreSQL stores nowhere, and goes on with the rest', async () => {
+    await enable();
+    slack.reply = () => ({ status: 400, body: 'in\u0000valid' });
+    for (let n = 0; n < 2; n += 1) {
+      const intent = await createIntent(h, ctx.publishableKey, ctx.databaseId);
+      await finalize(h, ctx.publishableKey, ctx.databaseId, intent, { formVersion: ctx.version, answers: referenceAnswers(f) });
+    }
+    expect(await runNotificationBatch(h.ctx, { paceMs: 0 })).toBe(0);
+    expect((await queue()).map(({ status, lastError }) => [status, lastError])).toEqual([['failed', 'http 400: invalid'], ['failed', 'http 400: invalid']]);
+  });
+
   it('gives up after the attempt ceiling and says so in the failed count', async () => {
     await enable();
     slack.reply = () => ({ status: 503, body: 'unavailable' });

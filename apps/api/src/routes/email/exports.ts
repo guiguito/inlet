@@ -14,7 +14,7 @@ import { databaseIdParam, errorsFor } from '../schemas.js';
 /** Exports (Email PRD EM-143, EM-005, 7.1). Viewer or above, as the matrix of 7.2 has every export. */
 
 const exportParam = databaseIdParam.extend({ what: z.enum(EXPORTS).describe('`contacts` with their lists and consent; `suppressions` with who left which list; `messages` of one sending; `templates`; `report`, the figures of one sending or label.') });
-const sending = z.string().min(1).max(100).optional().describe('For `messages`, needed: the ID of a template, of a list for its confirmations, of an issue or a campaign. For `report`: that, `inline`, or a label.');
+const sending = z.string().min(1).max(100).optional().describe('For `messages`, needed: the ID of a template, of a list for its confirmations, of an issue or a campaign, or `inline` for transactional messages without a template. For `report`: the same, or a label.');
 const kind = z.enum(REPORT_KINDS).optional().describe('For `report`, needed.');
 
 const send = (reply: FastifyReply, name: string, format: 'csv' | 'json', text: AsyncGenerator<string>) =>

@@ -25,17 +25,16 @@ journeys, the rows of Appendix B, the defects, what is not proven, and the sente
 | Email Delivery, section 6 | 30 | 25 |  |  |  | 5 |  |  |
 | Email Content, section 6 | 25 | 15 |  |  |  | 9 |  | 1 |
 | Foundations, section 14, read for Email | 20 | 19 |  |  |  |  | 1 |  |
-| Requirements EM-001 to EM-157 | 101 | 92 | 2 | 3 |  | 4 |  |  |
+| Requirements EM-001 to EM-157 | 101 | 94 | 2 | 1 |  | 4 |  |  |
 | Requirements EM-200 to EM-297 | 80 | 70 |  |  |  | 10 |  |  |
-| Requirements EM-400 to EM-455, EM-464 | 38 | 34 | 1 | 2 |  |  |  | 1 |
-| Foundations rows (FD, FR, 12.2) | 30 | 29 |  | 1 |  |  |  |  |
+| Requirements EM-400 to EM-455, EM-464 | 38 | 35 | 1 | 1 |  |  |  | 1 |
+| Foundations rows (FD, FR, 12.2) | 30 | 30 |  |  |  |  |  |  |
 | Business rules, section 10 | 12 | 11 |  |  |  | 1 |  |  |
 | Non-functional, section 11 | 27 | 26 |  |  |  | 1 |  |  |
 
-Nothing fails. The partial rows are of three kinds: two lines of the interface no browser test reads (EM-005, EM-406), left to the
-reviews of pieces 15 and 16 that were still running; a few operations without an MCP tool, which need a decision (EM-154, FD-021); and
-a sentence of the PRD that the code departs from on purpose (EM-018). EM-404 is partial because nobody has read a message in the five
-mail clients yet.
+Nothing fails. Two rows are partial: a sentence of the PRD that the code departs from on purpose (EM-018), and EM-404, because nobody has read a
+message in the five mail clients yet. Piece 17d closed the others, marked **[17d]**: two lines of the interface no browser test read (EM-005,
+EM-406), and the operations without an MCP tool (EM-154, FD-021).
 
 **New evidence.** What is marked **[17b]** was written for this audit:
 
@@ -45,6 +44,7 @@ mail clients yet.
 | `apps/api/test/integration/email-acceptance-gaps.test.ts` | 27 tests of what no test asserted, found by reading each requirement against its evidence |
 | `apps/api/test/integration/email-acceptance-kill.test.ts` | The whole server killed in the middle of a campaign, with the real Amazon SES and Resend adapters on local fakes of the providers |
 | `e2e/api/email-acceptance.spec.ts` | Journeys 5.7 (what of it exists) and 5.8 against the running server |
+| `e2e/ui/email-gaps.spec.ts` **[17d]** | The line on 30 to 60 days in the deletion dialog, and a picture added by paste |
 
 `INLET_ACCEPTANCE_FULL=1` runs three of these with the figures of the criteria themselves (`CONTRIBUTING.md`).
 
@@ -274,7 +274,7 @@ The bullets that name only responses, forms or submissions have nothing of Email
 | EM-002 no optional service | pass | — | `databases.test` "is listed by the health probe, whatever the event store (EM-002, FD-015)"; `reports.test` "says what would enable the detail that needs the event store (EM-105)"; the email suites run without ClickHouse (DP5) |
 | EM-003 settings | pass; cap, quiet hours, linked analytics database: R11, replies: R12 | `databases.ts` `updateEmailDatabase` | `databases.test` "changes each, records what EM-120 names with its actor, and repeats without a trace"; "gives each role its rows, whether held on the project or on the database"; "lets a key change what 7.2 leaves it, turn key sending off and lower a limit, and nothing that loosens" |
 | EM-004 deletion | pass; newsletters in the impact: R11 | `databases.ts` `deleteEmailDatabase`, `removals.ts` | `databases.test` "of the %s leaves nothing in any table, purges the files, and spares the neighbour", "states its impact: …"; links: `public-pages.test` "stops with its email database, at once (EM-004)", `tracking.test` "works whatever retention has deleted, and stops with the email database (EM-253, EM-004)"; `delivery.test` "sends nothing of a deleted database, whose rows are still there"; `event-store.test` "goes with its email database, …" |
-| EM-005 refused, and what the warning says | partial (interface) | `sendings.ts`, `EMAIL_DELETION_NOTICE`, `settings.tsx` | Refusal, for the database and its project: `databases.test` "is refused while a sending is in progress, …" (409 `email_sending_in_progress`); the 60 days: "states its impact: …" (`unsubscribeLinksUntil`). **[17b]** `acceptance-gaps.test` "warns before a deletion that links stop working and what the export holds and does not (EM-005)" (the two sentences, in the API's notice). Uncovered: the dialog's line on 30 to 60 days (`settings.tsx`), which no browser test reads |
+| EM-005 refused, and what the warning says | pass | `sendings.ts`, `EMAIL_DELETION_NOTICE`, `settings.tsx` | Refusal, for the database and its project: `databases.test` "is refused while a sending is in progress, …" (409 `email_sending_in_progress`); the 60 days: "states its impact: …" (`unsubscribeLinksUntil`). **[17b]** `acceptance-gaps.test` "warns before a deletion that links stop working and what the export holds and does not (EM-005)" (the two sentences, in the API's notice). **[17d]** the dialog's line on 30 to 60 days and its date: `e2e/ui/email-gaps.spec.ts` "the deletion dialog says until when unsubscribe links are required, once marketing was sent in the last 60 days (EM-005)", on staged figures |
 | EM-006 nothing deleted at the provider | pass | `databases.ts` `emailDeletionImpact`, `domains.ts` | `databases.test` "states its impact: …" (`remainsAtProvider`: domain and queue); `domains.test` "is deleted here alone, and not while something sends with it (EM-006)"; `ses.test` "names what a set-up that was refused half-way left at AWS, …" |
 | EM-007 limits | fixed; newsletters: R11, active flows: R12 | `env.ts`, `takePlace` in `contacts.ts`, `lists.ts`, `segments.ts`, `domains.ts`, `imports.ts` | `email_limit_reached` for contacts (`contacts.test`), lists, two at once (`consent.test`), segments (`segments.test`), lines of a file (`imports.test`), the 101st domain (`domains.test`). The operator could not change the bound on sending domains, a constant: `INLET_EMAIL_DOMAINS_MAX` now (section 9, defect 2). **[17b]** `acceptance-gaps.test` "limits a key by the hour, and holds an email database to the domains the operator allows (EM-079, EM-007, FD-032)" |
 | EM-010 a contact | pass | `schema-email.ts`, `contacts.ts` | `contacts.test` "updates one contact when …"; `delivery.test` "remembers when a contact was last written to, except by the test connection (EM-010, EM-202)" |
@@ -372,7 +372,7 @@ The bullets that name only responses, forms or submissions have nothing of Email
 | EM-151 exact number | pass for confirmations; plans of waves and a grown audience later (R11) | `sending-to-many.ts` (`assertRecipientCount`) | K4 |
 | EM-152 tests of a key | pass | `test-messages.ts` | `transactional.test` "go from a key to members of the project only, and to fifty people a day in all" (403 for a stranger, with key sending **off**). **[17b]** `acceptance-gaps.test` "a key sends tests to members of the project only, with key sending on too (EM-152)" |
 | EM-153 automatic messages | later (R11), but confirmations | `subscriptions-confirmation.ts` | The only automatic message is a confirmation, which counts toward EM-079: K1b. The two limits are stored, bounded and said to set nothing yet (`databases.test`; the page) |
-| EM-154 a tool for each operation | partial: needs a decision | `apps/mcp/src/email-*.ts` | **[17b]** `acceptance.test` "lists the tools of 8.3 that are due and no other, and an agent calls each of them" (70 tools, each called once through `/v1/mcp`). **Without a tool**, and not in 8.3 either, though a key may call the route: `DELETE /brands/{id}`, `PATCH /media/{id}`, `POST /preflight`, `PUT /domains/{id}/return-path`, `POST /connections/{id}/import-suppressions`, `GET /hold`, `GET /link-domain`, `GET /labels`, `POST /segments/{id}/duplicate`, and `sendConfirmations` when an import starts. Amendment 2 of section 11 |
+| EM-154 a tool for each operation | pass | `apps/mcp/src/email-*.ts` | **[17d]** `acceptance.test` "lists the tools of 8.3 that are due and no other, an agent calls each of them, and together they reach every route a key may call (EM-154, FD-021)": 73 tools, each called through `/v1/mcp`; the requests they make are read as routes of the OpenAPI document, and every route the matrix allows a key is reached but ten, each named in the test with its reason (section 6) |
 | EM-155 the list follows the project | pass | `apps/mcp/src/email-listing.ts` | `mcp/email-tools` "shows only the two that lead to an email database until the project has one, and decides again at each listing"; "builds each request, and the answer to a creation says to list the tools again" |
 | EM-156 annotations, data marked | pass | the tool files | `mcp/email-audience-tools`, `-content-`, `-domain-`, `-message-`, `-people-`, `-report-`, `-webhook-tools` (`readOnlyHint`, `destructiveHint`; the bulk edit and the publication of a confirmation message, which can write to many, are destructive); "mark what people outside the team wrote as data (EM-156)" |
 | EM-157 prompts | pass for "audit deliverability"; the three others later (R11) | `apps/mcp/src/email-report-tools.ts` | `mcp/email-report-tools` "names tools that exist, none that sends, and ends before any send"; `reports.test` "serves the prompt that audits deliverability over HTTP too, and its tools answer (EM-157)" |
@@ -476,7 +476,7 @@ Paths are under `apps/api/src/services/email/` unless they say otherwise.
 | EM-403 the blocks | pass | `shared/blocks.ts`, `compile.ts`, `html.ts` | `unit/email-markdown.test` "reads the forms of Appendix A"; `unit/email-render.test` "%j" (inline styles); raw HTML: `unit/email-html.test` "takes the safe subset as written", "refuses what would break out of its place: %s". The question block: Release 12 (EM-664) |
 | EM-404 layout | partial: not verifiable here | `shared/compile.ts`, `parts.ts` | 600 pixels, preheader, dark styles, phone, language and direction, legible button: `unit/email-render.test`, group "EM-404, Email PRD section 11: layout". The reading in the five mail clients: N16b |
 | EM-405 autosave, revisions | pass | `routes/email/templates.ts`, `services/email/templates.ts`; `apps/web/…/draft.tsx` (`SAVE_AFTER_MS = 1_500`) | N14; `content.test` "never hands the new revision to somebody who has not seen what it holds (EM-405)". Compare, keep a copy, leave: `e2e/ui/email-messages.spec.ts` "two people write one template…"; nothing created before it is asked for: "writes a template from nothing…" |
-| EM-406 the block editor | partial (interface) | `apps/web/…/block-editor.tsx`, `lib/email-blocks.ts` | `e2e/ui/email-messages.spec.ts` "drags a block, cuts a text at the cursor, pastes paragraphs and pictures", "writes, moves, duplicates, deletes and undoes with the keyboard alone", "moving blocks reaches every place…"; an image by drop with its alternative text: "writes a template from nothing…". An image by **paste** is implemented and tested by nothing, whatever the first title says. Left to the review of piece 16 |
+| EM-406 the block editor | pass | `apps/web/…/block-editor.tsx`, `lib/email-blocks.ts` | `e2e/ui/email-messages.spec.ts` "drags a block, cuts a text at the cursor, pastes paragraphs and pictures", "writes, moves, duplicates, deletes and undoes with the keyboard alone", "moving blocks reaches every place…"; an image by drop with its alternative text: "writes a template from nothing…". **[17d]** an image by paste, through the browser's clipboard: `e2e/ui/email-gaps.spec.ts` "a picture pasted in the editor goes after the block with the cursor, with its alternative text (EM-406)" |
 | EM-407 every problem with its place | pass | `shared/tags.ts`, `compile.ts`; `services/email/content.ts` | N3c (`en.subject` line 1 column 6, `fr.blocks.0.text`); `unit/email-tags.test` "gives the place of a problem, in the edition and in its text"; `unit/email-render.test` "stops at a hundred, however many there are" |
 | EM-408 links | pass | `shared/links.ts` | N4, N12; `unit/email-render.test` "refuses the address %j", "leaves the link out as text in any other message", "keeps an international name, and encodes what an address cannot hold", "writes to a mailbox and calls a number" |
 | EM-409 512 KiB, 1 MB | pass | `shared/blocks.ts` (`CONTENT_LIMITS`) | `unit/email-markdown.test` "bounds a body at 512 KiB (EM-409)" (524,288 bytes taken, one more refused); `unit/email-render.test` "refuses compiled HTML over 1 MB (EM-409)" |
@@ -526,7 +526,7 @@ flows, are of Releases 11 and 12. No route, table or screen of theirs exists.
 | FD-008 impact in the type's units | pass | `services/email/databases.ts` (`emailDeletionImpact`) | `databases.test` "states its impact: contacts, messages, what stays at the provider and until when links are owed"; `e2e/ui/email.spec.ts` (the dialog's words) |
 | FD-009 ClickHouse optional | pass | `services/email/event-store.ts`, `app.ts` | F12; `reports.test` "says what would enable the detail that needs the event store (EM-105)" (409 `analytics_not_enabled`, naming the profile) |
 | FD-015 cross-origin | pass | `app.ts` (the list of open routes), `/v1/health` | `email` is in `/v1/health` with and without a store: `databases.test` "is listed by the health probe, whatever the event store (EM-002, FD-015)"; the preference centre sends no origin: `public-pages.test`. **[17b]** `acceptance-gaps.test` "answers no other origin: neither the routes of an email database, nor a provider’s address, nor a public page (FD-015)" |
-| FD-021 one tool per operation | partial: needs a decision | `apps/mcp/src/email-*-tools.ts` | Tools through the real endpoint: `content.test` "is worked by an agent over MCP: a starter, an edit, a check, a preview, a publication (EM-154)". Operations a key has and the interface offers, **without a tool**: delete a brand, change a file's name or alternative text, set a domain's return path, read a provider's suppression list again, run the pre-flight of a content, list the labels, copy a segment. See EM-154 |
+| FD-021 one tool per operation | pass | `apps/mcp/src/email-*-tools.ts` | See EM-154. `content.test` "is worked by an agent over MCP: a starter, an edit, a check, a preview, a publication (EM-154)" |
 | FD-022 echo before destroying | pass | `apps/mcp/src/email-*-tools.ts` | `apps/mcp/test/email-tools.test` "deletes only when the exact name is echoed (FD-022)", and the same in `email-content-tools`, `email-people-tools`, `email-audience-tools`, `email-domain-tools`, `email-webhook-tools`: no `DELETE` leaves on a mismatch |
 | FD-023 the stable code | pass | `apps/mcp/src/client.ts` | `apps/mcp/test/client.test` "surfaces the stable error code from the body (FD-023)"; email codes in `content.test` ("stale_revision", "confirmation_mismatch") and `mcp.test` ("insufficient_scope") |
 | FD-024 no binary | pass | — | `apps/mcp/test/email-content-tools.test` "are named as email tools, and say which read, write and destroy (EM-156); none uploads (FD-024)" |
@@ -693,11 +693,26 @@ nothing new (7.2)".
 
 ## 6. The MCP tools of 8.3
 
-`acceptance.test` "lists the tools of 8.3 that are due and no other, and an agent calls each of them". The names are read from section 8.3 of the PRD: 117, of which 70 are due. The list of `/v1/mcp` is exactly those 70, each says
+`acceptance.test` "lists the tools of 8.3 that are due and no other, an agent calls each of them, and together they reach every route a key may call (EM-154, FD-021)". The names are read from section 8.3 of the PRD, with the
+three of piece 17d until the amendment of section 11 is applied: 120, of which 73 are due. The list of `/v1/mcp` is exactly those 73, each says
 whether it reads or destroys, and an agent calls every one of them with success. A project without an email database is shown two. The
 shared tools for members, invitations, notifications, the impact of a deletion and the erasure take an `eml_` ID, and the erasure an
 address. The prompt "audit deliverability" is served over HTTP too (`reports.test` "serves the prompt that audits deliverability over HTTP
 too, and its tools answer (EM-157)").
+
+**No route is forgotten.** The same test reads each request the tools make as a route of the OpenAPI document. Every route the matrix of section 4 allows a key is reached
+by a call that succeeded, or is in the test's list `WITHOUT_TOOL`; a new route is in neither and fails it, and so does a line of the list that a tool reaches. The list:
+
+| Route | Why it has no tool |
+| --- | --- |
+| `POST /media` | An upload (FD-024) |
+| `POST /content/convert` | Between Markdown and blocks, for the editor; tools write and read Markdown |
+| `GET /providers` | The forms of a credential, which only a signed-in Admin gives |
+| `PATCH /contacts/{contactId}` | `upsert_email_contacts` changes the same fields |
+| `GET /v1/projects/{projectId}/email-contacts` | For the pages of the other capabilities; `find_email_contact` finds by user ID |
+| `GET /export/{what}` | `export_email_data` reads the same export a page at a time |
+| `GET /messages/{messageId}/events` | `get_email_message` answers with them |
+| `GET /connections/{connectionId}`, `GET /senders/{senderId}`, `GET /warmups/{warmupId}` | The tool that lists them holds each whole |
 
 The 47 that wait are listed nowhere:
 
@@ -766,7 +781,7 @@ The 47 that wait are listed nowhere:
 | Outbound webhooks, nine events, signing, test | 10; the events of sendings 11, of flows 12 | EM-130 to EM-132, FD-034 |
 | Dashboard | 10; sendings 11 | EM-104 |
 | REST v1 and its OpenAPI document | 10 | Sections 4 and 5 |
-| 64 MCP tools, 3 resources, 4 prompts | 10: 70 tools and one prompt; 11 and 12: the rest | Section 6 |
+| 64 MCP tools, 3 resources, 4 prompts | 10: 73 tools and one prompt; 11 and 12: the rest | Section 6 |
 | Bootstrap key from the environment, mock mode | 10 | EM-202, EM-204: the test connection; DP4b |
 
 ## 9. Defects found and fixed
@@ -788,8 +803,7 @@ Not a defect of the code: `docs/DECISIONS.md` 37.5 said that the kill test kills
 - Docker: the bundled stack started and restarted, with and without the `analytics` profile (F11, DP5), and the restore procedure as an operator runs it (DP3d).
 - Journey 5.1 in a browser against the real SES account.
 
-**The interface beyond the browser tests that exist.** The reviews of pieces 15 and 16 were running. Two claims have no browser test: the line on 30 to 60 days in the dialog that deletes an email database (EM-005), and a picture
-added by paste (EM-406). Release 11 shows itself nowhere as a feature; it is named where a team would look for it: the purposes of a template (EM-420, "come with a later release"), what the marketing stream is for, and the limits of
+**The interface beyond the browser tests that exist.** The two claims that had no browser test, the line on 30 to 60 days (EM-005) and a picture added by paste (EM-406), have one since piece 17d. Release 11 shows itself nowhere as a feature; it is named where a team would look for it: the purposes of a template (EM-420, "come with a later release"), what the marketing stream is for, and the limits of
 automatic messages under Keys and agents, which the page says do nothing yet.
 
 **With real providers**
@@ -802,23 +816,21 @@ automatic messages under Keys and agents, which the page says do nothing yet.
 - The words of the 18 languages read by a fluent person (EM-455). They are all offered, while section 7 of the content page says that "a language that was not reviewed is not offered". One line withdraws a language.
 
 **Known limits, not defects**
-- In the minute after thousands of contacts are written through `/contacts/batch`, before PostgreSQL has gathered statistics, counting whom a bulk action would ask to confirm can take more than 20 seconds and is answered
-  `query_limit_exceeded`. With 3,000 contacts it did; a minute later it takes 10 milliseconds. An import gathers them itself when it ends, so the usual way is not concerned.
+- **Settled [17d].** In the minute after thousands of contacts were written through `/contacts/batch`, counting whom a bulk action would ask to confirm was answered `query_limit_exceeded`. Batches and bulk
+  actions now renew the statistics of PostgreSQL as an import does: `bulk.test` "counts whom it would ask to confirm at once after thousands of contacts were written in batches".
 - Contacts created while their number is counted again may pass the bound of EM-007 by as many, which `contacts.ts` says. It is a bound on what is stored; the ceilings of a key, which had the same flaw, are fixed.
-- `/export/messages` gives the messages of a template or of a list. Those a backend sent with a content of its own have no sending to name, and `sending=inline`, which a report takes, answers an empty file.
+- **Settled [17d].** `/export/messages?sending=inline` gives the transactional messages without a template, as the report of that name counts them; it answered an empty file: `reports.test` "leaves as CSV and JSON (EM-143), and
+  refuses what it does not know".
 
 ## 11. Sentences of the PRDs that are not true, with their replacements
 
 1. **`email.md`, EM-018.** "An import whose status words are not all explained does not start, and a list named both for the whole file and by a column is refused."
    → "An import none of whose first status words is explained does not start; the line of a word that is not explained is refused and reported, because it may be an opt-out, and the interface asks for the meaning of each word it has
    seen. A list named both for the whole file and by a column is refused."
-2. **`email.md`, EM-154**, unless the tools are added. "…except those the matrix refuses to a key and the upload of a file (Foundations FD-024)."
-   → "…except those the matrix refuses to a key, the upload of a file (Foundations FD-024), and a few a person does on a page or an agent does with another tool: deleting a brand, renaming a file or changing its alternative text, choosing a
-   return path, reading a provider's suppression list again, asking for confirmations in an import, duplicating a segment, and reading the link domain, the labels in use, the figures of a restore, and the pre-flight rows of the
-   connection, the domain and the sender."
-   With it, **`foundations.md`, FD-021**: "Each capability lists its tools in its PRD, and every reading or state-changing feature its interface offers shall have a tool." → "Each capability lists its tools in its PRD, and every reading or
-   state-changing feature its interface offers shall have a tool, but those the PRD names as having none."
-   The other choice, adding tools, is one request each; deleting a brand, a file's alternative text, the pre-flight and the figures of a restore are those an agent would miss.
+2. **`email.md`, 8.3**, for the three tools piece 17d added. EM-154 and FD-021 stay as they are.
+   In **Content and newsletters**: "`list_email_media`, `delete_email_media`," → "`list_email_media`, `update_email_media`, `delete_email_media`," and "`list_email_brands`, `save_email_brand`," → "`list_email_brands`, `save_email_brand`, `delete_email_brand`,".
+   In **Delivery**: "`check_email_domain`, `remove_email_domain`," → "`check_email_domain`, `set_email_return_path`, `remove_email_domain`,".
+   Then `PROPOSED_TOOLS` leaves `email-acceptance.test.ts`; its counts are those of the amended section already.
 3. **`email.md`, 7.3.** "| `email_database_not_found`, `email_database_inaccessible` | 404, 403 | As for the other database types |"
    → "| `email_database_not_found` | 404 | No such email database, or none the caller may open. No route of this capability is a client's, so there is no `…_inaccessible` |". The code is declared in `packages/shared/src/errors.ts` and can go with it.
 4. **`email-delivery.md`, EM-246.** "when that address could not serve readers either, marketing and service messages are refused."
@@ -859,3 +871,13 @@ Run on December 24, 2026, while the reviews of pieces 15, 16 and 17a were changi
 | `npm run openapi` | `docs/openapi.json` holds `version` in `POST …/messages` |
 
 Not run by this piece: `e2e/ui`, whose screens were under review, the load tests, Docker and the live tests.
+
+Piece 17d, the same day, the same slots:
+
+| Command | Result |
+| --- | --- |
+| `npm run typecheck` in `@inlet/api`, `@inlet/mcp` and `@inlet/web` | no error |
+| `npx vitest run test/integration/email- test/integration/mcp.test.ts`, in `apps/api`, in two shards | 37 files, 737 passed |
+| `INLET_TEST_SLOT=8 npm run test:unit -w @inlet/api` | 46 files, 1,260 passed, 15 skipped |
+| `npm run test -w @inlet/mcp` | 22 files, 95 passed |
+| `INLET_TEST_SLOT=9 npx playwright test --project=api --project=ui e2e/ui/email-gaps.spec.ts e2e/api/email` | 7 passed |

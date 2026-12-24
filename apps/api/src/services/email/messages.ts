@@ -33,6 +33,8 @@ export type SendRequest = {
   to: string;
   name?: string | undefined;
   template?: string | undefined;
+  /** EM-421: of the template. The published one when left out. */
+  version?: number | undefined;
   content?: Content | undefined;
   values?: GivenValues | undefined;
   senderId?: string | undefined;
@@ -194,7 +196,7 @@ async function prepareContent(ctx: AppContext, database: EmailDatabaseRow, reque
   }
   const row = await findTemplate(ctx.db, database.id, request.template!);
   if (row.purpose !== 'transactional') throw apiError('validation_failed', `The template ${row.key} is for a ${row.purpose}. Only a transactional template sends one message.`, [{ path: 'template', code: 'wrong_purpose', message: 'Name a transactional template.' }]);
-  const { version, frozen } = await findTemplateVersion(ctx.db, row);
+  const { version, frozen } = await findTemplateVersion(ctx.db, row, request.version);
   const editions = frozen.compiled['']!;
   const language = resolveLanguage(wanted, Object.keys(editions), frozen.defaultLanguage);
   return {
@@ -260,7 +262,7 @@ async function prepareAndSend(ctx: AppContext, database: EmailDatabaseRow, princ
     const queued = await queueMessage(ctx, tx, database, {
       id, causedBy: principal, to, recipientName: request.name ?? null, contactId: contact?.id ?? null, sendingKind: 'transactional', sendingId: template?.templateId ?? null, stream: 'transactional',
       labels: request.labels ?? [], critical: request.critical ?? false, language: content.language, templateId: template?.templateId ?? null, templateVersion: template?.version ?? null,
-      content: versionId ? { versionId } : { inline: { template: content.template, sender: content.sender } },
+      content: versionId ? { versionId } : { inline: { template: content.template, sender: content.sender, ...(request.content && request.storeContent !== false ? { source: request.content } : {}) } },
       values, subject: rendered.message.subject, storeContent: request.storeContent ?? true, senderId, senderAddress: from, replyTo, sendAt,
     });
     if (queued.refusal) return { refused: { id, reason: reasonOf(queued.refusal) } };

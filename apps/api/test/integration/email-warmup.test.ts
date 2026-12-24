@@ -256,4 +256,33 @@ describe('warm-up', () => {
     expect((await plan()).sendings).toMatchObject([{ sendingId: 'cmp_1', waiting: 14 }]);
     expect((await plan()).today).toMatchObject({ sent: 10, left: 0 });
   });
+
+  it('looks again less often at messages that are all held back, and at once when a receipt comes or what holds them ends', async () => {
+    vi.useRealTimers();
+    h.cookie = await signIn(h.app, ADMIN_EMAIL, ADMIN_PASSWORD);
+    await stage(5);
+    await h.ctx.db.execute(sql`update email_domains set bulk_paused_at = now()`);
+    // As slow as beside some hundred thousand of them.
+    const inside = Delivery.prototype as unknown as { claim: (view: unknown, lane: string, wanted: number) => Promise<unknown> };
+    const real = inside.claim;
+    const lanes: string[] = [];
+    const slow = vi.spyOn(inside, 'claim').mockImplementation(async function (this: unknown, view, lane, wanted) {
+      lanes.push(lane);
+      if (lane === 'bulk') await new Promise((resolve) => setTimeout(resolve, 500));
+      return real.call(this, view, lane, wanted);
+    });
+    try {
+      const delivery = new Delivery(h.ctx);
+      for (let n = 0; n < 5; n += 1) await delivery.drain();
+      expect(lanes).toEqual(['bulk']);
+      await receipt('ada@example.com');
+      await delivery.drain();
+      expect([left(), lanes.filter((lane) => lane === 'bulk').length]).toEqual([['ada@example.com'], 1]);
+      await h.ctx.db.execute(sql`update email_domains set bulk_paused_at = null`);
+      await delivery.drain();
+      expect(left()).toEqual(places(1, 5));
+    } finally {
+      slow.mockRestore();
+    }
+  });
 });

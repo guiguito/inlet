@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createHash, randomUUID } from 'node:crypto';
+import { cutShort } from './fake-resend.js';
 
 /**
  * A local stand-in for the SES v2, SQS and SNS APIs, in the three protocols they speak, for the real AWS SDK. Its
@@ -49,7 +50,7 @@ export class FakeSes {
   private server!: http.Server;
 
   async open(port = 0): Promise<this> {
-    this.server = http.createServer((request, response) => void this.serve(request, response));
+    this.server = http.createServer((request, response) => void this.serve(request, response).catch(cutShort));
     await new Promise<void>((resolve) => this.server.listen(port, '127.0.0.1', resolve));
     this.endpoint = `http://127.0.0.1:${(this.server.address() as AddressInfo).port}`;
     return this;

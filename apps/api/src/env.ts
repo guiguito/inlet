@@ -285,6 +285,7 @@ export const OPERATOR_LIMITS = {
   emailSegmentsMax: { env: 'INLET_EMAIL_SEGMENTS_MAX', default: 200, min: 1, max: 2_000 },
   emailNewslettersMax: { env: 'INLET_EMAIL_NEWSLETTERS_MAX', default: 50, min: 1, max: 1_000 },
   emailActiveFlowsMax: { env: 'INLET_EMAIL_ACTIVE_FLOWS_MAX', default: 100, min: 1, max: 1_000 },
+  emailDomainsMax: { env: 'INLET_EMAIL_DOMAINS_MAX', default: 100, min: 1, max: 1_000 },
   /** EM-079: the transactional route, per credential. */
   emailSendPerKeyMinute: { env: 'INLET_LIMIT_EMAIL_SEND_PER_KEY_MINUTE', default: 600, min: 10, max: 100_000 },
   emailSendPerKeyHour: { env: 'INLET_LIMIT_EMAIL_SEND_PER_KEY_HOUR', default: 20_000, min: 10, max: 1_000_000 },

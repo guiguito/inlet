@@ -45,7 +45,8 @@ const sendBody = z
   .object({
     to: z.string().max(1_000).describe('One address. It need not be a contact.'),
     name: text(200).optional().describe('The recipient’s name, beside the address.'),
-    template: z.string().max(64).optional().describe('A transactional template, by its key or its ID: its published version is sent.'),
+    template: z.string().max(64).optional().describe('A transactional template, by its key or its ID: its published version is sent, or the `version` named.'),
+    version: z.int().min(1).max(2_147_483_647).optional().describe('EM-421: a published version of the template, by its number.'),
     content: contentBodySchema.optional().describe('In place of `template`: the content of this message alone, by language.'),
     values: valuesSchema.optional(),
     senderId: z.string().max(64).optional().describe('Left out: the default sender of the transactional stream, or the one the template was published with.'),
@@ -57,7 +58,8 @@ const sendBody = z
     critical: z.boolean().optional().describe('EM-073: for a message the person needs whatever they asked before, such as a security alert. It reaches an address suppressed by a complaint or by hand, and may arrive twice after an outage. Marketing sent as critical, or as transactional, breaks the law in many countries.'),
     storeContent: z.boolean().optional().describe('EM-078: false for a message that holds a secret, such as a sign-in link. Its content is deleted at its first outcome, 24 hours after it was due at the latest, and it cannot be sent again.'),
   })
-  .refine((body) => (body.template === undefined) !== (body.content === undefined), { path: ['template'], message: 'Send either template or content.' });
+  .refine((body) => (body.template === undefined) !== (body.content === undefined), { path: ['template'], message: 'Send either template or content.' })
+  .refine((body) => body.version === undefined || body.template !== undefined, { path: ['version'], message: 'A version belongs to a template.' });
 
 const sentSchema = z.object({ id: z.string().describe('Prefixed msg_.'), state: z.literal('queued'), scheduledAt: z.string().nullable(), unusedValues: z.array(z.string()).describe('The keys of `values` that the content does not read and the template does not declare: nothing is wrong with them, unless one is misspelt.') });
 const idempotencyHeaders = z.looseObject({ 'idempotency-key': z.string().optional().describe('EM-072: 1 to 256 characters. The same request with the same key, within 24 hours, answers the first answer and sends nothing more.') });

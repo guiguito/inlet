@@ -7898,3 +7898,17 @@ ignore them too, and a client that sends one more than this version knows would 
 
 **The probes read what they check against.** The routes come from the OpenAPI document, the error codes and the tools from the PRD itself:
 a route, a code or a tool that is added without its line in the test fails it. Release 11 moves the names of its tools out of `LATER_TOOLS`.
+
+**Every route a key may call is reached by a tool, and a test says so** (EM-154, FD-021). The audit found ten operations without one. Three became tools: `delete_email_brand`, `update_email_media`,
+`set_email_return_path`. The others are an argument or a part of the answer of a tool that did the same work already, because each tool in the list costs every agent that reads it: `delivery` of
+`check_email_content` for the rows of the pre-flight, `copyOf` of `save_email_segment`, `readSuppressionList` of `check_email_connection`, `sendConfirmations` of `import_email_contacts`, and the link domain, the
+labels and the figures of a restore in the answers of `list_email_domains`, `list_email_attributes` and `get_email_database`. The acceptance test reads every request the tools make as a route of the
+OpenAPI document; one that no tool reaches needs a line with its reason. Rejected: comparing the paths written in the sources of the tools, which proves neither that they are asked for nor that they answer.
+
+**`import_email_contacts` is annotated as destructive**, all of it, since an annotation belongs to a tool and not to a call, and a call may write to many people (EM-156). A client that asks before such a tool
+now asks for the upload too. Rejected: a tool of its own for an import that asks, which would repeat its twelve arguments.
+
+**Batches and bulk actions renew the planner's statistics, as an import does.** Until PostgreSQL has gathered them, up to a minute later, it plans for the tables as they were and compares every contact with every
+other: 3,000 new contacts took a count past its 20 seconds. `contactsWritten` renews them once 1,000 contacts and a tenth of the table were written, which is autovacuum's own share, so that a
+million contacts sent a thousand at a time do not pay for a thousand analyses. A table that is being vacuumed is left alone, and a failure is logged and changes no answer. Rejected: writing that one count so
+that its plan depends on nothing, which was tried and works, but leaves the filter by tag, the segments and every later query with the same fault.

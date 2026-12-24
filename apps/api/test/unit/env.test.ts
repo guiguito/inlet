@@ -164,6 +164,7 @@ describe('the email operator limits', () => {
       emailSegmentsMax: 200,
       emailNewslettersMax: 50,
       emailActiveFlowsMax: 100,
+      emailDomainsMax: 100,
       emailSendPerKeyMinute: 600,
       emailSendPerKeyHour: 20_000,
       emailKeyAddressesPerDayDefault: 10_000,

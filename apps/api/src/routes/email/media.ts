@@ -3,6 +3,7 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { sanitizeText } from '@inlet/shared';
 import type { AppContext } from '../../context.js';
 import { apiError } from '../../lib/errors.js';
+import { readUpload } from '../../lib/multipart.js';
 import { requireEmailDatabase } from '../../services/access.js';
 import { deleteMedia, listMedia, openMedia, readMedia, updateMedia, uploadMedia } from '../../services/email/media.js';
 import { requireManagementPrincipal } from '../../services/principal.js';
@@ -74,25 +75,9 @@ export function emailMediaRoutes(ctx: AppContext): FastifyPluginAsyncZod {
       async (request, reply) => {
         const principal = await requireManagementPrincipal(ctx, request);
         const { database } = await requireEmailDatabase(ctx.db, principal, request.params.databaseId, 'creator');
-        if (!request.isMultipart()) throw apiError('unsupported_media_type', 'Send the file as multipart/form-data, in a part named file.');
-        let source: Buffer | undefined;
-        let filename = '';
-        let alternative = '';
-        try {
-          for await (const part of request.parts()) {
-            if (part.type === 'file') {
-              // Read in any case: a part left unread would hold the request open.
-              const bytes = await part.toBuffer();
-              if (part.fieldname === 'file') [source, filename] = [bytes, part.filename ?? ''];
-            } else if (part.fieldname === 'alternativeText') alternative = String(part.value);
-          }
-        } catch (error) {
-          // A limit passed has its status. A form cut short, without a boundary or with a second file has none.
-          if ((error as { statusCode?: number }).statusCode !== undefined) throw error;
-          throw apiError('validation_failed', 'That form could not be read. Send one complete multipart/form-data body, with one file in it.', [{ path: 'file', code: 'unreadable', message: 'Send one file.' }]);
-        }
+        const { file: source, filename, fields } = await readUpload(request);
         if (!source) throw apiError('validation_failed', 'Send the image in a part named file.', [{ path: 'file', code: 'required', message: 'file is required.' }]);
-        const alt = alternativeText.safeParse(alternative);
+        const alt = alternativeText.safeParse(fields.get('alternativeText') ?? '');
         if (!alt.success) throw apiError('validation_failed', 'An alternative text has at most 500 characters.', [{ path: 'alternativeText', code: 'too_big', message: 'At most 500 characters.' }]);
         return reply.code(201).send(await uploadMedia(ctx, database, principal, { source, filename, alternativeText: alt.data }));
       },

@@ -58,6 +58,7 @@ const READS: [string, string, SQL][] = [
   ['messages past theirs (EM-140)', 'email_messages_log_idx', messagesDue(D, { messageMonths: 13 })],
   ['settled batches of a week ago', 'email_send_batches_db_idx', sql`select id from email_send_batches where email_database_id = ${D} and first_attempt_at < now() and resolve_at is null order by first_attempt_at limit 5000`],
   ['content a request asked not to keep (EM-078)', 'email_messages_secret_content_idx', sql`select id from email_messages where content_removed_at is null and not store_content and coalesce(scheduled_at, created_at) < now() - interval '24 hours' order by coalesce(scheduled_at, created_at) limit 1000`],
+  ['the newest activity of a config database (RC-058)', 'config_activity_db_idx', sql`select * from config_activity where config_database_id = 'cfg_1' and id < 900 order by id desc limit 51`],
   ['events to copy (EM-107)', 'email_message_events_default_recorded_at_idx', sql`select id from email_message_events where not copied_to_event_store order by recorded_at limit 1000`],
 ];
 

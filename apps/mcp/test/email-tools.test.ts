@@ -17,7 +17,7 @@ let close: (() => Promise<void>) | undefined;
 afterEach(() => close?.());
 
 /** `databases` is read at each request, so a test can change what the project holds. */
-async function connect(project: { databases: { id: string; name: string }[]; down?: boolean }) {
+async function connect(project: { databases: { id: string; name: string }[]; down?: boolean; held?: boolean }) {
   const calls: Call[] = [];
   const server = createServer({
     baseUrl: 'http://inlet.test',
@@ -28,7 +28,8 @@ async function connect(project: { databases: { id: string; name: string }[]; dow
       if (project.down) return new Response('{"error":{"code":"internal_error","message":"down"}}', { status: 500 });
       if (path === '/v1/projects') return Response.json([{ id: 'prj_1' }]);
       if (path === '/v1/projects/prj_1/email-databases' && (init?.method ?? 'GET') === 'GET') return Response.json(project.databases);
-      if (path === '/v1/email-databases/eml_1') return Response.json({ id: 'eml_1', name: 'Harbour mail' });
+      if (path === '/v1/email-databases/eml_1') return Response.json({ id: 'eml_1', name: 'Harbour mail', hold: project.held ? { label: 'x' } : null });
+      if (path === '/v1/email-databases/eml_1/hold') return Response.json({ held: true, waiting: { inDoubt: 2 } });
       return Response.json({ ok: true });
     },
   });
@@ -105,6 +106,15 @@ describe('the email database tools', () => {
     ]);
     // A key cannot turn key sending on, so the tool does not offer it.
     expect((await call('update_email_database', { emailDatabaseId: 'eml_1', keySending: true })).isError).toBe(true);
+  });
+
+  it('says what waits under the hold of a restore, and asks for it then alone', async () => {
+    const held = await connect({ ...project, held: true });
+    expect((await held.call('get_email_database', { emailDatabaseId: 'eml_1' })).text).toContain('"inDoubt": 2');
+    await close?.();
+    const { calls, call } = await connect(project);
+    await call('get_email_database', { emailDatabaseId: 'eml_1' });
+    expect(calls.map(({ path }) => path)).toEqual(['/v1/email-databases/eml_1']);
   });
 
   it('deletes only when the exact name is echoed (FD-022)', async () => {

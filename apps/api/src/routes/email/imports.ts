@@ -4,6 +4,7 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import type { AppContext } from '../../context.js';
 import { emailImportKindEnum, emailImportStateEnum } from '../../db/schema.js';
 import { apiError } from '../../lib/errors.js';
+import { fromForm } from '../../lib/multipart.js';
 import { requireEmailDatabase } from '../../services/access.js';
 import { SEPARATORS } from '../../services/email/import-csv.js';
 import { importColumnSchema, importStartSchema } from '../../services/email/import-map.js';
@@ -82,10 +83,16 @@ export function emailImportRoutes(ctx: AppContext): FastifyPluginAsyncZod {
           if (!body.success) throw body.error.issues[0]?.code === 'too_big' ? apiError('payload_too_large', 'Send a text of more than 10 MB as a file.') : required();
           return reply.code(201).send(await uploadImport(ctx, database, principal, { ...request.query, source: Readable.from([Buffer.from(body.data.csv, 'utf8')]), filename: body.data.filename ?? null }));
         }
-        for await (const part of request.parts({ limits: { fileSize: IMPORT_MAX_BYTES + 1, files: 1 } })) {
+        const parts = request.parts({ limits: { fileSize: IMPORT_MAX_BYTES + 1, files: 1 } });
+        for await (const part of fromForm(parts)) {
           if (part.type !== 'file') continue;
           if (part.fieldname !== 'file') break;
-          return reply.code(201).send(await uploadImport(ctx, database, principal, { ...request.query, source: part.file, filename: part.filename || null }));
+          // The file ends with the form, so that a second one is refused before the first is kept.
+          const whole = async function* () {
+            yield* part.file;
+            for await (const more of parts) void more;
+          };
+          return reply.code(201).send(await uploadImport(ctx, database, principal, { ...request.query, source: fromForm(whole()), filename: part.filename || null }));
         }
         throw required();
       },

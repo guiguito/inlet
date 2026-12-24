@@ -54,11 +54,15 @@ export function registerEmailTools(server: McpServer, client: InletClient): void
     {
       title: 'Read an email database',
       description:
-        'Its settings in force, with the bounds and maximums this deployment allows. `keySending` false means this server can write to one person at a time and cannot cause mail to many (EM-150).',
+        'Its settings in force, with the bounds and maximums this deployment allows. `keySending` false means this server can write to one person at a time and cannot cause mail to many (EM-150). `hold` not null: it was restored from a backup, and nothing leaves until a signed-in Admin releases it. It then holds what they have to know: what waits, what is in doubt, and since when opt-outs are lost.',
       inputSchema: { emailDatabaseId },
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
-    async ({ emailDatabaseId: id }) => guard(async () => json(await client.request('GET', `/v1/email-databases/${id}`))),
+    async ({ emailDatabaseId: id }) =>
+      guard(async () => {
+        const database = await client.request<{ hold: unknown }>('GET', `/v1/email-databases/${id}`);
+        return json(database.hold ? { ...database, hold: await client.request('GET', `/v1/email-databases/${id}/hold`) } : database);
+      }),
   );
 
   server.registerTool(

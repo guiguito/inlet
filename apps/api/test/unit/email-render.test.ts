@@ -293,6 +293,12 @@ describe('EM-404, Email PRD section 11: layout', () => {
     expect(html).toMatch(/\[if mso\]><table role="presentation" width="600"/);
   });
 
+  it('breaks a word wider than the message, such as an address written out, in place of widening the message', () => {
+    const { html } = render(full, {}, { kind: 'marketing' });
+    // A table grows with what cannot be broken, past the width of a phone. The rule is inherited from the two cells that hold every text.
+    expect(html!.match(/<td class="i-(?:sf i-pd|mu)"[^>]*;word-break:break-word">/g)).toHaveLength(2);
+  });
+
   it('keeps every text legible, whatever the brand', () => {
     for (const accent of ['#FFFF00', '#C2410C', '#777777', '#000000', '#FFFFFF']) {
       for (const surface of ['#FFFFFF', '#000000', '#808080']) {

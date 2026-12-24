@@ -1449,7 +1449,7 @@ CREATE INDEX "analytics_incidents_db_opened_idx" ON "analytics_incidents" USING 
 CREATE INDEX "analytics_pending_erasures_key_idx" ON "analytics_pending_erasures" USING btree ("database_key");--> statement-breakpoint
 CREATE INDEX "attachments_intent_idx" ON "attachments" USING btree ("submission_intent_id");--> statement-breakpoint
 CREATE INDEX "attachments_submission_idx" ON "attachments" USING btree ("submission_id");--> statement-breakpoint
-CREATE INDEX "config_activity_db_created_idx" ON "config_activity" USING btree ("config_database_id","created_at" DESC NULLS LAST,"id" DESC NULLS LAST);--> statement-breakpoint
+CREATE INDEX "config_activity_db_idx" ON "config_activity" USING btree ("config_database_id","id");--> statement-breakpoint
 CREATE INDEX "config_database_memberships_user_idx" ON "config_database_memberships" USING btree ("user_id");--> statement-breakpoint
 CREATE INDEX "config_databases_project_idx" ON "config_databases" USING btree ("project_id");--> statement-breakpoint
 CREATE INDEX "crash_database_memberships_user_idx" ON "crash_database_memberships" USING btree ("user_id");--> statement-breakpoint

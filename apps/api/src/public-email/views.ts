@@ -1,4 +1,4 @@
-import { formatDate, formatList, languageDirection, WORDS_LANGUAGES, wordsFor, type Brand, type Words, type WordsLanguage } from '@inlet/shared/email';
+import { fillWords, formatDate, formatList, formatMinutes, languageDirection, WORDS_LANGUAGES, wordsFor, type Brand, type Words, type WordsLanguage } from '@inlet/shared/email';
 import type { EmailContactRow, EmailDatabaseRow, EmailListRow } from '../db/schema.js';
 import { listWords } from '../services/email/subscriptions-confirmation.js';
 import type { ShownList } from './acts.js';
@@ -18,8 +18,12 @@ export const namesOf = (lists: readonly EmailListRow[], database: EmailDatabaseR
 const page = ({ language, brand }: Look, title: string, body: Html, more: Partial<Page> = {}): Page => ({ language, brand, title, body: html`<h1>${title}</h1>
 ${body}`, ...more });
 
-export const problem = (look: Look, which: 'invalidLink' | 'tooMany' | 'failed', status: number): Page =>
+export const problem = (look: Look, which: 'invalidLink' | 'failed', status: number): Page =>
   page(look, look.words.errors[`${which}Title`], html`<p>${look.words.errors[`${which}Body`]}</p>`, { status });
+
+/** How long to wait: a minute, or as many as it takes. */
+const waiting = ({ words: { errors }, language }: Look, seconds: number): string => (seconds <= 60 ? errors.tooManyBody : fillWords(errors.tooManyWait, { time: formatMinutes(Math.ceil(seconds / 60), language) }));
+export const tooMany = (look: Look, seconds: number): Page => page(look, look.words.errors.tooManyTitle, html`<p>${waiting(look, seconds)}</p>`, { status: 429 });
 
 // --- Unsubscribing ------------------------------------------------------------------------
 
@@ -62,6 +66,8 @@ type Preferences = {
   sender: string;
   saved?: boolean;
   failed?: boolean;
+  /** Seconds, when only a part of the form was saved: the page shows which. */
+  wait?: number;
 };
 
 const was = (name: string, value: string) => html`<input type="hidden" name="was.${name}" value="${value}">`;
@@ -70,7 +76,7 @@ const was = (name: string, value: string) => html`<input type="hidden" name="was
  * EM-040. Each choice carries what the page showed, so that only what the person touched is saved. A link whose
  * address is nobody's any more shows no name, no list and no address: it can only leave everything.
  */
-export function preferences(look: Look, { database, contact, lists, sender, saved, failed }: Preferences): Page {
+export function preferences(look: Look, { database, contact, lists, sender, saved, failed, wait }: Preferences): Page {
   const { words, language } = look;
   const { preferencesPage: p } = words;
   const leaveAll = html`<h2>${p.leaveAllTitle}</h2>
@@ -91,7 +97,7 @@ ${own.description ? html`<small${as}>${own.description}</small>` : null}${state 
   // The one messages come in, whatever the browser asked this page for.
   const known = wordsFor(contact.language ?? database.defaultLanguage).language;
   return page(look, p.title, html`<p>${say(p.intro, { email: contact.address })}</p>
-${saved ? html`<p class="status" role="status">${p.saved}</p>` : null}${failed ? html`<p class="status" role="alert">${words.errors.failedTitle} ${words.errors.failedBody}</p>` : null}
+${saved ? html`<p class="status" role="status">${p.saved}</p>` : null}${failed ? html`<p class="status" role="alert">${words.errors.failedTitle} ${words.errors.failedBody}</p>` : null}${wait ? html`<p class="status" role="alert">${words.errors.tooManyTitle} ${waiting(look, wait)}</p>` : null}
 <form method="post">${act('save')}
 ${lists.length === 0 ? null : html`<fieldset><legend>${p.listsTitle}</legend><div class="choices">${lists.map(row)}</div></fieldset>`}
 <fieldset><legend>${p.pauseTitle}</legend>${was('pause', paused ? 'keep' : 'none')}

@@ -24,8 +24,6 @@ import { grouped } from './suppressions.js';
  * whether a domain is verified. Inlet never deletes one there: other applications of the account may send with it.
  */
 
-/** Not in the PRD: each is looked at every day for as long as it is there. */
-export const DOMAINS_MAX = 100;
 const FIRST_AGAIN_S = 60;
 const LAST_AGAIN_S = 6 * 3_600;
 const DAILY_S = 24 * 3_600;
@@ -165,7 +163,7 @@ export async function addDomain(ctx: AppContext, database: EmailDatabaseRow, pri
   const name = readDomainName(input.domain);
   const connection = await findConnection(ctx.db, database.id, input.connectionId);
   const operations = operationsOf(ctx, connection);
-  await assertRoom(ctx.db, database.id, connection.id, name);
+  await assertRoom(ctx, ctx.db, database.id, connection.id, name);
   let answer: Told;
   try {
     answer = await told(() => operations.read({ name, providerId: null }, callSignal()));
@@ -175,7 +173,7 @@ export async function addDomain(ctx: AppContext, database: EmailDatabaseRow, pri
   }
   const id = await ctx.db.transaction(async (tx) => {
     await lockEmailDatabase(tx, database.id, 'no key update');
-    await assertRoom(tx, database.id, connection.id, name);
+    await assertRoom(ctx, tx, database.id, connection.id, name);
     await findConnection(tx, database.id, connection.id);
     const [made] = await tx.insert(emailDomains).values({ id: newId('emailDomain'), emailDatabaseId: database.id, connectionId: connection.id, name }).onConflictDoNothing().returning({ id: emailDomains.id });
     if (made) await recordEmailActivity(tx, { databaseId: database.id, kind: 'domain_added', principal, subjectId: made.id, details: { name, connectionId: connection.id } });
@@ -187,9 +185,10 @@ export async function addDomain(ctx: AppContext, database: EmailDatabaseRow, pri
   return readDomain(ctx, database.id, id);
 }
 
-async function assertRoom(db: Db, databaseId: string, connectionId: string, name: string): Promise<void> {
+async function assertRoom(ctx: AppContext, db: Db, databaseId: string, connectionId: string, name: string): Promise<void> {
+  const max = ctx.env.limits.emailDomainsMax;
   const rows = await db.select({ connectionId: emailDomains.connectionId, name: emailDomains.name }).from(emailDomains).where(eq(emailDomains.emailDatabaseId, databaseId));
-  if (rows.length >= DOMAINS_MAX && !rows.some((row) => row.connectionId === connectionId && row.name === name)) throw apiError('email_limit_reached', `An email database has at most ${DOMAINS_MAX} domains. Delete one that is not used.`);
+  if (rows.length >= max && !rows.some((row) => row.connectionId === connectionId && row.name === name)) throw apiError('email_limit_reached', `This email database holds ${max} domain${max === 1 ? '' : 's'}, the most this deployment allows (INLET_EMAIL_DOMAINS_MAX). Delete one that is not used.`);
 }
 
 /** EM-287: a return path under the domain, or `null` for the provider's own. Its records come with the answer. */

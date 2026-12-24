@@ -60,7 +60,7 @@ describe('raster images', () => {
 
   it('refuses what is no image, too many pixels, and animations but GIF', async () => {
     expect(await refusal(notAnImage())).toContain('unsupported_image_format');
-    expect(await refusal(Buffer.alloc(0))).toContain('upload_failed');
+    expect(await refusal(Buffer.alloc(0))).toContain('unsupported_image_format');
     expect(await refusal(await oversizedPixels())).toContain('image_too_many_pixels');
     // A header that claims 50,000 by 50,000 costs nothing: it is refused before a pixel is decoded.
     const bomb = Buffer.from(await png(10, 10));

@@ -203,35 +203,44 @@ export class NotAccepted extends Error {}
 
 const only = <T extends string>(value: string | null, allowed: readonly T[]): T | null => allowed.find((one) => one === value) ?? null;
 
+/** What a form of the preference centre changes, or null when it was not touched: each choice comes with what the page showed. */
+const touched = (form: URLSearchParams, name: string): string | null => {
+  const value = form.get(name);
+  return value === null || value === (form.get(`was.${name}`) ?? '') ? null : value;
+};
+/** The lists a form ticks, or unticks. */
+const listsOf = (form: URLSearchParams, ticked: boolean): string[] =>
+  [...form.keys()].flatMap((name) => (name.startsWith('was.list.') && (form.get(name) === '1') !== ticked && form.has(name.slice(4)) === ticked ? [name.slice(9)] : []));
+export const leavesList = (form: URLSearchParams): boolean => listsOf(form, false).length > 0;
+/** Whether it joins a list or agrees to tracking: what a link may do so many times in an hour. */
+export const asksBack = (form: URLSearchParams): boolean => touched(form, 'tracking') === 'granted' || listsOf(form, true).length > 0;
+export const onlyLeaves = (form: URLSearchParams): boolean => leavesList(form) && !asksBack(form) && ['first_name', 'language', 'pause', 'tracking'].every((name) => touched(form, name) === null);
+
 /**
- * Saves what the person touched and nothing else: each choice comes with what the page showed (`was.…`), so a
- * page opened yesterday, or in another window, undoes nothing done since.
+ * Saves what the person touched and nothing else, so a page opened yesterday, or in another window, undoes nothing done
+ * since. Past a limit, a part of it: `taking` joins no list and agrees to nothing, `leaving` leaves lists alone. A list
+ * is left in any case.
  */
-export async function savePreferences(ctx: AppContext, open: OpenLink, form: URLSearchParams, proofOf: (wording?: string) => Proof, trackingWords: string): Promise<void> {
+export async function savePreferences(ctx: AppContext, open: OpenLink, form: URLSearchParams, part: 'all' | 'taking' | 'leaving', proofOf: (wording?: string) => Proof, trackingWords: string): Promise<void> {
   const { database, link } = open;
   if (link.test) return;
-  const touched = (name: string): string | null => {
-    const value = form.get(name);
-    return value === null || value === (form.get(`was.${name}`) ?? '') ? null : value;
-  };
-  const name = touched('first_name');
+  const chosen = (name: string): string | null => (part === 'leaving' ? null : touched(form, name));
+  const name = chosen('first_name');
   const firstName = name === null ? undefined : contactNameSchema.safeParse(name);
-  const language = touched('language');
+  const language = chosen('language');
   if (firstName?.success === false || (language !== null && !(WORDS_LANGUAGES as string[]).includes(language))) throw new NotAccepted();
-  const pause = only(touched('pause'), ['none', '30', '90']);
-  const tracking = only(touched('tracking'), ['granted', 'refused']);
+  const pause = only(chosen('pause'), ['none', '30', '90']);
+  const tracking = only(chosen('tracking'), part === 'all' ? ['granted', 'refused'] : ['refused']);
+  const [joined, dropped] = [new Set(listsOf(form, true)), new Set(listsOf(form, false))];
 
   await acting(ctx, open, async (tx, contact) => {
     if (!contact) return;
     let left = false;
     for (const { list, state } of await shownLists(tx, database, contact)) {
-      const was = form.get(`was.list.${list.id}`);
-      const wanted = form.has(`list.${list.id}`);
-      if (was === null || wanted === (was === '1')) continue;
       const people = { database, contact, list, proof: proofOf() };
       // On a private list the team had asked them, and the address is theirs: that is the answer.
-      if (wanted && (list.public || state === 'pending')) await personJoins(tx, { ...people, alone: true });
-      else if (!wanted) left = (await personLeaves(tx, people)) || left;
+      if (joined.has(list.id) && part === 'all' && (list.public || state === 'pending')) await personJoins(tx, { ...people, alone: true });
+      else if (dropped.has(list.id)) left = (await personLeaves(tx, people)) || left;
     }
     if (tracking) await chooseTracking(tx, contact, tracking, proofOf(trackingWords));
     const set = {

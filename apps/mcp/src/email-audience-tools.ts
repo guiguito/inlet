@@ -6,8 +6,8 @@ import { data } from './email-people-tools.js';
 import { emailDatabaseId, guard, json } from './email-tools.js';
 
 /**
- * Many contacts at once (Email PRD 8.3, piece 6): segments, bulk changes, imports and exports. Nothing
- * here sends a message. Addresses go in bodies only, as in the other tools about people.
+ * Many contacts at once (Email PRD 8.3, piece 6): segments, bulk changes, imports and exports. Nothing here
+ * sends a message but confirmations asked for by name (EM-024). Addresses go in bodies only, as in the other tools about people.
  */
 
 const segmentId = z.string().describe('The segment’s identifier, like seg_4k2m9x7q1v0b.');
@@ -57,11 +57,16 @@ export function registerEmailAudienceTools(server: McpServer, client: InletClien
     'save_email_segment',
     {
       title: 'Create or change a segment',
-      description: 'Without segmentId, creates one: `name` and `definition` are needed. With it, changes only what is passed; `definition` replaces the whole of it. Read list_email_attributes and list_email_lists first: a rule on an attribute or a list that does not exist is refused.',
-      inputSchema: { emailDatabaseId, segmentId: segmentId.optional(), name: z.string().optional(), description: z.string().optional(), definition: definition.optional() },
+      description: 'Without segmentId, creates one: `name` and `definition` are needed, or `copyOf` alone, to change afterwards. With it, changes only what is passed; `definition` replaces the whole of it. Read list_email_attributes and list_email_lists first: a rule on an attribute or a list that does not exist is refused.',
+      inputSchema: { emailDatabaseId, segmentId: segmentId.optional(), copyOf: z.string().optional().describe('The ID of a segment to duplicate.'), name: z.string().optional(), description: z.string().optional(), definition: definition.optional() },
       annotations: writes,
     },
-    async ({ emailDatabaseId: id, segmentId: one, ...body }) => guard(async () => json(one === undefined ? await client.request('POST', at(id, '/segments'), body) : await client.request('PATCH', at(id, `/segments/${one}`), body))),
+    async ({ emailDatabaseId: id, segmentId: one, copyOf, ...body }) =>
+      guard(async () => {
+        if (copyOf === undefined) return json(one === undefined ? await client.request('POST', at(id, '/segments'), body) : await client.request('PATCH', at(id, `/segments/${one}`), body));
+        if (one !== undefined || Object.values(body).some((value) => value !== undefined)) throw new InletError(400, 'validation_failed', 'Pass copyOf alone. Then change the copy with its own ID as segmentId.');
+        return json(await client.request('POST', at(id, `/segments/${copyOf}/duplicate`)));
+      }),
   );
 
   server.registerTool(
@@ -115,7 +120,7 @@ export function registerEmailAudienceTools(server: McpServer, client: InletClien
     {
       title: 'Import contacts or suppressions from CSV',
       description:
-        'In two calls. First pass `csv`, the rows as text with a header, under 1 MB: nothing is written, and `preview.columns` shows what each column seems to be. Show the user that mapping. Then pass importId to start, with `columns` when the proposal is wrong, and follow it with get_email_import. Subscribing to `list` needs `consent`, where these people agreed, in the user’s words: ask for it, never invent it. Where nobody can say, import without `list`, then have bulk_edit_email_contacts ask them to confirm. A person who left or is suppressed is never subscribed. No message is sent, no address changes, and an empty cell changes nothing. A larger file is uploaded in the interface.',
+        'In two calls. First pass `csv`, the rows as text with a header, under 1 MB: nothing is written, and `preview.columns` shows what each column seems to be. Show the user that mapping. Then pass importId to start, with `columns` when the proposal is wrong, and follow it with get_email_import. Subscribing to `list` needs `consent`, where these people agreed, in the user’s words: ask for it, never invent it. Where nobody can say, `sendConfirmations` asks each of them by message instead, which is a sending to many: it needs key sending (key_sending_disabled otherwise), and the exact number as confirmRecipientCount. Left out, recipient_count_mismatch gives the number and nothing starts: tell the user, and repeat it once they agree. Nothing else sends a message. A person who left or is suppressed is never subscribed or asked, no address changes, and an empty cell changes nothing. A larger file is uploaded in the interface.',
       inputSchema: {
         emailDatabaseId,
         csv: z.string().optional().describe('The first call.'),
@@ -127,12 +132,15 @@ export function registerEmailAudienceTools(server: McpServer, client: InletClien
           .describe('All the columns to import. The proposal when left out.'),
         list: z.string().optional().describe('The ID or the key of the list they join, or that the `status` column is about.'),
         consent: z.string().optional(),
+        sendConfirmations: z.boolean().optional().describe('With importId, in place of `consent`: each person receives a message and joins the list only when they confirm.'),
+        confirmRecipientCount: z.int().min(0).optional().describe('With sendConfirmations: the exact number of people who will receive a message.'),
         trackingConsent: z.string().optional().describe('Where they agreed to individual tracking, for a `tracking` column.'),
         statuses: z.record(z.string(), z.enum(['subscribed', 'unsubscribed', 'pending', 'hard_bounce', 'complaint', 'manual', 'unsubscribed_all', 'ignore'])).optional().describe('What the words of the `status` column mean, when they are not the usual ones.'),
         tags: z.array(z.string()).optional().describe('Added to every contact, so that this import can be found again.'),
         header: z.boolean().optional().describe('False when the first line is a contact.'),
       },
-      annotations: writes,
+      // It may send to many.
+      annotations: destroys,
     },
     async ({ emailDatabaseId: id, csv, kind, importId, ...start }) =>
       guard(async () => {
@@ -173,7 +181,7 @@ export function registerEmailAudienceTools(server: McpServer, client: InletClien
         emailDatabaseId,
         what: z.enum(['contacts', 'suppressions', 'messages', 'templates', 'report', 'contact']),
         contactId: z.string().optional().describe('For `contact`.'),
-        sending: z.string().optional().describe('For `messages`: the ID of a template, of a list for its confirmations. For `report`: that, `inline`, or a label.'),
+        sending: z.string().optional().describe('For `messages`: the ID of a template, of a list for its confirmations, or `inline` for transactional messages without a template. For `report`: the same, or a label.'),
         kind: z.enum(['transactional', 'confirmation', 'label']).optional().describe('For `report`.'),
         preset: z.string().optional().describe('For `report`: a range as get_email_report has them.'),
         filter: filter.optional().describe('For `contacts`.'),

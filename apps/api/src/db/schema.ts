@@ -1280,7 +1280,8 @@ export const configActivity = pgTable(
     createdAt,
   },
   (table) => [
-    index('config_activity_db_created_idx').on(table.configDatabaseId, table.createdAt.desc(), table.id.desc()),
+    // Newest first is this index read backwards. Never `.desc()`: schema-email.ts says why.
+    index('config_activity_db_idx').on(table.configDatabaseId, table.id),
     check('config_activity_one_actor', sql`num_nonnulls(${table.actorUserId}, ${table.actorCredentialId}) = 1`),
   ],
 );

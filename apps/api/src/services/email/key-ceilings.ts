@@ -14,8 +14,8 @@ import { keyNearCeiling } from './notices.js';
  *
  * The rows say who was reached; how many is counted once for each key, day and process and kept up to
  * date in memory, because counting a million rows for each message would cost more than sending it.
- * ponytail: a message whose transaction fails leaves the figure one too high; it is counted again when it
- * reaches the ceiling, at most every ten seconds. A second instance would let through as many again.
+ * ponytail: a message whose transaction fails leaves the figure one too high; it is counted again once the
+ * ceiling is reached and nobody was added for ten seconds. A second instance would let through as many again.
  */
 
 type Purpose = 'message' | 'critical';
@@ -55,6 +55,8 @@ export async function countKeyReach(ctx: AppContext, tx: Db, database: EmailData
     const known = await count(purpose);
     if (known.addresses >= ceilings[purpose]) continue;
     known.addresses += 1;
+    // Counting again waits until this one is committed, or it would be forgotten and leave room for another.
+    known.countedAt = Date.now();
     await tx.insert(emailKeyReach).values({ emailDatabaseId: database.id, day, purpose, credentialId, addressHash }).onConflictDoNothing();
     if (known.addresses >= ceilings[purpose] * NOTICE[purpose]) await keyNearCeiling(tx, { databaseId: database.id, credentialId }, { purpose, reached: known.addresses, ceiling: ceilings[purpose] });
     return;

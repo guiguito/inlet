@@ -42,6 +42,7 @@ export function registerEmailMessageTools(server: McpServer, client: InletClient
         to: z.string().describe('One address.'),
         name: z.string().optional().describe('The recipient’s name.'),
         template: z.string().optional().describe('The key or the ID of a published transactional template.'),
+        version: z.int().min(1).optional().describe('A version of the template, by its number. Left out: the published one.'),
         content: content.optional().describe('In place of a template.'),
         values,
         language: z.string().optional().describe('Left out: the contact’s, else the default.'),
@@ -153,8 +154,12 @@ export function registerEmailMessageTools(server: McpServer, client: InletClient
 
   server.registerTool(
     'check_email_connection',
-    { title: 'Check a mail connection now', description: 'Asks the provider whether the credential works, what the account may do and its quota. It happens every 15 minutes by itself; asked twice within a minute, it answers the first result.', inputSchema: { emailDatabaseId, connectionId }, annotations: { ...changes, openWorldHint: true } },
-    async ({ emailDatabaseId: id, connectionId: one }) => guard(async () => data(await client.request('POST', at(id, `/connections/${one}/check`)))),
+    { title: 'Check a mail connection now', description: 'Asks the provider whether the credential works, what the account may do and its quota. It happens every 15 minutes by itself; asked twice within a minute, it answers the first result. With readSuppressionList, the provider’s whole list of addresses it refuses is read again too, within half a minute: list_email_connections then says when, in `suppressionList`.', inputSchema: { emailDatabaseId, connectionId, readSuppressionList: z.boolean().optional().describe('What is new in it is read each day without this. Not for the test connection.') }, annotations: { ...changes, openWorldHint: true } },
+    async ({ emailDatabaseId: id, connectionId: one, readSuppressionList }) =>
+      guard(async () => {
+        if (readSuppressionList) await client.request('POST', at(id, `/connections/${one}/import-suppressions`));
+        return data(await client.request('POST', at(id, `/connections/${one}/check`)));
+      }),
   );
 
   server.registerTool(

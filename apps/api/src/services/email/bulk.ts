@@ -11,7 +11,7 @@ import { actorOf } from '../config-databases.js';
 import { recordEmailActivity } from './activity.js';
 import { requestProof } from './consent.js';
 import { contactFilterSchema, contactsMatching } from './contacts-read.js';
-import { contactTransaction } from './contacts-transaction.js';
+import { contactsWritten, contactTransaction } from './contacts-transaction.js';
 import { changeContact, contactsRemoved, removeContact, type WrittenBy } from './contacts.js';
 import { findList } from './lists.js';
 import { boundedRead } from './segment-sql.js';
@@ -196,6 +196,7 @@ export async function bulkEdit(ctx: AppContext, database: EmailDatabaseRow, prin
   }
   const last = rows[dealt - 1];
   const { finished: _, ...figures } = await record();
+  await contactsWritten(ctx, changed);
   return { contacts, recipients, started: true, ...figures, refusals, nextCursor: more && last ? cursorOf({ run: entry, began: run.began, at: last.at, id: last.id, done: done + dealt, refused: refusedBefore + refused }) : null };
 }
 

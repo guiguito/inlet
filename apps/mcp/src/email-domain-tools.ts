@@ -19,15 +19,19 @@ export function registerEmailDomainTools(server: McpServer, client: InletClient)
     'list_email_domains',
     {
       title: 'List the sending domains',
-      description: 'Each with its state at the provider and why, the DNS records to create, what public DNS says (`dns.findings`), whether it is ready for bulk mail, and what is paused. With connectionId, `account` also lists every domain that provider account has: one with added false can be brought in with add_email_domain.',
+      description: 'Each with its state at the provider and why, the DNS records to create, what public DNS says (`dns.findings`), whether it is ready for bulk mail, and what is paused. `linkDomain` is where the links, pages and images of messages are, with the DNS record and the proxy it needs, and what is wrong with it; a signed-in Admin chooses it. With connectionId, `account` lists every domain that provider account has: one with added false can be brought in with add_email_domain.',
       inputSchema: { emailDatabaseId, connectionId: z.string().optional().describe('Of one connection (list_email_connections).') },
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
     async ({ emailDatabaseId: id, connectionId }) =>
       guard(async () => {
-        if (connectionId === undefined) return data(await client.request('GET', at(id, '/domains')));
-        const [{ domains }, account] = await Promise.all([client.request<{ domains: unknown[] }>('GET', at(id, `/domains?connectionId=${encodeURIComponent(connectionId)}`)), client.request('GET', at(id, `/connections/${connectionId}/domains`))]);
-        return data({ domains, account });
+        const of = connectionId === undefined ? '' : `?connectionId=${encodeURIComponent(connectionId)}`;
+        const [{ domains }, linkDomain, account] = await Promise.all([
+          client.request<{ domains: unknown[] }>('GET', at(id, `/domains${of}`)),
+          client.request('GET', at(id, '/link-domain')),
+          connectionId === undefined ? undefined : client.request('GET', at(id, `/connections/${connectionId}/domains`)),
+        ]);
+        return data({ domains, linkDomain, account });
       }),
   );
 
@@ -46,6 +50,17 @@ export function registerEmailDomainTools(server: McpServer, client: InletClient)
     'check_email_domain',
     { title: 'Check a sending domain now', description: 'Asks the provider and public DNS. It happens by itself too, from every minute to every six hours until the domain is verified, then daily. When everything is right it ends a pause, but for one that began although the records were right: that one a person resumes, or it ends by itself in an hour or more.', inputSchema: { emailDatabaseId, domainId }, annotations: asks },
     async ({ emailDatabaseId: id, domainId: one }) => guard(async () => data(await client.request('POST', at(id, `/domains/${one}/check`)))),
+  );
+
+  server.registerTool(
+    'set_email_return_path',
+    {
+      title: 'Choose where the bounces of a sending domain go',
+      description: 'With a return path under the domain, SPF is aligned with the From address. `host` is a name that serves nothing else, such as its `suggestedReturnPath`; null goes back to the provider’s own. The answer’s `records` are what the user has to create at their DNS provider: give them exactly, then call check_email_domain.',
+      inputSchema: { emailDatabaseId, domainId, host: z.string().nullable().describe('Such as bounce.mail.example.com.') },
+      annotations: asks,
+    },
+    async ({ emailDatabaseId: id, domainId: one, host }) => guard(async () => data(await client.request('PUT', at(id, `/domains/${one}/return-path`), { host }))),
   );
 
   server.registerTool(

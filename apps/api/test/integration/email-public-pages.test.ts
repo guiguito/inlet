@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { and, eq, sql } from 'drizzle-orm';
 import { pino } from 'pino';
 import { WORDS_LANGUAGES, wordsFor } from '@inlet/shared/email';
@@ -495,7 +495,115 @@ describe('the limits of the public email pages (7.1)', () => {
       // Leaving is never refused for it.
       const leave = await linkOf(h.ctx, database, 'unsubscribe', 'ada@example.com', { listId: updates.id });
       const pressed = async (act: string) => (await press(h.app, leave, { act, reason: 'other' }, { 'x-forwarded-for': '198.51.100.7' })).statusCode;
+      // Nor is showing the page that carries the button (hub 7.1).
+      expect((await visit(h.app, leave, { 'x-forwarded-for': '198.51.100.7' })).statusCode).toBe(200);
       expect([await pressed('leave'), await pressed('undo'), await pressed('reason'), await pressed('leave')]).toEqual([200, 429, 429, 200]);
+    } finally {
+      await h.close();
+    }
+  });
+
+  it('refuses nobody who leaves from the preference centre, everything or one list, and keeps its limit for the rest of the form', async () => {
+    const { h, id, database, updates } = await setup('true');
+    try {
+      const people = emailPeople((method, path, body) => asAdmin(h, method as Method, `/v1/email-databases/${id}${path}`, body));
+      const other = (await people.list({ name: 'Offers', public: true })).id;
+      await people.upsert({ address: 'ada@example.com', firstName: 'A', subscriptions: [{ list: 'product-updates', consent: 'x' }] });
+      const url = await linkOf(h.ctx, database, 'preferences', 'ada@example.com', { listId: updates.id });
+      const from = { 'x-forwarded-for': '198.51.100.7' };
+      const now = async () => {
+        const [contact] = await h.ctx.db.select().from(emailContacts);
+        return { name: contact!.firstName, tracking: contact!.trackingChoice, lists: Object.fromEntries((await h.ctx.db.select().from(emailSubscriptions)).map(({ listId, state }) => [listId === updates.id ? 'updates' : 'other', state])) };
+      };
+      const shown = (await visit(h.app, url, from)).body;
+      while ((await visit(h.app, url, from)).statusCode !== 429);
+
+      // One list and nothing else: as if there were no limit.
+      const alone = fill(shown, 'save', { [`list.${updates.id}`]: null });
+      const left = await press(h.app, url, alone, from);
+      expect([left.statusCode, left.body.includes('Your preferences are saved.')]).toEqual([200, true]);
+      expect(await now()).toMatchObject({ name: 'A', lists: { updates: 'unsubscribed' } });
+
+      // Among other changes: it is left, the others wait, and the page shows which.
+      await h.ctx.db.update(emailSubscriptions).set({ state: 'subscribed' });
+      const mixed = await press(h.app, url, { ...alone, [`list.${other}`]: '1', first_name: 'Ada', tracking: 'granted', pause: '30' }, from);
+      expect([mixed.statusCode, mixed.headers['retry-after']]).toEqual([429, expect.stringMatching(/^\d+$/)]);
+      expect(mixed.body).toContain('role="alert">Too many requests. Wait a minute, then try again.');
+      expect(mixed.body).toContain('name="first_name" value="A"');
+      expect(await now()).toEqual({ name: 'A', tracking: 'unknown', lists: { updates: 'unsubscribed' } });
+
+      // What leaves nothing is refused as before, a name, a refusal, an undo and an act that is none.
+      for (const fields of [{ ...fill(shown, 'save'), first_name: 'Ada' }, { ...fill(shown, 'save'), tracking: 'refused' }, fill(shown, 'save'), { act: 'undo', ended: updates.id }, { act: 'reason', reason: 'other' }, { act: 'other' }]) {
+        expect((await press(h.app, url, fields, from)).statusCode, JSON.stringify(fields)).toBe(429);
+      }
+      expect(await now()).toEqual({ name: 'A', tracking: 'unknown', lists: { updates: 'unsubscribed' } });
+
+      // Everything, more often than the ceiling of the platform allows an address in a minute.
+      await h.ctx.db.update(emailSubscriptions).set({ state: 'subscribed' });
+      const statuses = new Set<number>();
+      for (let n = 0; n < 1_050; n += 50) for (const answer of await Promise.all(Array.from({ length: 50 }, () => press(h.app, url, { act: 'leave' }, from)))) statuses.add(answer.statusCode);
+      expect(statuses).toEqual(new Set([200]));
+      expect((await now()).lists).toEqual({ updates: 'unsubscribed' });
+      expect(await h.ctx.db.$count(emailOptOuts, eq(emailOptOuts.subject, 'unsubscribed_all'))).toBe(1);
+    } finally {
+      await h.close();
+    }
+  });
+
+  it('one link gives back ten times an hour, whatever the proxy; leaving is never refused, and repeated writes no record', async () => {
+    const { h, id, database, updates } = await setup('false');
+    try {
+      const people = emailPeople((method, path, body) => asAdmin(h, method as Method, `/v1/email-databases/${id}${path}`, body));
+      for (const address of ['ada@example.com', 'bea@example.com']) await people.upsert({ address, subscriptions: [{ list: 'product-updates', consent: 'x' }] });
+      const [ada] = await h.ctx.db.select().from(emailContacts).where(eq(emailContacts.addressNormalized, 'ada@example.com'));
+      const records = () => h.ctx.db.$count(emailConsentRecords, eq(emailConsentRecords.contactId, ada!.id));
+      const state = async () => (await h.ctx.db.select().from(emailSubscriptions).where(eq(emailSubscriptions.contactId, ada!.id)))[0]!.state;
+      const links = (address: string, more = {}) => Promise.all((['unsubscribe', 'preferences'] as const).map((purpose) => linkOf(h.ctx, database, purpose, address, { listId: updates.id, messageId: 'msg_1', ...more }))) as Promise<[string, string]>;
+      const [leaving, preferences] = await links('ada@example.com');
+
+      for (let n = 0; n < 10; n += 1) {
+        expect((await press(h.app, leaving, { act: 'leave' })).statusCode).toBe(200);
+        // The two links of a message are one: an undo, and the list ticked again.
+        const back = n % 2 === 0 ? await press(h.app, leaving, { act: 'undo' }) : await press(h.app, preferences, fill((await visit(h.app, preferences)).body, 'save', { [`list.${updates.id}`]: '1' }));
+        expect([back.statusCode, await state()]).toEqual([200, 'subscribed']);
+      }
+      const before = await records();
+      for (let n = 0; n < 3; n += 1) expect((await press(h.app, leaving, { act: 'leave' })).statusCode).toBe(200);
+      for (let n = 0; n < 3; n += 1) expect((await press(h.app, preferences, { act: 'leave' })).statusCode).toBe(200);
+      expect([await state(), await records()]).toEqual(['unsubscribed', before + 1]);
+
+      const refused = await press(h.app, leaving, { act: 'undo' });
+      expect([refused.statusCode, refused.body.includes('Too many requests.')]).toEqual([429, true]);
+      const seconds = Number(refused.headers['retry-after']);
+      expect(seconds).toBeGreaterThan(3_000);
+      // The true wait, in their language.
+      expect(refused.body).toContain(`Wait ${Math.ceil(seconds / 60)} minutes, then try again.`);
+      await h.ctx.db.update(emailContacts).set({ language: 'fr' }).where(eq(emailContacts.id, ada!.id));
+      expect((await press(h.app, leaving, { act: 'undo' })).body).toMatch(/Patientez \d+ minutes, puis réessayez\./);
+      await h.ctx.db.update(emailContacts).set({ language: null }).where(eq(emailContacts.id, ada!.id));
+      expect((await press(h.app, preferences, { act: 'undo', ended: updates.id })).statusCode).toBe(429);
+      // What the form refuses, and what it says of the person, is saved; what it agrees to is not.
+      const mixed = fill((await visit(h.app, preferences)).body, 'save', { [`list.${updates.id}`]: '1', tracking: 'granted', first_name: 'Ada' });
+      const part = await press(h.app, preferences, mixed);
+      expect([part.statusCode, part.headers['retry-after']]).toEqual([429, expect.stringMatching(/^3\d{3}$/)]);
+      // The page shows what was saved of it.
+      expect(part.body).toMatch(/role="alert">Too many requests\. Wait \d+ minutes, then try again\./);
+      expect(part.body).toContain('name="first_name" value="Ada"');
+      expect(part.body).not.toContain('Your preferences are saved.');
+      expect([await state(), await records()]).toEqual(['unsubscribed', before + 1]);
+      expect((await h.ctx.db.select().from(emailContacts).where(eq(emailContacts.id, ada!.id)))[0]).toMatchObject({ firstName: 'Ada', trackingChoice: ada!.trackingChoice });
+      expect((await press(h.app, preferences, fill((await visit(h.app, preferences)).body, 'save', { tracking: 'refused' }))).statusCode).toBe(200);
+
+      // Neither another message of theirs nor another person is refused for it.
+      for (const [link] of [await links('ada@example.com', { messageId: 'msg_2' }), await links('bea@example.com')]) {
+        await press(h.app, link!, { act: 'leave' });
+        expect((await press(h.app, link!, { act: 'undo' })).statusCode).toBe(200);
+      }
+
+      // An hour later it may again, whatever the time of day became.
+      const clock = vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 3_600_000);
+      expect((await press(h.app, leaving, { act: 'undo' })).statusCode).toBe(200);
+      clock.mockRestore();
     } finally {
       await h.close();
     }

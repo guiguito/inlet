@@ -1,9 +1,9 @@
 import { and, asc, eq, getTableColumns, ne, sql } from 'drizzle-orm';
-import { newId } from '@inlet/shared';
+import { isRfc3339, newId } from '@inlet/shared';
 import { blocksToMarkdown, type Content, type Edition, type MessageKind } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { emailContentVersions, emailTemplates, emailTemplateVersions, type EmailDatabaseRow, type EmailTemplateContent } from '../../db/schema.js';
+import { emailContentVersions, emailMessages, emailTemplates, emailTemplateVersions, type EmailDatabaseRow, type EmailTemplateContent } from '../../db/schema.js';
 import { canonicalJson } from '../../lib/crypto.js';
 import { ApiError, apiError } from '../../lib/errors.js';
 import type { Principal } from '../access.js';
@@ -196,18 +196,54 @@ async function freeKey(db: Db, databaseId: string, base: string): Promise<string
   return key;
 }
 
-export type TemplateCreation = TemplatePatch & { purpose?: TemplatePurpose | undefined; starter?: string | undefined };
+export type TemplateCreation = TemplatePatch & { purpose?: TemplatePurpose | undefined; starter?: string | undefined; fromMessageId?: string | undefined };
 
-/** EM-420, EM-423: a template from nothing, from content, or from a starter in the database's language. */
+/** Stand in for what the message held of its recipient, which a template never takes. */
+const EMPTY_EXAMPLE = { string: '', number: 0, boolean: false, instant: '2027-01-31T09:00:00Z' } as const;
+
+/**
+ * EM-422: what a request wrote for one message, in every language, and the values it reads with their types.
+ * What the message keeps of it goes with the rest of its content (EM-078, EM-141, EM-146), and then there is none.
+ */
+async function contentOfMessage(ctx: AppContext, database: EmailDatabaseRow, messageId: string): Promise<Pick<EmailTemplateContent, 'content' | 'values'>> {
+  const [message] = await ctx.db.select().from(emailMessages).where(and(eq(emailMessages.id, messageId), eq(emailMessages.emailDatabaseId, database.id)));
+  const no = (code: 'not_found' | 'validation_failed' | 'sending_state_conflict', why: string, words: string) => apiError(code, words, [{ path: 'fromMessageId', code: why, message: words }]);
+  if (!message) throw no('not_found', 'not_found', 'That message does not exist.');
+  if (message.sendingKind !== 'transactional') throw no('validation_failed', 'wrong_kind', 'Only a transactional message whose content came with its request makes a template.');
+  if (message.templateId !== null) {
+    const [template] = await ctx.db.select({ key: emailTemplates.key }).from(emailTemplates).where(eq(emailTemplates.id, message.templateId));
+    throw no('validation_failed', 'has_template', template ? `This message was sent with the template ${template.key} (${message.templateId}), version ${message.templateVersion}. Use that one.` : 'This message was sent with a template that was deleted since, and its content with it.');
+  }
+  if (!message.storeContent) throw no('sending_state_conflict', 'content_not_stored', 'This message was sent with storeContent false, so what it said is not kept.');
+  const source = message.inlineContent?.source;
+  if (message.contentRemovedAt !== null || !source) throw no('sending_state_conflict', 'content_removed', 'The content of this message is no longer kept.');
+
+  const { templates } = await checkEmailContent(ctx, ctx.db, database, source, { kind: 'transactional', values: 'any' });
+  const editions = Object.values(templates);
+  const needed = new Set(editions.flatMap(({ withoutFallback }) => withoutFallback));
+  const read = [...new Set(editions.flatMap(({ reads }) => reads))].filter((name) => name.startsWith('value.')).sort();
+  return {
+    content: source,
+    // As many as a template declares. Its checks name the others.
+    values: read.slice(0, 100).map((name) => {
+      const given = message.values?.[name];
+      const type = typeof given === 'number' ? 'number' : typeof given === 'boolean' ? 'boolean' : typeof given === 'string' && isRfc3339(given) ? 'instant' : 'string';
+      return { key: name.slice('value.'.length), type, required: needed.has(name), example: EMPTY_EXAMPLE[type] };
+    }),
+  };
+}
+
+/** EM-420, EM-422, EM-423: a template from nothing, from content, from a message, or from a starter in the database's language. */
 export async function createTemplate(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, input: TemplateCreation): Promise<TemplateRow> {
   const starter = input.starter === undefined ? null : starterNamed(input.starter, database.defaultLanguage);
   const name = input.name ?? starter?.name;
-  const purpose = input.purpose ?? starter?.purpose;
+  const purpose = input.purpose ?? starter?.purpose ?? (input.fromMessageId === undefined ? undefined : 'transactional');
   if (!name) throw invalid('name', 'Give the template a name.');
   if (!purpose) throw invalid('purpose', 'Say what the template is for: campaign, newsletter, flow or transactional.');
+  const sent = input.fromMessageId === undefined ? null : await contentOfMessage(ctx, database, input.fromMessageId);
   const draft: EmailTemplateContent = {
-    content: stampContent(input.content ?? starter?.content ?? emptyContent(database.defaultLanguage)),
-    values: input.values ?? starter?.values ?? [],
+    content: stampContent(sent?.content ?? input.content ?? starter?.content ?? emptyContent(database.defaultLanguage)),
+    values: sent?.values ?? input.values ?? starter?.values ?? [],
     tracking: { clicks: input.tracking?.clicks ?? false, opens: input.tracking?.opens ?? false },
   };
   assertPurpose(purpose, draft);

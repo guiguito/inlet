@@ -1094,6 +1094,13 @@ not proven. `docs/DECISIONS.md` 37.18 has the three defects found.
 - **Release 11**: every act of EM-150 joins the program (`a program that tries every way a key has`), with the limits of EM-153 beside the two ceilings. `email-acceptance-kill.test.ts` starts the whole
   server on the fakes of SES and Resend (`test/setup/server-fakes.ts`): stage a real campaign there instead of rows.
 
+### From piece 17d
+
+- **A new route that a key may call** needs, besides its row in `matrix`, a tool that reaches it, called in the test "lists the tools of 8.3 …" of `email-acceptance.test.ts`, or a line with its reason in `WITHOUT_TOOL` there.
+  Prefer an argument of a tool that does the same work already. `preflight_email_sending` of Release 11 is about a sending; the pre-flight of a content is `check_email_content` with `delivery`.
+- **Whatever writes to many contacts** ends with `contactsWritten(ctx, howMany)` (`contacts-transaction.ts`), or what is counted next may be stopped after 20 seconds. It is called after the transactions and never in one.
+- `sending=inline` means the transactional messages without a template, in the reports and in `/export/messages`.
+
 ## Loose ends for piece 17
 
 Found along the way, outside the piece that found them:

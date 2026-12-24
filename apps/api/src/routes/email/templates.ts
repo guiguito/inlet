@@ -145,10 +145,19 @@ export function emailTemplateRoutes(ctx: AppContext): FastifyPluginAsyncZod {
           tags,
           summary: 'Create a template',
           description:
-            'EM-420 to EM-423. Creator or Admin. A draft, which nothing sends until it is published. Give a `name` and a `purpose`, which does not change afterwards, or a `starter`, whose name, purpose, key and content are used where you give none. A key is made from the name when left out. `name_conflict` when the key is taken.',
+            'EM-420 to EM-423. Creator or Admin. A draft, which nothing sends until it is published. Give a `name` and a `purpose`, which does not change afterwards, or a `starter`, whose name, purpose, key and content are used where you give none. A key is made from the name when left out. `name_conflict` when the key is taken. With `fromMessageId` (EM-422), the content a request gave for one message, in each of its languages, and the names and types of the values it reads; their examples are empty, never what the recipient was sent. `sending_state_conflict` when that content is not kept.',
           params: databaseIdParam,
           querystring: bodyAsSchema,
-          body: z.object({ ...fields, purpose: purposeSchema.optional(), starter: z.enum(STARTERS.map(({ id }) => id) as [string, ...string[]]).optional() }),
+          body: z
+            .object({
+              ...fields, purpose: purposeSchema.optional(), starter: z.enum(STARTERS.map(({ id }) => id) as [string, ...string[]]).optional(),
+              fromMessageId: z.string().max(64).optional().describe('A transactional message that was sent with `content`, in place of `content`, `values` and `starter`.'),
+            })
+            .superRefine((body, context) => {
+              if (body.fromMessageId === undefined) return;
+              for (const path of ['content', 'values', 'starter'] as const) if (body[path] !== undefined) context.addIssue({ code: 'custom', path: [path], message: 'fromMessageId gives it: leave this out.' });
+              if (body.purpose !== undefined && body.purpose !== 'transactional') context.addIssue({ code: 'custom', path: ['purpose'], message: 'A template made from a message is transactional.' });
+            }),
           response: { 201: templateSchema, ...errorsFor(400, 401, 403, 404, 409, 413) },
         },
       },

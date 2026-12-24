@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { alreadySubscribedEdition, canonicalLanguage, canonicalTimezone, confirmationEdition, fillWords, formatDate, formatList, languageDirection, resolveLanguage, WORDS_LANGUAGES, wordsFor } from '@inlet/shared/email';
+import { alreadySubscribedEdition, canonicalLanguage, canonicalTimezone, confirmationEdition, fillWords, formatDate, formatList, formatMinutes, languageDirection, resolveLanguage, WORDS_LANGUAGES, wordsFor } from '@inlet/shared/email';
 import { LINKS, render } from './email-fixtures.js';
 
 function strings(value: object, path = ''): Array<[string, string]> {
@@ -46,6 +46,10 @@ describe('EM-450: the words of 18 languages', () => {
     // "al 8" is wrong in Italian, and "all'8" would be on every other day.
     expect(until('it')).toBe('Newsletter e annunci sono in pausa fino al giorno 8 gennaio 2027.');
     expect(until('de')).toContain('bis zum 8. Januar 2027');
+  });
+
+  it.each([['en', 'Wait 55 minutes, then try again.'], ['fr', 'Patientez 55 minutes, puis réessayez.'], ['pl', 'Prosimy odczekać 55 minut i spróbować ponownie.'], ['ja', '55 分ほど待ってから、もう一度お試しください。'], ['ar', 'مدة الانتظار: 55 دقيقة. يُرجى المحاولة من جديد بعدها.']])('says a wait in %s', (language, said) => {
+    expect(fillWords(wordsFor(language).words.errors.tooManyWait, { time: formatMinutes(55, language) }).replace(/\u00a0/g, ' ')).toBe(said);
   });
 
   it('keeps French punctuation on the line of its word', () => {

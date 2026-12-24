@@ -4,6 +4,7 @@ import {
   NOTIFICATION_LIMITS,
   escapeSlackText,
   isAllowedWebhookOrigin,
+  sanitizeText,
   type ConfigChangeSummary,
   type EmailNotificationKind,
   type SlackContentLevel,
@@ -266,7 +267,8 @@ export async function sendSlackWebhook(
     return { kind: 'permanent', reason: 'unexpected_redirect' };
   }
 
-  const body = (await readBounded(response, NOTIFICATION_LIMITS.responseReadMaxBytes)).trim();
+  // Kept in `lastError`: with a null character it could not be written, and the message would be sent again for ever.
+  const body = sanitizeText(await readBounded(response, NOTIFICATION_LIMITS.responseReadMaxBytes)).trim();
 
   if (response.ok) {
     if (body === 'ok') return { kind: 'ok' };

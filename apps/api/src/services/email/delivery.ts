@@ -52,6 +52,15 @@ const callsAtOnce = (record: Capabilities, failures: number): number => {
 };
 /** How long what a lane read of its connection is used again. A pause takes effect within it (EM-229 asks for five seconds). */
 const VIEW_MS = 500;
+/**
+ * A look for marketing and service messages that found them all held back, by a pause or a warm-up, comes again after this many
+ * times what it took, so that it uses a twentieth of PostgreSQL at most however many wait; or at once, when what holds them changed.
+ *
+ * ponytail: the first message of another domain waits that long too, at most `HELD_MOST_MS`, while the others are held. An
+ * index by domain would find it, for one more entry with each message.
+ */
+const HELD_TIMES = 20;
+const HELD_MOST_MS = 30_000;
 
 export type LaneView = {
   database: EmailDatabaseRow;
@@ -86,6 +95,12 @@ const filtersOf = (view: LaneView, lane: Lane): ClaimFilter[] =>
     .map(([priority, stream]) => ({ databaseId: view.database.id, connectionId: view.connection.id, priority, assigned: view.streams.has(stream), pausedDomains: lane === 'bulk' ? [...view.paused, ...view.bulkPaused, ...view.warming] : view.paused, onlyDomains: lane === 'bulk' ? view.record.tracking.offFor : undefined }))
     // Only transactional rows are ever bound to a connection their stream does not use.
     .filter((filter) => lane === 'transactional' || filter.assigned);
+
+/** What holds back messages of the bulk lane, or null when nothing does. */
+function heldBy(view: LaneView): string | null {
+  const filters = filtersOf(view, 'bulk');
+  return filters.some(({ pausedDomains: held, onlyDomains }) => held.length > 0 || onlyDomains) ? JSON.stringify(filters) : null;
+}
 
 /** The start of the next day in UTC, when a daily quota renews. */
 export const nextUtcDay = (now = new Date()): Date => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
@@ -166,6 +181,8 @@ export class Delivery {
   private readonly probes = new Set<string>();
   /** Lanes with nothing left to claim that wait for an answer, to be woken by a message that comes meanwhile. */
   private readonly idle = new Map<string, () => void>();
+  /** Bulk lanes whose last look found every message held back: by what, and until when that is believed. */
+  private readonly held = new Map<string, { by: string; until: number }>();
   private fileBytes = 0;
   private timer: NodeJS.Timeout | null = null;
   private looking: Promise<void> | null = null;
@@ -285,6 +302,8 @@ export class Delivery {
           readAt = Date.now();
         }
         if (!view || view.gate === 'closed' || (bulk && bulkObstacles(view.record).length > 0)) return;
+        const known = bulk && underWay.size === 0 ? this.held.get(connectionId) : undefined;
+        if (known && performance.now() < known.until && known.by === heldBy(view)) return;
         const { record, connection } = view;
         const probing = view.gate === 'probe';
         if (probing && !probe) {
@@ -324,9 +343,14 @@ export class Delivery {
           continue;
         }
 
+        const asked = performance.now();
         const claim = await this.claim(view, lane, wanted);
         if (claim.rows.length === 0) {
-          if (underWay.size === 0) return;
+          if (underWay.size === 0) {
+            const by = bulk ? heldBy(view) : null;
+            if (by !== null) this.held.set(connectionId, { by, until: performance.now() + Math.min(HELD_MOST_MS, (performance.now() - asked) * HELD_TIMES) });
+            return;
+          }
           // Not the answer alone: a slow one would hold back a receipt that is asked for meanwhile.
           await answerOrMessage();
           continue;

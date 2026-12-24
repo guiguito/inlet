@@ -25,7 +25,7 @@ import { apiError, ApiError } from '../../lib/errors.js';
 import type { Principal } from '../access.js';
 import { recordEmailActivity } from './activity.js';
 import { chooseTracking, requestProof, type Proof } from './consent.js';
-import { announce, contactTransaction, countDay, lockAddress } from './contacts-transaction.js';
+import { announce, contactsWritten, contactTransaction, countDay, lockAddress } from './contacts-transaction.js';
 import { findList } from './lists.js';
 import { assertConfirmations, wouldBeAsked } from './sending-to-many.js';
 import { personLeaves, subscribe, subscriptionChanged, takeBackOptOuts, takeOff, type SubscriptionState } from './subscriptions.js';
@@ -405,7 +405,10 @@ export async function upsertContacts(ctx: AppContext, database: EmailDatabaseRow
     }
     counts[results.at(-1)!.outcome] += 1;
   }
-  if (counts.created + counts.updated > 0) await contactTransaction(ctx, (tx) => recordEmailActivity(tx, { databaseId: database.id, kind: 'contacts_batch', principal, details: { ...counts, ...(confirm ? { confirmations: confirmRecipientCount } : {}) } }));
+  if (counts.created + counts.updated > 0) {
+    await contactTransaction(ctx, (tx) => recordEmailActivity(tx, { databaseId: database.id, kind: 'contacts_batch', principal, details: { ...counts, ...(confirm ? { confirmations: confirmRecipientCount } : {}) } }));
+    await contactsWritten(ctx, counts.created + counts.updated);
+  }
   return { results, counts };
 }
 

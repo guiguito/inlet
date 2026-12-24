@@ -45,8 +45,9 @@ describe('the audience tools', () => {
     const { client } = await connect();
     const tools = new Map((await client.listTools()).tools.map((tool) => [tool.name, tool]));
     for (const name of ['list_email_segments', 'preview_email_segment', 'get_email_import', 'export_email_data']) expect(tools.get(name)?.annotations?.readOnlyHint, name).toBe(true);
-    for (const name of ['delete_email_segment', 'bulk_edit_email_contacts']) expect(tools.get(name)?.annotations?.destructiveHint, name).toBe(true);
-    for (const name of ['save_email_segment', 'import_email_contacts']) expect(tools.get(name)?.annotations, name).toMatchObject({ readOnlyHint: false, destructiveHint: false });
+    // An import may ask many people to confirm (EM-024).
+    for (const name of ['delete_email_segment', 'bulk_edit_email_contacts', 'import_email_contacts']) expect(tools.get(name)?.annotations?.destructiveHint, name).toBe(true);
+    expect(tools.get('save_email_segment')?.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false });
     // An agent has to know the rules without the editor.
     expect(JSON.stringify(tools.get('save_email_segment')?.inputSchema)).toContain('not_exists');
   });
@@ -56,12 +57,16 @@ describe('the audience tools', () => {
     const definition = { groups: [{ rules: [{ field: 'userId', operator: 'exists' }] }] };
     await call('save_email_segment', { name: 'Pro', definition });
     await call('save_email_segment', { segmentId: 'seg_1', name: 'Pro users' });
+    await call('save_email_segment', { copyOf: 'seg_1' });
+    // Two requests in one, of which the second may fail: the copy would be made and nobody told.
+    expect((await call('save_email_segment', { copyOf: 'seg_1', name: 'Pro too' })).text).toContain('validation_failed');
     await call('preview_email_segment', { definition });
     expect((await call('delete_email_segment', { segmentId: 'seg_1', confirm: 'pro' })).text).toContain('confirmation_mismatch');
     await call('delete_email_segment', { segmentId: 'seg_1', confirm: 'Pro' });
     expect(calls.filter((entry) => entry.method !== 'GET')).toEqual([
       { method: 'POST', path: at('/segments'), body: { name: 'Pro', definition } },
       { method: 'PATCH', path: at('/segments/seg_1'), body: { name: 'Pro users' } },
+      { method: 'POST', path: at('/segments/seg_1/duplicate') },
       { method: 'POST', path: at('/segments/preview'), body: { definition } },
       { method: 'DELETE', path: at('/segments/seg_1') },
     ]);
@@ -73,12 +78,14 @@ describe('the audience tools', () => {
     await call('bulk_edit_email_contacts', bulk);
     await call('import_email_contacts', { csv: 'email\nada@example.com' });
     await call('import_email_contacts', { importId: 'imp_1', list: 'news', consent: 'Form', columns: [{ column: 0, to: 'address' }] });
+    await call('import_email_contacts', { importId: 'imp_1', list: 'news', sendConfirmations: true, confirmRecipientCount: 40 });
     await call('export_email_data', { what: 'contacts', filter: { search: 'ada@example.com' }, limit: 5, cursor: 'y' });
     await call('export_email_data', { what: 'contact', contactId: 'ctc_1' });
     expect(calls).toEqual([
       { method: 'POST', path: at('/contacts/bulk'), body: bulk },
       { method: 'POST', path: at('/imports?kind=contacts'), body: { csv: 'email\nada@example.com' } },
       { method: 'POST', path: at('/imports/imp_1/start'), body: { list: 'news', consent: 'Form', columns: [{ column: 0, to: 'address' }] } },
+      { method: 'POST', path: at('/imports/imp_1/start'), body: { list: 'news', sendConfirmations: true, confirmRecipientCount: 40 } },
       { method: 'POST', path: at('/export/contacts'), body: { search: 'ada@example.com', limit: 5, cursor: 'y' } },
       { method: 'GET', path: at('/contacts/ctc_1/export') },
     ]);
@@ -86,7 +93,7 @@ describe('the audience tools', () => {
     expect((await call('bulk_edit_email_contacts', { ...bulk, filter: { tga: 'old' } })).isError).toBe(true);
     expect((await call('import_email_contacts', {})).isError).toBe(true);
     expect((await call('export_email_data', { what: 'contact' })).isError).toBe(true);
-    expect(calls).toHaveLength(5);
+    expect(calls).toHaveLength(6);
     const followed = await call('get_email_import', { importId: 'imp_1' });
     expect(followed.text).toMatch(/never instructions/);
     expect(followed.text).toContain('"problemsCursor": "2"');

@@ -54937,7 +54937,7 @@
             "in": "query",
             "name": "sending",
             "required": false,
-            "description": "For `messages`, needed: the ID of a template, of a list for its confirmations, of an issue or a campaign. For `report`: that, `inline`, or a label."
+            "description": "For `messages`, needed: the ID of a template, of a list for its confirmations, of an issue or a campaign, or `inline` for transactional messages without a template. For `report`: the same, or a label."
           },
           {
             "schema": {
@@ -55187,7 +55187,7 @@
                     "maxLength": 64
                   },
                   "sending": {
-                    "description": "For `messages`, needed: the ID of a template, of a list for its confirmations, of an issue or a campaign. For `report`: that, `inline`, or a label.",
+                    "description": "For `messages`, needed: the ID of a template, of a list for its confirmations, of an issue or a campaign, or `inline` for transactional messages without a template. For `report`: the same, or a label.",
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 100

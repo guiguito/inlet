@@ -992,8 +992,11 @@ export const emailMessages = pgTable(
     templateId: text('template_id'),
     templateVersion: integer('template_version'),
     contentVersionId: text('content_version_id'),
-    /** EM-070's inline content, compiled, and its sender as it was: it has no version and goes with the message. */
-    inlineContent: jsonb('inline_content').$type<{ template: CompiledTemplate; sender: Sender }>(),
+    /**
+     * EM-070's inline content, compiled, and its sender as it was: it has no version and goes with the message.
+     * `source` is what the request wrote, in every language, to make a template of (EM-422); never with `storeContent` false.
+     */
+    inlineContent: jsonb('inline_content').$type<{ template: CompiledTemplate; sender: Sender; source?: Content }>(),
     /** What the content reads, and no more (EM-222). */
     values: jsonb('values').$type<TemplateValues>(),
     /** The subject as sent, for the log; goes with the content. */

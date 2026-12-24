@@ -29,7 +29,7 @@ const oversized = (width: number, height: number) => width * height > MAX_PIXELS
 const ACCEPTED = 'Send a PNG, JPEG, WebP, GIF or SVG image.';
 
 export async function processMedia(source: Buffer): Promise<MediaImage> {
-  if (source.length === 0) throw apiError('upload_failed', 'The uploaded file is empty.');
+  if (source.length === 0) throw unsupported('The uploaded file is empty.');
   if (source.length > LIMITS.imageMaxSourceBytes) throw apiError('file_too_large', `A file may be at most ${LIMITS.imageMaxSourceBytes / (1024 * 1024)} MB.`);
   // Known by its first bytes before anything decodes it: libvips would accept many formats more.
   const format = rasterFormat(source);

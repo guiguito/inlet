@@ -65,6 +65,7 @@ describe('the email message and connection tools', () => {
     await call('list_email_messages', { address: 'ada@example.com', state: 'bounced', limit: 5 });
     await call('send_email_test', { to: ['ada@example.com'], template: 'receipt', version: 2 });
     await call('check_email_connection', { connectionId: 'ecn_1' });
+    await call('check_email_connection', { connectionId: 'ecn_1', readSuppressionList: true });
     await call('pause_email_connection', { connectionId: 'ecn_1' });
     await call('send_email_diagnostic', { connectionId: 'ecn_1', email: 'ada@example.com' });
     await call('list_email_senders');
@@ -74,6 +75,8 @@ describe('the email message and connection tools', () => {
       { method: 'POST', path: at('/messages/msg_1/resend'), key: 'again' },
       { method: 'POST', path: at('/messages/search'), body: { address: 'ada@example.com', state: 'bounced', limit: 5 } },
       { method: 'POST', path: at('/tests'), body: { to: ['ada@example.com'], template: 'receipt', version: 2 } },
+      { method: 'POST', path: at('/connections/ecn_1/check') },
+      { method: 'POST', path: at('/connections/ecn_1/import-suppressions') },
       { method: 'POST', path: at('/connections/ecn_1/check') },
       { method: 'POST', path: at('/connections/ecn_1/pause') },
       { method: 'POST', path: at('/connections/ecn_1/diagnostic'), body: { email: 'ada@example.com' } },

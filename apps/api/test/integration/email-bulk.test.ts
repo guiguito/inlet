@@ -151,6 +151,18 @@ describe('email bulk actions', () => {
     expect((await h.ctx.db.execute(sql`select 1 from email_messages`)).rows).toEqual([]);
   });
 
+  it('counts whom it would ask to confirm at once after thousands of contacts were written in batches', { timeout: 60_000 }, async () => {
+    // As on a table nobody has gathered statistics of yet: autovacuum takes a minute, and without them this count was stopped after 20 seconds.
+    for (let batch = 0; batch < 3; batch += 1) {
+      const contacts = Array.from({ length: 1_000 }, (_, i) => ({ address: `p${batch}-${i}@example.com`, tags: { add: ['new'] }, subscriptions: [{ list: 'news', consent: 'Form' }] }));
+      expect((await call('POST', '/contacts/batch', { contacts })).json().counts).toMatchObject({ created: 1_000 });
+    }
+    await people.list({ name: 'More', doubleOptIn: true });
+    const began = Date.now();
+    for (const [list, recipients] of [['news', 0], ['more', 3_000]]) expect(await bulk({ filter: { tag: 'new' }, action: { do: 'subscribe', list }, sendConfirmations: true })).toMatchObject({ contacts: 3_000, recipients });
+    expect(Date.now() - began).toBeLessThan(5_000);
+  });
+
   it('acts on a segment, and leaves asking for confirmations for later', async () => {
     await fill(2);
     await fill(1, 'vip');

@@ -20,6 +20,11 @@ export const failure = (status: number, name: string, message: string, headers: 
 /** A proxy that answers in Resend's place. */
 export const proxyPage = (status: number): Reply => ({ status, html: `<html><title>${status}</title></html>`, headers: { 'content-type': 'text/html' } });
 
+/** A server that was killed in the middle of a request: what came of it is nothing. */
+export const cutShort = (error: unknown): void => {
+  if ((error as { code?: string }).code !== 'ECONNRESET') throw error;
+};
+
 /** The published scheme: `id.timestamp.body` under the bytes after `whsec_`. */
 export function signPost(secret: string, id: string, payload: string, at = Date.now()): Record<string, string> {
   const timestamp = String(Math.floor(at / 1000));
@@ -49,7 +54,7 @@ export class FakeResend {
   private server: Server | null = null;
 
   async start(port = 0): Promise<this> {
-    this.server = createServer((request, response) => void this.handle(request, response));
+    this.server = createServer((request, response) => void this.handle(request, response).catch(cutShort));
     await new Promise<void>((resolve) => this.server!.listen(port, '127.0.0.1', resolve));
     this.origin = `http://127.0.0.1:${(this.server.address() as AddressInfo).port}`;
     return this;

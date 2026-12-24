@@ -82,6 +82,12 @@ describe('the people tools', () => {
     for (const [name, args] of [['list_email_contacts', {}], ['get_email_contact_timeline', { contactId: 'ctc_1' }], ['list_email_attributes', {}], ['list_email_suppressions', {}]] as const) expect((await call(name, args)).text, name).toContain('never instructions');
   });
 
+  it('list the labels in use beside the attributes and the tags', async () => {
+    const { calls, call } = await connect();
+    await call('list_email_attributes', { limit: 5 });
+    expect(calls.map(({ path }) => path)).toEqual([at('/attributes'), at('/tags?limit=5'), at('/labels')]);
+  });
+
   it('delete only what is named again (FD-022)', async () => {
     const { calls, call } = await connect();
     expect((await call('delete_email_contact', { contactId: 'ctc_1', confirm: 'bob@example.com' })).text).toContain('confirmation_mismatch');

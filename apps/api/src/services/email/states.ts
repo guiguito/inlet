@@ -184,8 +184,8 @@ export const dueSql = ({ databaseId, connectionId: connection, priority, assigne
  * locked`, so that two workers never take one. Nothing was attempted yet: `recordAttempt` follows, and
  * when it does not come before the lease ends, the message goes back (EM-224).
  *
- * ponytail: messages of a paused domain are read past each time. A hundred thousand of them at the head
- * of a queue cost some tens of milliseconds a second while the domain is paused.
+ * ponytail: messages of a paused domain are read past each time, a hundred thousand of them in some tens of
+ * milliseconds. Where nothing else is due, `delivery.ts` looks for marketing and service messages less often for it.
  */
 export async function claimMessages(tx: Db, filter: ClaimFilter, limit: number, leaseUntil: Date): Promise<EmailMessageRow[]> {
   const rows = await tx

@@ -11,7 +11,7 @@ import { enqueuePurge } from '../purge.js';
 import { recordEmailActivity } from './activity.js';
 import { chooseTracking, type Proof } from './consent.js';
 import { readAttributeKeys } from './contacts-read.js';
-import { contactTransaction, lockAddress } from './contacts-transaction.js';
+import { contactTransaction, lockAddress, renewStatistics } from './contacts-transaction.js';
 import { writeContact } from './contacts.js';
 import { lockEmailDatabase } from './databases.js';
 import { detectSeparator, NotUtf8, readCsv, readUtf8, type CsvRecord, type Separator } from './import-csv.js';
@@ -389,7 +389,7 @@ async function finish(ctx: AppContext, row: EmailImportRow, state: 'finished' | 
   stalled.delete(row.id);
   if (ended && row.counts.created + row.counts.updated >= ANALYZE_FROM) {
     // A segment counted before autovacuum comes by would be planned for the tables as they were.
-    await ctx.db.execute(sql`analyze email_contacts, email_contact_tags, email_subscriptions, email_consent_records, email_opt_outs, email_suppressions`);
+    await renewStatistics(ctx);
   }
 }
 

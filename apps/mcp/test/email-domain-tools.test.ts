@@ -39,7 +39,7 @@ describe('the email domain tools', () => {
     const { client } = await connect();
     const tools = new Map((await client.listTools()).tools.map((tool) => [tool.name, tool.annotations]));
     for (const name of ['list_email_domains', 'inspect_email_domain']) expect([isEmailTool(name), tools.get(name)?.readOnlyHint], name).toEqual([true, true]);
-    for (const name of ['add_email_domain', 'check_email_domain']) expect(tools.get(name), name).toMatchObject({ readOnlyHint: false, destructiveHint: false, idempotentHint: true });
+    for (const name of ['add_email_domain', 'check_email_domain', 'set_email_return_path']) expect(tools.get(name), name).toMatchObject({ readOnlyHint: false, destructiveHint: false, idempotentHint: true });
     expect(tools.get('remove_email_domain')).toMatchObject({ destructiveHint: true });
     expect([...tools.keys()].filter((name) => /link_domain|resume_email_domain/.test(name))).toEqual([]);
   });
@@ -50,8 +50,9 @@ describe('the email domain tools', () => {
     await call('list_email_domains', { connectionId: 'ecn_1' });
     await call('add_email_domain', { connectionId: 'ecn_1', domain: 'mail.example.com' });
     await call('check_email_domain', { domainId: 'edm_1' });
+    for (const host of ['bounce.mail.example.com', null]) await call('set_email_return_path', { domainId: 'edm_1', host });
     await call('inspect_email_domain', { domain: 'example.org', selectors: ['s1'] });
-    expect(calls.splice(0)).toEqual(['GET …/domains', 'GET …/domains?connectionId=ecn_1', 'GET …/connections/ecn_1/domains', 'POST …/domains {"connectionId":"ecn_1","domain":"mail.example.com"}', 'POST …/domains/edm_1/check', 'POST …/inspect-domain {"domain":"example.org","selectors":["s1"]}']);
+    expect(calls.splice(0)).toEqual(['GET …/domains', 'GET …/link-domain', 'GET …/domains?connectionId=ecn_1', 'GET …/link-domain', 'GET …/connections/ecn_1/domains', 'POST …/domains {"connectionId":"ecn_1","domain":"mail.example.com"}', 'POST …/domains/edm_1/check', 'PUT …/domains/edm_1/return-path {"host":"bounce.mail.example.com"}', 'PUT …/domains/edm_1/return-path {"host":null}', 'POST …/inspect-domain {"domain":"example.org","selectors":["s1"]}']);
     expect((await call('remove_email_domain', { domainId: 'edm_1', confirm: 'example.com' })).isError).toBe(true);
     expect(calls.splice(0)).toEqual(['GET …/domains/edm_1']);
     await call('remove_email_domain', { domainId: 'edm_1', confirm: 'mail.example.com' });

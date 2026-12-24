@@ -174,7 +174,7 @@ describe('outbound webhooks', () => {
       const { contact: { id: contactId } } = await ok('POST', '/contacts', { ...ada, firstName: 'Ada', attributes: { plan: 'secret-plan' }, subscriptions: [{ list: 'news' }, { list: 'beta' }] });
       await send();
       const person = { contactId, address: 'Ada@example.com', userId: 'user-1' };
-      const received = () => near.received.map(({ body: { event, data } }) => ({ event, data })).sort((a, b) => a.event.localeCompare(b.event));
+      const received = () => near.received.map(({ body: { event, data } }) => ({ event, data })).sort((a, b) => a.event.localeCompare(b.event) || String(a.data.address).localeCompare(String(b.data.address)));
       expect(received()).toEqual([
         { event: 'contact.created', data: { ...person, source: 'user' } },
         { event: 'subscription.confirmed', data: { ...person, listId: news.id, listKey: 'news', previousState: null, state: 'subscribed', source: 'user', viaListId: null } },

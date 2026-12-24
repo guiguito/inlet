@@ -46,7 +46,7 @@ const eventStore = createEventStore(env, log);
 const ctx: AppContext = { env, db, eventStore, storage, scanner, log, now: Date.now };
 
 if (env.INLET_MIGRATE_ON_START) {
-  await runMigrations(db);
+  await runMigrations(db, log);
   log.info('database schema is up to date');
 }
 

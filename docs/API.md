@@ -3107,7 +3107,7 @@ It is checked each time it is used, in a search, a bulk change or an export as w
 the same. A count that takes more than 20 seconds is stopped with `503 query_limit_exceeded`.
 
 **A filter an export does not know is `400 validation_failed`**: ignored, it would give everybody. The filters are for
-`contacts`, `sending` is for `messages`, and `subscription` needs `list`.
+`contacts`, `sending` is for `messages` (`inline`: transactional messages without a template), and `subscription` needs `list`.
 
 An export is streamed. If it fails half-way the connection breaks, so a JSON file that does not parse, or a download your
 client reports as incomplete, is not the whole.

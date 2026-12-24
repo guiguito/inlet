@@ -1,5 +1,5 @@
 {
-  "id": "41f163a5-c8d9-43df-a686-dc14671c810e",
+  "id": "5e64b6ef-767d-4fc5-9eb5-aca865c9e142",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -1519,8 +1519,8 @@
         }
       },
       "indexes": {
-        "config_activity_db_created_idx": {
-          "name": "config_activity_db_created_idx",
+        "config_activity_db_idx": {
+          "name": "config_activity_db_idx",
           "columns": [
             {
               "expression": "config_database_id",
@@ -1529,15 +1529,9 @@
               "nulls": "last"
             },
             {
-              "expression": "created_at",
-              "isExpression": false,
-              "asc": false,
-              "nulls": "last"
-            },
-            {
               "expression": "id",
               "isExpression": false,
-              "asc": false,
+              "asc": true,
               "nulls": "last"
             }
           ],

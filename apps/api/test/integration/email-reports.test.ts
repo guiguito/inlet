@@ -161,6 +161,16 @@ describe('email reports', () => {
       const first = (await call('POST', '/export/report', { kind: 'transactional', sending: 'inline', limit: 3 })).json();
       expect([first.items.length, first.nextCursor]).toEqual([3, '3']);
       expect((await call('POST', '/export/report', { kind: 'transactional', sending: 'inline', limit: 3, cursor: '3' })).json()).toMatchObject({ items: [{}, {}], nextCursor: null });
+      // The messages behind that report: those of no template, and not a test, which no report counts.
+      const { id: made, revision } = (await call('POST', '/templates', { key: 'order', name: 'Order', purpose: 'transactional', content: TEXT })).json();
+      await call('POST', `/templates/${made}/publish`, { revision });
+      await send('bea@gmail.com', { template: 'order' });
+      await send('cleo@gmail.com', { content: TEXT });
+      expect((await call('POST', '/tests', { to: ['admin@inlet.test'], content: TEXT })).statusCode).toBe(202);
+      const behind = (await call('GET', '/export/messages?sending=inline&format=json')).json().messages as { address: string }[];
+      expect(behind.map(({ address }) => address)).toEqual(['ada@gmail.com', 'cleo@gmail.com']);
+      const page = (await call('POST', '/export/messages', { sending: 'inline', limit: 1 })).json();
+      expect((await call('POST', '/export/messages', { sending: 'inline', limit: 1, cursor: page.nextCursor })).json()).toMatchObject({ items: [{ address: 'cleo@gmail.com' }], nextCursor: null });
       for (const path of ['/export/report', '/export/report?kind=transactional', '/export/report?kind=transactional&sending=inline&tag=x', '/export/contacts?kind=label', '/export/contacts?preset=today', '/reports/campaign/cmp_1', '/reports/transactional/inline?preset=never', '/reports/transactional/inline?from=2026-01-01', '/reports/transactional/inline?from=2026-02-30&to=2026-03-01', '/reports/transactional/inline?from=2026-02-02&to=2026-02-01', '/reports/transactional/inline?days=3', '/overview?test=true']) {
         expect((await call('GET', path)).statusCode, path).toBe(400);
       }
