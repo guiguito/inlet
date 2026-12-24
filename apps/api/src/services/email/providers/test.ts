@@ -7,8 +7,8 @@ import { PROVIDER_EVENTS, type Capabilities, type OutgoingMessage, type Outcome,
  * after a `+` is free, so that a test can have as many of each as it wants. What follows from an
  * answer or an event is decided above, as for every provider: no other code simulates one.
  *
- * ponytail: its events wait in this process, so a restart loses those not read yet, and their
- * messages stay `accepted`.
+ * ponytail: its events wait in this process, which stores them when it is stopped. A process that is
+ * killed loses those not read yet, a second's worth, and their messages stay `accepted`.
  */
 
 const HOST = '@test.inlet';

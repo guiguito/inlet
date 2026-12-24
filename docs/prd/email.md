@@ -1,7 +1,7 @@
 # Inlet — Email PRD
 
 ## Document Status
-**Status:** Specified, not built. Releases 10 to 12 (section 15).
+**Status:** Release 10 built and verified on December 24, 2026, not released yet; Releases 11 and 12 specified, not built (section 15).
 **Product:** Inlet — Email capability
 **Language:** English
 **Foundations:** Accounts, roles, keys, notification plumbing, outbound webhooks (FD-034), stored credentials (FD-035), export, deletion, deployment, brand, the project's erasure (FD-033) and MCP conventions are on the Foundations PRD and are not repeated here.
@@ -9,7 +9,7 @@
 **Sources:** the HappyMailing codebase, whose features this capability ports (Appendix B); the product-owner decisions of December 23, 2026 (section 14); the market and provider research in Appendix A.
 **Notion page:** https://app.notion.com/p/43fd33dfffca814b8f91fd0552c28418
 **Repository mirror:** `docs/prd/email.md`
-**Last revised:** December 23, 2026
+**Last revised:** December 24, 2026
 
 > **Positioning in one line.** Write to the people your signals are about. Inlet lets a team send the newsletter, the launch campaign, the onboarding flow and the receipt from its own server, through the mail provider it chooses, to people it already knows from their feedback, their crashes and their usage. It is not Mailchimp: no per-contact price, no tracking of people who did not agree to it, and no second list of who may be written to. It is not a mail server either: a provider delivers.
 

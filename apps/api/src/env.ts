@@ -195,6 +195,9 @@ const envSchema = z.object({
   INLET_DISABLE_RATE_LIMITS: bool.default(false),
 });
 
+/** FR-088: requests a minute of one key, or of one address without a key, on every route that has no limit of its own. */
+export const PLATFORM_CEILING = 1_000;
+
 /**
  * Foundations FD-032: what the deployment operator may override, and the hard limits
  * outside which a value is refused at startup. `docs/DEPLOYMENT.md` renders this table;

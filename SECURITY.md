@@ -27,7 +27,9 @@ someone else's instance. In scope:
 - Anything a respondent can put in an answer, a screenshot or a hosted form field that
   affects another user — stored cross-site scripting, Slack mention injection, header
   injection, CSV formula injection
-- Server-side request forgery through the Slack webhook allowlist
+- Server-side request forgery through the allowlists of Slack and of outbound webhooks
+- An unsubscribe, preference or confirmation link that can be forged, acts for somebody else, or shows an address;
+  an address or a link's token in a log; a mail provider's event accepted without its proof
 - Bypassing the screenshot pipeline's content checks
 - Session handling, cookie scope, invitation token handling
 
@@ -63,6 +65,8 @@ So you can tell a finding from a design choice:
 - Slack webhook URLs are checked against an origin allowlist, and respondent text is
   escaped so it cannot become a workspace mention
 - Webhook URLs, passwords and tokens are redacted from logs
+- The credentials of mail providers and the secrets of outbound webhooks are encrypted in the database (AES-256-GCM) and in
+  no answer, and the links of a message are signed with a secret of its email database
 - Rate limits on sign-in, intent creation, uploads, finalization, and every public
   hosted-form route
 - Authorization is re-checked per request against the resource's own scope, never

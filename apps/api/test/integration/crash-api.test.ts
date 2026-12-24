@@ -1,3 +1,6 @@
+import { setTimeout } from 'node:timers/promises';
+import { sql } from 'drizzle-orm';
+import pg from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { resetCrashRateLimits } from '../../src/services/crashes.js';
 import { createHarness, type Harness } from '../setup/harness.js';
@@ -114,6 +117,40 @@ describe('crash databases and ingest over HTTP', () => {
     expect(results[2]).toMatchObject({ ok: false, index: 2, error: { code: 'unknown_field' } });
     const read = await asAdmin(h, 'GET', `/v1/crash-databases/${databaseId}`);
     expect(read.json()).toMatchObject({ groupCount: 1, reportCount: 4 });
+  });
+
+  it('takes as many reports of a key as the operator allows, above the ceiling of the platform (FD-032)', async () => {
+    const more = await createHarness({ INLET_DISABLE_RATE_LIMITS: 'false', INLET_LIMIT_CRASH_PER_KEY_5M: '2000' });
+    try {
+      const project = await createProject(more);
+      const { id } = (await asAdmin(more, 'POST', `/v1/projects/${project}/crash-databases`, { name: 'Desktop app' })).json();
+      const { secret } = await createCredential(more, project, 'publishable');
+      // Refused for their shape, which costs less than a report and counts the same for the ceiling.
+      const statuses = new Set<number>();
+      for (let at = 0; at < 1_100; at += 100) for (const { statusCode } of await Promise.all(Array.from({ length: 100 }, () => withKey(more.app, secret, 'POST', `/v1/crash-databases/${id}/reports`, {})))) statuses.add(statusCode);
+      expect([...statuses]).toEqual([400]);
+    } finally {
+      await more.close();
+    }
+  });
+
+  it('leaves the connections of the pool to everything else while its reports wait for one another', async () => {
+    // Another report is being written, for as long as this holds the row.
+    const holder = new pg.Client({ connectionString: h.ctx.env.INLET_DATABASE_URL });
+    await holder.connect();
+    try {
+      await holder.query('begin');
+      await holder.query('select 1 from crash_databases where id = $1 for update', [databaseId]);
+      const reports = Array.from({ length: 30 }, (_, at) => report(envelope({ exception: { type: `Error${at}`, message: 'boom', handled: false, frames: [] } })));
+      await setTimeout(300);
+      const other = h.ctx.db.execute(sql`select 1`).then(() => 'answered');
+      expect(await Promise.race([other, setTimeout(3_000, 'waited')])).toBe('answered');
+      await holder.query('commit');
+      expect(new Set((await Promise.all(reports)).map(({ statusCode }) => statusCode))).toEqual(new Set([201]));
+      expect((await asAdmin(h, 'GET', `/v1/crash-databases/${databaseId}`)).json()).toMatchObject({ groupCount: 30, reportCount: 30 });
+    } finally {
+      await holder.end();
+    }
   });
 
   it('limits one fingerprint to ten an hour then one a minute, with Retry-After and a visible dropped count', async () => {

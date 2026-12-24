@@ -109,7 +109,7 @@ function Score({ reputation, minimum }: { reputation: Reputation; minimum: numbe
         <div className="space-y-1">
           <p className="text-lg font-semibold tracking-tight">Not enough mail to judge</p>
           <p className="max-w-[72ch] text-sm text-muted-foreground">
-            {messages === 0 ? 'Nothing has left through a provider in this time.' : `${pluralize(messages, 'message')} so far.`} From {minimum.toLocaleString()} messages there is a score. Fewer would make one complaint look like a disaster.
+            {messages === 0 ? 'No message left through a provider in this time, the last hour aside.' : `${pluralize(messages, 'message')} so far.`} From {minimum.toLocaleString()} messages there is a score. Fewer would make one complaint look like a disaster.
           </p>
         </div>
       ) : (

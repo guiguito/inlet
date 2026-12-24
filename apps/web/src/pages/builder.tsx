@@ -214,9 +214,10 @@ export function BuilderPage({ user }: { user: CurrentUser }) {
         }
       />
 
-      {draft.isLoading || definition === null ? (
+      {definition === null && !draft.error ? (
         <Skeleton className="h-72" />
-      ) : draft.error ? (
+      ) : definition === null ? (
+        // Only when it was never read: a later read that fails must not take away what somebody is writing.
         <EmptyState
           title="This draft could not be loaded"
           description={draft.error instanceof ApiError ? draft.error.message : 'Try reloading.'}

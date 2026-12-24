@@ -1,11 +1,11 @@
 # Inlet — Foundations PRD
 
 ## Document Status
-**Status:** Shipped: the platform every capability builds on, with Feedback Collection, Crash Reports, UX Analytics and Remote Config. Email is specified, with the changes it needs here: FD-034, FD-035 and the amendments that name it (section 28).
+**Status:** Shipped: the platform every capability builds on, with Feedback Collection, Crash Reports, UX Analytics and Remote Config. The first release of Email is built, with the changes it needed here, FD-034, FD-035 and the amendments that name it, and is not released yet (section 28).
 **Product:** Inlet, the self-hosted place your applications report to
 **Language:** English
 **Notion page:** https://app.notion.com/p/3ddd33dfffca813c87daf018eec9aeb4
-**Last revised:** December 23, 2026
+**Last revised:** December 24, 2026
 **Capability PRDs:** Feedback Collection · Crash Reports · UX Analytics · Remote Config · Email — subpages of this page
 **Repository mirror:** `docs/prd/foundations.md`
 
@@ -548,7 +548,7 @@ Beyond Release 4: notification destinations other than Slack, a digest instead o
 | 7.1 — Remote MCP | Foundations | The MCP tools served over Streamable HTTP at `/v1/mcp`, authenticated by a secret server key (FR-126, FR-127, FD-025) | Shipped September 22, 2026 |
 | 8 — UX Analytics | Analytics + Foundations + Crash + Feedback | Analytics databases, ingest, Overview, Events, Funnels, Cohorts, Users, data health, MCP; `inlet-sdk/analytics` with browser, node, electron and react-native entries; the shared SDK identity (FD-016); React Native adapters for crash and feedback; the ClickHouse event store behind the compose profile `analytics`. See the UX Analytics PRD | Shipped September 27, 2026 |
 | 9 — Remote Config | Config + Foundations | Config databases, parameters and conditions, draft, publish, rollback and history, preview, the fetch route, splits, country derivation, MCP; `inlet-sdk/config` with browser, node, electron and react-native entries. See the Remote Config PRD | Shipped September 27, 2026 |
-| 10 — Email | Email + Foundations | Email databases, contacts, lists and consent, suppressions, segments, templates, transactional messages, the message queue and log, the Amazon SES, Resend and test connections, domains, tracking, deliverability, outbound webhooks (FD-034), stored credentials (FD-035), MCP. See the Email PRD | Specified |
+| 10 — Email | Email + Foundations | Email databases, contacts, lists and consent, suppressions, segments, templates, transactional messages, the message queue and log, the Amazon SES, Resend and test connections, domains, tracking, deliverability, outbound webhooks (FD-034), stored credentials (FD-035), MCP. See the Email PRD | Built December 24, 2026, not released yet |
 | 11 — Newsletters and Campaigns | Email | Newsletters with public pages, campaigns in waves, tests, holdouts, custom events and goals. See the Email PRD | Specified |
 | 12 — Flows and Signals | Email + Feedback + Crash + Analytics | Flows, product events as triggers, audiences from crashes and feedback, replies and questions that become submissions. See the Email PRD | Specified |
 

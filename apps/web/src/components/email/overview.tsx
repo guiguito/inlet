@@ -147,7 +147,7 @@ function ScoreCard({ reputation }: { reputation: Overview['reputation'] }) {
       <CardContent className="space-y-3 text-sm">
         {score === null || level === null ? (
           <p>
-            <span className="font-medium">Not enough mail to judge.</span> <span className="text-muted-foreground">{messages === 0 ? 'Nothing has left through a provider.' : `${pluralize(messages, 'message')} so far.`}</span>
+            <span className="font-medium">Not enough mail to judge.</span> <span className="text-muted-foreground">{messages === 0 ? 'No message left through a provider yet, the last hour aside.' : `${pluralize(messages, 'message')} so far.`}</span>
           </p>
         ) : (
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">

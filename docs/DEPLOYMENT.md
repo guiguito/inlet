@@ -4,7 +4,8 @@ Inlet is one container plus PostgreSQL and an S3-compatible object store. There 
 build step to run on the server, no queue broker, and no separate worker process.
 Analytics, which is optional, adds one more service: ClickHouse, the event store
 (see [Analytics](#analytics)). Remote config needs nothing beyond PostgreSQL; its fetch
-route is answered from the API's memory (see [The config fetch](#the-config-fetch)).
+route is answered from the API's memory (see [The config fetch](#the-config-fetch)). Email needs an
+account at Amazon SES or Resend, added in the interface, only to deliver.
 
 - [What you need](#what-you-need)
 - [The fastest path: Docker Compose](#the-fastest-path-docker-compose)
@@ -27,12 +28,12 @@ route is answered from the API's memory (see [The config fetch](#the-config-fetc
 | --- | --- |
 | PostgreSQL | 14 or newer. Developed and tested against 18. |
 | Object storage | Any S3-compatible store that supports object tagging and lifecycle rules filtered by tag: AWS S3, RustFS, and most others. The bundled deployment includes RustFS. |
-| ClickHouse | Only for analytics: 26.8 LTS or newer. The bundled deployment includes it behind the `analytics` profile. |
+| ClickHouse | Only for analytics, and for the hourly detail of email reports: 26.8 LTS or newer. The bundled deployment includes it behind the `analytics` profile. |
 | A container runtime | Or Node.js 22+ if you would rather run it directly. |
 | TLS | Terminate it in front of Inlet. Inlet speaks plain HTTP. |
 
-Resource use is modest: the API is idle between submissions, and the two background
-workers wake on a timer. A small VM is enough for a team's feedback.
+Resource use is modest: the API is idle between requests, and its background workers wake on a
+timer. 2 vCPU and 4 GB hold the whole stack without ClickHouse.
 
 ## The fastest path: Docker Compose
 
@@ -94,7 +95,8 @@ read its [release notes](https://github.com/rustfs/rustfs/releases) and move the
 
 ## Configuration
 
-Every setting is an environment variable. Two are required and have no default.
+Every setting is an environment variable. Four are required and have no default; the bundled
+`docker-compose.yml` sets all of them but the session secret.
 
 ### Required
 
@@ -983,7 +985,7 @@ different.
 
 | | Holds | Lose it and |
 | --- | --- | --- |
-| PostgreSQL | Accounts, projects, forms and every version, responses, crash reports, config drafts, versions and reach counts, API key hashes, settings | Everything is gone |
+| PostgreSQL | Accounts, projects, forms and every version, responses, crash reports, config drafts, versions and reach counts, contacts with their consent, email templates and messages, API key hashes, settings | Everything is gone |
 | Object storage | Screenshot files, hosted form logos and the images of email messages | Responses survive with broken screenshot links, and messages already sent lose their images |
 | ClickHouse, with analytics | Analytics events and the installation records derived from them | Charts, funnels and cohorts start again from empty; everything else is untouched. See [Analytics → Backups](#backups) |
 | `INLET_SESSION_SECRET` | Nothing, but it signs sessions | Everyone is signed out |

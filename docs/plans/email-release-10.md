@@ -1,6 +1,7 @@
 # Release 10 (Email): implementation plan and handoff
 
-**Status: in progress, started December 23, 2026, on the branch `email-release-10`.** This file is
+**Status: built and verified, December 23 and 24, 2026, on the branch `email-release-10`.** What only a
+person or a live provider can show is in section 10 of `email-release-10-acceptance.md`. This file is
 the working record of the build: the order of the pieces, the decisions every piece follows, the
 seams each piece leaves for the next, and what was left out. Update it in the same change as the
 code it describes.
@@ -146,17 +147,17 @@ A piece that departs from one says so in its report and in `docs/DECISIONS.md` s
 | 4 | Templates, brands, media | Content routes (check, render, convert, reference), templates with versions and starters, brands, media and `/m/{key}`; MCP | 1, 2 | verified |
 | 5 | Delivery core | Adapter contract and its suite, registry, test adapter; connections, streams, senders; content versions; the queue, attempts, batches, outcomes, pacing; provider events and states; counters; the transactional route, idempotency, attachments, ceilings; the log; test messages; pre-flight; MCP | 3, 4 | verified |
 | 6 | Segments, bulk, import, export | Definitions, SQL, preview, engagement rules; bulk actions; CSV import with mapping and statuses; streamed exports; MCP | 3 | verified |
-| 7 | Amazon SES | The adapter, its events through SQS, set-up, domains, suppression list, checks; live test | 5 | built, to be verified |
+| 7 | Amazon SES | The adapter, its events through SQS, set-up, domains, suppression list, checks; live test | 5 | verified |
 | 8 | Resend | The adapter, batches and keys, signed webhooks, domains, suppressions, missed events; live test | 5 | verified |
-| 9 | Domains and link domain | Domain routes and checks, public DNS, inspector, link domain, incidents, the pause of EM-264 as amended (a refusal that names authentication never stops transactional mail), provider suppression import; MCP | 5 | built, to be verified |
+| 9 | Domains and link domain | Domain routes and checks, public DNS, inspector, link domain, incidents, the pause of EM-264 as amended (a refusal that names authentication never stops transactional mail), provider suppression import; MCP | 5 | verified |
 | 10 | Public pages and tracking | Unsubscribe, preference centre, confirmation and its editable message; tracked links and opens, machines, withdrawal; key sending for confirmations in bulk | 5 | verified |
 | 11 | Reports and reputation | Report by template and label, Overview, guard on the transactional stream, score, ledger, warm-up, the event-store copy; MCP | 5, 9, 10 | verified |
-| 12 | Webhooks and notifications | FD-034 with its worker; the Slack kinds of EM-123 that Release 10 raises; MCP | 5 | built, to be verified |
-| 13 | Retention, erasure, restore | EM-140 to EM-146, FD-033 with an address, `INLET_EMAIL_HOLD` | 3, 5, 10, 11, 12 | built, to be verified |
+| 12 | Webhooks and notifications | FD-034 with its worker; the Slack kinds of EM-123 that Release 10 raises; MCP | 5 | verified |
+| 13 | Retention, erasure, restore | EM-140 to EM-146, FD-033 with an address, `INLET_EMAIL_HOLD` | 3, 5, 10, 11, 12 | verified |
 | 14 | Interface: People | Contacts, a contact, Lists, Segments, Suppressions, imports | 3, 6 | verified |
 | 15 | Interface: Delivery and Settings | Health, Connections, Domains and senders, Sending limits; Tracking, Keys and agents, Webhooks; the restore release | 7 to 13 | verified |
 | 16 | Interface: Messages | Overview, Transactional, the block editor, a list's confirmation message, Templates and media, Log; the link from an analytics profile to its contact (hub 8.1) | 4, 5, 11 | verified |
-| 17 | Full verification | Every acceptance criterion against the running product, load and kill tests, Docker, live providers, the documentation, PRD status | all | |
+| 17 | Full verification | Every acceptance criterion against the running product, load and kill tests, Docker, live providers, the documentation, PRD status | all | verified: 17a the loose ends, 17b the criteria (`email-release-10-acceptance.md`), 17d the tools, 17c the running product |
 
 Pieces 1 and 2 run together, then 3 and 4, then 5 with 6; 7 to 10 and 12 follow 5 and share few files.
 
@@ -1080,8 +1081,7 @@ paused connection will have left. **The limits of automatic messages** under Key
 **A sent message as a template (EM-422)**: `fromMessageId` in `POST …/templates`, from `inlineContent.source` of the message, which goes with its content. For Release 11: an issue or a campaign keeps its own content, so take it from there;
 `contentOfMessage` (`services/email/templates.ts`) refuses their messages with `wrong_kind`.
 
-**Left out**: two people typing in one text at once, who meet at the save. The pages of the other databases still give way to an error when a second read of the database fails (`email-database.tsx` keeps the page it has): the form builder and the config editor
-hold typed text too, and deserve the same line.
+**Left out**: two people typing in one text at once, who meet at the save. The pages of the other databases gave way to an error when a second read of the database failed, the form builder and the config editor among them: settled in 17c (`e2e/ui/second-read.spec.ts`).
 
 ### From piece 17b
 
@@ -1101,6 +1101,18 @@ not proven. `docs/DECISIONS.md` 37.18 has the three defects found.
 - **Whatever writes to many contacts** ends with `contactsWritten(ctx, howMany)` (`contacts-transaction.ts`), or what is counted next may be stopped after 20 seconds. It is called after the transactions and never in one.
 - `sending=inline` means the transactional messages without a template, in the reports and in `/export/messages`.
 
+### From piece 17c
+
+`docs/DECISIONS.md` 37.19 has the reasons and the figures; the acceptance document has the rows, and section 14 what was done by hand.
+
+- **Marketing and service messages have one pace for all connections** (`BULK_MOST`, 400 a second, in `pacing.ts`): `Delivery` gives its `Bucket` to each `Pacer`. For Release 11: the time a sending will take is its number divided by the least of this, the connection's
+  rate less a tenth, and the quota. Two sendings at once share it.
+- **Load**: `scripts/email-load.mjs` stages a campaign in SQL. Once Release 11 stages one, use its route there, and measure the thirty seconds of hub 9.3.
+- **What waits for a lock should not hold a connection while it does**: the pool has ten, for everything. `inLine` in `services/crashes.ts` has the reports of one crash database wait in memory.
+- **A page of a database**: `error && !data` before the error is shown, or a later read that fails takes away what somebody is typing.
+- **A route with a limit of its own that the operator may raise** takes `config: { rateLimit: { max: Math.max(PLATFORM_CEILING, thatLimit) } }`, or the platform's ceiling comes first.
+- **`readySinceStart` says that the event store answered since the start, not that there is one**: `hasEventStore` in `event-store-reads.ts` is the question for Email.
+
 ## Loose ends for piece 17
 
 Found along the way, outside the piece that found them:
@@ -1119,8 +1131,10 @@ Found along the way, outside the piece that found them:
 - A look at the queue beside 700,000 messages that are all held back cost 80 ms to 0.9 s each second. **Settled** (17a's review, 37.17): the bulk lane comes again after twenty times what the look took (`held` in `delivery.ts`), or at once when what holds them changed.
   For Release 11: beside such a queue the first message of a sending from another domain may wait up to thirty seconds. If that is too long, `held` is what the release of a wave has to clear.
 - Hub 9.3's figures measured again on the whole product, one idle machine.
+  **Settled** (17c, 37.19): on the bundled stack held to 2 vCPU and 4 GB, every budget holds beside 300 config fetches and 30 crash reports a second, once marketing and service messages were given a pace. **Not** beside 2,000 and 100, the targets of those two tests, which do not hold together there without a campaign either. The machine was not idle: the load is beside each figure.
 - `GET /e/u/…` with a valid token is exempt from the limit per address (hub 7.1 as amended); `email-webhooks.test.ts` near line 196 sorts by event name only and is flaky.
-- Journey 5.1 once in a browser against the real SES account in its sandbox: connection, events, the diagnostic message to the simulator. **Left to the final verification.**
+  **Settled** (17a): `public-email/routes.ts` limits only the pages that are not one of these, and the test sorts by event and address.
+- Journey 5.1 once in a browser against the real SES account in its sandbox: connection, events, the diagnostic message to the simulator. **Settled** (17c, the acceptance document, section 14).
 - **Settled** (17a): a null character in Slack's answer had its message sent again each minute; the upgrade note is in `docs/DEPLOYMENT.md`, "To the release with Email".
 
 For the owner, not built: a webhook event for a changed address; the home page of somebody invited to a single database says "No projects yet".

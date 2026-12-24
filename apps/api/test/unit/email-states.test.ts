@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { figuresOf } from '../../src/services/email/counters.js';
-import { Pacer } from '../../src/services/email/pacing.js';
+import { Bucket, Pacer } from '../../src/services/email/pacing.js';
 import { bounceClassOf, isAuthenticationRefusal } from '../../src/services/email/provider-events.js';
 import { afterEvent, afterOutcome, backoffMs, eventTime, type Evidence, type MessageFacts } from '../../src/services/email/states.js';
 
@@ -181,6 +181,28 @@ describe('the pace of a connection (EM-227)', () => {
     const both = run({ messages: null, calls: 100 }, 10, { transactional: 30 });
     expect(both.transactional).toBeGreaterThanOrEqual(295);
     expect(both.transactional + both.bulk).toBeLessThanOrEqual(1_026);
+  });
+  it('holds marketing and service messages of every connection together to one pace, and no receipt to it (hub 9.3)', () => {
+    let clock = 0;
+    const together = new Bucket(400, clock);
+    const pacers = [{ messages: null, calls: null }, { messages: 5_000, calls: null }].map((rate) => {
+      const pacer = new Pacer(() => clock, together);
+      pacer.use(rate);
+      return pacer;
+    });
+    let bulk = 0;
+    for (; clock < 10_000; clock += 10) {
+      for (const pacer of pacers) {
+        const n = Math.min(pacer.room(true).messages, 200);
+        if (n > 0) pacer.take(true, { messages: n, calls: 1 });
+        bulk += n;
+      }
+    }
+    expect(bulk).toBeGreaterThan(3_900);
+    expect(bulk).toBeLessThanOrEqual(4_100);
+    expect(pacers[0]!.room(true).messages).toBeLessThan(10);
+    expect(pacers[0]!.waitMs(true)).toBeLessThan(10);
+    expect(pacers.map((pacer) => pacer.room(false).messages > 100)).toEqual([true, true]);
   });
   it('gives bulk nothing while a transactional message waits its turn, or while the provider asked to wait', async () => {
     let clock = 0;

@@ -151,6 +151,20 @@ describe('sending domains', () => {
       expect(await ok(call('PUT', `/domains/${domain}/return-path`, { host: 'bounce.mail.example.com' }))).toMatchObject({ returnPath: 'bounce.mail.example.com', suggestedReturnPath: null, records: [{}, { type: 'MX', relativeName: 'bounce.mail', priority: 10 }] });
       expect(await ok(call('PUT', `/domains/${domain}/return-path`, { host: null }))).toMatchObject({ returnPath: null });
     });
+
+    it('counts as found the SPF record a provider says nothing of, once public DNS has it right (EM-241, EM-242)', async () => {
+      // As Amazon SES, which says of its MX record whether it found it, and nothing of the other.
+      account.records = (name) => [{ type: 'TXT', name: `bounce.${name}`, value: 'v=spf1 include:spf.provider.net ~all', purpose: 'SPF of the return path', role: 'return_path', verified: null }];
+      const { id: one, records } = (await call('POST', '/domains', { connectionId: await connect(), domain: 'mail.example.com' })).json();
+      expect(records).toMatchObject([{ verified: null }]);
+      dns.set('spf.provider.net', { TXT: ['v=spf1 ip4:192.0.2.0/24 -all'] });
+      // With another sender beside it, as a domain that others write from.
+      dns.set('bounce.mail.example.com', { TXT: ['v=spf1 include:spf.provider.net ip4:198.51.100.7 ~all'] });
+      await h.ctx.db.execute(sql`update email_domains set last_check_at = now() - interval '1 minute'`);
+      const checked = (await call('POST', `/domains/${one}/check`)).json();
+      expect(checked.dns.findings.find(({ check }: { check: string }) => check === 'spf')).toMatchObject({ status: 'pass', name: 'bounce.mail.example.com' });
+      expect(checked.records).toMatchObject([{ verified: true }]);
+    });
   });
 
   it('without permission it is recorded with how to verify it, its public records are checked, and the first message taken proves it (EM-244)', async () => {

@@ -10,8 +10,9 @@ import { runEmailRemovals } from '../../src/services/email/removals.js';
 import { forgetRecipient } from '../../src/services/email/states.js';
 import { flushTracking } from '../../src/services/email/tracking.js';
 import { startEmailWorker } from '../../src/services/email/worker.js';
+import { EventStore } from '../../src/db/clickhouse.js';
 import { asAdmin, createProject } from '../setup/api.js';
-import { TEST_ENCRYPTION_KEYS, TEST_ENV } from '../setup/config.js';
+import { TEST_CLICKHOUSE_DATABASE, TEST_ENCRYPTION_KEYS, TEST_ENV } from '../setup/config.js';
 import { installFakeProvider, type FakeEvent, type FakeProvider } from '../setup/fake-provider.js';
 import { createHarness, type Harness } from '../setup/harness.js';
 import { fakeEvents, recountEvents } from '../setup/mail-events.js';
@@ -98,6 +99,26 @@ describe('the event store’s copy', () => {
     const message = (await messagesOf(h.ctx, id)).find((one) => one.addressNormalized === address)!;
     return linkOf(h.ctx, await databaseRow(h.ctx, id), 'unsubscribe', address, { listId: message.listId, sendingId: message.sendingId, messageId: message.id });
   };
+
+  it('says what would enable the detail where a store is configured that never answered, and that it is away where it did once (EM-105)', async () => {
+    // As the bundled stack without its analytics profile: the address of ClickHouse is there, and nothing answers.
+    const store = h.ctx.eventStore;
+    h.ctx.eventStore = new EventStore({ url: 'http://inlet:inlet@127.0.0.1:1', database: TEST_CLICKHOUSE_DATABASE, migrate: false, log: h.ctx.log });
+    try {
+      await send('ada@example.com');
+      await deliver(h.ctx);
+      const never = await call('GET', '/reports/transactional/inline/hours');
+      expect([never.statusCode, never.json().error.code, never.json().error.message]).toEqual([409, 'analytics_not_enabled', expect.stringContaining('docker compose --profile analytics up -d')]);
+      // Inlet restarted while its store is down: the oldest event was copied, so there is one.
+      await h.ctx.db.execute(sql`update email_message_events set copied_to_event_store = true`);
+      await send('bea@example.com');
+      await deliver(h.ctx);
+      const away = await call('GET', '/reports/transactional/inline/hours');
+      expect([away.statusCode, away.json().error.code]).toEqual([503, 'analytics_unavailable']);
+    } finally {
+      h.ctx.eventStore = store;
+    }
+  });
 
   it('is late and complete when the store was away while mail was sent and events came, each counted once', async () => {
     await proxy.cut();

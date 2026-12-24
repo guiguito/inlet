@@ -56,11 +56,11 @@ export class EventPulls {
     this.reading.set(connection.id, run);
   }
 
-  private async pull(connection: EmailConnectionRow): Promise<void> {
+  private async pull(connection: EmailConnectionRow, last = false): Promise<void> {
     const client = clientOf(this.ctx, connection);
     if (!client.pullEvents) return;
-    while (!this.stopped.signal.aborted) {
-      const { events, refused = 0, done } = await client.pullEvents(callSignal(this.stopped.signal));
+    while (last || !this.stopped.signal.aborted) {
+      const { events, refused = 0, done } = await client.pullEvents(callSignal(last ? undefined : this.stopped.signal));
       if (refused > 0) await this.ctx.db.update(emailConnections).set({ eventsRefused: sql`${emailConnections.eventsRefused} + ${refused}` }).where(eq(emailConnections.id, connection.id));
       // Stored first: what is not forgotten there comes again, and is known by its ID.
       await storeEvents(this.ctx, connection, events);
@@ -79,6 +79,10 @@ export class EventPulls {
   async stop(): Promise<void> {
     this.stopped.abort();
     await Promise.all(this.reading.values());
+    // Those that only this process holds would go with it. The next one goes on from what is stored.
+    const inMemory = [...adapters].filter(([, adapter]) => adapter.eventsInMemory).map(([provider]) => provider);
+    const rows = await this.ctx.db.select().from(emailConnections).where(and(inArray(emailConnections.provider, inMemory), inArray(emailConnections.id, openClients(this.ctx))));
+    for (const connection of rows) await this.pull(connection, true).catch((error: unknown) => this.ctx.log.warn({ error: errorName(error), connectionId: connection.id }, 'the last events of a test connection could not be kept'));
   }
 
   /**

@@ -178,8 +178,8 @@ export function AccessPanel({
             <CardTitle>Who has access</CardTitle>
             <CardDescription>
               {isProject
-                ? 'A project role applies to every feedback database in the project.'
-                : 'An assignment here overrides the project role for this feedback database only. A project Admin keeps full access and cannot be narrowed.'}
+                ? 'A project role applies to every database in the project.'
+                : 'An assignment here overrides the project role for this database only. A project Admin keeps full access and cannot be narrowed.'}
             </CardDescription>
           </div>
           {canManage ? (
@@ -266,7 +266,7 @@ export function AccessPanel({
         <CardHeader>
           <CardTitle>Invitations</CardTitle>
           <CardDescription>
-            Inlet sends no email. Create a link, then pass it on however you like. Each link
+            Create a link, then pass it on yourself: Inlet does not send it. Each link
             works once and expires after seven days.
           </CardDescription>
         </CardHeader>
@@ -368,7 +368,7 @@ export function AccessPanel({
           isProject ? (
             <>
               <p>
-                They lose access to every feedback database in {scope.name}, and any assignment
+                They lose access to every database in {scope.name}, and any assignment
                 they had inside it goes with them.
               </p>
               <p>Their account stays, so you can invite them again later.</p>
@@ -465,8 +465,8 @@ function InviteDialog({
             <DialogTitle>Invite someone to {scopeName}</DialogTitle>
             <DialogDescription>
               {isProject
-                ? 'They will reach every feedback database in this project.'
-                : 'They will reach this feedback database only.'}
+                ? 'They will reach every database in this project.'
+                : 'They will reach this database only.'}
             </DialogDescription>
           </DialogHeader>
 

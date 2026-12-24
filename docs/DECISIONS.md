@@ -1731,7 +1731,8 @@ choice with a plausible performance cost, so it was measured rather than argued:
 reports per second at 5 in flight with a 9.7 ms p95, 709 at 50 in flight, and 377 while
 eviction ran on every request past the cap. The PRD asks for 100. Reads on a database at
 its 10,000-report cap take 2 to 20 ms. The lock stays; the upsert-with-returning upgrade
-path stays documented and unbuilt.
+path stays documented and unbuilt. Since Release 10, two reports of a database at most hold a
+connection while they wait for the lock (37.19).
 
 ### 24.12 Crash ingest is the one cross-origin surface
 
@@ -7912,3 +7913,69 @@ now asks for the upload too. Rejected: a tool of its own for an import that asks
 other: 3,000 new contacts took a count past its 20 seconds. `contactsWritten` renews them once 1,000 contacts and a tenth of the table were written, which is autovacuum's own share, so that a
 million contacts sent a thousand at a time do not pay for a thousand analyses. A table that is being vacuumed is left alone, and a failure is logged and changes no answer. Rejected: writing that one count so
 that its plan depends on nothing, which was tried and works, but leaves the filter by tag, the segments and every later query with the same fault.
+
+### 37.19 The last verification: load, Docker, the real Amazon SES
+
+**Marketing and service messages leave at 400 a second at most, every connection together** (`pacing.ts`). Without a pace, as on the test connection, the reference campaign left at 1,444 a second on 2 vCPU,
+and took the processor of everything else: a receipt was answered in 138 ms at the 95th percentile beside a page of the interface a second, and in 2.3 s with 300 config fetches and 30 crash reports a second as well, which themselves took 1.3 s. Hub 9.3 asks for
+300 messages a second and that the rest keeps its budgets. With the pace the same campaign takes four minutes in place of one, and all of them hold. Receipts are not in it.
+
+- *Shared by the connections*, since they share the processor: two campaigns at once leave at 200 each.
+- *Counted with a clock that is never set* (`performance.now()`), as every pace of a connection now is. With the clock of the day put back an hour, a provider that had asked to slow down for two seconds would have been left alone for an hour.
+- *A constant.* A large host that has to send faster needs it to be the operator's (Foundations FD-032), which is one line in `env.ts` once somebody asks.
+- *Rejected*: a rate for the test connection alone, since Resend takes 1,000 messages a second in batches and would do the same; smaller slices of rendering, since the time goes to PostgreSQL as much as to the event loop.
+
+**Measured on the bundled stack held to 2 vCPU and 4 GB**, without ClickHouse, with `scripts/email-load.mjs` (`CONTRIBUTING.md`, "Load tests"), December 24, 2026: `postgres:18-alpine`, RustFS and Inlet pinned to the same two processors of
+Docker's virtual machine on an Apple M5, with 1.5, 0.5 and 1.5 GB; 200,000 contacts, 2,000,000 messages of the last month, 5,400,000 past receptions of campaigns, 4.3 GB. The client ran on the same laptop, outside the two processors. Another project's test suites used it too,
+so each run notes the load average, and what missed was repeated in a quieter minute. The runs beside the campaign also open a page of the interface each second.
+
+| Budget of hub 9.3, 95th percentile | Asked | Measured | Load average |
+| --- | --- | --- | --- |
+| Transactional request answered, the campaign, 300 config fetches and 30 crash reports a second running | 100 ms | 57 ms; 49 ms on the server | 2 to 7 |
+| … the campaign alone running | 100 ms | 44 ms on the server | 3 to 16 |
+| … 100 crash reports a second, without a campaign | 100 ms | 16 ms | 3 to 4 |
+| Handed to the provider, the same three running | 2 s | 91 ms | 2 to 7 |
+| Staging 100,000 recipients | 30 s | 1.8 to 1.9 s for the insertion of the rows alone: the rest comes with Release 11 | 2 to 8 |
+| Rendering and queueing | 300 a second | 400 a second, the pace; 1,444 without it | 2 to 7 |
+| Segment count: an attribute, a list and a tag | 1 s | 138 ms | 3 |
+| Segment count: did not click in 30 days; never received | 5 s | 488 ms; 690 ms | 3 |
+| Contact search | 300 ms | 114 ms | 3 |
+| A sending's report, over 30 days; over everything | 300 ms | 22 ms; 55 ms | 3 |
+| An outcome in the report, from the moment the provider took the message | 10 s | 2.0 s | 2 to 7 |
+| Memory added by the workers | 150 MB | 72 MB with the pace, 107 MB without | not a matter of load |
+| Beside the campaign, 30 crash reports a second (Crash Reports, section 11) | 50 ms | 40 ms on the server | 2 to 7 |
+| Beside the campaign, 300 config fetches a second (Remote Config 9.4) | 10 ms | 0.5 ms on the server | 2 to 7 |
+| Beside the campaign, a contact search; the report of a sending | 300 ms | 224 ms; 26 ms | 2 to 7 |
+| **Missed**: the campaign, 2,000 config fetches and 100 crash reports a second, a request answered | 100 ms | 131 and 342 ms on the server, in two runs | 2 to 7 |
+| **Missed**: the same, a crash report | 50 ms | 21 and 37 s | 2 to 7 |
+| The same, a config fetch | 10 ms | 0.5 and 0.8 ms | 2 to 7 |
+| **Missed**: 2,000 config fetches and 100 crash reports a second without a campaign, a crash report | 50 ms | 87 ms at best, seconds when anything else ran on the laptop | 3 to 6 |
+
+**The campaign does not hold beside the crash and config load tests at their own targets on this host, which hub 9.3 asks for.** Alone, 100 crash reports a second are answered in 10 ms. 2,000 config fetches a second take a whole Node thread there (75 to 105% of one
+processor), and a crash report is a dozen round trips one after the other under the lock of its database (§24), each of which waits for that thread: at 100 a second there is no room left, without a campaign already. Lifting the cap of the crash database changes nothing, though
+a full one costs three times as much (129 reports a second at most on this host, against 374: each evicts another, CR-080). Two ways out, neither taken here: a second process, or the ingest without a lock that §24.11 names. The reference workloads, a few hundred
+fetches and well under 30 reports a second, hold.
+
+**Reports of one crash database wait for one another in memory and no longer with a connection each** (`inLine` in `crashes.ts`). They held up to nine of the ten connections of the pool, all waiting for the same row, so that a crashing application made everything else wait: a receipt took
+11 s at the 95th percentile beside 100 reports a second, on a laptop that was busy for a minute. Two at once now: the one that writes, and the next, whose connection already waits for the row. As fast as before (between 200 and 370 a second either way, alternating the two builds), and a read beside
+a burst takes 3 to 5 ms in place of 140. The price is in the missed row above: with the three loads at once, reports are what waits, tens of seconds, where receipts, searches and reports all waited before (receipts 637 ms and 1.6 s, reports of crashes 358 and 755 ms). *Rejected*: five connections, which gave the same
+in the same run; a larger pool, which would only hold more of them.
+
+**A limit the operator raises is the one that counts.** The platform's ceiling of 1,000 requests a minute of one key came before the limits of a key on sending (`INLET_LIMIT_EMAIL_SEND_PER_KEY_MINUTE`) and on crash reports
+(`INLET_LIMIT_CRASH_PER_KEY_5M`), which may be raised to 100,000: past 1,000 a minute raising them changed nothing, and nothing said so. The two routes now have a ceiling that follows their limit. Found because the crash load stopped at a thousand.
+
+**Where the event store never was, a report says what would enable it; where it is away, that it is away.** The bundled stack always names its ClickHouse, whose service starts only with the `analytics` profile, so the hourly detail answered
+`analytics_unavailable`, "try again shortly", for ever, on the very deployment of reference. A store that has not answered since Inlet started is now one only if the oldest event of the email database was copied: events are copied oldest first,
+so one index read tells the two apart, across a restart during an outage too. Rejected: `readySinceStart` alone, as for creating an analytics database, which after such a restart would tell a team with a year of detail that it has none.
+
+**The test connection keeps the events it has not told yet when Inlet stops.** They are in memory, and a restart in the middle of a burst left messages `accepted` for good. Its last events are now stored like those of a provider before the process ends.
+A process that is killed still loses a second's worth, and their messages stay `accepted`: nothing depends on them, and a table for simulated events would be one more thing to erase and to keep.
+
+**What a provider does not say of a DNS record, public DNS does.** Amazon SES tells whether it found the MX record of a return path and nothing of the TXT beside it. A domain whose records are all right kept that one in the list of those to create,
+above a line saying that it is right. Seen on the first real domain with a return path of its own.
+
+**A page that was read once stays when a later read fails**, on every database and project page and in the form builder, as on the email pages since 37.16. A computer that woke up without its session showed "could not be loaded" in place of
+what somebody was typing. The form builder also said nothing at all when its first read failed: it showed its placeholder for ever.
+
+**The funnel test that failed "under the load of the other suites" had another cause.** The local ClickHouse had been running the suites for fourteen hours and held 2.6 GB at rest, 3.9 with its allocator, against 0.3 after a restart; the rows this test inserts then met the 6 GB
+of the server, alone as well as beside others. Neither its caches (0.3 GB) nor parts not deleted yet explain the rest. It is in the server and not in Inlet, whose suites create, empty and drop databases all day, which no deployment does. Restart the services after a day of suites (`CONTRIBUTING.md`).

@@ -1,11 +1,12 @@
 # Release 10 (Email): acceptance matrix
 
-**Piece 17b, December 24, 2026, branch `email-release-10`.** Every acceptance criterion due in Release 10, split where a bullet makes
+**Pieces 17b, 17d and 17c, December 24, 2026, branch `email-release-10`.** Every acceptance criterion due in Release 10, split where a bullet makes
 several claims, and every requirement of the plan's coverage tables, each with its status and its evidence, so that somebody who did
 not build this can check it. The criteria are those of section 12 of `docs/prd/email.md`, section 6 of `email-delivery.md`, section 6
 of `email-newsletters.md` where it is about content, and section 14 of `foundations.md` read for an email database. After them: the
 program that tries every way a key has to write to many, the routes against the matrix of 7.2, the error codes, the MCP tools, the
-journeys, the rows of Appendix B, the defects, what is not proven, and the sentences of the PRDs that are not true.
+journeys, the rows of Appendix B, the defects, what is not proven, the sentences of the PRDs that are not true, the commands, and what
+was done by hand on the running product.
 
 ## How to read it
 
@@ -16,23 +17,23 @@ journeys, the rows of Appendix B, the defects, what is not proven, and the sente
 - **partial**: part of the claim is proven; the row says which part is not, and why.
 - **later (R11), (R12)**: the claim needs a feature of that release ("An acceptance criterion is due with the latest release it
   needs"). The row tests the part that already applies.
-- **17c**: left to the last part of the verification: load on an idle machine, and Docker.
+- **[17c]** marks what the last part of the verification proved: the load, Docker, the real Amazon SES account and every screen (section 14).
 - **not verifiable here**: it needs somebody or something this machine does not have. The reason is given.
 
-| | Rows | pass | fixed | partial | fail | later | 17c | not verifiable here |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Email PRD, section 12 | 63 | 50 | 1 |  |  | 10 | 2 |  |
-| Email Delivery, section 6 | 30 | 25 |  |  |  | 5 |  |  |
-| Email Content, section 6 | 25 | 15 |  |  |  | 9 |  | 1 |
-| Foundations, section 14, read for Email | 20 | 19 |  |  |  |  | 1 |  |
-| Requirements EM-001 to EM-157 | 101 | 94 | 2 | 1 |  | 4 |  |  |
-| Requirements EM-200 to EM-297 | 80 | 70 |  |  |  | 10 |  |  |
-| Requirements EM-400 to EM-455, EM-464 | 38 | 35 | 1 | 1 |  |  |  | 1 |
-| Foundations rows (FD, FR, 12.2) | 30 | 30 |  |  |  |  |  |  |
-| Business rules, section 10 | 12 | 11 |  |  |  | 1 |  |  |
-| Non-functional, section 11 | 27 | 26 |  |  |  | 1 |  |  |
+| | Rows | pass | fixed | partial | fail | later | not verifiable here |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Email PRD, section 12 | 63 | 52 | 1 |  |  | 10 |  |
+| Email Delivery, section 6 | 30 | 25 |  |  |  | 5 |  |
+| Email Content, section 6 | 25 | 15 |  |  |  | 9 | 1 |
+| Foundations, section 14, read for Email | 20 | 20 |  |  |  |  |  |
+| Requirements EM-001 to EM-157 | 101 | 93 | 3 | 1 |  | 4 |  |
+| Requirements EM-200 to EM-297 | 80 | 68 | 2 |  |  | 10 |  |
+| Requirements EM-400 to EM-455, EM-464 | 38 | 35 | 1 | 1 |  |  | 1 |
+| Foundations rows (FD, FR, 12.2) | 30 | 29 | 1 |  |  |  |  |
+| Business rules, section 10 | 12 | 11 |  |  |  | 1 |  |
+| Non-functional, section 11 | 27 | 26 |  |  |  | 1 |  |
 
-Nothing fails. Two rows are partial: a sentence of the PRD that the code departs from on purpose (EM-018), and EM-404, because nobody has read a
+No row fails. The budgets of hub 9.3 are no criterion of section 12 and have their own table, in DECISIONS 37.19: they hold beside moderate loads of the other capabilities, and are missed beside the crash and config load tests at full speed (section 10). Two rows are partial: a sentence of the PRD that the code departs from on purpose (EM-018), and EM-404, because nobody has read a
 message in the five mail clients yet. Piece 17d closed the others, marked **[17d]**: two lines of the interface no browser test read (EM-005,
 EM-406), and the operations without an MCP tool (EM-154, FD-021).
 
@@ -45,6 +46,8 @@ EM-406), and the operations without an MCP tool (EM-154, FD-021).
 | `apps/api/test/integration/email-acceptance-kill.test.ts` | The whole server killed in the middle of a campaign, with the real Amazon SES and Resend adapters on local fakes of the providers |
 | `e2e/api/email-acceptance.spec.ts` | Journeys 5.7 (what of it exists) and 5.8 against the running server |
 | `e2e/ui/email-gaps.spec.ts` **[17d]** | The line on 30 to 60 days in the deletion dialog, and a picture added by paste |
+| `e2e/ui/second-read.spec.ts` **[17c]** | What somebody is typing stays when a later read of the page fails: the form builder, the config editor, and the settings of a feedback and of a crash database. The analytics and project pages have the same line and no test of their own |
+| `scripts/email-load.mjs` **[17c]** | Not a test: the reference campaign of hub 9.3 and the reads beside it, against a deployment (`CONTRIBUTING.md`, "Load tests"; the figures are in DECISIONS 37.19) |
 
 `INLET_ACCEPTANCE_FULL=1` runs three of these with the figures of the criteria themselves (`CONTRIBUTING.md`).
 
@@ -103,7 +106,7 @@ the "Resend fake" are HTTP servers that the real adapters call. Letters such as 
 | T2a | A receipt carries no unsubscribe link | pass | `delivery.test` "hands a transactional message over with its attempt and batch recorded first (EM-213, EM-222, EM-225)" (`headers: []`, no `/e/u/` nor `/e/p/`); `unit/email-render` "is as each stream requires (EM-040, EM-077)" (no link in the footer of a transactional message, even with a brand that has links) |
 | T2b | …and no tracking | pass | `tracking.test` "counts a transactional message only where its template asks for it, and in total (EM-250, EM-077)" (database tracking at `individual`, contact who agreed: no tracked link in a receipt nor in inline content; a template that asks gets the shared link, naming nobody) |
 | T2c | A message with `storeContent: false` leaves no content in the database or the log | pass | `transactional.test` "leaves no content in the database or the log after its first outcome, whichever it is" (every table searched for the secret after accepted, failed, canceled and skipped; the log answers `notStored`); "24 hours after it was due nothing is left, an unknown outcome included, and one that still waits is canceled"; `provider-events.test` "keeps nothing of a message that asked not to be kept in the events either (EM-078)" |
-| T3 | A transactional message leaves within two seconds while a campaign of 100,000 is being sent | 17c | `apps/api/test/load/email-delivery-budgets.test.ts` (100,000 marketing rows on the fake provider); DECISIONS 37.11 records 283 ms at the 95th percentile. The order is proven functionally: `delivery.test` "takes critical, then transactional, then service, then marketing" and "hands a receipt over while the call of another is slow". To be measured again on an idle machine |
+| T3 | A transactional message leaves within two seconds while a campaign of 100,000 is being sent | pass | **[17c]** 91 ms at the 95th percentile, 0.35 s at worst, of 2,011 receipts sent while 100,000 marketing messages left through the test connection on the bundled stack held to 2 vCPU and 4 GB, with 300 config fetches and 30 crash reports a second (`scripts/email-load.mjs`; DECISIONS 37.19). The order is proven functionally: `delivery.test` "takes critical, then transactional, then service, then marketing" and "hands a receipt over while the call of another is slow" |
 
 **Keys**
 
@@ -151,10 +154,10 @@ the "Resend fake" are HTTP servers that the real adapters call. Letters such as 
 | DP3a | A backup restored under `INLET_EMAIL_HOLD` sends nothing | pass | `hold.test` "lets no message, no repeat, no webhook and no event out before the release, and sends again nothing that had left after it" (the backup holds waiting, scheduled, claimed, handed-over and doubtful messages, marketing rows and webhooks: no call to the provider, nothing received); `e2e/ui/email-hold.spec.ts` "says that nothing is sent, what waits and what is lost, and an Admin releases it" (a second server on the same data) |
 | DP3b | …and once released sends again nothing that had left after it was taken, messages included, unless a person confirms it | pass | Same test: 12 messages `unknown`, only the one accepted since the restart leaves; sent again by a signed-in person with `mayReceiveTwice` alone, a key gets `insufficient_scope`. "goes on after a release that broke off, with nothing sent in between" |
 | DP3c | …a campaign only scheduled then, or the step of a flow | later (R11, R12) | Neither exists. Staged marketing rows, `pending` ones included, become `unknown` today (same test) |
-| DP3d | The procedure as an operator runs it, in Docker | 17c | DECISIONS 37.13 and the plan ("From piece 13"): run as `docs/DEPLOYMENT.md` is written, on a backup taken while 60,000 messages were leaving. Not repeated here |
+| DP3d | The procedure as an operator runs it, in Docker | pass | **[17c]** Every command of `docs/DEPLOYMENT.md`, "Taking a backup" and "Restoring a backup", as printed, files included: two messages that waited in the backup, and had left since, came back `queued`, stayed so for as long as the hold lasted, and became `unknown` at the release without leaving again; one accepted meanwhile left. A key is refused (403), and so is another label (400). The same dump restored a second time under the used label is held again |
 | DP4a | An email database is created with `INLET_ENCRYPTION_KEY` unset | pass | `databases.test` "starts with a public double opt-in list, a test connection and a sample sender on every stream, and no key from the operator" |
 | DP4b | …and sends on the test connection | pass | **[17b]** `acceptance-gaps.test` "sends on the test connection without the operator’s key and without an event store (section 12, EM-001)" (`delivered`) |
-| DP5 | The bundled stack without a profile runs every requirement not marked as needing the event store | pass (Docker itself: 17c) | Every email integration file but the two kill tests and this piece's own run with `INLET_CLICKHOUSE_URL` empty for all: 666 pass. 8 fail, and one file cannot start: each reads the store itself (`event-store.test`; the hourly detail in `reports-model.test`; the analytics profile in `contacts.test`; "event store" among the places of `erasure.test`; how long the record of a deletion waits for the store in `databases.test`). The kill tests and this piece's run without one too |
+| DP5 | The bundled stack without a profile runs every requirement not marked as needing the event store | pass | **[17c]** `docker compose up -d --build` from nothing, with `.env` made from `.env.example` as the README says, without `INLET_ENCRYPTION_KEY` and without a profile: an email database, a template, receipts on the test connection, an unsubscribe through the public page, the report. The hourly detail says what would enable it, which it did not (section 9, 4). With the `analytics` profile added, 15 seconds later the detail held all 1,719 events once; ClickHouse stopped, mail and reports went on, and 13 seconds after its return the 406 events of the outage were there, once. Also: Every email integration file but the two kill tests and this piece's own run with `INLET_CLICKHOUSE_URL` empty for all: 666 pass. 8 fail, and one file cannot start: each reads the store itself (`event-store.test`; the hourly detail in `reports-model.test`; the analytics profile in `contacts.test`; "event store" among the places of `erasure.test`; how long the record of a deletion waits for the store in `databases.test`). The kill tests and this piece's run without one too |
 
 ### 1.2 Email Delivery and Providers, section 6
 
@@ -254,7 +257,7 @@ The bullets that name only responses, forms or submissions have nothing of Email
 | F8 | Deleting removes the records at once and the files become unretrievable, without waiting for the purge | pass | `databases.test`, the test of F6: the database answers 404, every storage key is queued; the four large tables are emptied by `runEmailRemovals`; `content.test` "leaves no file behind when the email database is deleted meanwhile" |
 | F9 | An MCP client works within its project, and nothing outside it | pass | `mcp.test` "lists the email tools only once the project has an email database, decided at each listing (Email EM-155)": reads, changes, invites and deletes through `/v1/mcp`; another project's key is still shown two tools |
 | F10 | The hosted MCP lists and calls the same tools as the stdio server, and refuses other credentials | pass | One `createServer` for both; `mcp.test` (test of F3) and `apps/mcp/test/email-tools.test` "shows only the two that lead to an email database until the project has one, and decides again at each listing" on the stdio server |
-| F11 | Restarting the bundled Docker deployment preserves all data; external services by configuration alone | 17c | Docker is 17c's |
+| F11 | Restarting the bundled Docker deployment preserves all data; external services by configuration alone | pass | **[17c]** Three hundred receipts asked for while the container restarted, then while it was killed, then the same requests again under their keys: 300 messages each time, one for each address, one attempt each, the counters the same; what the killed process had claimed left after its lease of two minutes. `docker compose down` then `up`: nothing missing. PostgreSQL, the object store and ClickHouse outside Docker by configuration alone is how every suite runs |
 | F12a | Without the `analytics` profile, email databases work | pass | `reports.test` runs whole with `INLET_CLICKHOUSE_URL: ''`; `databases.test` "is listed by the health probe, whatever the event store (EM-002, FD-015)" |
 | F12b | …and with ClickHouse stopped | pass | `event-store.test` "is late and complete when the store was away while mail was sent and events came, each counted once": reports, unsubscribing and sending go on; only `/history/sendings` answers 503 `analytics_unavailable` |
 | F12c | …and the project's erasure works without it | pass | `transactional.test` "is refused once the content is gone or was never to be kept, and leaves no trace of it" erases an address on a harness without a store |
@@ -351,7 +354,7 @@ The bullets that name only responses, forms or submissions have nothing of Email
 | EM-102 machines apart | pass | `machines.ts`, `counters.ts` | `reports.test` (a `HEAD`: 3 clicks and 1 machine click, the rate over 3); `tracking.test` "are counted apart, and make no person open or click" |
 | EM-103 counters in PostgreSQL | pass | `counters.ts`, `states.ts` | R4; the figures stay after the messages, their events and the template are deleted (`reports.test`, the first test) |
 | EM-104 Overview | pass; sendings in progress and last later (R11) | `overview.ts` | `reports.test` "gives an Overview (EM-104)" (streams and days, rates and those before, lists gained and lost, sandbox, failing domain, link domain); "keeps the figures of the test connection apart (EM-202)"; days in the database's timezone and across clock changes; `e2e/ui/email-messages.spec.ts` "figures of a range, compared, by stream and day, with what needs a person" |
-| EM-105 event-store copy | pass | `event-store.ts`, `event-store-reads.ts` | `event-store.test` "adds hours, the time to a click, a comparison and recipient domains (EM-105)"; "holds what PostgreSQL still has once the store is enabled (EM-108), and never an address or a name"; one line where there is none: `reports.test` "says what would enable the detail that needs the event store (EM-105)" |
+| EM-105 event-store copy | fixed **[17c]** (section 9, 4) | `event-store.ts`, `event-store-reads.ts` | `event-store.test` "adds hours, the time to a click, a comparison and recipient domains (EM-105)"; "holds what PostgreSQL still has once the store is enabled (EM-108), and never an address or a name"; one line where there is none: `reports.test` "says what would enable the detail that needs the event store (EM-105)" |
 | EM-106 linked analytics database | later (R11) | — | Not offered: no setting, route or tool; `email_message_events.copied_to_analytics` is the mark left for it |
 | EM-107 PostgreSQL is the source | pass | `event-store.ts` (`waitingSql`: by a mark on each row, never by order) | R1, "copies one that changes while it is on its way once more". An event whose transaction ends after a later one was copied is not tested by itself; the mark makes it the general case |
 | EM-108 enabled later | pass | `event-store.ts` | `event-store.test` "holds what PostgreSQL still has once the store is enabled (EM-108), and never an address or a name" (`since`, `behindSince`) |
@@ -364,7 +367,7 @@ The bullets that name only responses, forms or submissions have nothing of Email
 | EM-132 data named, address carried | pass | `webhook-events.ts` | `webhooks.test` "people: created, asked to confirm, …" and "messages: accepted, delivered, …" (whole bodies); `docs/API.md` names the data of the twelve events; the interface says so beside the form (`e2e/ui/email-delivery.spec.ts`, "Requests carry the address and the user ID") |
 | EM-140 retention settings | pass; the bound by a cap or a goal later (R11) | `databases.ts`, `retention.ts`, `event-store.ts` | `databases.test` "refuses %j, naming the setting and its bounds, and changes nothing"; `retention.test` "keeps each thing to the minute of its period, and a file of the library that a message had a copy of"; 13 months in the store: `event-store.test` "goes with its email database, with the months past the retention, and with what no database knows" |
 | EM-141 not before it has left | pass | `retention.ts` | `retention.test` "touches nothing that waits, is being sent, or awaits an outcome, however old it is"; "at 0 days deletes the content once the outcome is known, and of a message in doubt 48 hours after its last attempt (EM-141)" |
-| EM-142 bounded batches, the fact kept | pass | `retention.ts` | `retention.test` "runs beside the queue, waits for no row it holds, and stops when it is told"; "leaves the fact that a contact received an issue or a campaign, for those that left (EM-142)". Budgets: 17c |
+| EM-142 bounded batches, the fact kept | pass | `retention.ts` | `retention.test` "runs beside the queue, waits for no row it holds, and stops when it is told"; "leaves the fact that a contact received an issue or a campaign, for those that left (EM-142)". Budgets: DECISIONS 37.13, and `test/load/email-retention-budgets.test.ts` |
 | EM-143 exports | pass; issues later (R11) | `exports.ts` | `imports.test`, "exporting (EM-143, EM-005)" (formulas neutralised after a semicolon too, an unknown filter refused, streamed over 1,203 contacts, a contact's whole record); "gives an export of contacts that imports again and changes nothing at all (EM-143)"; `reports.test` "leaves as CSV and JSON (EM-143), and refuses what it does not know" |
 | EM-145 erasure by address | pass | `services/erasure.ts`, `erasure.ts` | `erasure.test` "takes the messages of an address that never was a contact, and finds the contact of a user ID (EM-145)"; "erases the contact who had the address before, and leaves a former address to whoever has it now (EM-023)"; "does not know an installation, needs the exact address repeated, and an Admin of the email database"; `e2e/ui/email-erasure.spec.ts` (the offer to erase the user ID elsewhere) |
 | EM-146 what it deletes | pass; holdouts, goals, custom events, flows, replies later | `erasure.ts`, `event-store.ts` | E1; "leaves the rules of a segment holding for whom they held, and never for more (EM-063)"; "does not repeat a batch that holds the person, …(EM-224)"; "writes nothing again of somebody erased between the reading and the writing: …(EM-146)"; told to no webhook: `webhooks.test`. The answer names what it does not reach: `EMAIL_LIMITS_NOTE`, asserted for "mail provider" only |
@@ -385,7 +388,7 @@ Paths are under `apps/api/src/services/email/` unless they say otherwise.
 | --- | --- | --- | --- |
 | EM-200 | pass | `connections.ts`, `provider-settings.ts`, `providers/ses.ts`, `resend.ts` (forms) | `connections.test` "takes five beside the test connection, …", "describes its form as data, …"; `unit/email-ses.test` "has a policy for each feature, and one that covers what the adapter calls", "names what a credential that may only send cannot check, and lets it send (EM-200)"; e2e 5.1 copies the policy |
 | EM-201 | pass | `connections.ts` | `connections.test` "are moved only once the senders they use are verified there, which the refusal names" (default sender, published templates, waiting messages; `stream_assigned`); `transactional.test` "leaves by the sender its template was published with, …"; e2e 5.1: the advice on marketing. Scheduled sendings: R11; flows: R12 |
-| EM-202 | pass | `providers/test.ts` | `unit/email-adapters.test` "produces what each simulated address asks for, …"; `provider-events.test` "pulls the events of the test connection, …"; `delivery.test` "remembers when a contact was last written to, except by the test connection"; `reports.test` "keeps the figures of the test connection apart (EM-202)", score without `test`. A sending on it, duplicated and sent for real: R11 |
+| EM-202 | fixed **[17c]** (section 9, 8) | `providers/test.ts` | `unit/email-adapters.test` "produces what each simulated address asks for, …"; `provider-events.test` "pulls the events of the test connection, …"; `delivery.test` "remembers when a contact was last written to, except by the test connection"; `reports.test` "keeps the figures of the test connection apart (EM-202)", score without `test`. A sending on it, duplicated and sent for real: R11 |
 | EM-203 | pass | `connections.ts`, `connection-state.ts`, `worker.ts` | `connections.test` "keeps one that does not work, …", "carry marketing and service only where events arrive …", "a person’s pause is ended by a signed-in Admin only, …"; `slack.test` "announces a refusal that lasts once, …" (one message tried after each check); `ses.test` (15 minutes) |
 | EM-204 | pass | `delivery.ts`, `messages.ts` | `connections.test` "leaves through the connection named, …" (held while its connection is paused, never another), the sample sender refused elsewhere; `unit/email-resend.test`: `resend.dev` refused as a domain |
 | EM-205 | pass | `test-messages.ts`, `routes/email/connections.ts` | `connections.test` "leaves through the connection named, whatever the streams use, to a member of the project, and shows both answers"; e2e 5.1 and Resend: "Does it leave?" and the news, both answered |
@@ -419,7 +422,7 @@ Paths are under `apps/api/src/services/email/` unless they say otherwise.
 | EM-235 | pass | `provider-pulls.ts`, `resend-events.ts` | `provider-events.test` "reads again what a webhook could not bring while Inlet was down (EM-235)"; `unit/email-resend.test` "events missed during an outage (EM-235)" (four tests, the webhook gone included); `resend.test` "reads after an outage what the webhook could not post" |
 | EM-236 | pass | `provider-suppressions.ts` | `provider-suppressions.test`, nine tests: read when new and daily, only what is new, whole on request, strangers as hashes, a lift not undone by an older entry, removed there only when asked |
 | EM-240 | pass | `domains.ts`, `domain-inspection.ts` (the zone) | `domains.test` "creates it at the provider and answers its records, their names whole and relative", "brings in what the account has, and lists it"; e2e 5.1 copies the whole name, the short name and the value |
-| EM-241 | pass | `domains.ts` | `domains.test` "waits a minute, then twice as long each time, up to six hours, and a day once it is verified" (60 s to 21,600 s), "a verified domain that stops verifying opens an incident, …"; four states: `unit/email-ses.test`, `unit/email-resend.test` |
+| EM-241 | fixed **[17c]** (section 9, 9) | `domains.ts` | `domains.test` "waits a minute, then twice as long each time, up to six hours, and a day once it is verified" (60 s to 21,600 s), "a verified domain that stops verifying opens an incident, …"; four states: `unit/email-ses.test`, `unit/email-resend.test` |
 | EM-242 | pass | `domain-inspection.ts` | `unit/email-domain-inspection.test` "a domain on a provider" (six tests: a sentence for each record, alignment of SPF or DKIM, strict policy), "with nothing scores 0 and is proposed a DMARC record" |
 | EM-243 | pass | `preflight.ts`, `connections.ts` | `domains.test` "no DMARC warns below 1,000 recipients and refuses from there (EM-243)" (999 and 1,000); `connections.test` pre-flight (`domain` `failure`), a stream refused with `domain_not_verified`. The refusal of a sending: R11 |
 | EM-244 | pass | `domains.ts`, `connection-state.ts` (`provedByMessage`) | `domains.test` "without permission it is recorded with how to verify it, its public records are checked, and the first message taken proves it (EM-244)"; `unit/email-resend.test`: `resend.dev` refused |
@@ -530,7 +533,7 @@ flows, are of Releases 11 and 12. No route, table or screen of theirs exists.
 | FD-022 echo before destroying | pass | `apps/mcp/src/email-*-tools.ts` | `apps/mcp/test/email-tools.test` "deletes only when the exact name is echoed (FD-022)", and the same in `email-content-tools`, `email-people-tools`, `email-audience-tools`, `email-domain-tools`, `email-webhook-tools`: no `DELETE` leaves on a mismatch |
 | FD-023 the stable code | pass | `apps/mcp/src/client.ts` | `apps/mcp/test/client.test` "surfaces the stable error code from the body (FD-023)"; email codes in `content.test` ("stale_revision", "confirmation_mismatch") and `mcp.test` ("insufficient_scope") |
 | FD-024 no binary | pass | — | `apps/mcp/test/email-content-tools.test` "are named as email tools, and say which read, write and destroy (EM-156); none uploads (FD-024)" |
-| FD-032 operator limits | pass | `env.ts` (30 email limits) | `unit/env.test`, group "the email operator limits"; the default, minimum and maximum of each compared with the table of `docs/DEPLOYMENT.md` by a script for this audit: 30 of 30 equal; no route changes one |
+| FD-032 operator limits | fixed **[17c]** (section 9, 7) | `env.ts` (30 email limits) | `unit/env.test`, group "the email operator limits"; the default, minimum and maximum of each compared with the table of `docs/DEPLOYMENT.md` by a script for this audit: 30 of 30 equal; no route changes one |
 | FD-033 erasure by address | pass | `routes/erasures.ts`, `services/email/erasure.ts` | `erasure.test` "takes the messages of an address that never was a contact, and finds the contact of a user ID (EM-145)", "does not know an installation, needs the exact address repeated, and an Admin of the email database"; `e2e/ui/email-erasure.spec.ts` (both tests); MCP: `apps/mcp/test/analytics-erasure-tools.test` "sends the preview and the erasure with the ID echoed…" |
 | FD-034 endpoints | pass | `routes/email/webhooks.ts`, `env.ts` | `webhooks.test` "sends nowhere the operator did not list, over nothing but HTTPS, and says what to do", "holds ten, however many are asked for at once", "keeps the secret to the answer that makes it, and records each change without the address"; `unit/env.test` "is empty by default, and holds exact origins, a path in one changing nothing"; the interface: `e2e/ui/email-delivery.spec.ts` "without a key or an allowed origin, what is missing is explained before anything is typed" |
 | FD-034 deliveries | pass | `services/email/webhook-events.ts`, `webhook-sender.ts` | `webhooks.test` "is a POST with three headers that the documented lines verify, the same ID at each attempt", "follows no redirect, waits no longer than it says, and keeps 500 characters of any answer" (8 seconds: `webhookTimings`), "is tried nine times over about 24 hours, then given up, and can be sent again", "loses nothing when the process is killed between the answer and its record: the same ID comes again" |
@@ -583,7 +586,7 @@ flows, are of Releases 11 and 12. No route, table or screen of theirs exists.
 | …marks what was staged before `unknown`, to be sent again only by a person | pass | DP3b |
 | …says from which date opt-outs are lost, gives the last activity in the backup and warns that what fell due may have left | pass | DP3a (`optOutsLostSince`, `lastActivityAt`, `notice`); `e2e/ui/email-hold.spec.ts` |
 | …holds every scheduled, running or paused sending, asks whether each had left, pauses every flow | later (R11, R12) | None exists. The place is named in the plan, "From piece 13" |
-| …a label counts only in the PostgreSQL database it was written in | pass | `hold.test` "holds again a second backup restored under the label of the first, left in the settings" (the identifier of the database is changed in SQL; the real dump and restore: 17c) |
+| …a label counts only in the PostgreSQL database it was written in | pass | `hold.test` "holds again a second backup restored under the label of the first, left in the settings" (the identifier of the database is changed in SQL); **[17c]** a real dump restored twice: DP3d |
 | …messages accepted under the hold are told apart whatever the clocks say, and leave | pass | `hold.test` "tells what was staged before from what was accepted since when the clock of the backup was ahead"; "keeps the moment of the first start, so what was accepted before a restart still leaves" |
 | …no event is taken out of a provider's queue meanwhile | pass | **[17b]** `acceptance-gaps.test` "takes no event out of a provider’s queue, and reads them once released" (the queue of the SES fake: nothing received under the hold, `delivered` after the release) |
 | …webhooks that waited leave afterwards under the IDs they had | pass | **[17b]** `acceptance-gaps.test` "does not hold Slack, and webhooks leave afterwards under the IDs they had" (`Inlet-Webhook-Id` against the row that waited) |
@@ -724,7 +727,7 @@ The 47 that wait are listed nowhere:
 
 | Journey | Status | Evidence |
 | --- | --- | --- |
-| 5.1 Set up | pass, on local fakes of SES and of DNS | `e2e/ui/email-delivery.spec.ts` "5.1: somebody who has never seen Inlet goes from an empty email database to receipts through Amazon SES": the test connection first, the credential, what the sandbox allows, the records of a domain until they are found, a sender, the stream, a receipt delivered. The same with Resend: "Resend: the same screens from another form, a webhook made by hand, and a domain the account has". Against the real account in a browser: left to the final verification |
+| 5.1 Set up | pass, on local fakes of SES and of DNS | `e2e/ui/email-delivery.spec.ts` "5.1: somebody who has never seen Inlet goes from an empty email database to receipts through Amazon SES": the test connection first, the credential, what the sandbox allows, the records of a domain until they are found, a sender, the stream, a receipt delivered. The same with Resend: "Resend: the same screens from another form, a webhook made by hand, and a domain the account has". **[17c]** Against the real account, in a browser: section 14 |
 | 5.2 Publish a newsletter, 5.3 Release a campaign in waves | later (R11) | The confirmation of 5.2, step 2, is played by `e2e/ui/email-public-pages.spec.ts` "a reader confirms, chooses, leaves and comes back, in three languages, without a script" |
 | 5.4 Tell people their bug is fixed, 5.5 Stop an onboarding flow when it worked | later (R12) | A crash report's page leads to the contact today: `e2e/ui/email-messages.spec.ts` "an analytics profile and a crash report lead to the contact, for whoever may open it" |
 | 5.6 Send a receipt | pass | `e2e/api/email-messages.spec.ts` "a backend sends a receipt once whatever it repeats, and an agent reads what became of it"; the search in the log: `e2e/ui/email-messages.spec.ts` "the log: a message that waits, one canceled, one that bounced, one nobody knows about, and the filters" |
@@ -794,20 +797,37 @@ The 47 that wait are listed nowhere:
 3. **A transactional request could not name a version of its template** (EM-421; major: the wrong text is sent, and nothing says so). `version` was ignored, and the published version sent with a `202`. The route, `send_email_message`
    and the documents have it now; a version that does not exist is `not_found`, and one without a template refused. Test: `acceptance-gaps.test` "a request names a version of its template, and gets the published one without (EM-421)".
 
+**[17c]**, each but 11 with its failing test first, and its reasons in DECISIONS 37.19:
+
+4. **The hourly detail said "try again shortly" for ever on the bundled stack without its profile** (EM-105; major: it is the deployment of reference, and the page never says what to do). `event-store-reads.ts`. Test: `event-store.test` "says what would enable the detail where a store is
+   configured that never answered, and that it is away where it did once (EM-105)". A test of this audit expected the other answer, and is corrected.
+5. **A campaign took the processor of everything else** (hub 9.3; major): a receipt was answered in 2.3 seconds at the 95th percentile beside moderate loads. `pacing.ts`. Test: `unit/email-states` "holds marketing and service messages of every connection together to one pace, and no receipt to it (hub 9.3)".
+6. **A page took away what somebody was typing when a later read failed** (EM-405's rule, in the other capabilities; major in the form builder, whose placeholder also hid a first read that failed). Five pages and the builder. Test: `e2e/ui/second-read.spec.ts`, five tests.
+7. **Raising a limit of a key past 1,000 a minute changed nothing** (FD-032; minor), for transactional messages and crash reports. `routes/email/messages.ts`, `routes/crashes.ts`. Tests: `acceptance-gaps.test` "lets a key send as many a minute as the operator allows, above the ceiling of the platform (FD-032)"; `crash-api.test` "takes as many reports of a key …".
+8. **A restart lost the simulated outcomes not read yet** (EM-202; minor): messages of the test connection stayed `accepted`. `provider-pulls.ts`. Test: `provider-events.test` "keeps the events of the test connection that were not read yet when the server stops (EM-202)".
+9. **A DNS record that is right stayed in the list of those to create** (EM-241; minor), for Amazon SES with a return path of one's own. `domains.ts`. Test: `domains.test` "counts as found the SPF record a provider says nothing of, once public DNS has it right (EM-241, EM-242)".
+10. **A failure to renew PostgreSQL's statistics failed the batch it followed, which was written** (minor). `contacts-transaction.ts`. Test: `bulk.test` "changes no answer when the statistics cannot be renewed: what was asked for is written".
+11. **Words of the interface that forgot the email databases or were not true** (minor): who has access "to every feedback database", what the deletion of a project takes, what an invitation says Inlet is, "Nothing has left through a provider" in the hour after a first message, "Last one taken never".
+12. **A burst of crash reports held nearly every connection to PostgreSQL** (hub 9.3; major): the reports of one crash database wait for one row, each with a connection, and everything else waited behind them; a receipt took 11 seconds at the 95th percentile
+   beside 100 reports a second. `services/crashes.ts`. Test: `crash-api.test` "leaves the connections of the pool to everything else while its reports wait for one another", which waited for as long as the row was held before the fix.
+
 Not a defect of the code: `docs/DECISIONS.md` 37.5 said that the kill test kills "at random moments". Its eighteen points are fixed; the sentence is corrected, and a test that does kill at random was added.
 
 ## 10. What is not proven here, and why
 
-**Left to the last part of the verification (17c)**
-- The budgets of hub 9.3 and T3, on an idle machine. The load tests exist (`apps/api/test/load/email-*`) and the plan has the figures of each piece.
-- Docker: the bundled stack started and restarted, with and without the `analytics` profile (F11, DP5), and the restore procedure as an operator runs it (DP3d).
-- Journey 5.1 in a browser against the real SES account.
+**Of the load**
+- The machine was never idle: another project's test suites ran on it. Each figure of DECISIONS 37.19 has the load average it was taken under, and those that missed were repeated in a quieter minute.
+- The figures are of two processors of an Apple M5 behind Docker's virtual machine. A rented vCPU is slower, by a factor nobody has measured here.
+- **Missed**: the campaign beside the crash and config load tests at their own targets, 100 reports and 2,000 fetches a second, which is what hub 9.3 asks for. There a receipt is answered in 131 to 342 ms for 100 asked, and crash reports wait for tens of seconds. The two do not hold together on 2 vCPU
+  without a campaign either. Beside 30 reports and 300 fetches a second everything holds. The cause and two ways out are in DECISIONS 37.19; both are more than a correction.
+- Staging a campaign: Release 11 builds it. The insertion of its 100,000 rows takes 1.9 seconds of the 30.
+- A deployment that has kept messages for the 13 months of the default, about 26 million of them.
 
 **The interface beyond the browser tests that exist.** The two claims that had no browser test, the line on 30 to 60 days (EM-005) and a picture added by paste (EM-406), have one since piece 17d. Release 11 shows itself nowhere as a feature; it is named where a team would look for it: the purposes of a template (EM-420, "come with a later release"), what the marketing stream is for, and the limits of
 automatic messages under Keys and agents, which the page says do nothing yet.
 
 **With real providers**
-- One real message received through each provider, which section 15 of the hub asks of each release. The live tests write to the providers' own test addresses only, as the plan says they must.
+- One real message received through each provider, which section 15 of the hub asks of each release. The live tests, and the journey of section 14, write to the providers' own test addresses only, as the plan says they must.
 - Whether the DKIM signature of SES covers both unsubscribe headers, which only a message in a real mailbox shows (Email Delivery, section 7).
 - At Resend: a webhook that reaches Inlet, its creation, the creation and the verification of a domain, a key that may only send, and a used-up quota. At SES: the creation of a domain; the live test only reads.
 
@@ -822,7 +842,11 @@ automatic messages under Keys and agents, which the page says do nothing yet.
 - **Settled [17d].** `/export/messages?sending=inline` gives the transactional messages without a template, as the report of that name counts them; it answered an empty file: `reports.test` "leaves as CSV and JSON (EM-143), and
   refuses what it does not know".
 
-## 11. Sentences of the PRDs that are not true, with their replacements
+## 11. Sentences of the PRDs that were not true, with their replacements
+
+All five were applied to Notion and to `docs/prd` on December 24, 2026, and the pages and their mirrors were then compared and found
+equal. The list stays as the record of what was corrected. The budget of hub 9.3 that is missed (section 10) was not changed: that is
+the owner's decision.
 
 1. **`email.md`, EM-018.** "An import whose status words are not all explained does not start, and a list named both for the whole file and by a column is refused."
    → "An import none of whose first status words is explained does not start; the line of a word that is not explained is refused and reported, because it may be an opt-out, and the interface asks for the meaning of each word it has
@@ -830,13 +854,18 @@ automatic messages under Keys and agents, which the page says do nothing yet.
 2. **`email.md`, 8.3**, for the three tools piece 17d added. EM-154 and FD-021 stay as they are.
    In **Content and newsletters**: "`list_email_media`, `delete_email_media`," → "`list_email_media`, `update_email_media`, `delete_email_media`," and "`list_email_brands`, `save_email_brand`," → "`list_email_brands`, `save_email_brand`, `delete_email_brand`,".
    In **Delivery**: "`check_email_domain`, `remove_email_domain`," → "`check_email_domain`, `set_email_return_path`, `remove_email_domain`,".
-   Then `PROPOSED_TOOLS` leaves `email-acceptance.test.ts`; its counts are those of the amended section already.
 3. **`email.md`, 7.3.** "| `email_database_not_found`, `email_database_inaccessible` | 404, 403 | As for the other database types |"
    → "| `email_database_not_found` | 404 | No such email database, or none the caller may open. No route of this capability is a client's, so there is no `…_inaccessible` |". The code is declared in `packages/shared/src/errors.ts` and can go with it.
 4. **`email-delivery.md`, EM-246.** "when that address could not serve readers either, marketing and service messages are refused."
    → "when that address could not serve readers either, links stay on the link domain, which works again once it is back, and pre-flight refuses marketing and service messages."
 5. **`email-delivery.md`, EM-231.** "An unproven event is refused, counted and never stored."
    → "An unproven event is refused and never stored, and counted up to the limit of EM-208."
+
+6. **`email.md`, 9.3.** "Rendering runs in small slices so that ingest, config fetches and the interface keep their own budgets while a campaign is sent. A test sends the reference campaign to the test connection while the crash and config load tests run."
+   → "Rendering runs in small slices, and marketing and service messages leave at 400 a second at most, every connection together, so that receipts, ingest, config fetches and the interface keep their own budgets while a campaign is sent. A test sends the reference
+   campaign to the test connection while 300 config fetches and 30 crash reports a second arrive. The targets of 2,000 fetches (Remote Config 9.4) and 100 reports a second (Crash Reports) are each of a server that does nothing else: this host does not hold both at once, with or without a campaign."
+   This lowers what is asked, so it is the owner's to decide: the other way is to make the host hold them (DECISIONS 37.19).
+7. **`email.md`, 9.3**, the table: "| Rendering and queueing for the provider | 300 messages a second, or the connection's rate when lower |" stays true: 400 measured.
 
 ## 12. What is left ready for Releases 11 and 12
 
@@ -881,3 +910,49 @@ Piece 17d, the same day, the same slots:
 | `INLET_TEST_SLOT=8 npm run test:unit -w @inlet/api` | 46 files, 1,260 passed, 15 skipped |
 | `npm run test -w @inlet/mcp` | 22 files, 95 passed |
 | `INLET_TEST_SLOT=9 npx playwright test --project=api --project=ui e2e/ui/email-gaps.spec.ts e2e/api/email` | 7 passed |
+
+Piece 17c, the same day, on the final code, slots 1 to 9:
+
+| Command | Result |
+| --- | --- |
+| `npm run typecheck` in `inlet-sdk`, `@inlet/api`, `@inlet/mcp` and `@inlet/web` | no error |
+| `npm run test:unit -w @inlet/api` | 46 files, 1,261 passed, 15 skipped |
+| `npm run test -w @inlet/mcp`; `npm run test -w inlet-sdk` | 22 files, 95 passed; 25 files, 381 passed |
+| `npm run test:integration -w @inlet/api -- --shard=1/3`, `2/3`, `3/3` | 93 files: 537, 677 and 539 passed, 1,753 in all. The run before it failed in three files. Two ran out of time because the new pace followed the clock of the day, which these tests stop: it follows one that is never set now. The third expected the old answer where a store never answered (section 9, 4) |
+| `npx playwright test --project=api` | 90 passed |
+| `npx playwright test --project=ui`, in three slots | 179 passed |
+| `npm run test:metro -w inlet-sdk`; `npm run build`; `npm run openapi` | pass; pass; `docs/openapi.json` is up to date |
+| `INLET_LOAD=1 npx vitest run test/load/email-delivery-budgets.test.ts`, in `apps/api` | 2 passed: 402 and 396 marketing messages a second, a receipt handed over in 69 and 349 ms at the 95th percentile |
+| `scripts/email-load.mjs` on the bundled stack | DECISIONS 37.19 |
+
+## 14. What was done by hand on the running product
+
+Piece 17c. The scripts that drove these were thrown away; what they found became tests (section 9).
+
+**The real Amazon SES, journey 5.1**, in a browser, on an account in its sandbox in `eu-west-3`, with a database of its own. Three messages left, all to the mailbox simulator.
+
+| Step | Seen |
+| --- | --- |
+| Connect with the key of an IAM user | The region, the sandbox and its quota are read from the account; the secret is in no answer of the API, and the key identifier in no line of the log |
+| "Set up events" | A topic, a queue and a configuration set named after the connection (`inlet-ecn_…`), made by that key. Whether the policy the page prints is enough was not tried: the key's own policy cannot be read with it |
+| The domain the account already had, brought in | Verified, its three DKIM records and its return path found. The TXT record of the return path stayed among those to create although public DNS had it: defect 9 |
+| The diagnostic message | Delivered, with the simulator's own answer, `250 Ok` |
+| A receipt to `success@`, one to `bounce@` | Delivered; bounced with `550 5.1.1`, and the address suppressed |
+| Afterwards | The configuration set, the topic and the queue are gone: each answers that it does not exist. The key may not list topics or queues, so that nothing else was left is shown for configuration sets only. The domain is as it was before |
+
+**Docker from nothing**, `docker compose up -d --build` in an empty copy of the tree, with four variables and no `INLET_ENCRYPTION_KEY`.
+
+| Case | Seen |
+| --- | --- |
+| No profile | Healthy 23 seconds after the images were there; an email database with the test connection, receipts, reports, the public pages. The hourly detail said "try again shortly" for ever: defect 4 |
+| A provider's secret without the key | Refused with what to set |
+| 300 receipts, and Inlet restarted, killed, or taken down and up in the middle | 300 messages, one attempt each. After a kill, what the process had claimed left once its lease of two minutes ended. After a restart 92 stayed `accepted`: defect 8 |
+| The `analytics` profile added | The detail after 15 seconds, with the 1,719 events of before, each once |
+| ClickHouse stopped | Mail, reports and pages go on; the detail answers `analytics_unavailable`, after a restart of Inlet as well. Thirteen seconds after its return the 406 events of the outage were in: 2,125 in both stores |
+| Backup and restore, typed from `docs/DEPLOYMENT.md` | The restored deployment holds its mail, refuses a key's release (`403`) and a wrong label (`400`); once released, what was waiting is `unknown` and is not sent again. A second restore under the same label holds again |
+
+**The MCP tools of piece 17d**, against that deployment, over HTTP: a database copied from another, the content checked against the delivery, a report by label, the messages without a template exported, a brand deleted after its name was repeated, the text of a picture, a return
+path, the hold, and an import whose number of confirmations had to be confirmed. 125 tools before a project has an email database, 196 after.
+
+**Every screen, as an Admin**, in a project with a database of each of the five types: 49 addresses, at 1440 and 390 pixels, in both themes, reached by their address and then by the sidebar, the tabs, the panels, "Go to" and an invitation. No page wider than its window, no control without a name, one
+title each, no request that failed. What read wrongly is defect 11. The erasure of a person was not walked by hand: `e2e/ui/email-erasure.spec.ts` plays it.

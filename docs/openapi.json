@@ -12535,7 +12535,7 @@
         "tags": [
           "Access"
         ],
-        "description": "Returns a single-use link that expires. Send it through your own channel; Inlet sends no email. The link is shown once.",
+        "description": "Returns a single-use link that expires. Send it through your own channel: Inlet does not send it. The link is shown once.",
         "requestBody": {
           "required": true,
           "content": {
@@ -12910,7 +12910,7 @@
         "tags": [
           "Access"
         ],
-        "description": "The role applies to this feedback database only. Use a project invitation to grant access across a whole project.",
+        "description": "The role applies to this database only. Use a project invitation to grant access across a whole project.",
         "requestBody": {
           "required": true,
           "content": {
@@ -66722,7 +66722,7 @@
                                   "type": "string"
                                 },
                                 "verified": {
-                                  "description": "What the provider found. Null: it does not say.",
+                                  "description": "Whether the provider found it or, where it does not say, public DNS has it right. Null: neither says so.",
                                   "type": [
                                     "boolean",
                                     "null"
@@ -67186,7 +67186,7 @@
                             "type": "string"
                           },
                           "verified": {
-                            "description": "What the provider found. Null: it does not say.",
+                            "description": "Whether the provider found it or, where it does not say, public DNS has it right. Null: neither says so.",
                             "type": [
                               "boolean",
                               "null"
@@ -67803,7 +67803,7 @@
                             "type": "string"
                           },
                           "verified": {
-                            "description": "What the provider found. Null: it does not say.",
+                            "description": "Whether the provider found it or, where it does not say, public DNS has it right. Null: neither says so.",
                             "type": [
                               "boolean",
                               "null"
@@ -68358,7 +68358,7 @@
                             "type": "string"
                           },
                           "verified": {
-                            "description": "What the provider found. Null: it does not say.",
+                            "description": "Whether the provider found it or, where it does not say, public DNS has it right. Null: neither says so.",
                             "type": [
                               "boolean",
                               "null"
@@ -68838,7 +68838,7 @@
                             "type": "string"
                           },
                           "verified": {
-                            "description": "What the provider found. Null: it does not say.",
+                            "description": "Whether the provider found it or, where it does not say, public DNS has it right. Null: neither says so.",
                             "type": [
                               "boolean",
                               "null"
@@ -69311,7 +69311,7 @@
                             "type": "string"
                           },
                           "verified": {
-                            "description": "What the provider found. Null: it does not say.",
+                            "description": "Whether the provider found it or, where it does not say, public DNS has it right. Null: neither says so.",
                             "type": [
                               "boolean",
                               "null"

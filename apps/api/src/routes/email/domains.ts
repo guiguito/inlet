@@ -40,7 +40,7 @@ const domainSchema = z.object({
   state: z.enum(emailDomainStateEnum.enumValues).describe('What the provider says. `partial`: some of its records are right.'),
   reason: z.string().nullable().describe('The provider’s reason. A verified domain may have one too.'),
   records: z
-    .array(z.object({ type: z.string(), name: z.string().describe('Whole.'), relativeName, value: z.string(), priority: z.int().nullable(), purpose: z.string(), verified: z.boolean().nullable().describe('What the provider found. Null: it does not say.') }))
+    .array(z.object({ type: z.string(), name: z.string().describe('Whole.'), relativeName, value: z.string(), priority: z.int().nullable(), purpose: z.string(), verified: z.boolean().nullable().describe('Whether the provider found it or, where it does not say, public DNS has it right. Null: neither says so.') }))
     .describe('The DNS records to create, as the provider gives them.'),
   returnPath: z.string().nullable().describe('The host bounces go to, when it is one of yours.'),
   suggestedReturnPath: z.string().nullable().describe('One to ask for, where the provider lets you choose it and it is not set.'),

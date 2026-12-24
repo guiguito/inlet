@@ -213,7 +213,7 @@ export function memberRoutes(ctx: AppContext): FastifyPluginAsyncZod {
           tags: ['Access'],
           summary: 'Invite someone to a project',
           description:
-            'Returns a single-use link that expires. Send it through your own channel; Inlet sends no email. The link is shown once.',
+            'Returns a single-use link that expires. Send it through your own channel: Inlet does not send it. The link is shown once.',
           params: projectIdParam,
           body: createInvitationBodySchema,
           response: { 201: invitationWithLinkSchema, ...errorsFor(400, 401, 403, 404) },
@@ -283,7 +283,7 @@ export function memberRoutes(ctx: AppContext): FastifyPluginAsyncZod {
           tags: ['Access'],
           summary: 'Invite someone to one feedback database',
           description:
-            'The role applies to this feedback database only. Use a project invitation to grant access across a whole project.',
+            'The role applies to this database only. Use a project invitation to grant access across a whole project.',
           params: databaseIdParam,
           body: createInvitationBodySchema,
           response: { 201: invitationWithLinkSchema, ...errorsFor(400, 401, 403, 404) },

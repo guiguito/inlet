@@ -1143,7 +1143,7 @@ curl -s "$API/deliverability" -H "$AUTH"
 
 ### The score
 
-It starts at 100, for each sending domain and for the whole, over 30 days and every stream. Each line below is taken off once, at its worst step.
+It starts at 100, for each sending domain and for the whole, over 30 days and every stream, the last hour aside, since what it sent may still be on its way. Each line below is taken off once, at its worst step.
 
 | What | From | Takes off |
 | --- | --- | --- |
@@ -1352,7 +1352,8 @@ You need none of this to send. It explains what you see when something goes wron
 
 **Order.** Critical messages leave first, then transactional, then service, then marketing. A tenth of the
 connection's rate and of its daily quota is kept for transactional messages, so a receipt leaves within seconds
-while a campaign is being sent.
+while a campaign is being sent. Marketing and service messages leave at most 400 a second, all connections together,
+however fast your provider is, so that a campaign leaves the server the means to answer everything else.
 
 **The last check.** Just before a message is handed over, Inlet looks again: is the address suppressed, is the
 contact still there, still subscribed, is their marketing paused? An unsubscribe stops everything that has not

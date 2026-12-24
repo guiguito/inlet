@@ -16,6 +16,7 @@ over MCP.
 [Quick start](#quick-start) ·
 [Using it](docs/USING-INLET.md) ·
 [Deploying it](docs/DEPLOYMENT.md) ·
+[Email](docs/EMAIL.md) ·
 [SDK](packages/sdk/README.md) ·
 [API](docs/API.md) ·
 [MCP](docs/MCP.md) ·
@@ -93,7 +94,7 @@ The same loop, asked in plain words to an agent connected to Inlet:
 | **Crash reports** | Content-free reports grouped by fingerprint, so a crash loop is one line. Regressions per release, and one Slack message per new bug, not a thousand. | PostgreSQL |
 | **Analytics** | The events your code names: active users, trends split by version or experiment, closed and open funnels with their trend, cohort retention, per-person profiles, crash-free sessions per version. Exact, never sampled. | ClickHouse, shipped in the same compose file and off until you enable it |
 | **Remote config** | Typed flags, limits and JSON, with conditions, stable percentage rollouts and splits, published as reviewed, numbered versions you can roll back. The rules stay on your server. | PostgreSQL |
-| **Email** | *Being built.* The people your product writes to, the lists they agreed to be on, and every message sent to them, through the mail provider you choose. A new email database works on a test connection that delivers nothing. | PostgreSQL, S3, and an account at a mail provider to deliver |
+| **Email** | The people your product writes to, the lists they agreed to be on, and the receipts, reset links and alerts your backend sends them, from templates, through your own Amazon SES or Resend account. Every message has its page, every template its report. Newsletters, campaigns and automatic series come with later releases. | PostgreSQL, S3, and an account at Amazon SES or Resend to deliver. A new email database starts on a test connection that delivers nothing |
 
 `inlet-sdk` has zero runtime dependencies and one entry per runtime for every module but Email,
 which only your backend may call:
@@ -267,8 +268,9 @@ docker compose logs -f inlet     # wait for "Inlet is listening"
 ```
 
 Open <http://localhost:3000>, sign in, and follow
-[Your first form in five minutes](docs/USING-INLET.md#your-first-form-in-five-minutes), or
-[Your first config in ten minutes](docs/USING-INLET.md#your-first-config-in-ten-minutes).
+[Your first form in five minutes](docs/USING-INLET.md#your-first-form-in-five-minutes),
+[Your first config in ten minutes](docs/USING-INLET.md#your-first-config-in-ten-minutes), or
+[Your first message in five minutes](docs/USING-INLET.md#your-first-message-in-five-minutes).
 
 Analytics needs one more service, ClickHouse, which the same compose file ships behind a
 profile:
@@ -282,7 +284,7 @@ step enables it. See [Analytics](docs/DEPLOYMENT.md#analytics) for the host it n
 [Analytics databases](docs/USING-INLET.md#analytics-databases) to send your first events.
 
 Before pointing real people at it, read the
-[security checklist](docs/DEPLOYMENT.md#security-checklist) — it is nine lines and it
+[security checklist](docs/DEPLOYMENT.md#security-checklist) — it is short and it
 matters.
 
 ## Using it with Claude
@@ -315,12 +317,13 @@ repeat the exact name of what it is about to delete. See [docs/MCP.md](docs/MCP.
 
 | | |
 | --- | --- |
-| [USING-INLET.md](docs/USING-INLET.md) | For the person collecting feedback, triaging crashes, reading analytics and changing remote config. |
+| [USING-INLET.md](docs/USING-INLET.md) | For the person collecting feedback, triaging crashes, reading analytics, changing remote config and writing email. |
+| [EMAIL.md](docs/EMAIL.md) | Email for whoever writes the code: content, contacts, consent, sending, providers and domains, reports, webhooks. |
 | [DEPLOYMENT.md](docs/DEPLOYMENT.md) | Configuration, reverse proxies, managed PostgreSQL and S3, the optional analytics event store, backups, upgrades. |
 | [packages/sdk](packages/sdk/README.md) | `inlet-sdk` for integrators: every module and runtime, what is sent and what never is. |
 | [API.md](docs/API.md) | The HTTP integration guide, with the retry contract in full. The interactive reference is at `/docs` on a running instance, and the OpenAPI document in [docs/openapi.json](docs/openapi.json). |
 | [MCP.md](docs/MCP.md) | Every MCP tool and what it may do. |
-| [PRD.md](docs/PRD.md) | The product requirements, split into [Foundations](docs/prd/foundations.md), [Feedback Collection](docs/prd/feedback-collection.md), [Crash Reports](docs/prd/crash-reports.md), [UX Analytics](docs/prd/ux-analytics.md) and [Remote Config](docs/prd/remote-config.md); cited by ID throughout the source. |
+| [PRD.md](docs/PRD.md) | The product requirements, split into [Foundations](docs/prd/foundations.md), [Feedback Collection](docs/prd/feedback-collection.md), [Crash Reports](docs/prd/crash-reports.md), [UX Analytics](docs/prd/ux-analytics.md), [Remote Config](docs/prd/remote-config.md) and [Email](docs/prd/email.md); cited by ID throughout the source. |
 | [DECISIONS.md](docs/DECISIONS.md) | Every technical choice, its reasoning, and the rejected alternatives. |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Running it for development, the test suites, the load tests and the repository layout. |
 

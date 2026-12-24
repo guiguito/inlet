@@ -500,7 +500,8 @@ describe('Release 10 on other deployments', () => {
       expect((await read('/reports/transactional/inline'))[2].json()).toMatchObject({ figures: { accepted: 1 } });
       for (const path of ['/reports/transactional/inline/hours', '/reports/transactional/inline/time-to-click', '/history/sendings', '/history/recipient-domains']) {
         const [, status, answer] = await read(path);
-        expect([path, status, errorCode(answer)]).toEqual([path, 503, 'analytics_unavailable']);
+        // It never answered, as the ClickHouse the bundled stack names without its profile: what would enable it is what helps (EM-105). One that did is `analytics_unavailable` (event-store.test).
+        expect([path, status, errorCode(answer)]).toEqual([path, 409, 'analytics_not_enabled']);
       }
     });
   });
@@ -517,6 +518,15 @@ describe('Release 10 on other deployments', () => {
       const second = await asAdmin(h, 'POST', `/v1/email-databases/${id}/domains`, { connectionId, domain: 'news.example.com' });
       expect([second.statusCode, errorCode(second)]).toEqual([409, 'email_limit_reached']);
       expect(second.json().error.message).toContain('1 domain');
+    });
+  });
+
+  it('lets a key send as many a minute as the operator allows, above the ceiling of the platform (FD-032)', async () => {
+    await on({ INLET_ENCRYPTION_KEY: TEST_ENCRYPTION_KEYS[0], INLET_CLICKHOUSE_URL: '', INLET_DISABLE_RATE_LIMITS: 'false', INLET_LIMIT_EMAIL_SEND_PER_KEY_MINUTE: '1200' }, async (h, id, key) => {
+      // Refused for their content, which costs less than a message and counts the same for the ceiling.
+      const statuses = new Set<number>();
+      for (let at = 0; at < 1_100; at += 100) for (const { statusCode } of await Promise.all(Array.from({ length: 100 }, () => withKey(h.app, key, 'POST', `/v1/email-databases/${id}/messages`, {})))) statuses.add(statusCode);
+      expect([...statuses]).toEqual([400]);
     });
   });
 

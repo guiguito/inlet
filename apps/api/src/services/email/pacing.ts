@@ -12,7 +12,15 @@ import type { Capabilities } from './providers/contract.js';
 
 export const RESERVED = 0.1;
 
-class Bucket {
+/**
+ * Marketing and service messages a second, of every connection together, however fast a provider takes them. Rendering, recording and
+ * counting them uses the processor the rest of Inlet answers with: on 2 vCPU a campaign without a pace left at 1,400 a second, and a receipt waited its turn (hub 9.3, which asks for 300).
+ *
+ * ponytail: one figure for every host. A large one that has to send faster needs it to be the operator's (Foundations FD-032).
+ */
+export const BULK_MOST = 400;
+
+export class Bucket {
   private tokens: number;
   private at: number;
   constructor(public perSecond: number, now: number) {
@@ -48,7 +56,8 @@ export class Pacer {
   private urgent = 0;
   private stoppedUntil = 0;
 
-  constructor(private readonly now: () => number = Date.now) {}
+  /** `together`: what bulk messages of every connection draw from. */
+  constructor(private readonly now: () => number = Date.now, private readonly together?: Bucket) {}
 
   /** The record may change with each check. */
   use(rate: Capabilities['rate']): void {
@@ -75,7 +84,7 @@ export class Pacer {
       if (!pair) return Number.POSITIVE_INFINITY;
       return Math.floor(bulk ? Math.min(pair.all.available(now), pair.bulk.available(now)) : pair.all.available(now));
     };
-    return { messages: of('messages'), calls: of('calls') };
+    return { messages: Math.min(of('messages'), bulk && this.together ? Math.floor(this.together.available(now)) : Number.POSITIVE_INFINITY), calls: of('calls') };
   }
 
   take(bulk: boolean, used: Record<Kind, number>): void {
@@ -85,13 +94,14 @@ export class Pacer {
       pair.bulk.available(this.now());
       if (bulk) pair.bulk.take(used[kind]);
     }
+    if (bulk) this.together?.take(used.messages);
   }
 
   /** Until there may be room. */
   waitMs(bulk: boolean): number {
     const now = this.now();
     const waits = [...this.buckets.values()].map((pair) => (bulk ? Math.max(pair.all.waitMs(now), pair.bulk.waitMs(now)) : pair.all.waitMs(now)));
-    return Math.max(1, this.stoppedUntil - now, ...waits, bulk && this.urgent > 0 ? 50 : 0);
+    return Math.max(1, this.stoppedUntil - now, ...waits, bulk ? Math.max(this.together?.waitMs(now) ?? 0, this.urgent > 0 ? 50 : 0) : 0);
   }
 
   /** While a transactional lane waits for its turn, bulk is given none. */

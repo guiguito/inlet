@@ -71,6 +71,10 @@ function clientFor(ctx: AppContext, connection: EmailConnectionRow): ProviderCli
   }
 }
 
+/** Amazon SES says nothing of the SPF record of a return path. Public DNS does, whatever else stands in that record. */
+const isFound = ({ dnsFindings }: EmailDomainRow, { verified, type, name }: EmailDomainRow['records'][number]): boolean | null =>
+  verified ?? (type === 'TXT' && dnsFindings?.findings.some((finding) => finding.check === 'spf' && finding.name === name && finding.status === 'pass') ? true : null);
+
 function domainView(ctx: AppContext, row: EmailDomainRow, connection: EmailConnectionRow) {
   const dns = row.dnsFindings;
   const returnPath = row.records.find(({ role }) => role === 'return_path')?.name ?? null;
@@ -86,7 +90,7 @@ function domainView(ctx: AppContext, row: EmailDomainRow, connection: EmailConne
     name: row.name,
     state: row.state,
     reason: row.reason,
-    records: row.records.map(({ type, name, value, priority, purpose, verified }) => ({ type, name, relativeName: relativeName(name, dns?.zone ?? null), value, priority: priority ?? null, purpose, verified })),
+    records: row.records.map((record) => ({ type: record.type, name: record.name, relativeName: relativeName(record.name, dns?.zone ?? null), value: record.value, priority: record.priority ?? null, purpose: record.purpose, verified: isFound(row, record) })),
     returnPath,
     /** EM-287: what to propose, for a provider that lets it be chosen. */
     suggestedReturnPath: offers && returnPath === null && row.providerId !== null ? `bounce.${row.name}` : null,

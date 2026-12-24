@@ -37,7 +37,7 @@ import { apiError } from '../lib/errors.js';
  *
  * ponytail: ingest serializes on a `for update` lock of the crash database row. At the
  * PRD's target of 100 reports per second a transaction is a few milliseconds, so the lock
- * is nowhere near contended, and it makes the regression and first-release logic plain
+ * is not contended on a server that does little else (`inLine` is for the others), and it makes the regression and first-release logic plain
  * reads instead of upsert-and-compare gymnastics. If one database ever needs more, the
  * upgrade is `insert ... on conflict do update ... returning (xmax = 0)` on the group and
  * dropping the lock; nothing outside this file changes.
@@ -140,6 +140,28 @@ export function resetCrashRateLimits(): void {
 
 // --- Ingest ------------------------------------------------------------------
 
+/** One report being written, and one whose connection already waits for the row, so that no time is lost between two. */
+const TOGETHER = 2;
+const lines = new Map<string, { writing: number; waiting: (() => void)[] }>();
+
+/**
+ * Reports of one crash database wait for one another whatever we do (the lock above). They wait here, without a
+ * connection: a burst would otherwise hold the whole pool, and with it the interface, receipts and every other ingest.
+ */
+async function inLine<T>(databaseId: string, write: () => Promise<T>): Promise<T> {
+  let line = lines.get(databaseId);
+  if (!line) lines.set(databaseId, (line = { writing: 0, waiting: [] }));
+  if (line.writing < TOGETHER) line.writing += 1;
+  else await new Promise<void>((itsTurn) => line.waiting.push(itsTurn));
+  try {
+    return await write();
+  } finally {
+    const next = line.waiting.shift();
+    if (next) next();
+    else if ((line.writing -= 1) === 0) lines.delete(databaseId);
+  }
+}
+
 export async function ingestCrashReport(ctx: AppContext, input: IngestInput): Promise<IngestResult> {
   const { envelope, credential } = input;
   const receivedAt = input.receivedAt ?? new Date();
@@ -155,7 +177,7 @@ export async function ingestCrashReport(ctx: AppContext, input: IngestInput): Pr
     ]);
   }
 
-  return ctx.db.transaction(async (tx) => {
+  return inLine(input.database.id, () => ctx.db.transaction(async (tx) => {
     const [database] = await tx
       .select()
       .from(crashDatabases)
@@ -307,7 +329,7 @@ export async function ingestCrashReport(ctx: AppContext, input: IngestInput): Pr
     if (evicted > 0) await recordDropped(tx, database.id, receivedAt, { evicted });
 
     return { reportId, groupId: group.id, isNewGroup, isRegression, duplicate: false };
-  });
+  }));
 }
 
 /** CR-017. */

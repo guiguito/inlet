@@ -1,7 +1,7 @@
 # Using Inlet
 
-For the person collecting the feedback, triaging crashes, reading analytics and changing
-remote config. If you are deploying it, read [DEPLOYMENT.md](DEPLOYMENT.md) first. If you are
+For the person collecting the feedback, triaging crashes, reading analytics, changing
+remote config and writing email. If you are deploying it, read [DEPLOYMENT.md](DEPLOYMENT.md) first. If you are
 integrating it into an application, [API.md](API.md) is the reference, and
 [the SDK README](../packages/sdk/README.md) covers `inlet-sdk`.
 
@@ -61,7 +61,7 @@ database you can open, by name or by ID. On a phone, or once you hide the sideba
 at the top of a database page does the same for the current project.
 
 The accent color follows the type of the open database: ochre for feedback, coral for crash
-reports, blue for analytics, violet for remote config.
+reports, blue for analytics, violet for remote config, magenta for email.
 
 ## Your first form in five minutes
 
@@ -1517,8 +1517,8 @@ you send yourself — there is no public sign-up.
 | Role | Can |
 | --- | --- |
 | **Admin** | Everything in their scope, including access and deletion |
-| **Creator** | Build and publish forms and configs, read responses, configure collection |
-| **Viewer** | Read responses, configs and history, and export. Change nothing |
+| **Creator** | Build and publish forms, configs and email templates, send messages, read responses, configure collection |
+| **Viewer** | Read responses, configs, contacts and history, and export. Change nothing |
 
 Grant at the project level for someone working across it, or at a single database for
 someone who should only see one form or one config. A database-level grant can widen or
@@ -1558,7 +1558,7 @@ claude mcp add inlet \
   -- node "$PWD/apps/mcp/dist/server.js"
 ```
 
-It authenticates with a secret server key and exposes 123 tools, feedback, crash reports, analytics and remote config together. Read-only tools are
+It authenticates with a secret server key and exposes 196 tools: feedback, crash reports, analytics, remote config and, once the project has an email database, email. Read-only tools are
 marked as such, so an agent can explore without changing anything, and the destructive
 ones require confirmation. Full list in [MCP.md](MCP.md).
 

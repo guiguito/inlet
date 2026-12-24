@@ -854,17 +854,17 @@ Three roles, at two scopes.
 | Role | May |
 | --- | --- |
 | `admin` | Manage access, credentials and deletion, and everything a Creator may. |
-| `creator` | Create and edit feedback databases, build and publish forms, read responses. |
-| `viewer` | Read responses. Change nothing. |
+| `creator` | Create databases and work in them: build and publish forms, configs and email templates, send messages, read what was collected. |
+| `viewer` | Read what was collected. Change nothing. |
 
-A **project role** applies to every feedback database in the project. A
-**feedback-database assignment** overrides it for that one database, so someone can be
+A **project role** applies to every database in the project, of every type. A
+**database assignment** overrides it for that one database, so someone can be
 a Creator on the project and a Viewer on one form, or a Viewer on the project and a
-Creator on one form.
+Creator on one form. [What each credential may do](#what-each-credential-may-do) has the detail.
 
 Two rules constrain that:
 
-- A **project Admin** keeps full authority over every feedback database in the project.
+- A **project Admin** keeps full authority over every database in the project.
   An assignment cannot narrow them, and one is refused with `403 forbidden`. Promoting
   someone to project Admin clears any assignment they had.
 - A **project always keeps at least one Admin**. Downgrading or removing the last one
@@ -888,9 +888,9 @@ A member listing reports both roles, so you can tell where access came from:
 
 `role` is what is assigned at the scope you asked about. `effectiveRole` is what
 actually applies. `inherited` is true when the role comes from the project rather than
-from an assignment on this feedback database.
+from an assignment on this database.
 
-Clearing a feedback-database assignment removes the override, not the person's access:
+Clearing a database assignment removes the override, not the person's access:
 they fall back to their project role.
 
 ### Invitations
@@ -916,7 +916,7 @@ POST /v1/projects/{projectId}/invitations
 }
 ```
 
-The `token` and `url` are returned once, at creation. Inlet sends no email: pass the
+The `token` and `url` are returned once, at creation. Inlet does not send it: pass the
 link on yourself. Only the token's hash is stored.
 
 Each link works once, expires after seven days, and can be revoked before it is
@@ -2922,8 +2922,8 @@ revoked key too), `malformed_json`, `payload_too_large` and `rate_limit_exceeded
 ## Email databases
 
 An email database holds the people a product writes to, the lists they agreed to be on, and every
-message sent to them (Email PRD). It needs PostgreSQL only,
-and no mail provider to start: a new one works on a test connection that delivers nothing.
+message sent to them (Email PRD). It needs neither the event store nor
+a mail provider to start: a new one works on a test connection that delivers nothing.
 
 **No route of an email database accepts a publishable key** (`403 insufficient_scope`): an address
 accepted from a client could subscribe a stranger. Call it from your backend with a secret server
@@ -3409,6 +3409,7 @@ the MCP tool ask for the exact name.
 | `list_in_use` | 409 | Deleting a list a sending depends on. |
 | `segment_invalid` | 400 | A segment with an unknown field, operator or value, an empty key, no rule, or something this database does not have. `details` gives each path. |
 | `segment_in_use` | 409 | Deleting a segment a scheduled sending or a flow uses. |
+| `key_sending_disabled` | 403 | A secret key asks for what sends to many people, while key sending is off. The message gives the page where a person does it. |
 | `recipient_count_mismatch` | 409 | A bulk change confirmed with a number that is not the present one, which `details` gives. |
 | `query_limit_exceeded` | 503 | A segment that took more than 20 seconds. |
 | `file_too_large` | 413 | An import of more than 50 MB. |

@@ -1,14 +1,14 @@
 # Inlet — Email Delivery and Providers PRD
 
 ## Document Status
-**Status:** Specified, not built. Release 10, but what concerns issues, campaigns and flows, which comes with them.
+**Status:** Built in Release 10, on December 24, 2026, but what concerns issues, campaigns and flows, which comes with them.
 **Product:** Inlet — Email capability
 **Language:** English
 **Parent:** Email PRD, whose concepts, credential matrix, error codes, decisions and release plan apply here. This page holds `EM-200` to `EM-299`.
 **Sources:** the providers' documentation read on December 23, 2026; the audit of HappyMailing's sending code (Email PRD, Appendix B).
 **Notion page:** https://app.notion.com/p/43fd33dfffca81a6becec2a26e5c83c0
 **Repository mirror:** `docs/prd/email-delivery.md`
-**Last revised:** December 23, 2026
+**Last revised:** December 24, 2026
 
 > **Positioning in one line.** Inlet decides, the provider delivers. Everything that makes a send safe — who may receive it, not sending twice, unsubscribes, tracking, pausing — is Inlet's and is the same whatever the provider. An adapter translates.
 
@@ -102,7 +102,7 @@ Holding stops what was not released; messages already released go on, except whe
 	- Reports show `unknown` apart, and an event that arrives later settles it.
 - **EM-225:** A worker shall claim messages with a lease before it calls the provider, record the attempt and its batch first, and set the provider client to one attempt, so that no library repeats a call Inlet does not know about.
 - **EM-226:** While a sending is in progress or paused, a Creator or Admin shall be able to send its `failed` messages again, once the cause is gone; afterwards EM-218 applies. Sending `unknown` ones again asks for a confirmation that some people may receive the message twice. Consent, suppression and limits are checked as for a new message.
-- **EM-227:** Transactional messages shall always be claimed before others, and service before marketing. A connection shall be paced to the rate and the daily quota its record gives, across every sending that uses it, keeping one tenth of the rate and of the quota for transactional messages. When the quota is used up, the rest waits for its renewal and the sending says when it expects to finish.
+- **EM-227:** Transactional messages shall always be claimed before others, and service before marketing. A connection shall be paced to the rate and the daily quota its record gives, across every sending that uses it, keeping one tenth of the rate and of the quota for transactional messages. Marketing and service messages leave at 400 a second at most, every connection together, so that the rest of Inlet keeps its own budgets while a campaign is sent. When the quota is used up, the rest waits for its renewal and the sending says when it expects to finish.
 - **EM-228:** After claiming a message and before calling the provider, the worker shall check again that the sending is `sending`, or `held` for a reason that lets released messages go on (EM-217), and that the address is not suppressed for its stream; for a marketing or service message, that the contact exists; and for a marketing one, that it is subscribed to the message's list, has not paused marketing, and is within the frequency cap and quiet hours (EM-620, EM-621). The one exception is a batch repeated under EM-224.
 - **EM-229:** Pausing shall stop new attempts within five seconds and leave messages `queued`; resuming continues where it stopped, waves already released included. Stopping cancels what has not left, for good. Neither may be undone by a report being updated or an event arriving: a sending's state changes only by the action or the guard that means to change it.
 

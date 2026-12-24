@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
 import { emailContacts, emailContactTags, emailDatabases, type EmailDatabaseRow } from '../../src/db/schema.js';
+import { contactsWritten } from '../../src/services/email/contacts-transaction.js';
 import { addressHash } from '../../src/services/email/suppressions.js';
 import { emailPeople } from '../setup/email.js';
 import { asAdmin, createCredential, createProject, errorCode, withKey } from '../setup/api.js';
@@ -161,6 +162,13 @@ describe('email bulk actions', () => {
     const began = Date.now();
     for (const [list, recipients] of [['news', 0], ['more', 3_000]]) expect(await bulk({ filter: { tag: 'new' }, action: { do: 'subscribe', list }, sendConfirmations: true })).toMatchObject({ contacts: 3_000, recipients });
     expect(Date.now() - began).toBeLessThan(5_000);
+  });
+
+  it('changes no answer when the statistics cannot be renewed: what was asked for is written', async () => {
+    const warned: string[] = [];
+    const lost = { db: { execute: () => Promise.reject(new Error('Connection terminated unexpectedly')) }, log: { warn: (_: unknown, words: string) => warned.push(words) } };
+    await expect(contactsWritten(lost as never, 100_000)).resolves.toBeUndefined();
+    expect(warned).toHaveLength(1);
   });
 
   it('acts on a segment, and leaves asking for confirmations for later', async () => {

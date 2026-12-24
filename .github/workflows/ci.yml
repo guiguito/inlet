@@ -22,9 +22,9 @@ jobs:
   test:
     name: Typecheck, unit, integration and end-to-end
     runs-on: ubuntu-latest
-    # The analytics suites roughly doubled the run in Release 8 (about 14 minutes for the API
-    # suite alone on a hosted runner, then end-to-end).
-    timeout-minutes: 45
+    # One after the other, on a fast laptop, the integration suite takes 19 minutes and the end-to-end one 17. A hosted
+    # runner is slower: how much is not measured since Email came, so this leaves room.
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
 

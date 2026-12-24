@@ -26,6 +26,7 @@ import {
   type ResolvedHostedForm,
 } from './services/hosted-forms.js';
 import type { AppContext } from './context.js';
+import { PLATFORM_CEILING } from './env.js';
 import { ApiError } from './lib/errors.js';
 import { authRoutes } from './routes/auth.js';
 import { clientRoutes } from './routes/client.js';
@@ -120,7 +121,7 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
   if (!ctx.env.INLET_DISABLE_RATE_LIMITS) {
     await app.register(rateLimit, {
       global: true,
-      max: 1000,
+      max: PLATFORM_CEILING,
       timeWindow: '1 minute',
       // A project credential identifies a server-to-server integrator better than an
       // IP does; fall back to the IP for browser clients.

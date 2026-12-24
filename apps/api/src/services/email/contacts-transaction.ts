@@ -55,13 +55,13 @@ export async function contactTransaction<T>(ctx: AppContext, work: (tx: Db) => P
 const ANALYZE_FROM = 1_000;
 let written = 0;
 
+/** What was asked for is done: renewed figures make the next reads fast, and nothing depends on them. */
+const heard = (ctx: AppContext) => (err: unknown): void => void ctx.log.warn({ err }, 'the statistics of the tables about people could not be renewed');
+
 /** The planner's figures of the tables about people, renewed at once. A table that is being vacuumed or analyzed already is left alone. */
 export async function renewStatistics(ctx: AppContext): Promise<void> {
   written = 0;
-  // What was asked for is done: this makes the next reads fast, and nothing depends on it.
-  await ctx.db
-    .execute(sql`analyze (skip_locked) email_contacts, email_contact_tags, email_subscriptions, email_consent_records, email_opt_outs, email_suppressions`)
-    .catch((err: unknown) => ctx.log.warn({ err }, 'the statistics of the tables about people could not be renewed'));
+  await ctx.db.execute(sql`analyze (skip_locked) email_contacts, email_contact_tags, email_subscriptions, email_consent_records, email_opt_outs, email_suppressions`).catch(heard(ctx));
 }
 
 /**
@@ -72,8 +72,8 @@ export async function renewStatistics(ctx: AppContext): Promise<void> {
 export async function contactsWritten(ctx: AppContext, contacts: number): Promise<void> {
   written += contacts;
   if (written < ANALYZE_FROM) return;
-  const { rows } = await ctx.db.execute<{ known: number }>(sql`select reltuples as known from pg_class where oid = 'email_contacts'::regclass`);
-  if (written >= rows[0]!.known / 10) await renewStatistics(ctx);
+  const known = await ctx.db.execute<{ known: number }>(sql`select reltuples as known from pg_class where oid = 'email_contacts'::regclass`).catch(heard(ctx));
+  if (known && written >= known.rows[0]!.known / 10) await renewStatistics(ctx);
 }
 
 /** Until the transaction ends. The hash is keyed by the database's secret, so two databases never share one. */

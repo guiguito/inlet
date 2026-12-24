@@ -12,7 +12,7 @@ import { deliveryTimings } from './delivery-timings.js';
 import { expireLeases, nextResolution, resolveDueBatches } from './doubtful.js';
 import { releasedSql } from './hold.js';
 import { loadAttachments, messageContent, renderOutgoing, requestHash, type Outgoing } from './outgoing.js';
-import { Pacer, RESERVED } from './pacing.js';
+import { Bucket, BULK_MOST, Pacer, RESERVED } from './pacing.js';
 import type { Capabilities, OutgoingMessage, Outcome, ProviderClient, SendResult } from './providers/contract.js';
 import { bulkObstacles, callSignal, capabilitiesOf, clientOf, CREDENTIAL_UNREADABLE, errorName, isSimulated } from './provider-clients.js';
 import { withoutLinkTokens } from './public-tokens.js';
@@ -173,6 +173,8 @@ export const dueLanesSql = (hold = '') => {
 export class Delivery {
   private readonly lanes = new Map<string, Promise<void>>();
   private readonly paces = new Map<string, Pacer>();
+  /** Of the clock that is never set: put back an hour, the other would stop for as long whatever a provider asked to slow down. */
+  private readonly bulkPace = new Bucket(BULK_MOST, performance.now());
   /** Raised when something about a connection changed here, so that no lane goes on with what it read. */
   private readonly changed = new Map<string, number>();
   private readonly settling = new Map<string, { waiting: { answer: Answer; done: () => void }[]; running: Promise<void> | null }>();
@@ -280,7 +282,7 @@ export class Delivery {
 
   paceOf(connectionId: string): Pacer {
     let pacer = this.paces.get(connectionId);
-    if (!pacer) this.paces.set(connectionId, (pacer = new Pacer()));
+    if (!pacer) this.paces.set(connectionId, (pacer = new Pacer(() => performance.now(), this.bulkPace)));
     return pacer;
   }
 

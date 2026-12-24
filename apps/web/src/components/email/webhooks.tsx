@@ -96,7 +96,7 @@ export function WebhooksPanel() {
               <div className="space-y-0.5">
                 <WebhookState webhook={one} />
                 <p className="text-[13px] text-muted-foreground">
-                  {one.events.includes(ALL_WEBHOOK_EVENTS) ? 'Every event' : pluralize(one.events.length, 'event')}. Last one taken {ago(one.lastDeliveryAt)}.
+                  {one.events.includes(ALL_WEBHOOK_EVENTS) ? 'Every event' : pluralize(one.events.length, 'event')}. {one.lastDeliveryAt ? `Last one taken ${ago(one.lastDeliveryAt)}.` : 'None taken yet.'}
                 </p>
               </div>
             </li>

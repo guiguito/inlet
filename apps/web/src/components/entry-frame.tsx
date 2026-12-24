@@ -25,7 +25,7 @@ export function EntryFrame({ children }: { children: ReactNode }) {
             Count it. Change it.
           </p>
           <p className="max-w-md text-[15px] leading-relaxed text-[oklch(0.84_0.018_215)]">
-            The self-hosted place your apps report to: feedback, crash reports, analytics and remote config.
+            The self-hosted place your apps report to: feedback, crash reports, analytics, remote config and email.
           </p>
         </div>
       </div>

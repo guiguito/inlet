@@ -374,13 +374,13 @@ describe('Release 10 acceptance', () => {
     const limited = await cause('rate_limit_exceeded', byKey('POST', '/messages', { to: 'two@example.com', content: TEXT }));
     expect(Number(limited.headers['retry-after'])).toBeGreaterThan(0);
 
-    // On other deployments: without a key or a store, with a store that is down, with room for one list.
-    const on = async (settings: Record<string, string>, work: (ask: Call, databaseId: string) => Promise<void>) => {
+    // On other deployments: without a key or a store, with a store that answered and is down, with room for one list.
+    const on = async (settings: Record<string, string>, work: (ask: Call, ctx: Harness['ctx']) => Promise<void>) => {
       const other = await createHarness(settings);
       try {
         const project = await createProject(other, 'Shop');
         const { id: made } = (await asAdmin(other, 'POST', `/v1/projects/${project}/email-databases`, { name: 'Harbour' })).json();
-        await work((method, url, payload) => asAdmin(other, method, `/v1/email-databases/${made}${url}`, payload), made);
+        await work((method, url, payload) => asAdmin(other, method, `/v1/email-databases/${made}${url}`, payload), other.ctx);
       } finally {
         await other.close();
       }
@@ -391,7 +391,10 @@ describe('Release 10 acceptance', () => {
       expect(told.json().error.message).toMatch(/analytics|INLET_CLICKHOUSE_URL/);
       await cause('email_limit_reached', ask('POST', '/lists', { name: 'One more' }));
     });
-    await on({ INLET_CLICKHOUSE_URL: 'http://inlet:inlet@127.0.0.1:9', INLET_CLICKHOUSE_READ_URL: 'http://inlet:inlet@127.0.0.1:9' }, async (ask) => void (await cause('analytics_unavailable', ask('GET', '/history/sendings'))));
+    await on({ INLET_CLICKHOUSE_URL: 'http://inlet:inlet@127.0.0.1:9', INLET_CLICKHOUSE_READ_URL: 'http://inlet:inlet@127.0.0.1:9' }, async (ask, { eventStore }) => {
+      Object.defineProperty(eventStore, 'readySinceStart', { value: true });
+      await cause('analytics_unavailable', ask('GET', '/history/sendings'));
+    });
 
     const asked = [...section('### 7.3', '## 8.').matchAll(/^\| (`.*?) \| ([\d, ]+) \|/gm)].flatMap(([, codes, statuses]) => codes!.split(', ').map((code, i): [string, number] => [code.replaceAll('`', ''), Number(statuses!.split(', ')[i] ?? statuses!.split(', ')[0])]));
     expect(asked.length).toBeGreaterThan(25);

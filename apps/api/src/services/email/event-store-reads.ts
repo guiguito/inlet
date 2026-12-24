@@ -23,9 +23,19 @@ const HOURS_DAYS_MOST = 31;
 type Row = Record<string, string>;
 type Reader = { read: <T extends Row>(select: string, more?: string, params?: Record<string, unknown>) => Promise<T[]> };
 
+/**
+ * The bundled stack always names a ClickHouse, which nothing answers for without the `analytics` profile, so a store that never answered since the
+ * start is one only if it did before: events are copied oldest first, and the oldest says so.
+ */
+async function hasEventStore({ db, eventStore }: AppContext, database: EmailDatabaseRow): Promise<boolean> {
+  if (eventStore === null || eventStore.readySinceStart) return eventStore !== null;
+  const { rows } = await db.execute<{ copied: boolean }>(sql`select copied_to_event_store as copied from email_message_events where email_database_id = ${database.id} order by recorded_at limit 1`);
+  return rows[0]?.copied ?? false;
+}
+
 /** `select` over the events of an email database, each counted once, without those that are to be deleted, or past their retention. */
 async function reading<T>(ctx: AppContext, principal: Principal, database: EmailDatabaseRow, test: boolean, work: (reader: Reader) => Promise<T>, signal?: AbortSignal): Promise<T & { history: { since: Date | null; behindSince: Date | null } }> {
-  if (ctx.eventStore === null) throw new ApiError('analytics_not_enabled', 'This detail needs the event store. Start Inlet with `docker compose --profile analytics up -d`, or set `INLET_CLICKHOUSE_URL` to a ClickHouse of your own. The events PostgreSQL still holds are then copied, and the detail begins with them.');
+  if (!(await hasEventStore(ctx, database))) throw new ApiError('analytics_not_enabled', 'This detail needs the event store. Start Inlet with `docker compose --profile analytics up -d`, or set `INLET_CLICKHOUSE_URL` to a ClickHouse of your own. The events PostgreSQL still holds are then copied, and the detail begins with them.');
   const [gone, behind] = await Promise.all([
     ctx.db.select().from(emailPendingErasures).where(and(eq(emailPendingErasures.databaseKey, database.key), sql`${emailPendingErasures.deletedAt} is null`)),
     ctx.db.execute<{ at: string }>(sql`select e.recorded_at::text as at from email_message_events e where not e.copied_to_event_store and e.email_database_id = ${database.id} order by e.recorded_at limit 1`),

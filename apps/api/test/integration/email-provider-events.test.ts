@@ -388,6 +388,16 @@ describe('provider events', () => {
     await consistent();
   });
 
+  it('keeps the events of the test connection that were not read yet when the server stops (EM-202)', async () => {
+    await h.ctx.db.execute(sql`update email_stream_assignments a set connection_id = c.id, default_sender_id = s.id from email_connections c, email_senders s where c.provider = 'test' and s.sample`);
+    const message = await send('delivered@test.inlet');
+    await deliver(h.ctx);
+    await new EventPulls(h.ctx).stop();
+    // The next process has the database, and nothing else of this one.
+    await settleEvents(h.ctx);
+    expect((await read(message)).state).toBe('delivered');
+  });
+
   it('reads again what a webhook could not bring while Inlet was down (EM-235)', async () => {
     const message = await sent('ada@example.com');
     fake.missed = [{ eventId: 'missed-1', payload: { id: 'missed-1', type: 'delivered', reference: message } }];

@@ -1,14 +1,14 @@
 # Inlet — Email Content and Newsletters PRD
 
 ## Document Status
-**Status:** Specified, not built. Content (sections 3.1 to 3.6) in Release 10, but the question block, in Release 12; newsletters (sections 3.7 to 3.10) in Release 11.
+**Status:** Content (sections 3.1 to 3.6) built in Release 10, on December 24, 2026, but the question block, in Release 12; newsletters (sections 3.7 to 3.10) specified, not built, in Release 11.
 **Product:** Inlet — Email capability
 **Language:** English
 **Parent:** Email PRD, whose concepts, credential matrix, error codes, decisions and release plan apply here. This page holds `EM-400` to `EM-499`.
 **Sources:** the HappyMailing codebase (Email PRD, Appendix B); the brand rules of Foundations section 20.
 **Notion page:** https://app.notion.com/p/43fd33dfffca8148831ed8bbab0c9fc4
 **Repository mirror:** `docs/prd/email-newsletters.md`
-**Last revised:** December 23, 2026
+**Last revised:** December 24, 2026
 
 > **Positioning in one line.** Write once, in blocks or in Markdown, and get an email that renders everywhere and a page worth linking to, in the reader's language. It is not a page builder: the blocks are few, and each one works in every mail client.
 

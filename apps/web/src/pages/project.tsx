@@ -72,7 +72,8 @@ export function ProjectPage({ user }: { user: CurrentUser }) {
     >
       {project.isLoading ? (
         <Skeleton className="h-64" />
-      ) : project.error ? (
+      ) : project.error && !project.data ? (
+        // As on the page of a database: what was read once stays.
         <EmptyState
           title="This project could not be loaded"
           description={
@@ -949,8 +950,8 @@ function SettingsTab({ projectId, name }: { projectId: string; name: string }) {
         <CardHeader>
           <CardTitle>Delete this project</CardTitle>
           <CardDescription>
-            This removes every database it contains, with its responses, crash reports, events and
-            config versions, and every API key. It cannot be undone.
+            This removes every database it contains, with its responses, crash reports, events,
+            config versions, contacts and messages, and every API key. It cannot be undone.
           </CardDescription>
         </CardHeader>
         <CardContent>

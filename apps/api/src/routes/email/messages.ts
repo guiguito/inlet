@@ -4,6 +4,7 @@ import { isRfc3339, sanitizeText } from '@inlet/shared';
 import { CONTENT_CHECKS, KEY_PATTERN, languageSchema, MESSAGE_KINDS } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import { emailBounceClassEnum, emailEventTypeEnum, emailMessageStateEnum, emailSendingKindEnum, emailStreamEnum } from '../../db/schema.js';
+import { PLATFORM_CEILING } from '../../env.js';
 import { apiError } from '../../lib/errors.js';
 import { requireEmailDatabase } from '../../services/access.js';
 import { ATTACHMENTS_BYTES_MAX, ATTACHMENTS_MAX } from '../../services/email/attachments.js';
@@ -131,6 +132,8 @@ export function emailMessageRoutes(ctx: AppContext): FastifyPluginAsyncZod {
     app.post(
       `${base}/messages`,
       {
+        // The ceiling of the platform follows the limit of a key where the operator raised it (FD-032), or it would refuse first.
+        config: { rateLimit: { max: Math.max(PLATFORM_CEILING, ctx.env.limits.emailSendPerKeyMinute) } },
         bodyLimit: SEND_BODY_LIMIT,
         schema: {
           tags,
