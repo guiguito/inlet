@@ -1,5 +1,6 @@
 import { Lru } from '../../lib/lru.js';
 import { resetClientLimits } from './client-limits.js';
+import { resetPresence } from './presence.js';
 
 /**
  * The cursor of the last answer each person was given, for their list and for each conversation, so
@@ -74,8 +75,30 @@ export function forgetDatabaseAnswers(databaseId: string): void {
   answers.deleteWhere((key) => key.startsWith(`${databaseId}\0`));
 }
 
-/** For the test harness: the answers and the limits. */
+/**
+ * How many conversations a large view holds (SU-110), read once a minute whoever asks and however many
+ * they are: counting 200,000 of them costs as much as everything else a poll does. `load` runs once for
+ * those who ask at the same time.
+ */
+const COUNT_BELIEVED_MS = 60_000;
+const counts = new Lru<string, { count: Promise<number>; until: number }>(1_000);
+
+export function rememberCount(key: string, now: number, load: () => PromiseLike<number>): Promise<number> {
+  const held = counts.get(key);
+  if (held && held.until > now) return held.count;
+  // Read here, once: a query of Drizzle runs again each time it is awaited.
+  const entry = { count: (async () => load())(), until: now + COUNT_BELIEVED_MS };
+  counts.set(key, entry);
+  entry.count.catch(() => {
+    if (counts.get(key) === entry) counts.delete(key);
+  });
+  return entry.count;
+}
+
+/** For the test harness: the answers, the counts, the limits and who is present. */
 export function resetSupportState(): void {
   resetClientLimits();
+  resetPresence();
   answers.clear();
+  counts.clear();
 }

@@ -10,6 +10,7 @@ import {
   supportEntries,
   supportEntryColumns,
   supportParticipants,
+  supportReadMarkers,
   type ReplyUndo,
   type SupportAttachmentRow,
   type SupportConversationRow,
@@ -482,10 +483,24 @@ export async function joinEntries(tx: Db, from: SupportConversationRow, into: Su
   if ((await tx.$count(e, inArray(e.conversationId, [from.id, into.id]))) > limit) throw entriesFull(limit);
   const base = Math.max(from.lastPosition, into.lastPosition);
   const clientBase = Math.max(from.lastClientPosition, into.lastClientPosition);
+  const byTime = sql`(order by e.created_at, e.conversation_id, e.position)`;
+  // SU-112: each member's marker goes to the last entry before the first they had not seen, of either.
+  await tx.execute(sql`
+    with placed as (
+      select e.conversation_id, e.position as was, ${base}::int + row_number() over ${byTime} as position from support_entries e where e.conversation_id in (${from.id}, ${into.id})
+    ), member as (
+      select distinct user_id from support_read_markers where conversation_id in (${from.id}, ${into.id})
+    )
+    insert into support_read_markers (conversation_id, user_id, position)
+    select ${into.id}, member.user_id, coalesce(min(placed.position) filter (where placed.was > coalesce(m.position, 0)), max(placed.position) + 1) - 1
+      from member cross join placed left join support_read_markers m on m.conversation_id = placed.conversation_id and m.user_id = member.user_id
+     group by member.user_id
+    on conflict (conversation_id, user_id) do update set position = excluded.position`);
+  await tx.delete(supportReadMarkers).where(eq(supportReadMarkers.conversationId, from.id));
   await tx.execute(sql`
     with placed as (
       select e.id,
-             row_number() over (order by e.created_at, e.conversation_id, e.position) as position,
+             row_number() over ${byTime} as position,
              row_number() over (partition by e.client_position is null order by coalesce(e.released_at, e.created_at), e.conversation_id, e.client_position) as client_position,
              e.kind = 'reply' and (e.read_before_merge or coalesce(e.client_position <= p.read_client_position, false)) as was_read
         from support_entries e join support_participants p on p.conversation_id = e.conversation_id and p.is_requester

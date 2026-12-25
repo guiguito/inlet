@@ -49,6 +49,10 @@ export function clientState(state: SupportState): ClientState {
   return state === 'solved' ? 'solved' : 'open';
 }
 
+/** SU-110. */
+export const SUPPORT_VIEWS = ['mine', 'mentions', 'unassigned', 'to_answer', 'waiting', 'snoozed', 'solved', 'filtered', 'all'] as const;
+export type SupportView = (typeof SUPPORT_VIEWS)[number];
+
 /** SU-010: the first line's first 80 characters, by code point, so that no character is cut in two. */
 export function subjectFrom(text: string): string {
   const line = text.trim().split(/[\r\n]/, 1)[0]!;

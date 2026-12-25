@@ -8288,3 +8288,40 @@ touch it.
   role is held from before the conversation is locked.
 - **A message that had to open another conversation keeps which one it was sent to**, so that its repeat has the first
   answer after a merge too.
+
+### 38.11 Reading the inbox
+
+- **Mine, Unassigned, To answer and Waiting leave out what is solved or snoozed.** SU-110 says it of To answer alone; SU-015
+  says that a snoozed conversation leaves the team's views. Mentions and All hold them. A filtered conversation is in
+  Filtered only, a mention in it included. Snoozed shows the next to come back first, and every other view but To answer
+  the latest first.
+- **A count is exact up to 1,000, and at most a minute old above.** Each poll reads at most 1,001 rows of each view. A
+  larger view is counted whole once a minute, in memory, for everybody who asks. Counters on the database's row
+  would have made every change of state wait for the others; "more than 1,000" alone would not be the count that SU-110 asks for.
+- **A narrowed view keeps the counts of the whole views**, which are what the list of views shows.
+- **A poll finds its page by an index, then reads its rows.** With nothing changed it costs about 3 ms, so the server keeps no
+  remembered answer for the team, and no writer has to forget one. The indexes by state and by latest entry hold what is
+  in the inbox alone, and a new one has the latest of all.
+- **Search has two ways to the same answer.** Up to 5,000 hits, they are found by their index and then put in order. Past
+  that, conversations are read from the latest back until the page is full: a word in half of 1,500,000 entries took 0.7 to
+  2.9 s the first way, on a busy machine, and 6 ms this one. A test holds both to the same pages.
+- **A search made only of words to leave out finds nothing by its text**: it would be nearly everything.
+- **What is new to a member is what somebody else wrote after their marker**, activities left out. The marker goes forward
+  only. A merge moves it to just before the first entry they had not seen in either conversation.
+- **`GET` marks nothing as read**, so that an agent, or a page loaded ahead, hides nothing from anybody.
+- **A Viewer may say that they are present**, where matrix 7.3 asked for a Creator: they read too, and who reads is what is
+  shown. They are never shown as writing.
+
+Measured on a laptop with 200,000 conversations and 1,500,000 entries, 50 rows a page, counts included, inside the service:
+without HTTP, the check of access or the limits of 2 vCPU and 4 GB, which the final verification has to apply. At the 95th
+percentile, of 40 calls for a view or a conversation, of 10 when narrowed, and the slowest of 5 for a search.
+
+| Read | ms | Budget |
+| --- | --- | --- |
+| Mine 4.6, Mentions 5.1, Unassigned 3.6, To answer 3.0, Waiting 4.0, Snoozed 3.1, Solved 3.3, Filtered 3.2, All 3.1 | | 300 |
+| All, narrowed by a tag, an assignee, a language or a month | 3 to 17 | 300 |
+| All, narrowed by the oldest version | 17, the first call 81 | 300 |
+| A conversation, its latest 200 entries | 4.7 | 200 |
+| Twenty members at once, a list and a conversation each | 46 for all | |
+| Counting All whole, once a minute | 8 | |
+| Search: a rare word 17, one in half the entries 6, two common ones 162, a common one found in the oldest only 181 | | 1,000 |

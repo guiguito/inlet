@@ -42,6 +42,7 @@ const TABLES = [
   'support_conversation_tags',
   'support_tags',
   'support_drafts',
+  'support_read_markers',
   'support_mentions',
   'support_attachments',
   'support_entries',

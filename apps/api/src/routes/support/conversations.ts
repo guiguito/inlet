@@ -2,20 +2,24 @@ import { z } from 'zod';
 import type { FastifyRequest } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { contactUserIdSchema } from '@inlet/shared/email';
-import { sanitizeText } from '@inlet/shared';
-import { SUPPORT_LIMITS } from '@inlet/shared/support-core';
+import { canonicalLocale, roleAtLeast, sanitizeText } from '@inlet/shared';
+import { SUPPORT_LIMITS, SUPPORT_VIEWS, TAG_COLORS } from '@inlet/shared/support-core';
 import type { AppContext } from '../../context.js';
 import type { SupportBlockRow, SupportConversationRow } from '../../db/schema.js';
 import { readUpload } from '../../lib/multipart.js';
 import { apiError } from '../../lib/errors.js';
 import { requireSupportDatabase } from '../../services/access.js';
+import type { Principal } from '../../services/access.js';
 import { requireManagementPrincipal } from '../../services/principal.js';
 import { oneLine } from '../../services/support/client.js';
 import { BULK_MAX, changeConversation, changeMany } from '../../services/support/changes.js';
+import { listConversations, markReadByMember, readConversation, searchConversations } from '../../services/support/inbox.js';
 import { mergeConversation } from '../../services/support/merge.js';
+import { absent, present } from '../../services/support/presence.js';
 import { findConversation, saveDraft, sendReply, teamOwner, undoReply, writeNote } from '../../services/support/replies.js';
 import { blockSender, deleteConversation, listBlocks, markSpam, restoreConversation, unblock } from '../../services/support/triage.js';
-import { uploadForTeam } from '../../services/support/uploads.js';
+import { attachmentNotFound } from '../../services/support/timeline.js';
+import { attachmentFor, uploadForTeam } from '../../services/support/uploads.js';
 import { databaseIdParam, errorResponseSchema, errorsFor } from '../schemas.js';
 
 /** What the team does with conversations and the people in them (Customer Support 7.2, 7.3). A secret key or a session. */
@@ -68,6 +72,81 @@ export const entryViewSchema = z.object({
   mentions: z.array(z.string()),
   attachments: z.array(attachmentSchema),
 });
+const stateSchema = z.enum(['new', 'open', 'waiting', 'solved']);
+const requesterSchema = z.object({
+  id: z.string().describe('Prefixed prt_.'),
+  name: z.string().nullable(),
+  email: z.string().nullable(),
+  emailCertainty: z.enum(['claimed', 'vouched']).nullable().describe('`claimed`: typed by the person. `vouched`: given by the team’s backend.'),
+  userId: z.string().nullable(),
+  userIdVerified: z.boolean().describe('False: the person claims that user ID. Do not disclose account details on that basis alone (SU-103).'),
+});
+const conversationRowSchema = z.object({
+  id: z.string().describe('Prefixed cnv_.'),
+  number: z.int(),
+  subject: z.string(),
+  state: stateSchema,
+  stateSince: z.date(),
+  priority: z.enum(['normal', 'urgent']),
+  source: z.enum(['app', 'team', 'backend']),
+  language: z.string().nullable(),
+  appVersion: z.string().nullable().describe('Of the latest message that gave one.'),
+  snoozedUntil: z.date().nullable(),
+  snoozedUntilReply: z.boolean(),
+  awaitingSince: z.date().nullable().describe('SU-124: since when the person waits for an answer.'),
+  filteredReason: z.string().nullable().describe('`held`, `spam` or `blocked`; null in the inbox.'),
+  filteredAt: z.date().nullable().describe('It is deleted 30 days later.'),
+  createdAt: z.date(),
+  lastEntryAt: z.date(),
+  lastPersonAt: z.date().nullable(),
+  lastRepliedAt: z.date().nullable(),
+  solvedAt: z.date().nullable().describe('The last time it was solved, kept when it is opened again.'),
+  assignee: z.object({ id: z.string(), name: z.string() }).nullable(),
+  requester: requesterSchema,
+  tags: z.array(z.object({ id: z.string(), name: z.string(), color: z.enum(TAG_COLORS) })),
+  lastMessage: z.object({ kind: z.enum(['message', 'reply']), line: z.string(), leaving: z.boolean() }).nullable().describe('The first line of the last message or reply. `leaving`: its author can still take it back.'),
+  unread: z.boolean().nullable().describe('SU-112: somebody else wrote since the reader’s own marker. Null for an API key.'),
+  presence: z.array(z.object({ userId: z.string(), writing: z.boolean() })).describe('SU-084: the members looking at it now. Always empty for an API key.'),
+});
+const conversationViewSchema = conversationRowSchema.extend({
+  mergedFrom: z.object({ id: z.string(), number: z.int() }).nullable().describe('SU-017: the conversation asked for, when it was merged into this one.'),
+  continues: z.string().nullable().describe('SU-013: the earlier conversation it follows.'),
+  timesReopened: z.int(),
+  firstRepliedAt: z.date().nullable(),
+  firstContext: z.record(z.string(), z.unknown()).nullable().describe('Platform, system and application at the first message.'),
+  latestContext: z.record(z.string(), z.unknown()).nullable(),
+  attributes: z.record(z.string(), z.unknown()).describe('As the application sent them: claimed.'),
+  requester: requesterSchema.extend({ deviceId: z.string().nullable().describe('What a block of kind `device` takes.'), installationId: z.string().nullable(), sessionId: z.string().nullable() }),
+  entries: z.array(entryViewSchema).describe('The latest 200, or the 200 before `before`, in their order.'),
+  before: z.int().nullable().describe('Pass it as `before` to read the entries before these. Null when there are none.'),
+  readTo: z.int().nullable().describe('SU-112: the last position the reader marked as read. Null for an API key.'),
+  draft: z.object({ kind: z.enum(['reply', 'note']), markdown: z.string(), updatedAt: z.date() }).nullable().describe('The reader’s own unsent text.'),
+});
+const pageLimit = z.coerce.number().int().min(1).max(100).default(50);
+const pageCursor = z.string().max(200).optional().describe('The `nextCursor` of the page before.');
+const instant = z.iso.datetime({ offset: true }).optional();
+const listQuery = z.object({
+  view: z.enum(SUPPORT_VIEWS).default('to_answer').describe('SU-110. `mine`, `unassigned`, `to_answer` and `waiting` leave out what is solved or snoozed. `to_answer` has the longest wait first, `snoozed` the next to come back, and the others the latest first.'),
+  tag: z.string().min(1).max(64).optional().describe('Its ID, or its name whatever its case.'),
+  assigneeId: z.string().min(1).max(64).optional(),
+  channel: z.enum(['app', 'email']).optional(),
+  priority: z.enum(['normal', 'urgent']).optional(),
+  state: stateSchema.optional(),
+  language: z
+    .string()
+    .max(64)
+    .refine((value) => canonicalLocale(value) !== null, 'A BCP 47 language tag, like fr or en-GB.')
+    .transform((value) => canonicalLocale(value)!)
+    .optional()
+    .describe('`fr` takes `fr-CA` too.'),
+  appVersion: z.string().min(1).max(64).optional(),
+  from: instant.describe('Created at this instant or after.'),
+  to: instant.describe('Created before this instant.'),
+  cursor: pageCursor,
+  limit: pageLimit,
+});
+const countsSchema = z.object(Object.fromEntries(SUPPORT_VIEWS.map((view) => [view, z.int()])) as Record<(typeof SUPPORT_VIEWS)[number], z.ZodInt>);
+
 const conversationChangedSchema = z
   .object({
     error: z.object({
@@ -129,6 +208,157 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
       createdAt: row.createdAt,
     });
     const presentFiltered = ({ id, state, filteredReason, filteredAt }: SupportConversationRow) => ({ id, state, filteredReason, filteredAt });
+
+    /** A member's own ID, for what a key has none of. */
+    const readerOf = (principal: Principal) => (principal.kind === 'user' ? principal.userId : null);
+    /** Matrix 7.3: a member's own marker and presence. */
+    const memberAt = async (request: FastifyRequest, { databaseId, conversationId }: z.output<typeof conversationParams>) => {
+      const principal = await requireManagementPrincipal(ctx, request);
+      const { database, role } = await requireSupportDatabase(ctx.db, principal, databaseId, 'viewer');
+      if (principal.kind !== 'user') throw apiError('insufficient_scope', 'A read marker and presence belong to a signed-in member. An API key has neither.');
+      return { userId: principal.userId, role, id: await findConversation(ctx.db, database.id, conversationId) };
+    };
+
+    app.get(
+      '/support-databases/:databaseId/conversations',
+      {
+        schema: {
+          tags,
+          summary: 'List the conversations of a view',
+          description: 'SU-110. Viewer or above. `counts` are of the whole views, whatever narrows this one: exact up to 1,000, and at most a minute old above. An API key has neither `mine` nor `mentions`.',
+          params: databaseIdParam,
+          querystring: listQuery,
+          response: { 200: z.object({ conversations: z.array(conversationRowSchema), counts: countsSchema, nextCursor: z.string().nullable() }), ...errorsFor(400, 401, 403, 404) },
+        },
+      },
+      async (request) => {
+        const principal = await requireManagementPrincipal(ctx, request);
+        const access = await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'viewer');
+        const { cursor, limit, ...filter } = request.query;
+        return listConversations(ctx, access, readerOf(principal), filter, { cursor, limit });
+      },
+    );
+
+    app.post(
+      '/support-databases/:databaseId/conversations/search',
+      {
+        schema: {
+          tags,
+          summary: 'Search the conversations',
+          description:
+            'SU-111. Viewer or above. Whole words of messages, replies, notes and subjects, without stemming: `"exact words"`, `or`, and `-word` beside another. Also a whole address or user ID, the beginning of a name, and a number. The latest first, those in Filtered left out. A `POST`, since a search may hold an address.',
+          params: databaseIdParam,
+          body: z.strictObject({ query: z.string().overwrite((value) => sanitizeText(value).trim()).min(1).max(500), cursor: pageCursor, limit: pageLimit }),
+          response: { 200: z.object({ conversations: z.array(conversationRowSchema), nextCursor: z.string().nullable() }), ...errorsFor(400, 401, 403, 404) },
+        },
+      },
+      async (request) => {
+        const principal = await requireManagementPrincipal(ctx, request);
+        const access = await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'viewer');
+        const { query, cursor, limit } = request.body;
+        return searchConversations(ctx, access, readerOf(principal), query, { cursor, limit });
+      },
+    );
+
+    app.get(
+      '/support-databases/:databaseId/conversations/:conversationId',
+      {
+        schema: {
+          tags,
+          summary: 'Read a conversation',
+          description: 'SU-100, SU-016. Viewer or above. By its ID or its number. One that was merged leads to the conversation it is in now, and `mergedFrom` says which was asked for. Reading marks nothing as read.',
+          params: conversationParams,
+          querystring: z.object({ before: z.coerce.number().int().min(0).optional().describe('The `before` of the last answer.') }),
+          response: { 200: conversationViewSchema, ...errorsFor(400, 401, 403, 404) },
+        },
+      },
+      async (request) => {
+        const principal = await requireManagementPrincipal(ctx, request);
+        const access = await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'viewer');
+        return readConversation(ctx, access, readerOf(principal), request.params.conversationId, request.query);
+      },
+    );
+
+    app.post(
+      '/support-databases/:databaseId/conversations/:conversationId/read',
+      {
+        schema: {
+          tags,
+          summary: 'Mark a conversation as read by oneself',
+          description: 'SU-112, SU-085. Viewer or above, signed in. Up to the `position` of an entry, never back, with the mentions up to there. No other member is told.',
+          params: conversationParams,
+          body: z.strictObject({ position: z.int().min(0) }),
+          response: { 204: z.undefined().describe('Noted.'), ...errorsFor(400, 401, 403, 404) },
+        },
+      },
+      async (request, reply) => {
+        const { userId } = await memberAt(request, request.params);
+        await markReadByMember(ctx, userId, request.params.conversationId, request.body.position);
+        return reply.code(204).send();
+      },
+    );
+
+    app.post(
+      '/support-databases/:databaseId/conversations/:conversationId/presence',
+      {
+        schema: {
+          tags,
+          summary: 'Say that one is looking at a conversation',
+          description: 'SU-084. Viewer or above, signed in. Forgotten after 12 seconds: say it every 4. `writing` counts for those who may reply. Members see it, and the person never does.',
+          params: conversationParams,
+          body: z.strictObject({ writing: z.boolean().default(false) }),
+          response: { 204: z.undefined().describe('Noted.'), ...errorsFor(400, 401, 403, 404) },
+        },
+      },
+      async (request, reply) => {
+        const { userId, role, id } = await memberAt(request, request.params);
+        present(id, userId, request.body.writing && roleAtLeast(role, 'creator'), ctx.now());
+        return reply.code(204).send();
+      },
+    );
+
+    app.delete(
+      '/support-databases/:databaseId/conversations/:conversationId/presence',
+      {
+        schema: {
+          tags,
+          summary: 'Say that one has left a conversation',
+          description: 'SU-084. Viewer or above, signed in.',
+          params: conversationParams,
+          response: { 204: z.undefined().describe('Noted.'), ...errorsFor(401, 403, 404) },
+        },
+      },
+      async (request, reply) => {
+        const { userId, id } = await memberAt(request, request.params);
+        absent(id, userId);
+        return reply.code(204).send();
+      },
+    );
+
+    app.get(
+      '/support-databases/:databaseId/attachments/:attachmentId',
+      {
+        schema: {
+          tags,
+          summary: 'Download an image of a conversation',
+          description: 'SU-038. Viewer or above. Of any entry. One that was not sent yet is `attachment_not_found`.',
+          params: databaseIdParam.extend({ attachmentId: z.string().min(1) }),
+          produces: ['image/webp'],
+          // No response schema: the body is the image, streamed from storage.
+        },
+      },
+      async (request, reply) => {
+        const attachment = await attachmentFor(ctx, { principal: await requireManagementPrincipal(ctx, request) }, request.params.attachmentId);
+        const object = attachment.supportDatabaseId === request.params.databaseId ? await ctx.storage.get(attachment.storageKey) : null;
+        if (!object) throw attachmentNotFound();
+        return reply
+          .type(attachment.storedType)
+          .header('cache-control', 'no-store')
+          .header('content-disposition', `attachment; filename="${attachment.id}.webp"`)
+          .header('x-content-type-options', 'nosniff')
+          .send(object.stream);
+      },
+    );
 
     app.get(
       '/support-databases/:databaseId/blocks',

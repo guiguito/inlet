@@ -189,12 +189,15 @@ export const supportConversations = pgTable(
     uniqueIndex('support_conversations_number_idx').on(table.supportDatabaseId, table.number),
     index('support_conversations_to_answer_idx')
       .on(table.supportDatabaseId, table.awaitingSince, table.id)
-      .where(sql`${table.state} in ('new', 'open') and ${table.filteredReason} is null`),
-    index('support_conversations_state_idx').on(table.supportDatabaseId, table.state, table.lastEntryAt, table.id),
+      .where(sql`${table.state} in ('new', 'open') and ${table.filteredReason} is null and ${table.snoozedUntil} is null and not ${table.snoozedUntilReply}`),
+    // What the inbox holds, the latest first: by state, and whole (SU-110). A merged row is `solved`, and in neither.
+    index('support_conversations_state_idx').on(table.supportDatabaseId, table.state, table.lastEntryAt, table.id).where(sql`${table.filteredReason} is null and ${table.mergedInto} is null`),
+    index('support_conversations_latest_idx').on(table.supportDatabaseId, table.lastEntryAt, table.id).where(sql`${table.filteredReason} is null and ${table.mergedInto} is null`),
     index('support_conversations_assignee_idx').on(table.supportDatabaseId, table.assigneeId, table.state),
     index('support_conversations_filtered_idx').on(table.supportDatabaseId, table.filteredAt, table.id).where(sql`${table.filteredReason} is not null`),
     index('support_conversations_merged_idx').on(table.mergedInto).where(sql`${table.mergedInto} is not null`),
-    index('support_conversations_snoozed_idx').on(table.supportDatabaseId, table.snoozedUntil).where(sql`${table.snoozedUntil} is not null`),
+    index('support_conversations_snoozed_idx').on(table.supportDatabaseId, table.snoozedUntil, table.id).where(sql`${table.snoozedUntil} is not null or ${table.snoozedUntilReply}`),
+    index('support_conversations_subject_idx').using('gin', sql`to_tsvector('simple', ${table.subject})`),
   ],
 );
 
@@ -243,6 +246,8 @@ export const supportParticipants = pgTable(
     index('support_participants_user_idx').on(table.supportDatabaseId, table.userId),
     index('support_participants_device_idx').on(table.supportDatabaseId, table.deviceId),
     index('support_participants_email_idx').on(table.supportDatabaseId, sql`lower(${table.email})`),
+    // SU-111: a name by its beginning, whatever its case.
+    index('support_participants_name_idx').on(table.supportDatabaseId, sql`lower(${table.name}) text_pattern_ops`),
     index('support_participants_installation_idx').on(table.supportDatabaseId, table.installationId),
     check('support_participants_email_certainty', sql`(${table.email} is null) = (${table.emailCertainty} is null)`),
   ],
@@ -392,6 +397,19 @@ export const supportMentions = pgTable(
     seenAt: timestamp('seen_at', { withTimezone: true }),
   },
   (table) => [primaryKey({ columns: [table.entryId, table.userId] }), index('support_mentions_unseen_idx').on(table.userId).where(sql`${table.seenAt} is null`)],
+);
+
+/** SU-112: the last position each member saw in a conversation. No row: nothing yet. */
+export const supportReadMarkers = pgTable(
+  'support_read_markers',
+  {
+    conversationId: conversationId(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    position: integer('position').notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.conversationId, table.userId] })],
 );
 
 const { search: _search, ...entryColumns } = getTableColumns(supportEntries);

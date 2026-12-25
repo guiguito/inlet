@@ -191,6 +191,13 @@ CREATE TABLE "support_participants" (
 	CONSTRAINT "support_participants_email_certainty" CHECK (("support_participants"."email" is null) = ("support_participants"."email_certainty" is null))
 );
 --> statement-breakpoint
+CREATE TABLE "support_read_markers" (
+	"conversation_id" text NOT NULL,
+	"user_id" text NOT NULL,
+	"position" integer NOT NULL,
+	CONSTRAINT "support_read_markers_conversation_id_user_id_pk" PRIMARY KEY("conversation_id","user_id")
+);
+--> statement-breakpoint
 CREATE TABLE "support_tags" (
 	"id" text PRIMARY KEY NOT NULL,
 	"support_database_id" text NOT NULL,
@@ -223,6 +230,8 @@ ALTER TABLE "support_mentions" ADD CONSTRAINT "support_mentions_entry_id_support
 ALTER TABLE "support_mentions" ADD CONSTRAINT "support_mentions_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "support_participants" ADD CONSTRAINT "support_participants_support_database_id_support_databases_id_fk" FOREIGN KEY ("support_database_id") REFERENCES "public"."support_databases"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "support_participants" ADD CONSTRAINT "support_participants_conversation_id_support_conversations_id_fk" FOREIGN KEY ("conversation_id") REFERENCES "public"."support_conversations"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "support_read_markers" ADD CONSTRAINT "support_read_markers_conversation_id_support_conversations_id_fk" FOREIGN KEY ("conversation_id") REFERENCES "public"."support_conversations"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "support_read_markers" ADD CONSTRAINT "support_read_markers_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "support_tags" ADD CONSTRAINT "support_tags_support_database_id_support_databases_id_fk" FOREIGN KEY ("support_database_id") REFERENCES "public"."support_databases"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "support_activity_db_idx" ON "support_activity" USING btree ("support_database_id","id");--> statement-breakpoint
 CREATE INDEX "support_attachments_entry_idx" ON "support_attachments" USING btree ("entry_id");--> statement-breakpoint
@@ -231,12 +240,14 @@ CREATE INDEX "support_attachments_unused_idx" ON "support_attachments" USING btr
 CREATE UNIQUE INDEX "support_blocks_value_idx" ON "support_blocks" USING btree ("support_database_id","kind","value");--> statement-breakpoint
 CREATE INDEX "support_conversation_tags_tag_idx" ON "support_conversation_tags" USING btree ("tag_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "support_conversations_number_idx" ON "support_conversations" USING btree ("support_database_id","number");--> statement-breakpoint
-CREATE INDEX "support_conversations_to_answer_idx" ON "support_conversations" USING btree ("support_database_id","awaiting_since","id") WHERE "support_conversations"."state" in ('new', 'open') and "support_conversations"."filtered_reason" is null;--> statement-breakpoint
-CREATE INDEX "support_conversations_state_idx" ON "support_conversations" USING btree ("support_database_id","state","last_entry_at","id");--> statement-breakpoint
+CREATE INDEX "support_conversations_to_answer_idx" ON "support_conversations" USING btree ("support_database_id","awaiting_since","id") WHERE "support_conversations"."state" in ('new', 'open') and "support_conversations"."filtered_reason" is null and "support_conversations"."snoozed_until" is null and not "support_conversations"."snoozed_until_reply";--> statement-breakpoint
+CREATE INDEX "support_conversations_state_idx" ON "support_conversations" USING btree ("support_database_id","state","last_entry_at","id") WHERE "support_conversations"."filtered_reason" is null and "support_conversations"."merged_into" is null;--> statement-breakpoint
+CREATE INDEX "support_conversations_latest_idx" ON "support_conversations" USING btree ("support_database_id","last_entry_at","id") WHERE "support_conversations"."filtered_reason" is null and "support_conversations"."merged_into" is null;--> statement-breakpoint
 CREATE INDEX "support_conversations_assignee_idx" ON "support_conversations" USING btree ("support_database_id","assignee_id","state");--> statement-breakpoint
 CREATE INDEX "support_conversations_filtered_idx" ON "support_conversations" USING btree ("support_database_id","filtered_at","id") WHERE "support_conversations"."filtered_reason" is not null;--> statement-breakpoint
 CREATE INDEX "support_conversations_merged_idx" ON "support_conversations" USING btree ("merged_into") WHERE "support_conversations"."merged_into" is not null;--> statement-breakpoint
-CREATE INDEX "support_conversations_snoozed_idx" ON "support_conversations" USING btree ("support_database_id","snoozed_until") WHERE "support_conversations"."snoozed_until" is not null;--> statement-breakpoint
+CREATE INDEX "support_conversations_snoozed_idx" ON "support_conversations" USING btree ("support_database_id","snoozed_until","id") WHERE "support_conversations"."snoozed_until" is not null or "support_conversations"."snoozed_until_reply";--> statement-breakpoint
+CREATE INDEX "support_conversations_subject_idx" ON "support_conversations" USING gin (to_tsvector('simple', "subject"));--> statement-breakpoint
 CREATE INDEX "support_database_memberships_user_idx" ON "support_database_memberships" USING btree ("user_id");--> statement-breakpoint
 CREATE INDEX "support_databases_project_idx" ON "support_databases" USING btree ("project_id");--> statement-breakpoint
 CREATE INDEX "support_devices_db_idx" ON "support_devices" USING btree ("support_database_id");--> statement-breakpoint
@@ -250,6 +261,7 @@ CREATE INDEX "support_participants_conversation_idx" ON "support_participants" U
 CREATE INDEX "support_participants_user_idx" ON "support_participants" USING btree ("support_database_id","user_id");--> statement-breakpoint
 CREATE INDEX "support_participants_device_idx" ON "support_participants" USING btree ("support_database_id","device_id");--> statement-breakpoint
 CREATE INDEX "support_participants_email_idx" ON "support_participants" USING btree ("support_database_id",lower("email"));--> statement-breakpoint
+CREATE INDEX "support_participants_name_idx" ON "support_participants" USING btree ("support_database_id",lower("name") text_pattern_ops);--> statement-breakpoint
 CREATE INDEX "support_participants_installation_idx" ON "support_participants" USING btree ("support_database_id","installation_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "support_tags_name_idx" ON "support_tags" USING btree ("support_database_id","name_key");--> statement-breakpoint
 ALTER TABLE "invitations" ADD CONSTRAINT "invitations_support_database_id_support_databases_id_fk" FOREIGN KEY ("support_database_id") REFERENCES "public"."support_databases"("id") ON DELETE cascade ON UPDATE no action;

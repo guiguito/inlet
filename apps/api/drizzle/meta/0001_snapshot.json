@@ -1,5 +1,5 @@
 {
-  "id": "cee7c232-773d-42e0-bae6-fbf29d1886f5",
+  "id": "e00d8bb1-791d-4b8f-98af-bfc5caf1f1f9",
   "prevId": "3dd5663b-6722-48ce-afb8-73b20e2d8a05",
   "version": "7",
   "dialect": "postgresql",
@@ -13037,7 +13037,7 @@
             }
           ],
           "isUnique": false,
-          "where": "\"support_conversations\".\"state\" in ('new', 'open') and \"support_conversations\".\"filtered_reason\" is null",
+          "where": "\"support_conversations\".\"state\" in ('new', 'open') and \"support_conversations\".\"filtered_reason\" is null and \"support_conversations\".\"snoozed_until\" is null and not \"support_conversations\".\"snoozed_until_reply\"",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -13071,6 +13071,35 @@
             }
           ],
           "isUnique": false,
+          "where": "\"support_conversations\".\"filtered_reason\" is null and \"support_conversations\".\"merged_into\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "support_conversations_latest_idx": {
+          "name": "support_conversations_latest_idx",
+          "columns": [
+            {
+              "expression": "support_database_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "last_entry_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"support_conversations\".\"filtered_reason\" is null and \"support_conversations\".\"merged_into\" is null",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -13160,12 +13189,33 @@
               "isExpression": false,
               "asc": true,
               "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
             }
           ],
           "isUnique": false,
-          "where": "\"support_conversations\".\"snoozed_until\" is not null",
+          "where": "\"support_conversations\".\"snoozed_until\" is not null or \"support_conversations\".\"snoozed_until_reply\"",
           "concurrently": false,
           "method": "btree",
+          "with": {}
+        },
+        "support_conversations_subject_idx": {
+          "name": "support_conversations_subject_idx",
+          "columns": [
+            {
+              "expression": "to_tsvector('simple', \"subject\")",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "gin",
           "with": {}
         }
       },
@@ -14210,6 +14260,27 @@
           "method": "btree",
           "with": {}
         },
+        "support_participants_name_idx": {
+          "name": "support_participants_name_idx",
+          "columns": [
+            {
+              "expression": "support_database_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "lower(\"name\") text_pattern_ops",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "support_participants_installation_idx": {
           "name": "support_participants_installation_idx",
           "columns": [
@@ -14269,6 +14340,72 @@
           "value": "(\"support_participants\".\"email\" is null) = (\"support_participants\".\"email_certainty\" is null)"
         }
       },
+      "isRLSEnabled": false
+    },
+    "public.support_read_markers": {
+      "name": "support_read_markers",
+      "schema": "",
+      "columns": {
+        "conversation_id": {
+          "name": "conversation_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "position": {
+          "name": "position",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "support_read_markers_conversation_id_support_conversations_id_fk": {
+          "name": "support_read_markers_conversation_id_support_conversations_id_fk",
+          "tableFrom": "support_read_markers",
+          "tableTo": "support_conversations",
+          "columnsFrom": [
+            "conversation_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "support_read_markers_user_id_users_id_fk": {
+          "name": "support_read_markers_user_id_users_id_fk",
+          "tableFrom": "support_read_markers",
+          "tableTo": "users",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "support_read_markers_conversation_id_user_id_pk": {
+          "name": "support_read_markers_conversation_id_user_id_pk",
+          "columns": [
+            "conversation_id",
+            "user_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.support_tags": {
