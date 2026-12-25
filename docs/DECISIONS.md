@@ -8191,9 +8191,14 @@ touch it.
 - **What is held is not counted**, neither for the database nor for the address. After an hour the inbox takes new
   conversations while a flood goes on, and one address does not use up what the database has.
 - **The address ceiling lets a user token pass.** An address may be that of an office, and a person who proved who they
-  are is refused by their own limits only. A token that is not valid is refused as such, from memory.
+  are is refused by their own limits only. Past the ceiling the token is judged first, and one that proves nothing is
+  `rate_limit_exceeded`. That asks memory, except for a key never seen, which costs a query: those are bounded by a
+  count of their own per address, as large as the ceiling. A key known to exist is always looked at.
 - **A person's own limit is asked after the repeat of SU-037 is looked for**, inside the transaction: a message whose
   answer was lost has its first answer, even past the limit. Images are asked before the body is read.
+- **What is not stored is not counted.** The counts of an opening or a message are given back when its transaction
+  fails, or a person whose images expired would be locked out, and a hundred failing requests would hold every
+  stranger. They are taken before it is stored, so requests at the same time do not pass together.
 - **Image downloads have the limit of the reads and a count of their own**, which SU-041 does not name. A conversation
   full of images would otherwise use up what asks for its replies, and downloads would have no limit without a proxy.
 - **A held conversation tells nothing, and leaves its images out**: `entry.attachments` does not hold them. No field says

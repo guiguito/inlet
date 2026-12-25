@@ -181,8 +181,9 @@ export async function claimDevice(tx: Db, databaseId: string, deviceId: string, 
   const b = supportBlocks;
   const [block] = await tx.delete(b).where(and(eq(b.supportDatabaseId, databaseId), eq(b.kind, 'device'), eq(b.value, deviceId))).returning();
   if (block) {
-    await tx.insert(b).values({ ...block, kind: to.kind, value: to.id }).onConflictDoNothing();
-    await recordSupportActivity(tx, { databaseId, kind: 'sender_blocked', principal: null, subjectId: block.id, details: { kind: to.kind, claimed: true } });
+    const [moved] = await tx.insert(b).values({ ...block, kind: to.kind, value: to.id }).onConflictDoNothing().returning({ id: b.id });
+    // None when they were blocked already.
+    if (moved) await recordSupportActivity(tx, { databaseId, kind: 'sender_blocked', principal: null, subjectId: block.id, details: { kind: to.kind, claimed: true } });
   }
   moveClientLimits(listKey(from), listKey(to), now);
   return conversationIds;

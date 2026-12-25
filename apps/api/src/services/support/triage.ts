@@ -59,7 +59,8 @@ export async function blockSender(ctx: AppContext, databaseId: string, principal
       }
       // One at a time, for the count. After the device, as an opening takes them.
       await tx.select({ id: supportDatabases.id }).from(supportDatabases).where(eq(supportDatabases.id, databaseId)).for('no key update');
-      const [there] = await tx.select().from(b).where(and(eq(b.supportDatabaseId, databaseId), eq(b.kind, kind), eq(b.value, value)));
+      const find = async () => (await tx.select().from(b).where(and(eq(b.supportDatabaseId, databaseId), eq(b.kind, kind), eq(b.value, value))))[0];
+      const there = await find();
       if (there) return there;
       if ((await tx.$count(b, eq(b.supportDatabaseId, databaseId))) >= max) {
         throw apiError('support_limit_reached', `This support database holds ${max.toLocaleString('en-US')} blocks, the most this deployment allows (INLET_SUPPORT_BLOCKS_MAX).`);
@@ -68,10 +69,17 @@ export async function blockSender(ctx: AppContext, databaseId: string, principal
       const [block] = await tx
         .insert(b)
         .values({ id: newId('supportBlock'), supportDatabaseId: databaseId, kind, value, note: input.note || null, actorUserId: actor.userId, actorCredentialId: actor.credentialId })
+        .onConflictDoNothing()
         .returning();
+      if (!block) {
+        // Their blocked device signed in meanwhile, and `claimDevice` was first.
+        const moved = await find();
+        if (moved) return moved;
+        throw apiError('not_found', 'That block was lifted at this moment. Try again.');
+      }
       // Who is blocked is in the block, and not in the log, which outlives it (SU-134, SU-142).
-      await recordSupportActivity(tx, { databaseId, kind: 'sender_blocked', principal, subjectId: block!.id, details: { kind } });
-      return block!;
+      await recordSupportActivity(tx, { databaseId, kind: 'sender_blocked', principal, subjectId: block.id, details: { kind } });
+      return block;
     });
   } finally {
     forgetOwnerAnswers(ownerOfBlock({ supportDatabaseId: databaseId, kind, value }));

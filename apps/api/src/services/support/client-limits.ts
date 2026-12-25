@@ -56,11 +56,16 @@ export function checkClientLimit(ownerKey: string, kind: ClientLimitKind, limits
 
 export const tooMany = (message: string, wait: number) => new ApiError('rate_limit_exceeded', message, undefined, { retryAfterSeconds: wait });
 
+/** Gives back what was counted for something that was not stored after all. */
+export type Undo = () => void;
+
 /** `checkClientLimit`, refusing. */
-export function spend(ctx: AppContext, ownerKey: string, kind: ClientLimitKind): void {
-  if (ctx.env.INLET_DISABLE_RATE_LIMITS) return;
-  const wait = checkClientLimit(ownerKey, kind, ctx.env.limits, ctx.now());
+export function spend(ctx: AppContext, ownerKey: string, kind: ClientLimitKind): Undo {
+  if (ctx.env.INLET_DISABLE_RATE_LIMITS) return () => {};
+  const now = ctx.now();
+  const wait = checkClientLimit(ownerKey, kind, ctx.env.limits, now);
   if (wait !== null) throw tooMany(`Too many ${own[kind].what}; slow down.`, wait);
+  return () => own[kind].counters.takeBack(ownerKey, 1, now);
 }
 
 /** What a device counted is its new owner's (SU-033), or signing in would begin every limit again. */
@@ -88,6 +93,12 @@ export function holdsNow(databaseId: string, address: string | null, limits: Ope
   openings.add(databaseId, 1, now);
   if (address !== null) openingsOfAddress.add(addressIn(databaseId, address), 1, now);
   return false;
+}
+
+/** The conversation that `holdsNow` counted at `now` was not stored. */
+export function releaseOpening(databaseId: string, address: string | null, now: number): void {
+  openings.takeBack(databaseId, 1, now);
+  if (address !== null) openingsOfAddress.takeBack(addressIn(databaseId, address), 1, now);
 }
 
 /** Seconds until an image without a user token is taken, or null when it is now. It counts nothing: `countImage` does. */

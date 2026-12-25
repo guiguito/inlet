@@ -76,6 +76,14 @@ export class BucketedCounters {
     entry.counts[slot] = (entry.counts[slot] ?? 0) + amount;
   }
 
+  /** Undoes an `add` of the time `at`, if it is still counted. */
+  takeBack(key: string, amount: number, at: number): void {
+    const entry = this.entries.get(key);
+    const bucket = Math.floor(at / this.bucketMs);
+    const slot = bucket % this.buckets;
+    if (entry?.stamps[slot] === bucket) entry.counts[slot] = Math.max(0, entry.counts[slot]! - amount);
+  }
+
   /** What `from` counted within the window counts for `to` from now on, each part at its own time. */
   move(from: string, to: string, now: number): void {
     const entry = this.entries.get(from);

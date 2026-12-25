@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { setTimeout } from 'node:timers/promises';
 import { eq } from 'drizzle-orm';
 import type { LightMyRequestResponse } from 'fastify';
@@ -12,7 +12,7 @@ import { startSupportWorker } from '../../src/services/support/worker.js';
 import { asAdmin, createCredential, errorCode, withKey } from '../setup/api.js';
 import { createHarness, signIn, type Harness } from '../setup/harness.js';
 import * as pictures from '../setup/images.js';
-import { message, setupSupport, type Proof, type SupportSetup } from '../setup/support.js';
+import { countQueries, message, setupSupport, type Proof, type SupportSetup } from '../setup/support.js';
 
 /** What a public key can do to a team's inbox (Customer Support SU-041, SU-063, SU-064, and the flood criteria of section 12). */
 
@@ -186,6 +186,24 @@ describe('limits, holding and blocks', () => {
       expect((await send(id, later)).statusCode).toBe(201);
     });
 
+    it('counts nothing that was not stored, and lets no two pass together', async () => {
+      const lost = { attachmentIds: ['sat_gone'] };
+      limit({ supportAnonymousOpensPerHour: 2 });
+      const { conversation, participantSecret } = (await open()).json();
+      const proof = { secret: participantSecret as string };
+      for (let i = 0; i < 6; i += 1) {
+        expect(errorCode(await open(proof, lost))).toBe('attachment_not_found');
+        expect(errorCode(await open({}, lost))).toBe('attachment_not_found');
+      }
+      limit({ supportMessagesPerFiveMinutes: 1 });
+      for (let i = 0; i < 2; i += 1) expect(errorCode(await send(conversation.id, proof, lost))).toBe('attachment_not_found');
+      expect((await send(conversation.id, proof)).statusCode).toBe(201);
+      // One of five is used, and one place of the inbox is free.
+      const together = await Promise.all(Array.from({ length: 8 }, () => open(proof)));
+      expect(together.map((answer) => answer.statusCode).sort()).toEqual([201, 201, 201, 201, 429, 429, 429, 429]);
+      expect(await countBy()).toEqual({ null: 2, held: 3 });
+    });
+
     it('counts for a user what their device did before they signed in', async () => {
       const secret = (await open()).json().participantSecret as string;
       for (let i = 0; i < 2; i += 1) await open({ secret });
@@ -261,6 +279,8 @@ describe('limits, holding and blocks', () => {
         expect((await list({ token })).canWrite).toBe(false);
       }
       expect(await blocks()).toMatchObject([{ kind: 'user', value: 'u-1', note: 'note 0' }]);
+      // Two by the team, and one by Inlet: the second time, the user was blocked already.
+      expect((await h.ctx.db.select().from(supportActivity)).filter((row) => row.actorUserId === null)).toHaveLength(1);
     });
 
     it('blocks the user when the device had signed in before', async () => {
@@ -282,6 +302,21 @@ describe('limits, holding and blocks', () => {
         await setTimeout(300);
       });
       expect((await blocking!).json()).toMatchObject({ kind: 'user', value: 'u-1' });
+    });
+
+    it('answers the block there is when it comes at the moment the blocked device signs in', async () => {
+      await open();
+      const [device] = await deviceIds();
+      const { id } = (await block('device', device!, 'Rude')).json();
+      let blocking: ReturnType<typeof block> | undefined;
+      await h.ctx.db.transaction(async (tx) => {
+        await claimDevice(tx, s.databaseId, device!, { databaseId: s.databaseId, kind: 'user', id: 'u-1' }, Date.now());
+        blocking = block('user', 'u-1');
+        await setTimeout(300);
+      });
+      const answer = await blocking!;
+      expect([answer.statusCode, answer.json()]).toMatchObject([201, { id, kind: 'user', note: 'Rude' }]);
+      expect(await h.ctx.db.$count(supportActivity)).toBe(2);
     });
 
     it('follows a lost first message to the device that sends it again', async () => {
@@ -442,8 +477,20 @@ describe('limits by address, behind a trusted proxy (SU-041)', () => {
     for (let i = 0; i < 60; i += 1) expect((await from('198.51.100.1')).statusCode).toBe(200);
     const refused = await from('198.51.100.1');
     expect([refused.statusCode, Number(refused.headers['retry-after']) > 0]).toEqual([429, true]);
-    expect(errorCode(await from('198.51.100.1', { token: 'iut_no' }))).toBe('user_token_invalid');
+    // A token that proves nothing is no way past it.
+    for (const no of ['x', '', `${token}x`]) expect(errorCode(await from('198.51.100.1', { token: no }))).toBe('rate_limit_exceeded');
     expect((await from('198.51.100.1', { token })).statusCode).toBe(200);
     expect((await from('198.51.100.2')).statusCode).toBe(200);
+    expect(errorCode(await from('198.51.100.2', { token: 'x' }))).toBe('user_token_invalid');
+
+    // Nor do invented keys reach the database without end, and they keep out nobody whose key is known.
+    const queries = countQueries(h);
+    const invented = () => withKey(h.app, `${s.key.slice(0, -20)}${randomBytes(10).toString('hex')}`, 'GET', `${s.base}/client/conversations`, undefined, { 'inlet-user-token': token, 'x-forwarded-for': '198.51.100.1' });
+    for (let i = 0; i < 90; i += 1) expect(errorCode(await invented())).toBe('rate_limit_exceeded');
+    expect(queries()).toBeGreaterThan(0);
+    const before = queries();
+    for (let i = 0; i < 10; i += 1) await invented();
+    expect(queries()).toBe(before);
+    expect((await from('198.51.100.1', { token })).statusCode).toBe(200);
   });
 });

@@ -6,12 +6,15 @@ import type { AppContext } from '../../context.js';
 import { createAddressCeiling } from '../../lib/address-ceiling.js';
 import { ApiError, apiError } from '../../lib/errors.js';
 import { readUpload } from '../../lib/multipart.js';
+import { credentialFor, isKnownCredential } from '../../services/config-delivery.js';
+import { bearerToken } from '../../services/principal.js';
 import { spend, tooMany, trackSupportCeiling, type ClientLimitKind } from '../../services/support/client-limits.js';
 import { listOwn, markRead, messageBodySchema, openConversation, openingBodySchema, readOwn, sendMessage } from '../../services/support/client.js';
 import { listKey } from '../../services/support/live.js';
 import { authorKey, proofOf } from '../../services/support/proof.js';
 import { attachmentNotFound } from '../../services/support/timeline.js';
 import { admitUpload, attachmentFor, discardUpload, uploadForPerson } from '../../services/support/uploads.js';
+import { readUserToken } from '../../services/user-tokens.js';
 import { databaseIdParam, errorsFor } from '../schemas.js';
 
 /**
@@ -75,15 +78,30 @@ export function supportClientRoutes(ctx: AppContext): FastifyPluginAsyncZod {
       reply.header('cache-control', 'no-store');
     });
 
-    const ceiling = trackSupportCeiling(
-      createAddressCeiling({ name: 'the support client routes', limitPerMinute: ctx.env.limits.supportPerAddressPerMinute, trustProxy: ctx.env.trustProxy, log: ctx.log }),
-    );
-    // SU-041. Many people may share an address, and one with a user token is refused for nobody else's
-    // requests: theirs goes on to `proofOf`, which judges any token that is sent, from memory.
+    const perAddress = { limitPerMinute: ctx.env.limits.supportPerAddressPerMinute, log: ctx.log };
+    const ceiling = trackSupportCeiling(createAddressCeiling({ ...perAddress, name: 'the support client routes', trustProxy: ctx.env.trustProxy }));
+    /** Keys never seen, from an address past its ceiling: each costs a query. Asked only where that ceiling is on. */
+    const unknownKeys = trackSupportCeiling(createAddressCeiling({ ...perAddress, name: 'unknown keys on the support client routes', trustProxy: true }));
+
+    /** Whether a user token proves who asks. The key and the project's secret are in memory, but for a key never seen. */
+    const isProven = async (request: FastifyRequest): Promise<boolean> => {
+      const token = request.headers['inlet-user-token'];
+      const key = bearerToken(request);
+      if (token === undefined || !key) return false;
+      if (!isKnownCredential(key) && unknownKeys.check(request.ip, ctx.now()) !== null) return false;
+      try {
+        await readUserToken(ctx, (await credentialFor(ctx, key)).projectId, String(token));
+        return true;
+      } catch (error) {
+        if (error instanceof ApiError) return false;
+        throw error;
+      }
+    };
+    // SU-041. Many people may share an address: one who proves who they are is not refused for the others' requests.
     app.addHook('onRequest', async (request) => {
       if (ctx.env.INLET_DISABLE_RATE_LIMITS) return;
       const wait = ceiling.check(request.ip, ctx.now());
-      if (wait !== null && request.headers['inlet-user-token'] === undefined) throw tooMany('Too many requests from this address; slow down.', wait);
+      if (wait !== null && !(await isProven(request))) throw tooMany('Too many requests from this address; slow down.', wait);
     });
 
     /** Without a trusted proxy it would be the proxy's, and count everybody as one. */

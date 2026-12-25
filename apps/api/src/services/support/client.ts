@@ -8,7 +8,7 @@ import type { Db } from '../../db/index.js';
 import { supportConversations, supportDevices, supportEntries, supportParticipants, type SupportConversationRow, type SupportEntryRow, type SupportParticipantRow } from '../../db/schema.js';
 import { payloadHash } from '../../lib/crypto.js';
 import { apiError } from '../../lib/errors.js';
-import { holdsNow, spend } from './client-limits.js';
+import { holdsNow, releaseOpening, spend, type Undo } from './client-limits.js';
 import { conversationKey, isCurrent, listKey, personSees, remember, type Owner } from './live.js';
 import { authorKey, claimDevice, deviceOwner, holdDevice, newDevice, replaceSecret, type SupportProof } from './proof.js';
 import { appendEntry, applyCause, createConversation, endOf, lockConversation, shareDatabase, type NewConversation } from './timeline.js';
@@ -307,16 +307,34 @@ function said({ user }: SupportProof, body: ClientMessageBody): Requester {
 }
 
 /** Who opens, and from where: the address is null unless the deployment names its trusted proxy, and is never stored (SU-042). */
-type Opener = { owner: Owner; proven: boolean; address: string | null };
+type Opener = { owner: Owner; proven: boolean; address: string | null; counted: Undo[] };
+
+/**
+ * A transaction whose counts stand only if it does: a message that cannot be stored, such as one whose
+ * images expired, uses up neither the person's limit nor the inbox's. They are counted at once all the
+ * same, or several requests at a time would pass together.
+ */
+async function counting<T>(ctx: AppContext, work: (tx: Db, counted: Undo[]) => Promise<T>): Promise<T> {
+  const counted: Undo[] = [];
+  try {
+    return await ctx.db.transaction((tx) => work(tx, counted));
+  } catch (error) {
+    for (const undo of counted) undo();
+    throw error;
+  }
+}
 
 /**
  * A conversation and the message it begins with. Without a user token it may be held (SU-041), and the
  * answer is then the same as for any other, but for its images: `entry.attachments` is empty.
  */
-async function begin(ctx: AppContext, tx: Db, { owner, proven, address }: Opener, body: ClientMessageBody, hash: string, requester: Requester, earlier?: SupportConversationRow) {
+async function begin(ctx: AppContext, tx: Db, { owner, proven, address, counted }: Opener, body: ClientMessageBody, hash: string, requester: Requester, earlier?: SupportConversationRow) {
   const { limits } = ctx.env;
-  spend(ctx, listKey(owner), 'open');
-  const held = !proven && !ctx.env.INLET_DISABLE_RATE_LIMITS && holdsNow(owner.databaseId, address, limits, ctx.now());
+  counted.push(spend(ctx, listKey(owner), 'open'));
+  const shared = !proven && !ctx.env.INLET_DISABLE_RATE_LIMITS;
+  const now = ctx.now();
+  const held = shared && holdsNow(owner.databaseId, address, limits, now);
+  if (shared && !held) counted.push(() => releaseOpening(owner.databaseId, address, now));
   const opened = await createConversation(tx, owner.databaseId, {
     source: 'app',
     subject: body.subject || subjectFrom(body.text),
@@ -359,7 +377,7 @@ export async function openConversation(ctx: AppContext, proof: SupportProof, bod
   const touched: string[] = [''];
   let held = false;
   try {
-    const answer = await ctx.db.transaction(async (tx) => {
+    const answer = await counting(ctx, async (tx, counted) => {
       await lockMessage(tx, databaseId, body.messageId);
       let { owner } = proof;
       if (owner?.kind === 'device') await holdDevice(tx, owner);
@@ -386,7 +404,7 @@ export async function openConversation(ctx: AppContext, proof: SupportProof, bod
         owner = deviceOwner(databaseId, device.id);
         participantSecret = device.secret;
       }
-      const opened = await begin(ctx, tx, { owner, proven: proof.user !== null, address }, body, hash, { ...said(proof, body), deviceId: owner.kind === 'device' ? owner.id : null });
+      const opened = await begin(ctx, tx, { owner, proven: proof.user !== null, address, counted }, body, hash, { ...said(proof, body), deviceId: owner.kind === 'device' ? owner.id : null });
       held = opened.held;
       return { ...(await written(tx, owner, now, opened.id)), participantSecret };
     });
@@ -425,7 +443,7 @@ export async function sendMessage(ctx: AppContext, proof: SupportProof, conversa
   const proven = proof.user !== null;
   let held = false;
   try {
-    const answer = await ctx.db.transaction(async (tx) => {
+    const answer = await counting(ctx, async (tx, counted) => {
       await lockMessage(tx, owner.databaseId, body.messageId);
       if (owner.kind === 'device') await holdDevice(tx, owner);
       const first = await repeated(tx, owner, now, body.messageId, hash);
@@ -438,12 +456,12 @@ export async function sendMessage(ctx: AppContext, proof: SupportProof, conversa
       const news = said(proof, body);
       if (closed(conversation, now) || conversation.lastPosition >= ctx.env.limits.supportEntriesMax) {
         const { deviceId, userId, userIdVerified, email, emailCertainty, name, installationId, sessionId } = requester;
-        const next = await begin(ctx, tx, { owner, proven, address }, body, hash, { deviceId, userId, userIdVerified, email, emailCertainty, name, installationId, sessionId, ...news }, conversation);
+        const next = await begin(ctx, tx, { owner, proven, address, counted }, body, hash, { deviceId, userId, userIdVerified, email, emailCertainty, name, installationId, sessionId, ...news }, conversation);
         held = next.held;
         return { ...(await written(tx, owner, now, next.id)), continues: conversation.id };
       }
 
-      spend(ctx, listKey(owner), 'message');
+      counted.push(spend(ctx, listKey(owner), 'message'));
       await write(ctx, tx, conversation, requester, { owner, proven }, body, hash);
       await applyCause(tx, conversation, 'person_message', { kind: 'person', participantId: requester.id });
       if (Object.keys(news).length > 0) await tx.update(p).set(news).where(eq(p.id, requester.id));
