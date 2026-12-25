@@ -290,6 +290,8 @@ const openedSchema = z.object({
 });
 const idempotencyHeaders = z.looseObject({ 'idempotency-key': z.string().optional().describe('1 to 256 characters. The same request with the same key, within 24 hours, is answered as the first and does nothing more; another request is refused with `idempotency_key_reused`. Once what it sent was taken back or deleted, it answers `already_taken_back` and sends nothing.') });
 
+const asHeader = { 'inlet-as': z.string().optional().describe('SU-085. The user ID of the member the request is made for. Under the session of another member it is refused with `signed_in_as_another`, and nothing is read or done. It gives no right, and is not looked at with an API key.') };
+
 const tagNames = z.array(z.string().overwrite(oneLine).min(1).max(SUPPORT_LIMITS.tagNameMax)).max(20).optional();
 /** Matrix 7.3: what a selection takes too (SU-088). */
 const bulkChange = {
@@ -327,6 +329,12 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
       if (as === undefined) return;
       const principal = await requireManagementPrincipal(ctx, request);
       if (principal.kind === 'user' && principal.userId !== as) throw apiError('signed_in_as_another', 'Somebody else is signed in now in this browser. Sign in again to go on.');
+    });
+    // Said of every route here, since the hook above is of every one.
+    app.addHook('onRoute', ({ schema }) => {
+      if (!schema) return;
+      schema.headers = ((schema.headers as z.ZodObject | undefined) ?? z.looseObject({})).extend(asHeader);
+      if (schema.response) schema.response = { ...errorsFor(409), ...schema.response };
     });
     const presentBlock = (row: SupportBlockRow) => ({
       id: row.id,

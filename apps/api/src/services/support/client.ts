@@ -60,7 +60,7 @@ export const openingBodySchema = z.strictObject({
   messageId: identityUuidSchema.describe('SU-037: made by the client. The same ID with the same content returns the first result.'),
   text: z.string().overwrite(sanitizeText).min(1).max(SUPPORT_LIMITS.textMax).refine((value) => value.trim() !== '', 'Write something.'),
   subject: line(SUPPORT_LIMITS.subjectMax).describe('The first line of the text when left out.'),
-  email: z.string().max(254).pipe(emailAddressSchema).transform((value) => normalizeAddress(value)!.address).nullish().describe('Typed by the person: claimed, and used to send them replies.'),
+  email: z.string().max(254).pipe(emailAddressSchema).transform((value) => normalizeAddress(value)!.address).nullish().describe('Typed by the person: claimed, and shown to the team as such. This release sends nothing to it.'),
   name: line(100),
   context: contextSchema.nullish(),
   attributes: attributesSchema.nullish(),
