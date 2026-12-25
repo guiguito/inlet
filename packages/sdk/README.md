@@ -1360,7 +1360,7 @@ app.post('/support-token', requireSignIn, async (request, response) => {
     const answer = await fetch(`https://inlet.example.com/v1/projects/${process.env.INLET_PROJECT_ID}/user-tokens`, {
       method: 'POST',
       headers: { authorization: `Bearer ${process.env.INLET_SECRET_KEY}`, 'content-type': 'application/json' }, // isk_…
-      body: JSON.stringify({ userId: String(request.user.id), email: request.user.email, name: request.user.name?.slice(0, 100) }),
+      body: JSON.stringify({ userId: String(request.user.id), email: request.user.email || undefined, name: request.user.name?.slice(0, 100) }),
     });
     if (!answer.ok) throw new Error(`Inlet answered ${answer.status}.`);
     const { token } = await answer.json();
@@ -1372,6 +1372,9 @@ app.post('/support-token', requireSignIn, async (request, response) => {
   }
 });
 ```
+
+Send only an address that your product has checked, since your team sees it as given by your backend. One that is empty or not valid is
+refused, and that person's messages would then never leave.
 
 ```ts
 // Your application.
@@ -1403,8 +1406,8 @@ function onSignedOut() {
 - What somebody wrote before signing in becomes theirs when they do.
 - A change of person drops the snapshot at once. Messages of the person before wait, unseen, for their return,
   for seven days.
-- `forget()` deletes the secret of the device and every message that waits. **A conversation written without a
-  token can then be continued by email only.** Where the storage cannot be read or written at that moment, `debug` says that it is not forgotten
+- `forget()` deletes the secret of the device and every message that waits. **The person can then no longer read or
+  continue a conversation written without a token, and what your team answers there does not reach them.** Where the storage cannot be read or written at that moment, `debug` says that it is not forgotten
   yet, and it is tried again until it is, for as long as the page or process lives; nothing of it is sent meanwhile.
 - On React Native, Node, Electron and with a `store` of your own, a secret that cannot be read at launch is waited for: what is written without a
   token stays `sending`, for 30 seconds at most. Then that run goes on in memory, and the next one has the earlier conversations again.
@@ -1460,7 +1463,7 @@ export function useConversation(id: string) {
 
 | The client | |
 | --- | --- |
-| `openConversation({ text, images?, subject?, email?, name? })` | Writes a first message and returns its conversation. `email` is where answers can be sent; it gives access to nothing |
+| `openConversation({ text, images?, subject?, email?, name? })` | Writes a first message and returns its conversation. `email` is shown to your team as claimed. Nothing is sent to it in this version, and it gives access to nothing |
 | `conversation(id)` | One of the list. Keep the object while you show it |
 | `getSnapshot()`, `subscribe(listener)` | `{ conversations, unread, canWrite, status }`. `status` is `idle`, `loading`, `ready`, `waiting-for-token` or `unavailable`; `canWrite` is false for a person your team blocked |
 | `refresh()` | Asks now, and resolves when it is answered or could not be |
@@ -1473,7 +1476,7 @@ export function useConversation(id: string) {
 | `send({ text })` | At most 10,000 characters. It takes the images added before it |
 | `addImage(image)`, `removeImage(id)` | A `Blob` or `File`, a `Uint8Array`, or on React Native `{ uri, name, type }`; it is uploaded at once, for the next message. At most five a message |
 | `discard(messageId)` | Takes a failed message away. To send it again, send its text again |
-| `markRead()` | What is shown was read. It also keeps a reply from being sent by email as well |
+| `markRead()` | What is shown was read. Your team then sees that the reply was read |
 | `release()` | No longer shown, and images that were not sent are taken back |
 
 - A conversation that waits to be opened is in the list too, with `number` 0 and an ID that keeps

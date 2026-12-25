@@ -1616,5 +1616,6 @@ ones require confirmation. Full list in [MCP.md](MCP.md).
 
 A secret server key carries project Admin authority. Give an agent one for the project
 you want it working in, not one for everything. Whoever holds one can also invite an address of their own
-as a member, and then act as a person: give it to nobody you would not make an Admin, and when one may have
-leaked, revoke it and look at the members and the open invitations too.
+as a member, and then act as a person: give it to nobody you would not make an Admin.
+
+**When a key may have leaked**: revoke it. Remove the members and open invitations you do not recognise, then revoke every API key you did not create yourself: a member can make keys, and they outlive the member. Then end the user tokens.

@@ -49,7 +49,7 @@ It also obtains [user tokens](#user-tokens), with which its holder reads the sup
 
 - Give one only to a server you run, or to somebody you would make an Admin of the project.
 - Give each server and each agent its own, labelled, so that one can be revoked alone.
-- When one may have leaked, revoke it, then look at the project's members and open invitations: revoking a key removes neither. End the user tokens too.
+- When one may have leaked: revoke it. Remove the members and open invitations you do not recognise, then revoke every API key you did not create yourself: a member can make keys, and they outlive the member. Then end the user tokens.
 
 Send either as a bearer token:
 
@@ -3555,7 +3555,7 @@ cannot receive one: `409 recipient_unreachable`.
 Once it may, it sends one reply after each message the person wrote, and 100 an hour for all the keys of the database (`409 key_reply_limit`). A key can turn `keyReplies` off, and never on.
 
 **Opening a conversation** takes `from`. With `"team"`, a member writes first to a `userId`, with `subject` and `markdown`. With `"person"`, your backend brings in what somebody said elsewhere, with `text` and a `userId`, an `email` or both: the user
-ID is taken as verified. This one and `/messages` are for a secret key alone, and are the only ways a key writes in a person's name while key replies are off. The team sees which key it was.
+ID is taken as proven, and the conversation is shown to that user, so never copy it from what somebody typed: leave it out and give the address, which is stored as vouched for by you. This one and `/messages` are for a secret key alone, and are the only ways a key writes in a person's name while key replies are off. The team sees which key it was.
 
 ### Support: sending again safely
 

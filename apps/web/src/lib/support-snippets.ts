@@ -128,13 +128,13 @@ export function userTokenRoute({ baseUrl, projectId }: { baseUrl: string; projec
   return [
     {
       runtime: 'Node',
-      note: 'With Express, where server is your application. The user comes from your session, never from the request. The user ID is a text, and a name has at most 100 characters.',
+      note: 'With Express, where server is your application. The user comes from your session, never from the request. The user ID is a text, and a name has at most 100 characters. Send only an address your product has checked: your team sees it as given by your backend.',
       code: `server.post('/support-token', requireSignIn, async (request, response) => {
   try {
     const answer = await fetch('${address}', {
       method: 'POST',
       headers: { authorization: \`Bearer \${process.env.INLET_SECRET_KEY}\`, 'content-type': 'application/json' },
-      body: JSON.stringify({ userId: String(request.user.id), email: request.user.email, name: request.user.name?.slice(0, 100) }),
+      body: JSON.stringify({ userId: String(request.user.id), email: request.user.email || undefined, name: request.user.name?.slice(0, 100) }),
     });
     if (!answer.ok) throw new Error(\`Inlet answered \${answer.status}.\`);
     const { token } = await answer.json();

@@ -54,6 +54,7 @@ opens a conversation. To read one, a request also carries a proof of who is aski
 | The person can read | On that device alone | On every device where they sign in |
 | Your team sees | "Not signed in", or a user ID that is **claimed** | A user ID that is **verified** |
 | Choose it when | People do not sign in | People do |
+| On a computer that several people use | Call `client.forget()` when the person is done, or the next one reads their conversations. They cannot read them any more either | Call `setUserId(null)` when they sign out |
 
 The SDK takes care of both. When somebody writes and then signs in, what the device wrote becomes theirs, and its secret stops working.
 
@@ -93,7 +94,7 @@ app.post('/support-token', requireSignIn, async (request, response) => {
     const answer = await fetch(`https://inlet.example.com/v1/projects/${process.env.INLET_PROJECT_ID}/user-tokens`, {
       method: 'POST',
       headers: { authorization: `Bearer ${process.env.INLET_SECRET_KEY}`, 'content-type': 'application/json' }, // isk_…
-      body: JSON.stringify({ userId: String(request.user.id), email: request.user.email, name: request.user.name?.slice(0, 100) }),
+      body: JSON.stringify({ userId: String(request.user.id), email: request.user.email || undefined, name: request.user.name?.slice(0, 100) }),
     });
     if (!answer.ok) throw new Error(`Inlet answered ${answer.status}.`);
     const { token } = await answer.json();
@@ -106,6 +107,8 @@ app.post('/support-token', requireSignIn, async (request, response) => {
 ```
 
 - `userId` is your own ID of the person. `email` and `name` are optional, and shown to your team.
+- Send only an address that your product has checked: your team sees it as given by your backend. Leave it out when there is none. Inlet refuses one that is empty or not valid, and that
+  person would get no token, so their messages would never leave.
 - **Give a token to the person it names and to nobody else.** Whoever holds it reads that person's conversations.
 - The secret key stays on your server. See [Who should hold a secret key](#who-should-hold-a-secret-key).
 - A token cannot be ended alone. An Admin of the project ends all of them at once under the project's API keys, and applications then ask your
@@ -142,7 +145,7 @@ Then write, show and mark as read:
 const conversation = client.openConversation({ text: 'The export stays empty.' });
 
 const stop = conversation.subscribe(() => {
-  for (const entry of conversation.getSnapshot().entries) draw(entry); // entry.text, entry.status, entry.author
+  draw(conversation.getSnapshot().entries); // all of them, in place of what is shown: text, status, author
   conversation.markRead();
 });
 
@@ -194,11 +197,14 @@ Your backend can bring in what somebody said in a place Inlet does not know, suc
 curl https://inlet.example.com/v1/support-databases/sup_…/conversations \
   -H "Authorization: Bearer isk_…" -H "Content-Type: application/json" \
   -H "Idempotency-Key: forum-post-8812" \
-  -d '{ "from": "person", "text": "How do I export my data?", "userId": "42", "source": "Forum" }'
+  -d '{ "from": "person", "text": "How do I export my data?", "email": "ada@example.com", "source": "Forum" }'
 ```
 
-Your team sees which key added it. The person finds it in your application, when they are signed in as that user. With an address and no user ID, your team can read
-the message and cannot answer it: this version sends no email.
+Your team sees which key added it. Say who the person is with an address, a user ID or both:
+
+- **`email`** is stored as given by your backend (**vouched**), not as proven. With an address alone, your team can read the message and cannot answer it: this version sends no email.
+- **`userId`** is stored as **proven**. The conversation is then shown to that user in your application, and your team can answer there. Send one only when your own backend knows who wrote, as when they
+  were signed in to your product. **Never copy it from what somebody typed**: a stranger could then write in the name of one of your users. When you are not sure, leave it out and give the address.
 
 The `Idempotency-Key` makes the request safe to send again. [Sending again safely](API.md#support-sending-again-safely) says how.
 
@@ -223,19 +229,27 @@ remove it: the agent's key can do nearly all that an Admin of the project can. S
 
 1. **As a member of your team.** A secret key can invite members, with any role, and the answer holds the link. So whoever holds the key can open that link,
    make an account with an address of theirs, and sign in. As a member they can do what a key is refused: reply to people, or turn key replies on.
+   Invited as an Admin of the project, they can also make further keys.
 2. **As a user of your product.** A secret key obtains user tokens for any user ID. With one, its holder reads and writes that person's conversations.
 
 What to do about it:
 
 - Give a secret key only to a server you run, or to somebody you would make an Admin of the project. Never put one in an application, a web page or a shared document.
 - Give each server and each agent a key of its own, with a label that says whose it is. You can then revoke one without stopping the others.
-- When a key may have leaked, revoke it, and **also look at the members and the open invitations** of the project and of its databases: revoking the key removes neither. Then
-  end the user tokens, under the project's API keys.
+- **When a key may have leaked, do this in this order.** Revoke it. Remove the members and open invitations you do not recognise, then revoke every API key you did not create yourself: a member can make keys, and they outlive the member. Then end the user tokens.
+  Members and invitations are those of the project and of each of its databases. Keys and user tokens are under the project's API keys.
 - The **Activity** of a support database names each invitation to it, and each one a key made to its project, with who made it.
 
 ## The personal data it holds
 
-Your team answers for this data, as the one who decides why it is collected. Inlet runs on your servers and sends none of it to anybody else, unless you turn on Slack.
+Your team answers for this data, as the one who decides why it is collected. Inlet runs where you install it, and these others can hold some of it too:
+
+- **The company that runs your agent's model.** An agent connected over MCP reads messages, names, addresses and user IDs, and what it reads goes to its model.
+- **Whoever hosts your server, your database, your object storage and your backups.**
+- **Slack**, if you turn it on: see below.
+- **The programs you give a secret key to**, and the files you export.
+
+Name them where you tell people what becomes of their data.
 
 | What | Where it comes from |
 | --- | --- |
@@ -257,18 +271,21 @@ age. One in Filtered is deleted after 30 days.
 **When somebody asks for their data**: **One person…** in the export menu of the inbox, or `POST …/export/person`. Notes, and conversations that only claim to be theirs, are listed apart, for you to decide.
 
 **When somebody asks to be forgotten**: erase their user ID, their address or their installation ID from the
-[settings of the project](USING-INLET.md#honouring-an-erasure-request). Their conversations go whole. It does not reach your backups, the files you exported or what Slack received.
+[settings of the project](USING-INLET.md#honouring-an-erasure-request). Their conversations go whole. It does not reach your backups, the files you exported,
+what Slack received, or what the provider of your agent's model kept of what the agent read.
 
 **A message can come back once.** An application keeps a message until the server confirms it. If the answer was lost, the application still holds it. When it is sent after its
 conversation was deleted or erased, it can be stored again, as a new conversation: the server keeps nothing by which it could know it. So after an erasure, look again later, or
 have the application call `forget()`, which deletes what waits on that device.
 
-**Slack** receives a link and no text, unless you choose the level that sends the first 300 characters.
+**Slack** receives the name of the database, the number of the conversation, its channel, its tags, the name of the member it is assigned to, and a link. It receives no text, unless you choose the level that sends the first
+300 characters of what the person wrote.
 
 ## Too many messages, and unwanted ones
 
 The publishable key is public, so a script can write to you. No message is refused because others wrote too many. Past 100 conversations an hour without a user token, further ones are stored
-in **Filtered**, out of the inbox, and announced once. People with a user token are not affected. Images without a token are refused past 300 an hour, and the text still arrives.
+in **Filtered**, out of the inbox, and announced once. Behind a [trusted proxy](DEPLOYMENT.md#behind-a-reverse-proxy) the same goes past 10 an hour from one address, which
+an office or a school meets first. People with a user token are not affected. Images without a token are refused past 300 an hour, and the text still arrives.
 [Operator limits](DEPLOYMENT.md#operator-limits) has every number.
 
 Your team can **block** a device or a verified user ID. Whoever is blocked can still read, and cannot write.

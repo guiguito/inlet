@@ -1223,7 +1223,7 @@ closing the database pool. A call to a provider lasts 10 seconds at most, so giv
 of 10 seconds to stop: the Compose file sets `stop_grace_period: 30s`. If it is killed before, no message is lost: those whose answer was not
 written are `unknown` until the provider's events or a repeat under the same key settle them.
 
-One releases support replies, every second, once their ten seconds are over, ends snoozes, and deletes what is past its time: images nobody sent, filtered conversations after 30 days,
+One worker releases support replies, every second, once their ten seconds are over. It also ends snoozes, and deletes what is past its time: images nobody sent, filtered conversations after 30 days,
 and each hour the conversations past their retention. A reply that was due while Inlet was stopped leaves when it starts.
 
 The answers of the support client routes and their limits are kept in memory, for one process: with a second API container, a person could wait up to ten minutes for a reply.
@@ -1257,8 +1257,7 @@ Before you point real people at it:
 
 Secret server keys carry project Admin authority. They are shown once and stored only
 as a hash. Treat them like passwords, and revoke rather than rotate in place. Whoever holds one can invite an address they
-control, and so act as a member: after a leak, look at the members and the open invitations too, since revoking a key
-removes neither. [Who should hold a secret key](SUPPORT.md#who-should-hold-a-secret-key) says more.
+control, and so act as a member. When one may have leaked: revoke it. Remove the members and open invitations you do not recognise, then revoke every API key you did not create yourself: a member can make keys, and they outlive the member. Then end the user tokens. [Who should hold a secret key](SUPPORT.md#who-should-hold-a-secret-key) says more.
 
 ## Troubleshooting
 

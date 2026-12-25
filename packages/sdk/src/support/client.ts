@@ -1394,7 +1394,7 @@ export class SupportClient {
     if (key !== asked) this.#schedule(key);
   }
 
-  /** What the person saw, until the server knows: it is what keeps a reply from being emailed as well (SU-065). */
+  /** What the person saw, until the server knows: the team sees that a reply was read. Once replies are emailed too, it keeps them from being (SU-065). */
   async #sayRead(turn: number): Promise<void> {
     for (const [key, held] of this.#held) {
       const { readTo } = held;
