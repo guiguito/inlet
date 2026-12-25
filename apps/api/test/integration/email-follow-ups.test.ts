@@ -267,6 +267,33 @@ describe('follow-ups and retries', () => {
       expect(await reach(await followed(b, 'not_received'))).toBe(0);
     });
 
+    it('whoever joins again is not new to what is further up: one nobody knows of there is not written to without a word', async () => {
+      const ids = await people(4);
+      const { id } = await c.write({ plan: byHand(50) });
+      await send(id, 4);
+      await drainSendings(h.ctx);
+      fake.answer = ({ messages }) => every(messages, { outcome: 'unknown', diagnostic: 'Lost' });
+      await release(id, 1);
+      fake.answer = () => undefined;
+      await release(id, 1);
+      await over(id);
+      const lost = (await messagesOf(h.ctx, c.id)).find(({ state }) => state === 'unknown')!;
+      expect(ids).toContain(lost.contactId);
+      const b = await followed(id, 'not_released');
+      await send(b, 2);
+      await c.leave();
+      // They left and came back by confirming, which only a reader can do.
+      await h.ctx.db.execute(sql`update email_subscriptions set since = now() where contact_id = ${lost.contactId} and list_id = ${c.listId}`);
+      await people(1, 'late');
+      const third = await followed(b, 'joined_since');
+      expect(await reach(third)).toBe(1);
+      await send(third, 1);
+      await c.leave();
+      expect(got()).toContain('late1@example.com');
+      expect(got()).not.toContain(lost.address);
+      expect(await reach(await followed(id, 'not_received', { mayReceiveTwice: true }))).toBe(1);
+    });
+
     it('drawn and then held, it is updated: those it was drawn for are its own to draw again', async () => {
       const { id } = await leaves();
       const one = (await follow(id, 'not_released')).json().id;

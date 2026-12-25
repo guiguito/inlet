@@ -65,7 +65,7 @@ async function leftBySql(db: Db, databaseId: string, own: string, followsId: str
   const since = sql`${first.startedAt.toISOString()}::timestamptz`;
   const left = {
     capped: () => message(sql`m.state = 'skipped' and m.state_reason = 'frequency_cap'`),
-    joined_since: () => sql`${first.listId === null ? sql`${emailContacts.createdAt} > ${since}` : sql`exists (select 1 from email_subscriptions s where s.contact_id = ${emailContacts.id} and s.list_id = ${first.listId} and s.state = 'subscribed' and s.since > ${since})`} and not ${drawn([followsId])}`,
+    joined_since: () => sql`${first.listId === null ? sql`${emailContacts.createdAt} > ${since}` : sql`exists (select 1 from email_subscriptions s where s.contact_id = ${emailContacts.id} and s.list_id = ${first.listId} and s.state = 'subscribed' and s.since > ${since})`} and not ${drawn(above)}`,
     // Canceled, or not made yet when it was stopped.
     not_released: () => sql`(${message(sql`m.state = 'canceled'`)} or ${drawn([followsId], sql` and not a.held_out and a.place > ${first.stagedPlace}`)})`,
     not_received: () => message(sql`m.state in ('failed', 'unknown')`),
