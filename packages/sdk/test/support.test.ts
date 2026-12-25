@@ -1550,6 +1550,20 @@ describe('images', () => {
     expect(errors).toEqual([['rate-limited', expect.objectContaining({ images: ['a.png'] })]]);
   });
 
+  it('takes a 413 for final, also one of a proxy that lets no such image through, and sends the rest', async () => {
+    inlet.respond = ({ path }) => (path === '/uploads' ? new Response('<html>413 Request Entity Too Large</html>', { status: 413, headers: { 'content-type': 'text/html' } }) : undefined);
+    const client = init(options());
+    const c = client.openConversation({ text: 'look', images: [png('large.png')] });
+    c.send({ text: 'words alone' });
+    const other = client.openConversation({ text: 'another' });
+    await settle(5_000);
+    expect(c.getSnapshot().entries.map(({ text, status }) => [text, status])).toEqual(expect.arrayContaining([['look', 'failed'], ['words alone', 'sent']]));
+    expect(c.getSnapshot().entries.find(({ status }) => status === 'failed')).toMatchObject({ reason: 'refused', images: [{ name: 'large.png', state: 'failed' }] });
+    expect(statuses(other)).toEqual(['sent']);
+    expect(inlet.asked('POST', '/uploads')).toHaveLength(1);
+    expect(reasons()).toEqual(['refused']);
+  });
+
   it('fails a message with a file that is no image, and marks one added by hand', async () => {
     const client = init(options());
     const c = client.openConversation({ text: 'look', images: [png('a.txt')] });

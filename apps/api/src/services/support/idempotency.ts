@@ -52,11 +52,11 @@ export async function once(ctx: AppContext, database: SupportDatabaseRow, idempo
   }
   const key = hashOf(database, idempotencyKey);
   const its = and(eq(k.supportDatabaseId, database.id), eq(k.key, key));
-  await ctx.db.delete(k).where(and(its, sql`${k.expiresAt} <= now()`));
   const requestHash = payloadHash(request);
   return inDatabase(ctx, database.id, async (tx) => {
     await first?.(tx);
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`inlet.support.key ${database.id} ${key}`}, 0))`);
+    await tx.delete(k).where(and(its, sql`${k.expiresAt} <= now()`));
     const [there] = await tx.select(kept).from(k).where(its);
     if (there) return answerOf(there, requestHash);
     await tx.insert(k).values({ supportDatabaseId: database.id, key, requestHash, answer: {}, expiresAt: sql`now() + make_interval(hours => ${HOURS})` });

@@ -863,7 +863,7 @@ export class SupportClient {
 
   /**
    * The body of the answer, or a `Failure`. Inlet refuses with a code of its own. A refusal without one is of a proxy,
-   * as while the server is being replaced, and says nothing of the message: it is no answer, and asked again.
+   * as while the server is being replaced, and says nothing of the message: it is no answer, and asked again. But a 413.
    */
   async #exchange(method: string, path: string, body: FormData | string | undefined, token: string | null, device: Device | null, image?: boolean): Promise<unknown> {
     const timeout = timeoutSignal(this.#timeoutMs * (image || typeof body === 'object' ? 6 : 1));
@@ -902,7 +902,8 @@ export class SupportClient {
       // Up to 10% more, so that they do not all return at once.
       throw failure('rate-limited', (after > 0 ? after * 1000 : 60_000) * (1 + Math.random() * 0.1));
     }
-    if (status < 400 || status >= 500 || !code) throw failure('network', null);
+    // A 413 is final, whoever says it: the same image would be too large each time, and hold back all that waits behind it.
+    if (status < 400 || status >= 500 || (!code && status !== 413)) throw failure('network', null);
     throw failure(code === 'support_blocked' ? 'blocked' : status === 404 ? 'not-found' : 'refused');
   }
 

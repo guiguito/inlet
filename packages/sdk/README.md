@@ -1530,7 +1530,7 @@ With a Content Security Policy, allow `blob:` in `img-src`. It works the same in
 | `inlet-sdk/support/react-native` | React Native 0.74 or later | The AsyncStorage-compatible store you give it |
 | `inlet-sdk/support` | Any other runtime with `fetch` | Memory, or the `store` you give it |
 
-**The browser entry is 16.2 KB minified and gzipped**, and the build fails past 17 KB. The module asks for
+**The browser entry is 16.3 KB minified and gzipped**, and the build fails past 17 KB. The module asks for
 nothing until the person writes, or until you subscribe or call `refresh` for somebody who has written or
 is signed in. It then asks every 5 seconds for a conversation that is shown and every 60 for the list, and not
 at all in the background.
@@ -1663,10 +1663,10 @@ application: `onError(reason, detail)` says what failed. `loadImage` alone rejec
 
 | Reason | When | What the client does |
 | --- | --- | --- |
-| `network`, `timeout` | The server is unreachable, answered 5xx, or took longer than `timeoutMs`; or something in between answered in its place, as a proxy does while Inlet restarts | Tries again, from 10 seconds to 5 minutes apart, and at once when the page is shown or online again |
+| `network`, `timeout` | The server is unreachable, answered 5xx, or took longer than `timeoutMs`; or something in between answered in its place, as a proxy does while Inlet restarts, with anything but a `413` | Tries again, from 10 seconds to 5 minutes apart, and at once when the page is shown or online again |
 | `rate-limited` | `429`; or an image was left out because too many people write | Waits for its `Retry-After`. The message left without the image, which `images` shows as `failed` |
 | `token-unavailable` | `getUserToken` failed, or gave a token that is refused or of another user ID | Messages wait. After two such tokens it asks again when the person writes, the application is shown, or you call `refresh` |
-| `refused` | A message, an image or the key is not accepted | The message is `failed` |
+| `refused` | A message, an image or the key is not accepted; or a proxy in front of Inlet lets nothing so large through (`413`) | The message is `failed` |
 | `blocked` | Your team blocked the person | The message is `failed`, and `canWrite` false |
 | `not-found` | The conversation is not one of the person who is there | |
 | `capability-missing` | `/v1/health` does not list `support` | Messages wait; it asks again after ten minutes |

@@ -54,6 +54,10 @@ describe('while a support database is being deleted', () => {
     const { id: tag } = (await admin('POST', '/tags', { name: 'billing' })).json();
     const block = (await admin('POST', '/blocks', { kind: 'user', value: 'u-9' })).json();
     const token = await s.token('u-1');
+    // Sent once with a key that has expired since: the row that goes first, in the deletion too.
+    const withKey = () => h.app.inject({ method: 'POST', url: `${s.base}/conversations`, headers: { authorization: `Bearer ${s.secretKey}`, 'idempotency-key': 'forum-1' }, payload: { from: 'person', text: 'Hello', userId: 'u-1' } });
+    expect((await withKey()).statusCode).toBe(201);
+    await h.ctx.db.execute(sql`update support_idempotency_keys set expires_at = now() - interval '1 hour'`);
     // Its use was written a day ago, so the next one is written again.
     for (const { id: device } of await h.ctx.db.update(supportDevices).set({ lastUsedAt: new Date(Date.now() - 86_400_000) }).returning()) forgetDevice(device);
     const writes: Record<string, () => PromiseLike<{ statusCode: number; json: () => any; body: string; headers: Record<string, unknown> }>> = {
@@ -73,6 +77,7 @@ describe('while a support database is being deleted', () => {
       change: () => lea.call('PATCH', `/conversations/${id}`, { state: 'solved', assigneeId: lea.id }),
       start: () => lea.call('POST', '/conversations', { from: 'team', userId: 'u-1', subject: 'Hello', markdown: 'Hello' }),
       behalf: () => h.app.inject({ method: 'POST', url: `${s.base}/conversations`, headers: { authorization: `Bearer ${s.secretKey}` }, payload: { from: 'person', text: 'Hello', userId: 'u-1' } }),
+      expiredKey: withKey,
       settings: () => admin('PATCH', '', { autoSolveDays: 9 }),
       tag: () => admin('POST', '/tags', { name: 'other' }),
       renameTag: () => admin('PATCH', `/tags/${tag}`, { name: 'invoices' }),
@@ -90,13 +95,15 @@ describe('while a support database is being deleted', () => {
       expect((await asAdmin(h, 'GET', '/v1/projects')).statusCode).toBe(200);
       const said = (await answers).map(([name, answer]) => [name, answer.statusCode, answer.json().error?.code]);
       expect(said).toEqual(Object.keys(writes).map((name) => [name, 503, 'support_busy']));
-      // Twenty-six at once share nine connections.
+      // Twenty-seven at once share nine connections.
       expect(Date.now() - begun).toBeLessThan(6_000);
       expect((await writes.say!()).headers['retry-after']).toBeDefined();
     });
     // It was not deleted after all: what they come back with is taken.
     expect((await writes.say!()).statusCode).toBe(201);
     expect((await writes.reply!()).statusCode).toBe(409);
+    expect((await withKey()).statusCode).toBe(201);
+    expect((await h.ctx.db.execute(sql`select 1 from support_conversations where source = 'backend'`)).rows).toHaveLength(2);
     expect((await writes.draft!()).statusCode).toBe(204);
   });
 
