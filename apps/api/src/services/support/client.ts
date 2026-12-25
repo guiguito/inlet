@@ -8,9 +8,11 @@ import type { Db } from '../../db/index.js';
 import { supportConversations, supportDevices, supportEntries, supportParticipants, type SupportConversationRow, type SupportEntryRow, type SupportParticipantRow } from '../../db/schema.js';
 import { payloadHash } from '../../lib/crypto.js';
 import { apiError } from '../../lib/errors.js';
+import { holdsNow, spend } from './client-limits.js';
 import { conversationKey, isCurrent, listKey, personSees, remember, type Owner } from './live.js';
 import { authorKey, claimDevice, deviceOwner, holdDevice, newDevice, replaceSecret, type SupportProof } from './proof.js';
 import { appendEntry, applyCause, createConversation, endOf, lockConversation, shareDatabase, type NewConversation } from './timeline.js';
+import { blockedSql, isBlocked, refuseBlocked, trimHeld } from './triage.js';
 
 /**
  * What a person does from the application (SU-030 to SU-040): open, list, read, send, mark as read.
@@ -147,6 +149,7 @@ async function views(tx: Db, owner: Owner, now: number, conversationId?: string)
       continues: c.continues,
       epoch: c.clientEpoch,
       last: c.lastClientPosition,
+      blocked: blockedSql(owner),
       unread: sql<number>`(select count(*)::int from support_entries r where r.conversation_id = ${c.id} and r.kind = 'reply' and r.client_position > ${p.readClientPosition})`,
       entry: seenColumns,
     })
@@ -157,7 +160,7 @@ async function views(tx: Db, owner: Owner, now: number, conversationId?: string)
     // By what the person saw last. `last_entry_at` moves with a note.
     .orderBy(desc(sql`coalesce(${e.releasedAt}, ${e.createdAt}, ${c.createdAt})`), desc(c.number))
     .limit(LISTED);
-  return rows.map(({ epoch, last, entry, solvedAt, ...row }) => ({
+  return rows.map(({ epoch, last, entry, solvedAt, blocked, ...row }) => ({
     epoch,
     last,
     conversation: {
@@ -165,7 +168,7 @@ async function views(tx: Db, owner: Owner, now: number, conversationId?: string)
       number: row.number,
       subject: row.subject,
       state: clientState(row.state),
-      writable: !closed({ state: row.state, solvedAt }, now),
+      writable: !blocked && !closed({ state: row.state, solvedAt }, now),
       createdAt: row.createdAt.toISOString(),
       unread: row.unread,
       continues: row.continues,
@@ -188,7 +191,7 @@ export async function listOwn(ctx: AppContext, proof: SupportProof, cursor?: str
   if (owner && cursor && isCurrent(listKey(owner), cursor)) return NOT_MODIFIED;
   const load = async () => {
     const conversations = owner ? (await views(ctx.db, owner, ctx.now())).map((view) => view.conversation) : [];
-    const list = { canWrite: true, unread: conversations.reduce((sum, { unread }) => sum + unread, 0), conversations };
+    const list = { canWrite: !owner || !(await isBlocked(ctx.db, owner)), unread: conversations.reduce((sum, { unread }) => sum + unread, 0), conversations };
     return { cursor: etagOf(list), value: list };
   };
   const answer = owner ? await remember(listKey(owner), load) : await load();
@@ -303,9 +306,17 @@ function said({ user }: SupportProof, body: ClientMessageBody): Requester {
   };
 }
 
-/** A conversation and the message it begins with. Returns its ID. */
-async function begin(ctx: AppContext, tx: Db, owner: Owner, body: ClientMessageBody, hash: string, requester: Requester, earlier?: SupportConversationRow) {
+/** Who opens, and from where: the address is null unless the deployment names its trusted proxy, and is never stored (SU-042). */
+type Opener = { owner: Owner; proven: boolean; address: string | null };
+
+/**
+ * A conversation and the message it begins with. Without a user token it may be held (SU-041), and the
+ * answer is then the same as for any other, but for its images: `entry.attachments` is empty.
+ */
+async function begin(ctx: AppContext, tx: Db, { owner, proven, address }: Opener, body: ClientMessageBody, hash: string, requester: Requester, earlier?: SupportConversationRow) {
   const { limits } = ctx.env;
+  spend(ctx, listKey(owner), 'open');
+  const held = !proven && !ctx.env.INLET_DISABLE_RATE_LIMITS && holdsNow(owner.databaseId, address, limits, ctx.now());
   const opened = await createConversation(tx, owner.databaseId, {
     source: 'app',
     subject: body.subject || subjectFrom(body.text),
@@ -314,20 +325,22 @@ async function begin(ctx: AppContext, tx: Db, owner: Owner, body: ClientMessageB
     appVersion: body.context?.app?.version ?? null,
     attributes: body.attributes ?? earlier?.attributes ?? {},
     continues: earlier?.id ?? null,
+    filteredReason: held ? 'held' : null,
     requester,
     limit: limits.supportConversationsMax,
   });
-  await write(ctx, tx, opened.conversation, opened.requester, owner, body, hash);
-  return opened.conversation.id;
+  await write(ctx, tx, opened.conversation, opened.requester, { owner, proven }, body, hash);
+  return { id: opened.conversation.id, held };
 }
 
-const write = (ctx: AppContext, tx: Db, conversation: SupportConversationRow, requester: SupportParticipantRow, owner: Owner, body: ClientMessageBody, hash: string) =>
+const write = (ctx: AppContext, tx: Db, conversation: SupportConversationRow, requester: SupportParticipantRow, { owner, proven }: Pick<Opener, 'owner' | 'proven'>, body: ClientMessageBody, hash: string) =>
   appendEntry(tx, conversation, {
     kind: 'message',
     participantId: requester.id,
     text: body.text,
     sent: { authorKey: authorKey(owner), clientMessageId: body.messageId, clientPayloadHash: hash },
-    attachments: { ownerKey: authorKey(owner), ids: body.attachmentIds ?? [] },
+    // SU-041: one that is held keeps no image. They stay unsent, and go within the hour (`pruneUploads`).
+    attachments: { ownerKey: authorKey(owner), ids: conversation.filteredReason === 'held' && !proven ? [] : (body.attachmentIds ?? []) },
     limit: ctx.env.limits.supportEntriesMax,
   });
 
@@ -338,14 +351,15 @@ async function written(tx: Db, owner: Owner, now: number, conversationId: string
 }
 
 /** SU-030, SU-031. The one thing the key alone does, and then the answer holds the secret of the device it made. */
-export async function openConversation(ctx: AppContext, proof: SupportProof, body: ClientMessageBody): Promise<{ conversation: ClientConversation; entry: ClientEntry; participantSecret: string | null }> {
+export async function openConversation(ctx: AppContext, proof: SupportProof, body: ClientMessageBody, address: string | null): Promise<{ conversation: ClientConversation; entry: ClientEntry; participantSecret: string | null }> {
   const databaseId = proof.database.id;
   const hash = contentOf(body, true);
   const now = ctx.now();
   const owners: Owner[] = proof.owner ? [proof.owner] : [];
   const touched: string[] = [''];
+  let held = false;
   try {
-    return await ctx.db.transaction(async (tx) => {
+    const answer = await ctx.db.transaction(async (tx) => {
       await lockMessage(tx, databaseId, body.messageId);
       let { owner } = proof;
       if (owner?.kind === 'device') await holdDevice(tx, owner);
@@ -357,7 +371,7 @@ export async function openConversation(ctx: AppContext, proof: SupportProof, bod
         if (lost && owner) {
           // They signed in before the retry, or another tab stored its secret: a claim of the device whose secret they never received.
           owners.push(deviceOwner(databaseId, lost));
-          touched.push(...(await claimDevice(tx, databaseId, lost, owner)));
+          touched.push(...(await claimDevice(tx, databaseId, lost, owner, now)));
         } else if (lost) {
           owner = deviceOwner(databaseId, lost);
           participantSecret = await replaceSecret(tx, lost);
@@ -366,14 +380,18 @@ export async function openConversation(ctx: AppContext, proof: SupportProof, bod
       }
       if (first) return { ...first, participantSecret };
 
-      if (!owner) {
+      if (owner) await refuseBlocked(tx, owner);
+      else {
         const device = await newDevice(tx, databaseId);
         owner = deviceOwner(databaseId, device.id);
         participantSecret = device.secret;
       }
-      const conversationId = await begin(ctx, tx, owner, body, hash, { ...said(proof, body), deviceId: owner.kind === 'device' ? owner.id : null });
-      return { ...(await written(tx, owner, now, conversationId)), participantSecret };
+      const opened = await begin(ctx, tx, { owner, proven: proof.user !== null, address }, body, hash, { ...said(proof, body), deviceId: owner.kind === 'device' ? owner.id : null });
+      held = opened.held;
+      return { ...(await written(tx, owner, now, opened.id)), participantSecret };
     });
+    if (held) await trimHeld(ctx, databaseId);
+    return answer;
   } finally {
     for (const id of touched) personSees(owners, id);
   }
@@ -398,30 +416,35 @@ async function lockOwn(tx: Db, owner: Owner, conversationId: string): Promise<{ 
 }
 
 /** SU-012, SU-013, SU-005. `continues`: the conversation it was sent to, when the message had to open another. */
-export async function sendMessage(ctx: AppContext, proof: SupportProof, conversationId: string, body: ClientMessageBody): Promise<{ conversation: ClientConversation; entry: ClientEntry; continues: string | null }> {
+export async function sendMessage(ctx: AppContext, proof: SupportProof, conversationId: string, body: ClientMessageBody, address: string | null): Promise<{ conversation: ClientConversation; entry: ClientEntry; continues: string | null }> {
   const { owner } = proof;
   if (!owner || !isConversationId(conversationId)) throw notFound();
   const hash = contentOf(body, false);
   const now = ctx.now();
   const touched = [conversationId];
+  const proven = proof.user !== null;
+  let held = false;
   try {
-    return await ctx.db.transaction(async (tx) => {
+    const answer = await ctx.db.transaction(async (tx) => {
       await lockMessage(tx, owner.databaseId, body.messageId);
       if (owner.kind === 'device') await holdDevice(tx, owner);
       const first = await repeated(tx, owner, now, body.messageId, hash);
       // The message that opened a conversation is its first, and was not sent to it.
       if (first) return { ...first, continues: first.entry.position === 1 && first.conversation.id !== conversationId ? first.conversation.continues : null };
+      await refuseBlocked(tx, owner);
 
       const { conversation, requester } = await lockOwn(tx, owner, conversationId);
       touched.push(conversation.id);
       const news = said(proof, body);
       if (closed(conversation, now) || conversation.lastPosition >= ctx.env.limits.supportEntriesMax) {
         const { deviceId, userId, userIdVerified, email, emailCertainty, name, installationId, sessionId } = requester;
-        const next = await begin(ctx, tx, owner, body, hash, { deviceId, userId, userIdVerified, email, emailCertainty, name, installationId, sessionId, ...news }, conversation);
-        return { ...(await written(tx, owner, now, next)), continues: conversation.id };
+        const next = await begin(ctx, tx, { owner, proven, address }, body, hash, { deviceId, userId, userIdVerified, email, emailCertainty, name, installationId, sessionId, ...news }, conversation);
+        held = next.held;
+        return { ...(await written(tx, owner, now, next.id)), continues: conversation.id };
       }
 
-      await write(ctx, tx, conversation, requester, owner, body, hash);
+      spend(ctx, listKey(owner), 'message');
+      await write(ctx, tx, conversation, requester, { owner, proven }, body, hash);
       await applyCause(tx, conversation, 'person_message', { kind: 'person', participantId: requester.id });
       if (Object.keys(news).length > 0) await tx.update(p).set(news).where(eq(p.id, requester.id));
       const latest = {
@@ -431,6 +454,8 @@ export async function sendMessage(ctx: AppContext, proof: SupportProof, conversa
       if (Object.keys(latest).length > 0) await tx.update(c).set(latest).where(eq(c.id, conversation.id));
       return { ...(await written(tx, owner, now, conversation.id)), continues: null };
     });
+    if (held) await trimHeld(ctx, owner.databaseId);
+    return answer;
   } finally {
     for (const id of touched) personSees([owner], id);
   }

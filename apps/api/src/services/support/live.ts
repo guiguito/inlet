@@ -1,4 +1,5 @@
 import { Lru } from '../../lib/lru.js';
+import { resetClientLimits } from './client-limits.js';
 
 /**
  * The cursor of the last answer each person was given, for their list and for each conversation, so
@@ -62,12 +63,19 @@ export function personSees(owners: Owner[], conversationId: string): void {
   }
 }
 
+/** Something changed in everything they see, such as a block (SU-064). */
+export function forgetOwnerAnswers(owner: Owner): void {
+  const list = listKey(owner);
+  answers.deleteWhere((key) => key === list || key.startsWith(`${list}\0`));
+}
+
 /** A database was deleted, or a setting that shows in every answer changed. */
 export function forgetDatabaseAnswers(databaseId: string): void {
   answers.deleteWhere((key) => key.startsWith(`${databaseId}\0`));
 }
 
-/** For the test harness. */
+/** For the test harness: the answers and the limits. */
 export function resetSupportState(): void {
+  resetClientLimits();
   answers.clear();
 }

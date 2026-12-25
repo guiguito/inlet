@@ -41,7 +41,7 @@ import { apiError } from '../../lib/errors.js';
 export type Actor = { kind: 'person'; participantId: string } | { kind: 'user'; id: string } | { kind: 'key'; id: string } | { kind: 'inlet' };
 
 /** SU-016. Every piece adds the kinds of what it records. */
-export type ConversationActivityKind = 'state_changed' | 'snooze_ended';
+export type ConversationActivityKind = 'state_changed' | 'snooze_ended' | 'filtered' | 'restored';
 
 type ConversationInsert = typeof supportConversations.$inferInsert;
 type ParticipantInsert = typeof supportParticipants.$inferInsert;
@@ -77,6 +77,14 @@ export const attachmentNotFound = () => apiError('attachment_not_found', 'That i
 /** Section 7.1: how long an uploaded image waits for its message. */
 export const UPLOAD_USABLE_MS = 3_600_000;
 
+/** SU-005: room for one more conversation in the inbox. Under the database's row lock. */
+export async function requireRoom(tx: Db, databaseId: string, limit: number): Promise<void> {
+  const held = await tx.$count(supportConversations, and(eq(supportConversations.supportDatabaseId, databaseId), isNull(supportConversations.filteredReason)));
+  if (held >= limit) {
+    throw apiError('support_limit_reached', `This support database holds ${limit.toLocaleString('en-US')} conversations, the most this deployment allows (INLET_SUPPORT_CONVERSATIONS_MAX).`);
+  }
+}
+
 /**
  * SU-010. The number is taken under the database's row lock, so it has no gap: one opening at a time
  * per database, for the length of its transaction. The first entry is the caller's to append.
@@ -97,12 +105,7 @@ export async function createConversation(
   // SU-005, SU-041: what is filtered neither meets the limit nor counts toward it. The number bounds the
   // count, so nothing is counted before that many were opened.
   // ponytail: past that, every opening counts them under the lock; a counter on the database if one ever gets there.
-  if (!values.filteredReason && number > limit) {
-    const held = await tx.$count(supportConversations, and(eq(supportConversations.supportDatabaseId, databaseId), isNull(supportConversations.filteredReason)));
-    if (held >= limit) {
-      throw apiError('support_limit_reached', `This support database holds ${limit.toLocaleString('en-US')} conversations, the most this deployment allows (INLET_SUPPORT_CONVERSATIONS_MAX).`);
-    }
-  }
+  if (!values.filteredReason && number > limit) await requireRoom(tx, databaseId, limit);
 
   const now = new Date();
   const [conversation] = await tx
@@ -201,10 +204,34 @@ export async function lockForMerge(tx: Db, databaseId: string, fromId: string, i
   return { from: locked.get(from)!, into: locked.get(into)! };
 }
 
+/**
+ * A conversation and all those that were merged into it, however many merges ago, to be deleted together:
+ * `ids` holds them all. Null when it is gone, or was itself merged into another: such a row goes only with
+ * the conversation at the end of its chain, which this never answers in its place.
+ *
+ * The first lock of its transaction. The merged rows are locked before what they were merged into: a
+ * writer that waited for a merge holds the merged row and asks for the next (`lockConversation`), so the
+ * other way round the two would wait for each other.
+ */
+export async function lockForDeletion(tx: Db, databaseId: string, conversationId: string): Promise<{ conversation: SupportConversationRow; ids: string[] } | null> {
+  await shareDatabase(tx, databaseId);
+  await lockWholeConversations(tx, databaseId);
+  const { rows } = await tx.execute<{ id: string }>(sql`
+    with recursive whole as (
+      select id, 0 as depth from support_conversations where id = ${conversationId} and support_database_id = ${databaseId} and merged_into is null
+      union all
+      select c.id, whole.depth + 1 from support_conversations c join whole on c.merged_into = whole.id where c.support_database_id = ${databaseId}
+    )
+    select id from whole order by depth desc, id`);
+  let conversation: SupportConversationRow | null = null;
+  for (const { id } of rows) conversation = await lockRow(tx, id);
+  return conversation && { conversation, ids: rows.map(({ id }) => id) };
+}
+
 type ConversationSet = PgUpdateSetSource<typeof supportConversations>;
 
 /** Writes to a conversation under its lock, and to the row its caller holds. */
-async function update(tx: Db, conversation: SupportConversationRow, set: ConversationSet): Promise<void> {
+export async function updateConversation(tx: Db, conversation: SupportConversationRow, set: ConversationSet): Promise<void> {
   const [row] = await tx
     .update(supportConversations)
     .set({ updatedAt: new Date(), ...set })
@@ -221,7 +248,7 @@ async function write(tx: Db, conversation: SupportConversationRow, entry: EntryV
   const seen = entry.kind === 'message';
   // Read under the lock: the clock of the transaction would be that of its start, before it waited.
   const now = new Date();
-  await update(tx, conversation, {
+  await updateConversation(tx, conversation, {
     lastPosition: sql`${supportConversations.lastPosition} + 1`,
     lastEntryAt: now,
     ...(seen
@@ -310,7 +337,7 @@ export async function appendActivity(tx: Db, conversation: SupportConversationRo
 /** SU-015: ends the snooze there is, with its activity. `details` says why, when it is not the actor's doing. */
 export async function endSnooze(tx: Db, conversation: SupportConversationRow, actor: Actor, details?: Record<string, unknown>): Promise<void> {
   if (!conversation.snoozedUntil && !conversation.snoozedUntilReply) return;
-  await update(tx, conversation, { snoozedUntil: null, snoozedUntilReply: false });
+  await updateConversation(tx, conversation, { snoozedUntil: null, snoozedUntilReply: false });
   await appendActivity(tx, conversation, actor, 'snooze_ended', details);
 }
 
@@ -323,7 +350,7 @@ export async function applyCause(tx: Db, conversation: SupportConversationRow, c
   const to = nextState(from, cause);
   if (to === from) return conversation;
   const now = new Date();
-  await update(tx, conversation, {
+  await updateConversation(tx, conversation, {
     state: to,
     stateSince: now,
     ...(to === 'solved' ? { solvedAt: now, awaitingSince: null } : {}),
@@ -376,6 +403,6 @@ export async function releaseEntry(tx: Db, conversation: SupportConversationRow,
     )
     .returning(supportEntryColumns);
   if (!row) return null;
-  await update(tx, conversation, { lastClientPosition: clientPosition });
+  await updateConversation(tx, conversation, { lastClientPosition: clientPosition });
   return row;
 }

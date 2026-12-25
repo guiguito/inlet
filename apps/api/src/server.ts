@@ -16,6 +16,7 @@ import { startAnalyticsWorker } from './services/analytics-worker.js';
 import { startConfigWorker } from './services/config-worker.js';
 import { beginHold } from './services/email/hold.js';
 import { startEmailWorker } from './services/email/worker.js';
+import { startSupportWorker } from './services/support/worker.js';
 import { rotateStoredSecrets } from './services/secrets.js';
 
 /** Process entry point for the bundled deployment. */
@@ -92,6 +93,8 @@ const stopAnalyticsWorker = startAnalyticsWorker(ctx);
 const stopConfigWorker = startConfigWorker(ctx);
 // Email: month partitions, and the rows of deleted databases (services/email/worker.ts).
 const stopEmailWorker = startEmailWorker(ctx);
+// Customer Support: images nobody sent (section 7.1), and filtered conversations of 30 days (SU-063).
+const stopSupportWorker = startSupportWorker(ctx);
 
 let shuttingDown = false;
 const shutdown = async (signal: string): Promise<void> => {
@@ -111,6 +114,7 @@ const shutdown = async (signal: string): Promise<void> => {
   await stopAnalyticsWorker();
   await stopConfigWorker();
   await stopEmailWorker();
+  await stopSupportWorker();
   storage.destroy();
   await eventStore?.close();
   await pool.end();

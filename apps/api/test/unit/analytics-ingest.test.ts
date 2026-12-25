@@ -190,6 +190,17 @@ describe('bucketed counters (AN-020, FD-031)', () => {
     expect(counters.total('a', 10 * minute)).toBe(0);
   });
 
+  it('moves what one key counted to another, each part at its own time (Customer Support SU-033)', () => {
+    const counters = new BucketedCounters(minute, 5, 10);
+    counters.add('device', 1, 1 * minute);
+    counters.add('device', 2, 6 * minute);
+    counters.add('device', 3, 8 * minute);
+    counters.add('user', 4, 8 * minute);
+    counters.move('device', 'user', 8 * minute);
+    expect([counters.total('device', 8 * minute), counters.total('user', 8 * minute)]).toEqual([0, 9]);
+    expect(counters.total('user', 11 * minute)).toBe(7);
+  });
+
   it('stays at its ceiling however many keys a client invents', () => {
     const counters = new BucketedCounters(minute, 5, 10_000);
     for (let i = 0; i < 200_000; i += 1) {

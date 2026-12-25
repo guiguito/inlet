@@ -52,6 +52,8 @@ export const supportDatabases = pgTable(
     retentionMonths: integer('retention_months').default(24),
     /** The number the next conversation takes. */
     nextNumber: integer('next_number').notNull().default(1),
+    /** SU-041: how many held conversations were deleted because there were too many. */
+    heldDeleted: integer('held_deleted').notNull().default(0),
     /** Section 9.3: never returned, exported or logged. */
     secret: text('secret').notNull(),
     createdBy: text('created_by').references(() => users.id, { onDelete: 'set null' }),
@@ -115,6 +117,26 @@ export const supportDevices = pgTable(
 );
 
 /**
+ * SU-064: who may no longer write. `value` is a device ID or a verified user ID, without a foreign key:
+ * the block holds whether or not they are known here.
+ */
+export const supportBlocks = pgTable(
+  'support_blocks',
+  {
+    id: text('id').primaryKey(),
+    supportDatabaseId: databaseId(),
+    /** Text, because the email channel adds an address and a domain. */
+    kind: text('kind').$type<'device' | 'user'>().notNull(),
+    value: text('value').notNull(),
+    note: text('note'),
+    actorUserId: text('actor_user_id'),
+    actorCredentialId: text('actor_credential_id'),
+    createdAt,
+  },
+  (table) => [uniqueIndex('support_blocks_value_idx').on(table.supportDatabaseId, table.kind, table.value)],
+);
+
+/**
  * SU-010. Written under its row lock only (services/support/timeline.ts). `merged_into` and
  * `continues` have no foreign key: the conversation they name may have been deleted since.
  */
@@ -170,6 +192,8 @@ export const supportConversations = pgTable(
       .where(sql`${table.state} in ('new', 'open') and ${table.filteredReason} is null`),
     index('support_conversations_state_idx').on(table.supportDatabaseId, table.state, table.lastEntryAt, table.id),
     index('support_conversations_assignee_idx').on(table.supportDatabaseId, table.assigneeId, table.state),
+    index('support_conversations_filtered_idx').on(table.supportDatabaseId, table.filteredAt, table.id).where(sql`${table.filteredReason} is not null`),
+    index('support_conversations_merged_idx').on(table.mergedInto).where(sql`${table.mergedInto} is not null`),
     index('support_conversations_snoozed_idx').on(table.supportDatabaseId, table.snoozedUntil).where(sql`${table.snoozedUntil} is not null`),
   ],
 );
@@ -302,6 +326,7 @@ const { search: _search, ...entryColumns } = getTableColumns(supportEntries);
 export const supportEntryColumns = entryColumns;
 
 export type SupportDatabaseRow = typeof supportDatabases.$inferSelect;
+export type SupportBlockRow = typeof supportBlocks.$inferSelect;
 export type SupportDeviceRow = typeof supportDevices.$inferSelect;
 export type SupportConversationRow = typeof supportConversations.$inferSelect;
 export type SupportParticipantRow = typeof supportParticipants.$inferSelect;

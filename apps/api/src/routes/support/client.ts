@@ -1,13 +1,17 @@
 import { z } from 'zod';
+import type { FastifyRequest } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { hasZodFastifySchemaValidationErrors } from 'fastify-type-provider-zod';
 import type { AppContext } from '../../context.js';
+import { createAddressCeiling } from '../../lib/address-ceiling.js';
 import { ApiError, apiError } from '../../lib/errors.js';
 import { readUpload } from '../../lib/multipart.js';
+import { spend, tooMany, trackSupportCeiling, type ClientLimitKind } from '../../services/support/client-limits.js';
 import { listOwn, markRead, messageBodySchema, openConversation, openingBodySchema, readOwn, sendMessage } from '../../services/support/client.js';
+import { listKey } from '../../services/support/live.js';
 import { authorKey, proofOf } from '../../services/support/proof.js';
 import { attachmentNotFound } from '../../services/support/timeline.js';
-import { attachmentFor, discardUpload, uploadForPerson } from '../../services/support/uploads.js';
+import { admitUpload, attachmentFor, discardUpload, uploadForPerson } from '../../services/support/uploads.js';
 import { databaseIdParam, errorsFor } from '../schemas.js';
 
 /**
@@ -33,7 +37,7 @@ const conversationSchema = z.object({
   number: z.int(),
   subject: z.string(),
   state: z.enum(['open', 'answered', 'solved']),
-  writable: z.boolean().describe('False once it has been solved for more than 30 days: a message sent to it opens another.'),
+  writable: z.boolean().describe('False once it has been solved for more than 30 days, when a message sent to it opens another, and for a person who is blocked.'),
   createdAt: z.iso.datetime(),
   unread: z.int(),
   continues: z.string().nullable().describe('The ID of the conversation this one follows.'),
@@ -41,7 +45,7 @@ const conversationSchema = z.object({
 });
 const pollsSchema = z.object({ shownSeconds: z.int(), foregroundSeconds: z.int() }).describe('SU-040: how often to ask, while a conversation is shown and while the application is in the foreground with one not solved.');
 const notModifiedSchema = z.object({ notModified: z.literal(true), polls: pollsSchema }).describe('Nothing has changed since `cursor`.');
-const listSchema = z.object({ cursor: z.string(), polls: pollsSchema, canWrite: z.boolean(), unread: z.int(), conversations: z.array(conversationSchema).describe('The latest 200, the last written to first.') });
+const listSchema = z.object({ cursor: z.string(), polls: pollsSchema, canWrite: z.boolean().describe('False for a person who is blocked: whatever they send is `support_blocked`.'), unread: z.int(), conversations: z.array(conversationSchema).describe('The latest 200, the last written to first.') });
 const readSchema = z.object({
   cursor: z.string(),
   restart: z.boolean().describe('True when `entries` begin at the first one and replace all that the client holds: no cursor was given, or a merge changed the positions.'),
@@ -71,6 +75,26 @@ export function supportClientRoutes(ctx: AppContext): FastifyPluginAsyncZod {
       reply.header('cache-control', 'no-store');
     });
 
+    const ceiling = trackSupportCeiling(
+      createAddressCeiling({ name: 'the support client routes', limitPerMinute: ctx.env.limits.supportPerAddressPerMinute, trustProxy: ctx.env.trustProxy, log: ctx.log }),
+    );
+    // SU-041. Many people may share an address, and one with a user token is refused for nobody else's
+    // requests: theirs goes on to `proofOf`, which judges any token that is sent, from memory.
+    app.addHook('onRequest', async (request) => {
+      if (ctx.env.INLET_DISABLE_RATE_LIMITS) return;
+      const wait = ceiling.check(request.ip, ctx.now());
+      if (wait !== null && request.headers['inlet-user-token'] === undefined) throw tooMany('Too many requests from this address; slow down.', wait);
+    });
+
+    /** Without a trusted proxy it would be the proxy's, and count everybody as one. */
+    const addressOf = (request: FastifyRequest) => (ctx.env.trustProxy === false ? null : request.ip);
+    /** Who asks, within their own limit. The key alone reads nothing, and has none. */
+    const reader = async (request: FastifyRequest, databaseId: string, kind: ClientLimitKind) => {
+      const proof = await proofOf(ctx, request, databaseId);
+      if (proof.owner) spend(ctx, listKey(proof.owner), kind);
+      return proof;
+    };
+
     /** Section 9.1: an unknown field is refused by its name. Everything else goes to the handler of the whole API. */
     app.setErrorHandler((error, _request, _reply) => {
       // Deleted while the request waited for it (`shareDatabase`): to a client, as one that never was (7.4).
@@ -96,17 +120,17 @@ export function supportClientRoutes(ctx: AppContext): FastifyPluginAsyncZod {
         schema: {
           tags,
           summary: 'Open a conversation',
-          description: `SU-030, SU-031. ${PROOF} With the key alone it makes a device participant and returns its secret, this once: keep it, for it is what reads the answer. Sent again with the same \`messageId\` and content, it returns the first result, with a secret that works if the first was never used.`,
+          description: `SU-030, SU-031. ${PROOF} With the key alone it makes a device participant and returns its secret, this once: keep it, for it is what reads the answer. Sent again with the same \`messageId\` and content, it returns the first result, with a secret that works if the first was never used. An image named in \`attachmentIds\` and missing from \`entry.attachments\` could not be sent: without a user token, images are left out while too many people write at once (SU-041).`,
           security,
           params: databaseIdParam,
           body: openingBodySchema,
           response: {
             201: z.object({ conversation: conversationSchema, entry: entrySchema, participantSecret: z.string().nullable().describe('Prefixed isp_. Null when a proof was sent.') }),
-            ...errorsFor(400, 401, 403, 409, 413),
+            ...errorsFor(400, 401, 403, 409, 413, 429),
           },
         },
       },
-      async (request, reply) => reply.code(201).send(await openConversation(ctx, await proofOf(ctx, request, request.params.databaseId), request.body)),
+      async (request, reply) => reply.code(201).send(await openConversation(ctx, await proofOf(ctx, request, request.params.databaseId), request.body, addressOf(request))),
     );
 
     app.get(
@@ -120,10 +144,10 @@ export function supportClientRoutes(ctx: AppContext): FastifyPluginAsyncZod {
           security,
           params: databaseIdParam,
           querystring: cursorQuery,
-          response: { 200: z.union([listSchema, notModifiedSchema]), ...errorsFor(400, 401, 403) },
+          response: { 200: z.union([listSchema, notModifiedSchema]), ...errorsFor(400, 401, 403, 429) },
         },
       },
-      async (request) => listOwn(ctx, await proofOf(ctx, request, request.params.databaseId), request.query.cursor),
+      async (request) => listOwn(ctx, await reader(request, request.params.databaseId, 'read'), request.query.cursor),
     );
 
     app.get(
@@ -137,10 +161,10 @@ export function supportClientRoutes(ctx: AppContext): FastifyPluginAsyncZod {
           security,
           params: conversationParams,
           querystring: cursorQuery,
-          response: { 200: z.union([readSchema, notModifiedSchema]), ...errorsFor(400, 401, 403, 404) },
+          response: { 200: z.union([readSchema, notModifiedSchema]), ...errorsFor(400, 401, 403, 404, 429) },
         },
       },
-      async (request) => readOwn(ctx, await proofOf(ctx, request, request.params.databaseId), request.params.conversationId, request.query.cursor),
+      async (request) => readOwn(ctx, await reader(request, request.params.databaseId, 'read'), request.params.conversationId, request.query.cursor),
     );
 
     app.post(
@@ -155,10 +179,10 @@ export function supportClientRoutes(ctx: AppContext): FastifyPluginAsyncZod {
           security,
           params: conversationParams,
           body: messageBodySchema,
-          response: { 201: z.object({ conversation: conversationSchema, entry: entrySchema, continues: z.string().nullable() }), ...errorsFor(400, 401, 403, 404, 409, 413) },
+          response: { 201: z.object({ conversation: conversationSchema, entry: entrySchema, continues: z.string().nullable() }), ...errorsFor(400, 401, 403, 404, 409, 413, 429) },
         },
       },
-      async (request, reply) => reply.code(201).send(await sendMessage(ctx, await proofOf(ctx, request, request.params.databaseId), request.params.conversationId, request.body)),
+      async (request, reply) => reply.code(201).send(await sendMessage(ctx, await proofOf(ctx, request, request.params.databaseId), request.params.conversationId, request.body, addressOf(request))),
     );
 
     app.post(
@@ -173,11 +197,11 @@ export function supportClientRoutes(ctx: AppContext): FastifyPluginAsyncZod {
           security,
           params: conversationParams,
           body: z.strictObject({ position: z.int().min(0).describe('The `position` of the last entry the person saw.') }),
-          response: { 204: z.undefined().describe('Noted.'), ...errorsFor(400, 401, 403, 404) },
+          response: { 204: z.undefined().describe('Noted.'), ...errorsFor(400, 401, 403, 404, 429) },
         },
       },
       async (request, reply) => {
-        await markRead(ctx, await proofOf(ctx, request, request.params.databaseId), request.params.conversationId, request.body.position);
+        await markRead(ctx, await reader(request, request.params.databaseId, 'read'), request.params.conversationId, request.body.position);
         return reply.code(204).send();
       },
     );
@@ -189,18 +213,19 @@ export function supportClientRoutes(ctx: AppContext): FastifyPluginAsyncZod {
         schema: {
           tags,
           summary: 'Upload an image',
-          description: `SU-030, SU-031, SU-038. ${PROOF} Multipart, with the image in a part named \`file\`: PNG, JPEG or WebP, at most 10 MB. It is encoded again without its metadata, and belongs to the person who sent it: name it in \`attachmentIds\` of a message within the hour. With the key alone it makes a device participant and returns its secret, this once: send the message with it.`,
+          description: `SU-030, SU-031, SU-038. ${PROOF} Multipart, with the image in a part named \`file\`: PNG, JPEG or WebP, at most 10 MB. It is encoded again without its metadata, and belongs to the person who sent it: name it in \`attachmentIds\` of a message within the hour. Without a user token it may be \`rate_limit_exceeded\` while too many people write at once: send the text without it (SU-041). With the key alone it makes a device participant and returns its secret, this once: send the message with it.`,
           security,
           params: databaseIdParam,
           consumes: ['multipart/form-data'],
           response: {
             201: z.object({ attachment: attachmentSchema, participantSecret: z.string().nullable().describe('Prefixed isp_. Null when a proof was sent.') }),
-            ...errorsFor(400, 401, 403, 413, 415, 500),
+            ...errorsFor(400, 401, 403, 413, 415, 429, 500),
           },
         },
       },
       async (request, reply) => {
         const proof = await proofOf(ctx, request, request.params.databaseId);
+        await admitUpload(ctx, proof, addressOf(request));
         const { file, filename, mediaType } = await readUpload(request);
         if (!file) throw apiError('validation_failed', 'Send the image in a part named file.', [{ path: 'file', code: 'required', message: 'file is required.' }]);
         return reply.code(201).send(await uploadForPerson(ctx, proof, file, filename, mediaType));
@@ -217,7 +242,7 @@ export function supportClientRoutes(ctx: AppContext): FastifyPluginAsyncZod {
           description: `${PROOF} One that a message holds stays with it, and is \`attachment_not_found\` here.`,
           security,
           params: attachmentParams,
-          response: { 204: z.undefined().describe('Removed.'), ...errorsFor(400, 401, 403, 404) },
+          response: { 204: z.undefined().describe('Removed.'), ...errorsFor(400, 401, 403, 404, 429) },
         },
       },
       async (request, reply) => {
@@ -243,7 +268,7 @@ export function supportClientRoutes(ctx: AppContext): FastifyPluginAsyncZod {
         },
       },
       async (request, reply) => {
-        const proof = await proofOf(ctx, request, request.params.databaseId);
+        const proof = await reader(request, request.params.databaseId, 'download');
         const attachment = await attachmentFor(ctx, { proof }, request.params.attachmentId);
         const object = await ctx.storage.get(attachment.storageKey);
         if (!object) throw attachmentNotFound();

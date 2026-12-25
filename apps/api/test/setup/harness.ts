@@ -44,6 +44,7 @@ const TABLES = [
   'support_participants',
   'support_conversations',
   'support_devices',
+  'support_blocks',
   'support_activity',
   'support_database_memberships',
   'support_databases',

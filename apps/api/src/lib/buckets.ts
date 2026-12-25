@@ -76,6 +76,17 @@ export class BucketedCounters {
     entry.counts[slot] = (entry.counts[slot] ?? 0) + amount;
   }
 
+  /** What `from` counted within the window counts for `to` from now on, each part at its own time. */
+  move(from: string, to: string, now: number): void {
+    const entry = this.entries.get(from);
+    if (!entry || from === to) return;
+    this.entries.delete(from);
+    const oldest = Math.floor(now / this.bucketMs) - this.buckets;
+    entry.stamps.forEach((stamp, i) => {
+      if (stamp > oldest) this.add(to, entry.counts[i]!, stamp * this.bucketMs);
+    });
+  }
+
   clear(): void {
     this.entries.clear();
     this.lastSweep = -1;

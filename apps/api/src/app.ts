@@ -71,6 +71,7 @@ import { emailWebhookRoutes } from './routes/email/webhooks.js';
 import { emailReportRoutes } from './routes/email/reports.js';
 import { emailDeliverabilityRoutes } from './routes/email/deliverability.js';
 import { supportClientRoutes } from './routes/support/client.js';
+import { supportConversationRoutes } from './routes/support/conversations.js';
 import { supportDatabaseRoutes } from './routes/support/databases.js';
 import { publicEmailRoutes } from './public-email/routes.js';
 import { linkDomainAnswerRoute, onlyLinksOnLinkDomains } from './public-email/link-domain.js';
@@ -258,6 +259,7 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
       );
       // Customer Support, Release 13: support databases (SU-001 to SU-005).
       await v1.register(supportDatabaseRoutes(ctx));
+      await v1.register(supportConversationRoutes(ctx));
       // What an application calls, with its public key and the proof of a person (SU-030 to SU-042).
       await v1.register(supportClientRoutes(ctx));
       // And a sixth time for support databases (Customer Support 6.10).

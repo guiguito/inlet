@@ -3,16 +3,19 @@ import { newId, sanitizeText } from '@inlet/shared';
 import type { ClientAttachment } from '@inlet/shared/support-core';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { supportAttachments, supportDevices, supportEntries, supportParticipants, type SupportAttachmentRow } from '../../db/schema.js';
+import { supportAttachments, supportConversations, supportDevices, supportEntries, supportParticipants, type SupportAttachmentRow } from '../../db/schema.js';
 import { ApiError } from '../../lib/errors.js';
 import { processScreenshot } from '../../lib/images.js';
 import { Storage } from '../../lib/storage.js';
 import { requireSupportDatabase, type Principal, type SupportDatabaseAccess } from '../access.js';
 import { cleanFilename } from '../email/media.js';
 import { enqueuePurge } from '../purge.js';
+import { countImage, imageWait, spend, tooMany } from './client-limits.js';
 import { isOwn } from './client.js';
+import { listKey, type Owner } from './live.js';
 import { authorKey, deviceOwner, holdDevice, newDevice, type SupportProof } from './proof.js';
 import { attachmentNotFound, databaseNotFound, shareDatabase, UPLOAD_USABLE_MS } from './timeline.js';
+import { refuseBlocked } from './triage.js';
 
 /**
  * Images in conversations (SU-030, SU-031, SU-036, SU-038): uploaded first, then named by the entry that
@@ -62,6 +65,35 @@ async function store<T extends { ownerKey: string }>(ctx: AppContext, databaseId
   return { ...owned, attachment };
 }
 
+/** Whether a conversation of theirs is in the inbox: neither filtered nor merged into another. */
+async function isInInbox(db: Db, owner: Owner): Promise<boolean> {
+  const c = supportConversations;
+  const p = supportParticipants;
+  const rows = await db
+    .select({ id: c.id })
+    .from(p)
+    .innerJoin(c, eq(c.id, p.conversationId))
+    .where(and(isOwn(owner), isNull(c.filteredReason), isNull(c.mergedInto)))
+    .limit(1);
+  return rows.length > 0;
+}
+
+/**
+ * SU-041, SU-064: whether this image may be sent, asked before it is read. What is sent without a user
+ * token is bounded for the database, since the key is public; somebody the team is talking with is not
+ * refused for what others send.
+ */
+export async function admitUpload(ctx: AppContext, { database, owner, user }: SupportProof, address: string | null): Promise<void> {
+  if (owner) await refuseBlocked(ctx.db, owner);
+  const shared = !user && !ctx.env.INLET_DISABLE_RATE_LIMITS;
+  if (shared) {
+    const wait = imageWait(database.id, address, ctx.env.limits, ctx.now());
+    if (wait !== null && !(owner && (await isInInbox(ctx.db, owner)))) throw tooMany('Too many images are being sent at the moment. The text can still be sent.', wait);
+  }
+  if (owner) spend(ctx, listKey(owner), 'upload');
+  if (shared) countImage(database.id, ctx.now());
+}
+
 /** With the key alone it makes the device whose secret the first message is then sent with (SU-031). */
 export async function uploadForPerson(ctx: AppContext, proof: SupportProof, file: Buffer, name: string, declaredType: string): Promise<{ attachment: ClientAttachment; participantSecret: string | null }> {
   const databaseId = proof.database.id;
@@ -72,7 +104,10 @@ export async function uploadForPerson(ctx: AppContext, proof: SupportProof, file
     else await shareDatabase(tx, databaseId);
     if (owner) return { ownerKey: authorKey(owner), participantSecret: null };
     const { id, secret } = await newDevice(tx, databaseId);
-    return { ownerKey: authorKey(deviceOwner(databaseId, id)), participantSecret: secret };
+    const device = deviceOwner(databaseId, id);
+    // `admitUpload` had nobody to count it for.
+    spend(ctx, listKey(device), 'upload');
+    return { ownerKey: authorKey(device), participantSecret: secret };
   });
   return { attachment, participantSecret };
 }

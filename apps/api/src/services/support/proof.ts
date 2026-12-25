@@ -3,7 +3,7 @@ import type { FastifyRequest } from 'fastify';
 import { isId, newId } from '@inlet/shared';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { supportDevices, supportParticipants, type SupportDatabaseRow } from '../../db/schema.js';
+import { supportBlocks, supportDevices, supportParticipants, type SupportDatabaseRow } from '../../db/schema.js';
 import { randomToken, sha256 } from '../../lib/crypto.js';
 import { ApiError, apiError } from '../../lib/errors.js';
 import { Lru } from '../../lib/lru.js';
@@ -11,7 +11,9 @@ import { requireClientSupportDatabase } from '../access.js';
 import { credentialFor, recordCredentialUse } from '../config-delivery.js';
 import { bearerToken } from '../principal.js';
 import { readUserToken, type UserTokenClaims } from '../user-tokens.js';
-import { forgetDatabaseAnswers, personSees, type Owner } from './live.js';
+import { recordSupportActivity } from './activity.js';
+import { moveClientLimits } from './client-limits.js';
+import { forgetDatabaseAnswers, listKey, personSees, type Owner } from './live.js';
 import { lockWholeConversations, rekeyMessages, shareDatabase } from './timeline.js';
 
 /**
@@ -152,8 +154,14 @@ export async function holdDevice(tx: Db, { databaseId, id }: Owner): Promise<voi
  * user again changes nothing, so that a retry succeeds; anybody else is refused. The other owner is a
  * device only for one that never had its secret (`lostDevice`): then no user ID is kept, and no token
  * makes that secret good again. Returns the conversations it handed over.
+ *
+ * A block and what was counted go with them, or signing in would be a way out of either (SU-041, SU-064).
+ * Nobody can have a stranger blocked by it from afar: it takes a token of that very person, or the very
+ * message the device wrote. On a device that people share, though, the next one to sign in takes over the
+ * block of the one before, as they take over their conversations; a member lifts it.
  */
-export async function claimDevice(tx: Db, databaseId: string, deviceId: string, to: Owner): Promise<string[]> {
+export async function claimDevice(tx: Db, databaseId: string, deviceId: string, to: Owner, now: number): Promise<string[]> {
+  const from = deviceOwner(databaseId, deviceId);
   const userId = to.kind === 'user' ? to.id : null;
   await shareDatabase(tx, databaseId);
   const [device] = await tx.select().from(supportDevices).where(eq(supportDevices.id, deviceId)).for('update');
@@ -168,7 +176,15 @@ export async function claimDevice(tx: Db, databaseId: string, deviceId: string, 
     .where(and(eq(p.supportDatabaseId, databaseId), eq(p.deviceId, deviceId)))
     .returning({ conversationId: p.conversationId });
   const conversationIds = [...new Set(handed.map((row) => row.conversationId))];
-  await rekeyMessages(tx, databaseId, conversationIds, authorKey(deviceOwner(databaseId, deviceId)), authorKey(to));
+  await rekeyMessages(tx, databaseId, conversationIds, authorKey(from), authorKey(to));
+
+  const b = supportBlocks;
+  const [block] = await tx.delete(b).where(and(eq(b.supportDatabaseId, databaseId), eq(b.kind, 'device'), eq(b.value, deviceId))).returning();
+  if (block) {
+    await tx.insert(b).values({ ...block, kind: to.kind, value: to.id }).onConflictDoNothing();
+    await recordSupportActivity(tx, { databaseId, kind: 'sender_blocked', principal: null, subjectId: block.id, details: { kind: to.kind, claimed: true } });
+  }
+  moveClientLimits(listKey(from), listKey(to), now);
   return conversationIds;
 }
 
@@ -176,11 +192,12 @@ async function claim(ctx: AppContext, databaseId: string, deviceId: string, user
   let conversationIds: string[] = [];
   try {
     await ctx.db.transaction(async (tx) => {
-      conversationIds = await claimDevice(tx, databaseId, deviceId, userOwner(databaseId, userId));
+      conversationIds = await claimDevice(tx, databaseId, deviceId, userOwner(databaseId, userId), ctx.now());
     });
   } finally {
     forgetDevice(deviceId);
-    for (const id of conversationIds) personSees([deviceOwner(databaseId, deviceId), userOwner(databaseId, userId)], id);
+    // Their list in any case: `canWrite` may have changed with a device that had no conversation.
+    for (const id of ['', ...conversationIds]) personSees([deviceOwner(databaseId, deviceId), userOwner(databaseId, userId)], id);
   }
 }
 

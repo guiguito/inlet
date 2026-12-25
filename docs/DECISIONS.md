@@ -8179,3 +8179,34 @@ touch it.
 - **An image is `no-store`**, as every client answer. The file is named by its ID in the header, and by
   the name the person gave in the entry.
 - **A database deleted while a request waits for it** refuses the request, where it answered 500.
+
+### 38.8 Limits, holding and blocks
+
+- **No limit that is shared refuses a message.** Past 100 conversations an hour without a user token, or 10 from one
+  address behind a trusted proxy, a conversation is stored with `filtered_reason` `held`, decided when it opens and
+  under every other rule. One that a message to a closed or full conversation opens is an opening too.
+- **The shared hours have a bucket more than an hour.** The current bucket is partial, so twelve of five minutes span
+  55 minutes, and a flood of one hour would bring twice the limit into the inbox. A person's own limits keep the usual
+  shape, which errs in their favour.
+- **What is held is not counted**, neither for the database nor for the address. After an hour the inbox takes new
+  conversations while a flood goes on, and one address does not use up what the database has.
+- **The address ceiling lets a user token pass.** An address may be that of an office, and a person who proved who they
+  are is refused by their own limits only. A token that is not valid is refused as such, from memory.
+- **A person's own limit is asked after the repeat of SU-037 is looked for**, inside the transaction: a message whose
+  answer was lost has its first answer, even past the limit. Images are asked before the body is read.
+- **Image downloads have the limit of the reads and a count of their own**, which SU-041 does not name. A conversation
+  full of images would otherwise use up what asks for its replies, and downloads would have no limit without a proxy.
+- **A held conversation tells nothing, and leaves its images out**: `entry.attachments` does not hold them. No field says
+  why. A conversation that is held keeps no image added later either, unless its person has a user token by then.
+- **What a device counted, and its block, go to whoever claims it**, in `claimDevice`, so by signing in and by a lost
+  first message alike. Blocking a device and claiming it lock its row, so one of them always sees the other. On a device
+  that several people use, the next to sign in takes over the block; a member lifts it.
+- **A block is read at each write and never held in memory.** `canWrite` and `writable` are false for its person.
+  Uploading an image is writing; marking as read and taking an image back are not.
+- **The log says that somebody was blocked, not who**: it lives as long as the database and names nobody (SU-142).
+- **The oldest held conversation is deleted after the new one is stored**, in a transaction of its own, two at most: an
+  opening may lock no conversation afterwards, and nobody must wait for a backlog. `support_databases.held_deleted`
+  counts them.
+- **A conversation is deleted with all that was merged into it**, those locked first: a writer who waited for a merge
+  holds the merged row and asks for the next one.
+- **Bringing one back needs room** (SU-005), since it counts again.

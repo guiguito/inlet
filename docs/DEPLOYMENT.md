@@ -338,6 +338,15 @@ in memory on the API process (see Health and observability).
 | `INLET_SUPPORT_TAGS_MAX` | `200` | 10 to 2,000 | Tags in one support database |
 | `INLET_SUPPORT_SAVED_REPLIES_MAX` | `500` | 10 to 5,000 | Saved replies in one support database |
 | `INLET_SUPPORT_BLOCKS_MAX` | `1000` | 10 to 100,000 | Blocked people in one support database |
+| `INLET_LIMIT_SUPPORT_OPENS_PER_HOUR` | `5` | 1 to 1,000 | Support conversations one person opens in an hour |
+| `INLET_LIMIT_SUPPORT_MESSAGES_PER_5M` | `30` | 1 to 10,000 | Support messages one person sends in five minutes |
+| `INLET_LIMIT_SUPPORT_UPLOADS_PER_HOUR` | `20` | 1 to 10,000 | Images one person uploads to support in an hour |
+| `INLET_LIMIT_SUPPORT_READS_PER_MINUTE` | `60` | 12 to 6,000 | Times one person’s application asks for their conversations in a minute; image downloads have the same limit, counted apart |
+| `INLET_LIMIT_SUPPORT_PER_ADDRESS_PER_MINUTE` | `600` | 60 to 1,000,000 | Requests to the support client routes per client address per minute, applied only behind a trusted proxy. A request with a valid user token is never refused by it |
+| `INLET_LIMIT_SUPPORT_ANONYMOUS_OPENS_PER_HOUR` | `100` | 1 to 100,000 | Conversations opened without a user token in an hour that reach the inbox of one support database. Further ones are held in Filtered, and none is refused |
+| `INLET_LIMIT_SUPPORT_ANONYMOUS_OPENS_PER_ADDRESS_PER_HOUR` | `10` | 1 to 10,000 | The same for one client address, applied only behind a trusted proxy |
+| `INLET_LIMIT_SUPPORT_ANONYMOUS_IMAGES_PER_HOUR` | `300` | 1 to 100,000 | Images sent without a user token in an hour to one support database. Further ones are refused, except from a person who has a conversation in the inbox |
+| `INLET_LIMIT_SUPPORT_HELD` | `10000` | 100 to 1,000,000 | Held conversations in one support database; beyond it the oldest is deleted and counted |
 | `INLET_SUPPORT_RETENTION_MONTHS_MIN` | `1` | 1 to 120 | Shortest retention of conversations a team may set, in months |
 | `INLET_SUPPORT_RETENTION_MONTHS_MAX` | `120` | 1 to 600 | Longest retention of conversations a team may set in months; a team may also keep them without limit |
 

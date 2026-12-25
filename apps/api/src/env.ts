@@ -329,6 +329,18 @@ export const OPERATOR_LIMITS = {
   supportTagsMax: { env: 'INLET_SUPPORT_TAGS_MAX', default: 200, min: 10, max: 2_000 },
   supportSavedRepliesMax: { env: 'INLET_SUPPORT_SAVED_REPLIES_MAX', default: 500, min: 10, max: 5_000 },
   supportBlocksMax: { env: 'INLET_SUPPORT_BLOCKS_MAX', default: 1_000, min: 10, max: 100_000 },
+  /** SU-041: the client routes, per person (a device or a verified user ID). */
+  supportOpensPerHour: { env: 'INLET_LIMIT_SUPPORT_OPENS_PER_HOUR', default: 5, min: 1, max: 1_000 },
+  supportMessagesPerFiveMinutes: { env: 'INLET_LIMIT_SUPPORT_MESSAGES_PER_5M', default: 30, min: 1, max: 10_000 },
+  supportUploadsPerHour: { env: 'INLET_LIMIT_SUPPORT_UPLOADS_PER_HOUR', default: 20, min: 1, max: 10_000 },
+  /** At least what one conversation shown asks: every five seconds. */
+  supportReadsPerMinute: { env: 'INLET_LIMIT_SUPPORT_READS_PER_MINUTE', default: 60, min: 12, max: 6_000 },
+  supportPerAddressPerMinute: { env: 'INLET_LIMIT_SUPPORT_PER_ADDRESS_PER_MINUTE', default: 600, min: 60, max: 1_000_000 },
+  /** SU-041: what comes without a user token, everybody together. Beyond them a conversation is held, never refused; an image is refused. */
+  supportAnonymousOpensPerHour: { env: 'INLET_LIMIT_SUPPORT_ANONYMOUS_OPENS_PER_HOUR', default: 100, min: 1, max: 100_000 },
+  supportAnonymousOpensPerAddressPerHour: { env: 'INLET_LIMIT_SUPPORT_ANONYMOUS_OPENS_PER_ADDRESS_PER_HOUR', default: 10, min: 1, max: 10_000 },
+  supportAnonymousImagesPerHour: { env: 'INLET_LIMIT_SUPPORT_ANONYMOUS_IMAGES_PER_HOUR', default: 300, min: 1, max: 100_000 },
+  supportHeldMax: { env: 'INLET_LIMIT_SUPPORT_HELD', default: 10_000, min: 100, max: 1_000_000 },
   /** SU-140. */
   supportRetentionMonthsMin: { env: 'INLET_SUPPORT_RETENTION_MONTHS_MIN', default: 1, min: 1, max: 120 },
   supportRetentionMonthsMax: { env: 'INLET_SUPPORT_RETENTION_MONTHS_MAX', default: 120, min: 1, max: 600 },
