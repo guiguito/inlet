@@ -8,6 +8,7 @@ import type { Principal, SupportDatabaseAccess } from '../access.js';
 import { actorOf } from '../config-databases.js';
 import { invalidField } from '../email/databases.js';
 import { recordSupportActivity } from './activity.js';
+import { forgetConversations } from './idempotency.js';
 import { forgetDatabaseAnswers, forgetOwnerAnswers, personSees, type Owner } from './live.js';
 import { blockValues, deviceOwner, isErasedBlock, userOwner } from './proof.js';
 import { appendActivity, applyCause, databaseNotFound, lockConversation, lockForDeletion, requireRoom, shareDatabase, updateConversation, type Actor } from './timeline.js';
@@ -211,6 +212,7 @@ export async function deleteWholeIn(tx: Db, databaseId: string, conversationId: 
   const { rows } = await tx.execute<{ storage_key: string }>(sql`
     insert into storage_purge_queue (storage_key)
     select a.storage_key from support_attachments a join support_entries e on e.id = a.entry_id where ${inArray(sql`e.conversation_id`, locked.ids)} returning storage_key`);
+  await forgetConversations(tx, locked.ids);
   await tx.delete(c).where(inArray(c.id, locked.ids));
   return { owners, storageKeys: rows.map((row) => row.storage_key) };
 }

@@ -140,19 +140,23 @@ describe('replies, notes and drafts', () => {
       expect((await ana.call('PUT', `/conversations/${id}/draft`, { kind: 'reply', markdown: 'Hi' }, { 'inlet-as': ana.id })).statusCode).toBe(204);
     });
 
-    it('frees the key of a reply that is taken back, also when both meet', async () => {
-      const send = () => ana.call('POST', `/conversations/${id}/replies`, { markdown: 'Hi', lastSeen: 1 }, { 'idempotency-key': 'u1' });
-      const first = (await send()).json().id as string;
+    it('never leaves again under its key once it was taken back, also when both meet', async () => {
+      const send = (key: string, over: object = {}) => ana.call('POST', `/conversations/${id}/replies`, { markdown: 'Hi', lastSeen: 1, ...over }, { 'idempotency-key': key });
+      const replies = async () => (await kinds()).filter((kind) => kind === 'reply');
+      const first = (await send('u1')).json().id as string;
       expect((await undo(ana, first)).statusCode).toBe(200);
-      const second = (await send()).json().id as string;
-      expect(second).not.toBe(first);
+      for (const again of [await send('u1'), await send('u1'), await send('u1', { markdown: 'Other' })]) expect(errorCode(again)).toBe('already_taken_back');
+      expect(await replies()).toEqual([]);
       for (let round = 0; round < 6; round += 1) {
-        const there = (await entries()).find(({ kind }) => kind === 'reply')?.id ?? (await send()).json().id;
-        const [, again] = await Promise.all([undo(ana, there), send()]);
-        // The first answer, if it was asked before the undo, or a new reply after it: never two.
-        expect([201, 404]).toContain(again.statusCode);
-        expect((await kinds()).filter((kind) => kind === 'reply').length).toBeLessThanOrEqual(1);
+        const there = (await send(`m${round}`)).json().id as string;
+        const [undone, again] = await Promise.all([undo(ana, there), send(`m${round}`)]);
+        expect(undone.statusCode).toBe(200);
+        // The first answer, if it was asked before the undo; never a second reply.
+        if (again.statusCode !== 201) expect(errorCode(again)).toBe('already_taken_back');
+        expect(await replies()).toEqual([]);
       }
+      // A new press has a new key.
+      expect((await send('u2')).statusCode).toBe(201);
     });
 
     it('is sent once when its author presses twice, or tries again after a lost answer (section 10)', async () => {

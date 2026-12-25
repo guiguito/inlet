@@ -51,7 +51,7 @@ export async function openOnBehalf(ctx: AppContext, { database }: SupportDatabas
   const { supportConversationsMax: limit, supportTagsMax } = ctx.env.limits;
   let id = '';
   try {
-    return await once(ctx, database.id, idempotencyKey, { open: input }, async (tx) => {
+    return await once(ctx, database, idempotencyKey, { open: input }, async (tx) => {
       await refuseBlockedPerson(tx, owners);
       const { conversation, requester } = await createConversation(tx, database.id, {
         source: 'backend',
@@ -76,7 +76,7 @@ export async function openOnBehalf(ctx: AppContext, { database }: SupportDatabas
 export async function addOnBehalf(ctx: AppContext, { database }: SupportDatabaseAccess, credentialId: string, conversationId: string, text: string, idempotencyKey: string | null = null): Promise<Opened> {
   const touched: string[] = [];
   try {
-    return await once(ctx, database.id, idempotencyKey, { add: text, to: conversationId }, async (tx) => {
+    return await once(ctx, database, idempotencyKey, { add: text, to: conversationId }, async (tx) => {
       await shareDatabase(tx, database.id);
       // As `holdDevice` for a message of theirs: a claim waits, and takes along the conversation this may open.
       await tx.execute(sql`select id from support_devices where id in (select device_id from support_participants where conversation_id = ${endOf(database.id, conversationId)} and is_requester) for share`);

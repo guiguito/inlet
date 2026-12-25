@@ -92,7 +92,7 @@ export async function sendProposal(ctx: AppContext, access: SupportDatabaseAcces
   const request = { proposal: conversationId, by: userId, then, lastSeen, assign, markdown: input.markdown ?? null, createdAt: createdAt.toISOString() };
   const [proposal] = await ctx.db.select().from(q).where(eq(q.conversationId, conversationId));
   // Read after the proposal, which goes in the same commit: one that is gone because this key has sent it is found here.
-  const before = idempotencyKey === null ? null : await answered(ctx.db, access.database.id, idempotencyKey, request);
+  const before = idempotencyKey === null ? null : await answered(ctx.db, access.database, idempotencyKey, request);
   if (before) return replyView(ctx.db, before.entryId);
   if (!proposal) throw notFound();
   const reply = { markdown: input.markdown ?? proposal.markdown, attachmentIds: [], then, lastSeen, assign };

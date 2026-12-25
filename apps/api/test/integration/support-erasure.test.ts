@@ -103,14 +103,14 @@ describe('erasing a person from support databases', () => {
     await ok(ana.call('POST', `/conversations/${third.id}/read`, { position: 1 }));
     await ok(withKey(h.app, s.secretKey, 'PUT', `${s.base}/conversations/${third.id}/proposal`, { markdown: `${word} proposal`, reason: `${name} is right`, lastSeen: 1 }));
     // From a backend, whose key names them, and what is only claimed.
-    if (kind !== 'installation') await ok(withKey(h.app, s.secretKey, 'POST', `${s.base}/conversations`, { from: 'person', text: `${word} forum`, userId: USER, email: address, name, source: word, tags: ['Billing'] }, { 'idempotency-key': `import-${USER}` }));
+    const forum = kind === 'installation' ? null : await ok(withKey(h.app, s.secretKey, 'POST', `${s.base}/conversations`, { from: 'person', text: `${word} forum`, userId: USER, email: address, name, source: word, tags: ['Billing'] }, { 'idempotency-key': `import-${USER}` }));
     const claimed = kind === 'user' ? await open({}, { userId: USER }, `${word} claimed`) : null;
     if (claimed) await s.upload(await png(), claimed.proof, `${word} claimed.png`);
     await h.ctx.db.execute(sql`insert into notification_deliveries (kind, support_conversation_id, feedback_database_id) values ('support_person_replied', ${third.id}, ${s.databaseId})`);
     await block('user', USER, `${name} was rude, from ${address} and ${installation}`);
     const others = await open({}, { userId: 'somebody-else', email: 'bob@example.com' }, 'Other');
 
-    const needles = [USER, name, address, word, installation, session, first.id, second.id, third.id, ...(kind === 'installation' ? [] : [deviceId]), ...(claimed ? [claimed.id] : [])];
+    const needles = [USER, name, address, word, installation, session, first.id, second.id, third.id, ...(kind === 'installation' ? [] : [deviceId]), ...(claimed ? [claimed.id] : []), ...(forum ? [forum.conversationId] : [])];
     const before = new Set((await findPerson(h, needles)).map((row) => row.split(':')[0]));
     for (const table of ['conversations', 'entries', 'participants', 'attachments', 'devices', 'drafts', 'proposals', 'blocks', 'read_markers', 'conversation_tags', ...(kind === 'installation' ? [] : ['idempotency_keys'])]) expect([...before], table).toContain(`support_${table}`);
     expect([...before]).toContain('notification_deliveries');
@@ -444,6 +444,8 @@ describe('erasing a person from support databases', () => {
       const second = await adding();
       const answers = await during(0, () => [opening(), adding()]);
       expect(answers.map((answer) => answer.json())).toEqual([first.json(), second.json()]);
+      // Nor after it.
+      expect([await opening(), await adding()].map(errorCode)).toEqual(['already_taken_back', 'already_taken_back']);
       expect(await left()).toEqual([]);
       expect(await findPerson(h, [USER, 'My secret'])).toEqual([]);
     });

@@ -9,7 +9,7 @@ import { projectCredentials, supportAttachments, supportConversations, supportDr
 import { ApiError, apiError, errors } from '../../lib/errors.js';
 import { supportDatabaseRoleOf, type Principal, type SupportDatabaseAccess } from '../access.js';
 import { invalidField } from '../email/databases.js';
-import { forgetAnswer, once, type Opened } from './idempotency.js';
+import { forgetReply, once, takenBack, type Opened } from './idempotency.js';
 import { assertKeyMayReply, countKeyReply, keysMayReply, refuseKey, uncountKeyReply } from './key-replies.js';
 import { replyName } from './library.js';
 import { personSees } from './live.js';
@@ -221,7 +221,7 @@ async function writeReply(ctx: AppContext, tx: Db, database: SupportDatabaseRow,
  * proposal under the lock, or refuses. A key sends its own only where an Admin lets it (SU-151).
  *
  * With an idempotency key, the first result is answered as it is by now, and nothing is sent again: an author whose
- * answer was lost asks once more. Taking the reply back frees the key, as it does for one that opened a conversation.
+ * answer was lost asks once more. One that was taken back meanwhile is not sent again (`already_taken_back`).
  *
  * One to a filtered conversation is refused: bringing it back is a decision of its own, which needs room
  * (SU-005) and makes it `new`, and taking the reply back would have to undo it.
@@ -238,7 +238,7 @@ export async function sendReply(
   const text = readyText(input);
   let id: string | null = null;
   try {
-    const { entryId } = await once(ctx, database.id, idempotencyKey, request, async (tx) => {
+    const { entryId } = await once(ctx, database, idempotencyKey, request, async (tx) => {
       const conversation = await lockConversation(tx, database.id, conversationId);
       id = conversation.id;
       await requireSeen(tx, conversation, conversationId, input.lastSeen);
@@ -261,7 +261,7 @@ const replyRequest = (principal: Principal, conversationId: string, input: Reply
 export async function replyView(db: Db, entryId: string): Promise<EntryView> {
   const [entry] = await db.select({ conversationId: e.conversationId }).from(e).where(eq(e.id, entryId));
   const [view] = entry ? await entryViews(db, entry.conversationId, eq(e.id, entryId), 1) : [];
-  if (!view) throw taken();
+  if (!view) throw takenBack();
   return view;
 }
 
@@ -276,7 +276,7 @@ export async function startConversation(ctx: AppContext, { database }: SupportDa
   if (userId === undefined) throw apiError('recipient_unreachable', 'This support database cannot write to an address. Give the user ID of the person, who then finds the conversation in the application.');
   let id = '';
   try {
-    return await once(ctx, database.id, idempotencyKey, { start: input, by: teamOwner(principal) }, async (tx) => {
+    return await once(ctx, database, idempotencyKey, { start: input, by: teamOwner(principal) }, async (tx) => {
       const { conversation } = await createConversation(tx, database.id, { source: 'team', subject, requester: { userId, userIdVerified: true }, limit: ctx.env.limits.supportConversationsMax });
       id = conversation.id;
       const entry = await writeReply(ctx, tx, database, principal, conversation, reply);
@@ -357,7 +357,7 @@ async function takeBack(tx: Db, conversation: SupportConversationRow, reply: Lea
   const handed = inPlace ? await handOver(tx, conversation, reply, later, heirs) : [];
   const images = await removeReply(tx, conversation, reply.id, undo.activities.filter((id) => !handed.includes(id)));
   await uncountKeyReply(tx, reply.id);
-  await forgetAnswer(tx, undo.conversationId, reply.id);
+  await forgetReply(tx, undo.conversationId, reply.id);
   if (!inPlace && later.length === 0 && undo.before.awaitingSince !== null) {
     // Merged since (SU-017): what it was is of another conversation, but the person waits again, in this one.
     const wait = earlier(undo.before.awaitingSince, situationOf(conversation).awaitingSince)!;

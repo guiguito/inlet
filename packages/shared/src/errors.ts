@@ -222,6 +222,8 @@ export const ERROR_STATUS = {
   recipient_unreachable: 409,
   /** SU-082: taking back a reply after its ten seconds. */
   reply_already_sent: 409,
+  /** SU-074, SU-082: what this idempotency key sent was taken back or deleted, and is not sent again. */
+  already_taken_back: 409,
   /** SU-151: the message names the tool that proposes. */
   key_replies_disabled: 403,
   /** SU-151. */

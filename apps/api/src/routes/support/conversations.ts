@@ -288,7 +288,7 @@ const openedSchema = z.object({
   entryId: z.string(),
   continues: z.string().nullable().describe('SU-013: the conversation the message was sent to, which was closed or full.'),
 });
-const idempotencyHeaders = z.looseObject({ 'idempotency-key': z.string().optional().describe('1 to 256 characters. The same request with the same key, within 24 hours, is answered as the first and does nothing more; another request is refused with `idempotency_key_reused`.') });
+const idempotencyHeaders = z.looseObject({ 'idempotency-key': z.string().optional().describe('1 to 256 characters. The same request with the same key, within 24 hours, is answered as the first and does nothing more; another request is refused with `idempotency_key_reused`. Once what it sent was taken back or deleted, it answers `already_taken_back` and sends nothing.') });
 
 const tagNames = z.array(z.string().overwrite(oneLine).min(1).max(SUPPORT_LIMITS.tagNameMax)).max(20).optional();
 /** Matrix 7.3: what a selection takes too (SU-088). */

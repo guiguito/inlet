@@ -444,7 +444,8 @@ export const supportKeyReplies = pgTable('support_key_replies', { entryId: text(
 
 /**
  * The first answer to a request that opens a conversation or adds a message, for 24 hours. It holds IDs, and
- * nothing of the person, and goes with the conversation it names: null while that one is being written.
+ * nothing of the person. `key` is a keyed hash, since a backend may name them in it. When what it sent is taken back or
+ * deleted it stays, with neither hash, answer nor conversation, so that nothing is sent again.
  */
 export const supportIdempotencyKeys = pgTable(
   'support_idempotency_keys',
@@ -453,7 +454,7 @@ export const supportIdempotencyKeys = pgTable(
     key: text('key').notNull(),
     requestHash: text('request_hash').notNull(),
     answer: jsonb('answer').$type<unknown>().notNull(),
-    conversationId: text('conversation_id').references((): AnyPgColumn => supportConversations.id, { onDelete: 'cascade' }),
+    conversationId: text('conversation_id').references((): AnyPgColumn => supportConversations.id, { onDelete: 'set null' }),
     expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
   },
   (table) => [primaryKey({ columns: [table.supportDatabaseId, table.key] }), index('support_idempotency_keys_expiry_idx').on(table.expiresAt), index('support_idempotency_keys_conversation_idx').on(table.conversationId)],

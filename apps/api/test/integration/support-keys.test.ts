@@ -594,9 +594,12 @@ describe('keys, proposals and conversations the team opens', () => {
       expect((await view(id)).proposal).toMatchObject({ markdown: 'A second' });
       expect(errorCode(await send({ markdown: 'Edited' }))).toBe('idempotency_key_reused');
       expect(await h.ctx.db.$count(supportEntries, eq(supportEntries.kind, 'reply'))).toBe(1);
+      await ok(undo(answers[0]!.json().id, ana.call));
+      expect(errorCode(await send())).toBe('already_taken_back');
+      expect((await view(id)).proposal).toMatchObject({ markdown: 'A second' });
     });
 
-    it('is opened once for an idempotency key, repeated or twice at once, until it is taken back', async () => {
+    it('is opened once for an idempotency key, repeated or twice at once, and never again once it is taken back', async () => {
       const open = async (key: string, over: object = {}) => {
         const cookie = { cookie: h.cookie, 'idempotency-key': key };
         return h.app.inject({ method: 'POST', url: `${s.base}/conversations`, headers: cookie, payload: { from: 'team', userId: 'person-42', subject: 'Your invoice', markdown: 'Here it **is**', ...over } });
@@ -608,12 +611,14 @@ describe('keys, proposals and conversations the team opens', () => {
       const first = answers[0]!.json();
       expect(await h.ctx.db.$count(supportConversations)).toBe(2);
       await ok(undo(first.entryId, byAdmin, first.conversationId));
-      const second = (await open('t1')).json();
-      expect(second.conversationId).not.toBe(first.conversationId);
+      for (const again of [await open('t1'), await open('t1')]) expect(errorCode(again)).toBe('already_taken_back');
+      expect(await h.ctx.db.$count(supportConversations)).toBe(1);
       // Also when a note keeps the conversation: the reply it answered with is gone.
+      const second = (await open('t2')).json();
       await ok(ana.call('POST', `/conversations/${second.conversationId}/notes`, { markdown: 'Hm' }));
       await ok(undo(second.entryId, byAdmin, second.conversationId));
-      expect((await open('t1')).json().entryId).not.toBe(second.entryId);
+      expect(errorCode(await open('t2'))).toBe('already_taken_back');
+      expect(await h.ctx.db.$count(supportEntries, eq(supportEntries.kind, 'reply'))).toBe(0);
     });
 
     it('has one outcome when taking it back meets the release', async () => {
@@ -713,14 +718,17 @@ describe('keys, proposals and conversations the team opens', () => {
       expect((await ok(onBehalf({}, 'k1'))).conversationId).not.toBe(answers[0]!.json().conversationId);
     });
 
-    it('is done again under its key once what it made is gone', async () => {
-      const first = await ok(onBehalf({}, 'k1'));
-      const added = await ok(addOnBehalf('Once', first.conversationId, 'k2'));
+    it('is not done again under its key once what it made is gone, of which nothing is kept', async () => {
+      const first = await ok(onBehalf({}, 'import-person-42'));
+      await ok(addOnBehalf('Once', first.conversationId, 'k2'));
+      const hashes = (await h.ctx.db.select().from(supportIdempotencyKeys)).map(({ requestHash }) => requestHash);
       await ok(byKey('DELETE', `/conversations/${first.conversationId}`, { confirm: String(first.number) }));
-      expect(await h.ctx.db.$count(supportIdempotencyKeys)).toBe(0);
-      const again = await ok(onBehalf({}, 'k1'));
-      expect(again.conversationId).not.toBe(first.conversationId);
-      expect((await ok(addOnBehalf('Once', again.conversationId, 'k2'))).entryId).not.toBe(added.entryId);
+      for (const again of [await onBehalf({}, 'import-person-42'), await addOnBehalf('Once', first.conversationId, 'k2')]) expect(errorCode(again)).toBe('already_taken_back');
+      expect(await h.ctx.db.$count(supportConversations)).toBe(1);
+      const kept = JSON.stringify(await h.ctx.db.select().from(supportIdempotencyKeys));
+      for (const gone of ['person-42', first.conversationId, first.entryId, ...hashes]) expect(kept).not.toContain(gone);
+      await h.ctx.db.update(supportIdempotencyKeys).set({ expiresAt: new Date(Date.now() - 1) });
+      await ok(onBehalf({}, 'import-person-42'));
     });
 
     it('is refused past the limits of SU-005, and not by those of a person', async () => {
