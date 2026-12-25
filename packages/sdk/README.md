@@ -1,7 +1,7 @@
 # inlet-sdk
 
 The client SDK for [Inlet](../../README.md), the self-hosted place your applications
-report to. Four modules:
+report to. Five modules:
 
 - **`inlet-sdk/feedback`** collects a form's answers from inside your own interface.
 - **`inlet-sdk/crash`** reports application failures.
@@ -9,11 +9,13 @@ report to. Four modules:
   sessions. See [UX analytics](#ux-analytics).
 - **`inlet-sdk/config`** reads remote config: flags and settings your Inlet resolves for
   each device and user, applied at the next launch. See [Remote config](#remote-config).
+- **`inlet-sdk/support`** lets people write to your team and read the answers, inside your
+  application. See [Customer support](#customer-support).
 
 Zero runtime dependencies, ESM and CommonJS, Node 18 or later, evergreen browsers and
 React Native 0.74 or later. Feedback and crash have a Node, browser, Electron, React and
-React Native entry; analytics and config have a browser, Node, Electron and React Native
-entry.
+React Native entry; analytics, config and support have a browser, Node, Electron and React
+Native entry.
 
 The modules share one **identity** per application: a random session ID, rotated after
 30 minutes without activity or after 24 hours, and the user ID you set with `setUser`. It
@@ -30,7 +32,8 @@ responses it collected. A **crash database** (`cdb_…`) receives failure report
 them into one row per distinct bug, so that a crash loop is one line and one Slack message.
 An **analytics database** (`adb_…`) counts the events your application names. A **config
 database** (`cfg_…`) holds parameters with defaults and the conditions that give some users
-other values; your application fetches the values resolved for it.
+other values; your application fetches the values resolved for it. A **support database**
+(`sup_…`) holds the conversations people have with your team.
 
 Your application does not have to share an origin with your Inlet: every module's browser
 entry works cross-origin, with no cookie and no reverse proxy. The server's side of all
@@ -43,7 +46,8 @@ this is described in [docs/USING-INLET.md](../../docs/USING-INLET.md); the wire 
 npm install inlet-sdk
 ```
 
-The config module (`inlet-sdk/config`) arrived in 0.4.0.
+The config module (`inlet-sdk/config`) arrived in 0.4.0, and the support module
+(`inlet-sdk/support`) in 0.6.0.
 
 ---
 
@@ -1305,6 +1309,296 @@ launch, said through `debug`.
 | `Platform`, `AppState`, `maxStoreBytes` (React Native) | 1 MB | The runtime's modules, and the byte budget of what the module stores |
 | `acceptRendererIdentity` (Electron) | `true` | `false` ignores a renderer's `setUserId` and `setAttributes` |
 | `fetch`, `debug`, `onError`, `random` | | As the other modules take them |
+
+---
+
+# Customer support
+
+**Call `setUserId(id)` at every sign-in, and `setUserId(null)` at every sign-out.** It is what keeps one
+person's conversations from the next one who uses the same device, and with `getUserToken` no token is asked
+for until a user ID is set. Any module's `setUser` or `setUserId` will do: they set the same ID.
+
+`inlet-sdk/support` lets a person write to your team from inside your application, with images, and read
+the answers there. Your team answers from the inbox of a **support database** (`sup_…`). The module draws
+nothing: it gives snapshots, and you draw them. It needs a deployment whose `/v1/health` lists
+`support`.
+
+```ts
+import * as support from 'inlet-sdk/support/browser';
+
+const client = support.init({
+  baseUrl: 'https://inlet.example.com',
+  publishableKey: 'ipk_…',
+  databaseId: 'sup_…',
+  app: { version: '1.4.2' },
+});
+
+const conversation = client.openConversation({ text: 'The export stays empty.' });
+const stop = conversation.subscribe(() => {
+  for (const entry of conversation.getSnapshot().entries) console.log(entry.status, entry.text);
+});
+```
+
+A message is in the snapshot at once as `sending`, is kept until the server has it, across restarts too,
+and becomes `sent` or `failed`.
+
+## People who sign in
+
+Without a token, whoever wrote is known by a secret kept on the device, and can read the answers on
+that device alone. With `getUserToken`, a person finds their conversations on every device, and your team
+knows who they are. The function asks **your backend**, which knows who is signed in, and which alone
+holds a secret key:
+
+```ts
+// Your backend, with Express. The user comes from your session, never from the request.
+app.post('/support-token', requireSignIn, async (request, response) => {
+  const answer = await fetch(`https://inlet.example.com/v1/projects/${process.env.INLET_PROJECT_ID}/user-tokens`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${process.env.INLET_SECRET_KEY}`, 'content-type': 'application/json' }, // isk_…
+    body: JSON.stringify({ userId: request.user.id, email: request.user.email, name: request.user.name }),
+  });
+  if (!answer.ok) return response.sendStatus(502);
+  const { token } = await answer.json();
+  response.json({ token });
+});
+```
+
+```ts
+// Your application.
+const client = support.init({
+  …,
+  getUserToken: async () => {
+    const answer = await fetch('/support-token', { method: 'POST' });
+    if (answer.status === 401) return null; // nobody is signed in
+    if (!answer.ok) throw new Error('No token.'); // messages wait, and it is asked for again
+    return (await answer.json()).token;
+  },
+});
+
+function onSignedIn(user: { id: string }) {
+  client.setUserId(user.id); // the ID the token is made for
+}
+function onSignedOut() {
+  client.setUserId(null);
+}
+```
+
+- The token is kept in memory only, and asked for again a minute before it ends, or when it is refused.
+- While there should be a token and there is none, messages wait and `status` is `waiting-for-token`. The
+  module never writes as nobody instead: the person would not find that conversation again.
+- What somebody wrote before signing in becomes theirs when they do.
+- A change of person drops the snapshot at once. Messages of the person before wait, unseen, for their return,
+  for seven days.
+- `forget()` deletes the secret of the device and every message that waits. **A conversation written without a
+  token can then be continued by email only.**
+
+## Showing it
+
+`getSnapshot()` returns the same object until something changes, and `subscribe(listener)` returns what stops
+it: what React's `useSyncExternalStore` takes.
+
+```tsx
+import { useEffect, useState, useSyncExternalStore } from 'react';
+import { getClient } from 'inlet-sdk/support/browser';
+
+export function Conversations({ open }: { open: (id: string) => void }) {
+  const client = getClient()!;
+  const { conversations, status } = useSyncExternalStore((onChange) => client.subscribe(onChange), () => client.getSnapshot());
+  if (status === 'loading') return <p>Loading…</p>;
+  return conversations.map((one) => <button key={one.id} onClick={() => open(one.id)}>{one.subject} {one.unread > 0 && `(${one.unread})`}</button>);
+}
+
+export function Conversation({ id }: { id: string }) {
+  // One object for as long as it is shown. Give the component `key={id}`.
+  const [conversation] = useState(() => getClient()!.conversation(id));
+  const { entries } = useSyncExternalStore((onChange) => conversation.subscribe(onChange), () => conversation.getSnapshot());
+  useEffect(() => conversation.markRead(), [conversation, entries]);
+  useEffect(() => () => conversation.release(), [conversation]);
+  return entries.map((entry) => <p key={'id' in entry ? entry.id : entry.messageId}>{entry.text} {entry.status === 'failed' && 'Not sent.'}</p>);
+}
+```
+
+With Vue, or any framework that has a value to set and a moment to clean up:
+
+```ts
+import { onUnmounted, shallowRef } from 'vue';
+import { getClient } from 'inlet-sdk/support/browser';
+
+export function useConversation(id: string) {
+  const conversation = getClient()!.conversation(id);
+  const snapshot = shallowRef(conversation.getSnapshot());
+  const stop = conversation.subscribe(() => (snapshot.value = conversation.getSnapshot()));
+  onUnmounted(() => {
+    stop();
+    conversation.release();
+  });
+  return { conversation, snapshot };
+}
+```
+
+| The client | |
+| --- | --- |
+| `openConversation({ text, images?, subject?, email?, name? })` | Writes a first message and returns its conversation. `email` is where answers can be sent; it gives access to nothing |
+| `conversation(id)` | One of the list. Keep the object while you show it |
+| `getSnapshot()`, `subscribe(listener)` | `{ conversations, unread, canWrite, status }`. `status` is `idle`, `loading`, `ready`, `waiting-for-token` or `unavailable`; `canWrite` is false for a person your team blocked |
+| `refresh()` | Asks now, and resolves when it is answered or could not be |
+| `setUserId(id \| null)`, `setAttributes({ plan: 'pro' })` | Who it is, and what your team should see of them. Attributes go back to those of `init` when the person leaves |
+| `forget()`, `flush(timeoutMs?)`, `close()` | |
+
+| A conversation | |
+| --- | --- |
+| `getSnapshot()`, `subscribe(listener)` | `{ conversation, entries, images, status }`. An entry is `sent`, `sending` or `failed` with a `reason`; a reply has its `author`, and `markdown` beside its plain `text`. **Subscribing is what makes it shown**, and asked for every five seconds |
+| `send({ text })` | At most 10,000 characters. It takes the images added before it |
+| `addImage(image)`, `removeImage(id)` | A `Blob` or `File`, a `Uint8Array`, or on React Native `{ uri, name, type }`; it is uploaded at once, for the next message. At most five a message |
+| `discard(messageId)` | Takes a failed message away. To send it again, send its text again |
+| `markRead()` | What is shown was read. It also keeps a reply from being sent by email as well |
+| `release()` | No longer shown, and images that were not sent are taken back |
+
+- A conversation that waits to be opened is in the list too, with `number` 0 and an ID that keeps
+  leading to it.
+- At most 20 messages wait at a time; the next one fails, and says so.
+- Images are kept in memory only. A message whose images were lost before they left, as by a restart, is
+  `failed` with the reason `images-lost`.
+
+## One entry per runtime
+
+| Entry | For | Keeps the secret and what waits |
+| --- | --- | --- |
+| `inlet-sdk/support/browser` | Web pages | `localStorage`, shared by the origin's tabs |
+| `inlet-sdk/support/node` | Command-line tools, and desktop applications without Electron | Files under `<persistenceDir>/support` |
+| `inlet-sdk/support/electron` | The Electron main process (`installElectronMain`) | Files under `<userData>/inlet/support` |
+| `inlet-sdk/support/electron-renderer` | Electron windows (`createElectronRenderer`); no key, no request | Nothing: main sends its snapshots |
+| `inlet-sdk/support/react-native` | React Native 0.74 or later | The AsyncStorage-compatible store you give it |
+| `inlet-sdk/support` | Any other runtime with `fetch` | Memory, or the `store` you give it |
+
+**The browser entry is 14.4 KB minified and gzipped**, and the build fails past 15 KB. The module asks for
+nothing until the person writes, or until you subscribe or call `refresh` for somebody who has written or
+is signed in. It then asks every 5 seconds for a conversation that is shown and every 60 for the list, and not
+at all in the background.
+
+### Browser
+
+- **One tab asks for all the tabs of an origin** that have the same person, over a `BroadcastChannel`, and another goes on when
+  it closes, is hidden or crashes. A tab that was hidden catches up when it is shown.
+- Two tabs that write at the same moment lose nothing. One exception: where there are no Web Locks, as on a page over plain
+  HTTP, two tabs whose **very first** messages leave at the same moment each get a secret, and one replaces the
+  other. Your team has both conversations, and the person can read only one of them.
+- In a private window, or when `localStorage` is blocked or full, everything is kept in memory for the page,
+  and `debug` says so once. The person cannot read the answers after closing it.
+
+### Node
+
+```ts
+import * as support from 'inlet-sdk/support/node';
+
+const client = support.init({ baseUrl, publishableKey: 'ipk_…', databaseId: 'sup_…', app: { version: '2.3.0' }, persistenceDir });
+client.openConversation({ text });
+await client.flush(10_000); // before a command-line tool ends
+```
+
+The files can be read by their user alone (mode 0600, in a directory of mode 0700), and two processes of an
+application may share them. This entry is for one person's device. **A backend is not one**: to write in its
+users' names it uses a secret key and the [API](../../docs/API.md).
+
+### Electron
+
+The main process has the one client, with the key, `getUserToken`, the secret and what waits. The app version
+and ID default to `app.getVersion()` and `app.getName()`.
+
+```ts
+// main.ts
+import { installElectronMain } from 'inlet-sdk/support/electron';
+
+app.whenReady().then(async () => {
+  const support = await installElectronMain({ baseUrl, publishableKey: 'ipk_…', databaseId: 'sup_…', getUserToken });
+  // Signing in and out is main's: support.setUserId(user.id), support.setUserId(null).
+  createWindow();
+});
+```
+
+```ts
+// preload.ts, with contextIsolation on
+import { contextBridge, ipcRenderer } from 'electron';
+
+// Only the support module's two channels: the page must not reach your other IPC handlers.
+contextBridge.exposeInMainWorld('inletSupport', {
+  send: (channel: string, message: unknown) => {
+    if (channel === 'inlet:support') ipcRenderer.send(channel, message);
+  },
+  on: (channel: string, listener: (payload: unknown) => void) => {
+    if (channel === 'inlet:support:state') ipcRenderer.on(channel, (_event, payload) => listener(payload));
+  },
+});
+```
+
+```ts
+// renderer.ts
+import { createElectronRenderer } from 'inlet-sdk/support/electron-renderer';
+
+const client = createElectronRenderer(); // once per page
+const conversation = client.openConversation({ text: 'The export stays empty.' });
+```
+
+A window has `openConversation`, `conversation`, `getSnapshot`, `subscribe` and `refresh`, and conversations
+with every function above. Snapshots come from main, a moment after a call. It sends the text, the images, the subject, the address and the name, and
+**nothing else a window says is read**: not who the person is, nor attributes. Main checks the type and
+size of each. If your windows sign people in, tell main over your own channel, or through the analytics module's renderer entry, whose
+`setUserId` sets the same ID.
+
+Every window that shows a conversation sees the same snapshot, its images being added included, and a reload loses nothing. The module asks while a window
+can be seen. A window whose content you do not trust should not get the preload above: it could read the person's conversations.
+
+### React Native
+
+```ts
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { AppState, Platform } from 'react-native';
+import * as support from 'inlet-sdk/support/react-native';
+
+const client = support.init({ baseUrl, publishableKey: 'ipk_…', databaseId: 'sup_…', app: { version: '1.4.2' }, Platform, AppState, store: AsyncStorage });
+client.openConversation({ text, images: [{ uri: asset.uri, name: 'photo.jpg', type: 'image/jpeg' }] });
+```
+
+The entry imports nothing. Give it the store you give the other modules. What waits stays under 1 MB (`maxStoreBytes`), the
+oldest going first. AsyncStorage is not encrypted: where that matters, give a store that is, behind the same three methods.
+
+## What is sent
+
+With each message: its text and what you gave with it, the platform, the operating system, the runtime and their versions, the
+app's version, build and ID, the locale, and the attributes when they change. Unless `identity: false`, also
+the session ID and the user ID, and the installation ID while an analytics client is enabled
+([Identity](#identity)). No page address, no user agent, no log, and no screenshot the person did not add. `beforeSend(message)` sees each message
+before it is queued and may change it; null drops it, and a message for which it throws does not leave.
+
+## Errors
+
+`init` throws for a secret key, an empty app version and a database ID not prefixed `sup_`. After that nothing throws into your
+application: `onError(reason, detail)` says what failed.
+
+| Reason | When | What the client does |
+| --- | --- | --- |
+| `network`, `timeout` | The server is unreachable, answered 5xx, or took longer than `timeoutMs` | Tries again, from 10 seconds to 5 minutes apart, and at once when the page is shown or online again |
+| `rate-limited` | `429`; or an image was left out because too many people write | Waits for its `Retry-After`. The message left without the image, which `images` shows as `failed` |
+| `token-unavailable` | `getUserToken` failed, or gave a token that is refused or of another user ID | Messages wait. After two such tokens it asks again when the person writes, the application is shown, or you call `refresh` |
+| `refused` | A message, an image or the key is not accepted | The message is `failed` |
+| `blocked` | Your team blocked the person | The message is `failed`, and `canWrite` false |
+| `not-found` | The conversation is not one of the person who is there | |
+| `capability-missing` | `/v1/health` does not list `support` | Messages wait; it asks again after ten minutes |
+
+## Support options
+
+| Option | Default | |
+| --- | --- | --- |
+| `baseUrl`, `publishableKey`, `databaseId`, `app` | required | `app` is `{ version, build?, id? }` |
+| `getUserToken` | none | See [People who sign in](#people-who-sign-in) |
+| `userId`, `attributes` | none | The shared user ID; at most 20 attributes, as remote config takes them |
+| `locale` | the runtime's | BCP 47 |
+| `identity` | `true` | `false` sends no session, user or installation ID |
+| `beforeSend`, `onError`, `debug`, `fetch` | | |
+| `timeoutMs` | 20,000 | Per request; six times as long for an image |
+| `store` (core, React Native), `persistenceDir` (Node, Electron) | | Where the secret and what waits live |
+| `os` (Node) | | Instead of the kernel version Node reports on macOS |
+| `Platform`, `AppState`, `maxStoreBytes`, `random` (React Native) | 1 MB | |
 
 ---
 

@@ -8564,3 +8564,28 @@ percentile, of 40 calls for a view or a conversation, of 10 when narrowed, and t
   there is none a token cannot be compared with the user ID, and is not used.
 - **The limit of 12 KB is not met.** The core is 13.1 KB, and a browser entry with its storage, context and locks about 14.0, under the
   15 of ruling R31. The shared identity with its UUIDs and SHA-256 is about 2.6 of it, and cannot be left out: the object it makes serves every other module.
+
+### 38.18 The SDK's runtimes
+
+- **Making a device is under a Web Lock**, `inlet-sdk:support-participant:<digest>`, whose name also says which deployment. It is held 50 ms
+  longer than the work: another tab may be another process, which sees what is written to `localStorage` a moment later. A lock that
+  cannot be had, or that a frozen page keeps longer than an image may take, is done without, once. Where there are no locks (a page over plain HTTP), two tabs whose
+  very first messages leave together make two devices, and the person can read one of the two conversations.
+- **Each message that waits has a name of its own in the store**, for tabs and for processes alike (`message-store.ts`). Two that write at the same
+  instant touch different names, so this needs no lock and loses nothing where there is none. A tab writes only what changed since it read, so it
+  does not bring back what another has sent. Messages have times that never repeat within a tab, which keeps their order.
+- **No tab is in charge of asking.** Whoever asks tells the others the answer over a `BroadcastChannel`, and a tab that lives on such answers
+  has its next turn one and a half intervals later. It therefore asks by itself when nothing comes any more, whatever became of the other. A leader holding a
+  lock would have to be noticed when it is frozen. When the other tab goes, the next question may come 2.5 seconds late.
+- **An answer of another tab is taken for an equal question alone** (person, device, conversation, cursor), asked for after this tab's own last
+  change, and only when its turn came: `refresh` and the return to the foreground always ask. One answer is held for each conversation, in memory, until the person leaves.
+- **On a disk the module has a directory of its own**, `support`, 0700, with files of 0600. `FileStore` writes with the rights of the process, and the
+  directory of the other modules is the application's: its rights are left alone. Two processes take turns with a file made only if there is none, which is
+  taken over from a process that died.
+- **Electron: a window has names, and main has the conversations.** A page names each conversation it opens; main keeps the object, one for all the windows that
+  show the same one, so images being added are seen in each and survive a reload. Snapshots are sent whole, to the windows that asked for them, when they
+  change. A renderer signs nobody in: `setUserId`, `setAttributes` and `forget` are main's, unlike the config module's, since they decide whose conversations are read (SU-169).
+- **What a window sends is cut one past its limit**, so that the client refuses it and shows it as refused. An image is at most 25 MB there; the server has its own limit.
+- **React Native keeps a message under its ID and a hash of its content**, because `ReactNativeStore` writes an item once, and a message that waits changes.
+- **The browser entry is 14.4 KB, under a limit of 15** (ruling R31). 12 is out of reach without losing a function: by share of the minified code, the client is about 9.8 KB, the shared
+  identity with its SHA-256 and UUIDs about 2.6, the context and the health probe about 0.9, and the storage, locks and channel about 1.

@@ -11,7 +11,7 @@ import { isOpened, Outbox, OUTBOX_MAX, storageKeys, type Item, type ItemImage } 
 import type { ConversationSnapshot, OpenConversationInput, OutgoingMessage, PendingEntry, SupportErrorReason, SupportImage, SupportInitOptions, SupportSnapshot } from './types.js';
 
 export const SDK_NAME = 'inlet-sdk';
-export const SDK_VERSION = '0.5.0';
+export const SDK_VERSION = '0.6.0';
 
 /** The key on `globalThis` holding the application's support client (CR-110). */
 export const CLIENT_SLOT = Symbol.for('inlet-sdk.support.current');
@@ -56,10 +56,12 @@ export type SupportAdapter = {
   exclusive?: <T>(work: () => Promise<T>) => Promise<T>;
   /**
    * Runs `go`, one request that reads, or answers with what another tab got for the same `key`: it names the
-   * person, the device, the path and the cursor, so that an equal key means an equal answer. What it answers with is a
-   * person's words: it must be in memory only.
+   * person, the device, the path and the cursor, so that an equal key means an equal answer. One that was asked for at
+   * `since` or before is too old. What it answers with is a person's words: it must be in memory only.
    */
-  ask?: (key: string, go: () => Promise<unknown>) => Promise<unknown>;
+  ask?: (key: string, since: number, go: () => Promise<unknown>) => Promise<unknown>;
+  /** The person left, or the client closed: nothing that `ask` was told may be held any more. */
+  left?: () => void;
 };
 
 /** The secret of the device participant, and the hash of the user ID it is bound to, or null for none (SU-165). */
@@ -113,6 +115,8 @@ export function readToken(token: unknown, decode?: (base64: string) => string): 
 const keysOf = ({ baseUrl, databaseId }: SupportInitOptions) => storageKeys(hashOf(`${String(baseUrl).replace(/\/$/, '')} ${databaseId}`).slice(0, 16));
 /** Where the device's secret is, for a store that is read into memory first. */
 export const participantKey = (options: SupportInitOptions): string => keysOf(options).participant;
+/** Where what waits is. */
+export const queueKey = (options: SupportInitOptions): string => keysOf(options).queue;
 
 /** FD-011, SU-161: a secret key in an application is a leak; the rest are misconfigurations. */
 function check(options: SupportInitOptions): void {
@@ -138,6 +142,8 @@ function check(options: SupportInitOptions): void {
 export class SupportClient {
   /** @internal Changes with every change of a snapshot. */
   version = 0;
+  /** @internal The Electron main process, told of every change, whether or not somebody subscribes. */
+  onChange: (() => void) | null = null;
   /** @internal Conversations that became another, in order, for those who show them. */
   readonly moves: [from: string, to: string][] = [];
   readonly #options: SupportInitOptions;
@@ -150,6 +156,7 @@ export class SupportClient {
   readonly #keys: ReturnType<typeof storageKeys>;
   /** What the storage would not take, a deletion too, for as long as the page or process lives. */
   #unstored: Device | null | undefined;
+  #toldFull = false;
   readonly #base: string;
   readonly #fetchImpl: typeof fetch;
   readonly #timeoutMs: number;
@@ -180,8 +187,8 @@ export class SupportClient {
   #leftOut: { id: string; key: string }[] = [];
   /** The bytes of images not uploaded yet, or that may have to be again. */
   readonly #files = new Map<string, { file: unknown }>();
-  /** Counts what this client changed by itself: a read that left before says nothing of it. */
-  #writes = 0;
+  /** When this client last changed something by itself: a read that left before says nothing of it. Never twice the same. */
+  #wroteAt = 0;
 
   // --- Reading (SU-167)
   /** Somebody wrote, subscribed or asked. */
@@ -190,6 +197,8 @@ export class SupportClient {
   #polls: Polls = { shownSeconds: SUPPORT_LIMITS.pollShownSeconds, foregroundSeconds: SUPPORT_LIMITS.pollForegroundSeconds };
   readonly #asks = new Map<string, Promise<void>>();
   readonly #timers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** What another tab asks for: this one's turn comes half an interval later, so that the other goes on, and this one when it stops. */
+  readonly #yields = new Set<string>();
   #readFailures = 0;
   #readAfter = 0;
   /** The server refuses to be read: until something happens. */
@@ -217,7 +226,7 @@ export class SupportClient {
     this.#foregrounded = adapter.foreground !== false;
     this.#keys = keysOf(options);
     this.#storage = adapter.storage ?? new MemoryIdentityStorage();
-    this.#outbox = new Outbox(options.store ?? new MemoryStore(), this.#keys.queue);
+    this.#outbox = new Outbox(options.store ?? new MemoryStore(), this.#keys.queue, () => this.#unstorable());
     this.#mergeAttributes(options.attributes);
 
     this.#identity = sharedIdentity();
@@ -349,6 +358,11 @@ export class SupportClient {
 
   // --- Adapter hooks -----------------------------------------------------------------------
 
+  /** Another tab was answered on this path, as `ask` names it: takes that now. */
+  heard(path: string): void {
+    for (const key of [...this.#timers.keys()]) if (path === pathOf(key)) void this.#ask(key, true);
+  }
+
   /** Shown to the person again, or online again: asks and sends at once. */
   foreground(): void {
     this.#foregrounded = true;
@@ -435,8 +449,8 @@ export class SupportClient {
   }
 
   /** @internal `opening`: it waits for the message it was given with. */
-  addImage(by: SupportConversation, source: SupportImage, opening = false): string {
-    const image: ItemImage = { id: this.#newId(), name: 'image' };
+  addImage(by: SupportConversation, source: SupportImage, opening = false, id = this.#newId()): string {
+    const image: ItemImage = { id, name: 'image' };
     if (!this.#isHere(by)) {
       this.#notHere();
       return image.id;
@@ -487,7 +501,7 @@ export class SupportClient {
     const last = held?.entries.at(-1)?.position;
     if (!held?.conversation?.unread || last === undefined) return;
     held.readTo = last;
-    this.#writes += 1;
+    this.#wrote();
     this.#put({ ...held.conversation, unread: 0 });
     this.#changed();
     // After one that is under way, which may have passed the point where it says so.
@@ -536,7 +550,8 @@ export class SupportClient {
   /** What is held of the person before, whoever comes next. */
   #reset(): void {
     this.#turn += 1;
-    this.#writes += 1;
+    this.#adapter.left?.();
+    this.#wrote();
     this.#conversations = [];
     this.#listCursor = undefined;
     this.#loaded = false;
@@ -609,7 +624,13 @@ export class SupportClient {
       // Below.
     }
     this.#unstored = device;
-    this.#debug('Storage unavailable or full.');
+    this.#unstorable();
+  }
+
+  /** Said once: from then on it is in memory. */
+  #unstorable(): void {
+    if (!this.#toldFull) this.#debug('Storage unavailable or full.');
+    this.#toldFull = true;
   }
 
   /** SU-168, SU-033: a secret that ended, unless another took its place. */
@@ -624,7 +645,7 @@ export class SupportClient {
     this.#loaded = false;
     this.#status = 'idle';
     this.#held = new Map();
-    this.#writes += 1;
+    this.#wrote();
     this.#changed();
   }
 
@@ -845,7 +866,7 @@ export class SupportClient {
   #write(by: SupportConversation, said: OutgoingMessage, opening = false): void {
     const { key } = by;
     const held = this.#held.get(key);
-    const item: Item = { messageId: this.#newId(), owner: this.#person.owner, conversation: key, body: { text: String(said.text ?? '') }, images: [], at: Date.now(), after: held?.entries.at(-1)?.id ?? (isOpened(key) ? undefined : '') };
+    const item: Item = { messageId: this.#newId(), owner: this.#person.owner, conversation: key, body: { text: String(said.text ?? '') }, images: [], at: Math.max(Date.now(), (this.#outbox.items.at(-1)?.at ?? 0) + 1), after: held?.entries.at(-1)?.id ?? (isOpened(key) ? undefined : '') };
     const taken = this.#composing.filter((one) => one.by === by);
     let refusal: Failure | undefined;
     try {
@@ -985,7 +1006,7 @@ export class SupportClient {
       const ids = item.images.flatMap((image) => (image.left ? [] : [image.attachmentId!]));
       const body = JSON.stringify({ messageId: item.messageId, ...rest, ...(opening ? { subject, email, name } : {}), ...(ids.length > 0 ? { attachmentIds: ids } : {}) });
       const answer = await this.#proven(turn, async () => {
-        const answered = (await this.#call(turn, 'POST', opening ? '/conversations' : `/conversations/${encodeURIComponent(item.conversation)}/messages`, () => body)) as Written | null;
+        const answered = (await this.#call(turn, 'POST', opening ? pathOf(LIST) : `${pathOf(item.conversation)}/messages`, () => body)) as Written | null;
         if (!isConversation(answered?.conversation) || !isEntry(answered.entry)) throw malformed();
         this.#keepSecret(turn, answered);
         return answered;
@@ -1029,14 +1050,14 @@ export class SupportClient {
       // Signed in meanwhile, or back again: it is theirs, and what they read since did not have it.
       if (item.owner === this.#person.owner) {
         this.#active = true;
-        this.#writes += 1;
+        this.#wrote();
         this.#changed();
         this.#resume();
         void this.#ask(LIST);
       }
       return;
     }
-    this.#writes += 1;
+    this.#wrote();
     if (conversation.id !== item.conversation) {
       const from = item.conversation;
       this.#move(from, conversation.id);
@@ -1134,24 +1155,27 @@ export class SupportClient {
     this.#timers.clear();
   }
 
+  #interval(key: string): number {
+    return this.#polls[key === LIST ? 'foregroundSeconds' : 'shownSeconds'] * 1000;
+  }
+
   #schedule(key: string): void {
     clearTimeout(this.#timers.get(key));
     this.#timers.delete(key);
     if (!this.#wants(key)) return;
-    const { shownSeconds, foregroundSeconds } = this.#polls;
-    const wait = this.#readFailures > 0 ? Math.max(shownSeconds * 1000, backoff(this.#readFailures)) : jitter((key === LIST ? foregroundSeconds : shownSeconds) * 1000);
+    const wait = this.#readFailures > 0 ? Math.max(this.#interval(''), backoff(this.#readFailures)) : jitter(this.#interval(key) * (this.#yields.has(key) ? 1.5 : 1));
     const timer = setTimeout(() => {
       this.#timers.delete(key);
-      void this.#ask(key);
+      void this.#ask(key, true);
     }, Math.min(Math.max(wait, this.#readAfter - Date.now()), 2 ** 31 - 1));
     this.#timers.set(key, unref(timer));
   }
 
-  /** Asks for the list or a conversation, joining a request under way. Never rejects. */
-  #ask(key: string): Promise<void> {
+  /** Asks for the list or a conversation, joining a request under way. `turned`: its turn came, and another tab's answer will do. Never rejects. */
+  #ask(key: string, turned = false): Promise<void> {
     const running = this.#asks.get(key);
     if (running) return running;
-    const asked = this.#read(key).finally(() => {
+    const asked = this.#read(key, turned).finally(() => {
       if (this.#asks.get(key) !== asked) return;
       this.#asks.delete(key);
       this.#schedule(key);
@@ -1160,7 +1184,7 @@ export class SupportClient {
     return asked;
   }
 
-  async #read(key: string): Promise<void> {
+  async #read(key: string, turned: boolean): Promise<void> {
     await this.#boot;
     const turn = this.#turn;
     if (this.#closed || this.#stopped || !this.#canAsk() || Date.now() < this.#readAfter) return;
@@ -1170,8 +1194,8 @@ export class SupportClient {
       const { token, device } = await this.#authorize(turn);
       if (!token && !device) return this.#setStatus('idle');
       await this.#sayRead(turn);
-      if (key === LIST) await this.#readList(turn);
-      else await this.#readConversation(turn, key);
+      if (key === LIST) await this.#readList(turn, turned);
+      else await this.#readConversation(turn, key, turned);
       if (turn === this.#turn) this.#readFailures = 0;
     } catch (error) {
       if (turn !== this.#turn) return;
@@ -1193,23 +1217,27 @@ export class SupportClient {
     }
   }
 
-  /** One read, again while this client changed something meanwhile: what it left with is older. */
-  async #get<T>(turn: number, path: () => string): Promise<T> {
+  /** One read, again while this client changed something meanwhile: what it left with is older. Another tab's must be younger than the shortest interval that `jitter` makes. */
+  async #get<T>(turn: number, key: string, turned: boolean): Promise<T> {
     for (;;) {
-      const writes = this.#writes;
-      const at = path();
-      const go = () => this.#call(turn, 'GET', at);
-      const answer = await (this.#adapter.ask ? this.#adapter.ask(`${this.#person.owner} ${this.#tag()} ${at}`, go) : go());
+      const writes = this.#wroteAt;
+      const at = pathOf(key) + query(key === LIST ? this.#listCursor : this.#held.get(key)?.cursor);
+      this.#yields.add(key);
+      const go = () => {
+        this.#yields.delete(key);
+        return this.#call(turn, 'GET', at);
+      };
+      const answer = await (this.#adapter.ask ? this.#adapter.ask(`${this.#person.owner} ${this.#tag()} ${at}`, turned ? Math.max(writes, Date.now() - 0.9 * this.#interval(key)) : Infinity, go) : go());
       if (turn !== this.#turn) throw LEFT;
       if (typeof answer !== 'object' || answer === null) throw malformed();
       const { polls } = answer as { polls?: Partial<Polls> };
       this.#polls = { shownSeconds: seconds(polls?.shownSeconds, SUPPORT_LIMITS.pollShownSeconds), foregroundSeconds: seconds(polls?.foregroundSeconds, SUPPORT_LIMITS.pollForegroundSeconds) };
-      if (writes === this.#writes) return answer as T;
+      if (writes === this.#wroteAt) return answer as T;
     }
   }
 
-  async #readList(turn: number): Promise<void> {
-    const answer = await this.#get<ClientList & { notModified?: true }>(turn, () => `/conversations${query(this.#listCursor)}`);
+  async #readList(turn: number, turned: boolean): Promise<void> {
+    const answer = await this.#get<ClientList & { notModified?: true }>(turn, LIST, turned);
     if (answer.notModified && this.#loaded) return this.#setStatus('ready');
     if (!answer.notModified) {
       if (!Array.isArray(answer.conversations) || !answer.conversations.every(isConversation) || typeof answer.cursor !== 'string') throw malformed();
@@ -1226,10 +1254,10 @@ export class SupportClient {
     this.#changed();
   }
 
-  async #readConversation(turn: number, asked: string): Promise<void> {
+  async #readConversation(turn: number, asked: string, turned: boolean): Promise<void> {
     let key = asked;
     for (let page = 0; page < PAGES_MAX; page += 1) {
-      const answer = await this.#get<ClientRead & { notModified?: true }>(turn, () => `/conversations/${encodeURIComponent(key)}${query(this.#held.get(key)?.cursor)}`);
+      const answer = await this.#get<ClientRead & { notModified?: true }>(turn, key, turned);
       if (answer.notModified) return;
       const { conversation, entries, cursor } = answer;
       if (!isConversation(conversation) || !Array.isArray(entries) || !entries.every(isEntry) || typeof cursor !== 'string') throw malformed();
@@ -1256,13 +1284,13 @@ export class SupportClient {
       const { readTo } = held;
       if (readTo === undefined) continue;
       try {
-        await this.#call(turn, 'POST', `/conversations/${encodeURIComponent(key)}/read`, () => JSON.stringify({ position: readTo }));
+        await this.#call(turn, 'POST', `${pathOf(key)}/read`, () => JSON.stringify({ position: readTo }));
       } catch (error) {
         if (turn !== this.#turn || !(error instanceof Failure) || error.wait !== undefined) throw error;
         this.#report(error);
       }
       if (held.readTo === readTo) delete held.readTo;
-      this.#writes += 1;
+      this.#wrote();
     }
   }
 
@@ -1300,6 +1328,10 @@ export class SupportClient {
     this.#outbox.save();
   }
 
+  #wrote(): void {
+    this.#wroteAt = Math.max(Date.now(), this.#wroteAt + 1);
+  }
+
   #newId(): string {
     return uuidV4(this.#adapter.random);
   }
@@ -1333,6 +1365,7 @@ export class SupportClient {
 
   #changed(): void {
     this.version += 1;
+    this.onChange?.();
     notifyAll(this.#listeners);
     for (const by of [...this.#shown]) by.notify();
   }
@@ -1356,6 +1389,7 @@ export class SupportClient {
   }
 }
 
+const pathOf = (key: string) => (key === LIST ? '/conversations' : `/conversations/${encodeURIComponent(key)}`);
 const query = (cursor: string | undefined) => (cursor === undefined ? '' : `?cursor=${encodeURIComponent(cursor)}`);
 
 function joined(entries: ClientEntry[], more: ClientEntry[]): ClientEntry[] {

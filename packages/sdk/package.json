@@ -1,7 +1,7 @@
 {
   "name": "inlet-sdk",
-  "version": "0.5.0",
-  "description": "The Inlet client SDK. Feedback collection, crash reports, UX analytics and remote config, with Node, browser, Electron, React and React Native entries.",
+  "version": "0.6.0",
+  "description": "The Inlet client SDK. Feedback collection, crash reports, UX analytics, remote config and customer support, with Node, browser, Electron, React and React Native entries.",
   "license": "MIT",
   "author": "Guilhem Duch\u00e9",
   "homepage": "https://github.com/guiguito/inlet/tree/main/packages/sdk#readme",
@@ -24,6 +24,7 @@
     "error-reporting",
     "analytics",
     "remote-config",
+    "customer-support",
     "feature-flags",
     "self-hosted",
     "electron",
@@ -42,7 +43,8 @@
     "crash",
     "feedback",
     "analytics",
-    "config"
+    "config",
+    "support"
   ],
   "exports": {
     ".": {
@@ -174,6 +176,36 @@
       "types": "./dist/config/react-native.d.ts",
       "import": "./dist/config/react-native.js",
       "require": "./dist/config/react-native.cjs"
+    },
+    "./support": {
+      "types": "./dist/support/index.d.ts",
+      "import": "./dist/support/index.js",
+      "require": "./dist/support/index.cjs"
+    },
+    "./support/browser": {
+      "types": "./dist/support/browser.d.ts",
+      "import": "./dist/support/browser.js",
+      "require": "./dist/support/browser.cjs"
+    },
+    "./support/node": {
+      "types": "./dist/support/node.d.ts",
+      "import": "./dist/support/node.js",
+      "require": "./dist/support/node.cjs"
+    },
+    "./support/electron": {
+      "types": "./dist/support/electron.d.ts",
+      "import": "./dist/support/electron.js",
+      "require": "./dist/support/electron.cjs"
+    },
+    "./support/electron-renderer": {
+      "types": "./dist/support/electron-renderer.d.ts",
+      "import": "./dist/support/electron-renderer.js",
+      "require": "./dist/support/electron-renderer.cjs"
+    },
+    "./support/react-native": {
+      "types": "./dist/support/react-native.d.ts",
+      "import": "./dist/support/react-native.js",
+      "require": "./dist/support/react-native.cjs"
     },
     "./package.json": "./package.json"
   },

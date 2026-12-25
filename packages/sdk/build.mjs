@@ -24,6 +24,8 @@ const entriesOf = {
   analytics: ['index', 'node', 'browser', 'electron', 'electron-renderer', 'react-native'],
   // RC-110, RC-125, RC-126.
   config: ['index', 'node', 'browser', 'electron', 'electron-renderer', 'react-native'],
+  // SU-160.
+  support: ['index', 'node', 'browser', 'electron', 'electron-renderer', 'react-native'],
 };
 const platformOf = {
   index: 'neutral',
@@ -94,6 +96,10 @@ browserSafe(
     'dist/config/browser',
     'dist/config/electron-renderer',
     'dist/config/react-native',
+    'dist/support/index',
+    'dist/support/browser',
+    'dist/support/electron-renderer',
+    'dist/support/react-native',
   ].flatMap((base) => [`${base}.js`, `${base}.cjs`]),
 );
 reactNativeSafe([
@@ -106,10 +112,13 @@ reactNativeSafe([
   'dist/analytics/index.js',
   'dist/config/index.js',
   'dist/config/react-native.js',
+  'dist/support/index.js',
+  'dist/support/react-native.js',
 ]);
-// AN-240, RC-123: the README states each size.
+// AN-240, RC-123, SU-169: the README states each size.
 await browserSize('src/analytics/browser.ts', 20);
 await browserSize('src/config/browser.ts', 8);
+await browserSize('src/support/browser.ts', 15);
 metroShims();
 versionsAgree();
 
@@ -155,7 +164,7 @@ function standAlone() {
  * Listed in `files`; the build writes them so they can never point at a file that moved.
  */
 function metroShims() {
-  for (const entry of ['crash', 'crash/react-native', 'feedback', 'feedback/react', 'feedback/react-native', 'analytics', 'analytics/react-native', 'config', 'config/react-native']) {
+  for (const entry of ['crash', 'crash/react-native', 'feedback', 'feedback/react', 'feedback/react-native', 'analytics', 'analytics/react-native', 'config', 'config/react-native', 'support', 'support/react-native']) {
     const up = entry.split('/').map(() => '..').join('/');
     const target = entry.includes('/') ? entry : `${entry}/index`;
     mkdirSync(entry, { recursive: true });

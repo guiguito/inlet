@@ -109,7 +109,7 @@ Recorded in `docs/DECISIONS.md` section 38 by the task that carries them out. An
 | 15 | Retention, export, erasure | 10 | Built |
 | 16 | MCP | 11, 12, 13, 15 | Built |
 | 17 | SDK: the core | 6, 7 | Built |
-| 18 | SDK: the runtimes | 17 | |
+| 18 | SDK: the runtimes | 17 | Built |
 | 19 | Interface: database, Settings, Channels | 2, 3, 12, 18 | |
 | 20 | Interface: the inbox | 11, 12, 13, 19 | |
 | 21 | Verification of stage A | all | |
@@ -798,7 +798,7 @@ it('refuses a secret key, an empty version and an ID not prefixed sup_', …);
 - Consumes: Task 17; `LockManagerLike`, the visibility and `storage` handling of `config/browser.ts`, `store-node.ts`, `store-react-native.ts`, and the IPC of `config/electron.ts`.
 - Produces: the entries of SU-160 with the names and option types of the config module's: `init` per runtime, `installElectronMain`, `createElectronRenderer`.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
 
 ```ts
 it('keeps both conversations when two tabs write first at the same moment (Review Focus 5)', async () => {
@@ -811,8 +811,8 @@ it('keeps both conversations when two tabs write first at the same moment (Revie
 ```
 
   and: one tab polls for all of an origin and another takes over when it closes; a page without `localStorage` or locks still works in memory; hidden pages do not poll; the renderer entry sends only text, images, subject, address and name, and its bundle holds no key; React Native polls on `AppState` and imports nothing; the Node entry writes its secret with mode 0600.
-- [ ] **Step 2: Run them.** Expected: FAIL. **Step 3: Implement.** Creating a device happens inside the exclusive lock `inlet-sdk:support:<databaseId>`, which reads the stored secret again before it opens. **Step 4: Run them, then** `npm run build -w inlet-sdk && npm run test:metro -w inlet-sdk`. Expected: PASS, and `inlet-sdk/support/browser` under 12 KB in the output.
-- [ ] **Step 5: Commit** `inlet-sdk/support for browsers, Node, Electron and React Native`. Not published: a release to npm needs the owner's word.
+- [x] **Step 2: Run them.** Expected: FAIL. **Step 3: Implement.** Creating a device happens inside the exclusive lock `inlet-sdk:support:<databaseId>`, which reads the stored secret again before it opens. **Step 4: Run them, then** `npm run build -w inlet-sdk && npm run test:metro -w inlet-sdk`. Expected: PASS, and `inlet-sdk/support/browser` under 12 KB in the output.
+- [x] **Step 5: Commit** `inlet-sdk/support for browsers, Node, Electron and React Native`. Not published: a release to npm needs the owner's word.
 
 ### Task 19: Interface: database, Settings, Channels
 
@@ -963,9 +963,12 @@ What later stages stand on. Each task adds what it leaves: modules, functions, t
 - A first message sent again may be answered `conversation_not_found`: what it opened was erased meanwhile. The SDK drops that message and does not send it as a new one (Task 17).
 - `analytics_pending_erasures.support_database_ids` is what the analytics worker erases conversations in once the event store answers. A type that comes later and follows AN-183 needs its own.
 - **The SDK's core (Task 17, DECISIONS 38.17).** A runtime calls `initWith(options, adapter)` of `support/index.ts`. `SupportAdapter` has `storage` (the secret, under `participantKey(options)`; it is read again each time, so no `storage` event is needed), `storageReady`, `context`, `foreground`, `lifecycle` (calls `foreground` and `background`; `foreground` also when online again), `random` and `atob` (React Native before 0.74 has none, and without it no token is used). The queue goes in `options.store`.
-- **For several tabs (Task 18)**: `adapter.exclusive(work)` runs what makes a device, and `work` reads the stored secret again; it must run `work` once, also where nothing can be locked. `adapter.ask(key, go)` is every request that reads: an equal `key` (person, device, path, cursor) means an equal answer, so one tab may ask and the others take its answer, held for less than an interval, in memory only, and dropped when the person changes. Without it each tab asks for itself.
-- Two tabs share the stored queue: each keeps what it does not know. Nothing locks that write, so one of two at the same instant may be missing from the store; it still leaves from its tab.
-- `build.mjs` has `support-core` among the declarations and the version of `support/client.ts`; the entries, the purity lists, `browserSize`, `package.json`, README and CHANGELOG are Task 18's. **The browser entry comes to about 14.0 KB with this core**: 12 if it can be, else 15 (ruling R31), which Task 18 settles.
+- **The SDK's runtimes (Task 18, DECISIONS 38.18).** `adapter.ask(key, since, go)`: an answer asked for at `since` or before is too old, and `left()` drops what is held. `client.heard(path)` is a tab told by another; `client.onChange` is Electron's main process.
+- What several tabs or processes share is a `SharedPlace` of `message-store.ts`: a new thing kept there has a name of its own, never one document.
+- **A new function of a conversation (rating, stage D)** goes in `SupportConversation`, in `ElectronSupportConversation`, in `RendererSupportMessage` and in `handle` of `electron.ts`, which checks it as untrusted, and in the `allowed` list of `support-electron.test.ts`.
+- The browser entry is 14.4 KB of the 15 allowed: stage D's rating has about 600 bytes.
+- The snippets of Channels (Task 19) can take those of the README, "Customer support"; `config-snippets.test.ts` shows how they are compiled. `inlet-sdk` is 0.6.0 in every file and is not published; its CHANGELOG says "unreleased", to be dated then.
+- For Task 21: the module in a real browser was tried once against `FakeSupport`, by a script that is not kept. An Electron application was not.
 - `SupportConversation` has `discard(messageId)` for a failed message (ruling R32): README, and the renderer entry of Electron, need it.
 - `FakeSupport` of `support-helpers.ts` answers as Task 6's routes; Task 21 runs the module against the real ones.
 - **MCP (Task 16, DECISIONS 38.16).** A new support tool goes in `NAMES` of `support-tools.ts`, or it is listed everywhere and a test fails; a tool of 8.3 that a stage brings leaves `LATER` in `mcp.test.ts`. A new route is reached by a tool, or has its line in `WITHOUT_TOOL` or `REFUSED` there.

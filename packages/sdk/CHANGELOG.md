@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.6.0 — unreleased
+
+Customer support.
+
+**What an existing application sees.** Nothing. The crash, feedback, analytics and config modules behave
+and weigh as in 0.5.0, and the module does nothing until `inlet-sdk/support` is initialised.
+`SDK_VERSION` is `0.6.0` in every module.
+
+- **`inlet-sdk/support`** (Customer Support SU-160 to SU-169), with `/browser`, `/node`, `/electron`,
+  `/electron-renderer` and `/react-native` entries and the bare entry for any runtime with `fetch`. A person
+  writes to your team, with images, and reads the answers: `openConversation`, `conversation(id)`,
+  `getSnapshot`, `subscribe`, `refresh`, `setUserId`, `setAttributes`, `forget`, `flush` and `close`; and on a
+  conversation `send`, `addImage`, `removeImage`, `discard`, `markRead` and `release`. It draws nothing. Needs a
+  deployment whose `/v1/health` lists `support`.
+- **Call `setUserId` at every sign-in, and `setUserId(null)` at every sign-out.** With `getUserToken`, which
+  asks your backend for a user token, a person finds their conversations on every device; without it, on the
+  device they wrote from.
+- **Browser**: 14.4 KB minified and gzipped, and the build fails past 15 KB. The secret of the device and the messages
+  that wait are in `localStorage`; one tab asks for all the tabs of an origin.
+- **Node**, for a command-line tool or a desktop application: files under `<persistenceDir>/support` that their
+  user alone can read.
+- **Electron** (`installElectronMain`, `createElectronRenderer`): the main process has the client and sends its
+  snapshots to windows on `inlet:support:state`; windows hold no key and send what the person wrote over
+  `inlet:support`, through a preload bridge.
+- **React Native**: takes `Platform`, `AppState` and an AsyncStorage-compatible store, and imports nothing.
+- **The root entry** has `support` beside `crash` and `feedback`.
+
 ## 0.5.0 — 2026-09-28
 
 No environment label, and no compatibility with older servers. Breaking.

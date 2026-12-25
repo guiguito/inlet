@@ -63,10 +63,13 @@ export class Outbox {
   #closed = false;
   readonly #store: QueueStore;
   readonly #key: string;
+  readonly #refused: () => void;
 
-  constructor(store: QueueStore, key: string) {
+  /** `refused`: the store would not take it. */
+  constructor(store: QueueStore, key: string, refused: () => void) {
     this.#store = store;
     this.#key = key;
+    this.#refused = refused;
   }
 
   add(item: Item): void {
@@ -103,7 +106,11 @@ export class Outbox {
   clear(): void {
     this.#cleared = true;
     this.items = [];
-    this.saved = this.saved.then(() => this.#write([]));
+    // Read first: a store of several tabs takes away what it was last seen to hold.
+    this.saved = this.saved.then(async () => {
+      await this.#stored();
+      await this.#write([]);
+    });
   }
 
   /** Finishes what was asked for, and holds and stores nothing more. `clear` still empties the store. */
@@ -141,6 +148,7 @@ export class Outbox {
       await this.#store.set(this.#key, JSON.stringify(items));
     } catch {
       // Kept in memory, for as long as the page or process lives.
+      this.#refused();
     }
   }
 }
