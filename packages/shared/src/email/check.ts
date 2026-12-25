@@ -18,6 +18,8 @@ export interface CheckFinding {
   status: 'warning' | 'failure';
   /** The edition it concerns. */
   language: string;
+  /** EM-617: version B's alone. */
+  variant?: 'b';
   /** Where, as a problem of compiling says it. */
   path?: string;
   line?: number;
@@ -120,10 +122,51 @@ export function checkContent(content: Content, options: ContentCheckOptions): Co
 
   const checks = CONTENT_CHECKS.map((check): ContentCheck => {
     const found = findings.get(check)!;
-    return { check, status: found.some((one) => one.status === 'failure') ? 'failure' : found.length > 0 ? 'warning' : 'pass', findings: found };
+    return { check, status: worst(found), findings: found };
   });
   return { checks, sendable: checks.every((one) => one.status !== 'failure'), templates };
 }
+
+/** EM-617: what version B of a test is, whole. An edition it does not have takes no part in the test. */
+export interface Variants {
+  b: Content;
+  /** The name it is sent under, when that is what differs. */
+  senderNameB?: string | undefined;
+}
+
+/**
+ * The same checks on both versions of a test. Only A must have the default language. What is wrong with both is said once, and
+ * a language that one version lacks is named with its readers, who receive the other.
+ */
+export function checkVariants(content: Content, { b, senderNameB }: Variants, options: ContentCheckOptions): Omit<ContentCheckResult, 'templates'> & { templates: Record<'a' | 'b', Record<string, CompiledTemplate>> } {
+  const { defaultLanguage, readers = {}, sender } = options;
+  const [inA, inB] = [completeLanguages(content), completeLanguages(b)];
+  const either = [...new Set([...inA, ...inB])];
+  const first = checkContent(content, { ...options, readers: Object.fromEntries(Object.entries(readers).filter(([language]) => resolveLanguage(language, inB, '') === '')) });
+  const second = checkContent(b, { ...options, readers: undefined, sender: { ...sender, name: senderNameB ?? sender.name }, defaultLanguage: inB.includes(defaultLanguage) ? defaultLanguage : (inB[0] ?? defaultLanguage) });
+
+  const languages: CheckFinding[] = either.filter((language) => !inA.includes(language) || !inB.includes(language)).flatMap((language) => {
+    const [lacking, other] = inA.includes(language) ? ['B', 'A'] : ['A', 'B'];
+    const people = options.readers && Object.entries(readers).reduce((sum, [wanted, count]) => (resolveLanguage(wanted, either, defaultLanguage) === language ? sum + count : sum), 0);
+    if (people === 0) return [];
+    const who = people === undefined ? 'its readers receive' : people === 1 ? '1 person receives' : `${people} people receive`;
+    return [{ status: 'warning' as const, language, message: `Version ${lacking} is not written in ${language}: ${who} version ${other} and ${people === 1 ? 'takes' : 'take'} no part in the test.` }];
+  });
+  if (inB.length === 0) languages.push({ status: 'failure', language: defaultLanguage, variant: 'b', message: 'Version B is not written. Write what differs from version A, in one language at least.' });
+  else if (inA.length > 0 && !inA.some((language) => inB.includes(language))) languages.push({ status: 'failure', language: defaultLanguage, message: 'No language has both versions, so nobody would take part in the test. Write both in one language at least.' });
+
+  const checks = first.checks.map(({ check, findings }, index): ContentCheck => {
+    const said = new Set(findings.map((one) => JSON.stringify(one)));
+    const all = check === 'languages'
+      ? [...findings.filter((one) => one.status === 'failure' || !inB.includes(one.language)), ...languages]
+      : [...findings, ...second.checks[index]!.findings.filter((one) => !said.has(JSON.stringify(one))).map((one) => ({ ...one, variant: 'b' as const }))];
+    if (check === 'subject' && senderNameB?.trim() === '') all.push({ status: 'failure', language: defaultLanguage, variant: 'b', path: 'senderName', message: 'Version B has no sender name. Write the one to compare.' });
+    return { check, status: worst(all), findings: all };
+  });
+  return { checks, sendable: checks.every((one) => one.status !== 'failure'), templates: { a: first.templates, b: second.templates } };
+}
+
+const worst = (findings: readonly CheckFinding[]): CheckStatus => (findings.some((one) => one.status === 'failure') ? 'failure' : findings.length > 0 ? 'warning' : 'pass');
 
 type Add = (check: ContentCheckName, status: 'warning' | 'failure', message: string, place?: Pick<ContentProblem, 'path'>) => void;
 

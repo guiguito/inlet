@@ -192,9 +192,9 @@ export function slugOf(title: string, fallback: string): string;
 - `CompileContext.linkParams`: applied as links are compiled, in every format. `MessageContent.sender` takes its name from `sender_names[variant]`.
 - `web_version_url` for issues and campaigns: `/e/w/{token}`, a `LinkPurpose` `web` (and its letter in `withoutLinkTokens`), which renders the message's content version, variant and language with `renderForWeb(template)` (create it in `shared/render.ts`): fallbacks or nothing for what is about the reader, `else` branches, no link of one recipient (EM-469). A test's renders its own inline content.
 
-- [ ] **Red:** "freezes two versions with their links, and renders each message from its own"; "a language only A has is rendered from A"; "a sender name of its own on version B"; "link parameters in HTML, text and Markdown links, not in `{untracked}` ones"; "a sending may be stricter than its database, never looser" (database `total`, sending `off`: no tracked address; database `off`, sending `total`: none either); "what Release 10 froze keeps its content version" (same ID when frozen again); "view in browser shows no name, no condition and no link of the reader's".
-- [ ] **Green**, **Whole**, **Record**
-- [ ] **Commit** `Content of two versions, with link parameters and a page to read it on`
+- [x] **Red:** "freezes two versions with their links, and renders each message from its own"; "a language only A has is rendered from A"; "a sender name of its own on version B"; "link parameters in HTML, text and Markdown links, not in `{untracked}` ones"; "a sending may be stricter than its database, never looser" (database `total`, sending `off`: no tracked address; database `off`, sending `total`: none either); "what Release 10 froze keeps its content version" (same ID when frozen again); "view in browser shows no name, no condition and no link of the reader's".
+- [x] **Green**, **Whole**, **Record**
+- [x] **Commit** `Content of two versions, with link parameters and a page to read it on`
 
 ### Task 4: The audience
 
@@ -478,3 +478,12 @@ Each task appends what the next ones build on.
 - **Deleting a newsletter**: its row first, then its list (Task 11). The list alone is refused by PostgreSQL.
 - **A share's channel** goes in `email_page_counters.placement` (Task 14).
 - **Notification kinds**: Task 15 removes `NOT_ANNOUNCED_YET` from `notify-panel.tsx`, the line "Nothing yet" of `docs/API.md`, and renders what has an `email_activity_id`.
+
+### From task 3
+
+- **`freezeContent`** takes `variants: variantsOf(draft.content, draft.test)`, `linkParams: utmOf(draft.links, key)` and `strictest: draft.tracking ?? undefined`, all optional. The same input answers the same ID. A version B that cannot be sent is `content_invalid`, with paths that begin with `b.`.
+- **`preflight`** takes `variants`, `linkParams` and `readers` (people by the contact's language). A finding about version B alone has `variant: 'b'`.
+- **`editionFor(version, variant, language)`** (`outgoing.ts`) says which version a reader gets. Staging (Task 4) must give a person whose language has one version that version, and leave them out of the test: `messageContent` would render it right, but counters read `email_messages.variant`. A message without a variant on a content version that has two is not rendered: after the choice, give the winner's.
+- **A report** joins `email_links` by `variant` too: A and B have links of their own.
+- **`renderForWeb(template, listName?)`** answers as `renderTemplate` does. For the `blocks` format `html` is a whole document with the brand's layout, footer included (Task 11).
+- **`/e/w/`** needs nothing of a sending. `web_version_url` is filled for every message, a welcome message included.

@@ -111,6 +111,11 @@ what was typed and is reported, and the content cannot be sent until it is corre
 | `preferences_url` | Marketing and service messages |
 | `confirm_url` | Confirmations, which must hold it |
 
+`{{web_version_url}}` opens the message as a page. The page is the same for everybody who received that edition, so it can be
+passed on: tags about the reader show their fallback or nothing, a condition about the reader takes its `else`, and links that
+act for one person are left out with their label. It keeps working when the message has been deleted. A click there is not counted
+as a click of the message.
+
 A tag that means nothing in a kind of message is refused rather than sent empty. Tags work in subjects,
 preheaders, texts, addresses, button labels and alternative texts.
 

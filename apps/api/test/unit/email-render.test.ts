@@ -1,7 +1,7 @@
 import { parse, type DefaultTreeAdapterTypes as Tree } from 'parse5';
 import { describe, expect, it } from 'vitest';
 import { contrastRatio } from '@inlet/shared';
-import { alreadySubscribedEdition, compileContent, editionSchema, markdownToBlocks, renderTemplate, RENDERER_VERSION, type Block, type TemplateValues } from '@inlet/shared/email';
+import { alreadySubscribedEdition, compileContent, editionSchema, markdownToBlocks, renderForWeb, renderTemplate, RENDERER_VERSION, type Block, type TemplateValues } from '@inlet/shared/email';
 import { brand, compile, context, edition, LINKS, problems, render, sender, text } from './email-fixtures.js';
 
 /** Every element of a message as a browser sees it. */
@@ -427,5 +427,92 @@ describe('speed', () => {
     const rate = Math.round(count / ((performance.now() - started) / 1_000));
     console.log(`email rendering: ${rate} messages/s of ${Math.round(bytes / count / 1_000)} KB on one core`);
     expect(rate).toBeGreaterThan(1_000);
+  });
+});
+
+describe('EM-606: parameters of links', () => {
+  const linkParams = { utm_source: 'inlet', utm_medium: 'email', utm_campaign: 'spring' };
+  const UTM = 'utm_source=inlet&utm_medium=email&utm_campaign=spring';
+  const utm = UTM.replaceAll('&', '&amp;');
+
+  it('link parameters in HTML, text and Markdown links, not in `{untracked}` ones', () => {
+    const { blocks } = markdownToBlocks('[a](https://a.example/?x=1#top) [b](https://a.example/b){untracked} [c](https://a.example/{{first_name}}?n={{first_name | "you?#"}}#z) [d](https://a.example/?utm_source=own) [e](mailto:a@a.example) [f]({{unsubscribe_url}})\n\n[CTA: Go -> https://a.example/go]\n\n:::html\n<a href="https://a.example/raw?x=1&amp;y=2">r</a> <a data-untracked href="https://a.example/quiet">q</a>\n:::');
+    const value = edition({ blocks });
+    const { html, text } = render(value, { first_name: 'Ada' }, { kind: 'marketing', linkParams });
+    for (const [address, params] of [
+      [`https://a.example/?x=1&${UTM}#top`, true], ['https://a.example/b', false], [`https://a.example/Ada?n=Ada&${UTM}#z`, true], ['https://a.example/?utm_source=own', false],
+      [`https://a.example/go?${UTM}`, true], [`https://a.example/raw?x=1&y=2&${UTM}`, true], ['https://a.example/quiet', false],
+    ] as const) {
+      expect(hrefs(html!), address).toContain(address);
+      expect(text, address).toContain(address);
+      expect(address.includes(UTM)).toBe(params);
+    }
+    expect(hrefs(html!)).toEqual(expect.arrayContaining(['mailto:a@a.example', LINKS.unsubscribe_url]));
+    // A tracked address leads where the message would have.
+    expect(compile(value, { kind: 'marketing', linkParams }).links.filter((one) => one.trackable).map((one) => one.address)).toEqual([
+      `https://a.example/?x=1&${UTM}#top`, 'https://a.example/?utm_source=own', `https://a.example/go?${UTM}`, `https://a.example/raw?x=1&y=2&${UTM}`,
+    ]);
+  });
+
+  it('in the html and text formats, and in a plain part written by hand', () => {
+    const value = edition({ format: 'html', html: `<a href='https://a.example/it"s?x=1&y=2'>a</a> <img src="https://a.example/i.png" alt=""> <a href="https://a.example/it's#z">b</a>`, plainText: 'See https://a.example/p.' });
+    const { html, text } = render(value, {}, { linkParams });
+    expect(hrefs(html!)).toEqual([`https://a.example/it"s?x=1&y=2&${UTM}`, `https://a.example/it's?${UTM}#z`]);
+    expect(html).toContain('src="https://a.example/i.png"');
+    expect(html).toContain(utm);
+    expect(text).toBe(`See https://a.example/p?${UTM}.`);
+    expect(render(edition({ format: 'text', text: '(https://a.example/{{first_name}})' }), { first_name: 'A' }, { linkParams }).text).toContain(`(https://a.example/A?${UTM})`);
+  });
+
+  it('changes nothing without them', () => {
+    expect(compile(text('[a](https://a.example)'), { linkParams: undefined })).toEqual(compile(text('[a](https://a.example)')));
+  });
+});
+
+describe('EM-469: a message as a page', () => {
+  const web = (value: Parameters<typeof compile>[0], listName?: string, over = {}) => {
+    const result = renderForWeb(compile(value, { kind: 'marketing', ...over }), listName);
+    if (!result.ok) throw new Error(JSON.stringify(result.problems));
+    return result.message;
+  };
+
+  it('view in browser shows no name, no condition and no link of the reader’s', () => {
+    const { blocks } = markdownToBlocks([
+      'Hello {{first_name | "you"}}{{last_name}} of {{list_name}}, from {{sender_name}}.',
+      '{% if tag == "vip" %}For VIP{% else %}For all{% endif %} {% if attr.plan != "pro" %}Upgrade{% endif %} {% if not list == "beta" %}Join{% else %}Joined{% endif %} {% if attr.a %}A{% elif sender_name == "Harbour Notes" %}Ours{% endif %}',
+      'Read [**on** the web]({{web_version_url}}) or [the site](https://a.example) and [mine]({{attr.url}}). {{preferences_url}}',
+      '[CTA: Leave -> {{unsubscribe_url}}]',
+    ].join('\n\n'));
+    const { subject, preheader, html, text } = web(edition({ subject: '{{first_name}} news', preheader: 'For {{email}}', blocks }), 'Weekly');
+    expect([subject, preheader]).toEqual(['news', 'For']);
+    const shown = textOf(parse(html!));
+    for (const part of [shown, text]) {
+      for (const one of ['Hello you of Weekly, from Harbour Notes.', 'For all', 'Joined', 'Ours', 'the site', 'mine', '1 Quay Street']) expect(part).toContain(one);
+      for (const one of ['For VIP', 'Upgrade', 'Join ', 'You receive this email', 'Unsubscribe', 'Email preferences']) expect(part).not.toContain(one);
+      expect(part).not.toMatch(/[\uFDD0\uFDD1]/);
+    }
+    expect(shown).not.toMatch(/on the web|Leave/);
+    expect(hrefs(html!).filter((one) => one !== undefined)).toEqual(['https://a.example']);
+    expect(html).toMatch(/<\/body>\n<\/html>\n$/);
+  });
+
+  it('keeps the rest of a document of the team’s own, however its links are written', () => {
+    const { html, text } = web(edition({ format: 'html', html: '<body><p>1 <A class="x>y" HREF=\'{{unsubscribe_url}}\' title=t>gone <b>too</b></A > 2 <a href="https://a.example">kept</a> <map><area href="{{preferences_url}}" alt=""></map> 3 <a href="{{web_version_url}}">never closed {{postal_address}}</p></body>' }));
+    expect(html).toMatch(/^<body><p>1  2 <a {2,}href="https:\/\/a\.example">kept<\/a> <map><area {2,}alt=""><\/map> 3 <a {2,}>never closed 1 Quay Street/);
+    expect(html).toMatch(/<\/p><\/body>$/);
+    expect(`${html}${text}`).not.toMatch(/[\uFDD0\uFDD1]/);
+  });
+
+  it('in the text format, without the lines of the footer that are for its reader', () => {
+    const { html, text } = web(edition({ format: 'text', text: 'Hello {{first_name | "you"}}' }), 'Weekly');
+    expect(html).toBeNull();
+    expect(text).toBe('Hello you\n\n-- \nHarbour Notes\n1 Quay Street\n56000 Vannes\n');
+  });
+
+  it.each(['[a]({{web_version_url}}) ', '{{unsubscribe_url}} {{list_name}} ', '[{{web_version_url}}](https://a.example)'])('takes time proportional to the length of a body of "%s"', (one) => {
+    const template = compile(text(one.repeat(8_000)), { kind: 'marketing' });
+    const before = performance.now();
+    expect(renderForWeb(template, 'Weekly').ok).toBe(true);
+    expect(performance.now() - before).toBeLessThan(1_000);
   });
 });

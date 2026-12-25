@@ -3186,6 +3186,7 @@ GET    /e/u/{token}      the unsubscribe page; changes nothing
 POST   /e/u/{token}      unsubscribes: the button of the page, and `List-Unsubscribe=One-Click` of RFC 8058
 GET    /e/p/{token}      the preference centre          POST: saves what the reader changed
 GET    /e/c/{token}      the page of a confirmation     POST: confirms
+GET    /e/w/{token}      "view in browser": the message without anything of its reader; `410` once a test is deleted
 GET    /e/l/{token}      302 to the address of a tracked link
 GET    /e/o/{token}      the transparent image that counts an opening
 ```

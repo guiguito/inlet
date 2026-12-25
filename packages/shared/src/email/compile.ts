@@ -5,7 +5,7 @@ import { compileHtml, UNKNOWN_RATIO, WIDTH } from './html.js';
 import { compileAddress, compileInline, compilePlain, compilePlainText, type Compiled, type InlineContext } from './inline.js';
 import { languageDirection, resolveLanguage } from './language.js';
 import { escapeHtml, imageParts, linkParts, type LinkBook } from './links.js';
-import { assemble, largestBytes, testRefs, walkParts, type Part } from './parts.js';
+import { assemble, FOOTER_LINE, FOOTER_START, largestBytes, testRefs, walkParts, type Part } from './parts.js';
 import { RENDERER_VERSION, type CompiledTemplate } from './render.js';
 import { CONDITION_DEPTH_MAX, MERGE_TAGS, parseBlockTest, type ContentProblem, type TagContext, type Test } from './tags.js';
 import { wordsFor } from './words.js';
@@ -22,6 +22,8 @@ export interface CompileContext extends TagContext {
   sender: Sender;
   /** Natural sizes of images by address, for those the media library knows: an image is never enlarged. */
   images?: Readonly<Record<string, { width: number; height: number }>> | undefined;
+  /** EM-606: added to the links of the content, in every format. Not to those of the brand, in the footer. */
+  linkParams?: Readonly<Record<string, string>> | undefined;
 }
 
 export interface CompiledContent {
@@ -89,7 +91,7 @@ export function compileContent(edition: Edition, context: CompileContext): Compi
 }
 
 function build(edition: Edition, context: CompileContext, report: LinkBook['report']): CompiledContent {
-  const book: LinkBook = { links: [], report };
+  const book: LinkBook = { links: [], params: context.linkParams, report };
   const plain = { tags: context, book };
   const palette = brandPalette(context.brand.light);
   const use: ImageUse = { count: 0, withoutAlt: 0, height: 0 };
@@ -397,7 +399,7 @@ function layout(edition: Edition, context: CompileContext, body: Part[], foot: P
     `${TABLE} dir="${dir}" style="max-width:${WIDTH}px;margin:0 auto;border-collapse:separate">\n`,
     `<tr><td class="i-sf i-pd" align="${dir === 'rtl' ? 'right' : 'left'}" style="background-color:${light.surface};color:${light.text};border-radius:${RADIUS_PX[brand.cornerRadius]}px;padding:32px ${PADDING}px 16px;font-family:${FONT_STACK[brand.typeface]};font-size:16px;line-height:1.6;word-break:break-word">\n`,
     `<div style="margin:0 0 24px;text-align:${align}">${header}</div>\n`, body, '</td></tr>\n',
-    `<tr><td class="i-mu" align="${align}" style="color:${light.muted};padding:20px ${PADDING}px;font-family:${FONT_STACK[brand.typeface]};font-size:13px;line-height:1.6;text-align:${align};word-break:break-word">\n`, foot, '</td></tr>\n',
+    `<tr>${FOOTER_START} align="${align}" style="color:${light.muted};padding:20px ${PADDING}px;font-family:${FONT_STACK[brand.typeface]};font-size:13px;line-height:1.6;text-align:${align};word-break:break-word">\n`, foot, '</td></tr>\n',
     '</table>\n<!--[if mso]></td></tr></table><![endif]-->\n</td></tr></table>\n</div>\n</body>\n</html>\n',
   );
 }
@@ -450,7 +452,7 @@ function footer(context: CompileContext, palette: Palette): Compiled {
   }
   if (brand.sentWithInlet) say(words.footer.sentWithInlet);
   return {
-    html: join(...html.map((line) => join('<p style="margin:0 0 8px">', line, '</p>\n'))),
+    html: join(...html.map((line) => join(FOOTER_LINE, line, '</p>\n'))),
     text: join('-- \n', ...text.map((line, index) => join(line, index === text.length - 1 ? '\n' : '\n\n'))),
   };
 }

@@ -66,6 +66,7 @@ button:hover{text-decoration:underline;text-underline-offset:.2em}
 a{color:var(--link);text-underline-offset:.2em}
 .end{margin-top:1.75rem}
 .end>a{display:inline-block;padding:.625rem 0}
+.text{white-space:pre-wrap}
 .status{margin:1.25rem 0 0;padding:.875rem 1rem;background:var(--soft);color:var(--on-soft);border-radius:${Math.min(radius, 8)}px;font-weight:600}
 .apart{margin-top:1.75rem;padding-top:1.75rem;border-top:1px solid var(--border)}
 @media (max-width:480px){.page{padding:1.25rem .75rem 2rem}main{padding:1.5rem 1.25rem}form.wide button{width:100%}}`;

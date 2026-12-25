@@ -1,9 +1,9 @@
 import { and, eq } from 'drizzle-orm';
-import type { CheckStatus, Content, ContentCheck, MessageKind } from '@inlet/shared/email';
+import type { CheckStatus, Content, ContentCheck, MessageKind, Variants } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import { emailDomains, type EmailDatabaseRow } from '../../db/schema.js';
 import { gateOf } from './connection-state.js';
-import { checkEmailContent, STREAM_OF_KIND } from './content.js';
+import { checkEmailContent, checkEmailVariants, STREAM_OF_KIND } from './content.js';
 import { quotaLeft } from './delivery.js';
 import { chooseSender, streamConnection } from './messages.js';
 import { bulkObstacles, capabilitiesOf, isSimulated } from './provider-clients.js';
@@ -19,7 +19,7 @@ import { emailPublicUrl, readersCanOpen } from './public-url.js';
 export const DELIVERY_CHECKS = ['connection', 'public_address', 'domain', 'sender'] as const;
 type DeliveryCheck = { check: (typeof DELIVERY_CHECKS)[number]; status: CheckStatus; findings: { status: 'warning' | 'failure'; message: string }[] };
 
-export type PreflightInput = { content: Content; kind: MessageKind; senderId?: string | undefined; brandId?: string | undefined; values?: 'any' | readonly string[] | undefined; /** How many people it is for, when known: decides on quota and DMARC. */ recipients?: number | undefined };
+export type PreflightInput = { content: Content; kind: MessageKind; senderId?: string | undefined; brandId?: string | undefined; values?: 'any' | readonly string[] | undefined; /** How many people it is for, when known: decides on quota and DMARC. */ recipients?: number | undefined; /** EM-617: version B of a test. */ variants?: Variants | undefined; /** How many of them have each language, to say who has no edition, or no part in a test. */ readers?: Readonly<Record<string, number>> | undefined; /** EM-606. */ linkParams?: Readonly<Record<string, string>> | undefined };
 
 /** EM-243. */
 const DMARC_NEEDED_FROM = 1_000;
@@ -64,7 +64,10 @@ export async function preflight(ctx: AppContext, database: EmailDatabaseRow, inp
   }
   if (sender.postalAddress === null && bulk) add('sender', kind === 'marketing' ? 'failure' : 'warning', `The sender ${sender.label} has no postal address${kind === 'marketing' ? ', which the law of many countries requires in marketing messages' : ''}. Add one.`);
 
-  const content = await checkEmailContent(ctx, ctx.db, database, input.content, { kind, senderId: sender.id, brandId: input.brandId, values: input.values });
+  const using = { kind, senderId: sender.id, brandId: input.brandId, values: input.values, linkParams: input.linkParams };
+  const content = input.variants
+    ? await checkEmailVariants(ctx, ctx.db, database, input.content, input.variants, using, input.readers)
+    : await checkEmailContent(ctx, ctx.db, database, input.content, using, input.readers);
   const delivery = DELIVERY_CHECKS.map((check): DeliveryCheck => {
     const findings = found.get(check)!;
     return { check, status: findings.some(({ status }) => status === 'failure') ? 'failure' : findings.length > 0 ? 'warning' : 'pass', findings };

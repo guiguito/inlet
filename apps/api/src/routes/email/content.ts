@@ -73,6 +73,7 @@ export const checksSchema = z
         z.object({
           status: z.enum(['warning', 'failure']),
           language: z.string(),
+          variant: z.literal('b').optional(),
           path: z.string().optional(),
           line: z.int().optional(),
           column: z.int().optional(),

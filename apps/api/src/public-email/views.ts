@@ -18,8 +18,13 @@ export const namesOf = (lists: readonly EmailListRow[], database: EmailDatabaseR
 const page = ({ language, brand }: Look, title: string, body: Html, more: Partial<Page> = {}): Page => ({ language, brand, title, body: html`<h1>${title}</h1>
 ${body}`, ...more });
 
-export const problem = (look: Look, which: 'invalidLink' | 'failed', status: number): Page =>
+export const problem = (look: Look, which: 'invalidLink' | 'notFound' | 'failed', status: number): Page =>
   page(look, look.words.errors[`${which}Title`], html`<p>${look.words.errors[`${which}Body`]}</p>`, { status });
+
+/** A message that has no HTML, as a page. */
+export const plainMessage = (look: Look, { subject, text }: { subject: string; text: string }, language: string): Page =>
+  ({ ...look, title: subject, body: html`<div lang="${language}" dir="${languageDirection(language)}"><h1>${subject}</h1>
+<p class="text">${text}</p></div>` });
 
 /** How long to wait: a minute, or as many as it takes. */
 const waiting = ({ words: { errors }, language }: Look, seconds: number): string => (seconds <= 60 ? errors.tooManyBody : fillWords(errors.tooManyWait, { time: formatMinutes(Math.ceil(seconds / 60), language) }));

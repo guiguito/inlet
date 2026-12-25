@@ -44,11 +44,15 @@ async function databaseRow(db: Db, id: string): Promise<EmailDatabaseRow | null>
   return row ?? null;
 }
 
+/** The database a token names, whose secret it is then checked with. Not believed yet, and PostgreSQL refuses a null character. */
+export async function databaseOf(ctx: AppContext, token: string): Promise<EmailDatabaseRow | null> {
+  const id = databaseOfLinkToken(token);
+  return id && /^eml_\w{1,40}$/.test(id) ? databaseRow(ctx.db, id) : null;
+}
+
 /** What a link of a message leads to, or null when Inlet did not write it for this purpose. */
-export async function openLink(ctx: AppContext, purpose: LinkPurpose, token: string): Promise<OpenLink | null> {
-  const databaseId = databaseOfLinkToken(token);
-  // What a token names is not believed yet, and PostgreSQL refuses a null character.
-  const database = databaseId && /^eml_\w{1,40}$/.test(databaseId) ? await databaseRow(ctx.db, databaseId) : null;
+export async function openLink(ctx: AppContext, purpose: Exclude<LinkPurpose, 'web'>, token: string): Promise<OpenLink | null> {
+  const database = await databaseOf(ctx, token);
   const link = database && readLinkToken(database, purpose, token);
   if (!database || !link) return null;
   const holders = await ctx.db.select().from(emailContacts).where(heldAddress(database.id, link.addressHash));

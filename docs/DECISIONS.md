@@ -8055,3 +8055,12 @@ What the tables leave to say:
 - **A patch is `sendingPatchSchema`**, the fields without their defaults, each replaced whole.
 - **A reserved word as a title becomes `embed-issue`**; a title without a Latin letter takes the caller's fallback.
 - What `segments.ts` called `instantOf` is now `instantOrDay`: `instantOf` reads a local time in a timezone.
+
+### 38.3 Content of two versions, link parameters, and the message as a page
+
+- **One content version holds both versions of a test**, under `a` and `b`. Only A must have the default language; what one version lacks is rendered from the other (`editionFor`), and pre-flight counts its readers. Whatever a sending adds enters the hash only when it is there, so what Release 10 froze keeps its ID, and `RENDERER_VERSION` stays 1: the same content gives the same bytes.
+- **Parameters are added while a link is compiled**, so that a tracked link leads to the address with them and nothing is changed at sending. The links of the brand in the footer are not the content's and are left alone.
+- **The token of `/e/w/` names an edition, not a message**: content version, version of the test, language and list. Everybody who received it has the same address, so a page passed on names nobody, and it outlives the message that retention deletes. *Rejected*: the token of the other links, which holds the contact and the hash of their address. A test has a content of its own, so its token names the message; once that is deleted the page answers `410`, since the link was right and will never work again.
+- **A condition about the reader takes its `else` even when it is negated**: without a reader `attr.plan != "pro"` would hold, and show everybody what was written for some.
+- **A recipient's own link goes with its label**, since "Unsubscribe" that leads nowhere is worse than nothing, and with it the lines of Inlet's footer that say why the message came and how to leave. The sender and the postal address stay. `renderForWeb` finds them in the compiled message: a mark put there by the compiler would change the hash of what is frozen.
+- **The page is the message itself, not in the shell**: its HTML is a whole document. The header `sandbox`, without `allow-same-origin`, `allow-scripts` or `allow-forms`, gives it an origin of its own, and only images load. A message without HTML is shown in the shell of the other pages. Its links are the author's and not the tracked ones, so no reader of the page counts as a click.

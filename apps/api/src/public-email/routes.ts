@@ -21,10 +21,11 @@ import {
 } from './acts.js';
 import { guarded, send } from './page.js';
 import * as views from './views.js';
+import { openWebVersion, sendWebVersion } from './web-version.js';
 
 /**
  * The public addresses of messages (hub 7.1): `/e/u/` unsubscribe, `/e/p/` preference centre, `/e/c/`
- * confirmation, `/e/l/` tracked links and `/e/o/` tracked images. No `GET` changes anything a person decides.
+ * confirmation, `/e/w/` the message as a page, `/e/l/` tracked links and `/e/o/` tracked images. No `GET` changes anything a person decides.
  *
  * Rate limits are in memory only (hub 7.1). Leaving, from either page, the page that offers it, tracked links and images are never refused, since
  * the proxies of mail companies bring many people's from a few addresses; the other pages, and what else is pressed on
@@ -288,6 +289,17 @@ export function publicEmailRoutes(ctx: AppContext): FastifyPluginAsync {
       const { language, words } = wordsFor(contact.language ?? open.confirmation.language ?? database.defaultLanguage);
       const wording = fillWords(words.confirmationPage.body, { list: views.namesOf(await listsConfirmed(ctx.db, open, false), database, language) });
       return confirmationPage(request, reply, open, await confirm(ctx, open, token, { wording, language, pageAddress: emailPublicUrl(ctx, database, '/e/c') }));
+    });
+
+    // --- The message as a page (EM-466, EM-469) --------------------------------------------
+
+    app.get('/e/w/:token', counted, async (request: TokenRequest, reply) => {
+      const open = await openWebVersion(ctx, request.params.token);
+      if (!open) return invalid(request, reply);
+      const { database, list, shown } = open;
+      if (shown?.message.html) return sendWebVersion(reply, shown.message.html, shown.language);
+      const look = await lookOf(request, database, shown?.language ?? null, list);
+      return send(reply, shown ? views.plainMessage(look, shown.message, shown.language) : views.problem(look, 'notFound', 410));
     });
 
     // --- Tracked links and images (EM-250 to EM-255) --------------------------------------

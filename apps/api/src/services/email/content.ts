@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { newId, sanitizeText, utf8Bytes } from '@inlet/shared';
 import {
   checkContent,
+  checkVariants,
   compileContent,
   completeLanguages,
   CONDITION_DEPTH_MAX,
@@ -25,8 +26,10 @@ import {
   type ContentProblem,
   type MessageKind,
   type Sender,
+  type SendingTest,
   type TagValue,
   type TemplateValues,
+  type Variants,
 } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
@@ -99,6 +102,8 @@ export interface CompileWith {
   values?: 'any' | readonly string[] | undefined;
   /** EM-033, of a confirmation: the sender of its list, whose name, reply-to, postal address and brand it shows. Without one, the default of the marketing stream. */
   listSenderId?: string | null | undefined;
+  /** EM-606: what `utmOf` answers for the sending. */
+  linkParams?: Readonly<Record<string, string>> | undefined;
 }
 
 type Compile = Omit<CompileContext, 'language'>;
@@ -155,19 +160,36 @@ export async function compileContext(ctx: AppContext, db: Db, database: EmailDat
     attributes: (await db.select({ key: emailAttributeKeys.key }).from(emailAttributeKeys).where(eq(emailAttributeKeys.emailDatabaseId, database.id))).map(({ key }) => key),
     lists: (await db.select({ key: emailLists.key }).from(emailLists).where(eq(emailLists.emailDatabaseId, database.id))).map(({ key }) => key),
     ...(using.values === undefined ? {} : { values: using.values }),
+    linkParams: using.linkParams,
   };
 }
 
 /** The content rows of EM-440 for a content of this database. */
-export async function checkEmailContent(ctx: AppContext, db: Db, database: EmailDatabaseRow, content: Content, using: CompileWith): Promise<ContentCheckResult & { sender: Sender }> {
+export async function checkEmailContent(ctx: AppContext, db: Db, database: EmailDatabaseRow, content: Content, using: CompileWith, readers?: Readonly<Record<string, number>>): Promise<ContentCheckResult & { sender: Sender }> {
   const context = await compileContext(ctx, db, database, content, using);
-  return { ...checkContent(content, { ...context, defaultLanguage: database.defaultLanguage }), sender: context.sender };
+  return { ...checkContent(content, { ...context, defaultLanguage: database.defaultLanguage, readers }), sender: context.sender };
 }
 
-/** EM-407: every problem with its place, `fr.blocks.0.text` being in the French edition. */
+/** EM-617: version B whole, from what a draft's test says differs: A's content under other subjects, A's under another name, or a content of its own. */
+export function variantsOf(content: Content, test: SendingTest | null): Variants | undefined {
+  if (test === null) return undefined;
+  if (test.what === 'content') return { b: test.b.content };
+  if (test.what === 'sender_name') return { b: content, senderNameB: test.b.senderName };
+  const { subjects } = test.b;
+  return { b: Object.fromEntries(Object.entries(content).flatMap(([language, edition]) => (Object.hasOwn(subjects, language) && subjects[language] !== '' ? [[language, { ...edition, subject: subjects[language]! }]] : []))) };
+}
+
+/** The content rows of EM-440 for both versions of a test; `readers` are how many read each language. */
+export async function checkEmailVariants(ctx: AppContext, db: Db, database: EmailDatabaseRow, content: Content, variants: Variants, using: CompileWith, readers?: Readonly<Record<string, number>>) {
+  const context = await compileContext(ctx, db, database, content, using);
+  const images = { ...context.images, ...(await imageSizes(db, database.id, variants.b)) };
+  return { ...checkVariants(content, variants, { ...context, images, defaultLanguage: database.defaultLanguage, readers }), sender: context.sender };
+}
+
+/** EM-407: every problem with its place, `fr.blocks.0.text` being in the French edition, and `b.fr.blocks.0.text` in version B's. */
 export function contentInvalid(message: string, problems: readonly (ContentProblem | (CheckFinding & { code: string }))[], language?: string) {
   return apiError('content_invalid', message, problems.map((one) => ({
-    path: ['language' in one ? one.language : language, one.path].filter(Boolean).join('.'),
+    path: ['variant' in one ? one.variant : undefined, 'language' in one ? one.language : language, one.path].filter(Boolean).join('.'),
     ...(one.line === undefined ? {} : { line: one.line, column: one.column ?? 1 }),
     code: one.code,
     message: one.message,
@@ -189,11 +211,17 @@ export interface FreezeInput extends CompileWith {
   content: Content;
   /** Of a transactional template alone: what it asks to be counted, in total (EM-250). */
   tracking?: { clicks: boolean; opens: boolean } | undefined;
+  /** EM-617: version B of a test, `content` being A. See `variantsOf`. */
+  variants?: Variants | undefined;
+  /** Of a marketing or service message: the most its sending or newsletter allows, where that is less than the email database does (EM-250). */
+  strictest?: Record<'clicks' | 'opens', EmailDatabaseRow['trackClicks']> | undefined;
 }
 export interface FrozenContent {
   hash: string;
-  compiled: Record<string, CompiledTemplate>;
+  /** By variant, `a` and `b`, or '' without a test. */
+  compiled: Record<string, Record<string, CompiledTemplate>>;
   sender: Sender;
+  senderNames: Record<string, string> | null;
 }
 
 /**
@@ -201,13 +229,21 @@ export interface FrozenContent {
  * all of it. Refused with `content_invalid` when a check of EM-440 fails, since what is frozen is sent.
  */
 export async function compileForFreezing(ctx: AppContext, db: Db, database: EmailDatabaseRow, input: FreezeInput): Promise<FrozenContent> {
-  const { checks, sendable, templates, sender } = await checkEmailContent(ctx, db, database, input.content, input);
+  const { variants, linkParams, strictest } = input;
+  const { checks, sendable, templates, sender } = variants
+    ? await checkEmailVariants(ctx, db, database, input.content, variants, input)
+    : await checkEmailContent(ctx, db, database, input.content, input);
   if (!sendable) throw notSendable(checks);
+  const senderNames = variants?.senderNameB === undefined ? null : { b: variants.senderNameB };
+  // What Release 10 froze has none of the last three, and keeps its hash.
   const hash = sha256(canonicalJson({
     sendingKind: input.sendingKind, sendingId: input.sendingId, renderer: RENDERER_VERSION, defaultLanguage: database.defaultLanguage,
     compiled: templates, sender, tracking: input.tracking ?? null,
+    ...(senderNames ? { senderNames } : {}),
+    ...(linkParams ? { linkParams } : {}),
+    ...(strictest && (strictest.clicks !== 'individual' || strictest.opens !== 'individual') ? { strictest } : {}),
   }));
-  return { hash, compiled: templates, sender };
+  return { hash, compiled: variants ? (templates as Record<'a' | 'b', Record<string, CompiledTemplate>>) : { '': templates as Record<string, CompiledTemplate> }, sender, senderNames };
 }
 
 /** Where `email_links` keeps the image that counts opens, before the links of an edition. */
@@ -216,16 +252,16 @@ export const IMAGE_POSITION = -1;
 /**
  * Stores a frozen content with its links, and answers the ID of its content version: the one there is
  * when the same was frozen before. The way in for whatever publishes or schedules: templates here,
- * confirmation messages, issues and campaigns later. Without variants, so `compiled` has the key ''.
+ * confirmation messages, issues and campaigns.
  */
 export async function freezeContent(ctx: AppContext, tx: Db, database: EmailDatabaseRow, input: FreezeInput): Promise<string> {
-  const { hash, compiled, sender } = await compileForFreezing(ctx, tx, database, input);
+  const { hash, compiled, sender, senderNames } = await compileForFreezing(ctx, tx, database, input);
   const id = newId('emailContentVersion');
   // EM-250: a transactional template asks to be counted, in total. For other messages the settings of the email
-  // database decide when they leave, and `individual` here means that nothing is stricter.
+  // database decide when they leave, and what is here can only make them stricter: `individual` does not.
   const tracking = STREAM_OF_KIND[input.kind] === 'transactional'
     ? { trackClicks: input.tracking?.clicks ? ('total' as const) : ('off' as const), trackOpens: input.tracking?.opens ? ('total' as const) : ('off' as const) }
-    : { trackClicks: 'individual' as const, trackOpens: 'individual' as const };
+    : { trackClicks: input.strictest?.clicks ?? ('individual' as const), trackOpens: input.strictest?.opens ?? ('individual' as const) };
   const [created] = await tx
     .insert(emailContentVersions)
     .values({
@@ -236,9 +272,11 @@ export async function freezeContent(ctx: AppContext, tx: Db, database: EmailData
       hash,
       rendererVersion: RENDERER_VERSION,
       defaultLanguage: database.defaultLanguage,
-      compiled: { '': compiled },
-      valuesRead: [...new Set(Object.values(compiled).flatMap((template) => template.reads))].sort(),
+      compiled,
+      valuesRead: [...new Set(Object.values(compiled).flatMap((editions) => Object.values(editions)).flatMap((template) => template.reads))].sort(),
       sender,
+      senderNames,
+      linkParams: input.linkParams ?? null,
       ...tracking,
     })
     .onConflictDoNothing({ target: [emailContentVersions.emailDatabaseId, emailContentVersions.hash] })
@@ -247,11 +285,11 @@ export async function freezeContent(ctx: AppContext, tx: Db, database: EmailData
     const [same] = await tx.select({ id: emailContentVersions.id }).from(emailContentVersions).where(and(eq(emailContentVersions.emailDatabaseId, database.id), eq(emailContentVersions.hash, hash)));
     return same!.id;
   }
-  const links = Object.entries(compiled).flatMap(([language, template]) => [
+  const links = Object.entries(compiled).flatMap(([variant, editions]) => Object.entries(editions).flatMap(([language, template]) => [
     // The image of EM-251, the same for everybody who reads this edition.
-    ...(tracking.trackOpens === 'off' || template.html === null ? [] : [{ id: newId('emailLink'), contentVersionId: id, language, position: IMAGE_POSITION, url: '', tracked: false }]),
-    ...template.links.map((link, position) => ({ id: newId('emailLink'), contentVersionId: id, language, position, url: link.address, tracked: link.trackable })),
-  ]);
+    ...(tracking.trackOpens === 'off' || template.html === null ? [] : [{ id: newId('emailLink'), contentVersionId: id, language, variant, position: IMAGE_POSITION, url: '', tracked: false }]),
+    ...template.links.map((link, position) => ({ id: newId('emailLink'), contentVersionId: id, language, variant, position, url: link.address, tracked: link.trackable })),
+  ]));
   // A statement takes 65,535 parameters, and a body may hold tens of thousands of links.
   for (let at = 0; at < links.length; at += 5_000) await tx.insert(emailLinks).values(links.slice(at, at + 5_000));
   return id;

@@ -1,11 +1,18 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
 import sharp from 'sharp';
-import { emailActivity, emailBrands, emailContentVersions, emailDatabases, emailLinks, emailSenders, emailTemplates, emailTemplateVersions, storagePurgeQueue } from '../../src/db/schema.js';
-import { freezeContent } from '../../src/services/email/content.js';
+import { emailActivity, emailBrands, emailContentVersions, emailDatabases, emailLinks, emailLists, emailMessages, emailSenders, emailTemplates, emailTemplateVersions, storagePurgeQueue } from '../../src/db/schema.js';
+import { freezeContent, variantsOf, type FreezeInput } from '../../src/services/email/content.js';
+import { preflight } from '../../src/services/email/preflight.js';
+import { linkPath, withoutLinkTokens, writeLinkToken } from '../../src/services/email/public-tokens.js';
+import { canonicalJson, sha256 } from '../../src/lib/crypto.js';
 import { apiError } from '../../src/lib/errors.js';
 import { runPurgeBatch } from '../../src/services/purge.js';
 import { asAdmin, createCredential, createProject, errorCode, withKey } from '../setup/api.js';
+import { TEST_ENCRYPTION_KEYS } from '../setup/config.js';
+import { installFakeProvider, type FakeProvider } from '../setup/fake-provider.js';
+import { connectFake, databaseRow, deliver, messagesOf, stageBulk } from '../setup/mail.js';
+import { visit } from '../setup/public.js';
 import { createHarness, signIn, type Harness } from '../setup/harness.js';
 import { jpeg, oversizedBytes, png } from '../setup/images.js';
 
@@ -34,7 +41,7 @@ describe('email content', () => {
   let call: Call;
 
   beforeAll(async () => {
-    h = await createHarness();
+    h = await createHarness({ INLET_ENCRYPTION_KEY: TEST_ENCRYPTION_KEYS[0]! });
   });
   afterAll(() => h.close());
   beforeEach(async () => {
@@ -313,6 +320,175 @@ describe('email content', () => {
       expect(frozen!.valuesRead).toEqual(['confirm_url', 'list_name']);
       const without = { ...input, content: { en: { ...input.content.en, blocks: [{ type: 'text' as const, text: 'No link' }] } } };
       await expect(h.ctx.db.transaction((tx) => freezeContent(h.ctx, tx, email!, without))).rejects.toMatchObject({ code: 'content_invalid' });
+    });
+  });
+
+  describe('a sending, in one version or two (EM-617, EM-606, EM-250, EM-469)', () => {
+    const edition = (subject: string, text = `${subject} [Shop](https://shop.example/a)`) => ({ format: 'blocks' as const, subject, preheader: 'p', blocks: [{ type: 'text' as const, text }] });
+    const base = { kind: 'marketing' as const, sendingKind: 'campaign' as const, sendingId: 'cmp_1' };
+    const test = { sharePercent: 20, splitPercent: 50, choose: 'person' as const };
+    const linkParams = { utm_source: 'inlet', utm_medium: 'email', utm_campaign: 'spring' };
+    const freeze = async (input: Partial<FreezeInput> & Pick<FreezeInput, 'content'>) => freezeContent(h.ctx, h.ctx.db, await databaseRow(h.ctx, id), { ...base, ...input });
+    const frozen = async (version: string) => (await h.ctx.db.select().from(emailContentVersions).where(eq(emailContentVersions.id, version)))[0]!;
+    let turn = 0;
+
+    /** Sends one message for each, and answers them as they left. */
+    async function send(version: string, people: { variant?: string; language?: string }[]) {
+      turn += 1;
+      fake.accepted.length = 0;
+      const { domain } = connected;
+      const { listId } = await stageBulk(h.ctx, id, domain, version, people.length, { prefix: `t${turn}x`, sendingId: `cmp_${turn}`, state: 'pending' });
+      const rows = (await messagesOf(h.ctx, id)).filter((row) => row.sendingId === `cmp_${turn}`);
+      for (const [index, row] of rows.entries()) await h.ctx.db.update(emailMessages).set({ variant: people[index]!.variant ?? null, language: people[index]!.language ?? 'en', state: 'queued' }).where(eq(emailMessages.id, row.id));
+      await deliver(h.ctx);
+      return { listId, messages: rows.map((row) => fake.accepted.find(({ reference }) => reference === row.id)!) };
+    }
+    let fake: FakeProvider;
+    let connected: Awaited<ReturnType<typeof connectFake>>;
+    beforeEach(async () => {
+      fake = installFakeProvider();
+      connected = await connectFake(h.ctx, id);
+    });
+
+    it('freezes two versions with their links, and renders each message from its own', async () => {
+      const content = { en: edition('First'), fr: edition('Premier') };
+      const other = { en: edition('Second', 'Second [Two](https://shop.example/b) [Shop](https://shop.example/a)') };
+      const version = await freeze({ content, variants: variantsOf(content, { what: 'content', b: { content: other }, ...test }) });
+      const row = await frozen(version);
+      expect([Object.keys(row.compiled).sort(), Object.keys(row.compiled['a']!).sort(), Object.keys(row.compiled['b']!), row.senderNames]).toEqual([['a', 'b'], ['en', 'fr'], ['en'], null]);
+      const links = (await h.ctx.db.select().from(emailLinks).where(eq(emailLinks.contentVersionId, version))).filter(({ tracked }) => tracked);
+      expect(links.map((one) => `${one.variant} ${one.language} ${one.url}`).sort()).toEqual(['a en https://shop.example/a', 'a fr https://shop.example/a', 'b en https://shop.example/a', 'b en https://shop.example/b']);
+      expect(await freeze({ content, variants: { b: other } })).toBe(version);
+      expect(await freeze({ content, variants: { b: { en: edition('Third') } } })).not.toBe(version);
+      const { messages: [a, b] } = await send(version, [{ variant: 'a' }, { variant: 'b' }]);
+      expect([a!.subject, b!.subject]).toEqual(['First', 'Second']);
+      const ids = (text: string) => [...text.matchAll(/\/e\/l\/(\w+)/g)].map(([, one]) => one);
+      const of = (variant: string) => links.filter((one) => one.variant === variant && one.language === 'en').sort((x, y) => x.position - y.position).map((one) => one.id);
+      expect([ids(a!.text), ids(b!.text)]).toEqual([of('a'), of('b')]);
+    });
+
+    it('a language only A has is rendered from A', async () => {
+      const content = { en: edition('First'), fr: edition('Premier') };
+      const version = await freeze({ content, variants: variantsOf(content, { what: 'subject', b: { subjects: { en: 'Second', fr: '' } }, ...test }) });
+      const { messages } = await send(version, [{ variant: 'b', language: 'fr-CA' }, { variant: 'b', language: 'de' }, { variant: 'a', language: 'fr' }]);
+      expect(messages.map((one) => one.subject)).toEqual(['Premier', 'Second', 'Premier']);
+      const [french] = (await h.ctx.db.select().from(emailLinks).where(eq(emailLinks.contentVersionId, version))).filter((one) => one.language === 'fr' && one.tracked);
+      expect(messages[0]!.text).toContain(`/e/l/${french!.id}`);
+    });
+
+    it('a sender name of its own on version B', async () => {
+      const content = { en: edition('News', 'From {{sender_name}}') };
+      const version = await freeze({ content, variants: variantsOf(content, { what: 'sender_name', b: { senderName: 'Ada of Harbour' }, ...test }) });
+      expect((await frozen(version)).senderNames).toEqual({ b: 'Ada of Harbour' });
+      const { messages: [a, b] } = await send(version, [{ variant: 'a' }, { variant: 'b' }]);
+      expect([a!.from.name, b!.from.name]).toEqual(['Harbour', 'Ada of Harbour']);
+      expect(b!.from.address).toBe(a!.from.address);
+      expect([a!.text.includes('From Harbour'), b!.text.includes('From Ada of Harbour')]).toEqual([true, true]);
+      await expect(freeze({ content, variants: { b: content, senderNameB: '' } })).rejects.toMatchObject({ code: 'content_invalid', details: [{ path: 'b.en.senderName' }] });
+      await expect(freeze({ content, variants: { b: {} } })).rejects.toMatchObject({ code: 'content_invalid' });
+    });
+
+    it('a sending may be stricter than its database, never looser', async () => {
+      const content = { en: edition('News') };
+      const settings = (clicks: 'off' | 'total' | 'individual', opens = clicks) => h.ctx.db.update(emailDatabases).set({ trackClicks: clicks, trackOpens: opens }).where(eq(emailDatabases.id, id));
+      const tracked = async (strictest: FreezeInput['strictest']) => {
+        const { messages: [message] } = await send(await freeze({ content, strictest }), [{}]);
+        return [/\/e\/l\//.test(message!.html!), /\/e\/o\//.test(message!.html!)];
+      };
+      await settings('total');
+      expect(await tracked({ clicks: 'off', opens: 'off' })).toEqual([false, false]);
+      expect(await tracked({ clicks: 'total', opens: 'off' })).toEqual([true, false]);
+      expect(await tracked(undefined)).toEqual([true, true]);
+      await settings('off');
+      expect(await tracked({ clicks: 'total', opens: 'total' })).toEqual([false, false]);
+      expect(await tracked({ clicks: 'individual', opens: 'individual' })).toEqual([false, false]);
+    });
+
+    it('adds the parameters of the sending to what a tracked link leads to, and freezes them (EM-606)', async () => {
+      const version = await freeze({ content: { en: edition('News') }, linkParams });
+      expect((await frozen(version)).linkParams).toEqual(linkParams);
+      const { messages: [message] } = await send(version, [{}]);
+      const [link] = /\/e\/l\/\w+/.exec(message!.text)!;
+      expect((await visit(h.app, link)).headers.location).toBe('https://shop.example/a?utm_source=inlet&utm_medium=email&utm_campaign=spring');
+    });
+
+    it('what Release 10 froze keeps its content version', async () => {
+      const content = { en: edition('News') };
+      const version = await freeze({ content });
+      const { hash, compiled, sender, rendererVersion, senderNames, linkParams: params } = await frozen(version);
+      // The formula of Release 10, written out: it is on servers that hold messages.
+      expect(hash).toBe(sha256(canonicalJson({ sendingKind: 'campaign', sendingId: 'cmp_1', renderer: 1, defaultLanguage: 'en', compiled: compiled[''], sender, tracking: null })));
+      expect([rendererVersion, senderNames, params]).toEqual([1, null, null]);
+      expect(await freeze({ content, strictest: { clicks: 'individual', opens: 'individual' }, variants: variantsOf(content, null), linkParams: undefined })).toBe(version);
+      const others = await Promise.all([freeze({ content, strictest: { clicks: 'total', opens: 'individual' } }), freeze({ content, linkParams }), freeze({ content, variants: { b: content } }), freeze({ content, variants: { b: content, senderNameB: 'B' } })]);
+      expect(new Set([version, ...others]).size).toBe(5);
+    });
+
+    it('view in browser shows no name, no condition and no link of the reader’s', async () => {
+      const text = 'Hello {{first_name | "you"}} of {{list_name}}{% if first_name %} KNOWN{% else %} ANYBODY{% endif %} [Shop](https://shop.example/a) [Read on the web]({{web_version_url}}) [Leave]({{unsubscribe_url}})';
+      const content = { en: edition('For {{first_name | "you"}}', text), fr: edition('Pour vous', text) };
+      const version = await freeze({ content, variants: { b: { en: edition('Second', text) } } });
+      const { listId, messages: [a, b, other] } = await send(version, [{ variant: 'a', language: 'fr' }, { variant: 'b' }, { variant: 'b' }]);
+      expect(b!.text).toContain('KNOWN');
+      const pathOf = (message: { text: string }) => /\/e\/w\/[\w.-]+/.exec(message.text)![0];
+      // The same for everybody who received this edition, so that it names nobody when it is passed on.
+      expect([pathOf(b!) === pathOf(other!), pathOf(a!) === pathOf(b!)]).toEqual([true, false]);
+
+      const events = async () => (await h.ctx.db.execute(sql`select 1 from email_message_events where type in ('clicked', 'opened')`)).rows.length;
+      const page = await visit(h.app, pathOf(b!));
+      expect(page.statusCode, page.body).toBe(200);
+      for (const one of ['Second', 'Hello you of Product updates ANYBODY', 'href="https://shop.example/a"', '1 Quay Street']) expect(page.body).toContain(one);
+      expect(page.body).not.toMatch(/KNOWN|P\d|@example\.com|\/e\/|Leave|Read on the web|Unsubscribe|<script|<form/);
+      expect((await visit(h.app, pathOf(a!))).body).toContain('<title>Pour vous</title>');
+      expect(await events()).toBe(0);
+
+      expect(page.headers).toMatchObject({ 'cache-control': expect.stringContaining('no-store'), 'referrer-policy': 'no-referrer', 'x-robots-tag': 'noindex, nofollow', 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'content-language': 'en' });
+      expect(page.headers['set-cookie']).toBeUndefined();
+      const policy = String(page.headers['content-security-policy']).split('; ');
+      expect(policy).toEqual(expect.arrayContaining(["default-src 'none'", "form-action 'none'", "frame-ancestors 'none'", 'sandbox allow-popups allow-popups-to-escape-sandbox']));
+      expect(policy.join()).not.toMatch(/script|allow-same-origin|allow-forms/);
+
+      // No token of another purpose opens it, nor it another page.
+      const database = await databaseRow(h.ctx, id);
+      const token = pathOf(b!).slice('/e/w/'.length);
+      const leaving = writeLinkToken(database, 'unsubscribe', { contactId: null, addressHash: 'x', listId, sendingId: null, messageId: null, test: false });
+      for (const url of [`/e/w/${leaving}`, `/e/w/${token}x`, '/e/w/nonsense', `/e/u/${token}`, `/e/p/${token}`, linkPath('confirm', token)]) expect((await visit(h.app, url)).statusCode, url).toBe(404);
+
+      // Retention deletes the message, and the page stays; a deleted list has no name any more.
+      await h.ctx.db.delete(emailMessages).where(eq(emailMessages.emailDatabaseId, id));
+      await h.ctx.db.delete(emailLists).where(eq(emailLists.id, listId));
+      const later = await visit(h.app, pathOf(b!));
+      expect([later.statusCode, later.body.includes('Hello you of  ANYBODY')]).toEqual([200, true]);
+    });
+
+    it('shows a test from its own content, a text as a page of the brand, and 410 once the content is gone', async () => {
+      const text = 'Hi {{first_name | "you"}} <b> of {{list_name}}\n{{web_version_url}}';
+      const queued = await call('POST', '/tests', { to: ['ada@example.com'], kind: 'marketing', content: { en: { format: 'text', subject: 'A <b> test', preheader: '', text } }, contact: { firstName: 'Ada' } });
+      expect(queued.statusCode, queued.body).toBeLessThan(300);
+      fake.accepted.length = 0;
+      await deliver(h.ctx);
+      const [message] = fake.accepted;
+      const url = /\/e\/w\/[\w.-]+/.exec(message!.text)![0];
+      const page = await visit(h.app, url);
+      expect([page.statusCode, page.headers['x-robots-tag']]).toEqual([200, 'noindex, nofollow']);
+      for (const one of ['<h1>A &lt;b&gt; test</h1>', 'Hi you &lt;b&gt; of Product updates', '<html lang="en"']) expect(page.body).toContain(one);
+      expect(page.body).not.toMatch(/Ada|ada@|\/e\//);
+      await h.ctx.db.delete(emailMessages).where(eq(emailMessages.emailDatabaseId, id));
+      const gone = await visit(h.app, url);
+      expect([gone.statusCode, gone.headers['x-robots-tag'], gone.body.includes('This page does not exist.')]).toEqual([410, 'noindex, nofollow', true]);
+    });
+
+    it('pre-flight reads both versions, and names the language that takes no part in the test with its readers', async () => {
+      const content = { en: edition('First'), fr: edition('Premier') };
+      const database = await databaseRow(h.ctx, id);
+      const run = (b: FreezeInput['content']) => preflight(h.ctx, database, { kind: 'marketing', content, variants: { b }, readers: { en: 30, 'fr-CA': 12 }, linkParams });
+      const of = async (b: FreezeInput['content'], check: string) => (await run(b)).checks.find((one) => one.check === check)!;
+      expect(await of({ en: edition('Second') }, 'languages')).toEqual({ check: 'languages', status: 'warning', findings: [{ status: 'warning', language: 'fr', message: 'Version B is not written in fr: 12 people receive version A and take no part in the test.' }] });
+      expect(await of({ en: edition('Second', '{{attr.none}}') }, 'tags')).toMatchObject({ status: 'failure', findings: [{ variant: 'b', language: 'en', path: 'blocks.0.text' }] });
+    });
+
+    it('leaves the token of the page out of what a provider says', () => {
+      expect(withoutLinkTokens('see https://x.example/e/w/abc.def-g, refused')).toBe('see https://x.example/e/w/…, refused');
     });
   });
 

@@ -49827,6 +49827,12 @@
                                 "language": {
                                   "type": "string"
                                 },
+                                "variant": {
+                                  "type": "string",
+                                  "enum": [
+                                    "b"
+                                  ]
+                                },
                                 "path": {
                                   "type": "string"
                                 },
@@ -50205,6 +50211,12 @@
                                 "language": {
                                   "type": "string"
                                 },
+                                "variant": {
+                                  "type": "string",
+                                  "enum": [
+                                    "b"
+                                  ]
+                                },
                                 "path": {
                                   "type": "string"
                                 },
@@ -50502,6 +50514,12 @@
                                 },
                                 "language": {
                                   "type": "string"
+                                },
+                                "variant": {
+                                  "type": "string",
+                                  "enum": [
+                                    "b"
+                                  ]
                                 },
                                 "path": {
                                   "type": "string"
@@ -55679,6 +55697,12 @@
                                 "language": {
                                   "type": "string"
                                 },
+                                "variant": {
+                                  "type": "string",
+                                  "enum": [
+                                    "b"
+                                  ]
+                                },
                                 "path": {
                                   "type": "string"
                                 },
@@ -57462,6 +57486,12 @@
                                 "language": {
                                   "type": "string"
                                 },
+                                "variant": {
+                                  "type": "string",
+                                  "enum": [
+                                    "b"
+                                  ]
+                                },
                                 "path": {
                                   "type": "string"
                                 },
@@ -57871,6 +57901,12 @@
                                 },
                                 "language": {
                                   "type": "string"
+                                },
+                                "variant": {
+                                  "type": "string",
+                                  "enum": [
+                                    "b"
+                                  ]
                                 },
                                 "path": {
                                   "type": "string"
@@ -58452,6 +58488,12 @@
                                 "language": {
                                   "type": "string"
                                 },
+                                "variant": {
+                                  "type": "string",
+                                  "enum": [
+                                    "b"
+                                  ]
+                                },
                                 "path": {
                                   "type": "string"
                                 },
@@ -58996,6 +59038,12 @@
                                     },
                                     "language": {
                                       "type": "string"
+                                    },
+                                    "variant": {
+                                      "type": "string",
+                                      "enum": [
+                                        "b"
+                                      ]
                                     },
                                     "path": {
                                       "type": "string"
@@ -59996,6 +60044,12 @@
                                     },
                                     "language": {
                                       "type": "string"
+                                    },
+                                    "variant": {
+                                      "type": "string",
+                                      "enum": [
+                                        "b"
+                                      ]
                                     },
                                     "path": {
                                       "type": "string"
