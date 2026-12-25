@@ -24,6 +24,18 @@ export const tr: Words = {
     invalidAddress: 'Eksiksiz bir e-posta adresi girin, örneğin ada@example.com.',
     leaveEmpty: 'Bu alanı boş bırakın',
   },
+  readerPage: {
+    readingTime: 'Okuma süresi: {time}',
+    corrected: 'Düzeltme tarihi: {date}',
+    preview: 'Bu bir ön izlemedir. Yalnızca ekibinizin üyeleri açabilir.',
+    otherLanguages: 'Bu sayıyı başka bir dilde okuyun',
+    cardText: 'Sonraki sayıları e-postayla alın.',
+    share: 'Bu sayıyı paylaşın',
+    copyLink: 'Bağlantıyı kopyala',
+    copied: 'Bağlantı kopyalandı.',
+    byEmail: 'E-postayla',
+    moreIssues: 'Diğer sayılar',
+  },
   confirmationMessage: {
     subject: '{list} aboneliğinizi onaylayın',
     body: '{list} e-postalarını almak istediğinizi onaylamak için düğmeye basın.',

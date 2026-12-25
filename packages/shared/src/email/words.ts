@@ -59,6 +59,23 @@ export interface Words {
     /** Beside the field that only programs fill, for whoever sees the page without its style. */
     leaveEmpty: string;
   };
+  /** EM-466 to EM-468: an issue on the web. The title of its cards is the headline of the subscribe page, and their button its button. */
+  readerPage: {
+    /** `{time}`: "5 minutes". */
+    readingTime: string;
+    /** `{date}`. */
+    corrected: string;
+    /** To a signed-in member, above an issue that nobody else can open (EM-467). */
+    preview: string;
+    /** The name of a list of languages, for a screen reader. */
+    otherLanguages: string;
+    cardText: string;
+    share: string;
+    copyLink: string;
+    copied: string;
+    byEmail: string;
+    moreIssues: string;
+  };
   /** The message of EM-464, until the team writes its own. */
   confirmationMessage: {
     /** `{list}`. */

@@ -24,6 +24,18 @@ export const sv: Words = {
     invalidAddress: 'Ange en fullständig e-postadress, till exempel ada@example.com.',
     leaveEmpty: 'Lämna det här fältet tomt',
   },
+  readerPage: {
+    readingTime: 'Lästid: {time}',
+    corrected: 'Rättat den {date}',
+    preview: 'Det här är en förhandsvisning. Bara medlemmar i ditt team kan öppna den.',
+    otherLanguages: 'Läs det här numret på ett annat språk',
+    cardText: 'Få de kommande numren via e-post.',
+    share: 'Dela det här numret',
+    copyLink: 'Kopiera länken',
+    copied: 'Länken är kopierad.',
+    byEmail: 'Via e-post',
+    moreIssues: 'Fler nummer',
+  },
   confirmationMessage: {
     subject: 'Bekräfta din prenumeration på {list}',
     body: 'Tryck på knappen för att bekräfta att du vill få {list}.',

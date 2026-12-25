@@ -24,6 +24,18 @@ export const es: Words = {
     invalidAddress: 'Indique una dirección de correo completa, como ada@example.com.',
     leaveEmpty: 'Deje este campo vacío',
   },
+  readerPage: {
+    readingTime: 'Tiempo de lectura: {time}',
+    corrected: 'Corregido el {date}',
+    preview: 'Esta es una vista previa. Solo los miembros de su equipo pueden abrirla.',
+    otherLanguages: 'Leer este número en otro idioma',
+    cardText: 'Reciba los próximos números por correo electrónico.',
+    share: 'Compartir este número',
+    copyLink: 'Copiar el enlace',
+    copied: 'El enlace está copiado.',
+    byEmail: 'Por correo electrónico',
+    moreIssues: 'Otros números',
+  },
   confirmationMessage: {
     subject: 'Confirme su suscripción a {list}',
     body: 'Pulse el botón para confirmar que desea recibir {list}.',

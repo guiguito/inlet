@@ -24,6 +24,18 @@ export const nl: Words = {
     invalidAddress: 'Geef een volledig e-mailadres op, zoals ada@example.com.',
     leaveEmpty: 'Laat dit veld leeg',
   },
+  readerPage: {
+    readingTime: 'Leestijd: {time}',
+    corrected: 'Gecorrigeerd op {date}',
+    preview: 'Dit is een voorbeeld. Alleen leden van uw team kunnen het openen.',
+    otherLanguages: 'Deze editie in een andere taal lezen',
+    cardText: 'Ontvang de volgende edities per e-mail.',
+    share: 'Deze editie delen',
+    copyLink: 'Link kopiëren',
+    copied: 'De link is gekopieerd.',
+    byEmail: 'Per e-mail',
+    moreIssues: 'Meer edities',
+  },
   confirmationMessage: {
     subject: 'Bevestig uw aanmelding voor {list}',
     body: 'Druk op de knop om te bevestigen dat u {list} wilt ontvangen.',

@@ -571,8 +571,10 @@ describe('the subscribe page of a newsletter', () => {
     const titles = async (path = PAGE) => [...(await page(path)).body.matchAll(/Issue &lt;(\d)&gt;/g)].map(([, number]) => Number(number));
     expect(await titles()).toEqual([7, 6, 5, 4, 3, 2]);
     expect((await page()).body).not.toMatch(/Readers:|A draft|A secret/);
-    // The reader is of Task 14: until then no title leads to a page that is not there.
-    expect((await page()).body).not.toContain('href="/n/');
+    // Each leads to its page, while the reader is on.
+    expect((await page()).body).toContain('<li><a href="/n/harbour-notes/issue-7"><b>Issue &lt;7&gt;</b></a>');
+    await change({ pages: { reader: false } });
+    expect([await titles(), (await page()).body.includes('href="/n/harbour-notes/issue')]).toEqual([[7, 6, 5, 4, 3, 2], false]);
     expect(await titles(`${PAGE}/embed`)).toEqual([]);
     await change({ pages: { readerCount: true, latestIssues: false } });
     expect((await page()).body).toContain('Readers: <bdi>2</bdi>');

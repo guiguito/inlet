@@ -24,6 +24,18 @@ export const hi: Words = {
     invalidAddress: 'पूरा ईमेल पता लिखें, जैसे ada@example.com।',
     leaveEmpty: 'इस फ़ील्ड को खाली छोड़ दें',
   },
+  readerPage: {
+    readingTime: 'पढ़ने का समय: {time}',
+    corrected: '{date} को सुधारा गया',
+    preview: 'यह एक पूर्वावलोकन है। इसे केवल आपकी टीम के सदस्य खोल सकते हैं।',
+    otherLanguages: 'यह अंक किसी दूसरी भाषा में पढ़ें',
+    cardText: 'अगले अंक ईमेल से पाएँ।',
+    share: 'यह अंक साझा करें',
+    copyLink: 'लिंक कॉपी करें',
+    copied: 'लिंक कॉपी हो गया है।',
+    byEmail: 'ईमेल से',
+    moreIssues: 'और अंक',
+  },
   confirmationMessage: {
     subject: '{list} की सदस्यता की पुष्टि करें',
     body: '{list} पाने की इच्छा की पुष्टि के लिए बटन दबाएँ।',

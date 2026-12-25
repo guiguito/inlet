@@ -12,6 +12,7 @@ import { guarded } from './page.js';
 /**
  * "View in browser" (EM-466, EM-469): the edition a message was rendered from, without anything of its reader. Its links lead
  * where their author wrote, not through `/e/l/`, so that reading here counts as no click of the message.
+ * Whoever holds the message opens it, though the issue is private or the archive is off: who else may read an issue is asked in `services/email/issues.ts`.
  */
 
 export type OpenWebVersion = {

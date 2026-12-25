@@ -205,6 +205,7 @@ CREATE TABLE "email_welcomed" (
 ALTER TABLE "analytics_pending_erasures" ADD COLUMN "credential_id" text;--> statement-breakpoint
 ALTER TABLE "notification_deliveries" ADD COLUMN "email_activity_id" integer;--> statement-breakpoint
 ALTER TABLE "email_confirmations" ADD COLUMN "tracking_wording" text;--> statement-breakpoint
+ALTER TABLE "email_confirmations" ADD COLUMN "issue_id" text;--> statement-breakpoint
 ALTER TABLE "email_content_versions" ADD COLUMN "sender_names" jsonb;--> statement-breakpoint
 ALTER TABLE "email_content_versions" ADD COLUMN "link_params" jsonb;--> statement-breakpoint
 ALTER TABLE "email_databases" ADD COLUMN "cap_messages" integer;--> statement-breakpoint

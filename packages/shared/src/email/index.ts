@@ -16,7 +16,7 @@ export {
   type ContentProblem, type MergeTag, type MessageKind, type ProblemCode, type Scalar, type TagContext, type TagValue, type Test,
 } from './tags.js';
 export type { Part } from './parts.js';
-export { escapeHtml, type TemplateLink } from './links.js';
+export { escapeHtml, safeAddress, type TemplateLink } from './links.js';
 export { articleStyle, compileContent, type CompileContext, type CompiledContent, type CompileResult, type ImageUse } from './compile.js';
 export * from './render.js';
 export * from './check.js';

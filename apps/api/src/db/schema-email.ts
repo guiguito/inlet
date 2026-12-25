@@ -547,6 +547,8 @@ export const emailConfirmations = pgTable(
     pageAddress: text('page_address'),
     /** EM-463: the words of the box for individual tracking that was ticked with the request, to ask the person themselves beside them. */
     trackingWording: text('tracking_wording'),
+    /** EM-480: the issue whose page led here, for its figures. Without a foreign key: a deleted issue leaves it. */
+    issueId: text('issue_id'),
     requestedAt: timestamp('requested_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
@@ -1759,7 +1761,7 @@ export const emailPageCounters = pgTable(
     /** Empty for a page of no issue. */
     issueId: text('issue_id').notNull().default(''),
     language: text('language').notNull(),
-    /** Where on the pages. Of a share, its channel too. */
+    /** The page that was opened, what was pressed, or, of a share, its channel: `share_x`. */
     placement: text('placement').notNull(),
     /** The referring host, or `ref`. */
     referrer: text('referrer').notNull().default(''),

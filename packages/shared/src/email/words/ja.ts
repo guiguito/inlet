@@ -24,6 +24,18 @@ export const ja: Words = {
     invalidAddress: 'メールアドレスを正しく入力してください（例：ada@example.com）。',
     leaveEmpty: 'この欄は空欄のままにしてください',
   },
+  readerPage: {
+    readingTime: '読了時間：{time}',
+    corrected: '{date}に訂正',
+    preview: 'これはプレビューです。開けるのはチームのメンバーだけです。',
+    otherLanguages: 'この号を別の言語で読む',
+    cardText: '次の号からメールでお届けします。',
+    share: 'この号を共有する',
+    copyLink: 'リンクをコピー',
+    copied: 'リンクをコピーしました。',
+    byEmail: 'メールで送る',
+    moreIssues: 'ほかの号',
+  },
   confirmationMessage: {
     subject: '{list}の登録を確認してください',
     body: '{list}の受信を希望される場合は、ボタンを押して登録を確定してください。',

@@ -3,11 +3,12 @@ import { z } from 'zod';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { BRANDING_LIMITS, EMBEDDING_MODES, originSchema, sanitizeText } from '@inlet/shared';
 import {
-  languageSchema, newsletterAsksPatchSchema, newsletterAsksSchema, newsletterPagesPatchSchema, newsletterPagesSchema, newsletterSlugSchema, newsletterWordsByLanguageSchema, newsletterWordsSchema, timezoneSchema,
+  languageSchema, newsletterAsksPatchSchema, newsletterAsksSchema, newsletterPagesPatchSchema, newsletterPagesSchema, newsletterSlugSchema, newsletterWordsByLanguageSchema, newsletterWordsSchema, SHARE_CHANNELS, timezoneSchema,
 } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import { requireEmailDatabase } from '../../services/access.js';
 import { createNewsletter, deleteNewsletter, listNewsletters, newsletterImpact, proposeSlug, readNewsletter, saveNewsletter } from '../../services/email/newsletters.js';
+import { NEWSLETTER_REPORT_DAYS, readNewsletterReport } from '../../services/email/page-figures.js';
 import { requireManagementPrincipal } from '../../services/principal.js';
 import { databaseIdParam, errorsFor } from '../schemas.js';
 
@@ -44,6 +45,36 @@ const newsletterSchema = z.object({
   revision: z.int().describe('EM-405: send it back with a save.'),
   createdAt: z.date(),
   updatedAt: z.date(),
+});
+
+const counts = z.object({
+  views: z.int(),
+  presses: z.int().describe('Of the buttons of an issue that lead to the form.'),
+  buttonPresses: z.int().describe('Of your own button.'),
+  shares: z.int(),
+  signUps: z.int().describe('Forms sent with an address, whoever it belongs to.'),
+  confirmed: z.int().describe('Subscriptions that began: at once, or once confirmed where the list asks for it. The conversions.'),
+});
+const reportSchema = z.object({
+  newsletterId: z.string(),
+  days: z.int(),
+  range: z.object({ from: z.string(), to: z.string(), timezone: z.string() }).describe('Calendar days of the email database, today included.'),
+  readers: z.object({
+    now: z.int(), gained: z.int(), lost: z.int(),
+    days: z.array(z.object({ day: z.string(), gained: z.int(), lost: z.int() })).describe('Those on which something changed.'),
+    languages: z.array(z.object({ language: z.string().nullable().describe('Null: not known.'), readers: z.int() })),
+  }),
+  pages: z.object({
+    total: counts,
+    days: z.array(counts.extend({ day: z.string() })),
+    placements: z.array(counts.extend({ placement: z.string().describe('A page (`subscribe_page`, `embed`, `reader`), what led from an issue to the form (`subscribe_button`, `middle_card`, `end_card`), `own_button`, or `form`, a form of another site.') })),
+    shares: z.array(z.object({ channel: z.enum(SHARE_CHANNELS), shares: z.int() })),
+    referrers: z.array(z.object({ referrer: z.string().describe('The `ref` of the address, else the host that led there.'), views: z.int(), signUps: z.int() })).describe('The 50 that brought most views.'),
+  }).describe('EM-480: events and never people. Views and sign-ups are counted by the server, the rest by the script of an issue.'),
+  issues: z.array(z.object({
+    id: z.string(), name: z.string().nullable().describe('Null once it is deleted.'), pages: counts,
+    mail: z.object({ recipients: z.int(), delivered: z.int(), clicks: z.int().nullable(), unsubscribed: z.int() }).nullable().describe('Since it was sent, whatever the range. Null for one that no message left of.'),
+  })).describe('Of the 100 newest, those that were sent, and those whose page brought somebody in the range.'),
 });
 
 const fields = {
@@ -120,6 +151,17 @@ export function emailNewsletterRoutes(ctx: AppContext): FastifyPluginAsyncZod {
         const { revision, ...patch } = request.body;
         return saveNewsletter(ctx, database, principal, request.params.newsletterId, revision, patch);
       },
+    );
+
+    app.get(
+      `${base}/:newsletterId/report`,
+      {
+        schema: {
+          tags, summary: 'What the pages and the issues of a newsletter brought', description: 'EM-481. Viewer or above. Its readers, the figures of its public pages from views to confirmed subscriptions, by placement, by issue and by where visitors came from, and what each issue did by mail.',
+          params, querystring: z.object({ days: z.enum(['7', '30', '90', '365']).default('30') }), response: { 200: reportSchema, ...errorsFor(400, 401, 403, 404) },
+        },
+      },
+      async (request) => readNewsletterReport(ctx, (await access(request, 'viewer')).database, request.params.newsletterId, NEWSLETTER_REPORT_DAYS.find((days) => String(days) === request.query.days)!),
     );
 
     app.get(

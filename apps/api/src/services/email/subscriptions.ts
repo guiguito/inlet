@@ -14,6 +14,7 @@ import { apiError } from '../../lib/errors.js';
 import { recordConsent, type Proof } from './consent.js';
 import { announce, countDay, lockAddress } from './contacts-transaction.js';
 import { welcomeListener } from './list-welcome.js';
+import { conversionListener } from './page-figures.js';
 import { requestConfirmation } from './subscriptions-confirmation.js';
 import { addressHash, endSuppression, lockHolders, optOutsOf, putInForce, SUPPRESSION_REASONS, writeSuppression } from './suppressions.js';
 import { subscriptionEvent } from './webhook-events.js';
@@ -47,8 +48,8 @@ export type SubscriptionChange = People & {
 };
 
 /**
- * What else happens when a subscription changes, in its transaction: outbound webhooks (EM-131) and
- * the welcome message (EM-465). Flows (Release 12) add their function here.
+ * What else happens when a subscription changes, in its transaction: outbound webhooks (EM-131),
+ * the welcome message (EM-465), and the figures of the page that brought them (EM-480). Flows (Release 12) add their function here.
  */
 export const subscriptionListeners: ((tx: Db, change: SubscriptionChange) => Promise<void>)[] = [
   async (tx, change) => {
@@ -56,6 +57,7 @@ export const subscriptionListeners: ((tx: Db, change: SubscriptionChange) => Pro
     if (event) announce(tx, change.database.id, event);
   },
   (tx, change) => welcomeListener(tx, change),
+  (tx, change) => conversionListener(tx, change),
 ];
 
 const stateOf = async (tx: Db, contactId: string, listId: string): Promise<SubscriptionState | null> => {

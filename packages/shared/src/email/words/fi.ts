@@ -24,6 +24,18 @@ export const fi: Words = {
     invalidAddress: 'Anna täydellinen sähköpostiosoite, esimerkiksi ada@example.com.',
     leaveEmpty: 'Jätä tämä kenttä tyhjäksi',
   },
+  readerPage: {
+    readingTime: 'Lukuaika: {time}',
+    corrected: 'Korjattu: {date}',
+    preview: 'Tämä on esikatselu. Vain tiimisi jäsenet voivat avata sen.',
+    otherLanguages: 'Lue tämä numero toisella kielellä',
+    cardText: 'Saat seuraavat numerot sähköpostiisi.',
+    share: 'Jaa tämä numero',
+    copyLink: 'Kopioi linkki',
+    copied: 'Linkki on kopioitu.',
+    byEmail: 'Sähköpostitse',
+    moreIssues: 'Lisää numeroita',
+  },
   confirmationMessage: {
     subject: 'Vahvista tilauksesi: {list}',
     body: 'Vahvista painikkeella, että haluat vastaanottaa listan {list} viestit.',

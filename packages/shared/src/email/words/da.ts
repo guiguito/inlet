@@ -24,6 +24,18 @@ export const da: Words = {
     invalidAddress: 'Angiv en fuldstændig e-mailadresse, for eksempel ada@example.com.',
     leaveEmpty: 'Lad dette felt være tomt',
   },
+  readerPage: {
+    readingTime: 'Læsetid: {time}',
+    corrected: 'Rettet den {date}',
+    preview: 'Dette er en forhåndsvisning. Kun medlemmer af dit team kan åbne den.',
+    otherLanguages: 'Læs denne udgave på et andet sprog',
+    cardText: 'Få de næste udgaver på e-mail.',
+    share: 'Del denne udgave',
+    copyLink: 'Kopiér linket',
+    copied: 'Linket er kopieret.',
+    byEmail: 'Via e-mail',
+    moreIssues: 'Flere udgaver',
+  },
   confirmationMessage: {
     subject: 'Bekræft dit abonnement på {list}',
     body: 'Tryk på knappen for at bekræfte, at du vil modtage {list}.',

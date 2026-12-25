@@ -24,6 +24,18 @@ export const en: Words = {
     invalidAddress: 'Give a complete email address, such as ada@example.com.',
     leaveEmpty: 'Leave this field empty',
   },
+  readerPage: {
+    readingTime: 'Reading time: {time}',
+    corrected: 'Corrected on {date}',
+    preview: 'This is a preview. Only members of your team can open it.',
+    otherLanguages: 'Read this issue in another language',
+    cardText: 'Receive the next issues by email.',
+    share: 'Share this issue',
+    copyLink: 'Copy the link',
+    copied: 'The link is copied.',
+    byEmail: 'By email',
+    moreIssues: 'More issues',
+  },
   confirmationMessage: {
     subject: 'Confirm your subscription to {list}',
     body: 'Press the button to confirm that you want to receive {list}.',

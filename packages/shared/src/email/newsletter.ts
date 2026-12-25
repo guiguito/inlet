@@ -47,9 +47,21 @@ export const NEWSLETTER_PAGES = {
 /** EM-462, EM-463: what the form asks beside the address. The language is asked when somebody says so: with one language there is nothing to ask. */
 export const NEWSLETTER_ASKS = { firstName: true, language: false, trackingConsent: false };
 
-/** Where a form stands that subscribes, as `/n/{slug}/subscribe?from=` says it (EM-034, EM-480). `form`: on another site, which is also what anything else is taken for. */
-export const SIGN_UP_PLACEMENTS = ['subscribe_page', 'embed', 'form'] as const;
+/** What leads from the reader to the form (EM-468), whose sign-ups say so: in the bar at the top, in the middle and at the end of an issue. */
+export const SUBSCRIBE_PLACEMENTS = ['subscribe_button', 'middle_card', 'end_card'] as const;
+/** Where a form stands that subscribes, or what led to it, as `/n/{slug}/subscribe?from=` says it (EM-034, EM-480). `form`: on another site, which is also what anything else is taken for. */
+export const SIGN_UP_PLACEMENTS = ['subscribe_page', 'embed', 'form', ...SUBSCRIBE_PLACEMENTS] as const;
 export type SignUpPlacement = (typeof SIGN_UP_PLACEMENTS)[number];
+
+/** EM-480: how an issue is shared, which is also the `ref` of the link that is shared. */
+export const SHARE_CHANNELS = ['copy', 'x', 'linkedin', 'email'] as const;
+export type ShareChannel = (typeof SHARE_CHANNELS)[number];
+/** What a page tells `POST /n/{slug}/seen`: a press that subscribes, one of the team's own button, or a share by its channel. Nothing else, and nothing of who pressed. */
+export const pagePressSchema = z.union([
+  z.strictObject({ placement: z.enum([...SUBSCRIBE_PLACEMENTS, 'own_button']), issue: z.string().max(64).optional() }),
+  z.strictObject({ placement: z.literal('share_bar'), channel: z.enum(SHARE_CHANNELS), issue: z.string().max(64).optional() }),
+]);
+export type PagePress = z.infer<typeof pagePressSchema>;
 
 type Switches = Record<string, boolean>;
 const every = <S extends Switches, T extends z.ZodType>(defaults: S, make: (on: boolean) => T) => z.strictObject(Object.fromEntries(Object.entries(defaults).map(([name, on]) => [name, make(on)])) as Record<keyof S, T>);

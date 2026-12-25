@@ -24,6 +24,18 @@ export const ko: Words = {
     invalidAddress: '이메일 주소 전체를 입력해 주세요. 예: ada@example.com',
     leaveEmpty: '이 칸은 비워 두세요',
   },
+  readerPage: {
+    readingTime: '읽는 시간: {time}',
+    corrected: '수정일: {date}',
+    preview: '미리보기입니다. 팀 구성원만 열 수 있습니다.',
+    otherLanguages: '이 호를 다른 언어로 읽기',
+    cardText: '다음 호부터 이메일로 받아 보세요.',
+    share: '이 호 공유하기',
+    copyLink: '링크 복사',
+    copied: '링크가 복사되었습니다.',
+    byEmail: '이메일로 보내기',
+    moreIssues: '다른 호',
+  },
   confirmationMessage: {
     subject: '{list} 구독을 확인해 주세요',
     body: '{list} 수신을 원하시면 버튼을 눌러 구독을 확인해 주세요.',

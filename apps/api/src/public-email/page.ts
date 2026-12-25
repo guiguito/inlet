@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { FastifyReply } from 'fastify';
 import { brandPalette, escapeHtml, fillWords, FONT_STACK, languageDirection, RADIUS_PX, type Brand, type Palette, type WordsLanguage } from '@inlet/shared/email';
+import { sha256 } from '../lib/crypto.js';
 
 /**
  * The shell of the public pages (EM-046): plain HTML from the server, with no script, no cookie, no storage and
@@ -88,6 +89,16 @@ export type Page = {
   frame?: Record<string, string>;
   /** The one script of a page, allowed by its hash. The page works without it. */
   script?: string;
+  /** More of its head: what search engines and sites that show a link read (EM-469). */
+  head?: Html;
+  /** Beside the brand, at the top. */
+  bar?: Html;
+  /** The address of an icon, where the brand has none. */
+  icon?: string;
+  /** It shows an article: the pictures of the team, from wherever they are, and the styles on its elements. */
+  article?: boolean;
+  /** It is the same for everybody who asks in that language, and may be kept as long as it is asked for again each time. */
+  shared?: boolean;
 };
 
 const hashOf = (text: string): string => `'sha256-${createHash('sha256').update(text).digest('base64')}'`;
@@ -97,11 +108,11 @@ const hashOf = (text: string): string => `'sha256-${createHash('sha256').update(
  * named to another site, and able to load only its own style and the logo of its brand.
  */
 export function send(reply: FastifyReply, page: Page): FastifyReply {
-  const { brand, language, title, index = false, frame, script } = page;
+  const { brand, language, title, index = false, frame, script, article = false } = page;
   const sheet = style(brand) + (page.css ?? '');
   const logo = brand.logo ? new URL(brand.logo.url).origin : null;
   const icon = brand.icon ? new URL(brand.icon).origin : null;
-  const images = [...new Set([logo, icon].filter((one) => one !== null))].join(' ');
+  const images = article ? 'https: http:' : [...new Set([logo, icon, page.icon ? "'self'" : null].filter((one) => one !== null))].join(' ');
   const document = html`<!doctype html>
 <html lang="${language}" dir="${languageDirection(language)}">
 <head>
@@ -110,12 +121,13 @@ export function send(reply: FastifyReply, page: Page): FastifyReply {
 ${index ? null : new Html('<meta name="robots" content="noindex,nofollow">\n')}<meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="light dark">
 <title>${title} · ${brand.name}</title>
-${brand.icon ? html`<link rel="icon" href="${brand.icon}">` : html`<link rel="icon" href="data:,">`}
-<style>${new Html(sheet)}</style>
+${brand.icon || page.icon ? html`<link rel="icon" href="${brand.icon ?? page.icon!}">` : html`<link rel="icon" href="data:,">`}
+${page.head ? html`${page.head}
+` : null}<style>${new Html(sheet)}</style>
 </head>
 <body>
 <div class="page">
-${frame ? null : html`<header>${brand.logo ? html`<img src="${brand.logo.url}" alt="${brand.logo.alt || brand.name}">` : html`<bdi>${brand.name}</bdi>`}</header>
+${frame ? null : html`<header>${brand.logo ? html`<img src="${brand.logo.url}" alt="${brand.logo.alt || brand.name}">` : html`<bdi>${brand.name}</bdi>`}${page.bar ?? null}</header>
 `}<main>
 ${page.body}
 </main>
@@ -127,15 +139,17 @@ ${script ? html`<script>${new Html(script)}</script>
   guarded(reply);
   if (index) reply.removeHeader('x-robots-tag');
   if (frame) reply.removeHeader('x-frame-options');
+  const known = page.shared === true && fresh(reply, sha256(document.text));
+  if (page.shared) reply.header('vary', 'accept-language');
   // What a frame may be in is a policy of its own there, and one part of this one here.
   const { 'content-security-policy': ancestors = "frame-ancestors 'none'", ...framing } = frame ?? {};
   return reply
     .headers(framing)
-    .code(page.status ?? 200)
+    .code(known ? 304 : (page.status ?? 200))
     .type('text/html; charset=utf-8')
-    .header('content-security-policy', `default-src 'none'; style-src ${hashOf(sheet)};${script ? ` script-src ${hashOf(script)};` : ''} img-src data: ${images}; form-action 'self'; base-uri 'none'; ${ancestors}`)
+    .header('content-security-policy', `default-src 'none'; style-src ${hashOf(sheet)};${article ? " style-src-attr 'unsafe-inline';" : ''}${script ? ` script-src ${hashOf(script)};` : ''}${article && script ? " connect-src 'self';" : ''} img-src data: ${images}; form-action 'self'; base-uri 'none'; ${ancestors}`)
     .header('content-language', language)
-    .send(document.text);
+    .send(known ? undefined : document.text);
 }
 
 /** On every answer under `/e/`, a redirect and an image included. */
@@ -146,3 +160,14 @@ export const guarded = (reply: FastifyReply): FastifyReply =>
     .header('x-robots-tag', 'noindex, nofollow')
     .header('x-content-type-options', 'nosniff')
     .header('x-frame-options', 'DENY');
+
+/**
+ * What anybody may read and keep, a cache between us included, on one condition: to ask again each time, which costs an empty answer while it is the same. So what is corrected or
+ * made private stops showing at the next visit, and each visit is counted. True when the asker has it already, to be answered `304`.
+ */
+export function fresh(reply: FastifyReply, hash: string): boolean {
+  const tag = `"${hash.slice(0, 32)}"`;
+  reply.header('cache-control', 'public, no-cache').header('etag', tag);
+  // A proxy that compresses makes it a weak one.
+  return (reply.request.headers['if-none-match'] ?? '').split(',').some((one) => one.trim().replace(/^W\//, '') === tag);
+}

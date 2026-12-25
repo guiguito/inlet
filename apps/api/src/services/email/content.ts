@@ -144,7 +144,7 @@ async function loadSender(db: Db, databaseId: string, { kind, senderId, senderNa
 }
 
 /** The sizes of the files of the library a content shows, by the address it shows them at. */
-async function imageSizes(db: Db, databaseId: string, content: Content): Promise<Record<string, { width: number; height: number }>> {
+export async function imageSizes(db: Db, databaseId: string, content: Content): Promise<Record<string, { width: number; height: number }>> {
   const byKey = new Map<string, Set<string>>();
   for (const [address, key] of JSON.stringify(content).matchAll(/https?:\/\/[^\s"'()<>\\]{1,300}?\/m\/([\w-]{43})/g)) byKey.set(key!, (byKey.get(key!) ?? new Set()).add(address));
   if (byKey.size === 0) return {};

@@ -18,6 +18,7 @@ import { EventPulls } from './provider-pulls.js';
 import { readDueSuppressions } from './provider-suppressions.js';
 import { runEmailRemovals } from './removals.js';
 import { watchTransactional } from './reputation.js';
+import { flushPageFigures } from './page-figures.js';
 import { runEmailRetention } from './retention.js';
 import { forgetSecretContent } from './secret-content.js';
 import { startSendings } from './sending-runner.js';
@@ -44,6 +45,7 @@ const passes: Pass[] = [
   { name: 'import files', intervalMs: 60 * 60_000, run: expireImportFiles },
   { name: 'provider events', intervalMs: 1_000, run: processAll },
   { name: 'opens and clicks', intervalMs: 2_000, run: flushTracking },
+  { name: 'figures of the public pages', intervalMs: 2_000, run: flushPageFigures },
   { name: 'subscriptions nobody confirmed', intervalMs: HOUR, run: forgetUnconfirmed },
   { name: 'connection checks', intervalMs: 15_000, run: checkDueConnections },
   { name: 'domain checks', intervalMs: 15_000, run: checkDueDomains },
@@ -106,6 +108,7 @@ export function startEmailWorker(ctx: AppContext): () => Promise<void> {
     await Promise.all([...running.values()].filter((run) => !copying.includes(run)));
     // After the last request was answered (EM-254).
     await flushTracking(ctx).catch((error: unknown) => ctx.log.error({ err: error }, 'the last opens and clicks could not be written'));
+    await flushPageFigures(ctx).catch((error: unknown) => ctx.log.error({ err: error }, 'the last figures of the public pages could not be written'));
     // Last: an event store that hangs keeps its answer for thirty seconds, which is all the time Docker gives, and nothing else may be lost to it (EM-107).
     await Promise.all(copying);
   };

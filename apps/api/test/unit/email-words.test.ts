@@ -43,6 +43,15 @@ describe('EM-450: the words of 18 languages', () => {
     expect(new Set(said.map(({ subscribePage }) => subscribePage.consent)).size).toBe(18);
   });
 
+  it('each of the 18 languages has every string of the reader, and says a time and a date where English does', () => {
+    const said = WORDS_LANGUAGES.map((language) => wordsFor(language).words.readerPage);
+    for (const words of said) {
+      expect(Object.keys(words)).toEqual(['readingTime', 'corrected', 'preview', 'otherLanguages', 'cardText', 'share', 'copyLink', 'copied', 'byEmail', 'moreIssues']);
+      expect([places(words.readingTime), places(words.corrected)]).toEqual([['{time}'], ['{date}']]);
+    }
+    expect(new Set(said.map(({ preview }) => preview)).size).toBe(18);
+  });
+
   it.each(WORDS_LANGUAGES)("%s: Inlet's own messages compile and render", (language) => {
     const list = 'Tides {{x}} \\{{y}} **& more**';
     const confirmation = render(confirmationEdition(language), { list_name: list }, { language, kind: 'confirmation' });

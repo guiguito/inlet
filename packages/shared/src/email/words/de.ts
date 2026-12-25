@@ -24,6 +24,18 @@ export const de: Words = {
     invalidAddress: 'Geben Sie eine vollständige E-Mail-Adresse ein, zum Beispiel ada@example.com.',
     leaveEmpty: 'Lassen Sie dieses Feld leer',
   },
+  readerPage: {
+    readingTime: 'Lesezeit: {time}',
+    corrected: 'Korrigiert am {date}',
+    preview: 'Dies ist eine Vorschau. Nur Mitglieder Ihres Teams können sie öffnen.',
+    otherLanguages: 'Diese Ausgabe in einer anderen Sprache lesen',
+    cardText: 'Erhalten Sie die nächsten Ausgaben per E-Mail.',
+    share: 'Diese Ausgabe teilen',
+    copyLink: 'Link kopieren',
+    copied: 'Der Link ist kopiert.',
+    byEmail: 'Per E-Mail',
+    moreIssues: 'Weitere Ausgaben',
+  },
   confirmationMessage: {
     subject: 'Bestätigen Sie Ihr Abonnement von {list}',
     body: 'Klicken Sie auf die Schaltfläche, um zu bestätigen, dass Sie {list} erhalten möchten.',

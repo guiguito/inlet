@@ -24,6 +24,18 @@ export const zh: Words = {
     invalidAddress: '请输入完整的邮箱地址，例如 ada@example.com。',
     leaveEmpty: '请将此栏留空',
   },
+  readerPage: {
+    readingTime: '阅读时间：{time}',
+    corrected: '更正于{date}',
+    preview: '这是预览，只有您团队的成员可以打开。',
+    otherLanguages: '用其他语言阅读本期',
+    cardText: '通过邮件接收后续各期。',
+    share: '分享本期',
+    copyLink: '复制链接',
+    copied: '链接已复制。',
+    byEmail: '通过邮件分享',
+    moreIssues: '其他各期',
+  },
   confirmationMessage: {
     subject: '请确认订阅{list}',
     body: '请点击按钮，确认您希望接收{list}。',

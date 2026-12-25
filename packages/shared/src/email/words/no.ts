@@ -24,6 +24,18 @@ export const no: Words = {
     invalidAddress: 'Oppgi en fullstendig e-postadresse, for eksempel ada@example.com.',
     leaveEmpty: 'La dette feltet stå tomt',
   },
+  readerPage: {
+    readingTime: 'Lesetid: {time}',
+    corrected: 'Rettet {date}',
+    preview: 'Dette er en forhåndsvisning. Bare medlemmer av teamet ditt kan åpne den.',
+    otherLanguages: 'Les denne utgaven på et annet språk',
+    cardText: 'Få de neste utgavene på e-post.',
+    share: 'Del denne utgaven',
+    copyLink: 'Kopier lenken',
+    copied: 'Lenken er kopiert.',
+    byEmail: 'Via e-post',
+    moreIssues: 'Flere utgaver',
+  },
   confirmationMessage: {
     subject: 'Bekreft abonnementet ditt på {list}',
     body: 'Trykk på knappen for å bekrefte at du vil motta {list}.',

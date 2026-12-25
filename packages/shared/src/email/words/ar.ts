@@ -24,6 +24,18 @@ export const ar: Words = {
     invalidAddress: 'يُرجى إدخال عنوان بريد إلكتروني كامل، مثل ada@example.com.',
     leaveEmpty: 'يُرجى ترك هذا الحقل فارغًا',
   },
+  readerPage: {
+    readingTime: 'مدة القراءة: {time}',
+    corrected: 'تاريخ التصحيح: {date}',
+    preview: 'هذه معاينة. لا يمكن فتحها إلا لأعضاء فريقك.',
+    otherLanguages: 'قراءة هذا العدد بلغة أخرى',
+    cardText: 'تصلك الأعداد القادمة عبر البريد الإلكتروني.',
+    share: 'مشاركة هذا العدد',
+    copyLink: 'نسخ الرابط',
+    copied: 'تم نسخ الرابط.',
+    byEmail: 'عبر البريد الإلكتروني',
+    moreIssues: 'أعداد أخرى',
+  },
   confirmationMessage: {
     subject: 'تأكيد الاشتراك في {list}',
     body: 'يُرجى الضغط على الزر لتأكيد الرغبة في تلقي {list}.',

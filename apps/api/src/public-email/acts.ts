@@ -337,7 +337,7 @@ export const confirm = (ctx: AppContext, open: OpenConfirmation, secret: string,
       database, contact, list,
       proof: {
         source: confirmation.source, actor: NOBODY, placement: confirmation.placement, wordingVersion: confirmation.wordingVersion, wording: confirmation.wording ?? shown.wording, language: confirmation.language ?? shown.language,
-        pageAddress: confirmation.pageAddress ?? shown.pageAddress, requestedAt: confirmation.requestedAt, messageId: confirmation.messageId,
+        pageAddress: confirmation.pageAddress ?? shown.pageAddress, requestedAt: confirmation.requestedAt, messageId: confirmation.messageId, issueId: confirmation.issueId,
       },
     });
     // EM-463, EM-032: their own tick, beside these words, and nothing less: a refusal ends by it alone.
@@ -354,9 +354,9 @@ export const askAgain = (ctx: AppContext, open: OpenConfirmation, secret: string
     const now = await heldConfirmation(tx, open, secret);
     if (now?.state !== 'expired') return;
     const { confirmation, contact, list, database } = now;
-    const { source, placement, wordingVersion, wording, language, pageAddress, trackingWording } = confirmation;
+    const { source, placement, wordingVersion, wording, language, pageAddress, trackingWording, issueId } = confirmation;
     // EM-051: suppressed since. The page does not tell, as past the limits.
     const { reason } = await optOutsOf(tx, database.id, contact.addressHash);
     if (reason !== null && reason !== 'unsubscribed_all') return;
-    await requestConfirmation(tx, { database, contact, list, returning: true, proof: { source, actor: NOBODY, placement, wordingVersion, wording, language, pageAddress, trackingWording } });
+    await requestConfirmation(tx, { database, contact, list, returning: true, proof: { source, actor: NOBODY, placement, wordingVersion, wording, language, pageAddress, trackingWording, issueId } });
   });

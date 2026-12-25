@@ -1,4 +1,4 @@
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, isNull, sql, type SQL } from 'drizzle-orm';
 import { newId } from '@inlet/shared';
 import { compileContent, completeLanguages, newsletterPagesSchema, sendingDraftSchema, type Content, type SendingPatch } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
@@ -132,7 +132,7 @@ export async function deleteIssue(ctx: AppContext, database: EmailDatabaseRow, p
   return { deleted: true, followUps: await deleteSending(ctx, database, principal, id) };
 }
 
-// --- For the public pages (Tasks 13 and 14) --------------------------------------------
+// --- For the public pages --------------------------------------------
 
 /** The newsletter at an address, or the one that had it: `moved`, to be answered by a redirect to `newsletter.slug` (EM-460). */
 export async function newsletterAt(db: Db, slug: string): Promise<{ newsletter: EmailNewsletterRow; moved: boolean } | null> {
@@ -142,25 +142,60 @@ export async function newsletterAt(db: Db, slug: string): Promise<{ newsletter: 
   return former ? { newsletter: former.newsletter, moved: true } : null;
 }
 
-export type PublicIssue = ShownPage & { id: string; slug: string; publishedAt: Date };
-const publicly = (row: SendingRow, reached: boolean): PublicIssue => ({ id: row.id, slug: row.slug!, publishedAt: publishedAtOf(row)!, ...pageOf(row, reached) });
+// Who may see what of the issues of a newsletter, asked here and nowhere else (EM-466, EM-467).
+//
+// - Anybody: what `openedBy` says is on, of the issues that `onWebSql` says are public. The page of an issue, its sharing image, its figures and every link to it are the reader's;
+//   the lists, on the subscribe page and under an issue, are the archive's; the feed is its own, and holds whole issues whether the reader is on or not. Nothing is without the archive.
+// - A signed-in member with access: any issue that has an address and was not deleted, as a preview (`issueForMember`).
+// - The holder of a message: the edition it was sent with, by its own link (`public-email/web-version.ts`), which asks none of this.
 
-/** EM-466: while the archive is off, no issue is public. Whether the reader or the feed is on is for its own page to ask. */
-const archived = (newsletter: EmailNewsletterRow): boolean => newsletterPagesSchema.parse(newsletter.pages).archive;
+export type Opened = { archive: boolean; reader: boolean; feed: boolean };
+export function openedBy({ pages }: Pick<EmailNewsletterRow, 'pages'>): Opened {
+  const { archive, reader, feed } = newsletterPagesSchema.parse(pages);
+  return { archive, reader: archive && reader, feed: archive && feed };
+}
+
+export type PublicIssue = ShownPage & { id: string; slug: string; publishedAt: Date };
+export type IssueShown = Omit<PublicIssue, 'publishedAt'> & { publishedAt: Date | null };
+const shown = (row: SendingRow, reached: boolean): IssueShown => ({ id: row.id, slug: row.slug!, publishedAt: publishedAtOf(row), ...pageOf(row, reached) });
+
+/** Those of `newsletter` that anybody may open. */
+const publicSql = (newsletter: EmailNewsletterRow, slug: string | null): SQL => sql`from email_sendings s where s.newsletter_id = ${newsletter.id} and ${slug === null ? sql`true` : sql`s.slug = ${slug}`} and ${onWebSql}`;
+const NEWEST = sql`order by coalesce(s.web_published_at, s.started_at) desc, s.id desc`;
 
 const publicRows = async (db: Db, newsletter: EmailNewsletterRow, slug: string | null, limit: number, offset: number): Promise<PublicIssue[]> => {
-  if (!archived(newsletter)) return [];
-  const { rows } = await db.execute<{ id: string }>(sql`
-    select s.id from email_sendings s where s.newsletter_id = ${newsletter.id} and ${slug === null ? sql`true` : sql`s.slug = ${slug}`} and ${onWebSql}
-    order by coalesce(s.web_published_at, s.started_at) desc, s.id desc limit ${limit} offset ${offset}`);
+  const { rows } = await db.execute<{ id: string }>(sql`select s.id ${publicSql(newsletter, slug)} ${NEWEST} limit ${limit} offset ${offset}`);
   const ids = rows.map(({ id }) => id);
+  if (ids.length === 0) return [];
+  // Read before the facts: one made private or corrected in between is left out or shown as it was, never the other way.
+  const found = new Map((await db.select().from(emailSendings).where(sql`${emailSendings.id} = any(${sql.param(ids)}::text[])`)).map((row) => [row.id, row]));
   const facts = await pageFacts(db, ids);
-  const found = new Map((ids.length === 0 ? [] : await db.select().from(emailSendings).where(sql`${emailSendings.id} = any(${sql.param(ids)}::text[])`)).map((row) => [row.id, row]));
-  return ids.flatMap((id) => (found.has(id) ? [publicly(found.get(id)!, facts.get(id)?.reached ?? false)] : []));
+  return ids.flatMap((id) => (found.has(id) && facts.get(id)?.onWeb ? [shown(found.get(id)!, facts.get(id)!.reached) as PublicIssue] : []));
 };
 
-/** What the archive, the feed, the sitemap and the subscribe page list: the newest first, as their pages show them. None while the archive is off. */
-export const publicIssues = (db: Db, newsletter: EmailNewsletterRow, { limit, offset = 0 }: { limit: number; offset?: number }): Promise<PublicIssue[]> => publicRows(db, newsletter, null, limit, offset);
+/** What the subscribe page, an issue and the feed list: the newest first, as their pages show them. None while the archive is off. */
+export const publicIssues = async (db: Db, newsletter: EmailNewsletterRow, { limit, offset = 0 }: { limit: number; offset?: number }): Promise<PublicIssue[]> => (openedBy(newsletter).archive ? publicRows(db, newsletter, null, limit, offset) : []);
 
-/** The issue at an address of this newsletter, or null: there is none, it is private or was deleted, nothing of it was published, or the archive is off. All of them answer 404 alike. */
-export const publicIssue = async (db: Db, newsletter: EmailNewsletterRow, slug: string): Promise<PublicIssue | null> => (await publicRows(db, newsletter, slug, 1, 0))[0] ?? null;
+/** The issue at an address of this newsletter, or null: there is none, it is private or was deleted, nothing of it was published, or the reader or the archive is off. All of them answer 404 alike. */
+export const publicIssue = async (db: Db, newsletter: EmailNewsletterRow, slug: string): Promise<PublicIssue | null> => (openedBy(newsletter).reader ? ((await publicRows(db, newsletter, slug, 1, 0))[0] ?? null) : null);
+
+/** The same, for whoever needs only to know which it is. */
+export async function publicIssueId(db: Db, newsletter: EmailNewsletterRow, slug: string): Promise<string | null> {
+  if (!openedBy(newsletter).reader) return null;
+  return (await db.execute<{ id: string }>(sql`select s.id ${publicSql(newsletter, slug)}`)).rows[0]?.id ?? null;
+}
+
+/** ponytail: the 5,000 newest. An index of sitemaps when a newsletter has more. */
+const ADDRESSES_MOST = 5_000;
+/** The addresses of the pages that are public, for the sitemap, without their content. */
+export async function publicAddresses(db: Db, newsletter: EmailNewsletterRow): Promise<{ slug: string; changedAt: Date }[]> {
+  if (!openedBy(newsletter).reader) return [];
+  const { rows } = await db.execute<{ slug: string; changed: string }>(sql`select s.slug, greatest(s.web_published_at, s.started_at, s.web_corrected_at) as changed ${publicSql(newsletter, null)} ${NEWEST} limit ${ADDRESSES_MOST}`);
+  return rows.map(({ slug, changed }) => ({ slug, changedAt: new Date(changed) }));
+}
+
+/** EM-467: what a member with access is shown at an address, sent or not, private or not. Not one that was deleted. The caller has checked the access. */
+export async function issueForMember(db: Db, newsletter: EmailNewsletterRow, slug: string): Promise<IssueShown | null> {
+  const [row] = await db.select().from(emailSendings).where(and(eq(emailSendings.newsletterId, newsletter.id), eq(emailSendings.slug, slug), isNull(emailSendings.webRemovedAt)));
+  return row ? shown(row, (await pageFacts(db, [row.id])).get(row.id)?.reached ?? false) : null;
+}

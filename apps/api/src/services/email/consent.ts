@@ -20,6 +20,8 @@ export type Proof = {
   actor: { userId: string | null; credentialId: string | null };
   /** EM-463: the words of the box for tracking that came ticked with a request to subscribe. A confirmation keeps them, and its page asks again beside them. */
   trackingWording?: string | null | undefined;
+  /** EM-480: the issue whose page led to the form, for its figures. A confirmation keeps it; a consent record does not. */
+  issueId?: string | null | undefined;
 } & Partial<Pick<ConsentRow, 'placement' | 'wordingVersion' | 'wording' | 'language' | 'pageAddress' | 'requestedAt' | 'reason' | 'messageId' | 'importId'>>;
 
 /** The proof of a request by a user or a key. `stated`: where the person agreed, in the caller's words (EM-033). */
@@ -28,7 +30,7 @@ export function requestProof(principal: Principal, stated?: string): Proof {
 }
 
 export async function recordConsent(tx: Db, record: Pick<ConsentRow, 'contactId' | 'listId' | 'viaListId' | 'state'>, proof: Proof): Promise<void> {
-  const { actor, pageAddress, trackingWording: _, ...rest } = proof;
+  const { actor, pageAddress, trackingWording: _, issueId: __, ...rest } = proof;
   await tx.insert(emailConsentRecords).values({
     ...record,
     ...rest,
