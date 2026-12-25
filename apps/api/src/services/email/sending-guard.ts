@@ -31,7 +31,7 @@ const accepted = ({ id, guardSince }: Judged): SQL => sql`m.sending_id = ${id} a
 /**
  * Counted from the messages, which reads all those of the sending, and again only when what is given in `moved` has changed.
  *
- * ponytail: a tenth of a second for a hundred thousand messages, once a second at most, while the news of a wave that is due keeps coming.
+ * ponytail: 15 to 30 ms for a hundred thousand messages that PostgreSQL has in memory, once a second at most, while the news of a wave that is due keeps coming.
  */
 const counted = new Lru<string, { moved: string; account: Account }>(500);
 async function accountOf(db: Db, sending: Judged, what: 'guard' | 'news', moved: string, fresh = false): Promise<Account> {
