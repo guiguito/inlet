@@ -12,7 +12,7 @@ import { cleanFilename } from '../email/media.js';
 import { enqueuePurge } from '../purge.js';
 import { isOwn } from './client.js';
 import { authorKey, deviceOwner, holdDevice, newDevice, type SupportProof } from './proof.js';
-import { attachmentNotFound, shareDatabase, UPLOAD_USABLE_MS } from './timeline.js';
+import { attachmentNotFound, databaseNotFound, shareDatabase, UPLOAD_USABLE_MS } from './timeline.js';
 
 /**
  * Images in conversations (SU-030, SU-031, SU-036, SU-038): uploaded first, then named by the entry that
@@ -52,7 +52,13 @@ async function store<T extends { ownerKey: string }>(ctx: AppContext, databaseId
     });
     return result;
   });
-  await ctx.storage.markBound(storageKey);
+  try {
+    await ctx.storage.markBound(storageKey);
+  } catch (error) {
+    // The database was deleted since, and the file with it.
+    if ((await ctx.db.$count(supportAttachments, eq(supportAttachments.id, id))) === 0) throw databaseNotFound();
+    throw error;
+  }
   return { ...owned, attachment };
 }
 

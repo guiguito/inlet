@@ -108,7 +108,7 @@ const seenColumns = {
   clientMessageId: e.clientMessageId,
   // Null for none: with a value here, the entry of a left join would never be absent. The column is
   // spelled out, since a query of one table names its columns alone, and `id` would be the image's.
-  attachments: sql<ClientAttachment[] | null>`(select json_agg(json_build_object('id', a.id, 'name', a.name, 'width', a.width, 'height', a.height) order by a.created_at, a.id) from support_attachments a where a.entry_id = support_entries.id)`,
+  attachments: sql<ClientAttachment[] | null>`(select json_agg(json_build_object('id', a.id, 'name', a.name, 'width', a.width, 'height', a.height) order by a.position) from support_attachments a where a.entry_id = support_entries.id)`,
 };
 type Seen = Pick<SupportEntryRow, Exclude<keyof typeof seenColumns, 'attachments'>> & { attachments: ClientAttachment[] | null };
 
@@ -246,8 +246,8 @@ const lockMessage = (tx: Db, databaseId: string, messageId: string) => tx.execut
 /**
  * SU-037: what makes a repeat the same message. The context, the attributes and the IDs are left out: a
  * repeat may come from a later run of the application, or after signing in. So is the conversation it
- * was sent to, which may have been merged into another since. The images are a set: they are shown in the
- * order they were uploaded.
+ * was sent to, which may have been merged into another since. The images are compared as a set:
+ * the first result keeps the order of the first request.
  */
 const contentOf = (body: ClientMessageBody, opening: boolean) =>
   payloadHash({ opening, text: body.text, subject: body.subject ?? null, email: body.email ?? null, name: body.name ?? null, attachmentIds: [...new Set(body.attachmentIds)].sort() });

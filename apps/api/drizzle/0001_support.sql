@@ -20,6 +20,7 @@ CREATE TABLE "support_attachments" (
 	"id" text PRIMARY KEY NOT NULL,
 	"support_database_id" text NOT NULL,
 	"entry_id" text,
+	"position" integer,
 	"owner_key" text NOT NULL,
 	"name" text NOT NULL,
 	"declared_type" text NOT NULL,

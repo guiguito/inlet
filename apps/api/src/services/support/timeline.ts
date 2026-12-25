@@ -71,7 +71,7 @@ export type NewEntry = { limit: number; attachments?: Attached } & (
 );
 
 const notFound = () => apiError('conversation_not_found', 'That conversation does not exist.');
-const databaseNotFound = () => apiError('support_database_not_found', 'That support database does not exist.');
+export const databaseNotFound = () => apiError('support_database_not_found', 'That support database does not exist.');
 /** One answer for an image that does not exist, is not theirs, was sent already or waited too long. */
 export const attachmentNotFound = () => apiError('attachment_not_found', 'That image does not exist, or can no longer be used.');
 /** Section 7.1: how long an uploaded image waits for its message. */
@@ -248,8 +248,8 @@ async function write(tx: Db, conversation: SupportConversationRow, entry: EntryV
 }
 
 /**
- * SU-036: gives an entry the images its author uploaded, each once and within the hour, or refuses the
- * whole entry. Locked in the order of their IDs: two entries that name the same ones would wait for each
+ * SU-036: gives an entry the images its author uploaded, in the order given, each once and within the
+ * hour, or refuses the whole entry. Locked in the order of their IDs: two entries that name the same ones would wait for each
  * other. Nothing of the storage is touched: the file is kept since it was uploaded (uploads.ts).
  */
 async function bindAttachments(tx: Db, entry: SupportEntryRow, { ownerKey, ids }: Attached): Promise<void> {
@@ -263,7 +263,7 @@ async function bindAttachments(tx: Db, entry: SupportEntryRow, { ownerKey, ids }
     .orderBy(a.id)
     .for('update');
   if (held.length < wanted.length) throw attachmentNotFound();
-  await tx.update(a).set({ entryId: entry.id }).where(inArray(a.id, wanted));
+  await tx.update(a).set({ entryId: entry.id, position: sql`array_position(${sql.param(wanted)}::text[], ${a.id})` }).where(inArray(a.id, wanted));
 }
 
 const authorOf = (actor: Actor) => ({

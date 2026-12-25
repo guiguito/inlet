@@ -276,6 +276,8 @@ export const supportAttachments = pgTable(
     supportDatabaseId: databaseId(),
     /** Null until an entry takes it. */
     entryId: text('entry_id').references(() => supportEntries.id, { onDelete: 'cascade' }),
+    /** Its place in that entry, from 1: the order the sender gave. */
+    position: integer('position'),
     /** `authorKey` of a person, or `memberKey` of a member. */
     ownerKey: text('owner_key').notNull(),
     name: text('name').notNull(),

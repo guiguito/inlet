@@ -170,6 +170,16 @@ describe('images in a support conversation', () => {
       expect(entry.attachments.map(({ id }) => id)).toEqual(ids.slice(0, 5));
     });
 
+    it('shows them in the order the message names them, not the one they were uploaded in', async () => {
+      const first = await upload();
+      const ids = [first.attachment.id, (await upload(first.proof)).attachment.id, (await upload(first.proof)).attachment.id].reverse();
+      // Named twice, an image is shown once, where it came first.
+      const { conversation, entry } = await s.openAs(first.proof, message('Then', { attachmentIds: [...ids, ids[0]] }));
+      const read = (await client('GET', `/conversations/${conversation.id}`, undefined, first.proof)).json();
+      const list = (await client('GET', '/conversations', undefined, first.proof)).json();
+      for (const shown of [entry, read.entries[0], list.conversations[0].lastEntry]) expect(shown.attachments.map(({ id }: ClientAttachment) => id)).toEqual(ids);
+    });
+
     it('gives one of two messages the image both name at once', async () => {
       const a = await upload();
       const b = await upload(a.proof);
@@ -248,7 +258,7 @@ describe('images in a support conversation', () => {
         expect(answer.statusCode).toBe(200);
         expect(answer.headers).toMatchObject({
           'content-type': 'image/webp',
-          'cache-control': 'private',
+          'cache-control': 'no-store',
           'x-content-type-options': 'nosniff',
           'content-disposition': `attachment; filename="${id}.webp"`,
           'access-control-allow-origin': '*',
@@ -335,7 +345,7 @@ describe('images in a support conversation', () => {
       expect((await client('GET', '/conversations', undefined, writer.proof)).json().conversations).toHaveLength(1);
       // A claimed one is what tells its user's secret from an invented one.
       expect((await client('GET', '/conversations', undefined, { ...claimed.proof, token })).statusCode).toBe(200);
-      expect(errorCode(await send('cnv_0123456789ab', [], idle.proof))).toMatch(/participant_invalid|conversation_not_found/);
+      expect(errorCode(await s.upload(picture, idle.proof))).toBe('participant_invalid');
     });
 
     it('leaves a device that has an image it may still send', async () => {
@@ -373,6 +383,20 @@ describe('images in a support conversation', () => {
         expect(await queued()).toEqual([keyOf(first.attachment.id), keyOf(unused.attachment.id)].sort());
       }
       expect(await rows()).toEqual([]);
+    });
+
+    it('refuses an upload whose database went, with its files, before the end', async () => {
+      const real = h.ctx.storage.markBound;
+      h.ctx.storage.markBound = async function (key) {
+        await asAdmin(h, 'DELETE', s.base, { confirm: 'Support' });
+        await runPurgeBatch(h.ctx);
+        return real.call(this, key);
+      };
+      try {
+        expect(errorCode(await s.upload(picture))).toBe('support_database_inaccessible');
+      } finally {
+        h.ctx.storage.markBound = real;
+      }
     });
 
     it('refuses what arrives while the database is being deleted, and never fails on it', async () => {

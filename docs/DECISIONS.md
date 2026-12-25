@@ -8171,10 +8171,11 @@ touch it.
 - **One owner column.** `owner_key` is the `authorKey` of a person, or `m:` and the user ID of a member. Every question
   asks for the database too, because one user ID may be known in several.
 - **Claiming moves every image of the device**, also when it has no conversation: the first one is uploaded before it.
-- **The images of a message are a set**, shown in the order they were uploaded. The hash of SU-037 sorts their IDs, and
-  the repeat is found before anything is bound, so it never meets images that are bound already.
+- **The images of an entry are shown in the order its sender gave**, kept as `position` when they are bound: the order
+  can carry the meaning, and uploads end in any. The hash of SU-037 compares them as a set, so a repeat in another order
+  returns the first result. It is found before anything is bound, and never meets images that are bound already.
 - **A device is deleted after a day only if nobody claimed it, it is in no conversation, and no image of its waits.** It
   is locked, then asked again: a first conversation may be opened between the two.
-- **`Cache-Control: private` on an image, `no-store` on its refusal.** The file is named by its ID in the header, and by
+- **An image is `no-store`**, as every client answer. The file is named by its ID in the header, and by
   the name the person gave in the entry.
 - **A database deleted while a request waits for it** refuses the request, where it answered 500.

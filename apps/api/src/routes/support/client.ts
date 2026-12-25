@@ -195,7 +195,7 @@ export function supportClientRoutes(ctx: AppContext): FastifyPluginAsyncZod {
           consumes: ['multipart/form-data'],
           response: {
             201: z.object({ attachment: attachmentSchema, participantSecret: z.string().nullable().describe('Prefixed isp_. Null when a proof was sent.') }),
-            ...errorsFor(400, 401, 403, 413, 415),
+            ...errorsFor(400, 401, 403, 413, 415, 500),
           },
         },
       },
@@ -251,7 +251,6 @@ export function supportClientRoutes(ctx: AppContext): FastifyPluginAsyncZod {
           .type(attachment.storedType)
           .header('content-disposition', `attachment; filename="${attachment.id}.webp"`)
           .header('x-content-type-options', 'nosniff')
-          .header('cache-control', 'private')
           .send(object.stream);
       },
     );
