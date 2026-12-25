@@ -132499,6 +132499,574 @@
         }
       }
     },
+    "/v1/email-databases/{databaseId}/newsletters/{newsletterId}/report": {
+      "get": {
+        "summary": "What the pages and the issues of a newsletter brought",
+        "tags": [
+          "Email newsletters"
+        ],
+        "description": "EM-481. Viewer or above. Its readers, the figures of its public pages from views to confirmed subscriptions, by placement, by issue and by where visitors came from, and what each issue did by mail.",
+        "parameters": [
+          {
+            "schema": {
+              "default": "30",
+              "type": "string",
+              "enum": [
+                "7",
+                "30",
+                "90",
+                "365"
+              ]
+            },
+            "in": "query",
+            "name": "days",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "path",
+            "name": "databaseId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "in": "path",
+            "name": "newsletterId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "newsletterId": {
+                      "type": "string"
+                    },
+                    "days": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "range": {
+                      "type": "object",
+                      "properties": {
+                        "from": {
+                          "type": "string"
+                        },
+                        "to": {
+                          "type": "string"
+                        },
+                        "timezone": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "from",
+                        "to",
+                        "timezone"
+                      ],
+                      "additionalProperties": false,
+                      "description": "Calendar days of the email database, today included."
+                    },
+                    "readers": {
+                      "type": "object",
+                      "properties": {
+                        "now": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "gained": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "lost": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "days": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "day": {
+                                "type": "string"
+                              },
+                              "gained": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              "lost": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              }
+                            },
+                            "required": [
+                              "day",
+                              "gained",
+                              "lost"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "description": "Those on which something changed."
+                        },
+                        "languages": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "language": {
+                                "description": "Null: not known.",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "readers": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              }
+                            },
+                            "required": [
+                              "language",
+                              "readers"
+                            ],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "now",
+                        "gained",
+                        "lost",
+                        "days",
+                        "languages"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "pages": {
+                      "type": "object",
+                      "properties": {
+                        "total": {
+                          "type": "object",
+                          "properties": {
+                            "views": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "presses": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "Of the buttons of an issue that lead to the form."
+                            },
+                            "buttonPresses": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "Of your own button."
+                            },
+                            "shares": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "signUps": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "Forms sent with an address, whoever it belongs to."
+                            },
+                            "confirmed": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "Subscriptions that began: at once, or once confirmed where the list asks for it. The conversions."
+                            }
+                          },
+                          "required": [
+                            "views",
+                            "presses",
+                            "buttonPresses",
+                            "shares",
+                            "signUps",
+                            "confirmed"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "days": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "views": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              "presses": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991,
+                                "description": "Of the buttons of an issue that lead to the form."
+                              },
+                              "buttonPresses": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991,
+                                "description": "Of your own button."
+                              },
+                              "shares": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              "signUps": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991,
+                                "description": "Forms sent with an address, whoever it belongs to."
+                              },
+                              "confirmed": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991,
+                                "description": "Subscriptions that began: at once, or once confirmed where the list asks for it. The conversions."
+                              },
+                              "day": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "views",
+                              "presses",
+                              "buttonPresses",
+                              "shares",
+                              "signUps",
+                              "confirmed",
+                              "day"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "placements": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "views": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              "presses": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991,
+                                "description": "Of the buttons of an issue that lead to the form."
+                              },
+                              "buttonPresses": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991,
+                                "description": "Of your own button."
+                              },
+                              "shares": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              "signUps": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991,
+                                "description": "Forms sent with an address, whoever it belongs to."
+                              },
+                              "confirmed": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991,
+                                "description": "Subscriptions that began: at once, or once confirmed where the list asks for it. The conversions."
+                              },
+                              "placement": {
+                                "type": "string",
+                                "description": "A page (`subscribe_page`, `embed`, `reader`), what led from an issue to the form (`subscribe_button`, `middle_card`, `end_card`), `own_button`, or `form`, a form of another site."
+                              }
+                            },
+                            "required": [
+                              "views",
+                              "presses",
+                              "buttonPresses",
+                              "shares",
+                              "signUps",
+                              "confirmed",
+                              "placement"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "shares": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "channel": {
+                                "type": "string",
+                                "enum": [
+                                  "copy",
+                                  "x",
+                                  "linkedin",
+                                  "email"
+                                ]
+                              },
+                              "shares": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              }
+                            },
+                            "required": [
+                              "channel",
+                              "shares"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "referrers": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "referrer": {
+                                "type": "string",
+                                "description": "The `ref` of the address, else the host that led there."
+                              },
+                              "views": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              "signUps": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              }
+                            },
+                            "required": [
+                              "referrer",
+                              "views",
+                              "signUps"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "description": "The 50 that brought most views."
+                        }
+                      },
+                      "required": [
+                        "total",
+                        "days",
+                        "placements",
+                        "shares",
+                        "referrers"
+                      ],
+                      "additionalProperties": false,
+                      "description": "EM-480: events and never people. Views and sign-ups are counted by the server, the rest by the script of an issue."
+                    },
+                    "issues": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "description": "Null once it is deleted.",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "pages": {
+                            "type": "object",
+                            "properties": {
+                              "views": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              "presses": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991,
+                                "description": "Of the buttons of an issue that lead to the form."
+                              },
+                              "buttonPresses": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991,
+                                "description": "Of your own button."
+                              },
+                              "shares": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              "signUps": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991,
+                                "description": "Forms sent with an address, whoever it belongs to."
+                              },
+                              "confirmed": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991,
+                                "description": "Subscriptions that began: at once, or once confirmed where the list asks for it. The conversions."
+                              }
+                            },
+                            "required": [
+                              "views",
+                              "presses",
+                              "buttonPresses",
+                              "shares",
+                              "signUps",
+                              "confirmed"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "mail": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "recipients": {
+                                    "type": "integer",
+                                    "minimum": -9007199254740991,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "delivered": {
+                                    "type": "integer",
+                                    "minimum": -9007199254740991,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "clicks": {
+                                    "anyOf": [
+                                      {
+                                        "type": "integer",
+                                        "minimum": -9007199254740991,
+                                        "maximum": 9007199254740991
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "unsubscribed": {
+                                    "type": "integer",
+                                    "minimum": -9007199254740991,
+                                    "maximum": 9007199254740991
+                                  }
+                                },
+                                "required": [
+                                  "recipients",
+                                  "delivered",
+                                  "clicks",
+                                  "unsubscribed"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Since it was sent, whatever the range. Null for one that no message left of."
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "pages",
+                          "mail"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "Of the 100 newest, those that were sent, and those whose page brought somebody in the range."
+                    }
+                  },
+                  "required": [
+                    "newsletterId",
+                    "days",
+                    "range",
+                    "readers",
+                    "pages",
+                    "issues"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/email-databases/{databaseId}/newsletters/{newsletterId}/deletion-impact": {
       "get": {
         "summary": "What deleting a newsletter would remove",

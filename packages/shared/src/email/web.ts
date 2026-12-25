@@ -84,7 +84,7 @@ export interface ArticleHtml {
 export function articleOf(html: string, ours: boolean): ArticleHtml {
   const open: string[] = [];
   const count = new Map<string, number>();
-  const breaks: { at: number; read: number }[] = [];
+  const breaks: { at: number; read: number; section: boolean }[] = [];
   let out = '';
   let text = '';
   let read = 0;
@@ -99,7 +99,7 @@ export function articleOf(html: string, ours: boolean): ArticleHtml {
     return name;
   };
   const between = (name: string): void => {
-    if (open.length === 0 && !/^h[1-6]$/.test(name)) breaks.push({ at: out.length, read });
+    if (open.length === 0 && !/^h[1-6]$/.test(name)) breaks.push({ at: out.length, read, section: false });
   };
 
   tokens(html, {
@@ -119,6 +119,8 @@ export function articleOf(html: string, ours: boolean): ArticleHtml {
       if (name === 'img' && [value('width'), value('height')].some((side) => /^\s*[01](?:px)?\s*$/.test(side ?? ''))) return;
       if (ENDS_ITSELF.has(name) && open.at(-1) === name) between(shut());
       if (!isVoid && open.length >= DEEPEST) return;
+      const last = breaks.at(-1);
+      if (last && open.length === 0 && /^h[1-6]$/.test(name)) last.section = true;
       // As it was written: what `<h1` begins with is its name.
       if (ours) out += `<${named(name)}${html.slice(location!.startOffset + 1 + name.length, location!.endOffset)}`;
       else {
@@ -148,6 +150,7 @@ export function articleOf(html: string, ours: boolean): ArticleHtml {
   while (open.length > 0) shut();
 
   const far = ({ read: before }: { read: number }): number => Math.abs(before / read - 0.5);
-  const best = read < LONG_ENOUGH ? undefined : breaks.filter((one) => far(one) <= 0.25).sort((a, b) => far(a) - far(b))[0];
+  // Where a section begins, rather than between a paragraph and the list it announces.
+  const best = read < LONG_ENOUGH ? undefined : breaks.filter((one) => far(one) <= 0.25).sort((a, b) => Number(b.section) - Number(a.section) || far(a) - far(b))[0];
   return { html: out, middle: best?.at ?? null, text: text.replace(/\s+/g, ' ').trim() };
 }

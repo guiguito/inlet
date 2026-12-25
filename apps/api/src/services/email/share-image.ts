@@ -67,10 +67,10 @@ const isRtl = (text: string): boolean => /[\p{Script=Arabic}\p{Script=Hebrew}\p{
 const FONTS: Record<Brand['typeface'], string> = { sans: 'Noto Sans, sans-serif', serif: 'Noto Serif, Noto Naskh Arabic, serif', mono: 'Noto Sans Mono, monospace' };
 
 type Written = { input: Buffer; width: number; height: number };
-/** The words of a team as a picture of them, as large as fits in the box. */
+/** The words of a team as a picture of them, as large as fits in the box. No alignment is named: the renderer begins each line where its script does. */
 async function write(text: string, { typeface, color, sizes, width, height }: { typeface: Brand['typeface']; color: string; sizes: readonly number[]; width: number; height: number }): Promise<Written> {
   for (const size of sizes) {
-    const { data, info } = await sharp({ text: { text: `<span foreground="${color}">${escapeHtml(text)}</span>`, font: `${FONTS[typeface]} Bold ${size}`, width, wrap: 'word-char', align: isRtl(text) ? 'right' : 'left', dpi: 72, rgba: true } }).png().toBuffer({ resolveWithObject: true });
+    const { data, info } = await sharp({ text: { text: `<span foreground="${color}">${escapeHtml(text)}</span>`, font: `${FONTS[typeface]} Bold ${size}`, width, wrap: 'word-char', dpi: 72, rgba: true } }).png().toBuffer({ resolveWithObject: true });
     if (info.width <= width && info.height <= height) return { input: data, width: info.width, height: info.height };
   }
   const { data, info } = await sharp({ text: { text: `<span foreground="${color}">${escapeHtml(text)}</span>`, font: FONTS[typeface], width, height, rgba: true } }).png().toBuffer({ resolveWithObject: true });

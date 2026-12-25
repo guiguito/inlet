@@ -565,6 +565,9 @@ describe('EM-468, EM-469: an issue as an article', () => {
     expect(article({ blocks: [{ type: 'text', text: 'Short.' }, { type: 'text', text: 'Too.' }] }).middle).toBeNull();
     const { html, middle } = article({ blocks: [{ type: 'text', text: paragraph }, { type: 'text', text: paragraph }, { type: 'heading', level: 2, text: 'Then' }, { type: 'text', text: paragraph }, { type: 'text', text: paragraph }] });
     expect(html.slice(middle!)).toMatch(/^\s*<h2/);
+    // Rather where a section begins than between a paragraph and its list.
+    const listed = article({ blocks: [{ type: 'text', text: paragraph }, { type: 'text', text: paragraph }, { type: 'list', ordered: false, items: [{ text: paragraph }] }, { type: 'heading', level: 2, text: 'Then' }, { type: 'text', text: paragraph }] });
+    expect(listed.html.slice(listed.middle!)).toMatch(/^\s*<h2/);
   });
 
   it('of plain text is its paragraphs, escaped', () => {

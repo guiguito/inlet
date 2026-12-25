@@ -134,7 +134,7 @@ export function reader(ctx: AppContext, room: Room, { issue, language, article, 
   const { readerPage: w, subscribePage: s } = look.words;
   const own: NewsletterWords = newsletter.words[language] ?? {};
   const [as, title] = [spokenIn(look, language), titleIn(issue, language, newsletter)];
-  const editions = editionsOf(issue, preview);
+  const editions = inOrder(editionsOf(issue, preview), newsletter);
   const path = `/${issue.slug}`;
   const canonical = addressOf(ctx, room, path, language);
 
@@ -177,7 +177,7 @@ ${openedBy(newsletter).feed ? html`<p class="end"><a href="/n/${newsletter.slug}
       shared: true, index: !pages.noindex, script: SCRIPT,
       head: metaOf({
         title: title.text, description: article?.description || beginning(article?.text ?? ''), site: brand.name, canonical, image: addressOf(ctx, room, '/image', language, { issue: issue.slug }),
-        languages: inOrder(editions, newsletter).map((one) => [one, addressOf(ctx, room, path, one)] as const),
+        languages: editions.map((one) => [one, addressOf(ctx, room, path, one)] as const),
         feed: feedOf(ctx, room, language), article: { publishedAt: issue.publishedAt, changedAt: issue.correctedAt, language, logo: brand.logo?.url ?? null },
       }),
     }),
@@ -186,7 +186,10 @@ ${openedBy(newsletter).feed ? html`<p class="end"><a href="/n/${newsletter.slug}
 
 /** The team's own document has the look of the page; blocks have their own. */
 const brandless = (issue: IssueShown, language: string): string => (issue.content[language]?.format === 'html' ? ' theirs' : '');
-/** The default one first: its address is the one for everybody else. */
-export const inOrder = (languages: readonly string[], { defaultLanguage }: EmailNewsletterRow): string[] => languages.toSorted((a, b) => Number(b === defaultLanguage) - Number(a === defaultLanguage));
+/** As the newsletter has them, the default one first, whose address is the one for everybody else; then those it does not have. */
+export const inOrder = (languages: readonly string[], newsletter: EmailNewsletterRow): string[] => {
+  const place = (one: string): number => (one === newsletter.defaultLanguage ? -1 : newsletter.languages.includes(one) ? newsletter.languages.indexOf(one) : Infinity);
+  return languages.toSorted((a, b) => (place(a) === place(b) ? 0 : place(a) - place(b)));
+};
 export const feedOf = (ctx: AppContext, room: Room, language: string): { title: string; address: string } | null =>
   openedBy(room.newsletter).feed ? { title: listWords(room.database, room.list, language).name, address: addressOf(ctx, room, '/feed.xml', language) } : null;

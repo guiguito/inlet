@@ -3214,6 +3214,7 @@ POST   …/newsletters                           {name, slug?, description?, sen
 GET    …/newsletters/free-slug                 ?name= → {slug}, free now
 GET    …/newsletters/{newsletterId}
 PATCH  …/newsletters/{newsletterId}            {revision, …what changes}
+GET    …/newsletters/{newsletterId}/report     ?days=7|30|90|365 → {range, readers, pages, issues}: from views to confirmed subscriptions
 GET    …/newsletters/{newsletterId}/deletion-impact   Admin → {name, readers, issues, reports, usedBy, notice}
 DELETE …/newsletters/{newsletterId}            ?confirm=<exact name>, Admin
 
@@ -3315,7 +3316,19 @@ The pages of newsletters are for anybody ([`docs/EMAIL.md`](EMAIL.md#the-subscri
 GET    /n/{slug}             the subscribe page            ?language=
 GET    /n/{slug}/embed       the same form for a frame     ?language=
 POST   /n/{slug}/subscribe   a plain HTML form, from any site: email, first_name?, language?, tracking? → a page
+GET    /n/{slug}/{issue}     an issue                      ?language= &ref=
+GET    /n/{slug}/feed.xml    RSS, the last 25 issues whole  ?language=
+GET    /n/{slug}/sitemap.xml
+GET    /n/{slug}/image       the sharing image, 1200 by 630 ?issue= &language=
+GET    /n/{slug}/icon
+POST   /n/{slug}/seen        {placement, issue?, channel?} → 204, what the page of an issue tells of a press
 ```
+
+An issue, its image, the feed and the sitemap are `404` while the archive is off (`pages.archive`), an issue and its image while the reader is (`pages.reader`), and the feed while it is itself (`pages.feed`). A private or unsent issue is the `404` of one that does not
+exist, on each of these addresses. A signed-in member who may see the email database is shown it as a preview, on the deployment's own address: marked, not counted, `no-store`. What anybody may read is `Cache-Control: public, no-cache` with an `ETag`, so that a correction shows at the next visit.
+
+`seen` takes `subscribe_button`, `middle_card`, `end_card`, `own_button`, or `share_bar` with `channel` (`copy`, `x`, `linkedin`, `email`), and `issue`, its slug. Anything else is `400`. It is `429` past 1,000 a minute for a newsletter.
+
 
 They are `404` when there is no such newsletter, its subscribe page is off or its list is private. A former slug redirects with `302`, and a form posted to it is taken. An address that is not one is `400`, with the form
 as it was filled. `POST` is `429` with `Retry-After` past `INLET_LIMIT_EMAIL_SUBSCRIBE_PER_ADDRESS_PER_MINUTE` for a client address where the proxy is named, else past 1,000 a minute for one newsletter. It is `503` with `Retry-After`, and the form as it was filled, while more forms wait than the server takes at once. Whatever the address is to you, the answer is the same `200`, the same

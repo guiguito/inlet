@@ -47,6 +47,7 @@ export const nameOf = (language: string): string => ((WORDS_LANGUAGES as string[
 export const LIST_CSS = `
 .issues{list-style:none;margin:.5rem 0 0;padding:0}
 .issues li{padding:.625rem 0}
+.issues a{display:inline-block;padding:.125rem 0}
 .issues b{font-weight:600}
 .issues time{display:block;font-size:.875rem}`;
 

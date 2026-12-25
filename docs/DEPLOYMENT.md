@@ -482,7 +482,7 @@ location /e/ {
 
 Tracked links in messages already sent go through this path, so they stop while Inlet is down.
 
-**And `/n/`**, the pages of newsletters: anybody may open them, and any site may post its subscribe form there. Put no sign-in and no cache in front of them, let `POST` through, and
+**And `/n/`**, the pages of newsletters: anybody may open them, and any site may post its subscribe form there. Put no sign-in in front of them, let `POST` through, let a cache that keeps them ask again each time, as `Cache-Control: no-cache` says (views are counted here), and
 add no `X-Frame-Options` or `Content-Security-Policy` of the proxy's own: Inlet sends those that let the embed stand in the sites you chose. The location of the interface above passes
 them already; with a location for each path:
 
@@ -495,7 +495,9 @@ location /n/ {
 }
 ```
 
-Name the proxy in `INLET_TRUSTED_PROXIES`: subscribe forms are then limited for each visitor's address, and otherwise only for each newsletter as a whole.
+Name the proxy in `INLET_TRUSTED_PROXIES`: subscribe forms and the other pages are then limited for each visitor's address; otherwise forms and presses are limited only for each newsletter as a whole, and pages are not.
+
+The image of Inlet holds the fonts that draw the sharing images of newsletters (`fontconfig`, `fonts-noto-core`, 45 MB). Without Docker, install them, or titles are drawn with whatever the server has. Titles in Chinese, Japanese and Korean are left off.
 
 A mail provider that reports deliveries and bounces by webhook posts them to `/v1/email-provider-events/`. Put no sign-in,
 IP filter or bot check in front of it, and do not rewrite the body: Inlet checks the provider's signature over the exact bytes.

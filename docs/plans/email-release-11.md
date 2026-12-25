@@ -350,9 +350,9 @@ When its time comes: held if pre-flight fails or the audience grew (`audienceGre
 
 `ponytail:` titles in Japanese, Korean and Chinese are left off the sharing image, which then shows the logo and the colours: their fonts add some 90 MB to the image of the server. Add `fonts-noto-cjk` if a team asks.
 
-- [ ] **Red:** "the reader and the feed show no braces, no condition and no personal link for an issue that uses all of them"; "the archive off: the issue, its image, the feed and the sitemap are 404"; "a private issue is 404, and its reader still opens it from the message"; "a member sees an unsent issue, not counted"; "the feed holds the last 25 with stable identifiers, one per language"; "canonical, hreflang, direction, Article data"; "a title cannot add markup to the page, the feed, the data or the image"; "counts views and presses with no visitor in any row, and refuses a placement it does not know"; "a sign-up is a conversion once confirmed".
-- [ ] **Green**, **Whole**, **Record**
-- [ ] **Commit** `Issues on the web: a reader, an archive, a feed, and figures that count no visitor`
+- [x] **Red:** "the reader and the feed show no braces, no condition and no personal link for an issue that uses all of them"; "the archive off: the issue, its image, the feed and the sitemap are 404"; "a private issue is 404, and its reader still opens it from the message"; "a member sees an unsent issue, not counted"; "the feed holds the last 25 with stable identifiers, one per language"; "canonical, hreflang, direction, Article data"; "a title cannot add markup to the page, the feed, the data or the image"; "counts views and presses with no visitor in any row, and refuses a placement it does not know"; "a sign-up is a conversion once confirmed".
+- [x] **Green**, **Whole**, **Record**
+- [x] **Commit** `Issues on the web: a reader, an archive, a feed, and figures that count no visitor`
 
 ### Task 15: Reports, notices, retention, erasure, restore
 
@@ -633,3 +633,13 @@ Each task appends what the next ones build on.
 - **Task 18: the previews.** The embed may be framed by its own origin whatever the rule, the page by nobody: give it `frame` for a signed-in member, or show the answer of a fetch in `srcdoc`. Both links are relative to the host that is open, so that a link domain does not matter. The snippets are in `docs/EMAIL.md`; the plain one has no box for tracking, which `/subscribe` would not count.
 - **Task 18**: say that the page is 404 when somebody makes the list private, and what an empty word falls back to: `headline` to "Subscribe to {name}", `description` to that of the newsletter.
 - **The page of a confirmation and the message have the brand of the sender**, not that of the newsletter when it has its own (`brandId`), as since Release 10. The subscribe page and "already subscribed" have the newsletter's.
+
+### From task 14
+
+- **Who may see what** is the block before `openedBy` in `svc/issues.ts`: `publicIssue`, `publicIssues`, `publicIssueId`, `publicAddresses`, `issueForMember`. Nothing else asks `pages.archive`, `reader` or `feed`.
+- **`renderArticle(compiled, listName)`** (`shared/render.ts`) is the body alone, as HTML and as text; `articlesOf` (`pages/reader.ts`) compiles and keeps it. `titleIn` is the title of an edition.
+- **Placements of the counters**: `subscribe_page`, `embed`, `reader` (views); `subscribe_button`, `middle_card`, `end_card` (presses, sign-ups, confirmed); `form`; `own_button`; `share_` and the channel. `SUBSCRIBE_PLACEMENTS`, `SHARE_CHANNELS` and `pagePressSchema` are in `shared/newsletter.ts`.
+- **Task 15**: `readNewsletterReport` counts presses, views and sign-ups by day of the email database. `mail` of an issue is of its whole life, from `listIssues`. An erasure has nothing to do in `email_page_counters`; `email_confirmations.issue_id` goes with the contact.
+- **Task 16**: `GET /newsletters/{id}/report` waits in `WITHOUT_TOOL`.
+- **Task 18**: the preview of the reader is the page itself, at the address of the deployment (`/n/{slug}/{issue}`, relative) and never at `address`, which may be on a link domain where nobody is signed in. No page may be framed: show the answer of a fetch in `srcdoc`. The report has what EM-481 asks but a chart. Say beside an issue in HTML that the reader leaves its layout out.
+- **Tests that look at counters** call `flushPageFigures(ctx)`; a browser test needs a `userAgent` without "Headless", which is a machine.

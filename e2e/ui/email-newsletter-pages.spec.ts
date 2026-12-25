@@ -1,3 +1,4 @@
+import { writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { expect, test, type APIRequestContext, type Frame, type Page } from '@playwright/test';
@@ -40,7 +41,7 @@ async function accessible(page: Page | Frame, name: string): Promise<void> {
     if (document.documentElement.scrollWidth > innerWidth) found.push(`scrolls sideways: ${document.documentElement.scrollWidth}`);
     for (const element of document.querySelectorAll('body *:not([aria-hidden=true] *)')) {
       const own = [...element.childNodes].some((node) => node.nodeType === 3 && node.textContent!.trim());
-      if (!own || element.closest('option,select,script')) continue;
+      if (!own || element.closest('option,select,script,[hidden]')) continue;
       const contrast = ratio(rgb(getComputedStyle(element).color), behind(element));
       if (contrast < 4.5) found.push(`contrast ${contrast.toFixed(2)}: ${element.textContent!.trim().slice(0, 40)}`);
     }
@@ -49,7 +50,10 @@ async function accessible(page: Page | Frame, name: string): Promise<void> {
         if (control.tabIndex >= 0) found.push('the field for programs is met by the keyboard');
         continue;
       }
+      if (control.hidden) continue;
       if (!(control.labels?.[0]?.textContent ?? control.textContent)?.trim()) found.push(`without a name: ${control.outerHTML.slice(0, 80)}`);
+      // A link inside a sentence is as tall as its line.
+      if (control.closest('.article') && !control.classList.contains('i-bl')) continue;
       if ((control.closest('label.choice') ?? control).getBoundingClientRect().height < 24) found.push(`too small: ${control.outerHTML.slice(0, 80)}`);
     }
     return found;
@@ -142,6 +146,152 @@ for (const theme of ['light', 'dark'] as const) {
     await api.dispose();
   });
 }
+
+const ARTICLE: Record<(typeof LANGUAGES)[number], { subject: string; preheader: string; markdown: string }> = {
+  en: { subject: 'What the spring tide left on the slipway', preheader: 'Rope, a green bottle and a boat nobody has claimed', markdown: `Hello {{first_name | "everybody"}}. The tide of the 12th was the highest in nine years, and the slipway was under water until **four in the morning**. [The table of heights](https://a.example/tides) says why.
+
+![The slipway at dawn](SRC)
+
+## What we found
+
+Eleven metres of rope, a green bottle and a boat that nobody has claimed. She is moored by the crane, with her oars. If she is yours, come before Sunday, and bring something that shows it. We have dried the sails and put them in the shed, where they can stay until the end of the month.
+
+- Rope, 11 m
+- A green bottle, without a letter
+- The boat
+
+:::callout
+**The crane is closed** on Thursday and Friday, for the yearly check.
+:::
+
+> The sea gives back what it has no use for.
+
+## What comes next
+
+The next high tide is on the 27th, an hour after midnight. Move what stands on the lower quay before then, and lash what cannot be moved. The harbour office is open until eight that evening, and lends straps to whoever asks. Somebody will be there all night, with coffee.
+
+[CTA: See the tide table -> https://a.example/tides]
+
+{% if tag == "member" %}The members' supper is on Friday.{% endif %}
+
+[Unsubscribe]({{unsubscribe_url}})` },
+  fr: { subject: 'Ce que la grande marée a laissé sur la cale', preheader: 'Un cordage, une bouteille verte et une barque sans maître', markdown: `Bonjour {{first_name | "à tous"}}. La marée du 12 était la plus haute depuis neuf ans, et la cale est restée sous l’eau jusqu’à **quatre heures du matin**. [La table des hauteurs](https://a.example/marees) dit pourquoi.
+
+## Ce que nous avons trouvé
+
+Onze mètres de cordage, une bouteille verte et une barque que personne n’a réclamée. Elle est amarrée près de la grue, avec ses rames. Si elle est à vous, passez avant dimanche avec de quoi le montrer. Nous avons séché les voiles et les avons rangées dans le hangar, où elles peuvent rester jusqu’à la fin du mois.
+
+## La suite
+
+La prochaine grande marée est le 27, une heure après minuit. Déplacez d’ici là ce qui se trouve sur le quai bas, et arrimez ce qui ne peut pas bouger. La capitainerie est ouverte jusqu’à vingt heures ce soir-là et prête des sangles à qui en demande. Quelqu’un y sera toute la nuit, avec du café.
+
+Si vous voulez aider, venez à vingt-deux heures avec des gants et une lampe. Nous nous partagerons les deux quais jusqu’à ce que l’eau se retire, et le petit déjeuner est offert à ceux qui restent.` },
+  ar: { subject: 'ما تركه المد العالي على المنحدر', preheader: 'حبل وزجاجة خضراء وقارب بلا صاحب', markdown: `مرحبًا {{first_name | "بالجميع"}}. كان مد يوم 12 هو الأعلى منذ تسع سنوات، وبقي المنحدر تحت الماء حتى **الرابعة صباحًا**. [جدول الارتفاعات](https://a.example/tides) يبيّن السبب.
+
+## ما وجدناه
+
+أحد عشر مترًا من الحبال، وزجاجة خضراء، وقارب لم يطالب به أحد. إنه راسٍ قرب الرافعة ومعه مجاديفه. إن كان لك فتعال قبل يوم الأحد ومعك ما يثبت ذلك. جففنا الأشرعة ووضعناها في المخزن، ويمكن أن تبقى هناك حتى نهاية الشهر.
+
+- حبل بطول 11 مترًا
+- زجاجة خضراء بلا رسالة
+
+## ما القادم
+
+المد العالي القادم في يوم 27، بعد منتصف الليل بساعة. انقلوا قبل ذلك ما على الرصيف السفلي، واربطوا ما لا يمكن نقله. مكتب الميناء مفتوح حتى الثامنة مساءً في ذلك اليوم، ويعير الأحزمة لمن يطلبها. سيكون هناك من يسهر طوال الليل ومعه القهوة. ومن أراد المساعدة فليأتِ عند العاشرة، ومعه قفازات ومصباح، وسنقسم العمل بيننا على الرصيفين حتى ينحسر الماء.
+
+أما من لا يستطيع الحضور فليترك رقم هاتفه لدى المكتب، حتى نتصل به إن تحرك قاربه من مكانه. ونشكر كل من ساعد في المرة الماضية، فقد عدنا جميعًا إلى بيوتنا قبل شروق الشمس ولم نفقد إلا دلوًا واحدًا وحبلًا قديمًا.` },
+};
+
+/** An issue in three languages, on the web, with every part of the reader switched on. */
+async function published({ api, at, newsletter: made }: Made): Promise<Json> {
+  const picture = await (await api.post(at('/media'), { multipart: { file: { name: 'dawn.svg', mimeType: 'image/svg+xml', buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="500"><rect width="1200" height="500" fill="#F6C9A8"/><rect y="300" width="1200" height="200" fill="#2F6F73"/><circle cx="820" cy="300" r="70" fill="#F2764B"/></svg>') } } })).json();
+  const content = Object.fromEntries(LANGUAGES.map((language) => [language, { subject: ARTICLE[language].subject, preheader: ARTICLE[language].preheader, markdown: ARTICLE[language].markdown.replace('SRC', picture.url ?? picture.address) }]));
+  const written = await api.post(at(`/newsletters/${made.id}/issues`), { data: { name: ARTICLE.en.subject, slug: 'spring-tide', content } });
+  expect(written.status(), await written.text()).toBe(201);
+  const issue = await written.json();
+  const answer = await api.post(at(`/issues/${issue.id}/publish-web`), { data: { revision: issue.revision } });
+  expect(answer.status(), await answer.text()).toBe(200);
+  return answer.json();
+}
+
+for (const theme of ['light', 'dark'] as const) {
+  test(`an issue is read in three languages, on a telephone and on a wide screen, without a script, in the ${theme} theme`, async ({ page, playwright }) => {
+    const made = await newsletter(playwright);
+    await made.change({ pages: { ownButton: true }, words: { ...made.newsletter.words, en: { ownButton: { label: 'Visit the harbour', url: 'https://harbour.example' } } } });
+    await published(made);
+    const violations: string[] = [];
+    page.on('console', (message) => void (message.type() === 'error' && violations.push(message.text())));
+    await page.emulateMedia({ colorScheme: theme });
+    for (const width of [390, 1280]) {
+      await page.setViewportSize({ width, height: 844 });
+      for (const language of LANGUAGES) {
+        const { readerPage: w, subscribePage: s } = wordsFor(language).words;
+        await page.goto(`/n/${made.slug}/spring-tide?language=${language}`);
+        await expect(page.locator('html')).toHaveAttribute('dir', language === 'ar' ? 'rtl' : 'ltr');
+        await expect(page.getByRole('heading', { level: 1 })).toHaveText(ARTICLE[language].subject);
+        // The bar, the card in the middle and the one at the end.
+        await expect(page.locator('a.go[data-press]:not([data-press=own_button])')).toHaveCount(3);
+        await expect(page.getByRole('link', { name: 'Visit the harbour' })).toHaveAttribute('href', 'https://harbour.example/');
+        await expect(page.locator('body')).not.toContainText(/\{\{|\{%|Unsubscribe|supper/);
+        // What needs the script is not shown without it.
+        await expect(page.getByRole('button', { name: w.copyLink })).toHaveCount(0);
+        await accessible(page, `${language} reader ${width}`);
+        await page.screenshot({ path: `${SHOTS}/email-reader-${language}-${theme}-${width}.png`, fullPage: true });
+        await page.getByRole('link', { name: s.button, exact: true }).last().click();
+        await expect(page).toHaveURL(new RegExp(`/n/${made.slug}\\?from=end_card&issue=spring-tide&language=${language}`));
+        await expect(page.locator('form')).toHaveAttribute('action', new RegExp('from=end_card&language=' + language + '&issue=spring-tide'));
+      }
+    }
+    // The other edition, by its name.
+    await page.goto(`/n/${made.slug}/spring-tide?language=en`);
+    await page.getByRole('navigation').getByRole('link', { name: 'Français' }).click();
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(ARTICLE.fr.subject);
+    for (const language of LANGUAGES) {
+      const image = await page.request.get(`/n/${made.slug}/image?issue=spring-tide&language=${language}`);
+      expect(image.headers()['content-type']).toBe('image/png');
+      if (theme === 'light') writeFileSync(`${SHOTS}/email-sharing-image-${language}.png`, await image.body());
+    }
+    expect(violations).toEqual([]);
+    expect(await page.context().cookies()).toEqual([]);
+    await made.api.dispose();
+  });
+}
+
+test.describe('with a script', () => {
+  test.use({ javaScriptEnabled: true, userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36', permissions: ['clipboard-read', 'clipboard-write'] });
+
+  test('what is pressed on an issue is counted, the link is copied, and a member sees a draft as a preview', async ({ page, playwright }) => {
+    const made = await newsletter(playwright);
+    const issue = await published(made);
+    const violations: string[] = [];
+    page.on('console', (message) => void (message.type() === 'error' && violations.push(message.text())));
+    await page.goto(`/n/${made.slug}/spring-tide`);
+    await page.getByRole('button', { name: 'Copy the link' }).click();
+    await expect(page.getByText('The link is copied.')).toBeVisible();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(new RegExp(`/n/${made.slug}/spring-tide\\?ref=copy$`));
+    await accessible(page, 'reader with its script');
+    await page.locator('[data-press=middle_card]').click();
+    await expect(page).toHaveURL(/from=middle_card/);
+    await page.getByLabel('Email address').fill('counted@example.com');
+    await page.getByRole('button', { name: 'Subscribe', exact: true }).click();
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Check your inbox to confirm.');
+    await expect.poll(async () => {
+      const { pages } = await (await made.api.get(made.at(`/newsletters/${made.newsletter.id}/report?days=7`))).json();
+      return [pages.total.views, pages.total.presses, pages.total.shares, pages.total.signUps, pages.total.confirmed];
+    }, { timeout: 15_000 }).toEqual([2, 1, 1, 1, 0]);
+    expect(violations).toEqual([]);
+
+    // Private: gone for everybody at the next visit, and a preview for whoever is signed in.
+    expect((await made.api.patch(made.at(`/issues/${issue.id}`), { data: { revision: issue.revision, public: false } })).status()).toBe(200);
+    expect((await page.goto(`/n/${made.slug}/spring-tide`))!.status()).toBe(404);
+    await page.context().addCookies((await made.api.storageState()).cookies);
+    expect((await page.goto(`/n/${made.slug}/spring-tide`))!.status()).toBe(200);
+    await expect(page.getByRole('status').first()).toHaveText(wordsFor('en').words.readerPage.preview);
+    await accessible(page, 'a preview');
+    await page.screenshot({ path: `${SHOTS}/email-reader-preview-390.png`, fullPage: true });
+    await made.api.dispose();
+  });
+});
 
 test.describe('in a frame', () => {
   test.use({ javaScriptEnabled: true });

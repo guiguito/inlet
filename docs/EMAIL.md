@@ -906,16 +906,45 @@ curl -s -X PUT "$API/sendings/iss_…/schedule" -H "$AUTH" -H "$JSON" -d '{"loca
 - It is public once its first message was accepted, so that a reader who passes it on is not answered 404 while the last wave waits.
 - `publish-web` publishes it without sending anything. You may still send it: the page then shows what was sent.
 - `"public": false` makes it private, at any time.
-- `web-page` corrects its text after the fact. The messages stay as they were, and the page says when it was corrected.
+- `web-page` corrects its text after the fact, at the next visit of each reader. The messages stay as they were, and the page says when it was corrected.
 - A follow-up has no page: its readers open the one of the issue it follows. A test of two versions shows A until there is a winner.
 
 **Deleting an issue** that was sent takes it out of the archive and keeps its report, among those `archived=true` lists, until an Admin deletes that with `?report=true`.
 
 **Another address** for the newsletter redirects the former one, until another newsletter of the deployment takes it.
 
+### An issue on the web
+
+`/n/{newsletter}/{issue}` shows the title, the date, the reading time, the article and the other languages, then the latest issues. `pages` switches the rest, and `words` says it in your own words by language:
+
+| Switch | What it shows | Words |
+| --- | --- | --- |
+| `subscribeButton` | a button beside the brand, at the top | `subscribeButton` |
+| `middleCard` | a card in the middle of an article of some 150 words or more | `middleCard` |
+| `endCard` | a card at its end | `endCard` |
+| `shareBar` | copy the link, X, LinkedIn, email. The link carries `ref` | `shareBar` |
+| `ownButton` | a button of yours, which leads to an `http` or `https` address | `ownButton` |
+| `noindex` | asks search engines to leave the pages out | |
+
+- **It shows nothing about one reader.** Merge tags show their fallback or nothing, conditions about the reader take their `{% else %}`, and links such as `{{unsubscribe_url}}` go with their label. A picture inside such a link stays.
+- **An issue written as HTML loses its layout there**, and keeps its words, pictures, links and tables: the page has the look of your brand. "View in browser", in the message, shows it as you wrote it.
+- **The brand is the one you have now**, whatever the message was sent with.
+- **The feed** is `/n/{newsletter}/feed.xml?language=fr`, one for each language, with the last 25 issues whole. An issue without a French edition is in it in the default language. An issue keeps its identifier when its title, its address or your domain changes.
+- **The sharing image** is drawn from your logo, your colours and the title. A title in Chinese, Japanese or Korean is left off it.
+- **Signed in, you can open an issue that is not sent**, or is private, at its address: it says that it is a preview, and is not counted.
+
+### What the pages brought
+
+`GET …/newsletters/{id}/report?days=30` gives the readers gained and lost by day, and the way from a view to a subscription, by page, by card, by issue and by the site that led there.
+
+- **Events are counted, and not people.** There is no cookie, and nothing is derived from an address or a browser: two views may be one person's. Programs that say what they are, are left out.
+- **A subscription counts once it is confirmed**, where the list asks for it, for the page or the card it came from.
+- **Add `?ref=` to a link you publish**, such as `?ref=poster`: it is counted in place of the site that led there. Letters, digits, `.`, `-` and `_`.
+- Views and sign-ups are counted without a script. Presses and shares need the script of the page, and nothing else on it does.
+
 ### The subscribe page and the embed
 
-People join at `/n/{slug}`. The page shows the brand, your headline and description, the form, the latest six public issues, and, when you switch it on (`pages.readerCount`), the number of readers. To put the form in a page of yours, use a frame:
+People join at `/n/{slug}`. The page shows the brand, your headline and description, the form, the latest six public issues, which lead to their pages, and, when you switch it on (`pages.readerCount`), the number of readers. To put the form in a page of yours, use a frame:
 
 ```html
 <iframe id="harbour-notes" src="https://inlet.example.com/n/harbour-notes/embed?language=en"
