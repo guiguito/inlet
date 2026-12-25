@@ -39,7 +39,7 @@ export function mcpRoutes(ctx: AppContext, root: FastifyInstance): FastifyPlugin
         const presented = bearerToken(request);
         if (!presented) throw errors.unauthenticated();
 
-        const server = createServer({ baseUrl: '', secretKey: presented, fetch: injectFetch(root) });
+        const server = createServer({ baseUrl: '', secretKey: presented, publicUrl: ctx.env.INLET_PUBLIC_URL, fetch: injectFetch(root) });
         // Stateless: no session ID to store, and `enableJsonResponse` answers every call
         // with a plain JSON body, so this endpoint never holds a stream open.
         const transport = new StreamableHTTPServerTransport({

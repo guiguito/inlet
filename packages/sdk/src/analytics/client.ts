@@ -29,7 +29,7 @@ import { AnalyticsTransport } from './transport.js';
 import type { AnalyticsDropReason, AnalyticsEnvelope, AnalyticsInitOptions, AnalyticsParamValue, StandardEventSwitches, TrackOptions } from './types.js';
 
 export const SDK_NAME = 'inlet-sdk';
-export const SDK_VERSION = '0.5.0';
+export const SDK_VERSION = '0.6.0';
 
 /** What an adapter supplies (AN-236, AN-237); the bare entry supplies nothing. */
 export type AnalyticsAdapter = {
@@ -49,7 +49,7 @@ export type AnalyticsAdapter = {
 };
 
 export type LockManagerLike = {
-  request(name: string, options: { ifAvailable?: boolean }, callback: (lock: unknown) => Promise<void> | void): Promise<unknown>;
+  request(name: string, options: { ifAvailable?: boolean; signal?: AbortSignal }, callback: (lock: unknown) => Promise<void> | void): Promise<unknown>;
 };
 
 type State = {

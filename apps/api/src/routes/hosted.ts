@@ -5,6 +5,7 @@ import type { AppContext } from '../context.js';
 import { apiError } from '../lib/errors.js';
 import { observedIp } from '../lib/ip.js';
 import { readUpload } from '../lib/multipart.js';
+import { perAddress } from '../lib/rate-limit.js';
 import {
   assertIntentUsable,
   authorizeIntent,
@@ -131,7 +132,7 @@ export function hostedRoutes(ctx: AppContext): FastifyPluginAsyncZod {
     app.get(
       '/:slug',
       {
-        config: { rateLimit: { max: ctx.env.limits.feedbackFormReadsPerFiveMinutes, timeWindow: '5 minutes' } },
+        config: perAddress(ctx.env.limits.feedbackFormReadsPerFiveMinutes, '5 minutes'),
         schema: {
           tags: ['Hosted form'],
           summary: 'Read a hosted form',
@@ -153,7 +154,7 @@ export function hostedRoutes(ctx: AppContext): FastifyPluginAsyncZod {
     app.get(
       '/:slug/logo',
       {
-        config: { rateLimit: { max: ctx.env.limits.feedbackFormReadsPerFiveMinutes, timeWindow: '5 minutes' } },
+        config: perAddress(ctx.env.limits.feedbackFormReadsPerFiveMinutes, '5 minutes'),
         schema: {
           tags: ['Hosted form'],
           summary: 'Read a hosted form’s logo',
@@ -183,9 +184,9 @@ export function hostedRoutes(ctx: AppContext): FastifyPluginAsyncZod {
       '/:slug/submission-intents',
       {
         // FR-149: the public operation anyone with the link can call, so it carries
-        // the tightest limit. `config.rateLimit` is the per-address half; `onRequest`
+        // the tightest limit. `perAddress` is the per-address half; `onRequest`
         // is the per-slug half.
-        config: { rateLimit: { max: ctx.env.limits.feedbackIntentsPerHour, timeWindow: '1 hour' } },
+        config: perAddress(ctx.env.limits.feedbackIntentsPerHour, '1 hour'),
         onRequest: limitPerSlug,
         schema: {
           tags: ['Hosted form'],
@@ -215,7 +216,7 @@ export function hostedRoutes(ctx: AppContext): FastifyPluginAsyncZod {
     app.post(
       '/:slug/submission-intents/:intentId/attachments',
       {
-        config: { rateLimit: { max: ctx.env.limits.feedbackUploadsPerHour, timeWindow: '1 hour' } },
+        config: perAddress(ctx.env.limits.feedbackUploadsPerHour, '1 hour'),
         schema: {
           tags: ['Hosted form'],
           summary: 'Upload a screenshot from a hosted form',
@@ -297,7 +298,7 @@ export function hostedRoutes(ctx: AppContext): FastifyPluginAsyncZod {
     app.post(
       '/:slug/submission-intents/:intentId/submit',
       {
-        config: { rateLimit: { max: ctx.env.limits.feedbackSubmitsPerHour, timeWindow: '1 hour' } },
+        config: perAddress(ctx.env.limits.feedbackSubmitsPerHour, '1 hour'),
         onRequest: limitPerSlug,
         schema: {
           tags: ['Hosted form'],

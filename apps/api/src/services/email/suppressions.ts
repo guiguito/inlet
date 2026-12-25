@@ -350,7 +350,8 @@ export const likePattern = (search: string): string => `%${search.toLowerCase().
 /** Opaque: it may hold an address, so routes take it in the body. The time is PostgreSQL's own text, to the microsecond. */
 export const writeCursor = (...parts: (string | null)[]): string => Buffer.from(JSON.stringify(parts), 'utf8').toString('base64url');
 
-const TIME = /^\d{4}-\d\d-\d\d ([01]\d|2[0-3]):[0-5]\d:[0-5]\d(\.\d{1,6})?[+-]([01]\d)(:[0-5]\d){0,2}$/;
+/** What PostgreSQL reads: it has no year 0, and no offset of 16 hours. */
+const TIME = /^(?!0000)\d{4}-\d\d-\d\d ([01]\d|2[0-3]):[0-5]\d:[0-5]\d(\.\d{1,6})?[+-](0\d|1[0-5])(:[0-5]\d){0,2}$/;
 const isTime = (part: string): boolean => {
   const day = part.slice(0, 10);
   const parsed = TIME.test(part) ? new Date(`${day}T00:00:00Z`) : null;
@@ -368,4 +369,4 @@ export function readCursor(cursor: string | undefined, length: number): (string 
   throw badCursor();
 }
 
-const badCursor = () => apiError('validation_failed', 'The cursor is not one a previous page gave.', [{ path: 'cursor', code: 'invalid', message: 'Pass the nextCursor of the previous page.' }]);
+export const badCursor = () => apiError('validation_failed', 'The cursor is not one a previous page gave.', [{ path: 'cursor', code: 'invalid', message: 'Pass the nextCursor of the previous page.' }]);

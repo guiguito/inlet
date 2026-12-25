@@ -11,7 +11,7 @@ async function seed(request: APIRequestContext, name: string) {
   const projectId = (await (await request.post('/v1/projects', { data: { name } })).json()).id as string;
   const create = async (type: string, database: string) =>
     (await (await request.post(`/v1/projects/${projectId}/${type}-databases`, { data: { name: database } })).json()).id as string;
-  return { projectId, feedbackId: await create('feedback', 'Harbor voices'), crashId: await create('crash', 'Harbor crashes'), configId: await create('config', 'Harbor flags'), emailId: await create('email', 'Harbor mail') };
+  return { projectId, feedbackId: await create('feedback', 'Harbor voices'), crashId: await create('crash', 'Harbor crashes'), configId: await create('config', 'Harbor flags'), emailId: await create('email', 'Harbor mail'), supportId: await create('support', 'Harbor help') };
 }
 
 async function signIn(page: Page) {
@@ -43,6 +43,9 @@ test('the sidebar moves between databases, and the accent follows the type', asy
   await nav.getByRole('link', { name: 'Harbor mail' }).click();
   await expect(page).toHaveURL(new RegExp(`/email-databases/${f.emailId}`));
   await expect.poll(() => accent(page)).toBe('email');
+  await nav.getByRole('link', { name: 'Harbor help' }).click();
+  await expect(page).toHaveURL(new RegExp(`/support-databases/${f.supportId}`));
+  await expect.poll(() => accent(page)).toBe('support');
   await nav.getByRole('link', { name: 'Harbor flags' }).click();
   await expect(page).toHaveURL(new RegExp(`/config-databases/${f.configId}`));
 
@@ -77,7 +80,7 @@ test('on a phone the navigation opens over the page, and no page scrolls sideway
   await page.setViewportSize({ width: 390, height: 844 });
   const f = await seed(request, `Phone ${Date.now()}`);
   await signIn(page);
-  for (const address of [`/projects/${f.projectId}`, `/databases/${f.feedbackId}`, `/databases/${f.feedbackId}/builder`, `/databases/${f.feedbackId}?tab=collect&panel=link`, `/crash-databases/${f.crashId}`, `/config-databases/${f.configId}?tab=integrate`, `/email-databases/${f.emailId}`, `/email-databases/${f.emailId}?tab=people&panel=lists&open=new-list`, `/email-databases/${f.emailId}?tab=settings&panel=keys`]) {
+  for (const address of [`/projects/${f.projectId}`, `/databases/${f.feedbackId}`, `/databases/${f.feedbackId}/builder`, `/databases/${f.feedbackId}?tab=collect&panel=link`, `/crash-databases/${f.crashId}`, `/config-databases/${f.configId}?tab=integrate`, `/email-databases/${f.emailId}`, `/email-databases/${f.emailId}?tab=people&panel=lists&open=new-list`, `/email-databases/${f.emailId}?tab=settings&panel=keys`, `/support-databases/${f.supportId}`, `/support-databases/${f.supportId}?tab=channels`, `/support-databases/${f.supportId}?tab=settings&panel=replies&open=new-reply`]) {
     await page.goto(address);
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
     await page.waitForLoadState('networkidle');

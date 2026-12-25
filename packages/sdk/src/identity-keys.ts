@@ -19,6 +19,11 @@ export const IDENTITY_KEYS = {
   /** Browser only: the session every tab of the origin shares. */
   session: 'session',
   crashFlags: 'crash-flags',
+  /**
+   * Customer Support SU-165: the secret of the device participant. Not part of the identity, only kept
+   * where it is: the support module alone reads it, under this name and a digest of its database.
+   */
+  supportParticipant: 'support-participant',
 } as const;
 
 /**

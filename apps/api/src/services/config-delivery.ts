@@ -55,6 +55,8 @@ const credentials = new Lru<string, Timed<ProjectCredentialRow>>(IDENTITIES_MAX)
 /** RC-047: last used, per credential ID, written by the worker at most once a minute. */
 let lastUsed = new Map<string, number>();
 
+const credentialKey = (value: string): string => (value.startsWith(SECRET_PREFIX) ? sha256(value) : value);
+
 /**
  * The credential a bearer token names, from memory for ten seconds, an unknown or revoked one
  * included (the rejected promise is kept, so an invented key reaches PostgreSQL once per ten
@@ -62,10 +64,11 @@ let lastUsed = new Map<string, number>();
  */
 export function credentialFor(ctx: AppContext, presented: string, now = Date.now()): Promise<ProjectCredentialRow> {
   const value = presented.trim();
-  const key = value.startsWith(SECRET_PREFIX) ? sha256(value) : value;
+  const key = credentialKey(value);
   const hit = credentials.get(key);
   if (hit && hit.expires > now) return hit.value;
-  const entry: Timed<ProjectCredentialRow> = { expires: now + CONFIG_CACHE_TTL_MS, value: findCredential(ctx.db, value) };
+  // A key that was known stays so while it is read again.
+  const entry: Timed<ProjectCredentialRow> = { expires: now + CONFIG_CACHE_TTL_MS, value: findCredential(ctx.db, value), ...(hit?.id && { id: hit.id }) };
   credentials.set(key, entry);
   entry.value.then(
     (row) => (entry.id = row.id),
@@ -75,6 +78,9 @@ export function credentialFor(ctx: AppContext, presented: string, now = Date.now
   );
   return entry.value;
 }
+
+/** Whether this key was found to exist and is still in memory, however long ago: asking for it again costs one query every ten seconds at most. */
+export const isKnownCredential = (presented: string): boolean => credentials.get(credentialKey(presented.trim()))?.id !== undefined;
 
 /** FR-085, RC-047: a rotated or revoked credential stops working at once in this process. */
 export function forgetCredential(credentialId: string): void {

@@ -25,11 +25,14 @@ import {
   type StoredAnswers,
 } from '@inlet/shared';
 import { emailDatabases, emailIncidents } from './schema-email.js';
+import { supportActivity, supportConversations, supportDatabases } from './schema-support.js';
 import { cornerRadiusEnum, deliveryStatusEnum, roleEnum, scanStatusEnum, typefaceEnum } from './schema-enums.js';
 
 export * from './schema-enums.js';
 /** Email (Release 10): every table of it. */
 export * from './schema-email.js';
+/** Customer Support (Release 13): every table of it. */
+export * from './schema-support.js';
 
 /**
  * The Inlet schema (PRD section 10).
@@ -70,6 +73,13 @@ export const deliveryKindEnum = pgEnum('inlet_delivery_kind', [
   'email_transactional_guard',
   'email_key_ceiling',
   'email_webhook_disabled',
+  // Customer Support SU-132: a conversation or an activity of a support database.
+  'support_conversation_opened',
+  'support_person_replied',
+  'support_assigned',
+  'support_unassigned',
+  'support_proposals_waiting',
+  'support_held',
 ]);
 
 /** CR-026. */
@@ -114,11 +124,22 @@ export const projects = pgTable(
     id: text('id').primaryKey(),
     name: text('name').notNull(),
     createdBy: text('created_by').references(() => users.id, { onDelete: 'set null' }),
+    /** FD-036: signs the project's user tokens; null until the first. Read by `services/user-tokens.ts` alone. */
+    userTokenSecret: text('user_token_secret'),
     createdAt,
     updatedAt,
   },
   (table) => [index('projects_created_by_idx').on(table.createdBy)],
 );
+
+/** What every other query takes of a project: never the whole row, which holds a secret (FD-036). */
+export const projectColumns = {
+  id: projects.id,
+  name: projects.name,
+  createdBy: projects.createdBy,
+  createdAt: projects.createdAt,
+  updatedAt: projects.updatedAt,
+};
 
 /** Section 10.4. FR-014 is enforced in the service layer, which can report a reason. */
 export const projectMemberships = pgTable(
@@ -505,8 +526,10 @@ export const invitations = pgTable(
     analyticsDatabaseId: text('analytics_database_id').references(() => analyticsDatabases.id, { onDelete: 'cascade' }),
     /** Foundations 10.6: the fifth scope (Release 9). */
     configDatabaseId: text('config_database_id').references(() => configDatabases.id, { onDelete: 'cascade' }),
-    /** Foundations 10.6: the sixth scope (Release 10). Exactly one of the six scope columns is set. */
+    /** Foundations 10.6: the sixth scope (Release 10). */
     emailDatabaseId: text('email_database_id').references(() => emailDatabases.id, { onDelete: 'cascade' }),
+    /** Foundations 10.6: the seventh scope (Release 13). Exactly one of the seven scope columns is set. */
+    supportDatabaseId: text('support_database_id').references(() => supportDatabases.id, { onDelete: 'cascade' }),
     role: roleEnum('role').notNull(),
     createdBy: text('created_by').references(() => users.id, { onDelete: 'set null' }),
     /** Foundations 10.2: the key that created it, when a key did. No foreign key: it outlives the key. */
@@ -555,7 +578,7 @@ export const slackNotifications = pgTable('slack_notifications', {
   username: text('username'),
   iconEmoji: text('icon_emoji'),
 
-  /** Email EM-121: what an email database does not announce. The kinds left out, so that a new one is announced. */
+  /** Email EM-121, Customer Support SU-130: what an email or a support database does not announce. The kinds left out, so that a new one is announced. */
   mutedKinds: text('muted_kinds').array().notNull().default(sql`'{}'::text[]`),
 
   // --- Delivery outcome, written by the worker (FR-169) ---
@@ -604,7 +627,12 @@ export const notificationDeliveries = pgTable(
     resolution: boolean('analytics_resolution').notNull().default(false),
     /** RC-080, FD-006: the source of a `config_*` delivery; it goes with its activity. */
     configActivityId: integer('config_activity_id').references(() => configActivity.id, { onDelete: 'cascade' }),
-    /** The database whose Slack settings render and receive the message; `fdb_`, `cdb_`, `adb_`, `cfg_` or `eml_`. */
+    /** SU-132: the source of what is announced of one conversation, and of the other `support_*` kinds; it goes with it. */
+    supportConversationId: text('support_conversation_id').references(() => supportConversations.id, { onDelete: 'cascade' }),
+    supportActivityId: integer('support_activity_id').references(() => supportActivity.id, { onDelete: 'cascade' }),
+    /** Of a `support_assigned` of one conversation: whom it was given to, who may not have it any more when the message leaves. */
+    supportAssigneeId: text('support_assignee_id'),
+    /** The database whose Slack settings render and receive the message; `fdb_`, `cdb_`, `adb_`, `cfg_`, `eml_` or `sup_`. */
     feedbackDatabaseId: text('feedback_database_id').notNull(),
     status: deliveryStatusEnum('status').notNull().default('pending'),
     attempts: integer('attempts').notNull().default(0),
@@ -616,6 +644,9 @@ export const notificationDeliveries = pgTable(
   (table) => [
     index('notification_deliveries_next_idx').on(table.status, table.nextAttemptAt),
     uniqueIndex('notification_deliveries_submission_idx').on(table.submissionId),
+    // For what a message of a person asks (SU-130), and for the deletion of either. No kind is named: the migration that adds them cannot use one.
+    index('notification_deliveries_support_conversation_idx').on(table.supportConversationId).where(sql`${table.supportConversationId} is not null`),
+    index('notification_deliveries_support_activity_idx').on(table.supportActivityId).where(sql`${table.supportActivityId} is not null`),
   ],
 );
 
@@ -1084,6 +1115,8 @@ export const analyticsPendingErasures = pgTable(
     erasureId: integer('erasure_id'),
     crashDatabaseIds: text('crash_database_ids').array().notNull().default(sql`'{}'::text[]`),
     feedbackDatabaseIds: text('feedback_database_ids').array().notNull().default(sql`'{}'::text[]`),
+    /** The same of the support databases, for the conversations of these installations (SU-142). */
+    supportDatabaseIds: text('support_database_ids').array().notNull().default(sql`'{}'::text[]`),
   },
   (table) => [index('analytics_pending_erasures_key_idx').on(table.databaseKey)],
 );
@@ -1327,7 +1360,7 @@ export const configDatabaseMemberships = pgTable(
 );
 
 export type UserRow = typeof users.$inferSelect;
-export type ProjectRow = typeof projects.$inferSelect;
+export type ProjectRow = Pick<typeof projects.$inferSelect, keyof typeof projectColumns>;
 export type FeedbackDatabaseRow = typeof feedbackDatabases.$inferSelect;
 export type FormDraftRow = typeof formDrafts.$inferSelect;
 export type FormVersionRow = typeof formVersions.$inferSelect;

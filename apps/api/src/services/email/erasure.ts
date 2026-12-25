@@ -94,7 +94,7 @@ function addressPattern(keys: readonly string[], inFilename = false): string {
 }
 
 /** Whether a column names one of them. Their letters are looked for first: over a hundred thousand notes the pattern alone takes seconds, seventy times as long. */
-const namesSql = (text: SQL, keys: readonly string[], inFilename = false): SQL =>
+export const namesSql = (text: SQL, keys: readonly string[], inFilename = false): SQL =>
   sql`case when lower(${text}) like any(${texts(keys.flatMap(formsOf).map((form) => `%${form.toLowerCase().replace(/[\\%_]/g, '\\$&')}%`))}) then ${text} ~* ${addressPattern(keys, inFilename)} else false end`;
 
 // --- Imported files -------------------------------------------------------------------

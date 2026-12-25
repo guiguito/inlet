@@ -24,8 +24,10 @@ import type {
   Role,
   SlackContentLevel,
   StoredAnswer,
+  SupportNotificationKind,
   Typeface,
 } from '@inlet/shared';
+import type { TagColor } from '@inlet/shared/support-core';
 
 /**
  * The typed API client.
@@ -39,13 +41,16 @@ export class ApiError extends Error {
   readonly code: string;
   readonly status: number;
   readonly details: ErrorDetail[];
+  /** What a refusal holds when it is not a list of fields: the entries of `conversation_changed` (Customer Support SU-082). */
+  readonly holds: Record<string, unknown> | null;
 
-  constructor(status: number, code: string, message: string, details: ErrorDetail[] = []) {
+  constructor(status: number, code: string, message: string, details: ErrorDetail[] | Record<string, unknown> = []) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
-    this.details = details;
+    this.details = Array.isArray(details) ? details : [];
+    this.holds = Array.isArray(details) ? null : details;
   }
 
   /** The message for a specific question, when the failure was about an answer. */
@@ -61,10 +66,19 @@ type RequestOptions = {
   signal?: AbortSignal;
   /** Hosted form requests omit credentials, so the page needs no cookie (FR-136). */
   credentials?: RequestCredentials;
+  /** It ends even when the page is left meanwhile. The browser refuses more than 64 KB of these. */
+  keepalive?: boolean;
+  /** The answer is a file of text, and not JSON. */
+  text?: boolean;
 };
 
+/**
+ * Three outcomes, which its callers tell apart. An answer. An `ApiError`: Inlet refused, or fell over, and says so
+ * with a code. Anything else that is thrown: no answer of Inlet came, so nothing is known of what it did. A proxy may
+ * answer in its place, with any status and a page of its own, as while the server is being replaced: that is the third.
+ */
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { method = 'GET', body, headers = {}, signal, credentials = 'same-origin' } = options;
+  const { method = 'GET', body, headers = {}, signal, credentials = 'same-origin', keepalive = false, text: isText = false } = options;
   // A file goes as it is; the browser names the type, with the boundary of its parts.
   const file = body instanceof FormData;
 
@@ -74,26 +88,27 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     headers: body === undefined || file ? headers : { 'content-type': 'application/json', ...headers },
     ...(body === undefined ? {} : { body: file ? body : JSON.stringify(body) }),
     ...(signal ? { signal } : {}),
+    ...(keepalive ? { keepalive } : {}),
   });
 
   if (response.status === 204) return undefined as T;
 
   const text = await response.text();
-  const parsed: unknown = text.length > 0 ? safeJson(text) : null;
+  if (response.ok && isText) return text as T;
+  const parsed = safeJson(text);
 
   if (!response.ok) {
-    const error = (parsed as { error?: { code?: string; message?: string; details?: ErrorDetail[] } })
-      ?.error;
-    throw new ApiError(
-      response.status,
-      error?.code ?? 'internal_error',
-      error?.message ?? `The request failed with status ${response.status}.`,
-      error?.details ?? [],
-    );
+    const error = (parsed as { error?: { code?: unknown; message?: string; details?: ErrorDetail[] | Record<string, unknown> } } | null)?.error;
+    if (typeof error?.code === 'string') throw new ApiError(response.status, error.code, error.message ?? `The request failed with status ${response.status}.`, error.details ?? []);
   }
+  // `safeJson` gives back as text what it cannot read.
+  if (!response.ok || typeof parsed === 'string') throw new TypeError(`Not an answer of Inlet: status ${response.status}.`);
 
   return parsed as T;
 }
+
+export const query = (params: Record<string, string | number | undefined>) =>
+  new URLSearchParams(Object.entries(params).flatMap(([name, value]) => (value === undefined ? [] : [[name, String(value)]]))).toString();
 
 function safeJson(text: string): unknown {
   try {
@@ -218,13 +233,14 @@ export type Member = {
 export type Invitation = {
   id: string;
   role: Role;
-  scope: 'project' | 'feedback_database' | 'crash_database' | 'analytics_database' | 'config_database' | 'email_database';
+  scope: 'project' | 'feedback_database' | 'crash_database' | 'analytics_database' | 'config_database' | 'email_database' | 'support_database';
   projectId: string | null;
   feedbackDatabaseId: string | null;
   crashDatabaseId: string | null;
   analyticsDatabaseId: string | null;
   configDatabaseId: string | null;
   emailDatabaseId: string | null;
+  supportDatabaseId: string | null;
   scopeName: string;
   status: 'pending' | 'redeemed' | 'revoked' | 'expired';
   createdAt: string;
@@ -238,7 +254,7 @@ export type InvitationWithLink = Invitation & { token: string; url: string };
 
 export type InvitationPreview = {
   role: Role;
-  scope: 'project' | 'feedback_database' | 'crash_database' | 'analytics_database' | 'config_database' | 'email_database';
+  scope: 'project' | 'feedback_database' | 'crash_database' | 'analytics_database' | 'config_database' | 'email_database' | 'support_database';
   scopeName: string;
   projectName: string;
   expiresAt: string;
@@ -362,11 +378,14 @@ export type SlackNotifications = {
   failedCount: number;
   /** An email database only (EM-121): what it announces, each switched by itself. */
   emailKinds?: Record<EmailNotificationKind, boolean>;
+  /** A support database only (Customer Support SU-130), in the same way. */
+  supportKinds?: Record<SupportNotificationKind, boolean>;
   updatedAt: string;
 };
 
 export type SlackNotificationsPatch = {
   emailKinds?: Partial<Record<EmailNotificationKind, boolean>>;
+  supportKinds?: Partial<Record<SupportNotificationKind, boolean>>;
   enabled?: boolean;
   /** Write-only. Null clears it and switches notifications off. */
   webhookUrl?: string | null;
@@ -388,6 +407,7 @@ function databaseBase(databaseId: string): string {
   if (databaseId.startsWith('adb_')) return `/v1/analytics-databases/${databaseId}`;
   if (databaseId.startsWith('cfg_')) return `/v1/config-databases/${databaseId}`;
   if (databaseId.startsWith('eml_')) return `/v1/email-databases/${databaseId}`;
+  if (databaseId.startsWith('sup_')) return `/v1/support-databases/${databaseId}`;
   return `/v1/feedback-databases/${databaseId}`;
 }
 
@@ -436,6 +456,38 @@ export type EmailDeletionImpact = {
   remainsAtProvider: { connectionId: string; connection: string; kind: string; name: string }[];
   notice: string;
 };
+
+// --- Customer Support (Release 13) ------------------------------------------------
+
+export type SupportDatabase = {
+  id: string;
+  projectId: string;
+  type: 'support';
+  name: string;
+  /** What people see. */
+  publicName: string;
+  defaultLanguage: string;
+  userTokensRequired: boolean;
+  /** Null when off (SU-019). */
+  autoSolveDays: number | null;
+  keyReplies: boolean;
+  keyReplyName: string | null;
+  /** Null without limit (SU-140). */
+  retentionMonths: number | null;
+  retentionBounds: { min: number; max: number };
+  createdAt: string;
+  updatedAt: string;
+};
+export type SupportDatabasePatch = Partial<Pick<SupportDatabase, 'name' | 'publicName' | 'defaultLanguage' | 'userTokensRequired' | 'autoSolveDays' | 'keyReplies' | 'keyReplyName' | 'retentionMonths'>>;
+export type SupportDeletionImpact = { conversations: number; waitingForTeam: number; attachments: number; notice: string };
+export type SupportActivityEntry = { id: number; summary: string; actor: { kind: 'user' | 'key'; id: string; name: string | null } | null; createdAt: string };
+export type SupportTag = { id: string; name: string; color: TagColor; conversations: number };
+export type SupportSavedReply = { id: string; name: string; shortcut: string; tagIds: string[]; texts: Record<string, string>; createdAt: string; updatedAt: string };
+export type SupportSavedReplyInput = Pick<SupportSavedReply, 'name' | 'shortcut' | 'tagIds' | 'texts'>;
+export type SupportShownName = { shownName: string; chosen: boolean };
+/** `value` of an erased person is `erased:` and a hash (SU-142). */
+export type SupportBlock = { id: string; kind: 'device' | 'user'; value: string; note: string | null; createdByUserId: string | null; createdByCredentialId: string | null; createdAt: string };
+export type SupportPerson = { kind: 'user' | 'installation' | 'address'; id: string };
 
 // --- Remote Config (Release 9) ---------------------------------------------------
 
@@ -834,6 +886,33 @@ export const api = {
   deleteEmailDatabase: (databaseId: string) => request<{ deleted: true }>(`/v1/email-databases/${databaseId}`, { method: 'DELETE' }),
   emailDeletionImpact: (databaseId: string) => request<EmailDeletionImpact>(`/v1/email-databases/${databaseId}/deletion-impact`),
 
+  // --- Support databases (Customer Support 7.2) ---
+  listSupportDatabases: (projectId: string) => request<SupportDatabase[]>(`/v1/projects/${projectId}/support-databases`),
+  createSupportDatabase: (projectId: string, name: string) => request<SupportDatabase>(`/v1/projects/${projectId}/support-databases`, { method: 'POST', body: { name } }),
+  getSupportDatabase: (databaseId: string) => request<SupportDatabase>(`/v1/support-databases/${databaseId}`),
+  updateSupportDatabase: (databaseId: string, patch: SupportDatabasePatch) => request<SupportDatabase>(`/v1/support-databases/${databaseId}`, { method: 'PATCH', body: patch }),
+  deleteSupportDatabase: (databaseId: string, confirm: string) => request<{ deleted: true }>(`/v1/support-databases/${databaseId}`, { method: 'DELETE', body: { confirm } }),
+  supportDeletionImpact: (databaseId: string) => request<SupportDeletionImpact>(`/v1/support-databases/${databaseId}/deletion-impact`),
+  listSupportActivity: (databaseId: string, page: { cursor?: string | undefined; limit: number }) =>
+    request<{ activity: SupportActivityEntry[]; nextCursor: string | null }>(`/v1/support-databases/${databaseId}/activity?${query(page)}`),
+  exportSupportPerson: (databaseId: string, person: SupportPerson) => request<{ conversations: unknown[]; claimed: unknown[] }>(`/v1/support-databases/${databaseId}/export/person`, { method: 'POST', body: person }),
+  listSupportTags: async (databaseId: string) => (await request<{ tags: SupportTag[] }>(`/v1/support-databases/${databaseId}/tags`)).tags,
+  /** Without an ID, a new one. */
+  saveSupportTag: (databaseId: string, tag: { name: string; color: TagColor }, tagId?: string) =>
+    request<SupportTag>(`/v1/support-databases/${databaseId}/tags${tagId ? `/${tagId}` : ''}`, { method: tagId ? 'PATCH' : 'POST', body: tag }),
+  deleteSupportTag: (databaseId: string, tagId: string) => request<{ conversations: number }>(`/v1/support-databases/${databaseId}/tags/${tagId}`, { method: 'DELETE' }),
+  listSupportSavedReplies: async (databaseId: string) => (await request<{ savedReplies: SupportSavedReply[] }>(`/v1/support-databases/${databaseId}/saved-replies`)).savedReplies,
+  createSupportSavedReply: (databaseId: string, body: SupportSavedReplyInput) => request<SupportSavedReply>(`/v1/support-databases/${databaseId}/saved-replies`, { method: 'POST', body }),
+  updateSupportSavedReply: (databaseId: string, savedReplyId: string, body: Partial<SupportSavedReplyInput>) =>
+    request<SupportSavedReply>(`/v1/support-databases/${databaseId}/saved-replies/${savedReplyId}`, { method: 'PATCH', body }),
+  deleteSupportSavedReply: (databaseId: string, savedReplyId: string) => request<void>(`/v1/support-databases/${databaseId}/saved-replies/${savedReplyId}`, { method: 'DELETE' }),
+  getSupportShownName: (databaseId: string) => request<SupportShownName>(`/v1/support-databases/${databaseId}/members/me`),
+  setSupportShownName: (databaseId: string, shownName: string | null) => request<SupportShownName>(`/v1/support-databases/${databaseId}/members/me`, { method: 'PATCH', body: { shownName } }),
+  listSupportBlocks: (databaseId: string) => request<SupportBlock[]>(`/v1/support-databases/${databaseId}/blocks`),
+  liftSupportBlock: (databaseId: string, blockId: string) => request<void>(`/v1/support-databases/${databaseId}/blocks/${blockId}`, { method: 'DELETE' }),
+  /** Foundations FD-036. */
+  revokeUserTokens: (projectId: string) => request<void>(`/v1/projects/${projectId}/user-tokens/revoke`, { method: 'POST' }),
+
   // --- Config draft, publishing, preview and reach (RC-050 to RC-060, RC-072) ---
   getConfigDraft: (databaseId: string) => request<ConfigDraft>(`/v1/config-databases/${databaseId}/draft`),
   setConfigParameter: (databaseId: string, parameter: ConfigParameter) =>
@@ -871,7 +950,7 @@ export const api = {
     request<ConfigDraft>(`/v1/config-databases/${databaseId}/draft/copy`, { method: 'POST', body: { version } }),
   /** The export route as text: the template (`json`) or the defaults as TypeScript (`ts`). */
   exportConfig: (databaseId: string, source: ConfigSource, format: 'json' | 'ts') =>
-    request<string | object>(configExportPath(databaseId, source, format)).then((body) => (typeof body === 'string' ? body : JSON.stringify(body, null, 2))),
+    request<string | object>(configExportPath(databaseId, source, format), { text: format === 'ts' }).then((body) => (typeof body === 'string' ? body : JSON.stringify(body, null, 2))),
 
   // --- Analytics databases (AN-001 to AN-005) ---
   listAnalyticsDatabases: (projectId: string) =>

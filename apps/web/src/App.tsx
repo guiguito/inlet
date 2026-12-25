@@ -1,6 +1,7 @@
 import { Navigate, Route, Routes, useLocation } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { api, ApiError, type CurrentUser } from '@/lib/api';
+import { isSameMember, returnPath } from '@/lib/session';
 import { Logo } from '@/components/logo';
 import { SignInPage } from '@/pages/sign-in';
 import { ProjectsPage } from '@/pages/projects';
@@ -11,6 +12,7 @@ import { CrashGroupPage } from '@/pages/crash-group';
 import { AnalyticsDatabasePage } from '@/pages/analytics-database';
 import { ConfigDatabasePage } from '@/pages/config-database';
 import { EmailDatabasePage } from '@/pages/email-database';
+import { SupportDatabasePage } from '@/pages/support-database';
 import { SubmissionPage } from '@/pages/submission';
 import { BuilderPage } from '@/pages/builder';
 import { InvitationPage } from '@/pages/invitation';
@@ -45,7 +47,9 @@ function useSession() {
     queryKey: ['session'],
     queryFn: async ({ signal }) => {
       try {
-        return await api.me(signal);
+        const user = await api.me(signal);
+        // Somebody else, from another tab: the page is being replaced, and is not drawn for them meanwhile.
+        return isSameMember(user) ? user : await new Promise<never>(() => {});
       } catch (error) {
         if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
           return null;
@@ -61,8 +65,9 @@ function useSession() {
 
 function SignInGate() {
   const session = useSession();
+  const location = useLocation();
   if (session.isLoading) return <Splash />;
-  if (session.data) return <Navigate to="/" replace />;
+  if (session.data) return <Navigate to={returnPath((location.state as { from?: unknown } | null)?.from)} replace />;
   return <SignInPage />;
 }
 
@@ -92,6 +97,8 @@ function AuthenticatedRoutes() {
       <Route path="/config-databases/:databaseId" element={<ConfigDatabasePage user={user} />} />
       {/* Release 10: email databases, the fifth type (FD-001, FD-003). */}
       <Route path="/email-databases/:databaseId" element={<EmailDatabasePage user={user} />} />
+      {/* Release 13: support databases, the sixth type (FD-001, FD-003). */}
+      <Route path="/support-databases/:databaseId" element={<SupportDatabasePage user={user} />} />
       <Route
         path="/databases/:databaseId/submissions/:submissionId"
         element={<SubmissionPage user={user} />}

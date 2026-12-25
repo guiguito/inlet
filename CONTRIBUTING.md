@@ -152,30 +152,31 @@ they point at [docs/PRD.md](docs/PRD.md). If you implement something the PRD cov
 cite it. If you implement something it does not cover, say so in the pull request so
 the PRD can catch up.
 
-**One baseline migration per store, edited in place.** Until Inlet's first external
-installation, PostgreSQL and ClickHouse each have exactly one migration that creates the
-whole schema, and every deployment is reinstalled from scratch when it changes: there is no
-upgrade path, backfill or compatibility shim to write. The one exception is the upgrade in place from the version before
-Email, `apps/api/src/db/upgrade-to-email.ts` ([DECISIONS.md](docs/DECISIONS.md) §37.20): if `upgrade-to-email.test.ts` fails
-after your change, a table that existed before Email changed, and the statement for it belongs in `CHANGED` there. For PostgreSQL, change
-`apps/api/src/db/schema.ts` (or `schema-email.ts`) and run `npm run db:generate`, which regenerates
-`apps/api/drizzle/` whole and partitions `email_message_events`, which drizzle-kit cannot express
-(`apps/api/src/db/baseline.ts`). The test suites recreate their own databases when the baseline
-changed; drop your development database yourself (below). The rule and its end are in
-[DECISIONS.md](docs/DECISIONS.md) §35.
+**PostgreSQL changes by adding a migration.** `apps/api/drizzle/0000_initial_schema.sql` is what
+deployed servers recorded: it is frozen, and never edited. Change `apps/api/src/db/schema.ts`
+(or a `schema-*.ts` it re-exports) and run `npm run db:generate -w @inlet/api -- --name <name>`,
+which adds the next file; read it, since a live server runs it over its data. A migration not yet
+deployed anywhere is deleted, with its snapshot and journal entry, and generated again; once
+deployed it is frozen too. There is no down migration, so a change only adds and the version
+before still runs on the result. drizzle-kit cannot express that `email_message_events` is
+partitioned: that is in the frozen file alone, so a later partitioned table is written into its
+migration by hand. The test suites recreate their own databases when the migrations changed; drop
+your development database yourself (below). The upgrade in place from the version before Email,
+`apps/api/src/db/upgrade-to-email.ts` ([DECISIONS.md](docs/DECISIONS.md) §37.20), still runs first.
+The rule is in §38.1.
 
-**The ClickHouse baseline is written by hand.** Drizzle manages PostgreSQL only. The event
-store's schema is `apps/api/clickhouse/0001_events.sql`, applied at start and recorded in its
-`inlet_migrations` table. It holds several statements separated by `;`; each must be
-idempotent (`IF NOT EXISTS`), because a file interrupted part-way is applied again from the
-start. Every value in a query is a bound parameter (`{name:Type}`), never text pasted into the
-SQL.
+**The ClickHouse baseline is written by hand, and edited in place** (§35.2). Drizzle manages
+PostgreSQL only. The event store's schema is `apps/api/clickhouse/0001_events.sql`, applied at
+start and recorded in its `inlet_migrations` table. It holds several statements separated by
+`;`; each must be idempotent (`IF NOT EXISTS`), because a file interrupted part-way is applied
+again from the start. Every value in a query is a bound parameter (`{name:Type}`), never text
+pasted into the SQL.
 
-After a change to either baseline, drop the local databases and let the API and the test
-suites recreate them: the PostgreSQL databases `inlet`, `inlet_test*` and `inlet_e2e*` on port
-5433 (recreate an empty `inlet` for `npm run dev`), and the ClickHouse databases of the same
-names (`.dev/bin/clickhouse client --port 9124 --user inlet --password inlet --query "DROP
-DATABASE inlet_test SYNC"`, and so on).
+After a change to the ClickHouse baseline, or a regenerated PostgreSQL migration, drop the local
+databases and let the API and the test suites recreate them: the PostgreSQL databases `inlet`,
+`inlet_test*` and `inlet_e2e*` on port 5433 (recreate an empty `inlet` for `npm run dev`), and
+the ClickHouse databases of the same names (`.dev/bin/clickhouse client --port 9124 --user inlet
+--password inlet --query "DROP DATABASE inlet_test SYNC"`, and so on).
 
 **Match the surrounding code.** This codebase comments the *why*, not the *what*, and
 it is fairly consistent about it. A comment explaining that a loop iterates is noise; a
@@ -185,7 +186,7 @@ person, present tense, plain words, no exclamation marks.
 
 ## Load tests
 
-Three scripts measure the budgets the PRDs set, against a running Inlet. Other programs on the machine decide such figures as much as Inlet does:
+Four scripts measure the budgets the PRDs set, against a running Inlet. Other programs on the machine decide such figures as much as Inlet does:
 note `uptime` with each, and repeat a miss in a quiet minute before believing it.
 
 ### Analytics
@@ -287,6 +288,46 @@ node scripts/email-load.mjs campaign   # the campaign, with receipts, pages and 
 Run `scripts/config-load.mjs run` beside the last one for the config fetches (set `LOAD_PROBE=` for the email script then, since both would reset the probe). `LOAD_CAMPAIGN=1` gives the
 figures of the same minute without a campaign, to compare with. The script's header lists the settings.
 
+### Customer Support
+
+`scripts/support-load.mjs` measures the budgets of the Customer Support PRD (9.4) on its reference workload: 200,000 conversations, 1,500,000 entries, 20 members in the inbox and 2,000 applications that ask 400 times a second.
+The last runs and what they found are in [DECISIONS.md](docs/DECISIONS.md) §38.22. It writes its data straight into PostgreSQL, so give it a deployment you can throw away. `load.yml`, used as for Email above:
+
+```yaml
+services:
+  postgres:
+    cpuset: '0,1'
+    mem_limit: 1536m
+    ports: ['127.0.0.1:55432:5432']
+    command: postgres -c shared_preload_libraries=pg_stat_statements # Counts the queries.
+  storage: { cpuset: '0,1', mem_limit: 512m }
+  inlet:
+    cpuset: '0,1'
+    mem_limit: 2048m
+    ports: ['127.0.0.1:9464:9464']
+    volumes: ['./scripts/config-load-probe.mjs:/probe/config-load-probe.mjs:ro']
+    healthcheck: { disable: true } # It would load the probe too.
+    environment:
+      NODE_OPTIONS: --import /probe/config-load-probe.mjs
+      LOAD_PROBE_LISTEN: 0.0.0.0:9464
+      LOAD_PROBE_MATCH: '^GET .*/client/conversations'
+      INLET_TRUSTED_PROXIES: 'true' # Each application has an address of its own.
+```
+
+Set `LOAD_ADMIN_EMAIL`, `LOAD_ADMIN_PASSWORD` and `LOAD_DATABASE_URL`, then:
+
+```bash
+node scripts/support-load.mjs setup   # four minutes, 2 GB
+node scripts/support-load.mjs run     # three minutes: the polls alone with their queries counted, then everything at once
+```
+
+`crash` kills Inlet with `SIGKILL` while 20 clients write and 5 members reply, take back and send again, then checks that each message is stored once and each reply released once. It names the container it kills, and needs the limits of one person raised
+(`INLET_LIMIT_SUPPORT_OPENS_PER_HOUR=1000`, `INLET_LIMIT_SUPPORT_MESSAGES_PER_5M=10000`, `INLET_LIMIT_SUPPORT_READS_PER_MINUTE=6000`, `INLET_LIMIT_SUPPORT_ANONYMOUS_OPENS_PER_HOUR=100000`, `INLET_LIMIT_SUPPORT_ANONYMOUS_OPENS_PER_ADDRESS_PER_HOUR=10000`):
+
+```bash
+LOAD_CONTAINER=<container of Inlet> node scripts/support-load.mjs crash 5   # 100 for the whole verification
+```
+
 `INLET_LOAD=1 npx vitest run test/load`, in `apps/api`, measures the parts one by one against the local services: the queue against a provider that takes its time, the reports, retention and webhooks.
 
 ## Repository layout
@@ -300,7 +341,7 @@ figures of the same minute without a campaign, to compare with. The script's hea
 | `apps/mcp` | `inlet-mcp`, a thin layer over the HTTP API. Runs as a stdio process, and the API serves the same tools at `/v1/mcp`. |
 | `e2e` | Playwright suites: the HTTP contract, the SDK in Node and in a real browser, and the interface in a browser. |
 | `docs` | PRD, API guide, MCP guide, deployment guide, technical decisions, generated OpenAPI. |
-| `scripts` | Local PostgreSQL, RustFS and ClickHouse, the end-to-end server, the analytics storage measurement (`analytics-seed.mjs`) and load test (`analytics-load.mjs`), the load tests of the config fetch (`config-load.mjs`) and of Email (`email-load.mjs`). |
+| `scripts` | Local PostgreSQL, RustFS and ClickHouse, the end-to-end server, the analytics storage measurement (`analytics-seed.mjs`) and load test (`analytics-load.mjs`), the load tests of the config fetch (`config-load.mjs`), of Email (`email-load.mjs`) and of Customer Support (`support-load.mjs`). |
 | `deploy` | Configuration files the bundled services mount, such as ClickHouse's settings and users. |
 
 ## Regenerating the API document

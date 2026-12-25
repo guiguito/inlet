@@ -342,13 +342,13 @@ export async function exportFile(ctx: AppContext, database: EmailDatabaseRow, wh
   return format === 'csv' ? csvText(header, pages(), definition.lines) : jsonText({ emailDatabaseId: database.id, exportedAt: new Date() }, { [what]: pages() }, definition.tail);
 }
 
-async function* csvText<T>(header: string[], pages: AsyncIterable<T[]>, lines: Export<T>['lines']): AsyncGenerator<string> {
+export async function* csvText<T>(header: string[], pages: AsyncIterable<T[]>, lines: Export<T>['lines']): AsyncGenerator<string> {
   yield `${CSV_BOM}${csvRow(header)}\r\n`;
   for await (const items of pages) yield items.flatMap(lines).map((cells) => `${csvRow(cells.map((cell) => (cell ? neutralCell(cell) : cell)))}\r\n`).join('');
 }
 
 /** One JSON document with long lists in it, an item a line. */
-async function* jsonText(head: Record<string, unknown>, lists: Record<string, AsyncIterable<unknown[]>>, tail?: (items: number) => Promise<Record<string, unknown>>): AsyncGenerator<string> {
+export async function* jsonText(head: Record<string, unknown>, lists: Record<string, AsyncIterable<unknown[]>>, tail?: (items: number) => Promise<Record<string, unknown>>): AsyncGenerator<string> {
   const fields = (of: Record<string, unknown>) => Object.entries(of).map(([key, value]) => `${JSON.stringify(key)}:${JSON.stringify(value)}`);
   yield `{${fields(head).join(',')}`;
   let count = 0;

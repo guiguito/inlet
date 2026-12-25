@@ -5,7 +5,7 @@ build step to run on the server, no queue broker, and no separate worker process
 Analytics, which is optional, adds one more service: ClickHouse, the event store
 (see [Analytics](#analytics)). Remote config needs nothing beyond PostgreSQL; its fetch
 route is answered from the API's memory (see [The config fetch](#the-config-fetch)). Email needs an
-account at Amazon SES or Resend, added in the interface, only to deliver.
+account at Amazon SES or Resend, added in the interface, only to deliver. Support needs nothing beyond PostgreSQL and object storage.
 
 - [What you need](#what-you-need)
 - [The fastest path: Docker Compose](#the-fastest-path-docker-compose)
@@ -122,7 +122,7 @@ Every setting is an environment variable. Four are required and have no default;
 
 | Variable | Default | Notes |
 | --- | --- | --- |
-| `INLET_ADMIN_EMAIL` | — | Creates this Admin on first start if no account exists. |
+| `INLET_ADMIN_EMAIL` | — | At each start, creates this account if none has the address. See [The first account](#the-first-account). |
 | `INLET_ADMIN_PASSWORD` | — | Required alongside the email. |
 | `INLET_ADMIN_NAME` | `Admin` | |
 | `INLET_SESSION_TTL_DAYS` | `30` | Sliding expiry. |
@@ -243,7 +243,7 @@ bounces and unsubscribes is a few megabytes.
 ### Operator limits
 
 The limits of the collection routes, the bounds of crash retention, the analytics
-limits and storage settings, the Remote Config refresh interval and fetch limits, and the limits of Email are platform defaults that people using Inlet cannot change.
+limits and storage settings, the Remote Config refresh interval and fetch limits, and the limits of Email and of support are platform defaults that people using Inlet cannot change.
 You, the operator, can, through the variables below (Foundations FD-032). A value outside the hard limits stops the server at
 startup with a message naming the variable, as does a set of retention bounds whose
 minimum, default and maximum are out of order. Leave a variable unset to keep its default. With the
@@ -333,6 +333,22 @@ in memory on the API process (see Health and observability).
 | `INLET_LIMIT_EMAIL_FAILURES_PER_MINUTE` | `60` | 1 to 100,000 | Requests per minute whose token or provider signature is wrong; valid ones are never limited |
 | `INLET_LIMIT_EMAIL_EVENTS_PER_MESSAGE_PER_MINUTE` | `60` | 1 to 100,000 | Clicks and opens of one message stored one by one in a minute; the rest are counted together, and none is refused |
 | `INLET_LIMIT_EMAIL_EVENTS_PER_LINK_PER_MINUTE` | `6000` | 60 to 10,000,000 | The same for one link, every recipient together |
+| `INLET_SUPPORT_CONVERSATIONS_MAX` | `1000000` | 1,000 to 10,000,000 | Conversations in one support database |
+| `INLET_SUPPORT_ENTRIES_MAX` | `2000` | 100 to 20,000 | Entries in one conversation. Activities count, and are never refused |
+| `INLET_SUPPORT_TAGS_MAX` | `200` | 10 to 2,000 | Tags in one support database |
+| `INLET_SUPPORT_SAVED_REPLIES_MAX` | `500` | 10 to 5,000 | Saved replies in one support database |
+| `INLET_SUPPORT_BLOCKS_MAX` | `1000` | 10 to 100,000 | Blocked people in one support database |
+| `INLET_LIMIT_SUPPORT_OPENS_PER_HOUR` | `5` | 1 to 1,000 | Support conversations one person opens in an hour |
+| `INLET_LIMIT_SUPPORT_MESSAGES_PER_5M` | `30` | 1 to 10,000 | Support messages one person sends in five minutes |
+| `INLET_LIMIT_SUPPORT_UPLOADS_PER_HOUR` | `20` | 1 to 10,000 | Images one person uploads to support in an hour |
+| `INLET_LIMIT_SUPPORT_READS_PER_MINUTE` | `60` | 12 to 6,000 | Times one person’s application asks for their conversations in a minute; image downloads have the same limit, counted apart |
+| `INLET_LIMIT_SUPPORT_PER_ADDRESS_PER_MINUTE` | `600` | 60 to 1,000,000 | Requests to the support client routes per client address per minute, applied only behind a trusted proxy. A request with a valid user token is never refused by it |
+| `INLET_LIMIT_SUPPORT_ANONYMOUS_OPENS_PER_HOUR` | `100` | 1 to 100,000 | Conversations opened without a user token in an hour that reach the inbox of one support database. Further ones are held in Filtered, and none is refused |
+| `INLET_LIMIT_SUPPORT_ANONYMOUS_OPENS_PER_ADDRESS_PER_HOUR` | `10` | 1 to 10,000 | The same for one client address, applied only behind a trusted proxy |
+| `INLET_LIMIT_SUPPORT_ANONYMOUS_IMAGES_PER_HOUR` | `300` | 1 to 100,000 | Images sent without a user token in an hour to one support database. Further ones are refused, except from a person who has a conversation in the inbox |
+| `INLET_LIMIT_SUPPORT_HELD` | `10000` | 100 to 1,000,000 | Held conversations in one support database; beyond it the oldest is deleted and counted |
+| `INLET_SUPPORT_RETENTION_MONTHS_MIN` | `1` | 1 to 120 | Shortest retention of conversations a team may set, in months |
+| `INLET_SUPPORT_RETENTION_MONTHS_MAX` | `120` | 1 to 600 | Longest retention of conversations a team may set in months; a team may also keep them without limit |
 
 Narrowing the retention bounds rewrites nobody's setting. A crash database whose stored
 cap or age now falls outside them is enforced at the nearest bound, and its retention
@@ -347,7 +363,8 @@ the bounds rewrites no database; each reports, and is fetched at, its interval a
 nearest bound. The fetch limits are enforced by the fetch route; see [The config
 fetch](#the-config-fetch). Email's three retention triples follow the same rules, and each
 `INLET_EMAIL_*_DEFAULT` must not exceed its `_MAX`. A database whose Admin set no limit of
-its own follows your default as you change it.
+its own follows your default as you change it. The two bounds of support
+retention keep MIN ≤ MAX, and narrowing them rewrites no database either.
 
 ### The config fetch
 
@@ -457,7 +474,12 @@ The per-key and per-installation limits, counted in events, apply either way. Th
 proxy is also what makes Inlet believe a country header (below).
 
 The config fetch has a ceiling of its own, `INLET_LIMIT_CONFIG_PER_ADDRESS_PER_MINUTE`, under
-the same rule ([The config fetch](#the-config-fetch)).
+the same rule ([The config fetch](#the-config-fetch)). So have the client routes of support, with
+`INLET_LIMIT_SUPPORT_PER_ADDRESS_PER_MINUTE`, and the conversations one address opens in an hour.
+
+**Support needs two request headers to pass**, `Inlet-User-Token` and `Inlet-Participant`. Each lets whoever holds it read a
+person's conversations, so **keep them out of the proxy's logs**, as Inlet keeps them out of its own. Do not cache anything
+under `/v1/support-databases/`: one address answers each person differently, and Inlet says `no-store`.
 
 **Email needs the proxy to pass `/m/`** besides the interface and `/v1`: the images of messages are served
 there, to anyone who has their address. Put no sign-in in front of it, and leave its `Cache-Control` as it
@@ -485,7 +507,7 @@ IP filter or bot check in front of it, and do not rewrite the body: Inlet checks
 The provider must be able to reach that address from the internet.
 
 **Do not add CORS headers at the proxy.** Inlet sets them itself, on crash ingest, analytics
-ingest and the config fetch (`POST` only), the four feedback collection routes and `/v1/health`, so that the
+ingest and the config fetch (`POST` only), the four feedback collection routes, the client routes of support and `/v1/health`, so that the
 browser SDK can report from an integrator's own site.
 An `add_header 'Access-Control-Allow-Origin' '*'` on top of Inlet's produces two identical
 headers, which browsers reject as invalid, and it would open every other route as well. A
@@ -543,12 +565,36 @@ one yourself.
 There is no public sign-up, by design. An account exists only two ways: the deployment
 bootstrap, or an invitation from someone who already has one.
 
-Set `INLET_ADMIN_EMAIL` and `INLET_ADMIN_PASSWORD` and start Inlet. It creates that
-Admin **only if the instance has no accounts at all**, so it is safe to leave the
-variables in place across restarts — it will not reset a password or create duplicates.
-The log says `bootstrapped the first administrator` when it acts.
+Set `INLET_ADMIN_EMAIL` and `INLET_ADMIN_PASSWORD` and start Inlet. At each start it creates
+that account **if none has this address**, whether or not there are others. It is safe to leave
+the variables in place across restarts: an account that exists keeps its password and its
+projects. The log says `bootstrapped the first Admin account` when it acts.
 
-Change the password after first sign-in, then remove the variables if you prefer.
+**Changing `INLET_ADMIN_EMAIL` later renames nobody.** The next start creates a second account,
+with the new address and the password that `INLET_ADMIN_PASSWORD` holds. It is in none of your
+projects, and can make its own. The first account stays as it was, with its password and its
+projects. To work under another address, invite it to your projects instead.
+
+Choose a long password: this version of Inlet has no way to change one, so what `.env` holds stays
+the password of that account. Keep the file as you keep a key.
+
+### When nobody who should is an Admin any more
+
+An Admin can remove or demote another, and the last one cannot be removed, but that one may be
+somebody who should never have been invited, as after a secret key
+[leaked](SUPPORT.md#who-should-hold-a-secret-key). Whoever runs the server can put the right
+person back. With the ID of the project, which is in the address of its page, and the address the
+person signs in with:
+
+```bash
+docker compose exec postgres psql -U inlet -d inlet -c "
+  insert into project_memberships (project_id, user_id, role)
+  select 'prj_…', id, 'admin' from users where lower(email) = lower('you@example.com')
+  on conflict (project_id, user_id) do update set role = 'admin', updated_at = now()"
+```
+
+It answers `INSERT 0 1`. `INSERT 0 0` means that no account has this address. It holds from the
+next request, without a restart. Then sign in, remove whoever should not be there, and do the steps for a leaked key.
 
 ## Malware scanning
 
@@ -912,10 +958,26 @@ docker compose up -d --build
 Migrations apply at startup. **Back up the database first** — Inlet does not roll
 migrations back for you.
 
+**Upgrade once the backup has ended, not while it runs.** A migration needs the tables it changes for itself for a moment, and a backup or a long query holds them. Inlet then gives up after five seconds,
+lets whoever waits for these tables pass, and tries again, for a little over a minute. The log says so:
+
+```text
+The migration of the database waits for something else that uses its tables, such as a backup or a long query. Nothing has changed yet; it tries again.
+```
+
+If they are held for longer, Inlet does not start, and has changed nothing:
+
+```text
+Error: The database was not migrated, and is as it was: something else holds its tables, such as a backup under way or a long query (canceling statement due to lock timeout, 55P03; tried 10 times). …
+```
+
+Docker starts it again, and it succeeds once the backup has ended. Or start the previous version again: it runs on the database as before. While Inlet tries, requests that need these tables may take up to a few seconds.
+
 **From the version before Email, a deployment upgrades itself and keeps its data**: see [To the release with Email](#to-the-release-with-email).
 
-That is an exception. Until Inlet's first external installation, each store has one baseline migration, edited in
-place, so any other change of schema is not an upgrade: a deployment is reinstalled from scratch,
+From that release on, PostgreSQL changes by added migrations, applied at start: an upgrade keeps the data. ClickHouse
+still has one baseline migration, edited in place until Inlet's first external installation, and a release older than
+Email has no upgrade path: there a deployment is reinstalled from scratch,
 which deletes its data. Read the release notes; when they say to reinstall, export what you
 want to keep first (responses, crash reports, config templates), then:
 
@@ -926,6 +988,46 @@ docker compose --profile analytics up -d --build
 ```
 
 Drop `--profile analytics` from both commands on a deployment without analytics.
+
+### To the release with Customer Support
+
+A deployment of the release with Email upgrades itself when the new version starts, by an added migration. It keeps every row and changes none: it adds the tables of support, a few columns to `projects`, `invitations`,
+`notification_deliveries` and `analytics_pending_erasures`, and values to one type. It took 0.3 seconds with a million Slack announcements in the database. All of it happens in one transaction.
+
+Do not start it while a backup of PostgreSQL runs: [Upgrading](#upgrading) says what you see then.
+
+#### Going back from it
+
+The previous version runs on the upgraded database, and everything it knows works, on what was collected since too. It does not know support. **Above all: somebody you remove from a project meanwhile keeps the role they were given in a support database itself**, and can read and answer again
+as soon as the new version is back. In this order:
+
+**1. Before, while the new version runs**
+
+- Note the erasures that wait for ClickHouse. The previous version finishes them without the conversations known by an installation alone, and then nothing says that they were asked for:
+
+  ```sql
+  select kind, erased_id from analytics_pending_erasures where not resolved and support_database_ids <> '{}';
+  ```
+
+- Delete the projects you no longer want, if they have a support database. The previous version would leave its images in the bucket and its Slack address in the database, for good.
+
+**2. Go back**: start the previous version, as [described for Email](#going-back).
+
+**3. Meanwhile**
+
+- Remove nobody, erase nobody and delete no project that has a support database, or note whom and what for step 4.
+- The applications you shipped find no support. One that is started then keeps what is written and asks again every ten minutes; in one that was already running, a message is shown as failed, and the person sends it again.
+- Slack announcements about support that were waiting are dropped, and an invitation to a support database cannot be accepted.
+- If a key leaks, do the [steps for a leaked key](SUPPORT.md#who-should-hold-a-secret-key) as far as they go. The previous version can neither end the user tokens nor show who is in a support database.
+
+**4. When the new version is back**
+
+1. **Take away the access of whoever was removed meanwhile**: in Settings, Access of each support database of the project, or `DELETE /v1/support-databases/{id}/members/{userId}`. This gives their conversations back to the team too.
+2. If a key leaked meanwhile, do all the steps for a leaked key again, from the first.
+3. Erase again whoever was erased meanwhile, and those you noted before. In a support database, nothing of them was erased.
+4. If you did delete a project with a support database, revoke its webhook in Slack: its address is still in the database.
+
+Replies that were on their way leave now, late, and snoozes end. No other conversation, reply or setting of support is touched by the previous version.
 
 ### To the release with Email
 
@@ -1047,8 +1149,8 @@ different.
 
 | | Holds | Lose it and |
 | --- | --- | --- |
-| PostgreSQL | Accounts, projects, forms and every version, responses, crash reports, config drafts, versions and reach counts, contacts with their consent, email templates and messages, API key hashes, settings | Everything is gone |
-| Object storage | Screenshot files, hosted form logos and the images of email messages | Responses survive with broken screenshot links, and messages already sent lose their images |
+| PostgreSQL | Accounts, projects, forms and every version, responses, crash reports, config drafts, versions and reach counts, contacts with their consent, email templates and messages, support conversations, API key hashes, settings | Everything is gone |
+| Object storage | Screenshot files, hosted form logos, the images of email messages and of support conversations | Responses and conversations survive with broken images, and messages already sent lose theirs |
 | ClickHouse, with analytics | Analytics events and the installation records derived from them | Charts, funnels and cohorts start again from empty; everything else is untouched. See [Analytics → Backups](#backups) |
 | `INLET_SESSION_SECRET` | Nothing, but it signs sessions | Everyone is signed out |
 | `INLET_ENCRYPTION_KEY` | Nothing, but it opens the credentials stored in PostgreSQL | Mail provider keys and webhook secrets are entered again. See [Encryption of stored credentials](#encryption-of-stored-credentials) |
@@ -1167,7 +1269,7 @@ GET /v1/health
 
 Returns 200 when the process is up and can reach PostgreSQL. Use it as your container
 health check and your load balancer probe. Its `capabilities` list always includes `config`,
-which the SDK's config module checks before its first fetch, and `email`, and includes `analytics`
+which the SDK's config module checks before its first fetch, `support`, which its support module checks, and `email`, and includes `analytics`
 once the analytics event store has answered and been migrated since Inlet started, and
 keeps it through a later ClickHouse outage, which never fails the probe. While `INLET_EMAIL_HOLD` is set, `heldEmailDatabases`
 says how many email databases still wait to be released after a restore, and send nothing: alert when it stays above 0.
@@ -1200,6 +1302,11 @@ closing the database pool. A call to a provider lasts 10 seconds at most, so giv
 of 10 seconds to stop: the Compose file sets `stop_grace_period: 30s`. If it is killed before, no message is lost: those whose answer was not
 written are `unknown` until the provider's events or a repeat under the same key settle them.
 
+One worker releases support replies, every second, once their ten seconds are over. It also ends snoozes, and deletes what is past its time: images nobody sent, filtered conversations after 30 days,
+and each hour the conversations past their retention. A reply that was due while Inlet was stopped leaves when it starts.
+
+The answers of the support client routes and their limits are kept in memory, for one process: with a second API container, a person could wait up to ten minutes for a reply.
+
 The rate toward each mail provider is paced in memory too: run one API container, or the rate is exceeded and the provider
 answers "slow down", which delays messages without losing them.
 
@@ -1228,7 +1335,13 @@ Before you point real people at it:
 - [ ] Your respondents are told not to put sensitive personal data in screenshots
 
 Secret server keys carry project Admin authority. They are shown once and stored only
-as a hash. Treat them like passwords, and revoke rather than rotate in place.
+as a hash. Treat them like passwords, and revoke rather than rotate in place. Whoever holds one can invite an address they
+control, and so act as a member. 
+
+When one may have leaked, do this in this order: (1) revoke it; (2) remove the members and open invitations you do not recognise, in the project and in each of its databases;
+(3) revoke every secret key of the project, your own too, and give your servers new ones; (4) look at the members and invitations again, and while somebody is new there, remove them and do (3) and (4) again;
+(5) end the user tokens; (6) check where each database sends things, the Slack webhook and the webhooks of email databases, and that key replies are as you left them.
+[Who should hold a secret key](SUPPORT.md#who-should-hold-a-secret-key) says why.
 
 ## Troubleshooting
 

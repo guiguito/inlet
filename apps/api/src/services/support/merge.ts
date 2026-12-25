@@ -1,0 +1,141 @@
+import { and, eq, isNull, lt, sql } from 'drizzle-orm';
+import type { AppContext } from '../../context.js';
+import type { Db } from '../../db/index.js';
+import { supportConversations, supportConversationTags, supportDrafts, supportEntries, supportParticipants, supportProposals, type ReplySituation, type SupportConversationRow, type SupportParticipantRow } from '../../db/schema.js';
+import { apiError } from '../../lib/errors.js';
+import type { Principal, SupportDatabaseAccess } from '../access.js';
+import { invalidField } from '../email/databases.js';
+import { leavingOf } from './client.js';
+import { personSees } from './live.js';
+import { appendActivity, applyCause, endOf, endSnooze, joinEntries, keepUndo, lockForMerge, updateConversation } from './timeline.js';
+import { conversationActor, readersOf } from './triage.js';
+import { stateToTell } from './undo.js';
+
+/** SU-017: two conversations of one person become one. */
+
+const waitsForTeam = ({ state }: Pick<SupportConversationRow, 'state'>) => state === 'new' || state === 'open';
+const earliest = (a: Date | null, b: Date | null) => (a && b ? (a < b ? a : b) : (a ?? b));
+const latest = (a: Date | null, b: Date | null) => (a && b ? (a > b ? a : b) : (a ?? b));
+
+/** The same verified user ID, or the same device with its secret. What is only claimed proves nothing: it would show one person what another wrote. */
+const samePerson = (a: SupportParticipantRow, b: SupportParticipantRow) =>
+  (a.userId !== null && a.userId === b.userId && a.userIdVerified && b.userIdVerified) || (a.deviceId !== null && a.deviceId === b.deviceId);
+
+async function requesterOf(tx: Db, conversationId: string): Promise<SupportParticipantRow | undefined> {
+  const p = supportParticipants;
+  return (await tx.select().from(p).where(and(eq(p.conversationId, conversationId), eq(p.isRequester, true))))[0];
+}
+
+/** Two drafts of one member are one text. With a note in it, it is a note: what was meant for the team is never sent to the person by a merge. */
+async function joinDrafts(tx: Db, fromId: string, intoId: string): Promise<void> {
+  const d = supportDrafts;
+  await tx.execute(sql`
+    insert into support_drafts as d (conversation_id, user_id, kind, markdown, updated_at)
+    select ${intoId}, user_id, kind, markdown, updated_at from support_drafts where conversation_id = ${fromId}
+    on conflict (conversation_id, user_id) do update
+      set markdown = d.markdown || E'\n\n' || excluded.markdown, kind = case when d.kind = excluded.kind then d.kind else 'note' end, updated_at = greatest(d.updated_at, excluded.updated_at)`);
+  await tx.delete(d).where(eq(d.conversationId, fromId));
+}
+
+/**
+ * SU-152: one proposal to a conversation, the later of the two. Whichever stays was written without the entries
+ * of the other conversation, and is marked: `last_seen` is of the numbering before, below every new position.
+ */
+async function joinProposals(tx: Db, fromId: string, intoId: string): Promise<void> {
+  const q = supportProposals;
+  const [moved] = await tx.delete(q).where(eq(q.conversationId, fromId)).returning();
+  if (!moved) return;
+  const values = { ...moved, conversationId: intoId };
+  await tx.insert(q).values(values).onConflictDoUpdate({ target: q.conversationId, set: values, setWhere: lt(q.createdAt, moved.createdAt) });
+}
+
+/** SU-013: what it continues, once `merged_into` is written: past every conversation that is itself by now, to what that one continued. */
+async function continuesOf(tx: Db, into: SupportConversationRow): Promise<string | null> {
+  const c = supportConversations;
+  const seen = new Set<string>();
+  let link = into.continues;
+  while (link !== null && !seen.has(link)) {
+    seen.add(link);
+    const [itself] = await tx.select({ continues: c.continues }).from(c).where(and(eq(c.id, link), sql`${endOf(into.supportDatabaseId, link)} = ${into.id}`));
+    if (!itself) return link;
+    link = itself.continues;
+  }
+  return null;
+}
+
+/**
+ * The entries take their place by time, and the target keeps its assignee, its priority and its subject.
+ * It cannot be undone. A key may not (matrix 7.3).
+ *
+ * The requester of the first stays a participant of the second, no longer its requester: their messages
+ * keep their author, and an installation or an address that only they gave is still found.
+ */
+export async function mergeConversation(ctx: AppContext, { database }: SupportDatabaseAccess, principal: Principal, fromId: string, intoId: string): Promise<void> {
+  if (principal.kind !== 'user') throw apiError('insufficient_scope', 'Only a signed-in member can merge conversations. An API key cannot.');
+  const actor = conversationActor(principal);
+  let ids: string[] = [];
+  try {
+    await ctx.db.transaction(async (tx) => {
+      const { from, into } = await lockForMerge(tx, database.id, fromId, intoId);
+      if (from.id === into.id) throw apiError('merge_refused', 'These are one conversation already.');
+      ids = [from.id, into.id];
+      const [gone, kept] = [await requesterOf(tx, from.id), await requesterOf(tx, into.id)];
+      if (!gone || !kept || !samePerson(gone, kept)) throw apiError('merge_refused', 'Only conversations of the same person can be merged: the same verified user ID, or the same device.');
+      if (from.filteredReason || into.filteredReason) throw invalidField('into', 'One of the two is in Filtered. Bring it back to the inbox, then merge.');
+
+      // By what the person knows: a reply on its way may still be taken back, and `answered` would announce it.
+      const waits = waitsForTeam(stateToTell(from, await leavingOf(tx, from.id))) || waitsForTeam(into);
+      const { read, ...positions } = await joinEntries(tx, from, into, ctx.env.limits.supportEntriesMax);
+
+      const p = supportParticipants;
+      await tx.update(p).set({ conversationId: into.id, isRequester: false }).where(eq(p.conversationId, from.id));
+      await tx.update(p).set({ readClientPosition: read }).where(eq(p.id, kept.id));
+      const t = supportConversationTags;
+      // Of the tags that are there: one being deleted at this moment is waited for, and left out.
+      await tx.execute(sql`
+        insert into support_conversation_tags (conversation_id, tag_id)
+        select ${into.id}, g.id from support_tags g where g.id in (select tag_id from support_conversation_tags where conversation_id = ${from.id}) order by g.id for key share on conflict do nothing`);
+      await tx.delete(t).where(eq(t.conversationId, from.id));
+      await joinDrafts(tx, from.id, into.id);
+      await joinProposals(tx, from.id, into.id);
+
+      const { awaitingSince, firstRepliedAt, lastRepliedAt, lastPersonAt, latestContext, appVersion, attributes, number } = from;
+      const newer = lastPersonAt !== null && (into.lastPersonAt === null || lastPersonAt > into.lastPersonAt);
+      // Neither the team's nor anybody's any more: no view, count or reminder may find it.
+      await updateConversation(tx, from, { mergedInto: into.id, state: 'solved', stateSince: new Date(), assigneeId: null, awaitingSince: null, snoozedUntil: null, snoozedUntilReply: false });
+      await updateConversation(tx, into, {
+        ...positions,
+        clientEpoch: Math.max(from.clientEpoch, into.clientEpoch) + 1,
+        firstRepliedAt: earliest(firstRepliedAt, into.firstRepliedAt),
+        lastRepliedAt: latest(lastRepliedAt, into.lastRepliedAt),
+        lastPersonAt: latest(lastPersonAt, into.lastPersonAt),
+        ...(newer && { latestContext: latestContext ?? into.latestContext, appVersion: appVersion ?? into.appVersion, attributes }),
+        continues: await continuesOf(tx, into),
+      });
+      await appendActivity(tx, into, actor, 'merged', { from: from.id, number });
+      if (waits) await openForTeam(tx, into, actor);
+      // SU-124: the first message no reply answered, of the two. A solved conversation has none.
+      if (into.state !== 'solved') await updateConversation(tx, into, { awaitingSince: earliest(awaitingSince, into.awaitingSince) });
+    });
+  } finally {
+    // Asked after the commit, as `changing` does.
+    if (ids.length > 0) {
+      const owners = await readersOf(ctx.db, database.id, ids);
+      for (const id of ids) personSees(owners, id);
+    }
+  }
+}
+
+/**
+ * SU-012: `open`, without a snooze. So would it be without the replies of its own that are on their way:
+ * to take one back must not give it the state or the snooze from before the merge (SU-082).
+ */
+async function openForTeam(tx: Db, into: SupportConversationRow, actor: ReturnType<typeof conversationActor>): Promise<void> {
+  await applyCause(tx, into, 'merged_for_team', actor);
+  await endSnooze(tx, into, actor);
+  const opened = (of: ReplySituation): ReplySituation => ({ ...of, state: into.state, stateSince: into.stateSince.toISOString(), snoozedUntil: null, snoozedUntilReply: false });
+  const e = supportEntries;
+  for (const { id, undo } of await tx.select({ id: e.id, undo: e.undo }).from(e).where(and(eq(e.conversationId, into.id), eq(e.kind, 'reply'), isNull(e.releasedAt)))) {
+    if (undo?.conversationId === into.id) await keepUndo(tx, id, { ...undo, before: opened(undo.before), after: opened(undo.after) });
+  }
+}

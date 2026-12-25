@@ -1,28 +1,31 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { partitionBaseline } from '../../src/db/baseline.js';
 
-/** Email PRD 9.1: `npm run db:generate` partitions `email_message_events`, which drizzle-kit cannot say. */
-const generated = (primaryKey = '"email_database_id","recorded_at","id"') =>
-  `CREATE TABLE "a" (\n\t"id" text\n);\n--> statement-breakpoint\nCREATE TABLE "email_message_events" (\n\t"id" uuid,\n\tCONSTRAINT "pk" PRIMARY KEY(${primaryKey})\n);\n--> statement-breakpoint\nCREATE TABLE "b" (\n\t"id" text\n);\n`;
+const file = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
+const journal = (): { entries: { tag: string; when: number }[] } => JSON.parse(file('drizzle/meta/_journal.json'));
 
-describe('partitionBaseline', () => {
-  it('partitions the one table and leaves the rest as generated', () => {
-    const sql = partitionBaseline(generated());
-    expect(sql).toContain('PRIMARY KEY("email_database_id","recorded_at","id")\n) PARTITION BY RANGE ("recorded_at");\n--> statement-breakpoint\nCREATE TABLE "email_message_events_default" PARTITION OF "email_message_events" DEFAULT;\n--> statement-breakpoint\nCREATE TABLE "b"');
-    expect(sql.match(/PARTITION BY/g)).toHaveLength(1);
-    expect(sql.startsWith('CREATE TABLE "a" (\n\t"id" text\n);\n')).toBe(true);
+describe('the PostgreSQL migrations', () => {
+  it('is the baseline deployed servers recorded, and is never edited again (DECISIONS 38.1)', () => {
+    const sql = file('drizzle/0000_initial_schema.sql');
+    expect(createHash('sha256').update(sql).digest('hex')).toBe('4a57f269814d2d59e05e22418a49e4ac3352865fb9b88d70ea1ea0fe72e51c04');
+    expect(journal().entries[0]).toMatchObject({ tag: '0000_initial_schema', when: 1798129147669 });
   });
 
-  it('fails rather than writing a baseline without the partitions', () => {
-    expect(() => partitionBaseline('CREATE TABLE "a" (\n);\n')).toThrow(/no CREATE TABLE "email_message_events"/);
-    expect(() => partitionBaseline(partitionBaseline(generated()))).toThrow();
-    expect(() => partitionBaseline(generated('"id"'))).toThrow(/must include "recorded_at"/);
+  // The migrator runs what is newer than the last one recorded, so a file dated before the one it follows would be skipped.
+  it('are dated in the order they are applied', () => {
+    const whens = journal().entries.map((entry) => entry.when);
+    expect(whens).toEqual([...new Set(whens)].sort((a, b) => a - b));
   });
 
-  it('has been applied to the committed baseline', () => {
-    const committed = readFileSync(new URL('../../drizzle/0000_initial_schema.sql', import.meta.url), 'utf8');
-    expect(committed).toContain(') PARTITION BY RANGE ("recorded_at");');
-    expect(committed).toContain('CREATE TABLE "email_message_events_default" PARTITION OF "email_message_events" DEFAULT;');
+  it('generates by adding a file', () => {
+    expect(JSON.parse(file('package.json')).scripts['db:generate']).toBe('drizzle-kit generate');
+  });
+
+  /** Email PRD 9.1. drizzle-kit cannot say it, so it is in the frozen file alone. */
+  it('partitions email_message_events in the baseline', () => {
+    const sql = file('drizzle/0000_initial_schema.sql');
+    expect(sql).toContain(') PARTITION BY RANGE ("recorded_at");');
+    expect(sql).toContain('CREATE TABLE "email_message_events_default" PARTITION OF "email_message_events" DEFAULT;');
   });
 });

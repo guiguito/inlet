@@ -1,7 +1,7 @@
 # Using Inlet
 
 For the person collecting the feedback, triaging crashes, reading analytics, changing
-remote config and writing email. If you are deploying it, read [DEPLOYMENT.md](DEPLOYMENT.md) first. If you are
+remote config, writing email and answering people. If you are deploying it, read [DEPLOYMENT.md](DEPLOYMENT.md) first. If you are
 integrating it into an application, [API.md](API.md) is the reference, and
 [the SDK README](../packages/sdk/README.md) covers `inlet-sdk`.
 
@@ -17,6 +17,7 @@ integrating it into an application, [API.md](API.md) is the reference, and
 - [Config databases](#config-databases), starting with
   [Your first config in ten minutes](#your-first-config-in-ten-minutes)
 - [Email databases](#email-databases): the people your product writes to
+- [Support databases](#support-databases): the people who write to you
 - [Honouring an erasure request](#honouring-an-erasure-request)
 - [Sharing access](#sharing-access)
 - [Exporting and deleting](#exporting-and-deleting)
@@ -42,6 +43,8 @@ an application is used from the events it sends; see [Analytics databases](#anal
 And it can hold **email databases**, one per product or brand: the people it writes to, the
 lists they agreed to be on, and the mail sent to them. A new
 database starts on a test connection that delivers nothing. See [Email databases](#email-databases).
+And it can hold **support databases**, one per product or team: the conversations people open in your
+application, and the inbox your team answers from. See [Support databases](#support-databases).
 And it can hold **config databases**, its apps' remote configuration: **parameters**, each a
 value with a default, and **conditions** that decide who gets another value (a version range,
 a platform, a list of user IDs, 10% of installations). You edit a draft, review it and
@@ -61,7 +64,7 @@ database you can open, by name or by ID. On a phone, or once you hide the sideba
 at the top of a database page does the same for the current project.
 
 The accent color follows the type of the open database: ochre for feedback, coral for crash
-reports, blue for analytics, violet for remote config, magenta for email.
+reports, blue for analytics, violet for remote config, magenta for email, moss green for support.
 
 ## Your first form in five minutes
 
@@ -1442,6 +1445,48 @@ already, so none of it is sent by itself. [DEPLOYMENT.md](DEPLOYMENT.md) says ho
 | Add domains and senders, plan a warm-up, check or pause a connection, send a diagnostic message | | Yes | Yes |
 | Connect a provider, replace a credential, resume a connection, choose the streams, webhooks, tracking, retention | | | Yes |
 
+## Support databases
+
+A support database holds the conversations people open in your application. Create one from the project page with **New support
+database**: it opens on **Channels**, which has the code for whoever builds your application. The first message shows in the **Inbox** within
+seconds. [SUPPORT.md](SUPPORT.md) is the page for whoever writes that code, and lists what is not built yet: there is no email, no figures, and no link to crashes or feedback.
+
+### Answering
+
+1. **To answer** holds what waits for your team, the longest wait first. The other views are on the same list, each with its count.
+2. Open a conversation. The panel beside it shows what is known of the person. Where it says **claimed, not verified**, somebody only typed that ID, that name or that address: do not tell
+   them about an account on that alone.
+3. Write in the **Reply** box, which goes to the person, or in the **Note** box, which only your team sees.
+4. **Send** makes the conversation wait for the person. **Send and solve** closes it. Either way you have ten seconds to take the reply back. If the person writes again, it returns to To answer.
+
+If a colleague or the person wrote while you were typing, your reply is not sent. You see what is new, above your text, and decide.
+
+| To | Do |
+| --- | --- |
+| Set it aside | **Snooze** it until a time, or until they write |
+| Give it to somebody | Choose them in **Assigned to**. Replying to one that nobody has assigns it to you |
+| Write the same answer often | **Settings, Replies**: a saved reply has a shortcut and a text for each language |
+| Choose the name people see | **Settings, Replies**. It is "Support" until you do |
+| Find one | Search for words, a number, a name, a whole address or a user ID. Search does not look in **Filtered** unless you ask |
+| Get rid of spam | Mark it as spam. It goes to Filtered, and is deleted 30 days after |
+| Stop somebody | **Block** them from one of their conversations. They can still read, and cannot write |
+| Join two conversations of one person | Merge them. It cannot be undone, and is refused for two different people |
+
+People do not receive your answer by email. They read it when they open your application.
+
+### A proposed reply
+
+An agent can prepare a reply. It shows above the box with **Use**, **Edit** and **Discard**. What you send leaves under your name. Read it first, and where its links lead: the agent has read what strangers wrote.
+Agents cannot write to people by themselves unless an Admin allows it in **Settings, Keys and agents**.
+
+### Who may do what
+
+| | Viewer | Creator | Admin |
+| --- | --- | --- | --- |
+| Read, search and export | Yes | Yes | Yes |
+| Reply, write notes, assign, tag, snooze, merge, block, mark spam; write tags and saved replies | | Yes | Yes |
+| Delete a conversation; change what people see, retention, user tokens, key replies; delete the database | | | Yes |
+
 ## Honouring an erasure request
 
 When someone asks you to delete their data, erase their user ID, their email address, or the installation ID of their
@@ -1454,11 +1499,11 @@ not a member of the project.
    database's **Users**, or read it on a crash report or a submission. Without analytics, the
    crash and feedback screens filter by user ID too.
 2. **Preview.** Choose **User ID**, **Installation ID** or **Email address**, paste it and choose **Preview**. It
-   lists every crash, feedback, analytics, config and email database of the project that you administer,
+   lists every crash, feedback, analytics, config, email and support database of the project that you administer,
    with what the erasure would delete in each: crash reports, the user's place in each crash group's
    affected users, submissions and their screenshots, analytics events and installations, and
-   the config rules that name the ID in the draft and across the versions, and in an email database the contact
-   and their messages. An address is looked for in email databases only: when its contact has a user ID, the panel
+   the config rules that name the ID in the draft and across the versions, in an email database the contact
+   and their messages, and in a support database their conversations. An address is looked for in email and support databases only: when somebody with it has a user ID, the panel
    offers to preview that ID in the other databases.
 3. **Select** the databases to erase in, **type the ID** again, and choose **Erase**. The panel
    shows what each database lost.
@@ -1490,6 +1535,13 @@ What it does:
   imported files. Messages stay in the reports without an address, and what the person unsubscribed from is
   remembered as a code that names nobody, so that an import cannot subscribe them again
   ([EMAIL.md](EMAIL.md#forgetting-a-person)). The dialog that deletes a contact opens this erasure too.
+- **In a support database** whole conversations go, with their images. By user ID, the preview counts apart those that
+  only claim it: anybody can type an ID, so somebody else may have written them, and they go too. When the same device
+  also wrote conversations without the ID, the preview gives their numbers, and they stay: delete by hand what is this
+  person's. Conversations from before they signed in go too, when analytics knows the
+  installation as theirs alone. Somebody you blocked stays blocked, and the note of the block goes. The block names nobody once
+  their user ID is erased. After an address, the panel offers the user ID your backend gave with it. When the preview says that
+  somebody signed in under another one, that may be somebody else, who typed the address: do not erase it for that alone.
 - **Each erasure is recorded** with who did it, when and what it deleted in each database, never
   the ID or the address itself.
 
@@ -1517,8 +1569,8 @@ you send yourself — there is no public sign-up.
 | Role | Can |
 | --- | --- |
 | **Admin** | Everything in their scope, including access and deletion |
-| **Creator** | Build and publish forms, configs and email templates, send messages, read responses, configure collection |
-| **Viewer** | Read responses, configs, contacts and history, and export. Change nothing |
+| **Creator** | Build and publish forms, configs and email templates, send messages, answer people, read responses, configure collection |
+| **Viewer** | Read responses, configs, contacts, conversations and history, and export. Change nothing |
 
 Grant at the project level for someone working across it, or at a single database for
 someone who should only see one form or one config. A database-level grant can widen or
@@ -1558,9 +1610,15 @@ claude mcp add inlet \
   -- node "$PWD/apps/mcp/dist/server.js"
 ```
 
-It authenticates with a secret server key and exposes 196 tools: feedback, crash reports, analytics, remote config and, once the project has an email database, email. Read-only tools are
+It authenticates with a secret server key and exposes 225 tools: feedback, crash reports, analytics, remote config and, once the project has a database of the type, email and support. Read-only tools are
 marked as such, so an agent can explore without changing anything, and the destructive
 ones require confirmation. Full list in [MCP.md](MCP.md).
 
 A secret server key carries project Admin authority. Give an agent one for the project
-you want it working in, not one for everything.
+you want it working in, not one for everything. Whoever holds one can also invite an address of their own
+as a member, and then act as a person: give it to nobody you would not make an Admin.
+
+**When a key may have leaked**, do this in this order: (1) revoke it; (2) remove the members and open invitations you do not recognise, in the project and in each of its databases;
+(3) revoke every secret key of the project, your own too, and give your servers new ones; (4) look at the members and invitations again, and while somebody is new there, remove them and do (3) and (4) again;
+(5) end the user tokens; (6) check where each database sends things, the Slack webhook and the webhooks of email databases, and that key replies are as you left them.
+[Who should hold a secret key](SUPPORT.md#who-should-hold-a-secret-key) says why.

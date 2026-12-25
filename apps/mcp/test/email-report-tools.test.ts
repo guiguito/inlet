@@ -3,7 +3,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { createServer } from '../src/app.js';
-import { isEmailTool } from '../src/email-listing.js';
+import { isEmailTool } from '../src/tool-listing.js';
 
 /** Reports, deliverability, limits and warm-up (Email PRD 8.3), and the prompt "audit deliverability" (EM-157). */
 

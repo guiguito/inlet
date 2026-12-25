@@ -1,4 +1,4 @@
-import { and, eq, or, sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import type { FastifyRequest } from 'fastify';
 import type { AppContext } from '../context.js';
 import { projectCredentials, type ProjectCredentialRow } from '../db/schema.js';
@@ -93,19 +93,17 @@ export async function requireProjectCredential(
 /**
  * FR-085 surfaces a last-used timestamp so an operator can tell which keys are live.
  * Throttled to one write per minute per credential to keep a busy key from turning
- * every request into a row update.
+ * every request into a row update. It waits for nobody: the deletion of a project holds its keys until
+ * its cascade has ended, and each request with one would hold a connection meanwhile.
  */
 async function touchCredential(ctx: AppContext, credentialId: string): Promise<void> {
   await ctx.db
     .update(projectCredentials)
     .set({ lastUsedAt: new Date() })
     .where(
-      and(
-        eq(projectCredentials.id, credentialId),
-        or(
-          sql`${projectCredentials.lastUsedAt} is null`,
-          sql`${projectCredentials.lastUsedAt} < now() - interval '1 minute'`,
-        ),
-      ),
+      sql`${projectCredentials.id} in (
+        select id from project_credentials
+         where id = ${credentialId} and (last_used_at is null or last_used_at < now() - interval '1 minute')
+         for no key update skip locked)`,
     );
 }

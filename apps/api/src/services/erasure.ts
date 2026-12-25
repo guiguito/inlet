@@ -17,7 +17,9 @@ import {
   feedbackDatabases,
   projects,
   submissions,
+  supportDatabases,
   type EmailDatabaseRow,
+  type SupportDatabaseRow,
 } from '../db/schema.js';
 import { ApiError, apiError, errors } from '../lib/errors.js';
 import {
@@ -28,6 +30,7 @@ import {
   emailDatabaseRoleOf,
   projectRoleOf,
   rejectPublishableKey,
+  supportDatabaseRoleOf,
   type Principal,
 } from './access.js';
 import { eventStoreTime, serverInstallationId } from './analytics-derive.js';
@@ -42,11 +45,13 @@ import { contactsRemoved } from './email/contacts.js';
 import { eraseFromEmail, prepareEmailErasure, previewEmailErasure, type EmailErasurePlan, type EmailErasureSubject } from './email/erasure.js';
 import { readAddress } from './email/suppressions.js';
 import { carrying, eraseCrashReports, eraseSubmissions } from './erasure-deletes.js';
+import { countForErasure, eraseFromSupport, forgetPerson, recordErasure, type SupportErasure } from './support/erasure.js';
+import type { Owner } from './support/live.js';
 
 /**
  * The project's erasure of an installation ID, a user ID or an email address (Foundations FD-033, UX Analytics
- * AN-183 to AN-185, Crash Reports CR-047, Feedback Collection FR-064A, Remote Config RC-100, Email EM-145 and EM-146;
- * DECISIONS 33.10, 34.6, 37.13).
+ * AN-183 to AN-185, Crash Reports CR-047, Feedback Collection FR-064A, Remote Config RC-100, Email EM-145 and EM-146,
+ * Customer Support SU-142; DECISIONS 33.10, 34.6, 37.13, 38.15).
  *
  * A project Admin, or a database Admin for the databases they administer, previews what the
  * erasure would delete in each database, then erases in the databases they select, repeating the
@@ -55,8 +60,9 @@ import { carrying, eraseCrashReports, eraseSubmissions } from './erasure-deletes
  * completes (services/analytics-erasure.ts). It works without the event store: the analytics
  * databases it cannot reach are named, and an erasure selected there is recorded to apply once
  * the store answers. In a config database the ID is removed from the rules of the draft and of
- * every version (services/config-erasure.ts). An email database knows a person by their user ID or their address, which is looked for
- * nowhere else, and never by an installation (services/email/erasure.ts). Each erasure is recorded with its actor, time, kind
+ * every version (services/config-erasure.ts). An email database knows a person by their user ID or their address, and never by an
+ * installation (services/email/erasure.ts). A support database knows them by any of the three (services/support/erasure.ts). An address is
+ * looked for in these two alone. Each erasure is recorded with its actor, time, kind
  * and counts, never the ID.
  */
 
@@ -64,7 +70,7 @@ import { carrying, eraseCrashReports, eraseSubmissions } from './erasure-deletes
  * The database types an erasure covers. A config database (RC-100) holds an ID only where a team
  * wrote it into a rule, never one from a fetch (RC-044).
  */
-export const ERASURE_DATABASE_TYPES = ['crash', 'feedback', 'analytics', 'config', 'email'] as const;
+export const ERASURE_DATABASE_TYPES = ['crash', 'feedback', 'analytics', 'config', 'email', 'support'] as const;
 export type ErasureDatabaseType = (typeof ERASURE_DATABASE_TYPES)[number];
 
 /** AN-183: said with every preview. */
@@ -77,11 +83,22 @@ export const ERASURE_LIMITS_NOTE =
 
 /** EM-145: said in place of the first for an address. */
 export const ADDRESS_MATCHES_NOTE =
-  'An address is looked for in email databases only: the contact who has it, or had it before another, and every message sent to it, contact or not. Other databases know the person by a user ID.';
+  'An address is looked for in email and support databases only: in the first, the contact who has it, or had it before another, and every message sent to it, contact or not; in the second, the conversations of whoever gave it, or was given it by your backend. Other databases know the person by a user ID.';
 
 /** EM-146: what the erasure in an email database leaves, and what it cannot reach. */
 export const EMAIL_LIMITS_NOTE =
   'In an email database, the lists the person left and their suppressions survive as keyed hashes, so that no import or key subscribes them again, and messages stay in the counts without naming anybody. Messages not sent yet are skipped. It does not reach what was written about others or for everybody and names this person: messages to other people and what was reported of them, the attributes, tags and consent notes of other contacts, templates, senders and webhooks; nor a user ID in a text or a label. It does not reach the logs and suppression lists of your mail provider, webhooks your own servers have received, past exports, or backups: after a restore, erase again.';
+
+/** SU-142: the same of a support database. */
+export const SUPPORT_LIMITS_NOTE =
+  'In a support database, whole conversations go, with their images, which leave the storage within minutes. A user token issued before stays valid for its time, 24 hours at most: whoever sends it is a new person with an empty list, and you can end the tokens of the project. A message whose answer was lost comes back, as a new conversation, when the application sends it again after its conversation was erased or deleted. It does not reach what other people wrote about the person in their own conversations, nor tags, saved replies and what else the notes of other blocks say; nor messages already sent to Slack, past exports, or backups: after a restore, erase again.';
+
+/** SU-142: what is left of a block, which depends on what was asked for. */
+const BLOCK_NOTES: Record<ErasureKind, string> = {
+  user: 'A block on the user ID still holds, as a keyed hash that names nobody, and so does one on a device that ends; one on a device that stays names that device. None keeps its note.',
+  address: 'A block on a user ID that your backend gave with this address still holds and names it, without its note: erase that user ID too, and the block names nobody. One on a device that ends is a keyed hash, and one on a device that stays names that device, both without their note. The note of any other block goes when it holds this address.',
+  installation: 'A block on a user ID stays as it is; one on a device that ends is a keyed hash, and one on a device that stays names that device, both without their note. The note of any other block goes when it holds this installation ID.',
+};
 
 export type ErasureKind = 'installation' | 'user' | 'address';
 export type ErasureSubject = { kind: ErasureKind; id: string };
@@ -91,7 +108,8 @@ type ScopedDatabase =
   | { type: 'feedback'; id: string; name: string }
   | { type: 'analytics'; id: string; name: string; key: number; installationSecret: string }
   | { type: 'config'; id: string; name: string }
-  | { type: 'email'; id: string; name: string; row: EmailDatabaseRow };
+  | { type: 'email'; id: string; name: string; row: EmailDatabaseRow }
+  | { type: 'support'; id: string; name: string; row: SupportDatabaseRow };
 
 export type ErasurePreviewDatabase = {
   type: ErasureDatabaseType;
@@ -114,7 +132,7 @@ export type ErasureResultDatabase = {
 };
 
 /** An installation ID in any case form, as the UUID columns store it; a user ID as sent; an address as one is written to (EM-011). */
-function normalizeSubject(subject: ErasureSubject): ErasureSubject {
+export function normalizeSubject(subject: ErasureSubject): ErasureSubject {
   if (subject.kind === 'address') return { kind: 'address', id: readAddress(subject.id).address };
   if (subject.id.length > 128) throw apiError('validation_failed', 'id: An ID has at most 128 characters.', [{ path: 'id', code: 'too_big', message: 'At most 128 characters.' }]);
   if (subject.kind === 'user') return subject;
@@ -133,12 +151,13 @@ async function erasureScope(ctx: AppContext, principal: Principal, projectId: st
   rejectPublishableKey(principal, 'erase a person’s data');
   const [project] = await ctx.db.select({ id: projects.id }).from(projects).where(eq(projects.id, projectId)).limit(1);
   if (!project) throw errors.projectNotFound();
-  const [crash, feedback, analytics, config, email, projectRole] = await Promise.all([
+  const [crash, feedback, analytics, config, email, support, projectRole] = await Promise.all([
     ctx.db.select().from(crashDatabases).where(eq(crashDatabases.projectId, projectId)).orderBy(asc(crashDatabases.name)),
     ctx.db.select().from(feedbackDatabases).where(eq(feedbackDatabases.projectId, projectId)).orderBy(asc(feedbackDatabases.name)),
     ctx.db.select().from(analyticsDatabases).where(eq(analyticsDatabases.projectId, projectId)).orderBy(asc(analyticsDatabases.name)),
     ctx.db.select().from(configDatabases).where(eq(configDatabases.projectId, projectId)).orderBy(asc(configDatabases.name)),
     ctx.db.select().from(emailDatabases).where(eq(emailDatabases.projectId, projectId)).orderBy(asc(emailDatabases.name)),
+    ctx.db.select().from(supportDatabases).where(eq(supportDatabases.projectId, projectId)).orderBy(asc(supportDatabases.name)),
     projectRoleOf(ctx.db, principal, projectId),
   ]);
   let anyRole = projectRole !== null;
@@ -168,12 +187,17 @@ async function erasureScope(ctx: AppContext, principal: Principal, projectId: st
     anyRole ||= role !== null;
     if (role === 'admin') scoped.push({ type: 'email', id: row.id, name: row.name, row });
   }
+  for (const row of support) {
+    const role = await supportDatabaseRoleOf(ctx.db, principal, row);
+    anyRole ||= role !== null;
+    if (role === 'admin') scoped.push({ type: 'support', id: row.id, name: row.name, row });
+  }
   if (!anyRole) throw errors.projectNotFound();
   if (scoped.length === 0 && projectRole !== 'admin') {
     throw errors.forbidden('Erasing a person’s data needs the Admin role on the project, or on one of its databases.');
   }
-  // FD-033, EM-145: where each kind may be. An address is in email databases only, and an installation in every other type.
-  return scoped.filter(({ type }) => (kind === 'address' ? type === 'email' : kind === 'user' || type !== 'email'));
+  // FD-033, EM-145, SU-142: where each kind may be. An address is in email and support databases only, and an installation in every type but email.
+  return scoped.filter(({ type }) => (kind === 'address' ? type === 'email' || type === 'support' : kind === 'user' || type !== 'email'));
 }
 
 type Reach = {
@@ -226,10 +250,16 @@ function identityOf(subject: ErasureSubject, reach: Reach): { installationIds: s
 
 const emailSubject = (subject: ErasureSubject): EmailErasureSubject => (subject.kind === 'address' ? { kind: 'address', address: readAddress(subject.id) } : { kind: 'user', id: subject.id });
 
-const notesFor = (subject: ErasureSubject, databases: readonly { type: ErasureDatabaseType }[]) => ({
-  notice: subject.kind === 'address' ? ADDRESS_MATCHES_NOTE : ERASURE_MATCHES_NOTE,
-  limits: subject.kind === 'address' ? EMAIL_LIMITS_NOTE : databases.some(({ type }) => type === 'email') ? `${ERASURE_LIMITS_NOTE} ${EMAIL_LIMITS_NOTE}` : ERASURE_LIMITS_NOTE,
-});
+const notesFor = (subject: ErasureSubject, databases: readonly { type: ErasureDatabaseType }[]) => {
+  const [email, support] = (['email', 'support'] as const).map((of) => databases.some(({ type }) => type === of));
+  return {
+    notice: subject.kind === 'address' ? ADDRESS_MATCHES_NOTE : ERASURE_MATCHES_NOTE,
+    limits: [...(subject.kind === 'address' ? [] : [ERASURE_LIMITS_NOTE]), ...(email || (subject.kind === 'address' && !support) ? [EMAIL_LIMITS_NOTE] : []), ...(support ? [SUPPORT_LIMITS_NOTE, BLOCK_NOTES[subject.kind]] : [])].join(' '),
+  };
+};
+
+/** A user ID with the installations that are its alone, as crash reports and submissions are matched (AN-183). */
+const supportSubject = (subject: ErasureSubject, ids: { installationIds: string[] }): SupportErasure => (subject.kind === 'user' ? { ...subject, installationIds: ids.installationIds } : subject);
 
 /** RC-100: the rule attribute an erased ID is written under; the erased ID alone, not the installations a user ID resolves to. */
 const configAttribute = (subject: ErasureSubject): ConfigErasureAttribute => (subject.kind === 'installation' ? 'installationId' : 'userId');
@@ -272,12 +302,16 @@ export async function previewErasure(ctx: AppContext, principal: Principal, proj
       const { counts, userIds: carried, note } = await previewEmailErasure(ctx, database.row, emailSubject(subject));
       for (const id of carried) userIds.add(id);
       databases.push({ ...base, status: 'counted', counts, ...(note === null ? {} : { note }) });
+    } else if (database.type === 'support') {
+      const { counts, note, userIds: proven } = await countForErasure(ctx.db, database.id, supportSubject(subject, ids));
+      for (const id of proven) userIds.add(id);
+      databases.push({ ...base, status: 'counted', counts, ...(note === null ? {} : { note }) });
     } else {
       const reached = reach.reached.get(database.id);
       databases.push(reached ? { ...base, status: 'counted', counts: reached.counts } : { ...base, status: 'unreachable', counts: null });
     }
   }
-  // EM-145: the other databases of the project know the contact of an address by its user ID.
+  // EM-145, SU-142: the other databases of the project know the person of an address by their user ID. Only one that is surely theirs is offered.
   return { kind: subject.kind, id: subject.id, databases, userIds: subject.kind === 'address' ? [...userIds] : [], ...notesFor(subject, databases) };
 }
 
@@ -314,16 +348,18 @@ export async function eraseIdentity(ctx: AppContext, principal: Principal, proje
   const plans: EmailErasurePlan[] = [];
   for (const database of scoped) if (database.type === 'email' && selected.includes(database.id)) plans.push(await prepareEmailErasure(ctx, database.row, emailSubject(subject)));
   plans.sort((a, b) => (a.database.id < b.database.id ? -1 : 1));
+  const support = scoped.flatMap((database) => (database.type === 'support' && selected.includes(database.id) ? [database.row] : [])).sort((a, b) => (a.id < b.id ? -1 : 1));
 
   let results: ErasureResultDatabase[] = [];
   let touched: { key: number; installationIds: string[] }[] = [];
   let rewrittenConfig: string[] = [];
+  const people: Owner[] = [];
   const selectedOf = (type: ErasureDatabaseType) => selected.filter((id) => byId.get(id)!.type === type);
   // It runs again after a lost race with whoever writes about the same contact, so it begins with nothing.
-  const erasureId = await contactTransaction(ctx, async (tx) => {
+  const work = contactTransaction(ctx, async (tx) => {
     [results, touched, rewrittenConfig] = [[], [], []];
     // The record first, so each pending erasure can name it: the worker adds to its counts what it
-    // erases later in the crash and feedback databases selected (FD-033, DECISIONS 33.10).
+    // erases later in the crash, feedback and support databases selected (FD-033, DECISIONS 33.10).
     const [record] = await tx
       .insert(erasures)
       .values({
@@ -342,7 +378,7 @@ export async function eraseIdentity(ctx: AppContext, principal: Principal, proje
         const rewritten = await eraseFromConfigDatabase(tx, database.id, configAttribute(subject), subject.id, principal);
         if (rewritten.draftRules + rewritten.versionRules > 0) rewrittenConfig.push(database.id);
         results.push({ ...base, status: 'erased', deleted: rewritten });
-      } else if (database.type === 'email') {
+      } else if (database.type === 'email' || database.type === 'support') {
         // Below, in the order of their IDs.
       } else {
         const reached = reach.reached.get(database.id);
@@ -360,12 +396,20 @@ export async function eraseIdentity(ctx: AppContext, principal: Principal, proje
           erasureId: record!.id,
           crashDatabaseIds: selectedOf('crash'),
           feedbackDatabaseIds: selectedOf('feedback'),
+          supportDatabaseIds: selectedOf('support'),
         });
         touched.push({ key: database.key, installationIds: subject.kind === 'installation' ? [subject.id] : installationIds });
         results.push(reached ? { ...base, status: 'erased', deleted: reached.counts } : { ...base, status: 'deferred', deleted: null });
       }
     }
     for (const plan of plans) results.push({ type: 'email', id: plan.database.id, name: plan.database.name, status: 'erased', deleted: await eraseFromEmail(ctx, tx, principal, plan) });
+    // Last: people who write to the team wait for nothing else of an erasure.
+    for (const row of support) {
+      const { counts, owners } = await eraseFromSupport(tx, row, supportSubject(subject, ids));
+      people.push(...owners);
+      await recordErasure(tx, row.id, principal, counts);
+      results.push({ type: 'support', id: row.id, name: row.name, status: 'erased', deleted: counts });
+    }
     // AN-185: counts per database, never the ID; a deferred database has none to give.
     await tx
       .update(erasures)
@@ -373,6 +417,8 @@ export async function eraseIdentity(ctx: AppContext, principal: Principal, proje
       .where(eq(erasures.id, record!.id));
     return record!.id;
   });
+  // Also when it fails: a commit whose answer is lost stands all the same.
+  const erasureId = await work.finally(() => forgetPerson(people));
 
   // From here every read skips the erased rows, the live feed no longer lists them, and ingest
   // forgets their install times (AN-037, AN-184, 9.4).

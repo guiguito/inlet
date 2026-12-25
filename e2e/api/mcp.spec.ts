@@ -123,6 +123,9 @@ test.describe('the MCP server', () => {
           // Email EM-155: only these two of its tools, since the project has no email database.
           'create_email_database',
           'list_email_databases',
+          // Customer Support SU-154: the same two of its own, since the project has no support database.
+          'create_support_database',
+          'list_support_databases',
           'create_feedback_database',
           'create_submission_intent',
           'delete_feedback_database',

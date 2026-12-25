@@ -50,7 +50,9 @@ export type AccessScope =
   /** Foundations 10.6: a config database; the API calls route on the `cfg_` prefix. */
   | { kind: 'configDatabase'; databaseId: string; name: string }
   /** Foundations 10.6: an email database; the API calls route on the `eml_` prefix. */
-  | { kind: 'emailDatabase'; databaseId: string; name: string };
+  | { kind: 'emailDatabase'; databaseId: string; name: string }
+  /** Foundations 10.6: a support database; the API calls route on the `sup_` prefix. */
+  | { kind: 'supportDatabase'; databaseId: string; name: string };
 
 const SCOPE_NOUN: Record<AccessScope['kind'], string> = {
   project: 'project',
@@ -59,12 +61,19 @@ const SCOPE_NOUN: Record<AccessScope['kind'], string> = {
   analyticsDatabase: 'analytics database',
   configDatabase: 'config database',
   emailDatabase: 'email database',
+  supportDatabase: 'support database',
 };
 
 const ROLE_HELP: Record<Role, string> = {
   admin: 'Manages access, credentials and deletion, and everything a Creator can do.',
   creator: 'Builds and publishes forms, and reads responses.',
   viewer: 'Reads responses. Changes nothing.',
+};
+/** Customer Support 7.3. */
+const SUPPORT_ROLE_HELP: Record<Role, string> = {
+  admin: 'Manages access, settings and deletion, and everything a Creator can do.',
+  creator: 'Answers people, and manages tags, saved replies and blocks.',
+  viewer: 'Reads conversations and settings. Changes nothing.',
 };
 
 export function AccessPanel({
@@ -333,6 +342,7 @@ export function AccessPanel({
         onOpenChange={setInviting}
         scopeName={scope.name}
         isProject={isProject}
+        roleHelp={scope.kind === 'supportDatabase' ? SUPPORT_ROLE_HELP : ROLE_HELP}
         pending={invite.isPending}
         onInvite={(role) => invite.mutate(role)}
       />
@@ -440,6 +450,7 @@ function InviteDialog({
   onOpenChange,
   scopeName,
   isProject,
+  roleHelp,
   pending,
   onInvite,
 }: {
@@ -447,6 +458,7 @@ function InviteDialog({
   onOpenChange: (open: boolean) => void;
   scopeName: string;
   isProject: boolean;
+  roleHelp: Record<Role, string>;
   pending: boolean;
   onInvite: (role: Role) => void;
 }) {
@@ -484,7 +496,7 @@ function InviteDialog({
                 ))}
               </SelectContent>
             </Select>
-            <p className="text-xs text-muted-foreground">{ROLE_HELP[role]}</p>
+            <p className="text-xs text-muted-foreground">{roleHelp[role]}</p>
           </div>
 
           <DialogFooter>
