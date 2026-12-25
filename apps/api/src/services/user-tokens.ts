@@ -33,6 +33,8 @@ const HELD_MS = 10_000;
 type Held = { expires: number; value: Promise<string | null> };
 /** Each project's secret, for ten seconds; null when it has none yet. */
 const secrets = new Lru<string, Held>(10_000);
+/** How often a secret was forgotten, of any project: a read that waited meanwhile asks again. */
+let forgotten = 0;
 
 /**
  * Holds what `load` is about to answer. The entry is put here before the query leaves and never after it
@@ -67,6 +69,7 @@ function drawSecret(ctx: AppContext, projectId: string): Promise<string | null> 
 
 /** Clears the ten-second memory of one project, or of all of them (the test harness). */
 export function forgetUserTokenSecret(projectId?: string): void {
+  forgotten += 1;
   if (projectId === undefined) secrets.clear();
   else secrets.delete(projectId);
 }
@@ -79,6 +82,7 @@ export async function createUserToken(
   projectId: string,
   given: { userId: string; email?: string | null; name?: string | null; ttlSeconds: number },
 ): Promise<{ token: string; expiresAt: string }> {
+  // One that waits during a revocation may sign with the old secret. Harmless: every read refuses that token.
   const secret = (await secretOf(ctx, projectId)) ?? (await drawSecret(ctx, projectId));
   if (secret === null) throw errors.projectNotFound();
   const expiresAt = Math.floor(ctx.now() / 1000) + given.ttlSeconds;
@@ -92,7 +96,13 @@ export async function readUserToken(ctx: AppContext, projectId: string, token: s
   const invalid = () => apiError('user_token_invalid', 'That user token is not valid, or no longer. Ask your backend for a new one.');
   const [, payload, signature] = (token.length <= MAX_LENGTH && TOKEN.exec(token)) || [];
   if (!payload || !signature) throw invalid();
-  const secret = await secretOf(ctx, projectId);
+  // A revocation holds against a read under way: the secret it waited for may be the one just replaced.
+  let secret: string | null;
+  let seen: number;
+  do {
+    seen = forgotten;
+    secret = await secretOf(ctx, projectId);
+  } while (seen !== forgotten);
   // The text of the signature and not its bytes: its last character has two bits that decoding ignores.
   if (secret === null || !safeEqual(signature, sign(secret, payload))) throw invalid();
   // Signed, so written by `createUserToken`.

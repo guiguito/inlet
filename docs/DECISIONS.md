@@ -8071,7 +8071,8 @@ touch it.
   added there by choice.
 - **Ten seconds in memory, for one process**, as the keys of Remote Config (RC-047). What is held is the question and
   not its answer, put in memory before the query leaves: a revocation removes it, and a query that comes back later
-  with the old secret writes nothing. A second process, which Inlet does not run today, would accept ended tokens for
+  with the old secret writes nothing. The read that waited for it sees that a secret was forgotten meanwhile, and asks
+  again before it compares. A second process, which Inlet does not run today, would accept ended tokens for
   up to ten seconds.
 - **`userId` is checked as a contact's is** (EM-012): 128 characters, no placeholder, no control character. The name is
   one line of at most 100 characters, and the address is put in the form of EM-011, so the longest token stays under the

@@ -135,7 +135,7 @@ describe('user tokens', () => {
     await refused(before);
   });
 
-  it('does not bring the old secret back when a read races with the revocation', async () => {
+  it('refuses a read under way when the tokens end, and does not bring the old secret back', async () => {
     const before = await tokenFor();
     forgetUserTokenSecret(projectId);
     // PostgreSQL answers with the old secret, and the answer arrives after the revocation.
@@ -151,11 +151,11 @@ describe('user tokens', () => {
       return result;
     }) as never);
     try {
-      const reading = readUserToken(h.ctx, projectId, before).catch(() => null);
+      const reading = readUserToken(h.ctx, projectId, before).then(() => 'accepted', (error: { code?: string }) => error.code);
       await hasAnswered;
       await revokeUserTokens(h.ctx, projectId);
       deliver();
-      await reading;
+      expect(await reading).toBe('user_token_invalid');
       await refused(before);
     } finally {
       deliver();
@@ -214,18 +214,21 @@ describe('user tokens', () => {
       await withKey(logged.app, key, 'POST', at, { userId: token.repeat(2) });
       await withKey(logged.app, key, 'GET', `/v1/projects/${project}`, undefined, { 'inlet-user-token': token });
       const value = await storedSecret(project);
-      // PostgreSQL fails: the error names the query and not what it was given.
-      forgetUserTokenSecret(project);
-      await h.ctx.db.execute('alter table projects rename column user_token_secret to user_token_secret_gone');
-      expect((await withKey(logged.app, key, 'POST', at, { userId: 'u-1' })).statusCode).toBe(500);
+      // A revocation that PostgreSQL refuses: the new secret is among the parameters, and in the row its error quotes.
+      await h.ctx.db.execute('alter table projects add constraint refuse_secret check (user_token_secret is null) not valid');
+      const queries = vi.spyOn(logged.handle.pool, 'query');
+      expect((await asAdmin(logged, 'POST', `${at}/revoke`)).statusCode).toBe(500);
+      const parameters = (queries.mock.calls as unknown as [{ text: string }, string[]][]).find(([query]) => query.text.startsWith('update "projects"'))![1];
+      expect(parameters).toEqual([expect.stringMatching(/^[\w-]{43}$/), project]);
       const written = lines.join('');
       expect(written).toContain('user-tokens');
-      expect(written).toContain('Failed query');
+      expect(written).toContain('refuse_secret');
+      for (const parameter of parameters) expect(written).not.toContain(parameter);
       expect(written).not.toContain(token.slice(4, 40));
       expect(written).not.toContain(token.split('.')[1]);
       expect(written).not.toContain(value);
     } finally {
-      await h.ctx.db.execute('alter table projects rename column user_token_secret_gone to user_token_secret').catch(() => undefined);
+      await h.ctx.db.execute('alter table projects drop constraint if exists refuse_secret');
       await logged.close();
     }
   });
