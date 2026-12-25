@@ -3,8 +3,9 @@ import { normalizeUuid } from '@inlet/shared/analytics-core';
 import type { AppContext } from '../context.js';
 import { requireEventStore, type QuerySettings } from '../db/clickhouse.js';
 import { analyticsDatabases, analyticsEventNames, type AnalyticsDatabaseRow } from '../db/schema.js';
-import { apiError } from '../lib/errors.js';
+import { ApiError, apiError } from '../lib/errors.js';
 import { listAccessibleAnalyticsDatabaseIds, type Principal } from './access.js';
+import { eventStoreTime, localDay } from './analytics-derive.js';
 import { RANGE_BOUNDS, SqlParams, indexRecords, oldestKeptDay, querySettings, readSkip, resolveEventNames, runAnalyticsQuery, todayIn, type ReadSkip, type ReadStore } from './analytics-query.js';
 import { findIdentityLinks, type IdentityLinks } from './identity-links.js';
 
@@ -16,6 +17,7 @@ import { findIdentityLinks, type IdentityLinks } from './identity-links.js';
  * - `installationProfile`, `userProfile`: a profile read by its exact ID (no slot, AN-205), with
  *   its links to crash groups and submissions (AN-124, through `findIdentityLinks`).
  * - `profileEvents`: a profile's events, newest first, 50 a page (a slot query).
+ * - `knownProfile`: what the context panel of a conversation says of a profile (Customer Support SU-101).
  * - `profileExportHead` and `profileEvents` in pages: the export (AN-125), one slot per page.
  * - `usageProfiles`: the analytics databases holding an installation, for the Usage profile
  *   link of a crash report or a submission (AN-154), never failing when the store is down.
@@ -563,6 +565,31 @@ export async function userProfile(ctx: AppContext, database: AnalyticsDatabaseRo
   return { kind: 'user', user: record, identity, counts, activeDays, window, links };
 }
 
+// --- What a conversation's panel says of it (Customer Support SU-101) ---------------------------------------
+
+/** Of a user ID: how many installations it was seen on, and the rest from the one seen last. */
+export type KnownProfile = Pick<InstallationSummary, 'installationId' | 'userId' | 'platform' | 'platformVersion' | 'appVersion' | 'country' | 'firstSeen' | 'lastSeen'> & { installations: number };
+
+/** The profile of an ID without its counts, which read every event of it. Null: there is none (AN-126), which is an answer. */
+export async function knownProfile(ctx: AppContext, database: AnalyticsDatabaseRow, principal: Principal, subject: ProfileSubject, signal: AbortSignal, run = runAnalyticsQuery): Promise<KnownProfile | null> {
+  const skip = await readSkip(ctx, database.key);
+  const known = ({ installationId, userId, platform, platformVersion, appVersion, country, firstSeen, lastSeen }: InstallationSummary) => ({ installationId, userId, platform, platformVersion, appVersion, country, firstSeen, lastSeen });
+  return run(ctx, principal, 'query', async (store, settings) => {
+    if ('installationId' in subject) {
+      const p = new SqlParams();
+      const [row] = await store.query<SummaryRow>(summarySql(database, skip, p, `installation_id = ${p.add(subject.installationId, 'UUID')}`), p.values, settings);
+      return row ? { ...known(presentSummary(row, await latestUserIds(store, settings, database, skip, [row.installation_id]))), installations: 1 } : null;
+    }
+    try {
+      const { record, identity } = await userRecord(store, settings, database, skip, subject.userId);
+      return { ...known(identity[0]!), userId: record.userId, firstSeen: record.firstSeen, lastSeen: record.lastSeen, installations: record.installations };
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'profile_not_found') return null;
+      throw error;
+    }
+  }, signal);
+}
+
 // --- A profile's events (AN-123) -------------------------------------------------------------------------
 
 export type ProfileSubject = { installationId: string } | { userId: string };
@@ -581,7 +608,7 @@ export type ProfileEvent = {
   context: Dimensions;
 };
 
-export type ProfileEventsQuery = { name?: string | undefined; from?: string | undefined; to?: string | undefined; cursor?: string | undefined; limit?: number | undefined };
+export type ProfileEventsQuery = { name?: string | undefined; from?: string | undefined; to?: string | undefined; /** Only what happened before this instant (SU-101). */ before?: Date | undefined; cursor?: string | undefined; limit?: number | undefined };
 
 type EventRow = Dims & {
   event_id: string;
@@ -609,6 +636,10 @@ async function readEvents(ctx: AppContext, store: ReadStore, settings: QuerySett
   if (query.nameId !== undefined) parts.push(`event_name_id = ${p.add(query.nameId, 'UInt32')}`);
   if (query.from) parts.push(`local_day >= ${p.add(query.from, 'Date')}`);
   if (query.to) parts.push(`local_day <= ${p.add(query.to, 'Date')}`);
+  if (query.before) {
+    // The day too, by which partitions are left out.
+    parts.push(`local_day <= ${p.add(localDay(query.before.getTime(), database.timezone), 'Date')}`, `effective_time < ${p.add(eventStoreTime(query.before.getTime()), "DateTime64(3, 'UTC')")}`);
+  }
   // Appendix E: later pages read only what had arrived when the first was read, so an event
   // arriving meanwhile, however old its effective time, never lands on a page already passed.
   if (cursor) {
@@ -673,9 +704,9 @@ function checkDates(query: ProfileEventsQuery): void {
  * AN-123: a profile's events, newest first by effective time then event ID, 50 a page with a
  * cursor, filtered by event name and a date range (local days), each with its session ID,
  * params and context so the interface groups them by session and expands one. A slot query.
- * An unknown or deleted name answers no events.
+ * An unknown or deleted name answers no events. `run` is `besideTheSlots` for the context panel.
  */
-export async function profileEvents(ctx: AppContext, database: AnalyticsDatabaseRow, principal: Principal, subject: ProfileSubject, query: ProfileEventsQuery, signal?: AbortSignal): Promise<{ events: ProfileEvent[]; nextCursor: string | null }> {
+export async function profileEvents(ctx: AppContext, database: AnalyticsDatabaseRow, principal: Principal, subject: ProfileSubject, query: ProfileEventsQuery, signal?: AbortSignal, run = runAnalyticsQuery): Promise<{ events: ProfileEvent[]; nextCursor: string | null }> {
   checkDates(query);
   let nameId: number | undefined;
   if (query.name !== undefined) {
@@ -684,7 +715,7 @@ export async function profileEvents(ctx: AppContext, database: AnalyticsDatabase
     nameId = status.id;
   }
   const skip = await readSkip(ctx, database.key);
-  return runAnalyticsQuery(ctx, principal, 'query', (store, settings) =>
+  return run(ctx, principal, 'query', (store, settings) =>
     readEvents(ctx, store, settings, database, skip, subject, { ...query, ...(nameId !== undefined ? { nameId } : {}) }, query.limit ?? PROFILE_PAGE),
     signal,
   );

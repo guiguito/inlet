@@ -2,10 +2,12 @@ import { z } from 'zod';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import type { AppContext } from '../../context.js';
 import { requireSupportDatabase } from '../../services/access.js';
+import { clientGoneSignal } from '../../services/analytics-query.js';
 import { requireManagementPrincipal } from '../../services/principal.js';
-import { conversationsPart, crashesPart, submissionsPart } from '../../services/support/context.js';
+import { configPart, conversationsPart, crashesPart, emailPart, submissionsPart, usagePart } from '../../services/support/context.js';
 import { linkCrashGroup, linksOf, unlinkCrashGroup } from '../../services/support/links.js';
 import { findConversation } from '../../services/support/replies.js';
+import { emailMessageStateEnum } from '../../db/schema.js';
 import { errorsFor } from '../schemas.js';
 import { conversationParams, readInletAs } from './conversations.js';
 
@@ -74,8 +76,69 @@ const partSchema = z.discriminatedUnion('part', [
       .array(z.object({ feedbackDatabaseId: z.string(), feedbackDatabaseName: z.string(), submissionId: z.string(), receivedAt: z.date(), firstTextAnswer: z.string().nullable(), by: z.array(foundBySchema) }))
       .describe('SU-101: the latest 20.'),
   }),
+  z.object({
+    part: z.literal('usage'),
+    claimed,
+    databases: z
+      .array(
+        z.object({
+          id: z.string(),
+          name: z.string(),
+          answer: z.enum(['ok', 'unavailable']).describe('`unavailable`: the event store did not answer within a second, or is busy. That there is no profile is said with `ok`.'),
+          profile: z
+            .object({
+              installationId: z.string().describe('Of a user ID: the installation seen last.'),
+              userId: z.string().nullable().describe('Of an installation: the user ID seen last on it.'),
+              installations: z.int().describe('How many the user ID was seen on. 1 for an installation.'),
+              platform: z.string().nullable(),
+              platformVersion: z.string().nullable(),
+              appVersion: z.string().nullable(),
+              country: z.string().nullable(),
+              firstSeen: z.string().nullable(),
+              lastSeen: z.string().nullable(),
+            })
+            .nullable()
+            .describe('That of the verified user ID, else of the installation, else of the user ID they claim. One, and `by` says of which.'),
+          events: z.array(z.object({ name: z.string(), at: z.string() })).describe('Of that profile: the last 20 before the person’s latest message, newest first.'),
+          by: z.array(foundBySchema),
+        }),
+      )
+      .describe('SU-101: each analytics database you can read.'),
+  }),
+  z.object({
+    part: z.literal('email'),
+    claimed,
+    databases: z
+      .array(
+        z.object({
+          id: z.string(),
+          name: z.string(),
+          contact: z.object({ id: z.string(), address: z.string() }).nullable(),
+          messages: z.array(z.object({ id: z.string(), subject: z.string().nullable().describe('Null once its content was deleted.'), state: z.enum(emailMessageStateEnum.enumValues), at: z.date() })).describe('The last 5 of the contact; without a contact, those to the address.'),
+          suppressed: z.boolean().describe('Of the contact’s address, or without a contact of the person’s.'),
+          by: z.array(foundBySchema),
+        }),
+      )
+      .describe('SU-101: each email database you can read. The contact of the verified user ID, else of the address, else of the user ID they claim.'),
+  }),
+  z.object({
+    part: z.literal('config'),
+    claimed: claimed.describe('SU-103: of what this person only claims, that without which the values would be others.'),
+    country: z.string().nullable().describe('The one you gave. Null: none was used.'),
+    computedAt: z.date().describe('Now: what their app would receive, not what it did.'),
+    databases: z
+      .array(
+        z.object({
+          id: z.string(),
+          name: z.string(),
+          version: z.int(),
+          parameters: z.array(z.object({ key: z.string(), value: z.unknown(), defaultValue: z.unknown(), condition: z.string().nullable().describe('The name of the condition that gave the value.') })).describe('Those whose value is not the default.'),
+        }),
+      )
+      .describe('SU-102: the active version of each config database you can read. One with nothing published is left out.'),
+  }),
 ]);
-const PARTS = { conversations: conversationsPart, crashes: crashesPart, submissions: submissionsPart };
+const PARTS = { conversations: conversationsPart, crashes: crashesPart, submissions: submissionsPart, usage: usagePart, email: emailPart, config: configPart };
 
 export function supportContextRoutes(ctx: AppContext): FastifyPluginAsyncZod {
   return async (app) => {
@@ -88,16 +151,18 @@ export function supportContextRoutes(ctx: AppContext): FastifyPluginAsyncZod {
         schema: {
           tags,
           summary: 'Read one part of what Inlet knows of the person of a conversation',
-          description: 'SU-100, SU-101, SU-103. Viewer or above. Each part is asked for apart. It is found by the IDs of the requester alone, in the databases of the project that you can read: nothing says that there are others.',
-          params: conversationParams.extend({ part: z.enum(['conversations', 'crashes', 'submissions']) }),
+          description: 'SU-100 to SU-103. Viewer or above. Each part is asked for apart. It is found by the IDs of the requester alone, in the databases of the project that you can read: nothing says that there are others.',
+          params: conversationParams.extend({ part: z.enum(['conversations', 'crashes', 'submissions', 'usage', 'email', 'config']) }),
+          querystring: z.object({ country: z.string().regex(/^[A-Za-z]{2}$/).toUpperCase().optional().describe('Of `config` alone: the country to compute with, as ISO 3166-1 alpha-2. None is used otherwise.') }),
           response: { 200: partSchema, ...errorsFor(400, 401, 403, 404) },
         },
       },
-      async (request) => {
+      async (request, reply) => {
+        const gone = clientGoneSignal(reply);
         const principal = await requireManagementPrincipal(ctx, request);
         const { databaseId, conversationId, part } = request.params;
         const { database } = await requireSupportDatabase(ctx.db, principal, databaseId, 'viewer');
-        return PARTS[part](ctx, principal, database, conversationId);
+        return PARTS[part](ctx, principal, database, conversationId, { country: request.query.country, gone });
       },
     );
 

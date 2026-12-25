@@ -1,14 +1,20 @@
 import { randomUUID } from 'node:crypto';
+import { createServer, type Socket } from 'node:net';
 import { and, eq, sql } from 'drizzle-orm';
+import { pino } from 'pino';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { crashDatabaseMemberships, crashGroups, feedbackDatabaseMemberships, supportConversations, supportParticipants } from '../../src/db/schema.js';
+import { EventStore } from '../../src/db/clickhouse.js';
+import { analyticsDatabaseMemberships, configDatabaseMemberships, configReach, crashDatabaseMemberships, crashGroups, emailDatabaseMemberships, emailMessages, feedbackDatabaseMemberships, supportConversations, supportParticipants } from '../../src/db/schema.js';
+import { querySlots } from '../../src/services/analytics-query.js';
+import { flushConfigReach } from '../../src/services/config-delivery.js';
 import { resetCrashRateLimits } from '../../src/services/crashes.js';
 import { conversationsPart, crashesPart, submissionsPart } from '../../src/services/support/context.js';
 import { asAdmin, createDatabase, createIntent, errorCode, finalize, publish, saveDraft, withKey } from '../setup/api.js';
+import { TEST_CLICKHOUSE_DATABASE } from '../setup/config.js';
 import { createHarness, ids, referenceDefinition, type Harness } from '../setup/harness.js';
 import { addMember, message, setupSupport, type Call, type Member, type Opened, type Proof, type SupportSetup } from '../setup/support.js';
 
-/** What the context panel shows from PostgreSQL: Customer Support SU-100, SU-101, SU-103, SU-035. */
+/** What the context panel shows: Customer Support SU-100 to SU-103, SU-035. */
 
 type Found = { kind: string; proof: string };
 type Item = { id: string; groupId: string; submissionId: string; by: Found[]; foundBy: Found[]; linked: boolean };
@@ -334,6 +340,333 @@ describe('the context of a conversation', () => {
     expect(errorCode(await ana.call('GET', '/conversations/cnv_none/context/crashes'))).toBe('conversation_not_found');
     const elsewhere = await setupSupport(h);
     expect((await ana.call('GET', `/conversations/${(await elsewhere.openAs()).conversation.id}/context/crashes`)).statusCode).toBe(404);
+  });
+
+  const readAs = async <T>(id: string, name: string, by: Member = ana, query = ''): Promise<T> => {
+    const answer = await by.call('GET', `/conversations/${id}/context/${name}${query}`);
+    expect(answer.statusCode, answer.body).toBe(200);
+    return answer.json() as T;
+  };
+  /** A database of another capability in the same project. */
+  const another = async (kind: 'analytics' | 'email' | 'config', name: string): Promise<string> => {
+    const answer = await asAdmin(h, 'POST', `/v1/projects/${s.projectId}/${kind}-databases`, { name, ...(kind === 'analytics' ? { timezone: 'Pacific/Auckland' } : {}) });
+    expect(answer.statusCode, answer.body).toBe(201);
+    return answer.json().id;
+  };
+
+  describe('usage', () => {
+    type Usage = { claimed: string[]; databases: { id: string; name: string; answer: string; profile: Record<string, unknown> | null; events: { name: string; at: string }[]; by: Found[] }[] };
+    const usage = (id: string, by = ana) => readAs<Usage>(id, 'usage', by);
+    const none = (id: string, name: string, answer = 'ok') => ({ id, name, answer, profile: null, events: [], by: [] });
+    /** Events of an application, `ago` milliseconds before now. */
+    const track = async (databaseId: string, events: { name: string; ago?: number; installationId: string; userId?: string }[]) => {
+      const answer = await withKey(h.app, s.key, 'POST', `/v1/analytics-databases/${databaseId}/batch`, {
+        sentAt: new Date().toISOString(),
+        events: events.map(({ ago = 0, ...event }) => ({ eventId: randomUUID(), timestamp: new Date(Date.now() - ago).toISOString(), platform: 'web', app: { version: '1.4.0' }, sdk: { name: 'inlet-sdk', version: '0.6.0' }, ...event })),
+      });
+      expect(answer.statusCode, answer.body).toBe(200);
+      expect(answer.json().rejected).toEqual([]);
+    };
+    /** While `work` runs, the event store takes connections and never answers, or refuses them. */
+    const whileStoreIs = async (how: 'silent' | 'refusing', work: () => Promise<void>) => {
+      const sockets: Socket[] = [];
+      const server = createServer((socket) => void sockets.push(socket.on('error', () => undefined)));
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const port = how === 'silent' ? (server.address() as { port: number }).port : 1;
+      const store = new EventStore({ url: `http://inlet:inlet@127.0.0.1:${port}`, database: TEST_CLICKHOUSE_DATABASE, migrate: false, log: pino({ level: 'silent' }) });
+      Object.defineProperty(store, 'readySinceStart', { value: true });
+      const ready = h.ctx.eventStore;
+      h.ctx.eventStore = store;
+      try {
+        await work();
+      } finally {
+        h.ctx.eventStore = ready;
+        await store.close();
+        for (const socket of sockets) socket.destroy();
+        await new Promise((resolve) => server.close(resolve));
+      }
+    };
+
+    it('shows the last 20 events before the message, not after it', async () => {
+      const app = await another('analytics', 'App');
+      const installationId = randomUUID();
+      await track(app, Array.from({ length: 23 }, (_, n) => ({ name: `step_${n}`, ago: (30 - n) * 60_000, installationId })));
+      await track(app, [{ name: 'of_somebody_else', ago: 1_000, installationId: randomUUID() }]);
+      const { id, proof } = await open({ installationId: installationId.toUpperCase() });
+      const names = async () => (await usage(id)).databases[0]!.events.map(({ name }) => name);
+      const before = Array.from({ length: 20 }, (_, n) => `step_${22 - n}`);
+      expect(await names()).toEqual(before);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      await track(app, [{ name: 'after_it', installationId }]);
+      expect(await names()).toEqual(before);
+      expect((await usage(id)).databases[0]).toEqual({
+        id: app, name: 'App', answer: 'ok', by: [said('installation')], events: expect.any(Array),
+        profile: { installationId, userId: null, installations: 1, platform: 'web', platformVersion: null, appVersion: '1.4.0', country: null, firstSeen: expect.any(String), lastSeen: expect.any(String) },
+      });
+      // The latest message, and not the first.
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      await send(id, proof, {});
+      expect((await names()).slice(0, 2)).toEqual(['after_it', 'step_22']);
+    });
+
+    it('finds the events of long ago too, when the last week has fewer', async () => {
+      const app = await another('analytics', 'App');
+      const installationId = randomUUID();
+      const day = 86_400_000;
+      await track(app, [{ name: 'latest', ago: 1_000, installationId }, { name: 'last_month', ago: 25 * day, installationId }]);
+      const { id } = await open({ installationId });
+      expect((await usage(id)).databases[0]!.events.map(({ name }) => name)).toEqual(['latest', 'last_month']);
+      // A message from before all of them.
+      await h.ctx.db.update(supportConversations).set({ lastPersonAt: new Date(Date.now() - 26 * day) });
+      expect((await usage(id)).databases[0]).toMatchObject({ answer: 'ok', profile: { installationId }, events: [] });
+    });
+
+    it('says within 1.5 s that usage does not answer, and "no profile" when there is none', async () => {
+      const app = await another('analytics', 'App');
+      const site = await another('analytics', 'Site');
+      const { id } = await open({ installationId: randomUUID(), userId: 'zoe' });
+      for (const how of ['silent', 'refusing'] as const) {
+        await whileStoreIs(how, async () => {
+          const from = performance.now();
+          expect(await usage(id)).toEqual({ part: 'usage', claimed: [], databases: [none(app, 'App', 'unavailable'), none(site, 'Site', 'unavailable')] });
+          expect(performance.now() - from).toBeLessThan(1_500);
+        });
+      }
+      expect(await usage(id)).toEqual({ part: 'usage', claimed: [], databases: [none(app, 'App'), none(site, 'Site')] });
+
+      // Every slot taken by analytics pages: said at once, and not waited for.
+      const releases = await Promise.all(Array.from({ length: h.ctx.env.limits.analyticsQuerySlots }, (_, n) => querySlots.acquire({ id: `user:${n}`, user: true }, 'query')));
+      const from = performance.now();
+      expect((await usage(id)).databases.map(({ answer }) => answer)).toEqual(['unavailable', 'unavailable']);
+      expect(performance.now() - from).toBeLessThan(500);
+      for (const release of releases) release();
+    });
+
+    it('leaves the other parts as they are while the store hangs', async () => {
+      await another('analytics', 'App');
+      const { submit } = await form();
+      await Promise.all([another('email', 'Letters'), another('config', 'Flags')]);
+      const installationId = randomUUID();
+      const { id } = await open({ installationId });
+      await crash('OwnError', { installationId });
+      await submit({ installationId });
+      const others = ['conversations', 'crashes', 'submissions', 'email'];
+      const all = () => Promise.all(others.map((name) => part(id, name)));
+      const usual = await all();
+      expect(usual.map(({ items }) => items?.length)).toEqual([0, 1, 1, undefined]);
+      await whileStoreIs('silent', async () => {
+        let over = false;
+        const asked = usage(id).finally(() => (over = true));
+        // Its own reads of PostgreSQL are done, and it waits for the store alone.
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        expect([querySlots.inUse, h.handle.pool.totalCount - h.handle.pool.idleCount]).toEqual([0, 0]);
+        expect(await all()).toEqual(usual);
+        expect(over).toBe(false);
+        expect((await asked).databases[0]!.answer).toBe('unavailable');
+      });
+    });
+
+    // The answer after a second is only the half of it: what runs on in ClickHouse is paid by everybody else.
+    it('ends in ClickHouse the query it gives up, and takes no slot for it', async () => {
+      await another('analytics', 'App');
+      const { id } = await open({ installationId: randomUUID() });
+      const store = h.ctx.eventStore!;
+      const real = store.query.bind(store);
+      const marker = `slow_${randomUUID().replaceAll('-', '')}`;
+      const running = async () => Number((await real<{ n: string }>(`SELECT count() AS n FROM system.processes WHERE position(query, {marker:String}) > 0 AND position(query, 'system.processes') = 0`, { marker }))[0]!.n);
+      const limits: unknown[] = [];
+      store.query = ((_sql, _params, settings, signal) => (limits.push(settings?.max_execution_time), real(`SELECT sum(sleepEachRow(0.5)) AS ${marker} FROM numbers(60) SETTINGS max_block_size = 1`, {}, { ...settings, max_execution_time: 60 }, signal))) as typeof store.query;
+      try {
+        const asked = usage(id);
+        await expect.poll(running).toBe(1);
+        expect(querySlots.inUse).toBe(0);
+        expect((await asked).databases[0]!.answer).toBe('unavailable');
+        await expect.poll(running, { timeout: 3_000 }).toBe(0);
+      } finally {
+        store.query = real;
+      }
+      // And by itself, if the closed connection were not seen.
+      expect(limits).toEqual([1]);
+    });
+
+    it('shows one profile, the surest, and warns as the other parts do', async () => {
+      const app = await another('analytics', 'App');
+      const [hers, phone] = [randomUUID(), randomUUID()];
+      await track(app, [{ name: 'by_zoe', ago: 9_000, installationId: hers, userId: 'zoe' }, { name: 'signed_out', ago: 8_000, installationId: hers }, { name: 'on_phone', ago: 7_000, installationId: phone, userId: 'zoe' }]);
+      const seen = async (id: string) => {
+        const { claimed, databases } = await usage(id);
+        return [claimed, databases[0]!.by, databases[0]!.events.map(({ name }) => name)];
+      };
+      const token = await s.token('zoe');
+      // Whose the installation is, only a crash says so far.
+      const stranger = await open({ installationId: hers });
+      expect(await seen(stranger.id)).toEqual([[], [said('installation')], ['signed_out', 'by_zoe']]);
+      expect((await usage(stranger.id)).databases[0]!.profile).toMatchObject({ userId: 'zoe', installations: 1 });
+      await crash('ZoeError', { installationId: hers, user: { id: 'zoe' } });
+      expect(await seen(stranger.id)).toEqual([['installation'], [said('installation')], ['signed_out', 'by_zoe']]);
+
+      expect(await seen((await open({ installationId: hers }, { token })).id)).toEqual([[], [user('verified')], ['on_phone', 'by_zoe']]);
+      expect((await usage((await open({}, { token })).id)).databases[0]!.profile).toMatchObject({ installationId: phone, userId: 'zoe', installations: 2 });
+      // The application they write from before the user ID they claim, which is asked for when the first is unknown here.
+      expect(await seen((await open({ installationId: hers, userId: 'zoe' })).id)).toEqual([['installation'], [said('installation')], ['signed_out', 'by_zoe']]);
+      expect(await seen((await open({ installationId: randomUUID(), userId: 'zoe' })).id)).toEqual([['user'], [user('claimed')], ['on_phone', 'by_zoe']]);
+      expect(await seen((await open()).id)).toEqual([[], [], []]);
+    });
+  });
+
+  describe('email', () => {
+    type Email = { claimed: string[]; databases: { id: string; contact: { id: string } | null; messages: { id: string }[]; suppressed: boolean; by: Found[] }[] };
+    const email = (id: string, by = ana) => readAs<Email>(id, 'email', by);
+    const contact = async (databaseId: string, body: Record<string, unknown>): Promise<string> => {
+      const answer = await asAdmin(h, 'POST', `/v1/email-databases/${databaseId}/contacts`, body);
+      expect(answer.statusCode, answer.body).toBe(201);
+      return answer.json().contact.id;
+    };
+    let sent = 0;
+    /** As the queue writes it. */
+    const letter = async (emailDatabaseId: string, contactId: string | null, address: string, subject: string | null) => {
+      const id = `msg_context${(sent += 1)}`;
+      await h.ctx.db.insert(emailMessages).values({ id, emailDatabaseId, contactId, address, addressNormalized: address.toLowerCase(), recipientDomain: 'example.com', sendingKind: 'transactional', stream: 'transactional', senderDomain: 'test.inlet', priority: 1, state: 'delivered', subject, createdAt: new Date(Date.now() - 1_000_000 + sent * 1_000) });
+      return id;
+    };
+    const address = (proof: string) => ({ kind: 'address', proof });
+
+    it('shows the contact by proven user ID and by address, its last messages and its suppression', async () => {
+      const letters = await another('email', 'Letters');
+      const hers = await contact(letters, { address: 'zoe@example.com', userId: 'zoe' });
+      const old = await contact(letters, { address: 'old@example.com' });
+      const messages = [];
+      for (let n = 0; n < 6; n += 1) messages.unshift(await letter(letters, hers, 'zoe@example.com', n === 5 ? null : `Letter ${n}`));
+      await letter(letters, old, 'old@example.com', 'To the old one');
+
+      // Her user ID before the address she has with it, which is another contact.
+      const proven = await open({}, { token: await s.token('zoe', { email: 'old@example.com' }) });
+      const found = await email(proven.id);
+      expect(found).toEqual({
+        part: 'email', claimed: [],
+        databases: [{ id: letters, name: 'Letters', contact: { id: hers, address: 'zoe@example.com' }, messages: messages.slice(0, 5).map((id, n) => ({ id, subject: n === 0 ? null : `Letter ${5 - n}`, state: 'delivered', at: expect.any(String) })), suppressed: false, by: [user('verified')] }],
+      });
+      // Of no other: an address the backend vouches for, one they typed, an ID they claim.
+      const seen = async (id: string) => {
+        const { claimed, databases } = await email(id);
+        return [claimed, databases[0]!.contact?.id, databases[0]!.by];
+      };
+      expect(await seen((await open({}, { token: await s.token('max', { email: 'Old@example.com' }) })).id)).toEqual([[], old, [address('vouched')]]);
+      expect(await seen((await open({ email: 'ZOE@example.com' })).id)).toEqual([['address'], hers, [address('claimed')]]);
+      expect(await seen((await open({ userId: 'zoe' })).id)).toEqual([['user'], hers, [user('claimed')]]);
+      expect(await seen((await open({ userId: 'zoe', email: 'old@example.com' })).id)).toEqual([['address'], old, [address('claimed')]]);
+      expect(await seen((await open({ userId: 'zoe', email: 'zoe@example.com' })).id)).toEqual([['user', 'address'], hers, [address('claimed'), user('claimed')]]);
+      expect(await seen((await open({ email: 'nobody@example.com' })).id)).toEqual([[], undefined, []]);
+      expect(await seen((await open()).id)).toEqual([[], undefined, []]);
+
+      expect((await asAdmin(h, 'POST', `/v1/email-databases/${letters}/suppressions`, { address: 'zoe@example.com' })).statusCode).toBeLessThan(300);
+      expect((await email(proven.id)).databases[0]!.suppressed).toBe(true);
+    });
+
+    it('shows what was sent to an address that is no contact, and that it is suppressed', async () => {
+      const letters = await another('email', 'Letters');
+      const receipt = await letter(letters, null, 'max@example.com', 'Your receipt');
+      const { id } = await open({ email: 'max@example.com' });
+      expect(await email(id)).toMatchObject({ claimed: ['address'], databases: [{ contact: null, messages: [{ id: receipt }], suppressed: false, by: [address('claimed')] }] });
+      expect((await asAdmin(h, 'POST', `/v1/email-databases/${letters}/suppressions`, { address: 'max@example.com' })).statusCode).toBeLessThan(300);
+      expect((await email(id)).databases[0]!.suppressed).toBe(true);
+    });
+  });
+
+  describe('what their app receives', () => {
+    type Config = { claimed: string[]; country: string | null; computedAt: string; databases: { id: string; name: string; version: number; parameters: { key: string; value: unknown }[] }[] };
+    const config = (id: string, query = '', by = ana) => readAs<Config>(id, 'config', by, query);
+    const parameter = (key: string, conditional: object[], over: object = {}) => ({ key, type: 'boolean', default: false, conditional, ...over });
+    const match = (id: string, attribute: string, value: unknown, operator = 'in') => ({ id: `cnd_${id}`, name: `Is ${id}`, kind: 'match', rules: [{ attribute, operator, value }] });
+    const publishConfig = async (databaseId: string, template: object) => {
+      const draft = await asAdmin(h, 'PUT', `/v1/config-databases/${databaseId}/draft`, { template });
+      expect(draft.statusCode, draft.body).toBe(200);
+      const published = await asAdmin(h, 'POST', `/v1/config-databases/${databaseId}/publish`, { revision: draft.json().revision });
+      expect(published.statusCode, published.body).toBeLessThan(300);
+    };
+    const keys = ({ databases }: Config) => databases.map(({ parameters }) => parameters.map(({ key }) => key));
+
+    it('previews the active version for what the conversation carries, and only what differs', async () => {
+      const flags = await another('config', 'Flags');
+      const installationId = randomUUID();
+      const conditions = [
+        match('ios', 'platform', ['ios']), match('recent', 'appVersion', '2.0.0', 'versionGte'), match('french', 'language', ['fr']),
+        match('pro', 'attributes.plan', ['pro']), match('zoe', 'userId', ['zoe']), match('device', 'installationId', [installationId]), match('system', 'osVersion', '18.0', 'versionGte'),
+      ];
+      const parameters = conditions.map(({ id }) => parameter(id.slice(4), [{ condition: id, value: true }]));
+      await publishConfig(flags, {
+        conditions,
+        parameters: [
+          ...parameters,
+          parameter('same', [{ condition: 'cnd_ios', value: { a: 1, b: [2] } }], { type: 'json', default: { b: [2], a: 1 } }),
+          parameter('default_only', []),
+        ],
+      });
+      // A draft is not what their app receives.
+      const { revision } = (await asAdmin(h, 'GET', `/v1/config-databases/${flags}/draft`)).json();
+      expect((await asAdmin(h, 'PUT', `/v1/config-databases/${flags}/draft`, { template: { conditions: [], parameters: [parameter('drafted', [])] }, expectedRevision: revision })).statusCode).toBeLessThan(300);
+
+      const context = { platform: 'ios', os: { name: 'iOS', version: '18.2' }, app: { version: '2.1.0' }, locale: 'fr-CA' };
+      const { id, proof } = await open({ context: { ...context, app: { version: '1.0.0' } }, attributes: { plan: 'pro' }, installationId, userId: 'zoe' });
+      expect(keys(await config(id))).toEqual([['ios', 'french', 'pro', 'zoe', 'device', 'system']]);
+      await send(id, proof, { context });
+      const answer = await config(id);
+      expect(keys(answer)).toEqual([['ios', 'recent', 'french', 'pro', 'zoe', 'device', 'system']]);
+      expect(answer.databases[0]).toMatchObject({ id: flags, name: 'Flags', version: 1 });
+      expect(answer.databases[0]!.parameters[0]).toEqual({ key: 'ios', value: true, defaultValue: false, condition: 'Is ios' });
+      expect(Math.abs(Date.now() - Date.parse(answer.computedAt))).toBeLessThan(5_000);
+      // SU-103: with the ID they claim it is another answer. A platform or an attribute is nobody's identity.
+      expect(answer.claimed).toEqual(['user']);
+      await crash('MaxError', { installationId, user: { id: 'max' } });
+      expect((await config(id)).claimed).toEqual(['user', 'installation']);
+      expect((await config((await open({ context, userId: 'max' })).id)).claimed).toEqual([]);
+      expect((await config((await open({ context }, { token: await s.token('zoe') })).id)).claimed).toEqual([]);
+
+      // RC-060: counted nowhere.
+      await flushConfigReach(h.ctx.db);
+      expect(await h.ctx.db.select().from(configReach)).toEqual([]);
+    });
+
+    it('says that no country was used, and uses the one given', async () => {
+      const flags = await another('config', 'Flags');
+      await publishConfig(flags, { conditions: [match('france', 'country', ['FR']), match('ios', 'platform', ['ios'])], parameters: [parameter('in_france', [{ condition: 'cnd_france', value: true }]), parameter('on_ios', [{ condition: 'cnd_ios', value: true }])] });
+      const { id } = await open({ context: { platform: 'ios' } });
+      // Whatever is stored as the context came from a client: nothing but what is asked of it is read.
+      await h.ctx.db.update(supportConversations).set({ latestContext: { country: 'FR', deriveCountry: true, userId: 'zoe', platform: 'ios', os: 'x', app: [1], locale: { a: 1 }, sdk: 7 } });
+      const without = await config(id);
+      expect([without.country, keys(without)]).toEqual([null, [['on_ios']]]);
+      const given = await config(id, '?country=fr');
+      expect([given.country, keys(given)]).toEqual(['FR', [['in_france', 'on_ios']]]);
+      expect((await config(id, '?country=DE')).databases[0]!.parameters).toHaveLength(1);
+      expect((await ana.call('GET', `/conversations/${id}/context/config?country=France`)).statusCode).toBe(400);
+    });
+
+    it('contributes nothing for a config database never published', async () => {
+      const [flags, silent] = [await another('config', 'Flags'), await another('config', 'Never')];
+      await publishConfig(flags, { conditions: [], parameters: [parameter('one', [])] });
+      expect((await asAdmin(h, 'PUT', `/v1/config-databases/${silent}/draft`, { template: { conditions: [], parameters: [parameter('two', [])] } })).statusCode).toBe(200);
+      const { id } = await open();
+      // Published, with nothing but defaults, is an answer.
+      expect((await config(id)).databases).toEqual([{ id: flags, name: 'Flags', version: 1, parameters: [] }]);
+    });
+  });
+
+  it('mentions no analytics, email or config database that the reader cannot read', async () => {
+    const made = { usage: await another('analytics', 'App'), email: await another('email', 'Letters'), config: await another('config', 'Flags') };
+    const draft = (await asAdmin(h, 'PUT', `/v1/config-databases/${made.config}/draft`, { template: { conditions: [], parameters: [] } })).json();
+    expect((await asAdmin(h, 'POST', `/v1/config-databases/${made.config}/publish`, { revision: draft.revision })).statusCode).toBeLessThan(300);
+    const elsewhere = await setupSupport(h);
+    for (const kind of ['analytics', 'email', 'config']) await asAdmin(h, 'POST', `/v1/projects/${elsewhere.projectId}/${kind}-databases`, { name: 'Elsewhere', ...(kind === 'analytics' ? { timezone: 'UTC' } : {}) });
+    const { id } = await open({ installationId: randomUUID(), userId: 'zoe', email: 'zoe@example.com' });
+    const seen = async (by: Member) => Object.fromEntries(await Promise.all(Object.keys(made).map(async (name) => [name, (await readAs<{ databases: { id: string }[] }>(id, name, by)).databases.map((one) => one.id)])));
+    expect(await seen(ana)).toEqual({ usage: [made.usage], email: [made.email], config: [made.config] });
+    expect(await seen(ben)).toEqual({ usage: [], email: [], config: [] });
+    // Each by its own membership.
+    await h.ctx.db.insert(emailDatabaseMemberships).values({ emailDatabaseId: made.email, userId: ben.id, role: 'viewer' });
+    expect(await seen(ben)).toEqual({ usage: [], email: [made.email], config: [] });
+    await h.ctx.db.insert(analyticsDatabaseMemberships).values({ analyticsDatabaseId: made.usage, userId: ben.id, role: 'viewer' });
+    await h.ctx.db.insert(configDatabaseMemberships).values({ configDatabaseId: made.config, userId: ben.id, role: 'viewer' });
+    expect(await seen(ben)).toEqual(await seen(ana));
   });
 
   it('gives a conversation of 100 others its parts within budget, among 50,000 of each, though theirs are the oldest', async () => {

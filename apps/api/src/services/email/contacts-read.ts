@@ -1,6 +1,6 @@
-import { and, asc, count, desc, eq, inArray, isNotNull, isNull, min, sql, type SQL } from 'drizzle-orm';
+import { and, asc, count, desc, eq, inArray, isNotNull, isNull, min, or, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
-import { languageSchema, tagKey, tagSchema } from '@inlet/shared/email';
+import { languageSchema, tagKey, tagSchema, type NormalizedAddress } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
 import {
@@ -10,6 +10,7 @@ import {
   emailContactTags,
   emailDatabases,
   emailLists,
+  emailMessages,
   emailSourceEnum,
   emailSubscriptions,
   emailSubscriptionStateEnum,
@@ -151,6 +152,52 @@ export async function contactsOfUser(ctx: AppContext, principal: Principal, proj
     .innerJoin(emailDatabases, eq(emailDatabases.id, emailContacts.emailDatabaseId))
     .where(and(eq(emailContacts.userId, userId), eq(emailDatabases.projectId, projectId), inArray(emailDatabases.id, readable)))
     .orderBy(asc(emailDatabases.name), asc(emailDatabases.id));
+}
+
+const MESSAGES_SHOWN = 5;
+
+/**
+ * Customer Support SU-101: who a person is in each email database of a project that the caller may open, with their last messages and
+ * whether they are suppressed. `ways` in the order they are trusted: the contact is that of the first which finds one, and never one
+ * joined from two. An address that is no contact has messages and suppressions too (EM-070, EM-050).
+ */
+export async function emailOfPerson(ctx: AppContext, principal: Principal, projectId: string, person: { userId: string | null; address: NormalizedAddress | null }, ways: readonly ('user' | 'address')[]) {
+  const readable = await listAccessibleEmailDatabaseIds(ctx.db, principal);
+  if (readable.length === 0) return [];
+  const databases = await ctx.db
+    .select({ id: emailDatabases.id, name: emailDatabases.name })
+    .from(emailDatabases)
+    .where(and(eq(emailDatabases.projectId, projectId), inArray(emailDatabases.id, readable)))
+    .orderBy(asc(emailDatabases.name), asc(emailDatabases.id));
+  const { userId, address } = person;
+  const c = emailContacts;
+  const m = emailMessages;
+  return Promise.all(
+    databases.map(async (database) => {
+      if (userId === null && address === null) return { ...database, contact: null, messages: [], suppressed: false, by: [] };
+      const found = await ctx.db
+        .select({ id: c.id, address: c.address, key: c.addressNormalized, userId: c.userId })
+        .from(c)
+        .where(and(eq(c.emailDatabaseId, database.id), or(userId === null ? undefined : eq(c.userId, userId), address ? eq(c.addressNormalized, address.key) : undefined)));
+      const matches = (way: 'user' | 'address', contact: (typeof found)[number]) => (way === 'user' ? userId !== null && contact.userId === userId : contact.key === address?.key);
+      const contact = ways.flatMap((way) => found.filter((one) => matches(way, one)))[0];
+      const key = contact?.key ?? address?.key;
+      if (key === undefined) return { ...database, contact: null, messages: [], suppressed: false, by: [] };
+      const [messages, suppressions] = await Promise.all([
+        ctx.db
+          .select({ id: m.id, subject: m.subject, state: m.state, at: m.createdAt })
+          .from(m)
+          .where(and(eq(m.emailDatabaseId, database.id), contact ? eq(m.contactId, contact.id) : eq(m.addressNormalized, key)))
+          // By a sum, as `linkedSubmissions`: by the column, PostgreSQL may read the log back from the latest message of anybody.
+          .orderBy(sql`${m.createdAt} + interval '0' desc`, desc(m.id))
+          .limit(MESSAGES_SHOWN),
+        suppressionsOf(ctx.db, database.id, [key]),
+      ]);
+      const suppressed = suppressions.has(key);
+      const by = contact ? ways.filter((way) => matches(way, contact)) : messages.length > 0 || suppressed ? (['address'] as const) : [];
+      return { ...database, contact: contact ? { id: contact.id, address: contact.address } : null, messages, suppressed, by: [...by] };
+    }),
+  );
 }
 
 export type TimelineEntry = {

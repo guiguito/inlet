@@ -803,8 +803,32 @@ export async function runAnalyticsQuery<T>(
   return querySlots.run(queryCaller(principal), kind, async () => work(bound, await querySettings(ctx, store, kind)), signal);
 }
 
+/** The most a read beside the slots may take, in the event store too: a server that does not see the connection close stops by itself. */
+export const BESIDE_SLOTS_MS = 1_000;
+/** Of all readers together, so that a team going through its inbox cannot load the event store. */
+const besideSlots = new QuerySlots(() => 3);
+
+/**
+ * Customer Support SU-101: runs as `runAnalyticsQuery` does, and takes none of its slots, which are the analytics pages'. While
+ * those are all taken the store is busy, and this says so at once. Otherwise it waits for its own turn for as long as `signal` lets
+ * it, one at a time for each reader and database, on one thread unless the operator says how many: asking the store for its own
+ * number (`queryThreads`) would leave a question in a store that hangs, and the analytics pages waiting for its answer.
+ */
+export const besideTheSlots =
+  (databaseId: string): typeof runAnalyticsQuery =>
+  async (ctx, principal, kind, work, signal) => {
+    const store = requireEventStore(ctx.eventStore);
+    const { limits } = ctx.env;
+    if (querySlots.inUse >= limits.analyticsQuerySlots) throw apiError('analytics_busy', 'Every analytics query slot is busy.');
+    const settings: QuerySettings = { max_execution_time: BESIDE_SLOTS_MS / 1_000, max_memory_usage: String(limits.analyticsQueryMemoryBytes), max_threads: limits.analyticsQueryThreads || 1 };
+    const bound: ReadStore = { query: (sql, params) => store.query(sql, params, settings, signal) };
+    const caller = queryCaller(principal);
+    return besideSlots.run({ ...caller, id: `${caller.id}|${databaseId}` }, kind, () => work(bound, settings), signal);
+  };
+
 /** The in-memory state of the query layer, for the test harness and a simulated restart. */
 export function resetAnalyticsQueryState(): void {
   querySlots.clear();
+  besideSlots.clear();
   skips.clear();
 }
