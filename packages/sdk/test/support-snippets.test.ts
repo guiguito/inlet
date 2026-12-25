@@ -49,7 +49,7 @@ it('says who signs in only where people do', () => {
   for (const { runtime, code } of signedIn) {
     // A window signs nobody in: main does (SU-169).
     if (runtime === 'Electron renderer') expect(code).not.toMatch(/getUserToken|setUserId/);
-    else for (const part of ['getUserToken', 'if (currentUser) onSignedIn(currentUser)', 'setUserId(String(user.id))', 'setUserId(null)']) expect(code, runtime).toContain(part);
+    else for (const part of ['getUserToken', 'if (currentUser) onSignedIn(currentUser);', 'else onSignedOut();', 'setUserId(String(user.id))', 'setUserId(null)']) expect(code, runtime).toContain(part);
   }
   // A secret key is read from the environment, and is in no snippet for an application.
   const route = userTokenRoute({ baseUrl: given.baseUrl, projectId: 'prj_placeholder' });

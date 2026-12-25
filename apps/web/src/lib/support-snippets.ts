@@ -21,9 +21,10 @@ const ELSEWHERE = "'https://app.example.com/support-token', { method: 'POST', he
 
 const signing = (indent = '') =>
   `
-// The module keeps who is signed in in memory only. Say it at every start where somebody still is, as soon as your
-// app knows, or they count as nobody and do not find their conversations.
+// The module keeps who is signed in in memory only. Say it at every start, as soon as your app knows: whoever still is
+// signed in counts as nobody until then, and does not find their conversations.
 if (currentUser) onSignedIn(currentUser);
+else onSignedOut();
 
 // Say it at every sign-in and every sign-out too, or the next person on this device could read what the last one wrote.
 function onSignedIn(user: { id: string | number }) {

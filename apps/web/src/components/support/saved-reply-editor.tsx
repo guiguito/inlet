@@ -50,7 +50,10 @@ export function SavedReplyEditor({ database, role, reply, tags, agent }: { datab
   const { edit } = fields;
   /** Only what changed is sent, so that a colleague's change to the rest stays. */
   const changedTexts = editsOf(written.draft, stored.texts);
-  const change = { ...editsOf(fields.draft, stored), ...(Object.keys(changedTexts).length > 0 ? { texts } : {}) };
+  // Tags have no order: one that was ticked and unticked again is no change.
+  const inOrder = (tagIds: string[]) => tagIds.toSorted().join();
+  const tagIds = inOrder(fields.draft.tagIds) === inOrder(stored.tagIds) ? stored.tagIds : fields.draft.tagIds;
+  const change = { ...editsOf<Omit<SupportSavedReplyInput, 'texts'>>({ ...fields.draft, tagIds }, stored), ...(Object.keys(changedTexts).length > 0 ? { texts } : {}) };
   /** The API replaces `texts` whole, so the languages left alone here are taken as they are by now. */
   const update = async (id: string) => {
     const now = change.texts && (await api.listSupportSavedReplies(database.id)).find((one) => one.id === id);

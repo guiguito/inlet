@@ -1385,8 +1385,9 @@ const client = support.init({
   },
 });
 
-// At every start where somebody is still signed in, as soon as you know it.
+// At every start, as soon as you know whether somebody is still signed in.
 if (currentUser) onSignedIn(currentUser);
+else onSignedOut();
 
 function onSignedIn(user: { id: string | number }) {
   client.setUserId(String(user.id)); // the ID the token is made for

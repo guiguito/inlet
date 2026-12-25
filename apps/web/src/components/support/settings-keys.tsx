@@ -37,7 +37,8 @@ export default function KeySettings({ database, role }: SupportPanelProps) {
         </CardHeader>
         <CardContent className="space-y-3">
           <div className="flex items-center gap-3">
-            <Switch id="key-replies" checked={database.keyReplies} disabled={!isAdmin || turn.isPending} onCheckedChange={(on) => (on ? (turn.reset(), setAsking(true)) : turn.mutate({ keyReplies: false }))} />
+            {/* Not disabled while it is saved: the dialog closes meanwhile, and a disabled switch takes no focus back. */}
+            <Switch id="key-replies" checked={database.keyReplies} disabled={!isAdmin} onCheckedChange={(on) => (on ? (turn.reset(), setAsking(true)) : turn.mutate({ keyReplies: false }))} />
             <Label htmlFor="key-replies">Let keys reply to people</Label>
           </div>
           <Problem>{asking ? null : turn.problem}</Problem>

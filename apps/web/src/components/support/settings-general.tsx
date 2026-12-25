@@ -117,7 +117,8 @@ export default function GeneralSettings({ database, role }: SupportPanelProps) {
         </CardHeader>
         <CardContent className="space-y-3">
           <div className="flex items-start gap-3">
-            <Switch id="tokens-required" checked={database.userTokensRequired} disabled={!isAdmin || tokens.isPending} aria-describedby="tokens-required-hint" onCheckedChange={(on) => (on ? (tokens.reset(), setRequiring(true)) : tokens.mutate({ userTokensRequired: false }))} />
+            {/* Not disabled while it is saved: the dialog closes meanwhile, and a disabled switch takes no focus back. `useAct` drops a second press. */}
+            <Switch id="tokens-required" checked={database.userTokensRequired} disabled={!isAdmin} aria-describedby="tokens-required-hint" onCheckedChange={(on) => (on ? (tokens.reset(), setRequiring(true)) : tokens.mutate({ userTokensRequired: false }))} />
             <div className="space-y-1">
               <Label htmlFor="tokens-required">Refuse whoever has no user token</Label>
               <p id="tokens-required-hint" className="text-[13px] text-muted-foreground">

@@ -105,6 +105,8 @@ test('the general settings are saved, bounds are said, and deletion takes the ex
   expect((await read()).userTokensRequired).toBe(false);
   await page.getByRole('dialog').getByRole('button', { name: 'Require user tokens' }).click();
   await expect(page.getByText('User tokens are required.')).toBeVisible();
+  // The keyboard goes on from the switch that asked.
+  await expect(page.getByRole('switch', { name: 'Refuse whoever has no user token' })).toBeFocused();
 
   const solving = page.getByRole('switch', { name: 'Solve them after some days' });
   await expect(solving).not.toBeChecked();
@@ -230,6 +232,7 @@ test('key replies are off, and turning them on says what an agent reads here and
   await dialog.getByLabel('Name people see on their replies').fill('Harbour assistant');
   await confirm.click();
   await expect(toggle).toBeChecked();
+  await expect(toggle).toBeFocused();
   expect(await (await request.get(s.base)).json()).toMatchObject({ keyReplies: true, keyReplyName: 'Harbour assistant' });
   await toggle.click();
   await expect(toggle).not.toBeChecked();
@@ -322,6 +325,7 @@ test('an Admin of the support database alone goes back to the projects once it i
 
 test('a saved reply keeps what a colleague wrote meanwhile', async ({ page, request }) => {
   const s = await seed(request, 'colleague');
+  await request.post(`${s.base}/tags`, { data: { name: 'Billing' } });
   const reply = (await (await request.post(`${s.base}/saved-replies`, { data: { name: 'Refund', shortcut: 'refund', texts: { en: 'Old', fr: 'Ancien' } } })).json()).id as string;
   await signIn(page);
   await page.goto(`${settings(s, 'replies')}&open=${reply}`);
@@ -339,6 +343,11 @@ test('a saved reply keeps what a colleague wrote meanwhile', async ({ page, requ
 
   // Written while the reply is open: only the language that is changed here is replaced.
   await page.getByRole('link', { name: 'Refund' }).click();
+  // A tag ticked and unticked is no change.
+  await page.getByRole('checkbox', { name: 'Billing' }).click();
+  await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeEnabled();
+  await page.getByRole('checkbox', { name: 'Billing' }).click();
+  await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
   await page.getByLabel('Text in French').fill('Encore');
   await request.patch(`${s.base}/saved-replies/${reply}`, { data: { name: 'Refunds', texts: { en: 'Newer', fr: 'Nouveau' } } });
   await page.getByRole('button', { name: 'Save', exact: true }).click();
