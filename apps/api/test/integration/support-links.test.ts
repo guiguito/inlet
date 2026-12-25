@@ -65,7 +65,7 @@ describe('links to crash groups', () => {
     const again = await Promise.all([link(open), link(open)]);
     expect(again.map(({ statusCode }) => statusCode)).toEqual([200, 200]);
     expect(again[0]!.json()).toEqual(answer.json());
-    expect(await activities()).toEqual([{ kind: 'crash_linked', details: { crashDatabaseId, groupId: open }, by: ana.id }]);
+    expect(await activities()).toEqual([{ kind: 'crash_linked', details: { groupId: open }, by: ana.id }]);
 
     await linked(fixed);
     expect(await links()).toEqual([first, { ...first, groupId: fixed, state: 'resolved', resolvedIn: '1.5.1' }]);
@@ -81,7 +81,7 @@ describe('links to crash groups', () => {
 
     expect((await unlink(open)).statusCode).toBe(204);
     expect((await links()).map(({ groupId }: { groupId: string }) => groupId)).toEqual([fixed]);
-    expect((await activities()).at(-1)).toEqual({ kind: 'crash_unlinked', details: { crashDatabaseId, groupId: open }, by: ana.id });
+    expect((await activities()).at(-1)).toEqual({ kind: 'crash_unlinked', details: { groupId: open }, by: ana.id });
     expect(errorCode(await unlink(open))).toBe('crash_group_not_found');
     expect(await activities()).toHaveLength(3);
   });
@@ -131,9 +131,17 @@ describe('links to crash groups', () => {
     await linked(one);
     const answer = await ben.call('GET', `/conversations/${id}/links`);
     expect(answer.json()).toEqual({ links: [{ groupId: one, linkedAt: expect.any(String), readable: false, deleted: false }] });
-    for (const seen of [answer.body, (await ben.call('GET', `/conversations/${id}`)).body]) expect(seen).not.toMatch(/TypeError|save|Desktop crashes/);
+    const nothing = async () => {
+      for (const path of [`/conversations/${id}/links`, `/conversations/${id}`, '/export', '/export?format=json']) {
+        const { statusCode, body } = await ben.call('GET', path);
+        expect([path, statusCode]).toEqual([path, 200]);
+        for (const hidden of [crashDatabaseId, 'TypeError', 'save', 'Desktop crashes']) expect(body, path).not.toContain(hidden);
+      }
+    };
+    await nothing();
     // It is a link of a conversation that is theirs to change.
     expect((await unlink(one, ben.call)).statusCode).toBe(204);
+    await nothing();
   });
 
   it('keeps the link of a deleted group, says so, and lets it be removed', async () => {
@@ -142,11 +150,13 @@ describe('links to crash groups', () => {
     await h.ctx.db.delete(crashGroups).where(eq(crashGroups.id, one));
     const gone = (groupId: string) => ({ groupId, linkedAt: expect.any(String), readable: false, deleted: true });
     expect(await links()).toMatchObject([gone(one), { groupId: two, readable: true }]);
+    // What becomes of a group is not told to who could never read it, until its database is gone and nobody's right can be asked.
+    expect((await links(ben.call)).map(({ deleted }: { deleted: boolean }) => deleted)).toEqual([false, false]);
     expect((await asAdmin(h, 'DELETE', `/v1/crash-databases/${crashDatabaseId}`, { confirm: 'Desktop crashes' })).statusCode).toBeLessThan(300);
-    expect(await links()).toEqual([gone(one), gone(two)]);
+    for (const by of [ana.call, ben.call]) expect(await links(by)).toEqual([gone(one), gone(two)]);
     expect((await unlink(one)).statusCode).toBe(204);
     expect(await links()).toEqual([gone(two)]);
-    expect((await activities()).at(-1)).toMatchObject({ kind: 'crash_unlinked', details: { crashDatabaseId, groupId: one } });
+    expect((await activities()).at(-1)).toMatchObject({ kind: 'crash_unlinked', details: { groupId: one } });
   });
 
   it('joins the links of two merged conversations, past ten too', async () => {

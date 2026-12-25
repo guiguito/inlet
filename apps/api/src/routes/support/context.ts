@@ -25,7 +25,7 @@ const linkSchema = z.discriminatedUnion('readable', [
     groupId: z.string(),
     linkedAt: z.date(),
     readable: z.literal(false).describe('You cannot read its crash database, or it was deleted.'),
-    deleted: z.boolean().describe('The group is gone. The link stays until it is removed.'),
+    deleted: z.boolean().describe('The group is gone, and the link stays until it is removed. Told to a reader of its crash database, and to everybody once that database is gone too.'),
   }),
 ]);
 const linksSchema = z.object({ links: z.array(linkSchema).describe('In the order they were linked.') });

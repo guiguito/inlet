@@ -12,6 +12,7 @@ import { changing, conversationActor } from './triage.js';
 /**
  * The crash groups a conversation is linked to (SU-072). Support keeps their IDs alone: what a group says is read when it is
  * shown, by the rights of the reader, so that a deletion or a right that was taken back in Crash Reports holds here.
+ * The activities name the group alone: whoever reads the conversation reads them, and may not know of its crash database.
  */
 
 const l = supportCrashLinks;
@@ -45,7 +46,7 @@ export async function linkCrashGroup(ctx: AppContext, { database }: SupportDatab
     if (linked.some((one) => one.groupId === groupId)) return false;
     if (linked.length >= CRASH_LINKS_MAX) throw invalidField('groupId', `A conversation is linked to at most ${CRASH_LINKS_MAX} crash groups. Remove one first.`);
     await tx.insert(l).values({ conversationId: conversation.id, supportDatabaseId: database.id, crashDatabaseId, crashGroupId: groupId, linkedBy: actorOf(principal).userId });
-    await appendActivity(tx, conversation, conversationActor(principal), 'crash_linked', { crashDatabaseId, groupId });
+    await appendActivity(tx, conversation, conversationActor(principal), 'crash_linked', { groupId });
     return true;
   });
 }
@@ -53,9 +54,9 @@ export async function linkCrashGroup(ctx: AppContext, { database }: SupportDatab
 /** Whether or not the group can be read, or is still there: the link is the conversation's. */
 export async function unlinkCrashGroup(ctx: AppContext, { database }: SupportDatabaseAccess, principal: Principal, conversationId: string, groupId: string): Promise<void> {
   await changing(ctx, database.id, conversationId, async (tx, conversation) => {
-    const [gone] = await tx.delete(l).where(and(eq(l.conversationId, conversation.id), eq(l.crashGroupId, groupId))).returning();
+    const [gone] = await tx.delete(l).where(and(eq(l.conversationId, conversation.id), eq(l.crashGroupId, groupId))).returning({ groupId: l.crashGroupId });
     if (!gone) throw apiError('crash_group_not_found', 'This conversation is not linked to that crash group.');
-    await appendActivity(tx, conversation, conversationActor(principal), 'crash_unlinked', { crashDatabaseId: gone.crashDatabaseId, groupId });
+    await appendActivity(tx, conversation, conversationActor(principal), 'crash_unlinked', { groupId });
   });
 }
 
@@ -65,15 +66,17 @@ export async function linksOf(ctx: AppContext, principal: Principal, conversatio
     .select({ groupId: l.crashGroupId, linkedAt: l.createdAt, group: g, database: { id: crashDatabases.id, name: crashDatabases.name }, resolvedIn: crashReleases.version })
     .from(l)
     .leftJoin(g, eq(g.id, l.crashGroupId))
-    .leftJoin(crashDatabases, eq(crashDatabases.id, g.crashDatabaseId))
+    .leftJoin(crashDatabases, eq(crashDatabases.id, l.crashDatabaseId))
     .leftJoin(crashReleases, eq(crashReleases.id, g.resolvedInReleaseId))
     .where(eq(l.conversationId, conversationId))
     .orderBy(asc(l.createdAt), asc(l.crashGroupId));
   if (rows.length === 0) return [];
   const readable = new Set(await listAccessibleCrashDatabaseIds(ctx.db, principal));
-  return rows.map(({ groupId, linkedAt, group, database, resolvedIn }) =>
-    group && database && readable.has(database.id)
-      ? { groupId, linkedAt, readable: true, crashDatabaseId: database.id, crashDatabaseName: database.name, title: groupTitle(group), state: group.state, resolvedIn }
-      : { groupId, linkedAt, readable: false, deleted: group === null },
-  );
+  return rows.map(({ groupId, linkedAt, group, database, resolvedIn }) => {
+    // With its database gone, nobody's right to it can be asked, and everybody is told.
+    if (!database) return { groupId, linkedAt, readable: false, deleted: true };
+    // Who cannot read it is not told what became of the group either.
+    if (!group || !readable.has(database.id)) return { groupId, linkedAt, readable: false, deleted: readable.has(database.id) };
+    return { groupId, linkedAt, readable: true, crashDatabaseId: database.id, crashDatabaseName: database.name, title: groupTitle(group), state: group.state, resolvedIn };
+  });
 }

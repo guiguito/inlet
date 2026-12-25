@@ -534,6 +534,8 @@ describe('reading the inbox', () => {
                case when i % 50 = 7 then 'spam' end, case when i % 50 = 7 then now() end,
                now() - i * interval '1 minute'
           from generate_series(1, 20000) i`);
+      // Those that have waited the longest, for a crash group: To answer would read them all first if its index held them.
+      await h.ctx.db.execute(sql`update support_conversations set snoozed_group = 'cgr_1' where number between 1800 and 2000 and snoozed_until is null`);
       await h.ctx.db.execute(sql`insert into support_entries (id, support_database_id, conversation_id, position, kind, text) select 'ent_p' || i, ${s.databaseId}, 'cnv_p' || i, 1, 'note', 'x' from generate_series(1, 20000) i`);
       await h.ctx.db.execute(sql`insert into support_mentions (entry_id, user_id) select 'ent_p' || i * 60, ${ana.id} from generate_series(1, 30) i`);
       await h.ctx.db.execute(sql`insert into support_mentions (entry_id, user_id, seen_at) select 'ent_p' || i, ${ben.id}, now() from generate_series(1, 20000) i`);

@@ -8772,8 +8772,8 @@ transaction of the migration, since a pooler shares connections. *Rejected*: lea
 
 ### 38.24 Stage B: links to crash groups (SU-072)
 
-- **A link holds two IDs, and no foreign key to the group.** With one, whoever writes to the conversation would wait for a group, a crash database or a project being deleted. A link whose group is gone is shown as deleted, counts among the ten, and may be removed.
-- **Who cannot read the crash database is told that a link exists, and not to what.** The title, the state and the name of the database are read when they are shown, by the rights of the reader, and copied nowhere: an activity and an export hold IDs. The link is the conversation's, so a Creator may remove one they cannot read.
+- **A link holds two IDs, and no foreign key to the group.** With one, whoever writes to the conversation would wait for a group, a crash database or a project being deleted. A link whose group is gone is shown as deleted to who could read it, counts among the ten, and may be removed.
+- **Who cannot read the crash database is told that a link exists, with the ID of the group, and nothing else**: not which database, nor that the group was deleted, while its database is there. Once the database is gone nobody's right to it can be asked, and everybody is told. The title, the state and the database are read when they are shown, by the rights of the reader: an activity and an export hold the ID of the group alone, and only the row of the link holds that of the database. The link is the conversation's, so a Creator may remove one they cannot read.
 - **One refusal for every reason**: another project, a database the member cannot read, one that does not exist, a group that does not. All are `crash_group_not_found`, in the same words. *Rejected*: the 403 or 404 of `requireCrashDatabase`, which tells which databases exist.
 - **A merge joins the links, past ten**, and refuses nothing. For a group both had, `woken_at` keeps the later time, so that what was told stays told.
 - **A link is no entry of the activity log of the database** (SU-134 does not name it): it is in the timeline of its conversation, as a tag is.

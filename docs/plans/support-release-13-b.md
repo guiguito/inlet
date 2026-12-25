@@ -69,7 +69,7 @@ Recorded in `docs/DECISIONS.md` section 38 by the task that carries them out.
 - `linkCrashGroup(ctx, access, principal, conversationId, { crashDatabaseId, groupId }): Promise<void>`; `unlinkCrashGroup(ctx, access, principal, conversationId, groupId): Promise<void>`
 - `linksOf(ctx, principal, conversationId): Promise<CrashLinkView[]>` with `CrashLinkView = { groupId: string; linkedAt: Date } & ({ readable: true; crashDatabaseId: string; crashDatabaseName: string; title: string; state: 'open' | 'resolved' | 'ignored'; resolvedIn: string | null } | { readable: false; deleted: boolean })`
 - Routes: `GET` and `POST /v1/support-databases/{id}/conversations/{conversationId}/links`, `DELETE …/links/{groupId}`.
-- Activity kinds `crash_linked`, `crash_unlinked`, with `details: { crashDatabaseId, groupId }`.
+- Activity kinds `crash_linked`, `crash_unlinked`, with `details: { groupId }`.
 
 - [x] **Step 1:** Write `support-links.test.ts`, failing:
 
