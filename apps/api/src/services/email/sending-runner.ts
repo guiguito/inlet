@@ -282,8 +282,10 @@ export class SendingRunner {
     if (next.number === 1 || next.left === 0) return next;
     if (sending.nextWaveAt === null) return null;
     const [last] = await db.select({ at: emailWaves.handedOverAt }).from(emailWaves).where(eq(emailWaves.sendingId, sending.id)).orderBy(desc(emailWaves.number)).limit(1);
+    // Somebody released another since the sending was read.
+    if (!last?.at) return null;
     const now = new Date();
-    const { verdict, accepted, silent } = await mayContinue(db, sending, last!.at!, now);
+    const { verdict, accepted, silent } = await mayContinue(db, sending, last.at, now);
     if (verdict === 'silent') return { silent: { accepted, silent, checks: [{ check: 'events', message: `No news of ${silent.toLocaleString('en-US')} of ${accepted.toLocaleString('en-US')} messages. Check that events arrive.` }] } };
     return verdict === 'yes' && sending.nextWaveAt <= now ? next : null;
   }
