@@ -353,6 +353,36 @@ test.describe('Access', () => {
     await context.close();
   });
 
+  test('on a shared device without getUserToken, after setUserId(null) and setUserId("B"), nothing of A is shown or requested, and the secret of A is gone', async ({ request, browser }) => {
+    const s = await seed(request, 'shared, no tokens');
+    const { context, page, sent } = await application(browser, s);
+    const setUserId = (id: string | null) => page.evaluate((user) => (window as any).client.setUserId(user), id);
+    const secrets = () => page.evaluate(() => Object.keys(localStorage).filter((key) => key.includes('support-participant')));
+    await follow(page);
+    await setUserId('user-a');
+    await write(page, 'Private of A', 'ofA');
+    await expect.poll(() => statuses(page, 'ofA')).toEqual(['sent: Private of A']);
+    const [{ id }] = (await list(page)).conversations as [{ id: string }];
+    expect(await secrets()).toHaveLength(1);
+
+    await setUserId(null);
+    expect([(await list(page)).conversations, await shown(page, 'ofA'), await secrets()]).toEqual([[], [], []]);
+    await setUserId('user-b');
+    sent.length = 0;
+    await page.evaluate(() => (window as any).client.refresh());
+    expect((await list(page)).conversations).toEqual([]);
+    // B has a device of their own, which reads what B wrote.
+    await write(page, 'From B', 'ofB');
+    await expect.poll(() => statuses(page, 'ofB')).toEqual(['sent: From B']);
+    await page.evaluate(() => (window as any).client.refresh());
+    expect((await list(page)).conversations.map(({ subject }) => subject)).toEqual(['From B']);
+    expect(sent.filter(({ path, body }) => path.includes(id) || body.includes('of A'))).toEqual([]);
+    const secretsSent = new Set(sent.flatMap(({ secret }) => secret ?? []));
+    expect(secretsSent.size).toBe(1);
+    for (const secret of secretsSent) expect(code(await clientOf(s)('GET', `/conversations/${id}`, { secret }))).toBe('conversation_not_found');
+    await context.close();
+  });
+
   /** `support-client.test.ts` ("returns nothing of the team’s") has the merged conversation, the draft and the IDs of every activity too. */
   test('no client answer contains a note, a tag, an assignee, an activity or a proposed reply, checked over every client route', async ({ request }) => {
     const s = await seed(request, 'team only');

@@ -487,8 +487,8 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
           summary: 'Download an image of a conversation',
           description: 'SU-038. Viewer or above. Of any entry. One that was not sent yet is `attachment_not_found`.',
           params: databaseIdParam.extend({ attachmentId: z.string().min(1) }),
-          produces: ['image/webp'],
-          // No response schema: the body is the image, streamed from storage.
+          // The image is a stream, which no schema serializes.
+          response: { 200: { description: 'The image.', content: { 'image/webp': { schema: z.unknown() } } }, ...errorsFor(401, 403, 404) },
         },
       },
       async (request, reply) => {
