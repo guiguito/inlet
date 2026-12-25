@@ -16,6 +16,7 @@ import { clearDraw, findSending, freezingOfSending, hasLeft, moveSending, stateC
 import { assertMaySend } from './sending-to-many.js';
 import { checkSegment } from './segment-sql.js';
 import { likePattern, readCursor, writeCursor } from './suppressions.js';
+import { assertReleasable } from './waves.js';
 
 /** Issues and campaigns as they are written, read, copied and removed. What makes one leave is `sending-acts.ts`. */
 
@@ -180,6 +181,8 @@ export async function saveSending(ctx: AppContext, database: EmailDatabaseRow, p
     if (revision !== row.revision && !again) throw staleRevision(row, revision);
     if (unchanged) return row;
     if (started) await assertMayAdjust(ctx, tx, database, principal, row, { ...change, draft });
+    // It would be stored and not followed. Task 6 follows it.
+    if (started && change.plan !== undefined) assertReleasable(draft, row.audienceSize === null ? (row.confirmedCount ?? 0) : row.audienceSize - row.heldOut);
     const next = row.revision + 1;
     const saved = await moveSending(tx, id, [row.state], {
       draft, revision: next, name: draft.name, public: draft.public, updatedByUserId: actor.userId, updatedByCredentialId: actor.credentialId,

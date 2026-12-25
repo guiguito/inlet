@@ -1354,7 +1354,7 @@ Those are the defaults. An Admin changes them, within the bounds of the deployme
 | What | How long | What stays |
 | --- | --- | --- |
 | What a message said: its values, its subject, its inline content, its attachments | `contentDays` from its last attempt, 0 to 365 | The message, without them. It cannot be sent again, and its page says so |
-| Messages, with their events | `messageMonths` from the last attempt, 1 to 60 | Every figure of the reports, and that a contact received an issue or a campaign |
+| Messages, with their events | `messageMonths` from the last attempt, 1 to 60; those of a [campaign](#campaigns) that is not over, once it is | Every figure of the reports, and that a contact received an issue or a campaign |
 | Deliveries, clicks and the like, one by one, in PostgreSQL | `eventDays` | The figures, and the [event store's](#with-the-event-store) copy, 13 months |
 | Provider events, records of the calls to the provider | 7 days | |
 | Webhook deliveries | 30 days | |

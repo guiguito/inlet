@@ -45,10 +45,14 @@ async function forgetContent(db: Db, databaseId: string, kept: EmailRetention): 
   });
 }
 
-/** EM-140. By the log's index: a message is created before its last attempt, so what is due is among the oldest. */
+/**
+ * EM-140. By the log's index: a message is created before its last attempt, so what is due is among the oldest. Those of an issue or a
+ * campaign that is not over stay, however long it is paused or held: they alone say whom it reached, and so that it may not begin again (EM-217).
+ */
 export const messagesDue = (databaseId: string, { messageMonths }: Pick<EmailRetention, 'messageMonths'>): SQL => sql`
   select m.id from email_messages m
   where m.email_database_id = ${databaseId} and m.created_at < now() - make_interval(months => ${messageMonths}) and ${age} < now() - make_interval(months => ${messageMonths}) and ${over}
+    and not exists (select 1 from email_sendings s where s.id = m.sending_id and s.finished_at is null)
   order by m.created_at, m.id limit ${BATCH}`;
 
 async function forgetMessages(db: Db, databaseId: string, kept: EmailRetention): Promise<number> {

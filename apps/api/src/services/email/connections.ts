@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { newId } from '@inlet/shared';
 import { normalizeAddress } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
@@ -395,7 +395,7 @@ export async function assignStream(ctx: AppContext, database: EmailDatabaseRow, 
   return streamView(row);
 }
 
-/** The senders a stream uses beside its default one: of published templates, of what is scheduled or held, and of messages that wait. Release 12 adds active flows. */
+/** The senders a stream uses beside its default one: of published templates, of what is scheduled, held or not staged yet, and of messages that wait. Release 12 adds active flows. */
 async function othersUsing(tx: Db, databaseId: string, stream: Stream): Promise<{ who: string; domain: string }[]> {
   const purposes = stream === 'transactional' ? (['transactional'] as const) : [];
   const templates = purposes.length === 0 ? [] : await tx
@@ -408,7 +408,9 @@ async function othersUsing(tx: Db, databaseId: string, stream: Stream): Promise<
     .select({ name: emailSendings.name, sender: emailContentVersions.sender })
     .from(emailSendings)
     .innerJoin(emailContentVersions, eq(emailContentVersions.id, emailSendings.contentVersionId))
-    .where(and(eq(emailSendings.emailDatabaseId, databaseId), inArray(emailSendings.state, ['scheduled', 'held']), eq(emailSendings.stream, stream)));
+    .where(and(eq(emailSendings.emailDatabaseId, databaseId), eq(emailSendings.stream, stream),
+      // Once all its messages are made, those that wait tell it.
+      or(inArray(emailSendings.state, ['scheduled', 'held']), and(inArray(emailSendings.state, ['sending', 'paused']), isNull(emailSendings.stagedAt)))));
   const domainOf = (sender: { address: string }) => normalizeAddress(sender.address)?.key.split('@').at(-1) ?? '';
   const waiting = await tx
     .selectDistinct({ domain: emailMessages.senderDomain })
@@ -416,7 +418,7 @@ async function othersUsing(tx: Db, databaseId: string, stream: Stream): Promise<
     .where(and(eq(emailMessages.emailDatabaseId, databaseId), inArray(emailMessages.state, ['pending', 'queued']), eq(emailMessages.stream, stream), sql`${emailMessages.connectionId} is null`));
   return [
     ...templates.map(({ name, sender }) => ({ who: `the published template ${name} (${sender.address})`, domain: domainOf(sender) })),
-    ...scheduled.map(({ name, sender }) => ({ who: `${name}, which is scheduled or held (${sender.address})`, domain: domainOf(sender) })),
+    ...scheduled.map(({ name, sender }) => ({ who: `${name}, which is scheduled, held or on its way (${sender.address})`, domain: domainOf(sender) })),
     ...waiting.map(({ domain }) => ({ who: 'messages that wait to leave', domain })),
   ];
 }

@@ -79,7 +79,8 @@ async function confirmed(ctx: AppContext, database: EmailDatabaseRow, sending: S
   const found = await preflightOf(ctx, database, sending, counted);
   if (!found.sendable) throw preflightFailed(sending, found);
   const recipients = found.recipients!;
-  if (counted !== 'left') assertReleasable(draft, recipients);
+  // A plan is of everybody drawn, and not of those who are left.
+  assertReleasable(draft, counted === 'left' ? sending.audienceSize! - sending.heldOut : recipients);
   assertRecipientCount(input.confirmRecipientCount, recipients);
   return recipients;
 }

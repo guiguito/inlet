@@ -110,7 +110,7 @@ export const campaignOf = ({ id, key, slug }: Pick<SendingRow, 'id' | 'key' | 's
 
 // --- Holding and going back --------------------------------------------------------
 
-/** What Inlet itself found: nothing more is released until a person decides (EM-217). Null when it is no longer as it was read. */
+/** What Inlet itself found: nothing more is released until a person decides (EM-217). Null when it is no longer as it was read. The caller holds the database, which the activity refers to. */
 export async function holdSending(tx: Db, sending: SendingRow, reason: HeldReason, details: HeldDetails, where?: SQL): Promise<SendingRow | null> {
   const held = await moveSending(tx, sending.id, ['scheduled', 'sending'], { state: 'held', heldReason: reason, heldAt: new Date(), heldDetails: details }, where);
   if (held) await recordEmailActivity(tx, { databaseId: held.emailDatabaseId, kind: 'sending_held', principal: null, subjectId: held.id, details: { reason, ...details } });

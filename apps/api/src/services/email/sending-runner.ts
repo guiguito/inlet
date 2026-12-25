@@ -150,7 +150,10 @@ export class SendingRunner {
   // --- Beginning ----------------------------------------------------------------
 
   private async hold(sending: SendingRow, { reason, details }: Unfit): Promise<true> {
-    await this.ctx.db.transaction((tx) => holdSending(tx, sending, reason, details, asRead(sending)));
+    await this.ctx.db.transaction(async (tx) => {
+      await lockEmailDatabase(tx, sending.emailDatabaseId);
+      await holdSending(tx, sending, reason, details, asRead(sending));
+    });
     return true;
   }
 
@@ -163,7 +166,8 @@ export class SendingRunner {
     const unfit = await this.unfit(sending, database);
     if (unfit) return this.hold(sending, unfit);
     await ctx.db.transaction(async (tx) => {
-      await lockEmailDatabase(tx, database.id);
+      // As an act does, since the copy of what was typed takes a key (`freeKey`).
+      await lockEmailDatabase(tx, database.id, 'no key update');
       const held = await findSending(tx, database.id, sending.id, true);
       const started = await moveSending(tx, sending.id, ['scheduled'], { state: 'sending', startedAt: new Date(), ...(await keepChanges(tx, held)) }, asRead(sending));
       // Rolled back with the copy.
@@ -229,6 +233,7 @@ export class SendingRunner {
   /** EM-604: the end that a person gave to their pause. */
   private async resume(sending: SendingRow, now: Date): Promise<true> {
     await this.ctx.db.transaction(async (tx) => {
+      await lockEmailDatabase(tx, sending.emailDatabaseId);
       const resumed = await moveSending(tx, sending.id, ['paused'], { state: 'sending' }, and(eq(emailSendings.pausedBy, 'person'), lte(emailSendings.pausedUntil, now)));
       if (resumed) await recordEmailActivity(tx, { databaseId: sending.emailDatabaseId, kind: 'sending_resumed', principal: null, subjectId: sending.id });
     });

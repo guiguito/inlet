@@ -8096,7 +8096,8 @@ On the development machine at a load of 5, 100,000 recipients beside 204,000 con
 - **Resuming asks for no number**: it was confirmed for the whole audience when it started (EM-151). It does ask whether the caller may send. So does a pause with an end, which makes it leave again.
 - **Confirming one already drawn asks for the number of those who have not been sent theirs**; before the draw, for a new count.
 - **What cannot be followed yet refuses by name**: a test, a goal, a plan of several waves, and with it the first tenth of more than 2,000 people.
-- **A stream is not moved from under what is scheduled or held with a sender its new connection has not verified** (EM-201), as for published templates.
+- **Messages of a sending that is not over do not expire** (EM-140), however long it is paused: they alone say whom it reached, so without them one partly accepted would end `failed`, and could be sent again to the same people.
+- **A stream is not moved from under what is scheduled, held or not staged yet with a sender its new connection has not verified** (EM-201), as for published templates.
 - **`key` is made of the first name and kept**, since links that left carry it.
 - **Deleting one that was sent** takes its row, waves and audience. Its messages stay in the log, and in the figures of the days they left.
 

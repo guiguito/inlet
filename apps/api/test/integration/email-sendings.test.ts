@@ -4,6 +4,7 @@ import { emailActivity, emailMessages, emailSendBatches, emailSendings, emailWav
 import type { AppContext } from '../../src/context.js';
 import { Delivery, readLane } from '../../src/services/email/delivery.js';
 import { findCredential } from '../../src/services/access.js';
+import { runEmailRetention } from '../../src/services/email/retention.js';
 import { schedule as move, sendNow } from '../../src/services/email/sending-acts.js';
 import { drainSendings } from '../../src/services/email/sending-runner.js';
 import { moveSending } from '../../src/services/email/sending-states.js';
@@ -394,6 +395,66 @@ describe('sendings', () => {
         expect((await messagesOf(h.ctx, c.id)).every(({ state }) => state === 'canceled')).toBe(true);
         expect((await sendingRow(h.ctx, id)).finishedAt).not.toBeNull();
       });
+      const hold = (id: string) => h.ctx.db.transaction((tx) => moveSending(tx, id, ['sending'], { state: 'held', heldReason: 'wave_held', heldAt: new Date() }));
+      await atEach(sent, hold, async (id) => {
+        expect((await sendingRow(h.ctx, id)).state).toBe('held');
+        const { recipients } = await c.ok('POST', `/sendings/${id}/preflight`, { of: 'version' });
+        expect(recipients).toBe(3);
+        await c.ok('POST', `/sendings/${id}/confirm`, { confirmRecipientCount: recipients });
+        await c.leave();
+        expect([(await sendingRow(h.ctx, id)).state, fake.accepted.length]).toEqual(['sent', 3]);
+      });
+    });
+
+    /** While `tx` holds the email database, until the runner waits for a lock. */
+    const waiting = async () => vi.waitFor(async () => {
+      const { rows } = await h.ctx.db.execute(sql`select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`);
+      expect(rows.length).toBeGreaterThan(0);
+    }, { timeout: 5_000 });
+
+    it('what the runner holds or resumes takes the email database first, as its deletion does', async () => {
+      await people(1);
+      const held = await c.write();
+      const at = inHours(1);
+      await schedule(held.id, at, 1);
+      await c.ok('POST', '/suppressions', { address: 'p1@example.com' });
+      const resumed = await c.write();
+      for (const [id, prepare] of [
+        [held.id, async () => void clock(at)],
+        [resumed.id, async () => void (await h.ctx.db.update(emailSendings).set({ state: 'paused', pausedBy: 'person', pausedUntil: new Date(0), audienceSize: 0 }).where(eq(emailSendings.id, resumed.id)))],
+      ] as const) {
+        await prepare();
+        let running: Promise<void> | undefined;
+        await h.ctx.db.transaction(async (tx) => {
+          await tx.execute(sql`select 1 from email_databases where id = ${c.id} for update`);
+          running = drainSendings(h.ctx);
+          await waiting();
+          await tx.execute(sql`select 1 from email_sendings where id = ${id} for update nowait`);
+        });
+        await running;
+      }
+      expect((await sendingRow(h.ctx, held.id)).state).toBe('held');
+      expect((await sendingRow(h.ctx, resumed.id)).state).not.toBe('paused');
+    });
+
+    it('the copy of what was typed never takes the key that somebody else is taking', async () => {
+      await people(1);
+      const { id } = await c.write();
+      const at = inHours(1);
+      await schedule(id, at, 1);
+      await c.ok('PATCH', `/campaigns/${id}`, { revision: 0, content: { en: edition('Typed', 'x') } });
+      const { draft } = await sendingRow(h.ctx, id);
+      clock(at);
+      let running: Promise<void> | undefined;
+      await h.ctx.db.transaction(async (tx) => {
+        await tx.execute(sql`select 1 from email_databases where id = ${c.id} for no key update`);
+        await tx.insert(emailSendings).values({ id: 'cmp_theirs', emailDatabaseId: c.id, kind: 'campaign', name: 'Theirs', key: 'spring-changes', draft });
+        running = drainSendings(h.ctx);
+        await new Promise((resolve) => setTimeout(resolve, 700));
+      });
+      await running;
+      const keys = (await h.ctx.db.select({ key: emailSendings.key }).from(emailSendings)).map(({ key }) => key);
+      expect(keys.toSorted()).toEqual(['spring', 'spring-changes', 'spring-changes-2']);
     });
 
     it('a runner killed at any transaction, before it or after, is followed by one that ends its work', async () => {
@@ -716,6 +777,26 @@ describe('sendings', () => {
       conflict(await c.ask('PATCH', `/campaigns/${id}`, { revision: 1, guard: null }));
     });
 
+    it('a plan it cannot follow yet is refused by name once it has started, drawn or not', async () => {
+      await people(20);
+      const plan = { steps: [{ percent: 5 }, { percent: 15 }, { percent: 30 }, { rest: true }] };
+      for (const drawn of [true, false]) {
+        const { id } = await c.write();
+        await send(id, 20);
+        if (drawn) await drainSendings(h.ctx);
+        await c.ok('POST', `/sendings/${id}/pause`, {});
+        const refused = await c.ask('PATCH', `/campaigns/${id}`, { revision: 0, plan });
+        expect([refused.statusCode, errorDetails(refused)]).toMatchObject([400, [{ path: 'plan' }]]);
+        expect((await sendingRow(h.ctx, id)).version!.plan).toBeNull();
+        expect((await c.ask('PATCH', `/campaigns/${id}`, { revision: 0, plan: { steps: [{ rest: true }] } })).statusCode).toBe(200);
+        // One that got there otherwise is not followed as if it said nothing.
+        const row = await sendingRow(h.ctx, id);
+        await h.ctx.db.update(emailSendings).set({ state: 'held', heldReason: 'wave_held', version: { ...row.version!, plan: { ...plan, release: 'by_itself', everyMinutes: 240 } } }).where(eq(emailSendings.id, id));
+        expect(errorDetails(await c.act(id, 'confirm', { confirmRecipientCount: 20 }))).toMatchObject([{ path: 'plan' }]);
+        await c.ok('POST', `/sendings/${id}/stop`, {});
+      }
+    });
+
     it('what its staging refuses holds it, with what was found', async () => {
       await people(2);
       const [{ id: sample }] = (await c.ok('GET', '/senders')).senders.filter((one: { sample: boolean }) => one.sample);
@@ -724,7 +805,8 @@ describe('sendings', () => {
       await h.ctx.db.execute(sql`update email_senders set postal_address = '1 Quay Street'`);
       const { id } = await c.write();
       await send(id, 2);
-      await c.ok('PUT', '/streams/marketing', { connectionId: c.connectionId, defaultSenderId: c.senderId });
+      // Not through the API, which refuses it while a sending with that sender is on its way (EM-201).
+      await h.ctx.db.execute(sql`update email_stream_assignments set connection_id = ${c.connectionId}, default_sender_id = ${c.senderId} where stream = 'marketing'`);
       await c.leave();
       expect(await heldFor(id)).toMatchObject({ state: 'held', reason: 'preflight_failed', details: { checks: [{ check: 'sender' }] } });
       expect(fake.accepted).toEqual([]);
@@ -749,6 +831,12 @@ describe('sendings', () => {
       const refused = await move();
       expect([errorCode(refused), JSON.stringify(errorDetails(refused))]).toEqual(['domain_not_verified', expect.stringContaining('Spring')]);
       await c.ok('DELETE', `/sendings/${id}/schedule`);
+      // Nor from one that has started and has no message yet, which nothing else would tell.
+      await send(id, 1);
+      expect(errorCode(await move())).toBe('domain_not_verified');
+      await c.ok('POST', `/sendings/${id}/pause`, {});
+      expect(errorCode(await move())).toBe('domain_not_verified');
+      await c.ok('POST', `/sendings/${id}/stop`, {});
       expect((await move()).statusCode).toBe(200);
     });
 
@@ -792,6 +880,33 @@ describe('sendings', () => {
       clock(at);
       await c.leave();
       expect(fake.accepted).toHaveLength(8);
+    });
+
+    it('paused past the retention, it still knows whom it reached, and ends sent (EM-140)', async () => {
+      await people(3);
+      const { id } = await c.write();
+      await send(id, 3);
+      await drainSendings(h.ctx);
+      let calls = 0;
+      fake.answer = async ({ messages }) => {
+        calls += 1;
+        if (calls === 1) return undefined;
+        if (calls === 2) await c.ok('POST', `/sendings/${id}/pause`, {});
+        return every(messages, { outcome: 'retry', diagnostic: 'Busy' });
+      };
+      await deliver(h.ctx);
+      expect(await stateCounts(h.ctx, c.id)).toEqual({ accepted: 1, queued: 2 });
+      await h.ctx.db.execute(sql`update email_messages set created_at = created_at - interval '14 months', state_at = state_at - interval '14 months', accepted_at = accepted_at - interval '14 months', last_attempt_at = last_attempt_at - interval '14 months', not_before = now()`);
+      await runEmailRetention(h.ctx);
+      expect(await stateCounts(h.ctx, c.id)).toEqual({ accepted: 1, queued: 2 });
+      fake.answer = ({ messages }) => every(messages, { outcome: 'rejected', diagnostic: 'No' });
+      await c.ok('POST', `/sendings/${id}/resume`, {});
+      await c.leave();
+      expect((await c.read(id)).state).toBe('sent');
+      conflict(await c.ask('DELETE', `/sendings/${id}/schedule`));
+      // Over, they leave with their time.
+      await runEmailRetention(h.ctx);
+      expect((await stateCounts(h.ctx, c.id)).accepted).toBeUndefined();
     });
 
     it('one whose messages left cannot go back to draft', async () => {

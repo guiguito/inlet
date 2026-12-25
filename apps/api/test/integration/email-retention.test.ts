@@ -158,6 +158,10 @@ describe('the retention of messages', () => {
     await send();
     await deliver(h.ctx);
     await age('14 months', (await messagesOf(h.ctx, id)).map((one) => one.id));
+    // Those of the campaign stay until it is over, the refused one too; the receipt does not.
+    await runEmailRetention(h.ctx);
+    expect(await count('email_messages')).toBe(3);
+    await h.ctx.db.execute(sql`update email_sendings set state = 'sent', finished_at = now()`);
     await runEmailRetention(h.ctx);
     expect(await count('email_messages')).toBe(0);
     const facts = await h.ctx.db.execute<{ contact_id: string; year: number }>(sql`select contact_id, extract(year from received_at)::int as year, sending_id, list_id is not null as listed from email_recipients order by contact_id`);
