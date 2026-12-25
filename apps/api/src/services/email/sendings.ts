@@ -15,7 +15,7 @@ import { goalOf } from './goals.js';
 import { assertPage, freeSlug, issuePagesOf, type IssuePage } from './issue-pages.js';
 import { sumCounters } from './reports.js';
 import { guardLimitsOf } from './reputation.js';
-import { clearDraw, findSending, freezingOfSending, hasLeft, listNames, moveSending, startedBy, stateConflict, withNewsletter, wordOf, writtenOf, type SendingRow } from './sending-states.js';
+import { clearDraw, findSending, freezingOfSending, hasLeft, listNames, moveSending, startedByKey, stateConflict, withNewsletter, wordOf, writtenOf, type SendingRow } from './sending-states.js';
 import { guardOf, newsOf, strictest } from './sending-guard.js';
 import { assertMaySend } from './sending-to-many.js';
 import { checkSegment } from './segment-sql.js';
@@ -221,7 +221,7 @@ export async function saveSending(ctx: AppContext, database: EmailDatabaseRow, p
     if (unchanged) return row;
     if (draft.capExempt && !row.draft.capExempt) await assertMayExempt(tx, database, principal);
     if (started) await assertMayAdjust(ctx, tx, database, principal, row, { ...change, draft });
-    const leaves = started && (!same(draft.plan, row.draft.plan) || Boolean(pausedUntil));
+    const leaves = started && (!same(draft.plan, row.draft.plan) || (Boolean(pausedUntil) && pausedUntil?.getTime() !== row.pausedUntil?.getTime()));
     const next = row.revision + 1;
     const version = row.version && { ...row.version, public: draft.public, ...(started ? { plan: draft.plan, guard: draft.guard } : {}) };
     const saved = await moveSending(tx, id, [row.state], {
@@ -230,7 +230,7 @@ export async function saveSending(ctx: AppContext, database: EmailDatabaseRow, p
       // What the runner reads is the version.
       ...(version && started ? { version, versionRevision: next, ...(change.plan === undefined ? {} : { nextWaveAt: await nextWaveAt(tx, { ...row, version }) }) } : {}),
       ...(pausedUntil === undefined ? {} : { pausedUntil }),
-      ...(leaves ? startedBy(principal) : {}),
+      ...(leaves ? startedByKey(principal) : {}),
     });
     return saved!;
   });

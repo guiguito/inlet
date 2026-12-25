@@ -3,6 +3,7 @@ import { desc, eq, sql } from 'drizzle-orm';
 import { emailActivity, emailIncidents, emailMessages, emailSendings, notificationDeliveries } from '../../src/db/schema.js';
 import { buildEmailSlackMessage } from '../../src/services/email-slack-message.js';
 import { closeHeldNotices } from '../../src/services/email/automatic.js';
+import { updateEmailDatabase } from '../../src/services/email/databases.js';
 import { runImports } from '../../src/services/email/imports.js';
 import { atTheEnd, contactTransaction } from '../../src/services/email/contacts-transaction.js';
 import { contactUpsertSchema, upsertContacts, writeContact } from '../../src/services/email/contacts.js';
@@ -19,6 +20,7 @@ import { TEST_ENCRYPTION_KEYS } from '../setup/config.js';
 import { installFakeProvider, type FakeProvider } from '../setup/fake-provider.js';
 import { createHarness, type Harness } from '../setup/harness.js';
 import { countersAndTruth, databaseRow, deliver } from '../setup/mail.js';
+import { interrupted } from '../setup/interrupted.js';
 import { press } from '../setup/public.js';
 
 /** What a key may cause while key sending is off (Email EM-150, EM-153, EM-032; Delivery EM-217). */
@@ -317,6 +319,74 @@ describe('automatic messages a key causes', () => {
     await c.ok('PATCH', '', { keySending: false });
     const states = Object.fromEntries(await Promise.all(Object.entries(ids).map(async ([name, id]) => [name, (await row(id)).heldReason ?? (await row(id)).state])));
     expect(states).toEqual({ plan: 'key_sending_off', 'pause with an end': 'key_sending_off', 'end of a pause': 'key_sending_off', failures: 'key_sending_off', 'a pause alone': 'paused', 'the guard alone': 'sending', nothing: 'sending' });
+  });
+
+  it('what is left of a sending a key began is held whoever adjusted it since: a person who sent failures again, ended a pause or changed its plan did not take it over', async () => {
+    await readers(10);
+    await c.ok('PATCH', '', { keySending: true });
+    const plan = { steps: [{ people: 4, release: 'by_itself' }, { rest: true }], release: 'by_hand' };
+    const revision = async (id: string) => (await c.read(id)).revision as number;
+    const acts: Record<string, (id: string) => Promise<{ statusCode: number; body: string }>> = {
+      plan: async (id) => c.ask('PATCH', `/campaigns/${id}`, { revision: await revision(id), plan: { ...plan, release: 'by_itself', everyMinutes: 600 } }),
+      'pause with an end': (id) => c.act(id, 'pause', { until: '2031-01-01T00:00:00Z' }),
+      'end of a pause': async (id) => {
+        await c.act(id, 'pause');
+        return c.ask('PATCH', `/campaigns/${id}`, { revision: await revision(id), pausedUntil: '2031-01-01T00:00:00Z' });
+      },
+      failures: async (id) => {
+        await h.ctx.db.execute(sql`update email_messages set state = 'failed', state_reason = 'rejected', accepted_at = null where sending_id = ${id} and state = 'accepted'`);
+        return c.act(id, 'retry-failures', { confirmRecipientCount: 4 });
+      },
+    };
+    const ids: string[] = [];
+    for (const [name, work] of Object.entries(acts)) {
+      const { id } = await c.write({ name, plan });
+      ids.push(id);
+      expect((await c.byKey('POST', `/sendings/${id}/send`, { confirmRecipientCount: 10 })).statusCode).toBe(200);
+      await c.leave();
+      const answer = await work(id);
+      expect(answer.statusCode, `${name} ${answer.body}`).toBe(200);
+    }
+    // The other way round, the end of a person's pause that a key sends back as it was, with something else, is nothing of its own.
+    const { id: hers } = await c.write({ name: 'hers', plan });
+    await c.act(hers, 'send', { confirmRecipientCount: 10 });
+    await c.leave();
+    await c.act(hers, 'pause', { until: '2031-01-01T00:00:00Z' });
+    expect((await c.byKey('PATCH', `/campaigns/${hers}`, { revision: await revision(hers), pausedUntil: '2031-01-01T00:00:00Z', guard: { bouncePercent: 1, complaintPercent: 0.05 } })).statusCode).toBe(200);
+    await c.ok('PATCH', '', { keySending: false });
+    expect(await Promise.all(ids.map(async (id) => (await row(id)).heldReason))).toEqual(ids.map(() => 'key_sending_off'));
+    expect(await row(hers)).toMatchObject({ state: 'paused', startedByCredentialId: null });
+  });
+
+  it('a second question to the same person, about another list, is not said to wait', async () => {
+    await gone(2);
+    const address = 'reader1@example.com';
+    const other = (await c.ok('POST', '/lists', { name: 'Other' })).id as string;
+    await c.ok('POST', '/contacts', { address, subscriptions: [{ list: other, consent: 'x' }] });
+    await c.ok('POST', `/lists/${other}/subscriptions`, { address, state: 'unsubscribed' });
+    expect((await c.byKey('POST', `/lists/${other}/subscriptions`, { address, askAgain: true })).json()).toMatchObject({ state: 'unsubscribed', automaticMessagesHeld: 0 });
+    expect((await askAgain(address)).json().automaticMessagesHeld).toBe(1);
+    expect((await c.ok('GET', '/held')).messages).toMatchObject([{ to: address, listId: c.listId }]);
+  });
+
+  it('dropping waits for whoever holds the person, and the switch runs again after a deadlock', async () => {
+    await gone(2);
+    const { messages } = await c.ok('GET', '/held');
+    let dropped = false;
+    let drop!: Promise<unknown>;
+    await h.ctx.db.transaction(async (tx) => {
+      await tx.execute(sql`select 1 from email_contacts where id = ${messages[0].contactId} for update`);
+      drop = c.ok('POST', '/held/drop', { all: true, confirmRecipientCount: 1 }).then(() => (dropped = true));
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(dropped).toBe(false);
+    });
+    await drop;
+
+    await c.ok('PATCH', '', { keySending: true });
+    const { ctx } = interrupted(h.ctx, 1, () => Promise.reject(Object.assign(new Error('deadlock detected'), { cause: { code: '40P01' } })));
+    const { rows } = await h.ctx.db.execute<{ id: string; email: string }>(sql`select id, email from users limit 1`);
+    expect(await updateEmailDatabase(ctx, c.id, { kind: 'user', userId: rows[0]!.id, email: rows[0]!.email }, { keySending: false })).toMatchObject({ keySending: false });
+    expect(await h.ctx.db.$count(emailActivity, sql`kind = 'key_sending_changed' and details ->> 'keySending' = 'false'`)).toBe(1);
   });
 
   it('a call that a key made as the switch was turned holds its message, and those that are let go wait for no other', async () => {

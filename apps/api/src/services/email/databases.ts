@@ -24,6 +24,7 @@ import { queueClickRemoval } from './analytics-link.js';
 import { recordEmailActivity } from './activity.js';
 import { holdForKeySending } from './automatic.js';
 import { capOf, nightOf } from './cap.js';
+import { contactTransaction } from './contacts-transaction.js';
 import { longestOpenGoal } from './goals.js';
 import { here } from './hold.js';
 import { recordEmailRemoval } from './removals.js';
@@ -208,7 +209,8 @@ const RETENTION_WORDS = {
 export async function updateEmailDatabase(ctx: AppContext, databaseId: string, principal: Principal, patch: EmailDatabasePatch): Promise<EmailDatabaseRow> {
   const limits = ctx.env.limits;
   const byKey = principal.kind === 'credential';
-  return ctx.db.transaction(async (tx) => {
+  // It runs again after a deadlock: turning key sending off holds what the queue and people are at work on.
+  return contactTransaction(ctx, async (tx) => {
     const [database] = await tx.select().from(emailDatabases).where(eq(emailDatabases.id, databaseId)).for('no key update').limit(1);
     if (!database) throw apiError('email_database_not_found', 'That email database does not exist.');
     const set: Partial<typeof emailDatabases.$inferInsert> = {};

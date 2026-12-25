@@ -11,7 +11,7 @@ import { cappedSql } from './cap.js';
 import { lockEmailDatabase } from './databases.js';
 import { releasedMore } from './delivery.js';
 import { preflightSending, type SendingPreflight } from './preflight.js';
-import { backToDraft, clearDraw, findSending, freezeSending, goesOnHeld, listNames, moveSending, startedBy, stateConflict, versionOf, withNewsletter, wordOf, type SendingRow } from './sending-states.js';
+import { backToDraft, clearDraw, findSending, freezeSending, goesOnHeld, listNames, moveSending, startedBy, startedByKey, stateConflict, versionOf, withNewsletter, wordOf, type SendingRow } from './sending-states.js';
 import { assertMaySend, assertMaySendToMany, assertRecipientCount, SENDINGS_PAGE } from './sending-to-many.js';
 import { nudgeSendings } from './sending-runner.js';
 import { assertLater, keepChanges, same, staleRevision } from './sendings.js';
@@ -183,7 +183,7 @@ export const confirmHeld = (ctx: AppContext, database: EmailDatabaseRow, princip
 export async function pause(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, id: string, { until, promotesNothing }: { until?: Date | undefined; promotesNothing?: boolean | undefined } = {}): Promise<SendingRow> {
   assertLater(until);
   return act(ctx, database, principal, id, { what: ['pause', 'be paused'], from: ['sending'], ...(until ? { sends: { promotesNothing } } : {}), activity: 'sending_paused' }, async (tx) => ({
-    row: await moveSending(tx, id, ['sending'], { state: 'paused', pausedBy: 'person', pausedUntil: until ?? null, ...(until ? startedBy(principal) : {}) }),
+    row: await moveSending(tx, id, ['sending'], { state: 'paused', pausedBy: 'person', pausedUntil: until ?? null, ...(until ? startedByKey(principal) : {}) }),
     details: { by: 'person', until: until?.toISOString() ?? null },
   }));
 }

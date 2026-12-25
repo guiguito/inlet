@@ -3084,7 +3084,8 @@ times a day; beyond that the answer is the same and nothing is sent. A key's con
 **`automaticMessagesHeld`**, in the answer about one contact, is how many of the messages that the call caused by itself wait for a person. With key sending off, the calls of all
 keys together cause them for `keyLimits.automaticPerHour` people in an hour and `automaticPerDay` in 24, each counted once: the welcome of whoever joins without a confirmation, and
 `askAgain`. The contact is subscribed all the same. What a signed-in user does, and what follows once a person has confirmed, never waits.
-The answers of `/contacts/batch` and `/contacts/bulk` have it too: above 0 when key sending was turned off while a key's run went on. [`docs/EMAIL.md`](EMAIL.md#what-a-key-may-cause) says what to do with them.
+The answers of `/contacts/batch` and `/contacts/bulk` have it too: above 0 when key sending was turned off while a key's run went on.
+One question at a time waits for a person: asked again about the same list, it is counted again; about another list, nothing is written and nothing is counted, as within the hour after a confirmation (EM-035). Ask again once it was released or dropped. [`docs/EMAIL.md`](EMAIL.md#what-a-key-may-cause) says what to do with them.
 
 A batch holds at most 24 MB, which the proxy settings of [DEPLOYMENT.md](DEPLOYMENT.md) let
 through: check yours if a large one is refused with an answer that is not Inlet's.

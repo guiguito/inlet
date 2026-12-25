@@ -82,9 +82,10 @@ export async function requestConfirmation(tx: Db, { database, contact, list, pro
   if (limited.rows[0]!.lately) return;
   if (actor.credentialId && !many) assertSendRate(ctx, actor);
   const automatic = many ? 'many' : returning ? 'one' : undefined;
-  const waiting = (await tx.select({ id: emailMessages.id }).from(emailMessages).where(and(eq(emailMessages.contactId, contact.id), sql`${emailMessages.sendingKind} = 'confirmation' and ${emailMessages.state} = 'pending' and ${emailMessages.waitReason} = 'automatic_held'`))).map(({ id }) => id);
+  const waiting = (await tx.select({ id: emailMessages.id, listId: emailMessages.listId }).from(emailMessages).where(and(eq(emailMessages.contactId, contact.id), sql`${emailMessages.sendingKind} = 'confirmation' and ${emailMessages.state} = 'pending' and ${emailMessages.waitReason} = 'automatic_held'`)));
   if (waiting.length > 0 && automatic && (await waitsForPerson(tx, database, actor.credentialId, contact.addressHash, many))) {
-    noteOf(tx).automaticMessagesHeld += 1;
+    // One question at a time for a person, or releasing them would send two at once (EM-035). About another list, nothing is written, as within the hour after a confirmation.
+    if (waiting.some(({ listId }) => listId === list.id)) noteOf(tx).automaticMessagesHeld += 1;
     return;
   }
 
@@ -99,7 +100,7 @@ export async function requestConfirmation(tx: Db, { database, contact, list, pro
     language: template.language, content: { versionId }, values, senderId: sender.id, senderAddress: sender.fromAddress,
   });
   if (refusal) return;
-  await changeMessages(tx, waiting, (message) => (message.state === 'pending' ? cancelation(message, 'asked_again') : null));
+  await changeMessages(tx, waiting.map((message) => message.id), (message) => (message.state === 'pending' ? cancelation(message, 'asked_again') : null));
   await tx.insert(emailConfirmations).values({
     contactId: contact.id, listId: list.id, messageId: id, secretHash: sha256(confirmSecret(database, id)), expiresAt: new Date(Date.now() + LINK_DAYS * DAY),
     source: proof.source, placement: proof.placement ?? null, wordingVersion: proof.wordingVersion ?? null, wording: proof.wording ?? null, language: proof.language ?? null, pageAddress: proof.pageAddress ?? null,

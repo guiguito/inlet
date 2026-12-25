@@ -9,7 +9,7 @@ import { recordEmailActivity } from './activity.js';
 import { lockEmailDatabase } from './databases.js';
 import { releasedMore } from './delivery.js';
 import { RESTORED } from './hold.js';
-import { findSending, hasLeft, moveSending, startedBy, stateConflict, versionOf, wordOf, type SendingRow } from './sending-states.js';
+import { findSending, hasLeft, moveSending, startedByKey, stateConflict, versionOf, wordOf, type SendingRow } from './sending-states.js';
 import { assertMaySend, assertMaySendToMany, assertRecipientCount, SENDINGS_PAGE } from './sending-to-many.js';
 import { nudgeSendings } from './sending-runner.js';
 import { copyOf } from './sendings.js';
@@ -135,7 +135,7 @@ export async function retryFailures(ctx: AppContext, database: EmailDatabaseRow,
       // Read as PostgreSQL has it, to the microsecond.
       const { rows: same } = await tx.execute<{ id: string }>(sql`select m.id from email_messages m join jsonb_to_recordset(${JSON.stringify([...batch.values()])}::jsonb) r (id text, state text, at timestamptz) on r.id = m.id and r.state = m.state::text and r.at = m.state_at order by m.id for update of m`);
       const written = await changeMessages(tx, same.map((one) => one.id), (message) => (message.contentRemovedAt !== null || message.addressRemoved ? null : again(message, at)));
-      if (written.length > 0) await moveSending(tx, id, [sending.state], startedBy(principal));
+      if (written.length > 0) await moveSending(tx, id, [sending.state], startedByKey(principal));
       const doubts = written.filter(({ repeatedAt }) => repeatedAt?.getTime() === at.getTime()).length;
       // One entry, of what went: a crash between two batches leaves it true.
       const details = { recipients: queued + written.length, unknown: doubtfulQueued + doubts };

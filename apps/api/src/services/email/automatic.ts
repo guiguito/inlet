@@ -129,6 +129,10 @@ export async function listHeld(ctx: AppContext, database: EmailDatabaseRow, page
   };
 }
 
+/** Before the messages, as everywhere: a new question to one of them writes its message, and then cancels the one that waits. */
+const holdPeopleOf = (tx: Db, messages: readonly string[]) =>
+  tx.execute(sql`select 1 from email_contacts where id in (select contact_id from email_messages where id = any(${sql.param([...messages])}::text[])) order by id for no key update`);
+
 export type HeldChoice = { messageIds?: string[] | undefined; all?: true | undefined; confirmRecipientCount?: number | undefined };
 
 /** 7.2. */
@@ -149,7 +153,7 @@ export async function releaseHeld(ctx: AppContext, database: EmailDatabaseRow, p
     const ids = sql`${sql.param(chosen.slice(at, at + BATCH))}::text[]`;
     const done = await ctx.db.transaction(async (tx) => {
       await lockEmailDatabase(tx, database.id);
-      await tx.execute(sql`select 1 from email_contacts where id in (select contact_id from email_messages where id = any(${ids})) order by id for no key update`);
+      await holdPeopleOf(tx, chosen.slice(at, at + BATCH));
       const held = (await lockMessages(tx, chosen.slice(at, at + BATCH))).filter(isHeldMessage);
       const { rows } = await tx.execute<{ id: string; refusal: string | null; wanted: boolean }>(sql`select m.id, ${REFUSAL} as refusal, ${WANTED} as wanted from email_messages m left join email_contacts c on c.id = m.contact_id where m.id = any(${ids})`);
       const facts = new Map(rows.map((row) => [row.id, row]));
@@ -184,6 +188,7 @@ export async function dropHeld(ctx: AppContext, database: EmailDatabaseRow, prin
   for (let at = 0; at < chosen.length; at += BATCH) {
     dropped += await ctx.db.transaction(async (tx) => {
       await lockEmailDatabase(tx, database.id);
+      await holdPeopleOf(tx, chosen.slice(at, at + BATCH));
       const written = await changeMessages(tx, chosen.slice(at, at + BATCH), (message) => (isHeldMessage(message) ? { ...cancelation(message, 'dropped'), waitReason: null } : null));
       if (written.length > 0) await recordEmailActivity(tx, { databaseId: database.id, kind: 'automatic_dropped', principal, details: { messages: written.length } });
       return written.length;

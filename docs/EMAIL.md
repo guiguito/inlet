@@ -503,8 +503,9 @@ nor does somebody asked to come back who has come back since. **They wait until 
 was dropped is not made again. Somebody whose question was dropped can be asked again. A question that waits stops nobody from asking for themselves: when they use a form, theirs leaves and the other is canceled.
 
 **Turning key sending off** also holds, at once, every issue and campaign that a key scheduled, released or resumed and that has messages left, those already released included, and the welcome messages a key
-asked for that have not left. A person confirms each campaign, with the number: one whose time has not come goes back to waiting for it. What a person updated, moved or confirmed is theirs, and goes on. A key that
-gave a person's campaign another plan, an end to its pause, or sent its failed messages again, made it leave last, so it is held as well. One that only paused it did not.
+asked for that have not left. A person confirms each campaign, with the number: one whose time has not come goes back to waiting for it. What a person updated, moved, confirmed, resumed or released is theirs, and goes on. A key that
+gave a person's campaign another plan, an end to its pause, or sent its failed messages again, made it leave, so it is held as well; one that only paused it did not. A person who does one of these three to a key's campaign
+does not take it over: its rest is held.
 
 ## What your readers can do
 

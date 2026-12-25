@@ -154,6 +154,9 @@ export const startedBy = (principal: Principal): Pick<SendingRow, 'startedByUser
   return { startedByUserId: userId, startedByCredentialId: credentialId };
 };
 
+/** The same of an act that lets more of one under way leave: failures sent again, another plan, an end to a pause. A key's makes the rest its own; a person's does not take it from the key that began it, which confirming or resuming does. */
+export const startedByKey = (principal: Principal): Partial<ReturnType<typeof startedBy>> => (principal.kind === 'credential' ? startedBy(principal) : {});
+
 // --- Holding and going back --------------------------------------------------------
 
 /** What Inlet itself found: nothing more is released until a person decides (EM-217). Null when it is no longer as it was read. The caller holds the database, which the activity refers to. */
