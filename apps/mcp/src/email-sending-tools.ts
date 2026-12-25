@@ -56,7 +56,7 @@ export const audience = z
 export const sendingFields = {
   content: content.optional(),
   audience: audience.optional(),
-  plan: planSchema.nullable().optional().describe('The waves: {"steps": [{"percent": 5}, {"percent": 15}, {"percent": 30}, {"rest": true}], "release": "by_itself" or "by_hand", "everyMinutes": 240}, or {"warmup": true} to follow the warm-up of the domain. Null: at once, though above 2,000 people a first tenth leaves 30 minutes before the rest.'),
+  plan: planSchema.nullable().optional().describe('The waves: {"steps": [{"percent": 5}, {"percent": 15}, {"percent": 30}, {"rest": true}], "release": "by_itself" or "by_hand", "everyMinutes": 240}, or {"warmup": true} to follow the warm-up of the domain. A step may have a `release` of its own; released by hand, the first wave waits too. Null: at once, though above 2,000 people a first tenth leaves 30 minutes before the rest.'),
   skipFirstTenth: z.boolean().optional(),
   test: z
     .strictObject({
@@ -113,7 +113,7 @@ export function registerEmailSendingTools(server: McpServer, client: InletClient
     'send_email_sending',
     {
       title: 'Send an issue or a campaign to its audience now',
-      description: `Mail to many people, which nothing calls back. Only once a person has seen the pre-flight and agreed to the number and to the content. Only a draft. With a plan, its first wave leaves now and the number is of the whole audience. ${TO_MANY} recipient_count_mismatch: nothing is sent, the audience changed; show the new number and ask again. preflight_failed names what to correct.`,
+      description: `Mail to many people, which nothing calls back. Only once a person has seen the pre-flight and agreed to the number and to the content. Only a draft. With a plan the number is of the whole audience, and only the first wave leaves now, or none when that wave is released by hand: release_email_wave then. ${TO_MANY} recipient_count_mismatch: nothing is sent, the audience changed; show the new number and ask again. preflight_failed names what to correct.`,
       inputSchema: { emailDatabaseId, sendingId, revision, confirmRecipientCount },
       annotations: sendsToMany,
     },

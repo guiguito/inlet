@@ -484,7 +484,7 @@ describe('Release 10 acceptance', () => {
   // --- 8.3 -----------------------------------------------------------------------------
 
   /** Tools 8.3 names whose feature is a later release's: they are listed nowhere yet. */
-  const LATER_TOOLS = /newsletter|campaign|flow|calendar|audience|_events?_|track_email_event|event_names|reply_settings|receiving_domain|held_email|^preflight_email_sending$|_sending$|_sending_|email_wave|email_variant/;
+  const LATER_TOOLS = /_email_flows?(_|$)|^get_email_reply_settings$|_receiving_domains?$/;
 
   async function rpc(method: string, params: Json, secret = key.secret) {
     const answer = await h.app.inject({ method: 'POST', url: '/v1/mcp', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${secret}` }, payload: { jsonrpc: '2.0', id: 1, method, params } });
@@ -504,26 +504,145 @@ describe('Release 10 acceptance', () => {
     'GET /connections/{connectionId}': 'list_email_connections holds each whole.',
     'GET /senders/{senderId}': 'list_email_senders holds each whole.',
     'GET /warmups/{warmupId}': 'get_email_deliverability holds each whole.',
-    ...Object.fromEntries(['GET /analytics-link', 'POST /events', 'GET /event-names', 'GET /campaigns', 'POST /campaigns', 'GET /campaigns/{campaignId}', 'PATCH /campaigns/{campaignId}', 'DELETE /campaigns/{campaignId}', 'POST /campaigns/{campaignId}/audience', 'POST /campaigns/{campaignId}/duplicate', 'POST /campaigns/{campaignId}/archive',
-      'GET /newsletters', 'POST /newsletters', 'GET /newsletters/free-slug', 'GET /newsletters/{newsletterId}', 'PATCH /newsletters/{newsletterId}', 'GET /newsletters/{newsletterId}/report', 'GET /newsletters/{newsletterId}/deletion-impact', 'DELETE /newsletters/{newsletterId}', 'GET /newsletters/{newsletterId}/issues', 'POST /newsletters/{newsletterId}/issues',
-      'GET /issues/{issueId}', 'PATCH /issues/{issueId}', 'DELETE /issues/{issueId}', 'POST /issues/{issueId}/duplicate', 'POST /issues/{issueId}/publish-web', 'PATCH /issues/{issueId}/web-page',
-      'POST /sendings/{sendingId}/preflight', 'POST /sendings/{sendingId}/test', 'POST /sendings/{sendingId}/send', 'PUT /sendings/{sendingId}/schedule', 'DELETE /sendings/{sendingId}/schedule', 'POST /sendings/{sendingId}/update-scheduled',
-      'POST /sendings/{sendingId}/confirm', 'POST /sendings/{sendingId}/pause', 'POST /sendings/{sendingId}/resume', 'POST /sendings/{sendingId}/release', 'POST /sendings/{sendingId}/hold', 'POST /sendings/{sendingId}/choose-variant', 'POST /sendings/{sendingId}/follow-up', 'POST /sendings/{sendingId}/retry-failures', 'POST /sendings/{sendingId}/stop',
-      'GET /lists/{listId}/welcome', 'PUT /lists/{listId}/welcome', 'POST /lists/{listId}/welcome/publish', 'GET /held', 'GET /calendar'].map((route) => [route, 'Task 16'])),
+    'GET /newsletters/free-slug': 'For the form, which shows the address before it is saved. save_newsletter makes a free one from the name.',
   };
+
+  /** Newsletters, issues and campaigns by an agent: written, counted, refused while key sending is off, then sent with the number that pre-flight gave. */
+  async function agentSends(at: Record<string, string>, tool: (name: string, args?: Json) => Promise<any>): Promise<void> {
+    const refusal = async (name: string, args: Json) => {
+      const { isError, content } = await rpc('tools/call', { name, arguments: { emailDatabaseId: id, ...args } });
+      expect(isError, name).toBe(true);
+      return (content as { text: string }[]).map(({ text }) => text).join('\n');
+    };
+    const work = async () => { for (let i = 0; i < 2; i += 1) await drainSendings(h.ctx).then(() => deliver(h.ctx)); };
+    const switched = (on: boolean) => h.ctx.db.execute(sql`update email_databases set key_sending = ${on} where id = ${id}`);
+    for (const name of ['cy', 'di', 'ed', 'flo', 'gus']) await make('POST', '/contacts', { address: `${name}@example.com`, subscriptions: [{ list: at.listId, consent: 'At the counter' }] });
+    const words = (subject: string) => ({ en: { subject, preheader: 'p', markdown: 'It is there, {{first_name | "you"}}.' } });
+
+    // Written and counted.
+    const plan = { steps: [{ people: 1, release: 'by_itself' }, { people: 1 }, { rest: true }], release: 'by_hand' };
+    const made = await tool('save_email_campaign', { name: 'Offline mode', listId: 'product-updates', content: words('Offline') });
+    const campaignId = made.id as string;
+    const { revision } = await tool('save_email_campaign', { campaignId, revision: made.revision, content: words('Offline mode'), plan });
+    expect(await refusal('save_email_campaign', { campaignId, revision: made.revision, name: 'Late' })).toContain('stale_revision');
+    expect((await tool('get_email_campaign', { campaignId })).draft.content.en.markdown).toContain('It is there');
+    expect((await tool('list_email_campaigns', { state: 'draft' })).campaigns.map((one: Json) => one.id)).toContain(campaignId);
+    const { recipients } = await tool('preflight_email_sending', { sendingId: campaignId });
+    expect(recipients).toBeGreaterThan(5);
+    expect(await tool('count_email_audience', { campaignId, audience: { exclude: { domains: ['example.com'] } } })).toMatchObject({ recipients: 0 });
+    expect(await tool('count_email_audience', { campaignId })).toMatchObject({ recipients });
+    expect((await tool('send_email_test', { sending: campaignId, to: ['admin@inlet.test'] })).messages).toHaveLength(1);
+    const copy = await tool('duplicate_email_campaign', { campaignId });
+
+    // EM-150: with key sending off, each answers with the page where a person can do it, and nothing has moved.
+    const confirmed = { sendingId: campaignId, revision, confirmRecipientCount: recipients };
+    for (const [name, args] of [['send_email_sending', confirmed], ['schedule_email_sending', { ...confirmed, local: '2030-01-01T09:00' }]] as [string, Json][]) {
+      const text = await refusal(name, args);
+      expect([text.includes('key_sending_disabled'), text.includes(`https://inlet.example.com/email-databases/${id}?tab=messages`), text.includes('Nothing was sent.')], name).toEqual([true, true, true]);
+    }
+    expect(await h.ctx.db.$count(emailMessages, sql`sending_id = ${campaignId} and sending_kind = 'campaign'`)).toBe(0);
+    expect(await tool('get_email_campaign', { campaignId })).toMatchObject({ state: 'draft', revision });
+    await switched(true);
+    // EM-151: another number is refused, and stays an agreement to be had.
+    expect(await refusal('send_email_sending', { ...confirmed, confirmRecipientCount: recipients + 1 })).toMatch(/recipient_count_mismatch/);
+    expect(await tool('get_email_campaign', { campaignId })).toMatchObject({ state: 'draft' });
+
+    // In waves.
+    await tool('send_email_sending', confirmed);
+    await work();
+    const under = await tool('get_email_campaign', { campaignId });
+    expect(under).toMatchObject({ state: 'sending', waves: [{ number: 1, people: 1 }], nextWave: { number: 2, people: 1 } });
+    expect(await refusal('release_email_wave', { sendingId: campaignId, wave: 1, people: 1, confirmRecipientCount: 1 })).toContain('sending_state_conflict');
+    expect(await tool('release_email_wave', { sendingId: campaignId, wave: 2, people: 1, confirmRecipientCount: 1 })).toMatchObject({ nextWave: { number: 3 } });
+    await work();
+    expect(await refusal('hold_email_wave', { sendingId: campaignId, wave: 2 })).toContain('Nothing was held');
+    expect(await tool('hold_email_wave', { sendingId: campaignId, wave: 3 })).toMatchObject({ state: 'held', held: { reason: 'wave_held' } });
+    const left = async () => (await tool('preflight_email_sending', { sendingId: campaignId, of: 'version' })).recipients as number;
+    expect(await left()).toBe(recipients - 2);
+    expect(await tool('confirm_email_sending', { sendingId: campaignId, revision, confirmRecipientCount: await left() })).toMatchObject({ state: 'sending' });
+    expect(await refusal('save_email_campaign', { campaignId, revision, plan })).toContain('update_scheduled_email_sending');
+    const slower = { steps: [{ people: 1, release: 'by_itself' }, { people: 1 }, { people: 1 }, { people: 1 }, { rest: true }], release: 'by_hand' };
+    expect(await refusal('update_scheduled_email_sending', { sendingId: campaignId, revision, confirmRecipientCount: recipients, plan: slower })).toContain('recipient_count_mismatch');
+    const adjusted = await tool('update_scheduled_email_sending', { sendingId: campaignId, revision, confirmRecipientCount: await left(), plan: slower });
+    expect(adjusted).toMatchObject({ state: 'sending', nextWave: { number: 3, people: 1 } });
+    await tool('pause_email_sending', { sendingId: campaignId });
+    expect(await tool('resume_email_sending', { sendingId: campaignId, until: '2030-01-01T09:00:00Z', revision: adjusted.revision })).toMatchObject({ state: 'paused', paused: { by: 'person', until: '2030-01-01T09:00:00.000Z' } });
+    expect(await tool('resume_email_sending', { sendingId: campaignId })).toMatchObject({ state: 'sending' });
+    expect(await tool('retry_email_sending_failures', { sendingId: campaignId, confirmRecipientCount: 0 })).toMatchObject({ retried: { queued: 0 } });
+    expect(await tool('stop_email_sending', { sendingId: campaignId })).toMatchObject({ state: 'stopped' });
+    await work();
+    const follow = await tool('follow_up_email_sending', { sendingId: campaignId, what: 'not_released' });
+    expect(follow).toMatchObject({ state: 'draft', followsId: campaignId });
+    await tool('get_email_report', { kind: 'campaign', sending: campaignId });
+    expect((await tool('export_email_data', { what: 'people', sending: campaignId })).items).toHaveLength(recipients);
+    expect((await tool('save_email_campaign', { campaignId, archived: true })).archivedAt).not.toBeNull();
+
+    // Scheduled, changed, and a draft again.
+    const time = { sendingId: copy.id, local: '2030-01-01T09:00', timezone: 'UTC' };
+    const { recipients: then } = await tool('preflight_email_sending', { sendingId: copy.id, at: '2030-01-01T09:00:00Z' });
+    expect(await tool('schedule_email_sending', { ...time, revision: copy.revision, confirmRecipientCount: then })).toMatchObject({ state: 'scheduled', schedule: { at: '2030-01-01T09:00:00.000Z' } });
+    expect((await tool('get_email_calendar', { from: '2030-01-01', to: '2030-01-31' })).entries).toMatchObject([{ id: copy.id, what: 'starts' }]);
+    const beside = await tool('save_email_campaign', { campaignId: copy.id, revision: copy.revision, name: 'Offline, again' });
+    expect(beside.changesNotInVersion).toBe(true);
+    expect(await tool('update_scheduled_email_sending', { sendingId: copy.id, revision: beside.revision, confirmRecipientCount: then })).toMatchObject({ state: 'scheduled', changesNotInVersion: false });
+    expect(await tool('unschedule_email_sending', { sendingId: copy.id })).toMatchObject({ state: 'draft' });
+    await tool('delete_email_campaign', { campaignId: copy.id, confirm: 'Offline, again' });
+
+    // An issue, with a test of two subjects.
+    const own = await tool('save_newsletter', { name: 'Harbour Notes' });
+    await tool('save_newsletter', { newsletterId: own.id, revision: own.revision, description: 'What is new' });
+    await tool('list_newsletters');
+    expect(await tool('get_newsletter', { newsletterId: own.id })).toMatchObject({ description: 'What is new' });
+    for (const name of ['hal', 'ina', 'jo', 'kim']) await make('POST', '/contacts', { address: `${name}@example.com`, subscriptions: [{ list: own.listId, consent: 'At the counter' }] });
+    const written = await tool('save_newsletter_issue', { newsletterId: own.id, name: 'Winter tides', content: words('Winter tides') });
+    const issue = await tool('save_newsletter_issue', { issueId: written.id, revision: written.revision, test: { what: 'subject', b: { subjects: { en: 'The tides of winter' } }, sharePercent: 50 } });
+    const onWeb = await tool('publish_newsletter_issue_on_web', { issueId: issue.id, revision: issue.revision });
+    expect(onWeb.issue.onWeb).toBe(true);
+    expect((await tool('publish_newsletter_issue_on_web', { issueId: issue.id, revision: onWeb.revision, title: 'Winter tide' })).issue.correctedAt).not.toBeNull();
+    const second = await tool('duplicate_newsletter_issue', { issueId: issue.id });
+    const read = await tool('get_newsletter_issue', { issueId: issue.id });
+    const { recipients: readers } = await tool('preflight_email_sending', { sendingId: issue.id });
+    expect(readers).toBe(4);
+    await tool('send_email_sending', { sendingId: issue.id, revision: read.revision, confirmRecipientCount: readers });
+    await work();
+    expect((await tool('get_newsletter_issue', { issueId: issue.id })).test).toMatchObject({ size: 2, waiting: true });
+    expect((await tool('choose_email_variant', { sendingId: issue.id, winner: 'b' })).test).toMatchObject({ winner: 'b' });
+    await work();
+    await tool('get_newsletter_report', { newsletterId: own.id, days: 7 });
+    expect((await tool('export_email_data', { what: 'issues', newsletter: own.id })).items).toHaveLength(2);
+    expect(await tool('delete_newsletter_issue', { issueId: second.id, confirm: second.name })).toMatchObject({ deleted: true });
+    if ((await tool('get_newsletter_issue', { issueId: issue.id })).state !== 'sent') await tool('stop_email_sending', { sendingId: issue.id }).then(work);
+    expect(await tool('delete_newsletter_issue', { issueId: issue.id, confirm: 'Winter tides' })).toMatchObject({ deleted: false });
+    expect((await tool('list_newsletter_issues', { newsletterId: own.id, archived: true })).issues).toHaveLength(1);
+    expect(await tool('delete_newsletter', { newsletterId: own.id })).toMatchObject({ name: 'Harbour Notes', reports: 1 });
+    await tool('delete_newsletter', { newsletterId: own.id, confirm: 'Harbour Notes' });
+    await switched(false);
+
+    // What a backend reports, and what waits for a person.
+    expect(await tool('track_email_event', { userId: 'user-ada', name: 'order_paid', eventId: 'order-7' })).toMatchObject({ repeated: false });
+    expect(await tool('track_email_event', { userId: 'user-ada', name: 'order_paid', eventId: 'order-7' })).toMatchObject({ repeated: true });
+    expect((await tool('list_email_event_names')).events).toMatchObject([{ name: 'order_paid' }]);
+    expect(await tool('list_held_email_messages')).toMatchObject({ people: 0, messages: [] });
+    // EM-106: what a person linked.
+    expect(await tool('get_email_database')).toMatchObject({ analyticsLink: null });
+    const usage = await make('POST', `/v1/projects/${projectId}/analytics-databases`, { name: 'Usage', timezone: 'UTC' });
+    await make('PUT', '/analytics-link', { analyticsDatabaseId: usage.id });
+    expect(await tool('get_email_database')).toMatchObject({ analyticsLink: { name: 'Usage' } });
+  }
 
   it('lists the tools of 8.3 that are due and no other, an agent calls each of them, and together they reach every route a key may call (EM-154, FD-021)', async () => {
     const at = await furnish();
     const permitted = [...new Set((await matrix(at, 'usr_x')).filter(([may]) => may.includes('k')).map(([, route]) => route))];
     const named = [...new Set([...section('### 8.3', '## 9.').matchAll(/`([a-z_]+)`/g).map(([, name]) => name!)].filter((name) => name.includes('_') && name !== 'eml_'))];
     const due = named.filter((name) => !LATER_TOOLS.test(name)).toSorted();
-    expect([named.length, due.length]).toEqual([122, 73]);
+    expect([named.length, due.length]).toEqual([122, 108]);
     const listed = (await rpc('tools/list', {})).tools as { name: string; annotations?: Json; description: string }[];
     const mine = listed.filter(({ name }) => /(^|_)(emails?|newsletters?)(_|$)/.test(name));
     expect(mine.map(({ name }) => name).toSorted()).toEqual(due);
     // EM-156. Each says what it is; those 8.3 calls destructive are, and what only reads says so.
-    for (const { name, annotations } of mine) expect(annotations?.readOnlyHint === true, name).toBe(/^(list|get|find|preview|export|check_email_content|render|inspect)/.test(name));
-    for (const name of ['delete_email_database', 'delete_email_contact', 'delete_email_list', 'delete_email_segment', 'lift_email_suppression', 'delete_email_template', 'delete_email_brand', 'delete_email_media', 'import_email_contacts', 'remove_email_domain', 'delete_email_webhook', 'publish_email_list_message', 'bulk_edit_email_contacts']) expect(mine.find((one) => one.name === name)?.annotations?.destructiveHint, name).toBe(true);
+    for (const { name, annotations } of mine) expect(annotations?.readOnlyHint === true, name).toBe(/^(list|get|find|preview|preflight|count|export|check_email_content|render|inspect)/.test(name));
+    for (const name of ['delete_email_database', 'delete_email_contact', 'delete_email_list', 'delete_email_segment', 'lift_email_suppression', 'delete_email_template', 'delete_email_brand', 'delete_email_media', 'import_email_contacts', 'remove_email_domain', 'delete_email_webhook', 'publish_email_list_message', 'bulk_edit_email_contacts', 'delete_newsletter', 'delete_newsletter_issue', 'delete_email_campaign',
+      'send_email_sending', 'schedule_email_sending', 'update_scheduled_email_sending', 'confirm_email_sending', 'release_email_wave', 'resume_email_sending', 'stop_email_sending', 'retry_email_sending_failures', 'choose_email_variant']) expect(mine.find((one) => one.name === name)?.annotations?.destructiveHint, name).toBe(true);
 
     const called = new Set<string>();
     // A tool is one or more requests to this same application (`routes/mcp.ts`), which are read here as the routes they are.
@@ -572,7 +691,10 @@ describe('Release 10 acceptance', () => {
     await tool('set_email_subscription', { listId, contactId, state: 'subscribed', consent: 'Asked at the fair' });
     expect((await admin('GET', `${base}/contacts/${contactId}`)).json().subscriptions).toMatchObject([{ state: 'subscribed' }]);
     await h.ctx.db.execute(sql`update email_databases set key_sending = true`);
-    await tool('publish_email_list_message', { listId, revision: (await admin('GET', `${base}/lists/${listId}/confirmation`)).json().revision });
+    await tool('publish_email_list_message', { listId, message: 'confirmation', revision: list.confirmation.revision });
+    const { welcome } = await tool('save_email_list', { listId, welcome: { revision: 0, content: { en: { subject: 'Welcome', preheader: '', markdown: 'You are in.' } } } });
+    expect(await tool('publish_email_list_message', { listId, message: 'welcome', revision: welcome.revision, switchOn: true })).toMatchObject({ on: true, hasUnpublishedChanges: false });
+    expect(await tool('save_email_list', { listId, welcomeOn: false })).toMatchObject({ welcomeOn: false });
     await h.ctx.db.execute(sql`update email_databases set key_sending = false`);
     const segment = await tool('save_email_segment', { name: 'Pro', definition: { groups: [{ rules: [{ field: 'attribute', key: 'plan', operator: 'equals', value: 'pro' }] }] } });
     const copy = await tool('save_email_segment', { copyOf: segment.id });
@@ -645,6 +767,7 @@ describe('Release 10 acceptance', () => {
     await tool('get_email_report', { kind: 'transactional' });
     await tool('get_email_report', { sending: 'inline' });
     for (const view of ['hours', 'time_to_click', 'compare', 'recipient_domains']) await tool('get_email_report', { sending: 'inline', view, preset: 'last7Days' });
+    await agentSends(at, tool);
     // Delivery.
     const { connectionId, domainId, webhookId, deliveryId } = at;
     await tool('list_email_connections');
@@ -661,7 +784,7 @@ describe('Release 10 acceptance', () => {
     await tool('remove_email_domain', { domainId: added.id, confirm: 'news.example.com' });
     await tool('list_email_senders');
     await tool('get_email_deliverability');
-    await tool('update_email_limits', { bouncePercent: 1 });
+    expect(await tool('update_email_limits', { bouncePercent: 1, frequencyCap: { messages: 5, days: 7 }, quietHours: { from: '22:00', to: '08:00' } })).toMatchObject({ frequencyCap: { messages: 5, days: 7 }, quietHours: { from: '22:00', to: '08:00' } });
     await tool('save_email_warmup', { warmupId: at.warmupId, state: 'paused' });
     await h.ctx.db.execute(sql`update email_warmups set state = 'ended'`);
     await tool('save_email_warmup', { domainId, firstVolume: 10, targetVolume: 20, days: 5 });
@@ -969,7 +1092,8 @@ describe('Release 10 acceptance', () => {
         if (varies === 'what' && method === 'GET') for (const format of ['csv', 'json']) for (const sending of ['inline', at.listId, at.templateId]) await ask(`${route} ${value} ${format}`, admin('GET', `${base}/export/${value}?format=${format}${value === 'messages' || value === 'report' ? `&sending=${sending}` : ''}${value === 'report' ? '&kind=transactional' : ''}`));
       }
     }
-    for (const [name, args] of [['list_email_messages', {}], ['list_email_contacts', {}], ['list_email_suppressions', {}], ['list_email_activity', {}], ['list_email_connections', {}], ['get_email_overview', {}], ['get_email_deliverability', {}], ['get_email_import', {}], ['list_email_webhooks', {}], ['list_email_webhook_deliveries', { webhookId: at.webhookId }], ['export_email_data', { what: 'contacts' }]] as [string, Json][]) {
+    for (const [name, args] of [['list_email_messages', {}], ['list_email_contacts', {}], ['list_email_suppressions', {}], ['list_email_activity', {}], ['list_email_connections', {}], ['get_email_overview', {}], ['get_email_deliverability', {}], ['get_email_import', {}], ['list_email_webhooks', {}], ['list_email_webhook_deliveries', { webhookId: at.webhookId }], ['export_email_data', { what: 'contacts' }],
+      ['list_email_campaigns', {}], ['get_email_campaign', { campaignId: at.campaignId }], ['count_email_audience', { campaignId: at.campaignId }], ['list_newsletters', {}], ['get_newsletter_report', { newsletterId: at.newsletterId }], ['get_newsletter_issue', { issueId: at.issueId }], ['list_held_email_messages', {}], ['list_email_event_names', {}]] as [string, Json][]) {
       answers.push({ from: `mcp ${name}`, body: JSON.stringify(await rpc('tools/call', { name, arguments: { emailDatabaseId: id, ...args } })) });
     }
     return answers;
