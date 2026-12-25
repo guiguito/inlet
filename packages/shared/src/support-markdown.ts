@@ -76,14 +76,17 @@ function inline(source: string): ReplyInline[] {
       text(next);
       i++;
     } else if (c === '`') {
-      const end = source.indexOf('`', i + 1);
-      if (end > i + 1) {
+      let run = 1;
+      while (source[i + run] === c) run++;
+      // A span is between two single ones. A longer run is what was typed, and is skipped whole.
+      const end = run === 1 ? source.indexOf(c, i + 1) : -1;
+      if (end > 0 && source[end + 1] !== c) {
         add(top(), { type: 'code', text: source.slice(i + 1, end) });
         i = end;
-      } else if (end === i + 1) {
-        text('``');
-        i = end;
-      } else text(c);
+      } else {
+        text(source.slice(i, i + run));
+        i += run - 1;
+      }
     } else if (c === '*' || c === '_') {
       let run = 1;
       while (source[i + run] === c) run++;
@@ -129,10 +132,10 @@ function inline(source: string): ReplyInline[] {
   return root;
 }
 
-/** After the backticks, a language at most: words written there would be lost. */
-const FENCE = /^ {0,3}(`{3,})[ \t]*(?:[\w+#.-]+[ \t]*)?$/;
+/** After the backticks, a language at most: more words written there would be lost. */
+const FENCE = /^ {0,3}(`{3,})[ \t]*(?:([\w+#.-]+)[ \t]*)?$/;
 const QUOTE = /^ {0,3}> ?/;
-/** A numbered list starts at 1: its number is not kept, so `2026. A good year` stays what it says. */
+/** The nodes carry no number, so a numbered line is an item only when it says the one it will be given. */
 const ITEM = /^\s*(?:[-*+]|(\d{1,9})[.)])[ \t]+(?=\S)/;
 
 export function parseReply(markdown: string): ReplyBlock[] {
@@ -142,6 +145,13 @@ export function parseReply(markdown: string): ReplyBlock[] {
   let quote: string[] = [];
   let items: string[][] = [];
   let ordered = false;
+  /** For each line, the longest closing fence after it: found once, so no opener searches to the end. */
+  const closers: number[] = [];
+  for (let i = lines.length - 1, longest = 0; i >= 0; i--) {
+    closers[i] = longest;
+    const end = lines[i]!.trim();
+    if (/^`+$/.test(end)) longest = Math.max(longest, end.length);
+  }
   /** A blank line leaves a list open: the next line says whether it goes on. */
   let gap = false;
 
@@ -157,7 +167,9 @@ export function parseReply(markdown: string): ReplyBlock[] {
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
-    const fence = FENCE.exec(line)?.[1];
+    const [, ticks, language] = FENCE.exec(line) ?? [];
+    // A word after the backticks is the language only of a fence that closes: else it is what was said.
+    const fence = ticks && (!language || closers[i]! >= ticks.length) ? ticks : undefined;
     const item = ITEM.exec(line);
     const numbered = item?.[1] !== undefined;
     const listed = items.length > 0;
@@ -176,7 +188,7 @@ export function parseReply(markdown: string): ReplyBlock[] {
     } else if (QUOTE.test(line)) {
       if (!quote.length) flush();
       quote.push(line.replace(QUOTE, ''));
-    } else if (item && ((listed && ordered === numbered) || !numbered || Number(item[1]) === 1)) {
+    } else if (item && (!numbered || item[1] === String(listed && ordered ? items.length + 1 : 1))) {
       if (!listed || ordered !== numbered) flush();
       ordered = numbered;
       gap = false;

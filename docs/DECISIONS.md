@@ -8087,8 +8087,10 @@ touch it.
 - **A link is written in full**: `http://`, `https://` or `mailto:`, and what `new URL` reads it as. `https:page`
   parses, yet a browser reads it as relative to the page that shows it. An address over 2,048 characters stays text,
   which also keeps the reader linear.
-- **A numbered list starts at 1.** The nodes carry no number, so `2026. A good year` would come back as `1.`.
-- **A code fence takes one word after its backticks**, a language. More than that is a line of text, since a fence
-  would lose it.
+- **A numbered line is an item only when it says the number it will be given**: 1 to open a list, then one more each
+  time. The nodes carry no number, so anything else would be renumbered: it stays text as typed, `1. 1.` included.
+- **A code fence takes one word after its backticks**, a language. More than that is a line of text. With a word, it
+  opens only when a closing fence follows, since the word would otherwise be lost; without one it runs to the end.
+- **A code span is between two single backticks.** A longer run is text.
 - **Nothing nests in a list item or a quote but marks**: an inner list joins the outer one, a second `>` stays text.
 - **A line break stays a line break**, in a paragraph as elsewhere: a reply is typed as a message is.
