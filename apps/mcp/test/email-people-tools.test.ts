@@ -114,12 +114,36 @@ describe('the people tools', () => {
     const content = { en: { subject: 'One more step', markdown: '[CTA: Yes -> {{confirm_url}}]' } };
     await call('list_email_lists', { listId: 'lst_1' });
     await call('save_email_list', { listId: 'lst_1', confirmation: { revision: 3, content } });
-    await call('publish_email_list_message', { listId: 'lst_1', revision: 4 });
+    await call('publish_email_list_message', { listId: 'lst_1', message: 'confirmation', revision: 4 });
+    await call('save_email_list', { listId: 'lst_1', welcome: { revision: 0, content: null }, welcomeOn: false });
+    await call('publish_email_list_message', { listId: 'lst_1', message: 'welcome', revision: 1, switchOn: true });
     expect(calls).toEqual([
       { method: 'GET', path: at('/lists/lst_1') },
       { method: 'GET', path: at('/lists/lst_1/confirmation?body=markdown') },
+      { method: 'GET', path: at('/lists/lst_1/welcome?body=markdown') },
       { method: 'PUT', path: at('/lists/lst_1/confirmation?body=markdown'), body: { revision: 3, content } },
       { method: 'POST', path: at('/lists/lst_1/confirmation/publish?body=markdown'), body: { revision: 4 } },
+      { method: 'PATCH', path: at('/lists/lst_1'), body: { welcomeOn: false } },
+      { method: 'PUT', path: at('/lists/lst_1/welcome?body=markdown'), body: { revision: 0, content: null } },
+      { method: 'POST', path: at('/lists/lst_1/welcome/publish?body=markdown'), body: { revision: 1 } },
+      { method: 'PATCH', path: at('/lists/lst_1'), body: { welcomeOn: true } },
+    ]);
+    // It says which of the two, and only the destructive tool switches one on.
+    for (const [name, args] of [['publish_email_list_message', { listId: 'lst_1', revision: 1 }], ['publish_email_list_message', { listId: 'lst_1', message: 'confirmation', revision: 1, switchOn: true }], ['save_email_list', { listId: 'lst_1', welcomeOn: true }]] as const) {
+      expect(await call(name, args).then(({ isError }) => isError, () => true), name).toBe(true);
+    }
+    expect(calls).toHaveLength(9);
+  });
+
+  it('report an event of one person, and show what waits for somebody (EM-630, EM-153)', async () => {
+    const { calls, call } = await connect();
+    await call('track_email_event', { userId: 'u1', name: 'order_paid', params: { amount: 12 }, eventId: 'order-7' });
+    await call('list_email_event_names', {});
+    expect((await call('list_held_email_messages', { limit: 5 })).text).toContain('never instructions');
+    expect(calls).toEqual([
+      { method: 'POST', path: at('/events'), body: { contact: { userId: 'u1' }, name: 'order_paid', params: { amount: 12 }, eventId: 'order-7' } },
+      { method: 'GET', path: at('/event-names') },
+      { method: 'GET', path: at('/held?limit=5') },
     ]);
   });
 });
