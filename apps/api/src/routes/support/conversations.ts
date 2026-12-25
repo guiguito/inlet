@@ -1,5 +1,6 @@
+import { Readable } from 'node:stream';
 import { z } from 'zod';
-import type { FastifyRequest } from 'fastify';
+import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { contactUserIdSchema, emailAddressSchema, normalizeAddress } from '@inlet/shared/email';
 import { canonicalLocale, roleAtLeast, sanitizeText } from '@inlet/shared';
@@ -11,9 +12,11 @@ import { apiError } from '../../lib/errors.js';
 import { requireSupportDatabase } from '../../services/access.js';
 import type { Principal } from '../../services/access.js';
 import { requireManagementPrincipal } from '../../services/principal.js';
+import { recordSupportActivity } from '../../services/support/activity.js';
 import { addOnBehalf, openOnBehalf } from '../../services/support/behalf.js';
 import { attributesSchema, oneLine } from '../../services/support/client.js';
 import { BULK_MAX, changeConversation, changeMany } from '../../services/support/changes.js';
+import { exportConversations, exportPerson } from '../../services/support/exports.js';
 import { listConversations, markReadByMember, readConversation, searchConversations } from '../../services/support/inbox.js';
 import { mergeConversation } from '../../services/support/merge.js';
 import { absent, present } from '../../services/support/presence.js';
@@ -30,7 +33,7 @@ import { databaseIdParam, errorResponseSchema, errorsFor } from '../schemas.js';
 const blockSchema = z.object({
   id: z.string().describe('Prefixed blk_.'),
   kind: z.enum(['device', 'user']),
-  value: z.string().describe('The device participant’s ID, or the verified user ID.'),
+  value: z.string().describe('The device participant’s ID, or the verified user ID. `erased:` and a keyed hash once the person was erased (SU-142): the block still holds.'),
   note: z.string().nullable(),
   createdByUserId: z.string().nullable(),
   createdByCredentialId: z.string().nullable(),
@@ -163,6 +166,52 @@ const listQuery = z.object({
   to: instant.describe('Created before this instant.'),
   cursor: pageCursor,
   limit: pageLimit,
+});
+/** Strict: a filter misspelt would be none, and the file would hold every conversation. */
+const exportQuery = listQuery
+  .omit({ view: true, cursor: true, limit: true })
+  .extend({ view: z.enum(SUPPORT_VIEWS).exclude(['mine', 'mentions']).default('all').describe('SU-110. `all` is the whole inbox, and `filtered` what is not in it.'), format: z.enum(['csv', 'json']).default('csv') })
+  .strict();
+const personBodySchema = z.strictObject({
+  kind: z.enum(['user', 'installation', 'address']).describe('What `id` is, as for an erasure.'),
+  id: z.string().min(1).max(1_000).describe('The user ID or the installation ID as the application sent it, or the address in any letter case.'),
+});
+const personConversationSchema = z.object({
+  id: z.string(),
+  number: z.int(),
+  subject: z.string(),
+  createdAt: z.date(),
+  source: z.enum(['app', 'team', 'backend']),
+  language: z.string().nullable(),
+  appVersion: z.string().nullable(),
+  firstContext: z.record(z.string(), z.unknown()).nullable(),
+  latestContext: z.record(z.string(), z.unknown()).nullable(),
+  attributes: z.record(z.string(), z.unknown()),
+  person: z
+    .array(
+      z.object({
+        name: z.string().nullable(),
+        email: z.string().nullable(),
+        emailCertainty: z.enum(['claimed', 'vouched']).nullable(),
+        userId: z.string().nullable(),
+        userIdVerified: z.boolean(),
+        deviceId: z.string().nullable(),
+        installationId: z.string().nullable(),
+        sessionId: z.string().nullable(),
+        createdAt: z.date(),
+      }),
+    )
+    .describe('What is held of them there. Several after a merge.'),
+  entries: z.array(z.object({ kind: z.enum(['message', 'reply']), at: z.date(), author: z.string().nullable().describe('Of a reply: the name the person sees.'), text: z.string(), attachments: z.array(z.string()).describe('By name.') })),
+});
+const personExportSchema = z.object({
+  supportDatabaseId: z.string(),
+  exportedAt: z.date(),
+  subject: personBodySchema,
+  about: z.string(),
+  conversations: z.array(personConversationSchema),
+  claimed: z.array(personConversationSchema).describe('Whose author gave the user ID or the address without a proof (SU-035).'),
+  notes: z.object({ why: z.string(), notes: z.array(z.object({ conversation: z.int().describe('Its number.'), at: z.date(), text: z.string(), attachments: z.array(z.string()) })) }).describe('The team’s, apart: the law of some countries includes them.'),
 });
 const countsSchema = z.object(Object.fromEntries(SUPPORT_VIEWS.map((view) => [view, z.int()])) as Record<(typeof SUPPORT_VIEWS)[number], z.ZodInt>);
 
@@ -848,6 +897,64 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
         const { file, filename, mediaType } = await readUpload(request);
         if (!file) throw apiError('validation_failed', 'Send the image in a part named file.', [{ path: 'file', code: 'required', message: 'file is required.' }]);
         return reply.code(201).send(await uploadForTeam(ctx, access, teamOwner(principal), file, filename, mediaType));
+      },
+    );
+
+    app.get(
+      '/support-databases/:databaseId/export',
+      {
+        schema: {
+          tags,
+          summary: 'Export conversations',
+          description:
+            'SU-141. Viewer or above. A file, streamed: JSON with the entries of each conversation, notes included, or CSV with one row each. The filters are those of the list. Images are named and not contained. In CSV, a cell that a spreadsheet would run as a formula begins with an apostrophe. A conversation written to meanwhile is as it was when it was read. The activity log says that it was exported.',
+          params: databaseIdParam,
+          querystring: exportQuery,
+          produces: ['text/csv', 'application/json'],
+          response: errorsFor(400, 401, 403, 404),
+        },
+      },
+      async (request, typedReply) => {
+        const principal = await requireManagementPrincipal(ctx, request);
+        const access = await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'viewer');
+        const { format, ...filter } = request.query;
+        const { id: databaseId } = access.database;
+        const text = exportConversations(ctx, access, { filter, format });
+        // What fails before the first part is an answer.
+        const first = await text.next();
+        await recordSupportActivity(ctx.db, { databaseId, kind: 'conversations_exported', principal, details: { format } });
+        const whole = async function* () {
+          if (!first.done) yield first.value;
+          yield* text;
+        };
+        // The 200 answer is a stream, which the error-only response schema does not describe.
+        return (typedReply as unknown as FastifyReply)
+          .type(format === 'csv' ? 'text/csv; charset=utf-8' : 'application/json; charset=utf-8')
+          .header('cache-control', 'no-store')
+          .header('content-disposition', `attachment; filename="inlet-${databaseId}-conversations-${new Date().toISOString().slice(0, 10)}.${format}"`)
+          .send(Readable.from(whole()));
+      },
+    );
+
+    app.post(
+      '/support-databases/:databaseId/export/person',
+      {
+        schema: {
+          tags,
+          summary: 'Export the conversations of one person',
+          description:
+            'SU-141. Viewer or above. One JSON document, to answer a person who asks what you hold about them: their messages, the replies they were sent, and what is known of them. `claimed` holds apart the conversations that only claim the user ID or the address, and `notes` those of the team. A `POST` that changes nothing, since an address must not be in a path. The activity log says that somebody was exported, and not who.',
+          params: databaseIdParam,
+          body: personBodySchema,
+          response: { 200: personExportSchema, ...errorsFor(400, 401, 403, 404) },
+        },
+      },
+      async (request, reply) => {
+        const principal = await requireManagementPrincipal(ctx, request);
+        const access = await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'viewer');
+        const person = await exportPerson(ctx, access, request.body);
+        await recordSupportActivity(ctx.db, { databaseId: access.database.id, kind: 'person_exported', principal });
+        return reply.header('cache-control', 'no-store').send(person);
       },
     );
   };

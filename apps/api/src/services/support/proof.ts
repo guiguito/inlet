@@ -1,9 +1,10 @@
-import { and, eq, isNull } from 'drizzle-orm';
+import { createHmac } from 'node:crypto';
+import { and, eq, inArray, isNull } from 'drizzle-orm';
 import type { FastifyRequest } from 'fastify';
 import { isId, newId } from '@inlet/shared';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { supportBlocks, supportDevices, supportParticipants, type SupportDatabaseRow } from '../../db/schema.js';
+import { supportBlocks, supportDatabases, supportDevices, supportParticipants, type SupportDatabaseRow } from '../../db/schema.js';
 import { randomToken, sha256 } from '../../lib/crypto.js';
 import { ApiError, apiError } from '../../lib/errors.js';
 import { Lru } from '../../lib/lru.js';
@@ -140,6 +141,17 @@ export const userOwner = (databaseId: string, id: string): Owner => ({ databaseI
 /** `support_entries.author_key`: whose message ID it is (SU-037). */
 export const authorKey = (owner: Owner): string => `${owner.kind === 'device' ? 'd' : 'u'}:${owner.id}`;
 
+const ERASED = 'erased:';
+/** SU-142: what a block holds of a device or a user ID that was erased. */
+export const erasedBlockValue = (secret: string, value: string): string => `${ERASED}${createHmac('sha256', secret).update(`block:${value}`).digest('base64url')}`;
+export const isErasedBlock = (value: string): boolean => value.startsWith(ERASED);
+
+/** What a block on this device or user ID may hold: the ID, or its hash since an erasure. Whoever looks for a block looks for both. */
+export async function blockValues(tx: Db, databaseId: string, id: string): Promise<string[]> {
+  const [row] = await tx.select({ secret: supportDatabases.secret }).from(supportDatabases).where(eq(supportDatabases.id, databaseId));
+  return row ? [id, erasedBlockValue(row.secret, id)] : [id];
+}
+
 /**
  * Keeps a device as it is until the transaction ends: its claim waits for what the device is writing,
  * and hands that over too. Before any conversation is locked, and after the database, which a deletion
@@ -181,10 +193,11 @@ export async function claimDevice(tx: Db, databaseId: string, deviceId: string, 
   await rekeyMessages(tx, databaseId, conversationIds, authorKey(from), authorKey(to));
 
   const b = supportBlocks;
-  const [block] = await tx.delete(b).where(and(eq(b.supportDatabaseId, databaseId), eq(b.kind, 'device'), eq(b.value, deviceId))).returning();
-  if (block) {
+  const blockOn = async (kind: Owner['kind'], id: string) => and(eq(b.supportDatabaseId, databaseId), eq(b.kind, kind), inArray(b.value, await blockValues(tx, databaseId, id)));
+  const [block] = await tx.delete(b).where(await blockOn('device', deviceId)).returning();
+  if (block && (await tx.$count(b, await blockOn(to.kind, to.id))) === 0) {
     const [moved] = await tx.insert(b).values({ ...block, kind: to.kind, value: to.id }).onConflictDoNothing().returning({ id: b.id });
-    // None when they were blocked already.
+    // None when a member blocked them at this moment.
     if (moved) await recordSupportActivity(tx, { databaseId, kind: 'sender_blocked', principal: null, subjectId: block.id, details: { kind: to.kind, claimed: true } });
   }
   moveClientLimits(listKey(from), listKey(to), now);

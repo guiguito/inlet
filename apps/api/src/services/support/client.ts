@@ -11,7 +11,7 @@ import { apiError } from '../../lib/errors.js';
 import { holdsNow, releaseOpening, spend, type Undo } from './client-limits.js';
 import { conversationKey, isCurrent, listKey, personSees, remember, type Owner } from './live.js';
 import { announceConversation, announceHeld, announceMessage } from './notices.js';
-import { authorKey, claimDevice, deviceOwner, holdDevice, newDevice, replaceSecret, type SupportProof } from './proof.js';
+import { authorKey, blockValues, claimDevice, deviceOwner, holdDevice, newDevice, replaceSecret, type SupportProof } from './proof.js';
 import { appendEntry, applyCause, createConversation, endOf, isFull, lockConversation, shareDatabase, type NewConversation } from './timeline.js';
 import { blockedSql, isBlocked, refuseBlocked, trimHeld } from './triage.js';
 import { stateToTell } from './undo.js';
@@ -150,6 +150,7 @@ type View = { conversation: ClientConversation; epoch: number; last: number };
 
 /** The owner's conversations, the one that `conversationId` leads to or the latest of all. */
 async function views(tx: Db, owner: Owner, now: number, conversationId?: string): Promise<View[]> {
+  const blocks = await blockValues(tx, owner.databaseId, owner.id);
   const rows = await tx
     .select({
       id: c.id,
@@ -162,7 +163,7 @@ async function views(tx: Db, owner: Owner, now: number, conversationId?: string)
       continues: c.continues,
       epoch: c.clientEpoch,
       last: c.lastClientPosition,
-      blocked: blockedSql(owner),
+      blocked: blockedSql(owner, blocks),
       unread: sql<number>`(select count(*)::int from support_entries r where r.conversation_id = ${c.id} and r.kind = 'reply' and r.client_position > ${p.readClientPosition} and not r.read_before_merge)`,
       leaving: sql<ReplyUndo[] | null>`(select json_agg(r.undo order by r.position desc) from support_entries r where r.conversation_id = ${c.id} and r.kind = 'reply' and r.released_at is null and r.undo is not null)`,
       entry: seenColumns,

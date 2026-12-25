@@ -106,7 +106,7 @@ Recorded in `docs/DECISIONS.md` section 38 by the task that carries them out. An
 | 12 | Tags, saved replies, shown names | 10 | |
 | 13 | Conversations opened by the team or a backend; proposals; key replies | 9 | |
 | 14 | Notifications | 8, 10, 13 | Built |
-| 15 | Retention, export, erasure | 10 | |
+| 15 | Retention, export, erasure | 10 | Built |
 | 16 | MCP | 11, 12, 13, 15 | |
 | 17 | SDK: the core | 6, 7 | |
 | 18 | SDK: the runtimes | 17 | |
@@ -707,9 +707,9 @@ it('lets a person with a token find the conversation the team opened to their us
 **Interfaces:**
 - Produces: `runSupportRetention(ctx, now?): Promise<number>`; `exportConversations(ctx, access, { filter, format: 'json' | 'csv' }): AsyncGenerator<string>`; `exportPerson(ctx, access, subject): Promise<PersonExport>`; `countForErasure(db, databaseId, subject)` and `eraseFromSupport(tx, databaseRow, subject): Promise<{ counts; storageKeys: string[]; owners: Owner[] }>`.
 
-- [ ] **Step 1: Write the failing tests:** at 24 months `solved` and `waiting` go with their files and `new` and `open` stay; the pass takes batches of 500; JSON and CSV of 5,000 conversations stream without holding them all, and a cell starting with `=` is neutralised; a person's export has no notes and lists them apart; erasing a user ID deletes conversations that hold it verified and those that claim it, counted apart in the preview; erasing an installation and an address does the same by their own columns; afterwards a sweep of every text column of every table, and of object storage, finds neither the planted words nor the ID; a block on an erased user ID still blocks, and its row no longer holds the ID; a client of the erased person gets `participant_invalid` or an empty list; numbers are not reused.
-- [ ] **Step 2: Run them.** Expected: FAIL. **Step 3: Implement.** A block's hash is HMAC-SHA256 under `support_databases.secret` with the prefix `block:`, and `isBlocked` compares both forms. **Step 4: Run them, and** `email-erasure`, `analytics-erasure`, `config-erasure`. Expected: PASS.
-- [ ] **Step 5: Commit** `Conversations end: retention, export, erasure`.
+- [x] **Step 1: Write the failing tests:** at 24 months `solved` and `waiting` go with their files and `new` and `open` stay; the pass takes batches of 500; JSON and CSV of 5,000 conversations stream without holding them all, and a cell starting with `=` is neutralised; a person's export has no notes and lists them apart; erasing a user ID deletes conversations that hold it verified and those that claim it, counted apart in the preview; erasing an installation and an address does the same by their own columns; afterwards a sweep of every text column of every table, and of object storage, finds neither the planted words nor the ID; a block on an erased user ID still blocks, and its row no longer holds the ID; a client of the erased person gets `participant_invalid` or an empty list; numbers are not reused.
+- [x] **Step 2: Run them.** Expected: FAIL. **Step 3: Implement.** A block's hash is HMAC-SHA256 under `support_databases.secret` with the prefix `block:`, and `isBlocked` compares both forms. **Step 4: Run them, and** `email-erasure`, `analytics-erasure`, `config-erasure`. Expected: PASS.
+- [x] **Step 5: Commit** `Conversations end: retention, export, erasure`.
 
 ### Task 16: MCP
 
@@ -952,3 +952,10 @@ What later stages stand on. Each task adds what it leaves: modules, functions, t
 - An activity that exists only to be announced goes through `recordAndAnnounce` of `notices.ts`, or it fills the log while Slack is off. A change of many conversations at once announces one activity, as `announceSelection` does.
 - The settings of a support database answer and take `supportKinds`, as `emailKinds`. Its panel offers `link_only`, its default, and `answers`; `answers_with_email` is refused. `update_slack_notifications` of MCP does not take `supportKinds` yet (Task 16), and `docs/API.md` does not name it.
 - A deletion takes the deliveries of its conversation along, by cascade: retention and erasure (Task 15) have nothing to do for them.
+- **Retention, export, erasure (Task 15, DECISIONS 38.15).** What a later stage stores about a person goes in `eraseFromSupport` of `services/support/erasure.ts`, unless it hangs from the conversation by cascade, and is planted in `support-erasure.test.ts`, which looks in every column of every table. Stage C: an added participant is somebody else, so an address then takes whole conversations by the requester and those merged into it alone, and is taken out of the others (SU-142).
+- `deleteWholeIn(tx, …)` of `triage.ts` is `deleteWhole` in a transaction the caller has, for an erasure alone. Its caller tells the owners once it has committed.
+- **`support_blocks.value` may be `erased:` and a hash.** Whoever looks for a block asks for both `blockValues` of `proof.ts`; `isErasedBlock` tells them apart. The interface shows "An erased person" (Task 19 or 20), and lifting it works by the block's ID.
+- `GET …/export` takes the filters of the list and `format`; `POST …/export/person` takes `{ kind, id }`. Both are for a Viewer and a key, and write to the activity log (`conversations_exported`, `person_exported`). Task 16 has no page by page export to call: MCP needs one, or leaves it out. Task 20 offers both.
+- `selected(databaseId, reader, filter)` of `inbox.ts` is what a view and its filter select; `tagIdOf` first.
+- Measures (stage D) must be left behind by `deleteWholeIn`, which every deletion but that of the database goes through. SU-018's cleaning of the email log (stage C) belongs there too.
+- The preview does not name the conversations that lose their context (SU-142): the context panel comes with stage B, and names them then.

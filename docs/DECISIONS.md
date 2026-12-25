@@ -8431,3 +8431,35 @@ percentile, of 40 calls for a view or a conversation, of 10 when narrowed, and t
 - **A change of a support database's Slack settings is in its activity log** (SU-134), with sending, the content level and the
   kinds switched off before and after. The webhook, the heading and the overrides are named without their values. The other
   types record nothing: they have no such log, or theirs is of something else.
+
+### 38.15 Retention, export and erasure
+
+- **An erasure is one transaction**, with its record, for all the conversations it takes. Every other writer locks one
+  conversation at a time, so whoever holds one never waits for another, and holding many is safe under the lock that merges,
+  claims and deletions share. It runs last in the erasure of a project, so that people who write wait as little as possible.
+- **It looks again until nothing is left.** A message to a closed conversation opens another one with all that was known of the
+  person (SU-013), and may do so while the erasure waits for the first. The last look is with the row of the database in hand,
+  which every opening and every block takes. What begins after that is of somebody new.
+- **An image that is being uploaded with a user token while the erasure commits** is of that new person. No entry has it, so it
+  goes within the hour.
+- **Every participant is asked, not the requester alone.** A merge leaves the other requester, who is the same person.
+  A conversation counts as proven when one of them is.
+- **A device ends when nothing of it is left.** SU-142 takes the conversations that carry the ID, and a device may have written
+  others without it, before signing in for instance. Those stay readable to whoever wrote them. The preview gives their numbers,
+  since they are most likely the same person's, and nothing proves it. Deleting them unasked was rejected.
+- **A block that was erased is `erased:` and a hash under the secret of the database**, without its note, which may name the
+  person. Blocking somebody again finds it. Lifting it makes the database forget every remembered answer, since whose it was is
+  not known any more. No column was added: the prefix tells the two apart.
+- **What stays**: IDs of deleted entries in `support_key_replies`, for an hour, for the limit of the keys; the number of a
+  conversation an Admin deleted, in the log, as SU-142 says; saved replies, tags and the notes of other blocks, which the answer names.
+- **The log says that a person was erased or exported, and not who**, with how many conversations went. Retention writes
+  nothing there: it would add a line for each day of the database's life, and the setting it follows is in the log.
+- **Retention asks for the setting at each batch**, and for the state and the last entry again under the lock. A backlog may
+  take minutes, and somebody may write, or an Admin lengthen it, meanwhile. An activity or a note is an entry, and counts.
+- **The team's export goes by number**, which never changes. By the last entry, a conversation written to during the download
+  would be missed. Nothing is held between two pages. Mine and Mentions cannot be exported: they are a member's own.
+- **Drafts and proposals are in no export.** The first are a member's own, and neither was sent.
+- **One person's export is made to be handed over.** It holds messages and released replies, with the names people are shown,
+  and no activity, tag or member. Conversations that only claim the ID or the address are apart, or a request for access would
+  give one person what another wrote. Notes are apart with the reason (SU-141).
+- **That export is a `POST`** under `/export/person`, since an address must not be in a path.

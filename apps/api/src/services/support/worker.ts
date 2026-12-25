@@ -2,6 +2,7 @@ import type { AppContext } from '../../context.js';
 import { solveSilent, wakeSnoozed } from './changes.js';
 import { forgetOldKeys } from './idempotency.js';
 import { releaseDueReplies } from './replies.js';
+import { runSupportRetention } from './retention.js';
 import { deleteFiltered } from './triage.js';
 import { pruneUploads } from './uploads.js';
 
@@ -16,6 +17,7 @@ const passes: Pass[] = [
   { name: 'images and devices of no conversation', intervalMs: 10 * 60_000, run: (ctx) => pruneUploads(ctx, new Date(ctx.now())) },
   { name: 'idempotency keys', intervalMs: 60 * 60_000, run: (ctx) => forgetOldKeys(ctx.db) },
   { name: 'filtered conversations', intervalMs: 10 * 60_000, run: (ctx) => deleteFiltered(ctx, new Date(ctx.now())) },
+  { name: 'retention', intervalMs: 60 * 60_000, run: (ctx) => runSupportRetention(ctx) },
 ];
 
 /** Every pass runs at once, then on its timer. What it returns stops them, and waits for those under way. */

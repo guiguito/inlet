@@ -3429,8 +3429,8 @@ the MCP tool ask for the exact name.
 
 To honour a person's request to delete their data, a project Admin — or a database Admin, for
 the databases they administer — erases an installation ID, a user ID or an email address across a project's
-crash, feedback, analytics, config and email databases (Foundations FD-033, UX Analytics AN-183 to AN-185,
-Crash Reports CR-047, Feedback Collection FR-064A, Remote Config RC-100, Email EM-145 and EM-146). It works whether or not the deployment
+crash, feedback, analytics, config, email and support databases (Foundations FD-033, UX Analytics AN-183 to AN-185,
+Crash Reports CR-047, Feedback Collection FR-064A, Remote Config RC-100, Email EM-145 and EM-146, Customer Support SU-142). It works whether or not the deployment
 runs the analytics event store. The project's secret key may do it too (project Admin
 authority); a publishable key may not.
 
@@ -3439,7 +3439,7 @@ POST /v1/projects/{projectId}/erasures/preview   {kind, id}
 POST /v1/projects/{projectId}/erasures           {kind, id, confirm, databases}
 ```
 
-`kind` is `installation` (a UUID, any letter case), `user` or `address` (any letter case). An address is looked for in email databases only, and an installation in every other type. First the preview:
+`kind` is `installation` (a UUID, any letter case), `user` or `address` (any letter case). An address is looked for in email and support databases only, and an installation in every type but email. First the preview:
 
 ```json
 {
@@ -3489,6 +3489,9 @@ POST /v1/projects/{projectId}/erasures           {kind, id, confirm, databases}
 - **In an email database** the counts are `contacts`, `messages` (which stay in the reports and name nobody), `suppressions`, `webhookDeliveries` and `importFiles`. The erasure takes the contact with the user ID or the address,
   or the one who had the address before, which `note` then says; without a contact, the messages sent to the address. For an address the preview has `userIds`, those of its contacts: erase each as `kind: "user"` for the other databases.
   What the person left or was suppressed for survives as a keyed hash ([EMAIL.md](EMAIL.md#forgetting-a-person)). An address Inlet cannot read answers `400 invalid_email_address`.
+- **In a support database** the counts are `conversations`, `images`, `devices` and `blocks`, and for a user ID `claimedConversations`: those that give the ID without a proof, which somebody else may have written. Conversations go whole:
+  those of whoever has the user ID, proven or claimed, those that carry the installation ID, or those whose person gave the address, or had it given by your backend. Their devices end, and a client that still has the secret of one is answered `participant_invalid`.
+  A device that also wrote conversations without the ID keeps those, and `note` gives their numbers. A block still holds, as `erased:` and a keyed hash, without its note. A user token issued before stays valid for its time, 24 hours at most, as that of a new person with an empty list.
 - **The erasure** needs `confirm`, the same ID or address exactly (`400 confirmation_mismatch`), and
   `databases`, the IDs to erase in, each one you administer in this project (`403 forbidden`
   otherwise). It answers what it deleted per database, with `erasureId`, the erasure's record (actor, time, kind and counts, never the ID). Crash reports and submissions are gone

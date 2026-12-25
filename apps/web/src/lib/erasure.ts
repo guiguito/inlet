@@ -1,9 +1,9 @@
 import { request } from '@/lib/api';
 
-/** The project's erasure (Foundations FD-033, UX Analytics AN-183 to AN-185, Remote Config RC-100, Email EM-145) and the event export (AN-210), as the API answers them. */
+/** The project's erasure (Foundations FD-033, UX Analytics AN-183 to AN-185, Remote Config RC-100, Email EM-145, Customer Support SU-142) and the event export (AN-210), as the API answers them. */
 
 export type ErasureKind = 'installation' | 'user' | 'address';
-export type ErasureDatabaseType = 'crash' | 'feedback' | 'analytics' | 'config' | 'email';
+export type ErasureDatabaseType = 'crash' | 'feedback' | 'analytics' | 'config' | 'email' | 'support';
 
 export type ErasurePreview = {
   kind: ErasureKind;

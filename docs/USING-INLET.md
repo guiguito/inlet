@@ -1454,11 +1454,11 @@ not a member of the project.
    database's **Users**, or read it on a crash report or a submission. Without analytics, the
    crash and feedback screens filter by user ID too.
 2. **Preview.** Choose **User ID**, **Installation ID** or **Email address**, paste it and choose **Preview**. It
-   lists every crash, feedback, analytics, config and email database of the project that you administer,
+   lists every crash, feedback, analytics, config, email and support database of the project that you administer,
    with what the erasure would delete in each: crash reports, the user's place in each crash group's
    affected users, submissions and their screenshots, analytics events and installations, and
-   the config rules that name the ID in the draft and across the versions, and in an email database the contact
-   and their messages. An address is looked for in email databases only: when its contact has a user ID, the panel
+   the config rules that name the ID in the draft and across the versions, in an email database the contact
+   and their messages, and in a support database their conversations. An address is looked for in email and support databases only: when its contact has a user ID, the panel
    offers to preview that ID in the other databases.
 3. **Select** the databases to erase in, **type the ID** again, and choose **Erase**. The panel
    shows what each database lost.
@@ -1490,6 +1490,10 @@ What it does:
   imported files. Messages stay in the reports without an address, and what the person unsubscribed from is
   remembered as a code that names nobody, so that an import cannot subscribe them again
   ([EMAIL.md](EMAIL.md#forgetting-a-person)). The dialog that deletes a contact opens this erasure too.
+- **In a support database** whole conversations go, with their images. By user ID, the preview counts apart those that
+  only claim it: anybody can type an ID, so somebody else may have written them, and they go too. When the same device
+  also wrote conversations without the ID, the preview gives their numbers, and they stay: delete by hand what is this
+  person's. Somebody you blocked stays blocked, by a code that names nobody.
 - **Each erasure is recorded** with who did it, when and what it deleted in each database, never
   the ID or the address itself.
 

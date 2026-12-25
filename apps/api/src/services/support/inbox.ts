@@ -101,6 +101,17 @@ function narrowed({ tag, assigneeId, channel, priority, state, language, appVers
   );
 }
 
+/** What a view and its filter select, for an export too. `filter.tag` is an ID. */
+export const selected = (databaseId: string, reader: string | null, filter: InboxFilter): SQL => and(inView(filter.view, databaseId, reader), narrowed(filter))!;
+
+/** Of a tag given by its ID or its name: one that does not exist selects nothing. */
+export async function tagIdOf(db: Db, databaseId: string, tag: string | undefined): Promise<string | undefined> {
+  if (tag === undefined) return undefined;
+  const t = supportTags;
+  const [found] = await db.select({ id: t.id }).from(t).where(and(eq(t.supportDatabaseId, databaseId), or(eq(t.id, tag), eq(t.nameKey, tagKey(tag)))));
+  return found?.id ?? '';
+}
+
 /** The conversations of a page and one more, each with the time it is placed by. `filter.tag` is an ID. */
 export function pageSql(databaseId: string, reader: string | null, filter: InboxFilter, page: Page): SQL {
   const { at, longest } = VIEWS[filter.view];
@@ -114,7 +125,7 @@ export function pageSql(databaseId: string, reader: string | null, filter: Inbox
   }
   return sql`
     select ${c.id} as id, ${at}::text as at from ${c}
-     where ${and(inView(filter.view, databaseId, reader), narrowed(filter), after)}
+     where ${and(selected(databaseId, reader, filter), after)}
      order by ${longest ? sql`${at}, ${c.id}` : sql`${at} desc, ${c.id} desc`} limit ${page.limit + 1}`;
 }
 
@@ -221,12 +232,7 @@ async function shown(ctx: AppContext, reader: string | null, query: SQL, limit: 
 
 export async function listConversations(ctx: AppContext, { database }: SupportDatabaseAccess, reader: string | null, filter: InboxFilter, page: Page): Promise<{ conversations: ConversationRowView[]; counts: Record<SupportView, number>; nextCursor: string | null }> {
   if (reader === null && (filter.view === 'mine' || filter.view === 'mentions')) throw apiError('insufficient_scope', 'Mine and Mentions are those of a signed-in member. An API key has neither.');
-  let { tag } = filter;
-  if (tag !== undefined) {
-    const t = supportTags;
-    const [found] = await ctx.db.select({ id: t.id }).from(t).where(and(eq(t.supportDatabaseId, database.id), or(eq(t.id, tag), eq(t.nameKey, tagKey(tag)))));
-    tag = found?.id ?? '';
-  }
+  const tag = await tagIdOf(ctx.db, database.id, filter.tag);
   const listed = await shown(ctx, reader, pageSql(database.id, reader, { ...filter, tag }, page), page.limit);
   return { ...listed, counts: await countViews(ctx, database.id, reader) };
 }

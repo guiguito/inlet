@@ -279,9 +279,9 @@ and not `covered` when it begins before the oldest event kept; the summary divid
 whose period has ended and is covered.
 
 To honour a request to delete someone's data, `preview_erasure` lists, for an installation ID,
-a user ID or an email address, what erasing it would delete in every crash, feedback, analytics, config and email database of the
+a user ID or an email address, what erasing it would delete in every crash, feedback, analytics, config, email and support database of the
 key's project (it has project Admin authority), and `erase_identity` deletes it in the databases
-it names, the ID repeated as `confirm`. An address is looked for in email databases only, and `userIds` of its preview
+it names, the ID repeated as `confirm`. An address is looked for in email and support databases only, and `userIds` of its preview
 says whom to erase in the others. It matches the identity fields only, never an ID in
 `clientContext` or params; a user ID takes with it, in each analytics database, its server
 installation and the installations on which it is the only user ever seen, with their crash

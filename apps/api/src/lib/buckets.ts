@@ -95,6 +95,11 @@ export class BucketedCounters {
     });
   }
 
+  /** Of somebody who is to leave no trace. */
+  forget(key: string): void {
+    this.entries.delete(key);
+  }
+
   clear(): void {
     this.entries.clear();
     this.lastSweep = -1;

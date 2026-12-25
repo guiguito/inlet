@@ -127,7 +127,7 @@ describe('erasing a person from email databases', () => {
     const figures = await counters();
 
     const looked = await preview('address', now.toUpperCase());
-    expect(looked).toMatchObject({ kind: 'address', id: 'ADA.LOVELACE@example.com', userIds: [user], notice: expect.stringContaining('email databases only'), limits: expect.stringContaining('mail provider') });
+    expect(looked).toMatchObject({ kind: 'address', id: 'ADA.LOVELACE@example.com', userIds: [user], notice: expect.stringContaining('email and support databases only'), limits: expect.stringContaining('mail provider') });
     const [counted] = looked.databases;
     expect(counted).toMatchObject({ type: 'email', id, name: 'Harbour', status: 'counted' });
     const answer = await erase('address', now);

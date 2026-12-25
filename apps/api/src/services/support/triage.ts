@@ -8,8 +8,8 @@ import type { Principal, SupportDatabaseAccess } from '../access.js';
 import { actorOf } from '../config-databases.js';
 import { invalidField } from '../email/databases.js';
 import { recordSupportActivity } from './activity.js';
-import { forgetOwnerAnswers, personSees, type Owner } from './live.js';
-import { deviceOwner, userOwner } from './proof.js';
+import { forgetDatabaseAnswers, forgetOwnerAnswers, personSees, type Owner } from './live.js';
+import { blockValues, deviceOwner, isErasedBlock, userOwner } from './proof.js';
 import { appendActivity, applyCause, databaseNotFound, lockConversation, lockForDeletion, requireRoom, shareDatabase, updateConversation, type Actor } from './timeline.js';
 
 /** What the team decides about conversations and people: blocks, Filtered (SU-041, SU-063, SU-064), and deletion. What it changes in one is in changes.ts, and merging in merge.ts. */
@@ -21,12 +21,12 @@ export const conversationActor = (principal: Principal): Actor => (principal.kin
 
 // --- Blocks (SU-064) -----------------------------------------------------------------------------
 
-/** As a condition of a query. An owner is a device with its secret or a proven user ID, never a claimed one. */
-export const blockedSql = (owner: Owner) => sql<boolean>`exists (select 1 from support_blocks where support_database_id = ${owner.databaseId} and kind = ${owner.kind} and value = ${owner.id})`;
+/** As a condition of a query, with the `blockValues` of the owner: a device with its secret or a proven user ID, never a claimed one. */
+export const blockedSql = (owner: Owner, values: string[]) => sql<boolean>`exists (select 1 from support_blocks where support_database_id = ${owner.databaseId} and kind = ${owner.kind} and value = any(${sql.param(values)}::text[]))`;
 
 /** Asked when they write, and not when they read: they keep what they have. */
 export async function isBlocked(tx: Db, owner: Owner): Promise<boolean> {
-  const { rows } = await tx.execute<{ blocked: boolean }>(sql`select ${blockedSql(owner)} as blocked`);
+  const { rows } = await tx.execute<{ blocked: boolean }>(sql`select ${blockedSql(owner, await blockValues(tx, owner.databaseId, owner.id))} as blocked`);
   return rows[0]!.blocked;
 }
 
@@ -59,7 +59,8 @@ export async function blockSender(ctx: AppContext, databaseId: string, principal
       }
       // One at a time, for the count. After the device, as an opening takes them.
       await tx.select({ id: supportDatabases.id }).from(supportDatabases).where(eq(supportDatabases.id, databaseId)).for('no key update');
-      const find = async () => (await tx.select().from(b).where(and(eq(b.supportDatabaseId, databaseId), eq(b.kind, kind), eq(b.value, value))))[0];
+      const values = await blockValues(tx, databaseId, value);
+      const find = async () => (await tx.select().from(b).where(and(eq(b.supportDatabaseId, databaseId), eq(b.kind, kind), inArray(b.value, values))))[0];
       const there = await find();
       if (there) return there;
       if ((await tx.$count(b, eq(b.supportDatabaseId, databaseId))) >= max) {
@@ -87,16 +88,17 @@ export async function blockSender(ctx: AppContext, databaseId: string, principal
 }
 
 export async function unblock(ctx: AppContext, databaseId: string, principal: Principal, id: string): Promise<void> {
-  let owner: Owner | null = null;
+  let lifted: SupportBlockRow | undefined;
   try {
     await ctx.db.transaction(async (tx) => {
       const [block] = await tx.delete(b).where(and(eq(b.id, id), eq(b.supportDatabaseId, databaseId))).returning();
       if (!block) throw apiError('not_found', 'That block does not exist, or was lifted.');
-      owner = ownerOfBlock(block);
+      lifted = block;
       await recordSupportActivity(tx, { databaseId, kind: 'sender_unblocked', principal, subjectId: id, details: { kind: block.kind } });
     });
   } finally {
-    if (owner) forgetOwnerAnswers(owner);
+    // Whose an erased one was is not known any more.
+    if (lifted) isErasedBlock(lifted.value) ? forgetDatabaseAnswers(databaseId) : forgetOwnerAnswers(ownerOfBlock(lifted));
   }
 }
 
@@ -183,21 +185,34 @@ export async function deleteWhole(
   conversationId: string,
   first: (tx: Db, conversation: SupportConversationRow) => Promise<boolean> = async () => true,
 ): Promise<boolean> {
-  const owners: Owner[] = [];
+  let deleted: Deleted | null = null;
   try {
     return await ctx.db.transaction(async (tx) => {
-      const locked = await lockForDeletion(tx, databaseId, conversationId);
-      if (!locked || !(await first(tx, locked.conversation))) return false;
-      owners.push(...(await readersOf(tx, databaseId, locked.ids)));
-      await tx.execute(sql`
-        insert into storage_purge_queue (storage_key)
-        select a.storage_key from support_attachments a join support_entries e on e.id = a.entry_id where ${inArray(sql`e.conversation_id`, locked.ids)}`);
-      await tx.delete(c).where(inArray(c.id, locked.ids));
-      return true;
+      deleted = await deleteWholeIn(tx, databaseId, conversationId, first);
+      return deleted !== null;
     });
   } finally {
-    personSees(owners, conversationId);
+    personSees((deleted as Deleted | null)?.owners ?? [], conversationId);
   }
+}
+
+/** Who could read it, and the files it had, which are queued already. */
+type Deleted = { owners: Owner[]; storageKeys: string[] };
+
+/**
+ * The same in a transaction the caller has, and null for false: an erasure is one with its record (erasure.ts), and
+ * holds every conversation it deletes. Nobody else waits with one in hand for another, so it waits for nobody in a circle.
+ * The caller tells the owners once it has committed.
+ */
+export async function deleteWholeIn(tx: Db, databaseId: string, conversationId: string, first: (tx: Db, conversation: SupportConversationRow) => Promise<boolean> = async () => true): Promise<Deleted | null> {
+  const locked = await lockForDeletion(tx, databaseId, conversationId);
+  if (!locked || !(await first(tx, locked.conversation))) return null;
+  const owners = await readersOf(tx, databaseId, locked.ids);
+  const { rows } = await tx.execute<{ storage_key: string }>(sql`
+    insert into storage_purge_queue (storage_key)
+    select a.storage_key from support_attachments a join support_entries e on e.id = a.entry_id where ${inArray(sql`e.conversation_id`, locked.ids)} returning storage_key`);
+  await tx.delete(c).where(inArray(c.id, locked.ids));
+  return { owners, storageKeys: rows.map((row) => row.storage_key) };
 }
 
 /** SU-018: by an Admin, who repeats its number. One that was merged is deleted with the conversation it is in now, and not by its own ID. */

@@ -8,7 +8,7 @@ import { actorOf } from '../config-databases.js';
 import { SUPPORT_SLACK_HEADINGS } from '../support-slack-message.js';
 
 /** The activity log of a support database (SU-134). Every piece adds the kinds of what it records. */
-export const SUPPORT_ACTIVITY_KINDS = ['settings_changed', 'key_replies_changed', 'member_invited', 'sender_blocked', 'sender_unblocked', 'conversation_deleted', 'conversations_unassigned', 'conversations_assigned', 'notifications_changed', 'conversations_held', 'replies_proposed', 'tag_deleted', 'saved_reply_deleted'] as const;
+export const SUPPORT_ACTIVITY_KINDS = ['settings_changed', 'key_replies_changed', 'member_invited', 'sender_blocked', 'sender_unblocked', 'conversation_deleted', 'conversations_unassigned', 'conversations_assigned', 'notifications_changed', 'conversations_held', 'replies_proposed', 'tag_deleted', 'saved_reply_deleted', 'conversations_exported', 'person_exported', 'person_erased'] as const;
 
 export type SupportActivityKind = (typeof SUPPORT_ACTIVITY_KINDS)[number];
 
@@ -116,5 +116,8 @@ export function supportActivityWords(kind: SupportActivityKind, details: Facts):
     case 'replies_proposed': return 'Replies were proposed, and wait for a member.';
     case 'tag_deleted': return `A tag was deleted, and taken from ${some(details.conversations, 'conversation')}.`;
     case 'saved_reply_deleted': return 'A saved reply was deleted.';
+    case 'conversations_exported': return `Conversations were exported${typeof details.format === 'string' ? ` as ${details.format.toUpperCase()}` : ''}.`;
+    case 'person_exported': return 'The conversations of one person were exported.';
+    case 'person_erased': return `A person was erased, with ${some(details.conversations, 'conversation')}.`;
   }
 }

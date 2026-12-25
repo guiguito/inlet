@@ -35,12 +35,17 @@ const UNITS: Record<string, [string, string?]> = {
   suppressions: ['suppression'],
   webhookDeliveries: ['webhook delivery', 'webhook deliveries'],
   importFiles: ['imported file'],
+  conversations: ['conversation'],
+  claimedConversations: ['conversation that only claims the ID', 'conversations that only claim the ID'],
+  images: ['image'],
+  devices: ['device'],
+  blocks: ['block'],
 };
-const TYPE_LABELS = { crash: 'Crash', feedback: 'Feedback', analytics: 'Analytics', config: 'Config', email: 'Email' } as const;
+const TYPE_LABELS = { crash: 'Crash', feedback: 'Feedback', analytics: 'Analytics', config: 'Config', email: 'Email', support: 'Support' } as const;
 const KINDS: Record<ErasureKind, { name: string; field: string }> = { user: { name: 'User ID', field: 'ID' }, installation: { name: 'Installation ID', field: 'ID' }, address: { name: 'Email address', field: 'Address' } };
 
 export const ERASE_PURPOSE =
-  'To honour a person’s request to delete their data: deletes the crash reports, feedback submissions and analytics events carrying their ID, removes it from the config rules that name it, and in email databases deletes the contact, by user ID or address. Only in the databases you select and administer.';
+  'To honour a person’s request to delete their data: deletes the crash reports, feedback submissions and analytics events carrying their ID, removes it from the config rules that name it, in email databases deletes the contact, by user ID or address, and in support databases deletes their conversations. Only in the databases you select and administer.';
 
 /** RC-100, RC-044: said under the preview when it lists a config database. */
 export const CONFIG_ERASURE_NOTE =
@@ -216,7 +221,7 @@ export function ErasePanel({
                 ))}
               </TableBody>
             </Table>
-            {preview.databases.length === 0 ? <p className="text-sm text-muted-foreground">{preview.kind === 'address' ? 'You administer no email database of this project, and an address is looked for in no other.' : 'You administer no database of this project where it could be.'}</p> : null}
+            {preview.databases.length === 0 ? <p className="text-sm text-muted-foreground">{preview.kind === 'address' ? 'You administer no email or support database of this project, and an address is looked for in no other.' : 'You administer no database of this project where it could be.'}</p> : null}
             {preview.databases.some((database) => database.type === 'config') ? <p className="text-sm text-muted-foreground">{CONFIG_ERASURE_NOTE}</p> : null}
             <p className="text-sm text-muted-foreground">{preview.limits}</p>
             {offer}

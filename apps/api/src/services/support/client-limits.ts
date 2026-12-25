@@ -75,6 +75,11 @@ export function moveClientLimits(fromKey: string, toKey: string, now: number): v
 
 const addressIn = (databaseId: string, address: string) => `${databaseId}\0${addressKey(address)}`;
 
+/** SU-142: the key holds their user ID. */
+export function forgetClientLimits(ownerKey: string): void {
+  for (const { counters } of Object.values(own)) counters.forget(ownerKey);
+}
+
 /** Milliseconds until a conversation opened without a token would reach the inbox. */
 function holdMs(databaseId: string, address: string | null, limits: OperatorLimits, now: number): number {
   return Math.max(

@@ -339,6 +339,9 @@ describe('the library of a support database', () => {
         replies_proposed: [{}, 'Replies were proposed, and wait for a member.'],
         tag_deleted: [{ conversations: 100_000 }, 'A tag was deleted, and taken from 100,000 conversations.'],
         saved_reply_deleted: [{}, 'A saved reply was deleted.'],
+        conversations_exported: [{ format: 'csv' }, 'Conversations were exported as CSV.'],
+        person_exported: [{}, 'The conversations of one person were exported.'],
+        person_erased: [{ conversations: 2 }, 'A person was erased, with 2 conversations.'],
       };
       for (const kind of SUPPORT_ACTIVITY_KINDS) {
         expect(supportActivityWords(kind, examples[kind][0])).toBe(examples[kind][1]);
