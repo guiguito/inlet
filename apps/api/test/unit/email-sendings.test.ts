@@ -153,7 +153,7 @@ describe('states (EM-217)', () => {
 describe('the draft of a sending', () => {
   it('an empty one parses, with every default', () => {
     expect(sendingDraftSchema.parse({})).toEqual({
-      name: '', content: {}, test: null, stream: 'marketing', listId: null, senderId: null, brandId: null,
+      name: '', content: {}, test: null, stream: 'marketing', listId: null, senderId: null, senderName: null, brandId: null,
       audience: { tags: [], exclude: { lists: [], segments: [], tags: [], sendings: [], imports: [], domains: [] } },
       plan: null, skipFirstTenth: false, holdoutPercent: 0, goal: null, tracking: null, guard: null,
       links: { on: true, source: 'inlet', medium: 'email', campaign: null }, capExempt: false, public: true,

@@ -176,6 +176,11 @@ function sentence({ kind, details: d }: ActivityEntry, subject?: string): string
     case 'sending_finished': return `${titled} is over: ${pluralize(n(d.accepted), 'message')} accepted${n(d.unknown) > 0 ? `, ${n(d.unknown).toLocaleString()} unknown` : ''}.`;
     case 'sending_failed': return `${titled} failed: no message was accepted.`;
     case 'sending_held': return `${titled} is held${HELD[t(d.reason)] ? `: ${HELD[t(d.reason)]}` : ''}.`;
+    case 'variant_chosen': {
+      const version = `Version ${t(d.winner).toUpperCase()}`;
+      const of = subject ?? 'a sending';
+      return d.by === 'person' ? `${version} of ${of} was chosen for the others.` : d.by === 'rule' ? `${version} of ${of} did better in its test, and goes to the others.` : `Not enough people to tell the two versions of ${of} apart: version A goes to the others.`;
+    }
     case 'wave_released': return `Wave ${n(d.wave)} of ${subject ?? 'a sending'} was released to ${pluralize(n(d.people), 'person', 'people')}.`;
     default: return `${kind.replaceAll('_', ' ').replace(/^./, (first) => first.toUpperCase())}.`;
   }

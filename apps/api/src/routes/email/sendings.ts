@@ -8,11 +8,12 @@ import { requireEmailDatabase } from '../../services/access.js';
 import { readMarkdown } from '../../services/email/content.js';
 import { FOLLOW_UPS, followUp, retryFailures } from '../../services/email/follow-ups.js';
 import { DELIVERY_CHECKS } from '../../services/email/preflight.js';
-import { confirmHeld, hold, pause, preflightOf, release, resume, schedule, sendNow, stop, unschedule, updateScheduled, versionCounted } from '../../services/email/sending-acts.js';
+import { chooseVariant, confirmHeld, hold, pause, preflightOf, release, resume, schedule, sendNow, stop, unschedule, updateScheduled, versionCounted } from '../../services/email/sending-acts.js';
 import { findSending, type SendingRow } from '../../services/email/sending-states.js';
 import { readSending } from '../../services/email/sendings.js';
 import { PROMOTES_NOTHING } from '../../services/email/sending-to-many.js';
 import { sendTest, TEST_RECIPIENTS_MAX, testOfSending } from '../../services/email/test-messages.js';
+import { TEST_FIGURES } from '../../services/email/variants.js';
 import { requireManagementPrincipal } from '../../services/principal.js';
 import { databaseIdParam, errorsFor } from '../schemas.js';
 import { bodyAsSchema, contentBodySchema, contentSchemaOut, presentContent } from './content.js';
@@ -28,6 +29,11 @@ const guardPause = z.object({
 });
 const judged = z.object({ ...measured, minimum: z.int().describe('Fewer pause nothing.') });
 const grouped = z.object({ count: z.int().describe('Who reached the goal.'), of: z.int() });
+const variantShare = z.object({ count: z.int(), of: z.int() });
+const variantFigures = z.object(Object.fromEntries(TEST_FIGURES.map((name) => [name, z.int()])) as Record<(typeof TEST_FIGURES)[number], z.ZodInt>);
+const variantComparison = z.object({
+  a: variantShare, b: variantShare, difference: z.number().nullable().describe('B minus A, with its 95% interval. Null below 30 people for either.'), low: z.number().nullable(), high: z.number().nullable(), clear: z.boolean().nullable().describe('False: not enough people to tell.'),
+});
 export const sendingStateSchema = z.enum(SENDING_STATES);
 
 const summaryShape = {
@@ -56,13 +62,13 @@ const summaryShape = {
 export const sendingSummarySchema = z.object(summaryShape);
 export const sendingSchema = z.object({
   ...summaryShape,
-  draft: z.looseObject({ name: z.string(), content: contentSchemaOut, stream: z.enum(['marketing', 'service']), listId: z.string().nullable(), senderId: z.string().nullable(), brandId: z.string().nullable() }).describe('What is written, in the shape that a save takes.'),
+  draft: z.looseObject({ name: z.string(), content: contentSchemaOut, stream: z.enum(['marketing', 'service']), listId: z.string().nullable(), senderId: z.string().nullable(), senderName: z.string().nullable().optional().describe('In place of the name of the sender.'), brandId: z.string().nullable() }).describe('What is written, in the shape that a save takes.'),
   updateAvailable: z.boolean().describe('EM-453: the brand, the sender or the layout changed since it was scheduled. It leaves as it was until it is updated.'),
   followUps: z.int().describe('EM-218: how many follow it, those that follow these included. They are deleted with it.'),
   waves: z.array(z.object({ number: z.int(), people: z.int(), releasedBy: actor.describe('Null: by itself.'), releasedAt: z.date(), handedOverAt: z.date().nullable().describe('When its last message was attempted.'),
     figures: z.object({ accepted: z.int(), delivered: z.int(), bouncedHard: z.int(), bouncedSoft: z.int(), complained: z.int(), failed: z.int(), unknown: z.int(), skippedFrequencyCap: z.int().describe('EM-622: they had received enough. A follow-up of `capped` is for them.'), trackedClicked: z.int().describe('People, of those tracked one by one.'), goalReached: z.int() }),
   })),
-  nextWave: z.object({ number: z.int(), people: z.int(), release: z.enum(['by_hand', 'by_itself']), at: z.date().nullable().describe('When it leaves by itself, if the guard finds nothing and at least 80% of the messages accepted were heard of. Null: once the wave before was handed over, or when a person releases it.') }).nullable(),
+  nextWave: z.object({ number: z.int(), people: z.int(), release: z.enum(['by_hand', 'by_itself']), at: z.date().nullable().describe('When it leaves by itself, if the guard finds nothing and at least 80% of the messages accepted were heard of. Null: once the wave before was handed over, when a person releases it, or while it waits for the winner of the test (`test.waiting`).') }).nullable(),
   guard: z.object({ bounces: judged, complaints: judged }).nullable().describe('EM-260: what the guard sees, since a person resumed it if it paused.'),
   goal: z.object({
     reached: z.int().describe('People who did it after their message was accepted, within the window. After, and not because of it: the comparison says that.'),
@@ -73,6 +79,14 @@ export const sendingSchema = z.object({
     }).nullable().describe('EM-626: everybody drawn into each group whose wave was released, delivered or not, from its release. The difference with its 95% interval, null below 30 people in either group. Null without a holdout.'),
     until: z.date().nullable().describe('When the last window ends, as far as is known. Null before the first wave.'), final: z.boolean().describe('Its time is over, and the figures do not change any more.'),
   }).nullable().describe('EM-624 to EM-626. Null without a goal, and until people are drawn.'),
+  test: z.object({
+    size: z.int().describe('The last place of the test, those held out among them included. 0: it rounds to nobody, and everybody receives A.'),
+    waiting: z.boolean().describe('The test is out, and the others wait for the winner: `POST /choose-variant`, or the rule.'),
+    winner: z.enum(['a', 'b']).nullable(), winnerBy: z.enum(['person', 'rule', 'unclear']).nullable().describe('`unclear`: the rule could not tell, and A leaves.'), winnerAt: z.date().nullable(),
+    decidesAt: z.date().nullable().describe('When the rule decides, once the last message of the test has left. Later while too little was heard of them. Null when a person chooses.'), note: z.string().nullable().describe('What to say of a choice that was not clear.'),
+    figures: z.object({ a: variantFigures, b: variantFigures }).describe('Of the test alone: what leaves after the choice is not in them.'),
+    clicks: variantComparison.describe('People who clicked, of those tracked individually whose message was delivered.'), goal: variantComparison.nullable().describe('People who reached the goal after their message, of those delivered. Null without a goal.'),
+  }).nullable().describe('EM-617 to EM-619. Null without a test, and until people are drawn.'),
   news: z.object({ accepted: z.int(), silent: z.int().describe('Neither delivered nor bounced so far.') }).nullable().describe('EM-262: of the messages the guard judges.'),
 });
 
@@ -223,7 +237,7 @@ export function emailSendingRoutes(ctx: AppContext): FastifyPluginAsyncZod {
       {
         schema: {
           tags, summary: 'Release the next wave now',
-          description: `EM-613. ${TO_MANY} Of a size, in people or in percent of everybody it was drawn for, without those held out; and \`confirmRecipientCount\`, the number of people that is, which is never more than remain. \`wave\` is the number of the wave you saw coming: once it is released, by somebody else or by the same request, \`sending_state_conflict\`. The news of the waves before does not hold it back: look at \`guard\` and \`news\` first.`,
+          description: `EM-613. ${TO_MANY} Of a size, in people or in percent of everybody it was drawn for, without those held out; no further than a test of two versions until its winner is chosen; and \`confirmRecipientCount\`, the number of people that is, which is never more than remain. \`wave\` is the number of the wave you saw coming: once it is released, by somebody else or by the same request, \`sending_state_conflict\`. The news of the waves before does not hold it back: look at \`guard\` and \`news\` first.`,
           params,
           body: z.strictObject({ people: z.int().min(1).optional(), percent: z.int().min(1).max(100).optional(), wave: z.int().min(1).describe('`nextWave.number` as you read it.'), confirmRecipientCount: confirmedFields.confirmRecipientCount, promotesNothing })
             .refine(({ people, percent }) => (people === undefined) !== (percent === undefined), { path: ['people'], message: 'Give the size of the wave, in people or in percent.' }),
@@ -233,6 +247,21 @@ export function emailSendingRoutes(ctx: AppContext): FastifyPluginAsyncZod {
       async (request) => {
         const { principal, database } = await access(request);
         return presentSending(ctx, database, await release(ctx, database, principal, request.params.sendingId, request.body));
+      },
+    );
+
+    app.post(
+      `${base}/choose-variant`,
+      {
+        schema: {
+          tags, summary: 'Choose the version that the others receive',
+          description: `EM-618. ${TO_MANY} Once everybody of the test was released, before its rule or without one, and once: a winner does not change. Whoever reads a language that only one version has receives that one. It releases nothing that waits for a person, the guard or a pause; the plan goes on from the test. Of a campaign that is over it is kept for the report.`,
+          params, body: z.object({ winner: z.enum(['a', 'b']), promotesNothing }), response: answers,
+        },
+      },
+      async (request) => {
+        const { principal, database } = await access(request);
+        return presentSending(ctx, database, await chooseVariant(ctx, database, principal, request.params.sendingId, request.body));
       },
     );
 
@@ -276,7 +305,7 @@ export function emailSendingRoutes(ctx: AppContext): FastifyPluginAsyncZod {
       {
         schema: {
           tags, summary: 'Write to whoever it left',
-          description: 'EM-218. Creator or Admin. Once it is over: a draft with the same content, linked to it, for `capped`, those over the frequency cap; `joined_since`, those who joined the list since; `not_released`, those it was stopped before; or `not_received`, those whose message failed or is `unknown`, the last with `mayReceiveTwice: true`. Nobody that it or another of its follow-ups was for is among them. It is checked, counted and sent as any other. `excludeCause` leaves out the imports and the domains that the guard named (EM-263).',
+          description: 'EM-218. Creator or Admin. Once it is over: a draft with the same content, linked to it, or, of a test, with the version that won, A when none was chosen; for `capped`, those over the frequency cap; `joined_since`, those who joined the list since; `not_released`, those it was stopped before; or `not_received`, those whose message failed or is `unknown`, the last with `mayReceiveTwice: true`. Nobody that it or another of its follow-ups was for is among them. It is checked, counted and sent as any other. `excludeCause` leaves out the imports and the domains that the guard named (EM-263).',
           params, body: z.object({ what: z.enum(FOLLOW_UPS), mayReceiveTwice: z.boolean().optional(), excludeCause: z.boolean().optional() }), response: { 201: sendingSchema, ...errorsFor(400, 401, 403, 404, 409, 503) },
         },
       },

@@ -3216,12 +3216,13 @@ POST   …/sendings/{sendingId}/resume           {}
 POST   …/sendings/{sendingId}/stop
 POST   …/sendings/{sendingId}/release          {people | percent, wave, confirmRecipientCount}: the next wave now
 POST   …/sendings/{sendingId}/hold             the next wave waits for a person
+POST   …/sendings/{sendingId}/choose-variant   {winner: "a" | "b"}: of a test of two versions, once all of it was released
 POST   …/sendings/{sendingId}/retry-failures   {confirmRecipientCount, mayReceiveTwice?} → the campaign, with retried: {queued, contentRemoved, unknown, beingRepeated}
 POST   …/sendings/{sendingId}/follow-up        {what: "capped" | "joined_since" | "not_released" | "not_received", mayReceiveTwice?, excludeCause?} → 201 a draft
 ```
 
 A `sendingId` is the ID of a campaign. Every act answers the campaign as it now is. A draft has `name`, `content`, `test`, `stream`
-(`marketing` or `service`), `listId`, `senderId`, `brandId`, `audience`, `plan`, `skipFirstTenth`, `holdoutPercent`, `goal`, `tracking`,
+(`marketing` or `service`), `listId`, `senderId`, `senderName` (in place of the sender's own), `brandId`, `audience`, `plan`, `skipFirstTenth`, `holdoutPercent`, `goal`, `tracking`,
 `guard`, `links`, `capExempt` and `public`. A save replaces each field it names whole.
 
 **Whoever is over the frequency cap** is in `leftOut.frequency_cap` and not in `recipients`. For one you are about to schedule, give pre-flight `at`, its time: `schedule` counts who the cap leaves then. `capExempt: true` is for a signed-in Admin to set, before it starts (`403` otherwise), and no copy keeps it.
@@ -3234,11 +3235,15 @@ key does it only while key sending is on (`403 key_sending_disabled`). One on th
 `403 insufficient_scope`.
 
 **`409 sending_state_conflict` names the state** when the act is not of it, such as sending one twice. A save to one that has started takes `plan`, `guard` and
-`pausedUntil`, and is refused with each other field in `details`. A test, and a goal on
-an event of an analytics database, are saved, and refused with `validation_failed` when the campaign is sent: they cannot be followed yet.
+`pausedUntil`, and is refused with each other field in `details`. A goal on
+an event of an analytics database is saved, and refused with `validation_failed` when the campaign is sent: it cannot be followed yet.
 
 **A goal** is `{source: "custom", event, param?: {key, operator, value}, windowHours}`, 1 to 2,160 hours and 168 when left out; `operator` is `equals`, `not_equals`, `contains`, `greater` or `less`. Once people are drawn, `goal` has `reached`,
 `delivered`, `share` (of those delivered), `medianMinutes`, `until`, `final` and, with a holdout, `comparison`: `treated` and `heldOut`, each `{count, of}`, with `difference`, `low`, `high` and `clear`, which are null below 30 people in either group. `clear: false`: not enough people to tell.
+
+**A test** is `{what: "subject", b: {subjects: {en: "…"}}}`, `{what: "sender_name", b: {senderName}}` or `{what: "content", b: {content}}`, with `sharePercent` (1 to 100, 20 when left out), `splitPercent` (the share of it that gets A, 10 to 90, 50 when left out) and
+`choose`, `"person"` or `{by: "goal" | "clicks", afterHours: 1 to 168}`. Once people are drawn, `test` has `size`, `waiting`, `winner`, `winnerBy` (`person`, `rule` or `unclear`), `winnerAt`, `decidesAt`, `note`, `figures` of each version, and the comparisons `clicks` and `goal`: `a` and `b`, each
+`{count, of}`, with `difference` (B minus A), `low`, `high` and `clear`. While `waiting`, `nextWave.at` is null and `/release` is `409 sending_state_conflict` with the path `winner`. So is `/choose-variant` before all of the test was released, and once there is a winner.
 
 **A plan** is `{steps, release, everyMinutes}`, whose steps are `{percent}`, `{people}` and last `{rest: true}`, each with a `release` of its own when it has one; or `{warmup: true}`.
 Once people are drawn, the campaign has `waves` with their figures, `nextWave` (`number`, `people`, `release`, `at`), `guard`, what the guard sees beside its limits, and `news`, of how many of the messages accepted nothing was heard.
@@ -3442,7 +3447,7 @@ the list as subject; `import_finished` and `import_failed`, with the import as s
 the webhook as subject and the origin of its address in `details`; `guard_limits_changed` (`details.before` and `.after`); `warmup_started`, `warmup_changed` and
 `warmup_ended`, with the domain as subject, the last by Inlet itself when the plan has reached its end; `restore_released` (`details`: the label, when the backup was last alive, and how many messages became `unknown`);
 `sending_sent`, `sending_scheduled` (`details.at`, and `moved`), `sending_unscheduled`, `sending_updated`, `sending_confirmed`, `sending_paused` (`details.by`, `until`), `sending_resumed` and `sending_stopped`,
-and by Inlet itself `sending_held` (`details.reason`, with the checks or both numbers), `wave_released` (`details.wave`, `people`), `sending_finished` and `sending_failed`, with the campaign as subject. A transactional message has no
+and by Inlet itself `sending_held` (`details.reason`, with the checks or both numbers), `wave_released` (`details.wave`, `people`), `variant_chosen` (`details.winner`, and `by`: `rule` or `unclear`, with what the rule compared; a person's has `person`), `sending_finished` and `sending_failed`, with the campaign as subject. A transactional message has no
 entry: the message log has it, with who caused it. No entry holds an address. It is kept for the life
 of the database.
 

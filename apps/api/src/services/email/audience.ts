@@ -156,6 +156,8 @@ export type AudienceCount = {
   leftOut: LeftOut;
   /** Who may receive it by the language they read, and the edition they get. Those held out are among them, since nobody is drawn yet. */
   languages: { language: string; people: number; edition: string }[];
+  /** EM-251: how many of those of each language agreed to be tracked individually. */
+  agreed: Record<string, number>;
   /** By merge tag without a fallback, how many of them have nothing to put there. */
   emptyValues: Record<string, number>;
 };
@@ -193,9 +195,9 @@ export async function countAudience(ctx: AppContext, database: EmailDatabaseRow,
     const capped = await cappedSql(tx, database, draft, follows.newsletterId, sql`${emailContacts.id}`, new Date(Math.max(ctx.now(), at?.getTime() ?? 0)));
     const editions = await unprotected(ctx, tx, database, draft);
     const refs = [...new Set([...editions.values()].flatMap((all) => [...all]))].flatMap((ref) => (columnOf(ref) ? [{ ref, column: columnOf(ref)! }] : []));
-    const { rows } = await tx.execute<{ language: string; refusal: string | null; capped: boolean; people: number; empty: number[] }>(sql`
-      select language, refusal, refusal is null and capped as capped, count(*)::int as people, array[${sql.join(refs.map((_, i) => sql`count(*) filter (where ${sql.identifier(`empty_${i}`)})::int`), sql`, `)}]::int[] as empty from (
-        select coalesce(${emailContacts.language}, ${database.defaultLanguage}::text) as language, ${refusalOf(database.id, draft.stream, draft.listId)} as refusal, ${capped} as capped
+    const { rows } = await tx.execute<{ language: string; refusal: string | null; capped: boolean; people: number; agreed: number; empty: number[] }>(sql`
+      select language, refusal, refusal is null and capped as capped, count(*)::int as people, count(*) filter (where agreed)::int as agreed, array[${sql.join(refs.map((_, i) => sql`count(*) filter (where ${sql.identifier(`empty_${i}`)})::int`), sql`, `)}]::int[] as empty from (
+        select coalesce(${emailContacts.language}, ${database.defaultLanguage}::text) as language, ${refusalOf(database.id, draft.stream, draft.listId)} as refusal, ${capped} as capped, ${emailContacts.trackingChoice} = 'granted' as agreed
           ${sql.join(refs.map(({ column }, i) => sql`, coalesce(${column}, '') = '' as ${sql.identifier(`empty_${i}`)}`))}
         from email_contacts where ${condition}) matched
       group by 1, 2, 3`);
@@ -203,8 +205,9 @@ export async function countAudience(ctx: AppContext, database: EmailDatabaseRow,
     const leftOut: LeftOut = { suppressed: 0, not_subscribed: 0, marketing_paused: 0, contact_deleted: 0, frequency_cap: 0, held_out: 0 };
     const languages = new Map<string, number>();
     const emptyValues: Record<string, number> = {};
+    const agreed: Record<string, number> = {};
     let [matched, eligible] = [0, 0];
-    for (const { language, refusal, capped: over, people, empty } of rows) {
+    for (const { language, refusal, capped: over, people, agreed: tracked, empty } of rows) {
       matched += people;
       const why = readRefusal(refusal);
       if (why) {
@@ -217,6 +220,7 @@ export async function countAudience(ctx: AppContext, database: EmailDatabaseRow,
       }
       eligible += people;
       languages.set(language, people);
+      agreed[language] = tracked;
       const read = editions.get(resolveLanguage(language, [...editions.keys()], database.defaultLanguage));
       refs.forEach(({ ref }, i) => {
         if (read?.has(ref) && empty[i]! > 0) emptyValues[ref] = (emptyValues[ref] ?? 0) + empty[i]!;
@@ -228,6 +232,7 @@ export async function countAudience(ctx: AppContext, database: EmailDatabaseRow,
       matched,
       leftOut,
       languages: [...languages].map(([language, people]) => ({ language, people, edition: resolveLanguage(language, [...editions.keys()], database.defaultLanguage) })).sort((a, b) => b.people - a.people || (a.language < b.language ? -1 : 1)),
+      agreed,
       emptyValues,
     };
   });

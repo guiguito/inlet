@@ -16,6 +16,7 @@ import { backToDraft, clearDraw, findSending, freezeSending, goesOnHeld, moveSen
 import { assertMaySend, assertMaySendToMany, assertRecipientCount, SENDINGS_PAGE } from './sending-to-many.js';
 import { nudgeSendings } from './sending-runner.js';
 import { assertLater, keepChanges, staleRevision } from './sendings.js';
+import { setWinner, type Variant } from './variants.js';
 import { assertReleasable, nextWave, receiving, releaseWave } from './waves.js';
 
 /**
@@ -203,6 +204,7 @@ export const release = (ctx: AppContext, database: EmailDatabaseRow, principal: 
     if (sending.stagedAt === null) throw stateConflict(sending, 'release a wave yet: its messages are being made. Try again in a moment');
     const next = await nextWave(tx, sending);
     if (next === null) throw stateConflict(sending, 'release a wave: everybody was released');
+    if (next.waits) throw apiError('sending_state_conflict', `The others wait for the winner of the test of this ${wordOf(sending)}. Choose the version they receive, and then release the wave.`, [{ path: 'winner', code: 'sending_state_conflict', message: 'Choose a or b first.' }]);
     // Whoever presses twice, or on a page that was not read again, does not release the wave after it.
     if (wave !== next.number) throw apiError('sending_state_conflict', `The next wave is now wave ${next.number}: somebody released the one before, or the plan did. Look at it again.`, [{ path: 'wave', code: 'sending_state_conflict', message: String(next.number) }]);
     const size = waveSize(people === undefined ? { percent: percent! } : { people }, receiving(sending), next.left);
@@ -217,6 +219,18 @@ export const hold = (ctx: AppContext, database: EmailDatabaseRow, principal: Pri
   act(ctx, database, principal, id, { what: ['hold', 'be held'], from: ['sending'], activity: 'sending_held' }, async (tx, sending) => {
     if (sending.audienceSize !== null && sending.releasedPlace >= sending.audienceSize) throw stateConflict(sending, 'be held: everybody was released. Pause it');
     return { row: await moveSending(tx, id, ['sending'], WAVE_HELD()), details: { reason: 'wave_held' } };
+  });
+
+/**
+ * EM-618: the version that everybody outside the test receives, chosen by a person before any rule, once the whole test was released. It releases nothing that waits for a
+ * person, the guard or a pause. Of one whose test was of everybody, or that is over, it is kept for its report.
+ */
+export const chooseVariant = (ctx: AppContext, database: EmailDatabaseRow, principal: Principal, id: string, { winner, promotesNothing }: { winner: Variant; promotesNothing?: boolean | undefined }): Promise<SendingRow> =>
+  act(ctx, database, principal, id, { what: ['choose the version for', 'be given a winner'], from: ['sending', 'paused', 'held', 'sent', 'stopped'], sends: { promotesNothing }, activity: 'variant_chosen' }, async (tx, sending) => {
+    if (sending.testSize === 0) throw stateConflict(sending, 'be given a winner: it tests nothing');
+    if (sending.releasedPlace < sending.testSize) throw stateConflict(sending, 'be given a winner yet: some people of its test were not released');
+    if (sending.winner !== null) throw stateConflict(sending, `be given another winner: version ${sending.winner.toUpperCase()} was chosen`);
+    return { row: await setWinner(tx, sending, { winner, by: 'person' }, startedBy(principal)), details: { winner, by: 'person' } };
   });
 
 const goesOn = (ctx: AppContext) => (row: SendingRow): SendingRow => {

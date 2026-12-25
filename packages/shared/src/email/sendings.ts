@@ -285,6 +285,8 @@ const fields = {
   stream: z.enum(['marketing', 'service']),
   listId: reference.nullable(),
   senderId: reference.nullable(),
+  /** In place of the sender's own name. Null: its own. */
+  senderName: line.nullable(),
   brandId: reference.nullable(),
   audience: audienceSchema,
   /** Null: at once, with the first tenth where EM-262 asks. See `planOf`. */
@@ -311,6 +313,7 @@ export const sendingDraftSchema = z.strictObject({
   stream: fields.stream.default('marketing'),
   listId: fields.listId.default(null),
   senderId: fields.senderId.default(null),
+  senderName: fields.senderName.default(null),
   brandId: fields.brandId.default(null),
   audience: fields.audience.prefault({}),
   plan: fields.plan.default(null),

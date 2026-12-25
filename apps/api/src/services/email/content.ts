@@ -94,6 +94,8 @@ export interface CompileWith {
   kind: MessageKind;
   /** Without one, the default sender of the kind's stream. */
   senderId?: string | null | undefined;
+  /** EM-617: in place of the sender's own name, for a follow-up of a test that it won. */
+  senderName?: string | null | undefined;
   /** Without one, the sender's brand, or the look a database starts with. */
   brandId?: string | null | undefined;
   /** In place of `brandId`: a look that is not saved yet, for a preview (EM-425). */
@@ -127,14 +129,14 @@ const senderById = async (db: Db, databaseId: string, id: string): Promise<Sende
 export const senderOfList = async (db: Db, databaseId: string, listSenderId: string | null | undefined): Promise<SenderRow | undefined> =>
   (listSenderId ? await senderById(db, databaseId, listSenderId) : undefined) ?? defaultSender(db, databaseId, 'marketing');
 
-async function loadSender(db: Db, databaseId: string, { kind, senderId, listSenderId }: CompileWith): Promise<Sender & { brandId: string | null }> {
+async function loadSender(db: Db, databaseId: string, { kind, senderId, senderName, listSenderId }: CompileWith): Promise<Sender & { brandId: string | null }> {
   const row = senderId ? await senderById(db, databaseId, senderId) : await defaultSender(db, databaseId, STREAM_OF_KIND[kind]);
   if (!row) throw apiError('not_found', senderId ? 'That sender does not exist.' : 'This email database has no default sender for these messages.');
   // EM-033: a confirmation leaves from the address that its stream has verified, in the name of its list. Not in
   // that of the sample sender, while marketing has none of its own.
   const list = kind === 'confirmation' ? await senderOfList(db, databaseId, listSenderId) : undefined;
   const shown = list && (!list.sample || row.sample) ? list : row;
-  return { name: shown.fromName, address: row.fromAddress, replyTo: shown.replyTo, postalAddress: shown.postalAddress, brandId: shown.brandId };
+  return { name: senderName || shown.fromName, address: row.fromAddress, replyTo: shown.replyTo, postalAddress: shown.postalAddress, brandId: shown.brandId };
 }
 
 /** The sizes of the files of the library a content shows, by the address it shows them at. */

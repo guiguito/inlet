@@ -15,6 +15,7 @@ import { backToDraft, findSending, goesOnHeld, goesOnHeldSql, hasLeft, holdSendi
 import { keepChanges } from './sendings.js';
 import { stageMessages } from './staging.js';
 import { cancelation, changeMessages } from './states.js';
+import { dueWinner, setWinner } from './variants.js';
 import { assertReleasable, handedOver, intervalEnd, nextWave, nextWaveAt, queueWave, releaseWave } from './waves.js';
 
 /**
@@ -150,6 +151,7 @@ export class SendingRunner {
         if (all && sending.state === 'sending' && (await this.end(sending))) return true;
         if (await this.guard(found)) return true;
         if (all) return false;
+        if (await this.choose(sending)) return true;
       }
       if (sending.state !== 'sending') return false;
       if (sending.audienceSize === null) return await this.draw(found);
@@ -282,8 +284,8 @@ export class SendingRunner {
   private async due(db: Db, sending: SendingRow, releasing = false): Promise<{ people: number } | { hold: HeldDetails } | { later: Date } | null> {
     const next = await nextWave(db, sending, releasing);
     if (next === null || next.release === 'by_hand') return null;
-    if (next.number === 1 || next.left === 0) return next;
-    if (sending.nextWaveAt === null) return null;
+    if (!next.waits && (next.number === 1 || next.left === 0)) return next;
+    if (!next.waits && sending.nextWaveAt === null) return null;
     const [last] = await db.select({ at: emailWaves.handedOverAt }).from(emailWaves).where(eq(emailWaves.sendingId, sending.id)).orderBy(desc(emailWaves.number)).limit(1);
     // Somebody released another since the sending was read.
     if (!last?.at) return null;
@@ -291,10 +293,11 @@ export class SendingRunner {
     const { verdict, accepted, silent, failed, unknown } = await mayContinue(db, sending, last.at, now);
     const told = (n: number) => n.toLocaleString('en-US');
     if (verdict === 'silent') return { hold: { accepted, silent, checks: [{ check: 'events', message: `No news of ${told(silent)} of ${told(accepted)} messages. Check that events arrive.` }] } };
-    if (verdict === 'wait' || sending.nextWaveAt > now) return null;
+    // While the others wait for the winner of a test, only the news of it is looked at.
+    if (verdict === 'wait' || (next.waits ? verdict === 'yes' : sending.nextWaveAt! > now)) return null;
     // Some of the last wave woke after it was handed over.
     const at = await intervalEnd(db, sending, next);
-    if (at === null || at > now) return at && { later: at };
+    if (at === null || at > now) return next.waits ? null : at && { later: at };
     // Until its time, an event may still tell of those nobody knows of.
     if (verdict === 'refused') return { hold: { accepted, failed, unknown, checks: [{ check: 'events', message: `None of ${told(failed + unknown)} messages was accepted: ${told(failed)} failed, and nobody knows of ${told(unknown)}. See in the log what the provider answered.` }] } };
     return next;
@@ -311,6 +314,19 @@ export class SendingRunner {
       if ('later' in due) await moveSending(tx, now.id, ['sending'], { nextWaveAt: due.later });
       else if ('hold' in due) await holdSending(tx, now, 'events_missing', due.hold);
       else await releaseWave(tx, now, due.people, null);
+    });
+    return true;
+  }
+
+  /** EM-618: the winner of a test, by its rule. Looked at first without holding anything, as a wave is. */
+  private async choose(sending: SendingRow): Promise<boolean> {
+    if ((await dueWinner(this.ctx.db, sending)) === null) return false;
+    await this.ctx.db.transaction(async (tx) => {
+      await lockEmailDatabase(tx, sending.emailDatabaseId);
+      const now = await findSending(tx, sending.emailDatabaseId, sending.id, true);
+      const due = await dueWinner(tx, now);
+      if (due === null || !(await setWinner(tx, now, due))) return;
+      await recordEmailActivity(tx, { databaseId: now.emailDatabaseId, kind: 'variant_chosen', principal: null, subjectId: now.id, details: due });
     });
     return true;
   }

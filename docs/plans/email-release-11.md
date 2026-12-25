@@ -271,9 +271,9 @@ When its time comes: held if pre-flight fails or the audience grew (`audienceGre
 
 **Interfaces, produces:** `testFigures(db, sending)`: by variant, over the waves up to `test_size`; `chooseVariant(ctx, database, principal | null, id, winner)`, conditional on `winner is null`, which sets the variant of every message still `pending` whose language both have; `dueWinner(ctx, sending)` in the runner, `afterHours` after the last message of the test was handed over. Clicks compare `trackedClicked` of `trackedDelivered`; goals compare people. Not clear: version A, `winner_by: 'unclear'`. Pre-flight fails a rule by clicks that expects fewer than 30 people a version tracked individually, a rule by goal without a goal, and names languages that take no part with their number. Route `/choose-variant`.
 
-- [ ] **Red:** "with 20% tested and a plan of 5, 15, 30, nobody else receives anything before the choice" (waves of 50 and 150 of 1,000, then none); "equal versions: not enough people to tell, and A leaves"; "a clear winner by goal goes to the rest"; "a rule by clicks is refused where nobody is tracked individually"; "a French reader of a test written only in English for B receives A, whichever wins"; "a person chooses before the rule, and the rule then does nothing"; "what leaves after the choice is not in the figures of the test"; "a test of the whole audience ends without a choice"; "a test of 2 people".
-- [ ] **Green**, **Whole**, **Record**
-- [ ] **Commit** `Two versions tested on some before the others, and an honest answer when there is none`
+- [x] **Red:** "with 20% tested and a plan of 5, 15, 30, nobody else receives anything before the choice" (waves of 50 and 150 of 1,000, then none); "equal versions: not enough people to tell, and A leaves"; "a clear winner by goal goes to the rest"; "a rule by clicks is refused where nobody is tracked individually"; "a French reader of a test written only in English for B receives A, whichever wins"; "a person chooses before the rule, and the rule then does nothing"; "what leaves after the choice is not in the figures of the test"; "a test of the whole audience ends without a choice"; "a test of 2 people".
+- [x] **Green**, **Whole**, **Record**
+- [x] **Commit** `Two versions tested on some before the others, and an honest answer when there is none`
 
 ### Task 8: Frequency cap and quiet hours
 
@@ -537,6 +537,18 @@ Each task appends what the next ones build on.
 - **A restored sending (Task 15)**: a key cannot send again, nor follow up, what is `unknown` with the reason `restored_from_backup` (`assertMayRepeat`).
 - **`/release` requires `wave`**, `nextWave.number` as it was read. Resuming may answer `held`: the guard had paused a sending whose next wave was on hold. `news` and `guard` go beside the button, since a release by hand waits for neither.
 - **Tests**: `c.heard(campaign, {bounced, most})` posts the news of what was accepted. The model test plays releases, holds, plans, retries, follow-ups and news.
+
+### From task 7
+
+- **`nextWave(…).waits`**: the test is out and the others wait for the winner. Whatever releases a wave asks it first. `othersWaitSql` is the same of a row `s`.
+- **A message that waits for the winner has no `variant`** until its wave leaves (`queueWave`), nor has its row of the audience. Between the choice and its wave, read `variant ?? sending.winner`.
+- **`setWinner`** (`variants.ts`) writes a winner, `chooseVariant` (`sending-acts.ts`) is the act of a person, `dueWinner` the rule. Activity: `variant_chosen`, `details` `{winner, by, rule?, a?, b?}`.
+- **`testOf`** is `test` of the page. **Task 15**: `testFigures` for the report, `variant_chosen` for the notices. A click or an opening counted in total is of no message, so of no wave: by variant they are in the counters of the whole sending, where those of the winner hold everybody after the choice too. Show them until the choice, or say so. The comparisons by goal are in `goal_figures.variants` once kept.
+- **Task 10**: `readGoal` counts `variants` by `goal_reached_at` and leaves people without a user ID in both; take them out there, and a rule by a goal of source `analytics` works. Refresh the goal before `dueWinner` decides.
+- **Task 11, 14**: the page of an issue shows the winner, and A until there is one: `withoutTest(version, winner)` is that content. A draft has `senderName`.
+- **Task 12**: choosing sets who started it, as a release does, while it is under way.
+- **Task 16**: one tool more, `choose-variant`. **Task 17**: `groupSizes` gives the numbers beside the share, 0 included; below 30 for a version no rule can tell, and pre-flight says it for clicks only.
+- **`intervalEnd` and `lastLeft`** (`waves.ts`): when a plan goes on, and when the last of some waves left. `next_wave_at` may be earlier; the page computes it.
 
 ### From task 8
 

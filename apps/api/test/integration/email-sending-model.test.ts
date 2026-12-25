@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
 import { NEXT_SENDING_STATE, type SendingState } from '@inlet/shared/email';
-import { emailContacts, emailMessages, emailSendings } from '../../src/db/schema.js';
+import { emailContacts, emailMessages, emailSendings, emailWaves } from '../../src/db/schema.js';
 import { Delivery } from '../../src/services/email/delivery.js';
 import type { Capabilities, SendResult } from '../../src/services/email/providers/contract.js';
 import { drainSendings } from '../../src/services/email/sending-runner.js';
@@ -12,16 +12,17 @@ import { createHarness, type Harness } from '../setup/harness.js';
 import { mortal } from '../setup/interrupted.js';
 import { fakeEvents } from '../setup/mail-events.js';
 import { countersAndTruth, messagesOf } from '../setup/mail.js';
-import { addPeople, audienceOf, edition } from '../setup/sendings.js';
+import { addPeople, audienceOf, CONTENT, edition } from '../setup/sendings.js';
 
 /**
  * Random histories of campaigns (EM-217, EM-218, EM-221, EM-226, EM-229, EM-262, EM-604, EM-612): people write, send, schedule, move, update, pause, stop and confirm
- * them, release and hold their waves, edit their plan, send again what failed and follow up what they left, two at a time and while the runner and the queue work; both die at any transaction; people join, leave and are deleted; the provider refuses, asks to wait
+ * them, release and hold their waves, test two versions and choose one (EM-618), edit their plan, send again what failed and follow up what they left, two at a time and while the runner and the queue work; both die at any transaction; people join, leave and are deleted; the provider refuses, asks to wait
  * and loses answers, and tells of deliveries, bounces and complaints, or not; hours pass. Whatever happened:
  *
  * - a state changes only as `NEXT_SENDING_STATE` says, which `unit/email-sendings.test.ts` compares with EM-217;
  * - nobody receives a campaign and what follows it twice, also when it went back to being a draft in between, but for each time a person accepted that they might;
  * - every campaign that nobody holds ends, everybody drawn has one message, and none is left waiting;
+ * - no wave holds people of a test and others, and nobody who waited for its winner receives anything but it, once it is chosen;
  * - the counters equal the messages.
  *
  * `INLET_MODEL_SEQUENCES=500 INLET_MODEL_SEED=7` plays more, or others. A failure names its seed.
@@ -80,12 +81,16 @@ describe('sendings against a model', () => {
     let joined = 0;
     const join = async (n: number) => {
       joined += 1;
+      await addPeople(h.ctx, c.id, 1, { prefix: `f${joined}x`, lists: [c.listId], language: 'fr' });
       await addPeople(h.ctx, c.id, n, { prefix: `g${joined}x`, lists: [c.listId] });
     };
     await join(12);
     const ids: string[] = [];
     const plan = () => pick([null, { steps: [{ percent: 30 }, { rest: true }], everyMinutes: 60 }, { steps: [{ percent: 20 }, { people: 3 }, { percent: 30, release: 'by_hand' }, { rest: true }], everyMinutes: 30 }, { steps: [{ rest: true }], release: 'by_hand' }]);
-    for (const holdoutPercent of [0, 25]) ids.push((await c.write({ holdoutPercent, plan: plan() })).id);
+    const [B, french] = ['Version B', edition('Des nouvelles', 'Bonjour')];
+    /** French is written in version A alone. */
+    const test = (choose: unknown) => ({ content: { ...CONTENT, fr: french }, goal: { source: 'custom', event: 'order_paid' }, test: { what: 'subject', b: { subjects: { en: B } }, sharePercent: pick([30, 60, 100]), choose } });
+    for (const holdoutPercent of [0, 25]) ids.push((await c.write({ holdoutPercent, plan: plan(), ...pick([{}, test('person'), test({ by: 'goal', afterHours: 1 })]) })).id);
     /** What people asked for and got, to know that it happened. */
     const done = new Set<string>();
     const provider = fakeEvents(() => h, () => c.connectionId);
@@ -94,11 +99,12 @@ describe('sendings against a model', () => {
     let calm = false;
     const taken: { sendingId: string; address: string; id: string }[] = [];
     const byKey = new Map<string, SendResult>();
-    const take = async (messages: { reference: string; to: { address: string } }[], key: string | null): Promise<SendResult> => {
+    const take = async (messages: { reference: string; subject: string; to: { address: string } }[], key: string | null): Promise<SendResult> => {
       const known = key === null ? undefined : byKey.get(key);
       if (known) return known;
-      for (const { reference, to } of messages) {
-        const [row] = await h.ctx.db.select({ sendingId: emailMessages.sendingId }).from(emailMessages).where(eq(emailMessages.id, reference));
+      for (const { reference, subject, to } of messages) {
+        const [row] = await h.ctx.db.select({ sendingId: emailMessages.sendingId, variant: emailMessages.variant }).from(emailMessages).where(eq(emailMessages.id, reference));
+        if (row?.variant && (row.variant === 'b') !== (subject === B)) wrong.push(`${reference} is of version ${row?.variant} and says ${subject}`);
         taken.push({ sendingId: row?.sendingId ?? 'gone', address: to.address, id: reference });
       }
       const result = every(messages, { outcome: 'accepted', providerMessageId: 'p' });
@@ -147,7 +153,7 @@ describe('sendings against a model', () => {
       [1, (id) => told(c.act(id, 'stop'))],
       [2, async (id) => {
         const { revision } = await c.read(id);
-        return told(c.ask('PATCH', `/campaigns/${id}`, { revision, content: { en: edition(`Typed ${below(1_000)}`, 'x') } }));
+        return told(c.ask('PATCH', `/campaigns/${id}`, { revision, content: { en: edition(`Typed ${below(1_000)}`, 'x'), fr: french } }));
       }],
       [3, async (id) => {
         const size = pick([{ percent: 10 }, { percent: 50 }, { people: 4 }]);
@@ -164,7 +170,11 @@ describe('sendings against a model', () => {
         return told(c.ask('PATCH', `/campaigns/${id}`, { revision, plan: plan() }));
       }],
       [2, (id) => follow(id)],
+      [2, (id) => choose(id)],
     ];
+    const choose = async (id: string): Promise<void> => {
+      if (await told(c.act(id, 'choose-variant', { winner: pick(['a', 'b']) }))) done.add('choose');
+    };
     const follow = async (id: string): Promise<void> => {
       if (ids.length >= 9) return;
       const what = pick(['joined_since', 'not_released', 'not_received'] as const);
@@ -224,6 +234,7 @@ describe('sendings against a model', () => {
       for (let n = 0; n < 40; n += 1) {
         for (const { id, state } of await states()) {
           if (state === 'paused') await told(c.act(id, 'resume'));
+          if (state === 'sending' && (await c.read(id)).test?.waiting) await choose(id);
           // What is for a person to release.
           const wave = (await c.read(id)).nextWave?.number ?? 1;
           if (state === 'sending') await confirming(id, (count) => c.act(id, 'release', { percent: 100, wave, confirmRecipientCount: count }));
@@ -262,12 +273,20 @@ describe('sendings against a model', () => {
       const followed = own.filter((id) => doubts.some((doubt) => doubt.id === id && !doubt.repeated)).length > 0 ? new Set(copies.filter(({ sendingId }) => follows.get(sendingId)?.followsWhat === 'not_received').map(({ sendingId }) => sendingId)).size : 0;
       if (copies.length > 1 + accepted + followed) wrong.push(`${copies[0]!.address} received ${copies.map(({ sendingId }) => sendingId).join(', ')}`);
     }
-    for (const { id, state, audienceSize } of await states()) {
+    for (const { id, state, audienceSize, testSize, winner, winnerBy, winnerAt } of await states()) {
       const own = messages.filter(({ sendingId }) => sendingId === id);
       if (state === 'draft' && (own.length > 0 || audienceSize !== null)) wrong.push(`${id} is a draft with ${own.length} messages`);
       if (!OVER.includes(state)) continue;
       const waiting = own.filter((message) => ['pending', 'queued', 'sending'].includes(message.state)).length;
       if (waiting > 0) wrong.push(`${id} is ${state}, and ${waiting} messages wait`);
+      if (winnerBy !== null) done.add(winnerBy);
+      if (testSize > 0) {
+        for (const wave of await h.ctx.db.select().from(emailWaves).where(eq(emailWaves.sendingId, id))) {
+          if (wave.fromPlace <= testSize && wave.toPlace > testSize) wrong.push(`wave ${wave.number} of ${id} holds people of its test and others`);
+          if (wave.fromPlace > testSize && winnerAt !== null && wave.createdAt < winnerAt && own.some((message) => message.wave === wave.number && message.language === 'en')) wrong.push(`wave ${wave.number} of ${id} left before its winner was chosen`);
+        }
+        for (const message of own) if (message.place > testSize && message.wave !== null && message.variant !== (message.language === 'fr' ? 'a' : winner)) wrong.push(`${message.id} got version ${message.variant}, and ${winner} won`);
+      }
       const places = own.map(({ place }) => place);
       if (new Set(places).size !== places.length) wrong.push(`${id} has two messages for a place`);
       const audience = await audienceOf(h.ctx, id);
@@ -293,7 +312,7 @@ describe('sendings against a model', () => {
     if (process.env.INLET_MODEL_SEQUENCES) console.log([...seen].sort());
     expect(failures).toEqual([]);
     // Not a history in which nothing happened.
-    for (const move of ['draft scheduled', 'draft sending', 'scheduled sending', 'scheduled held', 'held sending', 'sending paused', 'paused sending', 'sending stopped', 'sending sent', 'sending held', 'release', 'hold', 'retry', 'retry unknown']) expect([...seen]).toContain(move);
+    for (const move of ['draft scheduled', 'draft sending', 'scheduled sending', 'scheduled held', 'held sending', 'sending paused', 'paused sending', 'sending stopped', 'sending sent', 'sending held', 'release', 'hold', 'retry', 'retry unknown', 'choose', 'person']) expect([...seen]).toContain(move);
     expect(['not_received', 'not_released', 'joined_since'].some((what) => seen.has(what))).toBe(true);
   }, 1_200_000);
 });

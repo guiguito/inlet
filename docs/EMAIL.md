@@ -814,7 +814,7 @@ curl -s -X POST "$API/messages/msg_…/resend" -H "$AUTH" -H "$JSON" -d '{"mayRe
 
 | State | What it means |
 | --- | --- |
-| `queued` | It waits. `waitingFor` says for what: its time, a retry, the connection, its domain, the quota, its turn, its [campaign](#campaigns), which is paused or held, or the release after a [restore](#after-a-backup-is-restored) |
+| `queued` | It waits. `waitingFor` says for what: its time, a retry, the connection, its domain, the quota, its turn, its [campaign](#campaigns), which is paused or held, its wave, the winner of the test of its campaign, or the release after a [restore](#after-a-backup-is-restored) |
 | `sending` | It is being handed to the provider |
 | `accepted` | The provider has it |
 | `delivered` | The recipient's server took it |
@@ -886,7 +886,7 @@ larger (`audience_grew`). `held.details` has the checks, or both numbers. Confir
 
 **A [goal](#goals-and-people-kept-back)** counts who did something afterwards, and a holdout tells whether the campaign is why.
 
-Tests of two versions can be written and not sent yet.
+**A [test of two versions](#two-versions-and-which-one-is-better)** goes to some of them first, and the others receive the winner.
 
 ### Waves
 
@@ -931,6 +931,31 @@ curl -s -X PATCH "$API/limits" -H "$AUTH" -H "$JSON" -d '{"frequencyCap": {"mess
 - **A key may only make them stricter**: no more messages, in no fewer days; a night that holds all of the present one; and switching either on. While quiet hours are on it cannot change the timezone of the email database.
 - **Messages must be kept for as long as the cap looks back**: 28 days for one month of retention, 59 for two, 89 for three.
 - **A contact you delete takes their count along.** Added again, they are somebody new.
+
+### Two versions, and which one is better
+
+Write what differs in version B: its `subjects`, by language, its `senderName`, or its whole `content`. Version A is the campaign as written.
+
+```bash
+# 40% of the people, half and half; a day after the last of them left, the better share of people who reached the goal
+curl -s -X PATCH "$API/campaigns/cmp_…" -H "$AUTH" -H "$JSON" -d '{"revision": 5, "test": {"what": "subject", "b": {"subjects": {"en": "Your week in Harbour"}},
+  "sharePercent": 40, "splitPercent": 50, "choose": {"by": "goal", "afterHours": 24}}}'
+# or, with "choose": "person", the default, when you have seen enough
+curl -s -X POST "$API/sendings/cmp_…/choose-variant" -H "$AUTH" -H "$JSON" -d '{"winner": "b"}'
+curl -s "$API/campaigns/cmp_…" -H "$AUTH"
+# "test": {"size": 400, "waiting": true, "winner": null, "decidesAt": "…", "figures": {"a": {…}, "b": {…}},
+#   "goal": {"a": {"count": 9, "of": 196}, "b": {"count": 24, "of": 197}, "difference": 0.076, "low": 0.020, "high": 0.134, "clear": true}}
+```
+
+- **The test leaves first**, in one wave or in the first ones of the plan: with 20% tested and a plan of 5, 15, 30 and the rest, two waves are the test. Nobody else receives anything until there is a winner, and a release beyond the test is refused. Then the plan goes on.
+- **A share is of those who can take part**: who reads a language that both versions are written in. The others wait too, and then receive the version there is in their language, whichever wins. Pre-flight names these languages, with their people.
+- **A person chooses** once the whole test was released, before a rule or without one. A winner does not change. Choosing does not end a pause, nor release a wave that waits for you.
+- **A rule** decides one hour to seven days after the last message of the test left, by `goal`, of the people whose message was delivered, or by `clicks`, of the people [tracked individually](#counting-opens-and-clicks). Pre-flight refuses one by clicks that expects fewer than 30 of them for either version.
+- **When the two cannot be told apart, or either has fewer than 30 people, version A leaves**, and `winnerBy` is `unclear`: "Not enough people to tell". Most small tests end so. Test on more people, or on something that changes more than a word.
+- **`test.figures` are of the test alone.** What leaves after the choice is counted in its waves and not there.
+- **A rule waits** while the campaign is paused, and while too little is heard of the test. When nothing is heard after two hours, a campaign that goes on by itself is held.
+- **A test of everybody** ends without a choice, which you may still record for the report. One so small that it rounds to nobody tests nothing: everybody receives A.
+- **Once started the test does not change.** A duplicate has the same test; a follow-up sends the version that won, or A when none was chosen, and tests nothing.
 
 ### Goals, and people kept back
 

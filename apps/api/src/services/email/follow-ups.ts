@@ -14,6 +14,7 @@ import { assertMaySend, assertMaySendToMany, assertRecipientCount, SENDINGS_PAGE
 import { nudgeSendings } from './sending-runner.js';
 import { copyOf } from './sendings.js';
 import { backToQueue, changeMessages, type MessageFacts, type MessagePatch } from './states.js';
+import { withoutTest } from './variants.js';
 
 /**
  * Whoever a sending left. Over, it is never started again: another one follows it, with an audience taken from it (EM-218, `audience.ts`). In progress,
@@ -49,7 +50,7 @@ async function excludeCause(ctx: AppContext, sending: SendingRow, exclude: Sendi
 /**
  * EM-218: a draft that follows one that is over, with what it said, for those it left. Nobody is written to: sending it is an act of its own, with its
  * pre-flight and its number, for whoever may (EM-150). Those who joined since are narrowed as the first one was; the others were chosen
- * already, so only what it excluded is kept. Nobody is held out of it.
+ * already, so only what it excluded is kept. Nobody is held out of it, and it tests nothing: it sends the version that won, or A when none was chosen (EM-617).
  */
 export async function followUp(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, id: string, what: FollowUp, { mayReceiveTwice = false, excludeCause: without = false }: { mayReceiveTwice?: boolean | undefined; excludeCause?: boolean | undefined } = {}): Promise<SendingRow> {
   const row = await findSending(ctx.db, database.id, id);
@@ -64,7 +65,7 @@ export async function followUp(ctx: AppContext, database: EmailDatabaseRow, prin
     assertMayRepeat(principal, doubt!.restored);
     if (doubt!.unknown > 0 && !mayReceiveTwice) throw apiError('confirmation_mismatch', `Nobody knows whether ${doubt!.unknown.toLocaleString('en-US')} of these messages left, so some people may receive this twice. If that is acceptable, repeat the request with \`mayReceiveTwice: true\`.`, [{ path: 'mayReceiveTwice', code: 'required', message: 'Confirm with true.' }]);
   }
-  const version = versionOf(row);
+  const version = withoutTest(versionOf(row), row.winner);
   const { audience } = version;
   const exclude = without ? await excludeCause(ctx, row, audience.exclude) : audience.exclude;
   const draft: SendingDraft = { ...version, holdoutPercent: 0, public: row.kind === 'issue' ? false : version.public, audience: what === 'joined_since' ? { ...audience, exclude } : { tags: [], exclude } };

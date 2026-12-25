@@ -82,7 +82,7 @@ export async function heldSendings(db: Db, databaseId: string): Promise<string[]
 
 /** What a draft is frozen with. */
 export const freezingOfSending = (sending: Pick<SendingRow, 'id' | 'kind' | 'key' | 'slug'>, draft: SendingDraft): FreezeInput => ({
-  sendingKind: sending.kind, sendingId: sending.id, kind: draft.stream, senderId: draft.senderId, brandId: draft.brandId,
+  sendingKind: sending.kind, sendingId: sending.id, kind: draft.stream, senderId: draft.senderId, senderName: draft.senderName, brandId: draft.brandId,
   content: draft.content, variants: variantsOf(draft.content, draft.test), linkParams: utmOf(draft.links, campaignOf(sending)), strictest: draft.tracking ?? undefined,
 });
 

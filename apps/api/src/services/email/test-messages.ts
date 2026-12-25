@@ -51,12 +51,12 @@ export type TestRequest = {
 
 /** EM-442, of an issue or a campaign as it is written: one of its versions, with its look, its list and the parameters of its links. */
 export function testOfSending(sending: Pick<SendingRow, 'id' | 'key' | 'slug' | 'draft'>, variant: 'a' | 'b' = 'a'): Omit<TestRequest, 'to'> {
-  const { content, test, stream, senderId, brandId, links, listId } = sending.draft;
+  const { content, test, stream, senderId, senderName, brandId, links, listId } = sending.draft;
   const other = variant === 'b' ? variantsOf(content, test) : undefined;
   if (variant === 'b' && !other) throw apiError('validation_failed', 'It has no version B: it tests nothing.', [{ path: 'variant', code: 'invalid', message: 'Leave it out.' }]);
   const shown = other?.b ?? content;
   if (Object.keys(shown).length === 0) throw contentInvalid('Nothing is written yet.', []);
-  return { content: shown, kind: stream, senderId: senderId ?? undefined, brandId: brandId ?? undefined, senderName: other?.senderNameB, linkParams: utmOf(links, campaignOf(sending)), listId };
+  return { content: shown, kind: stream, senderId: senderId ?? undefined, brandId: brandId ?? undefined, senderName: other?.senderNameB ?? senderName ?? undefined, linkParams: utmOf(links, campaignOf(sending)), listId };
 }
 
 /** EM-442: one message for each address, through the connection of the stream the content is for. */

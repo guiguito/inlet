@@ -104,7 +104,7 @@ const messageShape = {
   state,
   reason: z.string().nullable().describe('Why it was skipped (`suppressed`, `not_subscribed`, `marketing_paused`, `frequency_cap`, `contact_deleted`), canceled or failed; or, of an `unknown` one that was to be sent again, that the frequency cap kept it (`frequency_cap`).'),
   stateAt: z.date(),
-  waitingFor: z.object({ reason: z.enum(['hold', 'schedule', 'retry', 'warmup', 'connection', 'domain', 'quota', 'turn', 'person', 'sending', 'wave', 'quiet_hours']), until: time }).nullable().describe('What a message that has not left waits for. `sending`: its issue or campaign is paused or held. `wave`: its wave is not released.'),
+  waitingFor: z.object({ reason: z.enum(['hold', 'schedule', 'retry', 'warmup', 'connection', 'domain', 'quota', 'turn', 'person', 'sending', 'wave', 'winner', 'quiet_hours']), until: time }).nullable().describe('What a message that has not left waits for. `sending`: its issue or campaign is paused or held. `wave`: its wave is not released. `winner`: the winner of a test of two versions is not chosen (EM-618).'),
   scheduledAt: time,
   diagnostic: z.string().nullable().describe('The provider’s last words. Written outside your team.'),
   attempts: z.int(),

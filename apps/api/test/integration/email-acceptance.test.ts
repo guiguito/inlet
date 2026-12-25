@@ -226,12 +226,14 @@ describe('Release 10 acceptance', () => {
       ['vkca', 'GET /campaigns'], ['-kca', 'POST /campaigns', { name: 'C' }], ['vkca', 'GET /campaigns/{campaignId}'], ['-kca', 'PATCH /campaigns/{campaignId}', { revision: 0, name: 'D' }, { path: campaign }], ['---a', 'PATCH /campaigns/{campaignId}', { revision: 0, capExempt: true }, { path: campaign, as: 'exempt from the cap' }], ['-kca', 'DELETE /campaigns/{campaignId}', undefined, { path: campaign, as: 'a draft' }],
       ['-k-a', 'DELETE /campaigns/{campaignId}', undefined, { path: () => campaign('sent'), as: 'one that was sent' }], ['vkca', 'POST /campaigns/{campaignId}/audience', {}], ['-kca', 'POST /campaigns/{campaignId}/duplicate'], ['-kca', 'POST /campaigns/{campaignId}/archive', {}, { path: () => campaign('sent') }],
       ['vkca', 'POST /sendings/{sendingId}/preflight', {}, { path: campaign }], ['-kca', 'POST /sendings/{sendingId}/test', { to: ['admin@inlet.test'] }, { path: campaign, before: working, as: 'to a member' }], ['--ca', 'POST /sendings/{sendingId}/test', { to: ['stranger@example.com'] }, { path: campaign, before: working, as: 'to a stranger' }],
-      ...([['POST', 'send', 'draft', {}], ['PUT', 'schedule', 'draft', { local: '2030-01-01T09:00', timezone: 'UTC' }], ['PUT', 'schedule', 'scheduled', { local: '2030-01-02T09:00', timezone: 'UTC' }], ['POST', 'update-scheduled', 'scheduled', {}], ['POST', 'confirm', 'held', {}], ['POST', 'resume', 'paused', {}], ['POST', 'release', 'sending', { people: 1, wave: 1 }], ['POST', 'retry-failures', 'sending', {}]] as const).flatMap(([method, act, state, body]): Row[] => {
+      ...([['POST', 'send', 'draft', {}], ['PUT', 'schedule', 'draft', { local: '2030-01-01T09:00', timezone: 'UTC' }], ['PUT', 'schedule', 'scheduled', { local: '2030-01-02T09:00', timezone: 'UTC' }], ['POST', 'update-scheduled', 'scheduled', {}], ['POST', 'confirm', 'held', {}], ['POST', 'resume', 'paused', {}], ['POST', 'release', 'sending', { people: 1, wave: 1 }], ['POST', 'choose-variant', 'sending', { winner: 'a' }], ['POST', 'retry-failures', 'sending', {}]] as const).flatMap(([method, act, state, body]): Row[] => {
         const route = `${method} /sendings/{sendingId}/${act}`;
-        const sent = act === 'resume' ? body : { ...body, confirmRecipientCount: act === 'retry-failures' ? 0 : 1 };
+        const sent = act === 'resume' || act === 'choose-variant' ? body : { ...body, confirmRecipientCount: act === 'retry-failures' ? 0 : 1 };
         const ready = async (stream?: string) => {
           const made = await campaign(state, stream);
           if (act === 'release') await waiting(made.sendingId);
+          // A test of one person, released.
+          if (act === 'choose-variant') await h.ctx.db.execute(sql`update email_sendings set audience_size = 2, test_size = 1, released_place = 1 where id = ${made.sendingId}`);
           return made;
         };
         const more = { path: () => ready(), before: async () => void (await working()) };
@@ -475,7 +477,7 @@ describe('Release 10 acceptance', () => {
     'GET /warmups/{warmupId}': 'get_email_deliverability holds each whole.',
     ...Object.fromEntries(['POST /events', 'GET /event-names', 'GET /campaigns', 'POST /campaigns', 'GET /campaigns/{campaignId}', 'PATCH /campaigns/{campaignId}', 'DELETE /campaigns/{campaignId}', 'POST /campaigns/{campaignId}/audience', 'POST /campaigns/{campaignId}/duplicate', 'POST /campaigns/{campaignId}/archive',
       'POST /sendings/{sendingId}/preflight', 'POST /sendings/{sendingId}/test', 'POST /sendings/{sendingId}/send', 'PUT /sendings/{sendingId}/schedule', 'DELETE /sendings/{sendingId}/schedule', 'POST /sendings/{sendingId}/update-scheduled',
-      'POST /sendings/{sendingId}/confirm', 'POST /sendings/{sendingId}/pause', 'POST /sendings/{sendingId}/resume', 'POST /sendings/{sendingId}/release', 'POST /sendings/{sendingId}/hold', 'POST /sendings/{sendingId}/follow-up', 'POST /sendings/{sendingId}/retry-failures', 'POST /sendings/{sendingId}/stop'].map((route) => [route, 'Task 16'])),
+      'POST /sendings/{sendingId}/confirm', 'POST /sendings/{sendingId}/pause', 'POST /sendings/{sendingId}/resume', 'POST /sendings/{sendingId}/release', 'POST /sendings/{sendingId}/hold', 'POST /sendings/{sendingId}/choose-variant', 'POST /sendings/{sendingId}/follow-up', 'POST /sendings/{sendingId}/retry-failures', 'POST /sendings/{sendingId}/stop'].map((route) => [route, 'Task 16'])),
   };
 
   it('lists the tools of 8.3 that are due and no other, an agent calls each of them, and together they reach every route a key may call (EM-154, FD-021)', async () => {

@@ -1,5 +1,5 @@
 import { and, eq, ne } from 'drizzle-orm';
-import { utmOf, warmupLeft, type CheckStatus, type Content, type ContentCheck, type MessageKind, type SendingDraft, type Variants } from '@inlet/shared/email';
+import { completeLanguages, groupSizes, utmOf, warmupLeft, type CheckStatus, type Content, type ContentCheck, type MessageKind, type SendingDraft, type Variants } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import { emailDomains, emailWarmups, type EmailDatabaseRow } from '../../db/schema.js';
 import { ApiError } from '../../lib/errors.js';
@@ -23,7 +23,7 @@ import { campaignOf, problemsOf, type SendingRow } from './sending-states.js';
 export const DELIVERY_CHECKS = ['connection', 'public_address', 'domain', 'sender'] as const;
 type DeliveryCheck = { check: (typeof DELIVERY_CHECKS)[number]; status: CheckStatus; findings: { status: 'warning' | 'failure'; message: string }[] };
 
-export type PreflightInput = { content: Content; kind: MessageKind; senderId?: string | undefined; brandId?: string | undefined; values?: 'any' | readonly string[] | undefined; /** How many people it is for, when known: decides on quota and DMARC. */ recipients?: number | undefined; /** EM-617: version B of a test. */ variants?: Variants | undefined; /** How many of them have each language, to say who has no edition, or no part in a test. */ readers?: Readonly<Record<string, number>> | undefined; /** EM-606. */ linkParams?: Readonly<Record<string, string>> | undefined };
+export type PreflightInput = { content: Content; kind: MessageKind; senderId?: string | undefined; senderName?: string | null | undefined; brandId?: string | undefined; values?: 'any' | readonly string[] | undefined; /** How many people it is for, when known: decides on quota and DMARC. */ recipients?: number | undefined; /** EM-617: version B of a test. */ variants?: Variants | undefined; /** How many of them have each language, to say who has no edition, or no part in a test. */ readers?: Readonly<Record<string, number>> | undefined; /** EM-606. */ linkParams?: Readonly<Record<string, string>> | undefined };
 
 /** EM-243. */
 const DMARC_NEEDED_FROM = 1_000;
@@ -68,7 +68,7 @@ export async function preflight(ctx: AppContext, database: EmailDatabaseRow, inp
   }
   if (sender.postalAddress === null && bulk) add('sender', kind === 'marketing' ? 'failure' : 'warning', `The sender ${sender.label} has no postal address${kind === 'marketing' ? ', which the law of many countries requires in marketing messages' : ''}. Add one.`);
 
-  const using = { kind, senderId: sender.id, brandId: input.brandId, values: input.values, linkParams: input.linkParams };
+  const using = { kind, senderId: sender.id, senderName: input.senderName, brandId: input.brandId, values: input.values, linkParams: input.linkParams };
   const content = input.variants
     ? await checkEmailVariants(ctx, ctx.db, database, input.content, input.variants, using, input.readers)
     : await checkEmailContent(ctx, ctx.db, database, input.content, using, input.readers);
@@ -117,12 +117,14 @@ export async function preflightSending(ctx: AppContext, database: EmailDatabaseR
     if (n > 0) findings.push({ status: 'warning', message: say(n) });
   }
 
+  findings.push(...ruleFindings(database, draft, audience));
+
   const recipients = left ?? audience?.recipients;
   const readers = audience && Object.fromEntries(audience.languages.map(({ language, people: n }) => [language, n]));
   let checks: Check[];
   try {
     const found = await preflight(ctx, database, {
-      content: draft.content, kind: draft.stream, senderId: draft.senderId ?? undefined, brandId: draft.brandId ?? undefined, recipients: recipients || undefined,
+      content: draft.content, kind: draft.stream, senderId: draft.senderId ?? undefined, senderName: draft.senderName, brandId: draft.brandId ?? undefined, recipients: recipients || undefined,
       variants: variantsOf(draft.content, draft.test), readers: readers ?? undefined, linkParams: utmOf(draft.links, campaignOf(sending)),
     });
     checks = found.checks;
@@ -139,6 +141,25 @@ export async function preflightSending(ctx: AppContext, database: EmailDatabaseR
   if (room !== null && recipients! > room) findings.push({ status: 'warning', message: `The warm-up of its domain lets ${people(room, 'message', 'messages')} leave today. The rest follows as it goes on.` });
   checks.push({ check: 'audience', status: worst(findings), findings });
   return { sendable: checks.every(({ status }) => status !== 'failure'), checks, recipients: recipients ?? null, audience };
+}
+
+/** Below it a comparison shows only its counts (Email Campaigns A.3), so no rule could tell. */
+const TRACKED_NEEDED = 30;
+
+/** EM-618: a rule that could never decide. Once people are drawn (`audience` null) its number was looked at, and the rest cannot change. */
+function ruleFindings(database: EmailDatabaseRow, { test, content, goal, tracking, holdoutPercent }: SendingDraft, audience: AudienceCount | null): Finding[] {
+  if (test === null || test.choose === 'person') return [];
+  if (test.choose.by === 'goal') return goal === null ? [{ status: 'failure', message: 'The winner is chosen by goal, and there is no goal. Set one, or choose the winner another way.' }] : [];
+  if (audience === null) return [];
+  const [inA, inB] = [completeLanguages(content), completeLanguages(variantsOf(content, test)!.b)];
+  const [all, able] = [audience.languages, audience.languages.filter(({ edition }) => inA.includes(edition) && inB.includes(edition))];
+  const sum = (from: typeof all, of: (one: (typeof all)[number]) => number) => from.reduce((n, one) => n + of(one), 0);
+  const canTakePart = sum(able, ({ people: n }) => n);
+  const { a, b } = groupSizes(sum(all, ({ people: n }) => n), { holdoutPercent, sharePercent: test.sharePercent, splitPercent: test.splitPercent, canTakePart: canTakePart * (1 - holdoutPercent / 100) });
+  const individually = database.trackClicks === 'individual' && (tracking?.clicks ?? 'individual') === 'individual';
+  const expected = individually && canTakePart > 0 ? Math.floor((Math.min(a, b) * sum(able, ({ language }) => audience.agreed[language] ?? 0)) / canTakePart) : 0;
+  if (expected >= TRACKED_NEEDED) return [];
+  return [{ status: 'failure', message: `A rule by clicks counts only people tracked individually, and needs ${TRACKED_NEEDED} of them for each version. ${expected === 0 ? 'Nobody is tracked individually here' : `About ${expected} are expected`}. Test on more people, or choose the winner yourself or by goal.` }];
 }
 
 /** What a warm-up plan still lets leave today from the domain of its sender, or null without one. Read alone: the queue decides (EM-266). */

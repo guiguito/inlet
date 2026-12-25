@@ -99,9 +99,12 @@ export async function goalsSinceStart(tx: Db, { id, version }: Pick<SendingRow, 
 
 // --- Reading ---------------------------------------------------------------------
 
-type Group = { count: number; of: number };
-type Comparison = { treated: Group; heldOut: Group } & (NonNullable<ReturnType<typeof compareShares>> | { difference: null; low: null; high: null; clear: null });
-export type GoalFigures = { reached: number; delivered: number; share: number | null; medianMinutes: number | null; withoutUserId: number; comparison: Comparison | null };
+export type Group = { count: number; of: number };
+export type ComparedShares = NonNullable<ReturnType<typeof compareShares>> | { difference: null; low: null; high: null; clear: null };
+/** `a` minus `b`, or the counts alone when either has fewer than 30 people. */
+export const comparedShares = (a: Group, b: Group): ComparedShares => compareShares(a, b) ?? { difference: null, low: null, high: null, clear: null };
+type Comparison = { treated: Group; heldOut: Group } & ComparedShares;
+export type GoalFigures = { reached: number; delivered: number; share: number | null; medianMinutes: number | null; withoutUserId: number; comparison: Comparison | null; /** EM-619: of the people of a test, by version, those delivered and who of them reached it. */ variants: Record<'a' | 'b', Group> | null };
 
 /**
  * EM-625, EM-626. The share is of those delivered, on both of its sides; `reached` holds whoever did it, also when their message bounced. The comparison is of everybody drawn whose time has begun,
@@ -109,7 +112,7 @@ export type GoalFigures = { reached: number; delivered: number; share: number | 
  *
  * ponytail: reads every message of the sending, some tens of milliseconds for a hundred thousand, until its figures are kept.
  */
-export async function readGoal(db: Db, { id, version, audienceSize, heldOut, goalFigures }: SendingRow): Promise<GoalFigures | null> {
+export async function readGoal(db: Db, { id, version, audienceSize, heldOut, testSize, goalFigures }: SendingRow): Promise<GoalFigures | null> {
   if (!version?.goal || audienceSize === null) return null;
   if (goalFigures !== null) return goalFigures as GoalFigures;
   const { rows: [after] } = await db.execute<{ reached: number; delivered: number; both: number; median: number | null }>(sql`
@@ -117,7 +120,17 @@ export async function readGoal(db: Db, { id, version, audienceSize, heldOut, goa
       percentile_cont(0.5) within group (order by (extract(epoch from goal_reached_at - accepted_at) / 60)::float8) as median
     from email_messages where sending_id = ${id} and sending_kind in ('issue', 'campaign')`);
   const { reached, delivered, both, median } = after!;
-  return { reached, delivered, share: delivered === 0 ? null : both / delivered, medianMinutes: median, withoutUserId: 0, comparison: heldOut === 0 ? null : await compared(db, id) };
+  return { reached, delivered, share: delivered === 0 ? null : both / delivered, medianMinutes: median, withoutUserId: 0, comparison: heldOut === 0 ? null : await compared(db, id), variants: testSize === 0 ? null : await byVariant(db, id, testSize) };
+}
+
+async function byVariant(db: Db, id: string, testSize: number): Promise<Record<'a' | 'b', Group>> {
+  const { rows } = await db.execute<Group & { variant: string }>(sql`
+    select variant, count(goal_reached_at)::int as count, count(*)::int as of from email_messages where sending_id = ${id} and sending_kind in ('issue', 'campaign') and place <= ${testSize} and delivered_at is not null group by variant`);
+  const of = (variant: string): Group => {
+    const { count = 0, of: delivered = 0 } = rows.find((row) => row.variant === variant) ?? {};
+    return { count, of: delivered };
+  };
+  return { a: of('a'), b: of('b') };
 }
 
 async function compared(db: Db, id: string): Promise<Comparison> {
@@ -126,7 +139,7 @@ async function compared(db: Db, id: string): Promise<Comparison> {
     const { count = 0, of = 0 } = rows.find((row) => row.held === held) ?? {};
     return { count, of };
   }) as [Group, Group];
-  return { treated, heldOut, ...(compareShares(treated, heldOut) ?? { difference: null, low: null, high: null, clear: null }) };
+  return { treated, heldOut, ...comparedShares(treated, heldOut) };
 }
 
 /** On the page of a sending. */

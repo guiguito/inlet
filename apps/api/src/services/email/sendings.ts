@@ -19,7 +19,8 @@ import { guardOf, newsOf, strictest } from './sending-guard.js';
 import { assertMaySend } from './sending-to-many.js';
 import { checkSegment } from './segment-sql.js';
 import { likePattern, readCursor, writeCursor } from './suppressions.js';
-import { nextWave, nextWaveAt } from './waves.js';
+import { testOf } from './variants.js';
+import { nextWave, nextWaveAt, WAVE_FIGURES } from './waves.js';
 
 /** Issues and campaigns as they are written, read, copied and removed. What makes one leave is `sending-acts.ts`. */
 
@@ -85,9 +86,6 @@ async function followUpsOf(db: Db, id: string): Promise<number> {
   return rows[0]!.n;
 }
 
-/** EM-615. A click is of the messages tracked one by one. */
-const WAVE_FIGURES = ['accepted', 'delivered', 'bouncedHard', 'bouncedSoft', 'complained', 'failed', 'unknown', 'skippedFrequencyCap', 'trackedClicked', 'goalReached'] as const;
-
 /** One, with what is written of it, its waves, the next one, and what the guard sees beside its limits (EM-670). `updateAvailable`: the brand, the sender or the layout changed since it was scheduled (EM-453). */
 export async function readSending(ctx: AppContext, database: EmailDatabaseRow, row: SendingRow) {
   const waves = await ctx.db.select().from(emailWaves).where(eq(emailWaves.sendingId, row.id)).orderBy(emailWaves.number);
@@ -106,6 +104,7 @@ export async function readSending(ctx: AppContext, database: EmailDatabaseRow, r
     guard: row.audienceSize === null ? null : await guardOf(ctx.db, database, row, true),
     followUps: await followUpsOf(ctx.db, row.id),
     goal: await goalOf(ctx.db, row),
+    test: await testOf(ctx.db, row, under),
     news: row.audienceSize === null ? null : await newsOf(ctx.db, row),
   };
 }
