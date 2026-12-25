@@ -80,7 +80,8 @@ class Failure extends Error {
     super(reason);
   }
 }
-type Route = 'conversations' | 'messages' | 'uploads';
+/** `conversations`, `messages`, `uploads`; or a conversation, by its ID, as long as it is not known whether it is closed. */
+type Route = string;
 /** Tokens that serve nothing were given twice: none is asked for until something happens. */
 const REFUSED = { value: null, until: 0 };
 /** The person changed while something was on its way: it is nobody's any more. */
@@ -379,15 +380,17 @@ export class SupportClient {
     const sent = new Set(entries.map((entry) => entry.messageId));
     const shown: ConversationSnapshot['entries'] = entries.map((entry) => ({ ...entry, status: 'sent' }));
     let at = 0;
+    let put = 0;
     for (const item of this.#mine()) {
       // Or a read found it already, while its own answer was lost.
       if (item.conversation !== key || sent.has(item.messageId)) continue;
       // One that failed stands where it was written, and never before one written earlier. The others come last.
       const after = item.after === '' ? 0 : entries.findIndex(({ id }) => id === item.after) + 1 || Infinity;
-      at = Math.max(at, this.#failureOf(item) ? after : Infinity);
-      // `shown` grows by those put in: what is at `at` moves on by one each time.
+      // `after` counts entries, and `shown` has those put in before as well.
+      at = Math.max(at, this.#failureOf(item) ? after + put : Infinity);
       shown.splice(at, 0, this.#pending(item));
       at += 1;
+      put += 1;
     }
     return {
       conversation: this.#known(key) ?? null,
@@ -805,7 +808,9 @@ export class SupportClient {
   /** Where it goes first. A message to a conversation that is closed counts as an opening (SU-013). None: an image being added. */
   #routeOf(item?: Item): Route {
     if (!item || item.images.some((image) => this.#stateOf(image) === 'uploading')) return 'uploads';
-    return isOpened(item.conversation) && this.#known(item.conversation)?.writable !== false ? 'messages' : 'conversations';
+    const { conversation } = item;
+    const known = this.#known(conversation);
+    return !isOpened(conversation) || known?.writable === false ? 'conversations' : known ? 'messages' : conversation;
   }
   #isPaused(route: Route): boolean {
     return (this.#pauses.get(route) ?? 0) > Date.now();

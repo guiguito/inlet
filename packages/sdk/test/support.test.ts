@@ -1205,6 +1205,53 @@ describe('found by the review of Task 17', () => {
     expect(texts(c)).toEqual(['one', 'two', 'reply', 'waiting']);
   });
 
+  it('leaves two failed messages where they were written (M6)', async () => {
+    const c = init(options()).openConversation({ text: '1' });
+    for (const text of [' ', '2', '  ', '3']) c.send({ text });
+    expect(texts(c)).toEqual(['1', ' ', '2', '  ', '3']);
+    await settle();
+    expect(texts(c)).toEqual(['1', ' ', '2', '  ', '3']);
+    expect(statuses(c)).toEqual(['sent', 'failed', 'sent', 'failed', 'sent']);
+  });
+
+  it('forgets also once it is closed (N1)', async () => {
+    const client = init(options());
+    client.openConversation({ text: 'one' });
+    await settle();
+    inlet.offline = true;
+    client.openConversation({ text: 'private words' });
+    await settle();
+    client.close();
+    await client.forget();
+    expect(store.dump()).not.toMatch(/private words|isp_/);
+    inlet.offline = false;
+    const next = restart();
+    await settle();
+    expect(next.getSnapshot().conversations).toEqual([]);
+    expect(inlet.conversations.map((x) => x.subject)).toEqual(['one']);
+  });
+
+  it('goes on with other conversations after a restart, when one that is closed meets the limit for openings (N2)', async () => {
+    const client = init(options());
+    const [a, b] = [client.openConversation({ text: 'a' }), client.openConversation({ text: 'b' })];
+    await settle();
+    Object.assign(inlet.conversations[0]!, { state: 'solved', closed: true });
+    inlet.limits.open = [2, 3_600_000];
+    inlet.offline = true;
+    a.send({ text: 'a2' });
+    b.send({ text: 'b2' });
+    await settle();
+    // The list is not there to say that it is closed.
+    inlet.respond = ({ method }) => (method === 'GET' ? json(503, {}) : undefined);
+    inlet.offline = false;
+    restart();
+    await settle();
+    expect(inlet.conversations.map((x) => x.entries.map((e) => e.text))).toEqual([['a'], ['b', 'b2']]);
+    inlet.respond = null;
+    await settle(4_000_000);
+    expect(inlet.conversations.map((x) => x.entries.map((e) => e.text))).toEqual([['a'], ['b', 'b2'], ['a2']]);
+  });
+
   it('discards for good a message whose images were lost (M8)', async () => {
     inlet.offline = true;
     init(options()).openConversation({ text: 'look', images: [png()] });

@@ -99,13 +99,14 @@ export class Outbox {
     this.save();
   }
 
+  /** Also once closed: what is forgotten must not leave at the next launch. */
   clear(): void {
     this.#cleared = true;
     this.items = [];
-    if (!this.#closed) this.saved = this.saved.then(() => this.#write([]));
+    this.saved = this.saved.then(() => this.#write([]));
   }
 
-  /** Finishes what was asked for, and holds and stores nothing more. */
+  /** Finishes what was asked for, and holds and stores nothing more. `clear` still empties the store. */
   close(): void {
     this.saved = this.saved.then(() => {
       this.items = [];
