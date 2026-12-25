@@ -8102,8 +8102,16 @@ touch it.
   deletion of its database wait for each other. Writers of other conversations and new numbers do not wait for it.
 - **A number is taken by updating the database row**, so openings in one database follow one another, and one that is
   rolled back leaves no gap.
-- **A merged conversation is followed before the lock**, in the statement that locks, so that nobody holds the source
-  while waiting for the target. One merged during the wait is followed once more.
+- **A transaction that opens a conversation locks no existing one afterwards.** To lock, then open, is fine. The other
+  way, two transactions wait for each other.
+- **A merge writes one link and never changes another.** `lockConversation` follows the links to the end, before the
+  lock, and again when a merge commits while it waits. It may then hold a merged row while it asks for the next, and
+  nobody who holds the next ever asks for a merged row, so no circle forms. Pointing old links at the new end would
+  ask for one.
+- **Merges of one database run one at a time**, under an advisory lock (`lockForMerge`). Each finds its two
+  conversations while no other merge can move them, then locks them in the order of their IDs. Locking in the order of
+  the IDs given is not enough, since those may lead elsewhere. A stronger lock on the database row would deadlock with
+  a transaction that locks, then opens.
 - **Entries carry the clock read under the lock**, not `now()`, which is the start of the transaction, before it
   waited: times then follow positions.
 - **An activity counts toward the entries limit of SU-005 and is never refused for it.** Otherwise a full conversation
@@ -8117,3 +8125,4 @@ touch it.
 - **Remembered answers have no generation number**, which the plan described. A read writes to the entry it put in
   memory only while that entry is still the one held. A change or an eviction drops the entry, so a late read finds
   another or none, and an old cursor cannot come back.
+- **They are forgotten in a `finally` around the transaction**: a commit whose answer is lost throws, and stands.

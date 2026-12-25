@@ -9,6 +9,7 @@ import {
   createConversation,
   endSnooze,
   lockConversation,
+  lockForMerge,
   releaseEntry,
   type NewConversation,
   type NewEntry,
@@ -117,6 +118,80 @@ describe('the timeline of a conversation', () => {
       expect(await waiting).toBe(second.id);
     });
 
+    it('follows a chain of merges to its end, and finds nothing when that was deleted', async () => {
+      const [a, b, c, d] = [await open(), await open(), await open(), await open()];
+      await link(h.ctx.db, a, b);
+      await link(h.ctx.db, b, c);
+      await link(h.ctx.db, c, d);
+      expect(await locked(a.id, async (_tx, { id }) => id)).toBe(d.id);
+      await h.ctx.db.delete(supportConversations).where(eq(supportConversations.id, d.id));
+      expect(await code(locked(a.id, async () => 'found'))).toBe('conversation_not_found');
+    });
+
+    it('locks for a merge the two conversations the IDs lead to, and tells when they are one', async () => {
+      const [a, b, c] = [await open(), await open(), await open()];
+      await link(h.ctx.db, a, b);
+      const pair = (from: string, into: string) => inTx(async (tx) => Object.values(await lockForMerge(tx, databaseId, from, into)).map(({ id }) => id));
+      expect(await pair(a.id, c.id)).toEqual([b.id, c.id]);
+      expect(await pair(c.id, a.id)).toEqual([c.id, b.id]);
+      expect(await pair(a.id, b.id)).toEqual([b.id, b.id]);
+      expect(await code(pair(a.id, 'cnv_none'))).toBe('conversation_not_found');
+      expect(await code(inTx((tx) => lockForMerge(tx, 'sup_other', a.id, c.id)))).toBe('conversation_not_found');
+    });
+
+    it('lets two merges that meet through a link follow one another', async () => {
+      const [a, c, d] = [await open(), await open(), await open()];
+      await link(h.ctx.db, a, d);
+      let second!: Promise<string[]>;
+      await inTx(async (tx) => {
+        const { from, into } = await lockForMerge(tx, databaseId, a.id, c.id);
+        second = merge(c.id, d.id);
+        await blocked();
+        await link(tx, from, into);
+      });
+      // The first merged D into C: nothing is left to the second.
+      expect(await second).toEqual([c.id, c.id]);
+    });
+
+    it('lets a writer reach the end when the next conversation is merged while it holds the last', async () => {
+      const [a, b, c] = [await open(), await open(), await open()];
+      let writing!: Promise<string>;
+      await inTx(async (second) => {
+        await inTx(async (first) => {
+          await link(first, a, b);
+          writing = locked(a.id, async (_tx, { id }) => id);
+          await blocked();
+          await lockForMerge(second, databaseId, b.id, c.id);
+        });
+        // The writer now holds A, and waits for B.
+        await blocked();
+        await link(second, b, c);
+      });
+      expect(await writing).toBe(c.id);
+    });
+
+    it('lets a transaction that holds a conversation open another while a merge waits for it (SU-013)', async () => {
+      const [a, b] = [await open(), await open()];
+      let merging!: Promise<string[]>;
+      const opened = await locked(a.id, async (tx) => {
+        merging = merge(a.id, b.id);
+        await blocked();
+        return createConversation(tx, databaseId, opening({ continues: a.id }));
+      });
+      expect(opened.conversation.number).toBe(3);
+      expect(await merging).toEqual([a.id, b.id]);
+    });
+
+    it('settles merges and messages in every direction at once, without a deadlock or a lost message', async () => {
+      for (let round = 0; round < 5; round++) {
+        const ids = (await Promise.all(upTo(5).map(() => open()))).map(({ id }) => id);
+        const pairs = ids.flatMap((from) => ids.filter((into) => into !== from).map((into) => [from, into] as const));
+        const reached = await Promise.all(pairs.flatMap(([from, into]) => [merge(from, into).then(() => null), append(from, message()).then((entry) => entry.id)]));
+        expect(reached.filter(Boolean)).toHaveLength(pairs.length);
+        expect(new Set(await Promise.all(ids.map((id) => locked(id, async (_tx, found) => found.id)))).size).toBe(1);
+      }
+    });
+
     it('lets a write end before its database is deleted, without a deadlock', async () => {
       const { id } = await open();
       let deleting!: ReturnType<typeof asAdmin>;
@@ -128,6 +203,15 @@ describe('the timeline of a conversation', () => {
       expect((await deleting).statusCode).toBeLessThan(300);
       expect(await h.ctx.db.$count(supportEntries)).toBe(0);
     });
+
+    const link = (tx: Db, from: { id: string }, into: { id: string }) => tx.update(supportConversations).set({ mergedInto: into.id }).where(eq(supportConversations.id, from.id));
+    /** What Task 10's merge does with its two rows, as far as the locks go. */
+    const merge = (fromId: string, intoId: string) =>
+      inTx(async (tx) => {
+        const { from, into } = await lockForMerge(tx, databaseId, fromId, intoId);
+        if (from.id !== into.id) await link(tx, from, into);
+        return [from.id, into.id];
+      });
 
     /** Until another connection waits for a lock. */
     async function blocked() {

@@ -1,4 +1,4 @@
-import { and, eq, isNull, lte, sql } from 'drizzle-orm';
+import { and, eq, isNull, lte, sql, type SQL } from 'drizzle-orm';
 import type { PgUpdateSetSource } from 'drizzle-orm/pg-core';
 import { newId } from '@inlet/shared';
 import { nextState, type SupportCause } from '@inlet/shared/support-core';
@@ -18,19 +18,23 @@ import { apiError } from '../../lib/errors.js';
 /**
  * The timeline of a conversation, and the only writer of `support_entries` (SU-016, section 9.3).
  *
- * **Lock order: the database row, then conversations.** `createConversation` updates the database row,
- * for the next number. `lockConversation` takes it `for key share`, which writers of other
- * conversations and new numbers do not wait for, and then the conversation `for update`. Every write
- * to a conversation begins with it, in one transaction.
+ * **Lock order.** Every write to a conversation begins with `lockConversation`, in one transaction: the
+ * database row `for key share`, then the conversation `for update`. A transaction locks one
+ * conversation, or the two of a merge through `lockForMerge`, and never comes back for another.
  *
- * Without that key share, an entry would ask for the database row through its foreign key while it
- * holds the conversation, and a deletion of the database asks in the other order: a deadlock.
+ * **A transaction that opens a conversation locks no existing one afterwards.** `createConversation`
+ * updates the database row, for the next number, and the next opening waits for it. To lock, then
+ * open, is fine (SU-013); to open, then lock, is a deadlock with whoever locked that one and opens.
+ *
+ * The key share does not wait for openings, nor they for it. Without it, an entry would ask for the
+ * database row through its foreign key while it holds the conversation, and a deletion of the database
+ * asks in the other order: a deadlock.
  *
  * **The row a caller holds stays true.** Each function below brings the conversation it is given up to
  * date with what it wrote, so several can follow one another. A caller that needs what was before
  * (`undo`, SU-082) copies it first.
  *
- * What the person sees is remembered (live.ts): the caller calls `personSees` once it has committed.
+ * What the person sees is remembered (live.ts): the caller calls `personSees` in a `finally` around its transaction.
  */
 
 export type Actor = { kind: 'person'; participantId: string } | { kind: 'user'; id: string } | { kind: 'key'; id: string } | { kind: 'inlet' };
@@ -116,32 +120,62 @@ export async function createConversation(
   return { conversation: conversation!, requester: participant! };
 }
 
+/** What nobody deletes the database under, and what an entry's foreign key asks for again. */
+const shareDatabase = (tx: Db, databaseId: string) => tx.execute(sql`select id from support_databases where id = ${databaseId} for key share`);
+
+/** The conversation at the end of the merges `conversationId` went through: itself, when it was not merged. */
+const endOf = (databaseId: string, conversationId: string) => sql`(
+  with recursive chain as (
+    select id, merged_into from support_conversations where id = ${conversationId} and support_database_id = ${databaseId}
+    union
+    select c.id, c.merged_into from support_conversations c join chain on c.id = chain.merged_into where c.support_database_id = ${databaseId}
+  )
+  select id from chain where merged_into is null)`;
+
+async function lockRow(tx: Db, id: string | SQL): Promise<SupportConversationRow> {
+  const [row] = await tx.select().from(supportConversations).where(sql`${supportConversations.id} = ${id}`).for('update');
+  if (!row) throw notFound();
+  return row;
+}
+
 /**
- * The conversation, locked until the transaction ends, or the one it was merged into (SU-017):
- * compare the ID of the answer when it matters. Two conversations in one transaction are locked in
- * the order of their IDs.
+ * The conversation, locked until the transaction ends, or the one it was merged into in the end
+ * (SU-017): compare the ID of the answer when it matters.
+ *
+ * The merges are followed before the lock, in the statement that takes it. One that commits while this
+ * waits leaves it holding a merged row, and it asks for the next with that in hand. No cycle can come
+ * of it, because `merged_into` is written once and never pointed elsewhere:
+ * - a writer that waits with something in hand holds merged rows only, and waits for one further along
+ *   the same chain, so writers never wait for each other in a circle;
+ * - a merge never asks for a merged row: `lockForMerge` finds its two while no other merge can run.
  */
 export async function lockConversation(tx: Db, databaseId: string, conversationId: string): Promise<SupportConversationRow> {
-  await tx.execute(sql`select id from support_databases where id = ${databaseId} for key share`);
-  // The link is read before the lock, so that nobody waits for the target while holding what led there.
-  const lock = async (id: string) => {
-    const [row] = await tx
-      .select()
-      .from(supportConversations)
-      .where(
-        and(
-          eq(supportConversations.supportDatabaseId, databaseId),
-          sql`${supportConversations.id} = coalesce((select c.merged_into from support_conversations c where c.id = ${id} and c.support_database_id = ${databaseId}), ${id})`,
-        ),
-      )
-      .for('update');
-    return row;
-  };
-  let row = await lock(conversationId);
-  // Merged by the transaction this one waited for.
-  if (row?.mergedInto) row = await lock(row.id);
-  if (!row || row.mergedInto) throw notFound();
+  await shareDatabase(tx, databaseId);
+  let row = await lockRow(tx, endOf(databaseId, conversationId));
+  while (row.mergedInto) row = await lockRow(tx, endOf(databaseId, row.mergedInto));
   return row;
+}
+
+/**
+ * The two conversations of a merge (SU-017), each the one its ID leads to in the end. **The same row
+ * twice, `from.id === into.id`, when both lead to one**: there is nothing to merge, and a link written
+ * then would lead to itself. The caller sets `from.mergedInto` to `into.id`, and touches no other link.
+ *
+ * The first lock of its transaction. One merge at a time per database, by an advisory lock released
+ * after the commit: neither of the two can be merged between the look and the lock, so both are locked
+ * unmerged, in the order of their IDs. Not by a stronger lock on the database row, which an opening
+ * takes: a transaction that locks a conversation, then opens one, would wait for the merge that waits for it.
+ */
+export async function lockForMerge(tx: Db, databaseId: string, fromId: string, intoId: string): Promise<{ from: SupportConversationRow; into: SupportConversationRow }> {
+  await shareDatabase(tx, databaseId);
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`inlet.support.merge ${databaseId}`}, 0))`);
+  // A statement of its own, after the wait: it sees what the merge before committed.
+  const { rows } = await tx.execute<{ from: string | null; into: string | null }>(sql`select ${endOf(databaseId, fromId)} as "from", ${endOf(databaseId, intoId)} as "into"`);
+  const { from, into } = rows[0]!;
+  if (!from || !into) throw notFound();
+  const locked = new Map<string, SupportConversationRow>();
+  for (const id of [...new Set([from, into])].sort()) locked.set(id, await lockRow(tx, id));
+  return { from: locked.get(from)!, into: locked.get(into)! };
 }
 
 type ConversationSet = PgUpdateSetSource<typeof supportConversations>;

@@ -36,8 +36,10 @@ export async function remember<T>(key: string, load: () => Promise<{ cursor: str
 }
 
 /**
- * The person sees something else than before in this conversation, and so in their list. Called after
- * the commit: before it, a read could still load the old state and remember it.
+ * The person sees something else than before in this conversation, and so in their list. Called in a
+ * `finally` around the transaction: not inside it, where a read could still load the old state and
+ * remember it, and not only when it succeeds, since a commit whose answer is lost throws and stands.
+ * For nothing, it costs one read.
  */
 export function personSees(owners: Owner[], conversationId: string): void {
   for (const owner of owners) {
