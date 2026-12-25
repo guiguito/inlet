@@ -1,5 +1,5 @@
 import type { ConfigAttributeValue } from '@inlet/shared/config-core';
-import { subjectFrom, SUPPORT_LIMITS, type ClientConversation, type ClientEntry, type ClientList, type ClientRead, type Polls } from '@inlet/shared/support-core';
+import { CLIENT_LIMITS, subjectFrom, type ClientConversation, type ClientEntry, type ClientList, type ClientRead, type Polls } from '@inlet/shared/support-core';
 import { sha256Hex, truncateText, uuidV4 } from '@inlet/shared/text';
 import { normalizeLocale, type EventContext } from '../context.js';
 import { capabilities, defaultFetch, settleWithin, timeoutSignal } from '../health.js';
@@ -7,7 +7,7 @@ import { sharedIdentity, type Identity } from '../identity.js';
 import { MemoryIdentityStorage, watchUserId, type IdentityStorage } from '../identity-keys.js';
 import { MemoryStore } from '../store.js';
 import { notifyAll, SupportConversation, unchanged, type Person } from './conversation.js';
-import { isOpened, Outbox, OUTBOX_MAX, storageKeys, type Item, type ItemImage } from './outbox.js';
+import { isOpened, Outbox, OUTBOX_MAX, storageKeys, type Item, type ItemImage, type Tab } from './outbox.js';
 import type { ConversationSnapshot, OpenConversationInput, OutgoingMessage, PendingEntry, SupportErrorReason, SupportImage, SupportInitOptions, SupportSnapshot } from './types.js';
 
 export const SDK_NAME = 'inlet-sdk';
@@ -28,6 +28,8 @@ const PAGES_MAX = 100;
 /** Section 9.1, as Remote Config 9.2 bounds them. Written out rather than imported, for the size of the browser entry; a test keeps them equal. */
 export const ATTRIBUTES = { key: /^[A-Za-z][A-Za-z0-9_]{0,39}$/, max: 20, valueMax: 256 };
 const USER_ID_MAX = 128;
+/** Messages that were refused, and conversations that are not there, kept to be shown as such. */
+const FAILED_MAX = 50;
 const LIST = 'list';
 const CLOSED = 'closed';
 /** What goes on the wire besides `messageId` and `attachmentIds` (section 9.1). The server refuses any other field. */
@@ -46,12 +48,12 @@ export type SupportAdapter = {
   context?: EventContext;
   /** Whether the application starts in the foreground. Default true. */
   foreground?: boolean;
-  /** Wires the runtime's events to `foreground` and `background`; returns what undoes it. */
+  /** For a store that several clients share, tabs or processes. */
+  tab?: Tab;
+  /** Wires the runtime's events to `foreground` and `background`, before anything is read; returns what undoes it. */
   lifecycle?: (client: SupportClient) => () => void;
   /** Fills a buffer with random bytes, for runtimes without `crypto.getRandomValues`. */
   random?: (bytes: Uint8Array) => void;
-  /** `atob`, for runtimes without one, such as React Native before 0.74. Without either, no token can be compared, and none is used. */
-  atob?: (base64: string) => string;
   /** Runs `work`, which makes a device participant, while no other tab does. It must run it, once, also when it can lock nothing. */
   exclusive?: <T>(work: () => Promise<T>) => Promise<T>;
   /**
@@ -101,10 +103,10 @@ const isEntry = (value: unknown): value is ClientEntry => typeof (value as Clien
 const malformed = () => new Failure('network', 'The answer is not one of Inlet.', null);
 
 /** The user ID and the end of a token (FD-036), read and not verified: only to compare the ID with the one that is set. */
-export function readToken(token: unknown, decode?: (base64: string) => string): { userId: string; expiresAt: number } | null {
+export function readToken(token: unknown): { userId: string; expiresAt: number } | null {
   try {
     const base64 = /^iut_([\w-]+)\./.exec(token as string)![1]!.replace(/-/g, '+').replace(/_/g, '/');
-    const utf8 = Array.from((decode ?? atob)(base64), (char) => `%${char.charCodeAt(0).toString(16).padStart(2, '0')}`).join('');
+    const utf8 = Array.from(atob(base64), (char) => `%${char.charCodeAt(0).toString(16).padStart(2, '0')}`).join('');
     const claims = JSON.parse(decodeURIComponent(utf8)) as unknown[];
     return typeof claims[1] === 'string' && typeof claims[4] === 'number' ? { userId: claims[1], expiresAt: claims[4] * 1000 } : null;
   } catch {
@@ -194,11 +196,13 @@ export class SupportClient {
   /** Somebody wrote, subscribed or asked. */
   #active = false;
   #foregrounded: boolean;
-  #polls: Polls = { shownSeconds: SUPPORT_LIMITS.pollShownSeconds, foregroundSeconds: SUPPORT_LIMITS.pollForegroundSeconds };
+  #polls: Polls = { shownSeconds: CLIENT_LIMITS.pollShownSeconds, foregroundSeconds: CLIENT_LIMITS.pollForegroundSeconds };
   readonly #asks = new Map<string, Promise<void>>();
   readonly #timers = new Map<string, ReturnType<typeof setTimeout>>();
   /** What another tab asks for: this one's turn comes half an interval later, so that the other goes on, and this one when it stops. */
   readonly #yields = new Set<string>();
+  /** When each was last asked for, or subscribed to. */
+  readonly #readAt = new Map<string, number>();
   #readFailures = 0;
   #readAfter = 0;
   /** The server refuses to be read: until something happens. */
@@ -226,7 +230,14 @@ export class SupportClient {
     this.#foregrounded = adapter.foreground !== false;
     this.#keys = keysOf(options);
     this.#storage = adapter.storage ?? new MemoryIdentityStorage();
-    this.#outbox = new Outbox(options.store ?? new MemoryStore(), this.#keys.queue, () => this.#unstorable());
+    this.#outbox = new Outbox(options.store ?? new MemoryStore(), this.#keys.queue, adapter.tab, {
+      owner: () => this.#person.owner,
+      unstored: (why) => this.#unstorable(why),
+      dropped: (items) => {
+        for (const item of items) this.#forgetFiles(item);
+        this.#changed();
+      },
+    });
     this.#mergeAttributes(options.attributes);
 
     this.#identity = sharedIdentity();
@@ -242,6 +253,12 @@ export class SupportClient {
 
   async #start(): Promise<void> {
     try {
+      const cleanup = this.#adapter.lifecycle?.(this);
+      if (cleanup) this.#cleanups.push(cleanup);
+    } catch (error) {
+      this.#debug('No lifecycle.', error);
+    }
+    try {
       await this.#adapter.storageReady;
     } catch (error) {
       this.#debug('Storage unreadable.', error);
@@ -252,12 +269,6 @@ export class SupportClient {
     else for (const owner of this.#early) this.#follow(owner);
     this.#booted = true;
     if (this.#closed) return;
-    try {
-      const cleanup = this.#adapter.lifecycle?.(this);
-      if (cleanup) this.#cleanups.push(cleanup);
-    } catch (error) {
-      this.#debug('No lifecycle.', error);
-    }
     this.#active ||= this.#next() !== undefined;
     this.#changed();
     this.#resume();
@@ -294,7 +305,7 @@ export class SupportClient {
     const own = () => listener();
     this.#listeners.add(own);
     this.#active = true;
-    if (!this.#loaded) this.#resume();
+    if (!this.#loaded) this.#showing(LIST);
     else if (!this.#timers.has(LIST)) this.#schedule(LIST);
     return () => this.#listeners.delete(own);
   }
@@ -360,13 +371,26 @@ export class SupportClient {
 
   /** Another tab was answered on this path, as `ask` names it: takes that now. */
   heard(path: string): void {
-    for (const key of [...this.#timers.keys()]) if (path === pathOf(key)) void this.#ask(key, true);
+    // The list has no turn of its own while there is nothing to expect in it.
+    for (const key of new Set([LIST, ...this.#timers.keys()])) if (path === pathOf(key) && this.#active && this.#foregrounded) void this.#ask(key, true);
   }
 
   /** Shown to the person again, or online again: asks and sends at once. */
   foreground(): void {
     this.#foregrounded = true;
     this.#resume();
+    this.#takeOver();
+  }
+
+  /** What a tab that is gone left, or one where this person is not any more. */
+  #takeOver(): void {
+    if (!this.#booted || !this.#adapter.tab) return;
+    void this.#outbox.load(() => this.#person.owner, Date.now()).then((any) => {
+      if (!any || this.#closed) return;
+      this.#active = true;
+      this.#changed();
+      this.#sendNow();
+    });
   }
 
   /** Asks for nothing until `foreground`. What was written still leaves. */
@@ -439,6 +463,14 @@ export class SupportClient {
     if (this.#shown.has(by)) return;
     this.#shown.add(by);
     this.#active = true;
+    this.#showing(by.key);
+  }
+
+  /** Subscribed to: asked for at once, unless it just was. A component may subscribe again each time it is drawn. */
+  #showing(key: string): void {
+    if (Date.now() - (this.#readAt.get(key) ?? 0) < this.#interval(key)) return this.#schedule(key);
+    if (this.#readAt.size > 500) this.#readAt.clear();
+    this.#readAt.set(key, Date.now());
     this.#resume();
   }
 
@@ -489,9 +521,13 @@ export class SupportClient {
   discard(by: SupportConversation, messageId: string): void {
     const item = this.#isHere(by) && this.#mine().find((one) => one.messageId === messageId && this.#failureOf(one));
     if (!item) return;
-    for (const { id } of item.images) this.#files.delete(id);
+    this.#forgetFiles(item);
     this.#outbox.remove(item);
     this.#changed();
+  }
+
+  #forgetFiles({ images }: Item): void {
+    for (const { id } of images) this.#files.delete(id);
   }
 
   /** @internal */
@@ -533,6 +569,7 @@ export class SupportClient {
     this.#reset();
     this.#changed();
     this.#resume();
+    this.#takeOver();
   }
 
   #recorded(owner: string | null): void {
@@ -543,8 +580,13 @@ export class SupportClient {
   /** SU-165: the first who signs in binds the secret, and a sign-out deletes a bound one. Only once the storage can be read. */
   #follow(owner: string | null): void {
     const device = this.#storedDevice();
-    if (device && owner === null && device.owner !== null) this.#saveDevice(null);
-    else if (device && owner !== null && device.owner === null) this.#saveDevice({ ...device, owner });
+    if (owner === null) {
+      if (device?.owner) this.#saveDevice(null);
+      else if (this.#inStore()?.owner) {
+        this.#saveDevice(null);
+        this.#saveDevice(device);
+      }
+    } else if (device && device.owner === null) this.#saveDevice({ ...device, owner });
   }
 
   /** What is held of the person before, whoever comes next. */
@@ -568,6 +610,7 @@ export class SupportClient {
     for (const id of [...this.#files.keys()]) if (!kept.has(id)) this.#files.delete(id);
     this.#clearTimers();
     this.#asks.clear();
+    this.#readAt.clear();
     this.#readFailures = this.#sendFailures = this.#readAfter = this.#sendAfter = 0;
     this.#pauses.clear();
     this.#stopped = false;
@@ -602,7 +645,10 @@ export class SupportClient {
   }
 
   #storedDevice(): Device | null {
-    if (this.#unstored !== undefined) return this.#unstored;
+    return this.#unstored === undefined ? this.#inStore() : this.#unstored;
+  }
+
+  #inStore(): Device | null {
     try {
       const device = JSON.parse(this.#storage.read(this.#keys.participant) || 'null') as Device | null;
       return typeof device?.secret === 'string' && (device.owner === null || typeof device.owner === 'string') ? device : null;
@@ -611,13 +657,20 @@ export class SupportClient {
     }
   }
 
-  /** ponytail: one secret, so on a device without tokens the next who writes takes the place of who did not sign out. One per person if that is ever missed. */
+  /** ponytail: one secret, so on a device without tokens the next who signs in and writes takes the place of who did not sign out. One per person if that is ever missed. */
   #saveDevice(device: Device | null): void {
     const value = device && JSON.stringify(device);
     this.#unstored = undefined;
     try {
       const { participant } = this.#keys;
-      if (value === null && !this.#storage.read(participant)) return;
+      // One that cannot be read throws here, and stays where it is. One that is forgotten goes all the same.
+      if (value !== null) this.#storage.read(participant);
+      const other = value && this.#inStore();
+      // It is of somebody who is signed in in another tab, and nobody is here, or they have another already.
+      if (other && other.owner !== null && other.secret !== device!.secret && (device!.owner ?? other.owner) === other.owner) {
+        this.#unstored = device;
+        return this.#debug('Another tab holds the secret of who is signed in there: this one is in memory.');
+      }
       this.#storage.write(participant, value);
       if ((this.#storage.read(participant) || null) === value) return;
     } catch {
@@ -628,14 +681,17 @@ export class SupportClient {
   }
 
   /** Said once: from then on it is in memory. */
-  #unstorable(): void {
-    if (!this.#toldFull) this.#debug('Storage unavailable or full.');
+  #unstorable(why = 'Storage unavailable or full.'): void {
+    if (!this.#toldFull) this.#debug(why);
     this.#toldFull = true;
   }
 
   /** SU-168, SU-033: a secret that ended, unless another took its place. */
   #dropDevice(secret: string): void {
-    if (this.#storedDevice()?.secret === secret) this.#saveDevice(null);
+    if (this.#storedDevice()?.secret !== secret) return;
+    // One in memory beside that of somebody else, which stays.
+    if (this.#unstored && this.#inStore()?.owner && this.#inStore()!.secret !== secret) this.#unstored = undefined;
+    else this.#saveDevice(null);
   }
 
   /** The secret is gone: its conversations cannot be read. What waits for one opens another (`deliver`, SU-168). */
@@ -670,7 +726,7 @@ export class SupportClient {
           this.#token = { value: null, until: Date.now() + NOBODY_MS };
           return null;
         }
-        const claims = readToken(value, this.#adapter.atob);
+        const claims = readToken(value);
         if (claims?.userId === user) {
           // A minute before its end. One that ends sooner by this clock is a clock that is wrong: used until it is refused.
           const until = claims.expiresAt - 60_000;
@@ -902,8 +958,8 @@ export class SupportClient {
       const checked = Object.fromEntries(FIELDS.filter((field) => body[field] !== undefined && body[field] !== null).map((field) => [field, body[field]])) as OutgoingMessage;
       const { text } = checked;
       // What the server would refuse is said now, also to somebody who is offline.
-      if (typeof text !== 'string' || !text.trim() || text.length > SUPPORT_LIMITS.textMax) throw new Error('The text is empty or too long.');
-      if (taken.filter(({ image }) => opening || !image.left).length > SUPPORT_LIMITS.imagesPerMessage) throw new Error('Too many images.');
+      if (typeof text !== 'string' || !text.trim() || text.length > CLIENT_LIMITS.textMax) throw new Error('The text is empty or too long.');
+      if (taken.filter(({ image }) => opening || !image.left).length > CLIENT_LIMITS.imagesPerMessage) throw new Error('Too many images.');
       if (this.#mine().filter((other) => this.#failureOf(other) === undefined).length >= OUTBOX_MAX) throw new Error('Too many messages wait to be sent.');
       item.body = checked;
     } catch (error) {
@@ -916,6 +972,7 @@ export class SupportClient {
     this.#composing = this.#composing.filter((one) => !taken.includes(one));
     this.#leftOut = this.#leftOut.filter((one) => one.key !== key);
     if (item.reason === undefined && !this.#token?.value) item.device = this.#tag();
+    if (item.reason !== undefined) this.#final(item);
     this.#outbox.add(item);
     this.#active = true;
     this.#changed();
@@ -962,6 +1019,8 @@ export class SupportClient {
   async #drain(): Promise<void> {
     for (let first = true; ; first = false) {
       this.#wake = false;
+      // Another tab may have forgotten it, or taken it over.
+      await this.#outbox.look();
       if (!first) await new Promise<void>((resolve) => unref(setTimeout(resolve, PACE_MS)));
       const turn = this.#turn;
       const item = this.#next();
@@ -994,10 +1053,13 @@ export class SupportClient {
 
   /** One attempt at a message. Returns when it was answered, whatever the answer; throws when it is to be tried again. */
   async #deliver(turn: number, item: Item): Promise<void> {
+    /** The device it left with. */
+    let by = '';
     try {
       for (const image of item.images) if (this.#stateOf(image) === 'uploading') await this.#upload(turn, image);
       if (item.reason !== undefined) return;
       const { token, device } = await this.#authorize(turn);
+      by = this.#tag();
       // Whoever it was written as cannot prove it any more: their secret went when they left.
       if (!token && !device && isOpened(item.conversation)) this.#move(item.conversation, this.#newId());
 
@@ -1006,12 +1068,15 @@ export class SupportClient {
       const ids = item.images.flatMap((image) => (image.left ? [] : [image.attachmentId!]));
       const body = JSON.stringify({ messageId: item.messageId, ...rest, ...(opening ? { subject, email, name } : {}), ...(ids.length > 0 ? { attachmentIds: ids } : {}) });
       const answer = await this.#proven(turn, async () => {
+        // It may have waited for another tab to make the device.
+        await this.#outbox.look();
+        if (!this.#outbox.items.includes(item)) return null;
         const answered = (await this.#call(turn, 'POST', opening ? pathOf(LIST) : `${pathOf(item.conversation)}/messages`, () => body)) as Written | null;
         if (!isConversation(answered?.conversation) || !isEntry(answered.entry)) throw malformed();
         this.#keepSecret(turn, answered);
         return answered;
       });
-      this.#delivered(turn, item, answer);
+      if (answer) this.#delivered(turn, item, answer);
     } catch (error) {
       if (turn !== this.#turn || !(error instanceof Failure) || error.wait !== undefined) throw error;
       if (error.code === 'attachment_not_found') {
@@ -1024,9 +1089,9 @@ export class SupportClient {
         // What it had opened was erased since. Sent as a new one, it would bring that back (SU-142).
         this.#report(error);
         this.#outbox.remove(item);
-      } else if (error.code === 'conversation_not_found' && item.device !== undefined && (item.device === '' || item.device !== this.#tag())) {
-        // It was of a device that is no more (SU-168).
-        this.#move(item.conversation, this.#newId());
+      } else if (error.code === 'conversation_not_found' && item.device !== undefined && (item.device === '' || item.device !== by)) {
+        // It was of another device: one that is there now, as when two are claimed one after the other, or that is no more (SU-168).
+        if (!item.device || item.device !== this.#tag()) this.#move(item.conversation, this.#newId());
       } else {
         this.#refuse(item, error);
       }
@@ -1034,8 +1099,16 @@ export class SupportClient {
     }
   }
 
+  /** It will not be sent: its images are not needed, and the latest that failed are enough. */
+  #final(item: Item): void {
+    this.#forgetFiles(item);
+    const failed = this.#outbox.items.filter(({ reason }) => reason !== undefined);
+    if (failed.length > FAILED_MAX) this.#outbox.items = this.#outbox.items.filter((other) => other !== failed[0]);
+  }
+
   #refuse(item: Item, failure: Failure): void {
     item.reason = failure.reason;
+    this.#final(item);
     if (failure.reason === 'blocked') this.#canWrite = false;
     this.#outbox.save();
     this.#report(failure);
@@ -1164,10 +1237,12 @@ export class SupportClient {
     this.#timers.delete(key);
     if (!this.#wants(key)) return;
     const wait = this.#readFailures > 0 ? Math.max(this.#interval(''), backoff(this.#readFailures)) : jitter(this.#interval(key) * (this.#yields.has(key) ? 1.5 : 1));
+    // From when it was asked for, so that whoever subscribes again does not put it off.
+    const since = Date.now() - (this.#readAt.get(key) ?? Date.now());
     const timer = setTimeout(() => {
       this.#timers.delete(key);
       void this.#ask(key, true);
-    }, Math.min(Math.max(wait, this.#readAfter - Date.now()), 2 ** 31 - 1));
+    }, Math.min(Math.max(wait - since, this.#readAfter - Date.now(), 0), 2 ** 31 - 1));
     this.#timers.set(key, unref(timer));
   }
 
@@ -1188,6 +1263,7 @@ export class SupportClient {
     await this.#boot;
     const turn = this.#turn;
     if (this.#closed || this.#stopped || !this.#canAsk() || Date.now() < this.#readAfter) return;
+    this.#readAt.set(key, Date.now());
     try {
       // Not each time a minute has passed and there is still nobody.
       if (this.#status === 'idle' && this.#token?.value !== null) this.#setStatus('loading');
@@ -1203,6 +1279,9 @@ export class SupportClient {
       if (key !== LIST && failure.code === 'conversation_not_found') {
         this.#gone(key);
         this.#heldOf(key).missing = true;
+        // Whoever asks for IDs of their own invention must not fill the memory.
+        const missing = [...this.#held].filter(([, held]) => held.missing);
+        if (missing.length > FAILED_MAX) this.#held.delete(missing[0]![0]);
         this.#changed();
       } else {
         this.#readFailures += 1;
@@ -1231,7 +1310,7 @@ export class SupportClient {
       if (turn !== this.#turn) throw LEFT;
       if (typeof answer !== 'object' || answer === null) throw malformed();
       const { polls } = answer as { polls?: Partial<Polls> };
-      this.#polls = { shownSeconds: seconds(polls?.shownSeconds, SUPPORT_LIMITS.pollShownSeconds), foregroundSeconds: seconds(polls?.foregroundSeconds, SUPPORT_LIMITS.pollForegroundSeconds) };
+      this.#polls = { shownSeconds: seconds(polls?.shownSeconds, CLIENT_LIMITS.pollShownSeconds), foregroundSeconds: seconds(polls?.foregroundSeconds, CLIENT_LIMITS.pollForegroundSeconds) };
       if (writes === this.#wroteAt) return answer as T;
     }
   }

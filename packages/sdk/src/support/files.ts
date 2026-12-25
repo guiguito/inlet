@@ -1,18 +1,25 @@
 import { chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { uptime } from 'node:os';
 import { join } from 'node:path';
 import type { SupportAdapter } from './client.js';
 import { over } from './message-store.js';
 
 const LOCK_RETRY_MS = 50;
 
+/** The clients of this process. */
+const here = new Set<string>();
+/** When the machine started, in seconds. */
+const startedAt = () => Math.round(Date.now() / 1000 - uptime());
+
 /**
  * What a client keeps on a disk (Customer Support SU-165), under a directory of its own: the device's secret and the
  * messages that wait, a file each, which only their user can read. The directory is `support` in the one the
  * application gives, whose own rights are left as they are. Two processes of an application may share it.
  *
- * Whatever fails is thrown to the client, which goes on in memory and says so.
+ * Whatever fails is thrown to the client, which goes on in memory and says so. A file that is there and cannot be read is
+ * one of them: taken for none, the secret in it would be replaced, and its conversations lost.
  */
-export function filesIn(parent: string, timeoutMs = 20_000): Pick<SupportAdapter, 'exclusive'> & ReturnType<typeof over> {
+export function filesIn(parent: string, timeoutMs = 20_000): Required<Pick<SupportAdapter, 'exclusive' | 'tab' | 'lifecycle'>> & ReturnType<typeof over> {
   const dir = join(parent, 'support');
   const lock = join(dir, 'device.lock');
   const pathOf = (name: string) => join(dir, `${encodeURIComponent(name)}.json`);
@@ -20,19 +27,23 @@ export function filesIn(parent: string, timeoutMs = 20_000): Pick<SupportAdapter
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     chmodSync(dir, 0o700);
   };
-  const read = (path: string) => {
+  const ifThere = <T>(work: () => T): T | null => {
     try {
-      return readFileSync(path, 'utf8');
-    } catch {
-      return null;
+      return work();
+    } catch (error) {
+      if ((error as { code?: string }).code === 'ENOENT') return null;
+      throw error;
     }
   };
+  const read = (path: string) => ifThere(() => readFileSync(path, 'utf8'));
+
+  const id = `${process.pid} ${startedAt()} ${Math.random()}`;
 
   /** Whoever holds the lock died, or has had it for longer than a request may take. */
   const isLeft = () => {
-    const holder = read(lock);
-    if (holder === null) return false;
     try {
+      const holder = read(lock);
+      if (holder === null) return false;
       if (Date.now() - statSync(lock).mtimeMs > 7 * timeoutMs) return true;
       process.kill(Number(holder), 0);
       return false;
@@ -43,13 +54,7 @@ export function filesIn(parent: string, timeoutMs = 20_000): Pick<SupportAdapter
 
   return {
     ...over({
-      keys: () => {
-        try {
-          return readdirSync(dir).flatMap((file) => (file.endsWith('.json') ? [decodeURIComponent(file.slice(0, -5))] : []));
-        } catch {
-          return [];
-        }
-      },
+      keys: () => (ifThere(() => readdirSync(dir)) ?? []).flatMap((file) => (file.endsWith('.json') ? [decodeURIComponent(file.slice(0, -5))] : [])),
       getItem: (name) => read(pathOf(name)),
       // By renaming, so that whoever reads meanwhile, or after a crash, finds the one before whole.
       setItem: (name, value) => {
@@ -60,6 +65,24 @@ export function filesIn(parent: string, timeoutMs = 20_000): Pick<SupportAdapter
       },
       removeItem: (name) => rmSync(pathOf(name), { force: true }),
     }),
+    // Living: a process with that number, since this start of the machine. ponytail: another one that was given the same number
+    // holds the message back until it ends, or for seven days; a file each process keeps fresh, if that is ever seen.
+    tab: {
+      id,
+      lives: (other) => {
+        const [pid, started] = other.split(' ').map(Number);
+        if (pid === process.pid) return here.has(other);
+        try {
+          return Math.abs(started! - startedAt()) < 60 && process.kill(pid!, 0);
+        } catch {
+          return false;
+        }
+      },
+    },
+    lifecycle: () => {
+      here.add(id);
+      return () => void here.delete(id);
+    },
     /** ponytail: a file made only if there is none. Two that find the same dead holder at the same instant may both pass; a real lock needs a native module. */
     exclusive: async (work) => {
       let mine = false;
@@ -78,7 +101,11 @@ export function filesIn(parent: string, timeoutMs = 20_000): Pick<SupportAdapter
       try {
         return await work();
       } finally {
-        if (mine && read(lock) === String(process.pid)) rmSync(lock, { force: true });
+        try {
+          if (mine && read(lock) === String(process.pid)) rmSync(lock, { force: true });
+        } catch {
+          // Taken over once it is old.
+        }
       }
     },
   };

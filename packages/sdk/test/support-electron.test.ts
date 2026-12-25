@@ -57,6 +57,9 @@ class Contents {
   on(event: string, listener: () => void) {
     this.events.set(event, [...(this.events.get(event) ?? []), listener]);
   }
+  off(event: string, listener: () => void) {
+    this.events.set(event, (this.events.get(event) ?? []).filter((one) => one !== listener));
+  }
   emit(event: string) {
     if (event === 'destroyed') this.destroyed = true;
     for (const listener of this.events.get(event) ?? []) listener();
@@ -81,13 +84,16 @@ function fakeElectron(userData = tempDir()) {
   const ipc = new Map<string, Set<(event: { sender?: Contents }, payload: unknown) => void>>();
   const toMain = (channel: string, sender: Contents, payload: unknown) => ipc.get(channel)?.forEach((listener) => listener({ sender }, payload));
   const sent: RendererSupportMessage[] = [];
+  const all: Contents[] = [];
   const electron: ElectronSupportModule = {
+    webContents: { getAllWebContents: () => all },
     app: { getPath: () => userData, getVersion: () => '3.1.0', getName: () => 'HappyVibe' },
     ipcMain: { on: (channel, listener) => void ipc.set(channel, (ipc.get(channel) ?? new Set()).add(listener as never)), off: (channel, listener) => void ipc.get(channel)?.delete(listener as never) },
   };
   /** A page of a window: a reload is a new page of the same contents. */
   const load = (contents: Contents) => {
     contents.listeners.clear();
+    if (!all.includes(contents)) all.push(contents);
     const page = new Page();
     const client = createElectronRenderer(
       {
@@ -363,6 +369,53 @@ describe('Electron (SU-169, CR-111)', () => {
     expect(ipc.get('inlet:support')!.size).toBe(0);
   });
 
+  it('uninstall leaves no listener on a window, and an install after it serves the page that is open', async () => {
+    const { electron, window } = fakeElectron();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const main = await install(electron);
+    const one = window();
+    const c = one.openConversation({ text: 'Hello' });
+    c.subscribe(() => {});
+    one.subscribe(() => {});
+    await settle();
+    inlet.offline = true;
+    const waiting = one.openConversation({ text: 'Waits' });
+    await settle(100);
+    main.uninstall();
+    expect([...one.contents.events.values()].flat()).toEqual([]);
+    await install(electron);
+    expect([...one.contents.events.values()].flat()).toHaveLength(2);
+    inlet.offline = false;
+    inlet.reply(inlet.conversations[0]!.id, 'Still here');
+    await settle(60_000);
+    expect(c.getSnapshot().entries.at(-1)).toMatchObject({ text: 'Still here' });
+    waiting.send({ text: 'And this' });
+    await settle(6_000);
+    expect(texts(waiting)).toEqual(['Waits', 'And this']);
+  });
+
+  it('bounds what a window can make main hold: IDs it invents, openings that are refused, images', async () => {
+    const { electron, raw } = fakeElectron();
+    const main = await install(electron);
+    const contents = new Contents();
+    raw(contents, { op: 'open', at: 'real', text: 'Hello' });
+    await settle();
+    for (let at = 0; at < 250; at += 1) {
+      raw(contents, { op: 'take', at: `t${at}`, id: `cnv_no${at}` });
+      raw(contents, { op: 'show', at: `t${at}`, shown: true });
+      raw(contents, { op: 'open', at: `o${at}`, text: '' });
+    }
+    for (let at = 0; at < 200; at += 1) raw(contents, { op: 'image', at: `t${at + 50}`, id: `i${at}`, image: { name: 'a.png', type: '', bytes: new Uint8Array(1) } });
+    contents.received.length = 0;
+    expect(main.getSnapshot().conversations.length).toBeLessThanOrEqual(101);
+    await settle(5_000);
+    const before = inlet.requests.length;
+    await settle(60_000);
+    expect(inlet.requests.length - before).toBeLessThanOrEqual(20);
+    raw(contents, { op: 'open', at: 'after', text: 'Still works' });
+    expect(main.getSnapshot().conversations.map((one) => one.subject)).toContain('Still works');
+  }, 30_000);
+
   it('a renderer without a bridge throws nothing', async () => {
     const debug = vi.fn();
     const client = createElectronRenderer({ debug });
@@ -419,6 +472,58 @@ describe('Node (SU-165)', () => {
       expect(texts(c)).toEqual(['Hello', 'Again']);
       expect(said.filter((line) => /memory|storage/i.test(line))).toHaveLength(1);
       client.close();
+      resetSupportSlots();
+    }
+  });
+
+  it('leaves a secret it cannot read where it is, goes on in memory and says so once', async () => {
+    if (process.platform === 'win32' || process.getuid?.() === 0) return;
+    const persistenceDir = tempDir();
+    const start = (said: string[] = []) => initNode({ ...options, persistenceDir, fetch: inlet.fetch, debug: (message) => said.push(message) });
+    start().openConversation({ text: 'before' });
+    await settle();
+    getClient()!.close();
+    resetSupportSlots();
+    const dir = join(persistenceDir, 'support');
+    const file = join(dir, readdirSync(dir)[0]!);
+    const kept = readFileSync(file, 'utf8');
+    chmodSync(file, 0o000);
+    const said: string[] = [];
+    const c = start(said).openConversation({ text: 'meanwhile' });
+    await settle();
+    c.send({ text: 'again' });
+    await settle();
+    expect(texts(c)).toEqual(['meanwhile', 'again']);
+    expect(said.filter((line) => /storage/i.test(line))).toHaveLength(1);
+    chmodSync(file, 0o600);
+    expect(readFileSync(file, 'utf8')).toBe(kept);
+    getClient()!.close();
+    resetSupportSlots();
+    const back = start();
+    void back.refresh();
+    await settle();
+    expect(back.getSnapshot().conversations.map((one) => one.subject)).toEqual(['before']);
+  });
+
+  it('a message that another process holds is left to it, and one that a dead process left is sent', async () => {
+    const persistenceDir = tempDir();
+    inlet.offline = true;
+    initNode({ ...options, persistenceDir, fetch: inlet.fetch }).openConversation({ text: 'Hello' });
+    await settle();
+    getClient()!.close();
+    resetSupportSlots();
+    inlet.offline = false;
+    const dir = join(persistenceDir, 'support');
+    const file = join(dir, readdirSync(dir).find((name) => name.includes('queue'))!);
+    const item = JSON.parse(readFileSync(file, 'utf8')) as { by: string };
+    const [, ...rest] = item.by.split(' ');
+    // The parent of this process lives; that other number does not.
+    for (const [pid, sent] of [[process.ppid, 0], [999_999_999, 1]]) {
+      writeFileSync(file, JSON.stringify({ ...item, by: [pid, ...rest].join(' ') }));
+      initNode({ ...options, persistenceDir, fetch: inlet.fetch });
+      await settle();
+      expect(inlet.conversations).toHaveLength(sent!);
+      getClient()!.close();
       resetSupportSlots();
     }
   });

@@ -35,8 +35,8 @@ export type RendererSupportMessage =
   | { op: 'read'; at: string }
   | { op: 'release'; at: string };
 
-/** What main sends: the whole of what changed. */
-export type SupportState = { list: SupportSnapshot } | { at: string; conversation: ConversationSnapshot } | { reply: string };
+/** What main sends: the whole of what changed. `id`: what the conversation is taken by. `hello`: it has just been installed. */
+export type SupportState = { list: SupportSnapshot } | { at: string; id: string; conversation: ConversationSnapshot } | { reply: string } | { hello: true };
 
 export type ElectronSupportRendererOptions = {
   /** How to reach main. Defaults to `window.inletSupport.send` of the preload script. */
@@ -96,6 +96,8 @@ export class ElectronSupportConversation {
   readonly at = uuidV4();
   /** @internal */
   readonly state: Watched<ConversationSnapshot>;
+  /** @internal What main has it under, once it has said so. */
+  id: string | undefined;
   readonly #post: Post;
   /** While an image is read, what comes after it waits, so that main hears everything in order. */
   #line: Promise<void> | null = null;
@@ -166,6 +168,7 @@ export class ElectronSupportRenderer {
   // ponytail: those released stay here for the life of the page, a few hundred bytes each.
   readonly #conversations = new Map<string, ElectronSupportConversation>();
   readonly #requests = new Map<string, () => void>();
+  readonly #introduce: () => void;
 
   constructor(options: ElectronSupportRendererOptions = {}, deps: { page?: PageLike } = {}) {
     const debug = options.debug ?? (() => {});
@@ -194,6 +197,17 @@ export class ElectronSupportRenderer {
     };
     const look = () => this.#post({ op: 'visible', visible: page.document?.visibilityState !== 'hidden' });
     look();
+    this.#introduce = () => {
+      this.#post({ op: 'hello' });
+      look();
+      for (const { at, id } of this.#conversations.values()) if (id) this.#post({ op: 'take', at, id });
+      say(true);
+      // Whoever waits for an answer of the one before.
+      for (const [request, resolve] of this.#requests) {
+        this.#requests.delete(request);
+        resolve();
+      }
+    };
     for (const type of ['visibilitychange', 'online']) page.addEventListener?.(type, look);
     page.addEventListener?.('pagehide', () => {
       say(false);
@@ -208,7 +222,13 @@ export class ElectronSupportRenderer {
   #receive(payload: SupportState | null): void {
     if (typeof payload !== 'object' || payload === null) return;
     if ('list' in payload) this.#list.set(payload.list);
-    else if ('conversation' in payload) this.#conversations.get(payload.at)?.state.set(payload.conversation);
+    else if ('conversation' in payload) {
+      const it = this.#conversations.get(payload.at);
+      if (it) {
+        it.id = payload.id;
+        it.state.set(payload.conversation);
+      }
+    } else if ('hello' in payload) this.#introduce();
     else {
       this.#requests.get(payload.reply)?.();
       this.#requests.delete(payload.reply);
@@ -227,7 +247,8 @@ export class ElectronSupportRenderer {
   /** One that the snapshot lists. Keep the object. */
   conversation(id: string): ElectronSupportConversation {
     const { at, it } = this.#new();
-    it.say({ op: 'take', at, id: String(id) });
+    it.id = String(id);
+    it.say({ op: 'take', at, id: it.id });
     return it;
   }
 

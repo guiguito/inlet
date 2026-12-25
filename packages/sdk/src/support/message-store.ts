@@ -11,8 +11,9 @@ export type SharedPlace = {
 
 /**
  * The messages that wait, one under a name of its own (SU-163), for those who share the store: two tabs that
- * write at the same instant touch different names, so none of them is lost, and no lock is needed.
- * Only what changed since it was read here is written, and only what was read here is taken away.
+ * write at the same instant touch different names, so neither takes the other's away, and storing needs no lock.
+ * Only what changed since it was read here is written, and only what was read here is taken away. Which tab sends a
+ * message, and what a tab does with one that is gone from here, is for `Outbox`.
  */
 export class MessageStore implements QueueStore {
   #seen = new Map<string, string | null>();

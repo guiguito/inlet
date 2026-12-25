@@ -950,7 +950,7 @@ keeps sending. An event the server answered, accepted or refused, is never sent 
 first, and keeps nothing running after it, so a command-line tool can end with
 `await analytics.close()` and exit at once.
 
-**Size.** `inlet-sdk/analytics/browser` is 15.5 KB minified and gzipped, the event rules
+**Size.** `inlet-sdk/analytics/browser` is 15.0 KB minified and gzipped, the event rules
 included. The build fails past 20 KB.
 
 ## Analytics options
@@ -1352,14 +1352,20 @@ holds a secret key:
 ```ts
 // Your backend, with Express. The user comes from your session, never from the request.
 app.post('/support-token', requireSignIn, async (request, response) => {
-  const answer = await fetch(`https://inlet.example.com/v1/projects/${process.env.INLET_PROJECT_ID}/user-tokens`, {
-    method: 'POST',
-    headers: { authorization: `Bearer ${process.env.INLET_SECRET_KEY}`, 'content-type': 'application/json' }, // isk_…
-    body: JSON.stringify({ userId: request.user.id, email: request.user.email, name: request.user.name }),
-  });
-  if (!answer.ok) return response.sendStatus(502);
-  const { token } = await answer.json();
-  response.json({ token });
+  try {
+    const answer = await fetch(`https://inlet.example.com/v1/projects/${process.env.INLET_PROJECT_ID}/user-tokens`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${process.env.INLET_SECRET_KEY}`, 'content-type': 'application/json' }, // isk_…
+      body: JSON.stringify({ userId: request.user.id, email: request.user.email, name: request.user.name }),
+    });
+    if (!answer.ok) throw new Error(`Inlet answered ${answer.status}.`);
+    const { token } = await answer.json();
+    response.json({ token });
+  } catch (error) {
+    // Inlet refused or cannot be reached. Uncaught, it would end the process with Express 4.
+    console.error(error);
+    response.sendStatus(502);
+  }
 });
 ```
 
@@ -1395,15 +1401,17 @@ function onSignedOut() {
 ## Showing it
 
 `getSnapshot()` returns the same object until something changes, and `subscribe(listener)` returns what stops
-it: what React's `useSyncExternalStore` takes.
+it: what React's `useSyncExternalStore` takes. Give it a function that stays the same, as here, or React subscribes
+again each time it draws. The module bears that too: it does not ask again for what it has just asked for.
 
 ```tsx
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { getClient } from 'inlet-sdk/support/browser';
 
 export function Conversations({ open }: { open: (id: string) => void }) {
   const client = getClient()!;
-  const { conversations, status } = useSyncExternalStore((onChange) => client.subscribe(onChange), () => client.getSnapshot());
+  const subscribe = useCallback((onChange: () => void) => client.subscribe(onChange), [client]);
+  const { conversations, status } = useSyncExternalStore(subscribe, () => client.getSnapshot());
   if (status === 'loading') return <p>Loading…</p>;
   return conversations.map((one) => <button key={one.id} onClick={() => open(one.id)}>{one.subject} {one.unread > 0 && `(${one.unread})`}</button>);
 }
@@ -1411,7 +1419,8 @@ export function Conversations({ open }: { open: (id: string) => void }) {
 export function Conversation({ id }: { id: string }) {
   // One object for as long as it is shown. Give the component `key={id}`.
   const [conversation] = useState(() => getClient()!.conversation(id));
-  const { entries } = useSyncExternalStore((onChange) => conversation.subscribe(onChange), () => conversation.getSnapshot());
+  const subscribe = useCallback((onChange: () => void) => conversation.subscribe(onChange), [conversation]);
+  const { entries } = useSyncExternalStore(subscribe, () => conversation.getSnapshot());
   useEffect(() => conversation.markRead(), [conversation, entries]);
   useEffect(() => () => conversation.release(), [conversation]);
   return entries.map((entry) => <p key={'id' in entry ? entry.id : entry.messageId}>{entry.text} {entry.status === 'failed' && 'Not sent.'}</p>);
@@ -1471,7 +1480,7 @@ export function useConversation(id: string) {
 | `inlet-sdk/support/react-native` | React Native 0.74 or later | The AsyncStorage-compatible store you give it |
 | `inlet-sdk/support` | Any other runtime with `fetch` | Memory, or the `store` you give it |
 
-**The browser entry is 14.4 KB minified and gzipped**, and the build fails past 15 KB. The module asks for
+**The browser entry is 14.7 KB minified and gzipped**, and the build fails past 15 KB. The module asks for
 nothing until the person writes, or until you subscribe or call `refresh` for somebody who has written or
 is signed in. It then asks every 5 seconds for a conversation that is shown and every 60 for the list, and not
 at all in the background.
@@ -1480,9 +1489,14 @@ at all in the background.
 
 - **One tab asks for all the tabs of an origin** that have the same person, over a `BroadcastChannel`, and another goes on when
   it closes, is hidden or crashes. A tab that was hidden catches up when it is shown.
-- Two tabs that write at the same moment lose nothing. One exception: where there are no Web Locks, as on a page over plain
-  HTTP, two tabs whose **very first** messages leave at the same moment each get a secret, and one replaces the
-  other. Your team has both conversations, and the person can read only one of them.
+- **A message that waits is sent by the tab it was written in.** When that tab is closed or does not answer, another takes the
+  message over: when it opens, when it is shown, or when it is online again. Until then no other tab shows it. What one tab forgets, no other sends.
+- Two tabs that write at the same moment lose nothing, with these exceptions:
+  - Where there are no Web Locks, as on a page over plain HTTP, two tabs whose **very first** messages leave at the same moment
+    each get a secret, and one replaces the other. Your team has both conversations, and the person can read only one of them.
+  - Without `getUserToken`, a tab where somebody is signed in keeps the device's secret as theirs. What is written in another tab where
+    nobody is signed in is then read in that tab alone, until it is closed. `debug` says so.
+  - A browser without `BroadcastChannel` cannot ask whether the other tab is there, and takes it for closed.
 - In a private window, or when `localStorage` is blocked or full, everything is kept in memory for the page,
   and `debug` says so once. The person cannot read the answers after closing it.
 
@@ -1497,7 +1511,7 @@ await client.flush(10_000); // before a command-line tool ends
 ```
 
 The files can be read by their user alone (mode 0600, in a directory of mode 0700), and two processes of an
-application may share them. This entry is for one person's device. **A backend is not one**: to write in its
+application may share them. One that cannot be read is left as it is, and that run goes on in memory. This entry is for one person's device. **A backend is not one**: to write in its
 users' names it uses a secret key and the [API](../../docs/API.md).
 
 ### Electron

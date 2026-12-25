@@ -8560,8 +8560,8 @@ percentile, of 40 calls for a view or a conversation, of 10 when narrowed, and t
 - **`#` members and not `private`**: every bundler shortens them, and only them, which is worth half a kilobyte. The bounds of
   attributes are written out, and `support-core` marks its table as pure, for the same reason. `@inlet/shared/text` is a subpath, so that
   the identity does not bring the tables of crash reports.
-- **`atob` reads a token**, and React Native before 0.74 has none: its adapter gives one, so that no other bundle carries it. Where
-  there is none a token cannot be compared with the user ID, and is not used.
+- **`atob` reads a token.** React Native has it from 0.74, the oldest version the package takes (AN-239). Where there is none a token cannot be
+  compared with the user ID, and is not used.
 - **The limit of 12 KB is not met.** The core is 13.1 KB, and a browser entry with its storage, context and locks about 14.0, under the
   15 of ruling R31. The shared identity with its UUIDs and SHA-256 is about 2.6 of it, and cannot be left out: the object it makes serves every other module.
 
@@ -8571,9 +8571,21 @@ percentile, of 40 calls for a view or a conversation, of 10 when narrowed, and t
   longer than the work: another tab may be another process, which sees what is written to `localStorage` a moment later. A lock that
   cannot be had, or that a frozen page keeps longer than an image may take, is done without, once. Where there are no locks (a page over plain HTTP), two tabs whose
   very first messages leave together make two devices, and the person can read one of the two conversations.
-- **Each message that waits has a name of its own in the store**, for tabs and for processes alike (`message-store.ts`). Two that write at the same
-  instant touch different names, so this needs no lock and loses nothing where there is none. A tab writes only what changed since it read, so it
-  does not bring back what another has sent. Messages have times that never repeat within a tab, which keeps their order.
+- **Each message that waits has a name of its own in the store**, for tabs and for processes alike (`message-store.ts`): two that write at the same
+  instant touch different names, so neither takes the other's away, without a lock. That says nothing of who sends it.
+- **A message that waits is of one tab**, the one it names in the store (`by`), for as long as that tab lives and its person is there. No other shows it or
+  sends it. Before a tab sends or stores, it reads the store: one of its messages that is gone was forgotten elsewhere, and one that names another tab
+  was taken over; both leave its memory. What the store never took, because it is full, is not taken for gone.
+- **Whether a tab lives is asked over the channel**, and one that says nothing for a second does not. A lock held for the life of a page would tell at once, and may
+  keep the page out of the browser's back and forward cache. A process lives if its number does, since the same start of the machine. Taking over happens at launch, on the return
+  to the foreground, when online again and at a change of person. A frozen tab that comes back finds that its message is another's.
+- **A tab where nobody is signed in never replaces a secret that is bound** (ruling R33), nor does one of the same person: it keeps its own in memory for the page. When both are the same person's and
+  there are tokens, they are claimed one after the other, and a message refused with one goes again with its own.
+- **Subscribing asks at once unless that was asked for within its interval**, and the next question counts from the last one, not from the subscription. React subscribes
+  again at each render when it is given a new function.
+- **A file that cannot be read is not taken for none.** The client goes on in memory and leaves it, so that a permission that is put right gives the conversations back.
+- **The constants of SHA-256 are computed**, not listed: 460 bytes of every bundle that has them. The nearest comes within 0.02 of a whole number, thousands of
+  times the error of a double, and a test holds all 64 to the published ones.
 - **No tab is in charge of asking.** Whoever asks tells the others the answer over a `BroadcastChannel`, and a tab that lives on such answers
   has its next turn one and a half intervals later. It therefore asks by itself when nothing comes any more, whatever became of the other. A leader holding a
   lock would have to be noticed when it is frozen. When the other tab goes, the next question may come 2.5 seconds late.
@@ -8587,5 +8599,5 @@ percentile, of 40 calls for a view or a conversation, of 10 when narrowed, and t
   change. A renderer signs nobody in: `setUserId`, `setAttributes` and `forget` are main's, unlike the config module's, since they decide whose conversations are read (SU-169).
 - **What a window sends is cut one past its limit**, so that the client refuses it and shows it as refused. An image is at most 25 MB there; the server has its own limit.
 - **React Native keeps a message under its ID and a hash of its content**, because `ReactNativeStore` writes an item once, and a message that waits changes.
-- **The browser entry is 14.4 KB, under a limit of 15** (ruling R31). 12 is out of reach without losing a function: by share of the minified code, the client is about 9.8 KB, the shared
-  identity with its SHA-256 and UUIDs about 2.6, the context and the health probe about 0.9, and the storage, locks and channel about 1.
+- **The browser entry is 14.7 KB, under a limit of 15** (ruling R31). 12 is out of reach without losing a function: by share of the minified code, the client is about 10.4 KB, the shared
+  identity with its SHA-256 and UUIDs about 2.4, the context and the health probe about 0.8, and the storage, locks and channel about 1.1.

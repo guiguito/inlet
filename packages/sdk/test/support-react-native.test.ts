@@ -5,7 +5,6 @@ import { build } from 'esbuild';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { browserSafe, reactNativeSafe } from '../build-checks.mjs';
 import { getClient } from '../src/support/index.js';
-import { decodeBase64 } from '../src/support/base64.js';
 import { init, type ReactNativeSupportInitOptions } from '../src/support/react-native.js';
 import type { ReactNativeStorage } from '../src/store-react-native.js';
 import { DATABASE, FakeSupport, KEY, resetSupportSlots } from './support-helpers.js';
@@ -109,6 +108,21 @@ describe('React Native', () => {
     }
   });
 
+  it('shown while the store is read, it asks', async () => {
+    const values = new Map<string, string>();
+    rn(new AsyncStorageFake(values)).openConversation({ text: 'Hello' });
+    await settle();
+    relaunch();
+    const AppState = fakeAppState('background');
+    const client = rn(new AsyncStorageFake(values, 100), AppState);
+    client.subscribe(() => {});
+    await settle(50);
+    AppState.set('active');
+    const before = inlet.asked('GET', '/conversations').length;
+    await settle(600_000);
+    expect(inlet.asked('GET', '/conversations').length - before).toBeGreaterThanOrEqual(9);
+  });
+
   it('finds its conversations and what waits after a launch, in a store that is slow', async () => {
     const store = new AsyncStorageFake();
     const c = rn(store).openConversation({ text: 'one' });
@@ -172,12 +186,7 @@ describe('React Native', () => {
     expect(errors).toEqual([]);
   });
 
-  it('reads a user token without atob, whatever its padding (React Native before 0.74)', async () => {
-    for (const text of ['', 'a', 'ab', 'abc', 'abcd', '\u00ff\u0000\u007f~?>']) {
-      expect(decodeBase64(btoa(text))).toBe(text);
-      expect(decodeBase64(btoa(text).replace(/=+$/, ''))).toBe(text);
-    }
-    vi.stubGlobal('atob', undefined);
+  it('reads a user token, whatever its length and letters', async () => {
     for (const userId of ['a', 'zoé', 'ann', '日本']) {
       const client = rn(new AsyncStorageFake(), undefined, { userId, getUserToken: async () => inlet.token(userId) });
       client.openConversation({ text: `of ${userId}` });

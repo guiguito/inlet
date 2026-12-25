@@ -5,7 +5,7 @@
 Customer support.
 
 **What an existing application sees.** Nothing. The crash, feedback, analytics and config modules behave
-and weigh as in 0.5.0, and the module does nothing until `inlet-sdk/support` is initialised.
+as in 0.5.0, and those that hash are half a kilobyte lighter. The module does nothing until `inlet-sdk/support` is initialised.
 `SDK_VERSION` is `0.6.0` in every module.
 
 - **`inlet-sdk/support`** (Customer Support SU-160 to SU-169), with `/browser`, `/node`, `/electron`,
@@ -17,7 +17,7 @@ and weigh as in 0.5.0, and the module does nothing until `inlet-sdk/support` is 
 - **Call `setUserId` at every sign-in, and `setUserId(null)` at every sign-out.** With `getUserToken`, which
   asks your backend for a user token, a person finds their conversations on every device; without it, on the
   device they wrote from.
-- **Browser**: 14.4 KB minified and gzipped, and the build fails past 15 KB. The secret of the device and the messages
+- **Browser**: 14.7 KB minified and gzipped, and the build fails past 15 KB. The secret of the device and the messages
   that wait are in `localStorage`; one tab asks for all the tabs of an origin.
 - **Node**, for a command-line tool or a desktop application: files under `<persistenceDir>/support` that their
   user alone can read.

@@ -667,19 +667,13 @@ describe('who is asking', () => {
     expect(inlet.messagesOf('Zoé')).toEqual(['mine']);
   });
 
-  it('uses no token where none can be read, and one the adapter reads', async () => {
-    const native = atob;
+  it('uses no token where none can be read', async () => {
     vi.stubGlobal('atob', undefined);
-    const client = init(signedIn({ userId: 'A' }));
-    client.openConversation({ text: 'one' });
+    init(signedIn({ userId: 'A' })).openConversation({ text: 'one' });
     await settle();
+    vi.unstubAllGlobals();
     expect(inlet.requests.filter((r) => r.path !== '/health')).toEqual([]);
     expect(new Set(reasons())).toEqual(new Set(['token-unavailable']));
-    client.close();
-    initWith(signedIn({ userId: 'A' }), { atob: native });
-    await settle();
-    expect(inlet.messagesOf('A')).toEqual(['one']);
-    vi.unstubAllGlobals();
   });
 
   it('acts as a device when getUserToken says that nobody is signed in, and waits where tokens are required', async () => {
@@ -850,7 +844,7 @@ describe('whatever happens on a shared device', () => {
 
   const SEEDS = Number(process.env.SEEDS ?? 60);
   it.each(['with tokens', 'without'])('shows and sends nobody’s words as another’s, and loses none, %s', async (how) => {
-    for (let seed = 1; seed <= SEEDS; seed += 1) {
+    for (let seed = Number(process.env.FROM ?? 1); seed <= SEEDS; seed += 1) {
       const next = random(seed);
       const pick = <T>(of: T[]) => of[Math.floor(next() * of.length)]!;
       resetSupportSlots();

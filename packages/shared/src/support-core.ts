@@ -107,10 +107,12 @@ export function fillSavedReply(text: string, values: { name: string | null; agen
 export const TAG_COLORS = ['gray', 'red', 'orange', 'yellow', 'green', 'teal', 'blue', 'purple'] as const;
 export type TagColor = (typeof TAG_COLORS)[number];
 
-export const SUPPORT_LIMITS = {
-  textMax: 10_000,
+/** Those the SDK reads, apart so that its bundle has no other (SU-169). */
+export const CLIENT_LIMITS = { textMax: 10_000, imagesPerMessage: 5, pollShownSeconds: 5, pollForegroundSeconds: 60 } as const;
+
+// Pure, as `MOVES` is.
+export const SUPPORT_LIMITS = /* @__PURE__ */ Object.assign({
   replyMax: 20_000,
-  imagesPerMessage: 5,
   imagesPerReply: 10,
   subjectMax: 200,
   tagNameMax: 50,
@@ -119,9 +121,7 @@ export const SUPPORT_LIMITS = {
   shortcutMax: 32,
   undoSeconds: 10,
   reopenDays: 30,
-  pollShownSeconds: 5,
-  pollForegroundSeconds: 60,
-} as const;
+} as const, CLIENT_LIMITS);
 
 export type ClientAttachment = { id: string; name: string; width: number; height: number };
 export type ClientEntry = { id: string; position: number; kind: 'message' | 'reply'; at: string; text: string; markdown: string | null; author: string | null; messageId: string | null; attachments: ClientAttachment[] };

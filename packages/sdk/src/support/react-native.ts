@@ -3,7 +3,6 @@ import type { ReactNativeAppState } from '../config/react-native.js';
 import { reactNativeContext, type ReactNativePlatform } from '../context.js';
 import { ReactNativeStore, type ReactNativeStorage } from '../store-react-native.js';
 import { identityStorageOver } from '../store.js';
-import { decodeBase64 } from './base64.js';
 import { participantKey, queueKey, type SupportClient } from './client.js';
 import { initWith } from './index.js';
 import type { SupportInitOptions } from './types.js';
@@ -49,7 +48,6 @@ export function init(options: ReactNativeSupportInitOptions): SupportClient {
     ...(rest.debug ? { debug: rest.debug } : {}),
   });
   const { storage, ready } = identityStorageOver(prefixed, [participantKey(rest)]);
-  const isAway = () => AppState.currentState === 'background';
 
   return initWith(
     { ...rest, store: prefixed },
@@ -57,8 +55,7 @@ export function init(options: ReactNativeSupportInitOptions): SupportClient {
       storage,
       ...(ready ? { storageReady: ready } : {}),
       context: reactNativeContext(Platform, locale),
-      foreground: !isAway(),
-      atob: decodeBase64,
+      foreground: AppState.currentState !== 'background',
       ...(random ? { random } : {}),
       lifecycle: (client) => {
         // `inactive` is a call, or the application switcher over it: still there.
@@ -66,8 +63,6 @@ export function init(options: ReactNativeSupportInitOptions): SupportClient {
           if (state === 'background') client.background();
           else if (state === 'active') client.foreground();
         });
-        // It may have left while the store was read.
-        if (isAway()) client.background();
         return () => subscription.remove();
       },
     },

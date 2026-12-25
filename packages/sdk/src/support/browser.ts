@@ -1,5 +1,6 @@
 import type { LockManagerLike } from '../analytics/client.js';
 import { browserContext } from '../context.js';
+import { uuidV4 } from '@inlet/shared/text';
 import { timeoutSignal } from '../health.js';
 import { participantKey, type SupportClient } from './client.js';
 import { initWith } from './index.js';
@@ -9,11 +10,11 @@ import type { SupportInitOptions } from './types.js';
 export * from './index.js';
 
 type ChannelLike = { onmessage: ((event: { data: any }) => void) | null; postMessage(data: unknown): void; close(): void };
-/** `window`: where `visibilitychange`, which bubbles, and `online` are heard. */
+/** `window`: where `visibilitychange`, which bubbles, `online` and `storage` are heard. */
 type PageLike = {
   document?: { visibilityState: string };
-  addEventListener?(type: string, listener: () => void): void;
-  removeEventListener?(type: string, listener: () => void): void;
+  addEventListener?(type: string, listener: (event: { key?: string | null }) => void): void;
+  removeEventListener?(type: string, listener: (event: { key?: string | null }) => void): void;
 };
 
 /**
@@ -31,6 +32,8 @@ type PageLike = {
  * Without `localStorage`, or when it is full, everything is in memory for the page, and `debug` says so. Without
  * Web Locks (a page over plain HTTP), two tabs whose very first messages leave at the same moment each make a
  * device and the second replaces the first, whose conversation the team has and the person cannot read any more.
+ *
+ * A message that waits is sent by the tab that wrote it. Another one takes it over when that tab does not answer.
  */
 export function init(
   options: SupportInitOptions,
@@ -59,9 +62,26 @@ export function init(
   const asked = new Map<string, number>();
   const pathOf = (key: string) => key.slice(who.length).split('?')[0]!;
 
+  /** Tabs that were asked whether they live, and what hears their answer. */
+  const asking = new Map<string, () => void>();
+  const tab = {
+    id: uuidV4(),
+    lives: (id: string) =>
+      new Promise<boolean>((resolve) => {
+        // A page that is closed or frozen says nothing.
+        const timer = setTimeout(() => resolve(false), channel ? ANSWER_MS : 0);
+        asking.set(id, () => {
+          clearTimeout(timer);
+          resolve(true);
+        });
+        channel?.postMessage({ ask: id });
+      }),
+  };
+
   const { store, ...shared } = local ? over(placeOf(local)) : {};
   return initWith({ ...options, ...((options?.store ?? store) && { store: options.store ?? store }) }, {
     ...shared,
+    tab,
     context: browserContext(nav?.userAgent ?? '', nav?.language),
     foreground: !isHidden(),
     ...(locks && {
@@ -105,13 +125,19 @@ export function init(
     },
     lifecycle: (client) => {
       const onChange = () => (isHidden() ? client.background() : client.foreground());
+      // Another tab made the device, or forgot it.
+      const onStorage = ({ key }: { key?: string | null }) => {
+        if (key === `inlet-sdk:${participantKey(options)}`) onChange();
+      };
       for (const type of ['visibilitychange', 'online']) page.addEventListener?.(type, onChange);
-      if (isHidden()) client.background();
+      page.addEventListener?.('storage', onStorage);
       try {
         channel = open?.(`inlet-sdk:${participantKey(options)}:${options.publishableKey}`);
         if (channel)
-          channel.onmessage = ({ data: { key, at, answer } }) => {
-            if (!who || !key.startsWith(who)) return;
+          channel.onmessage = ({ data: { key, at, answer, ask, here } }) => {
+            if (ask === tab.id) channel!.postMessage({ here: ask });
+            asking.get(here)?.();
+            if (!key || !who || !key.startsWith(who)) return;
             const path = pathOf(key);
             heard.set(path, { key, at, answer });
             if (!(asked.get(path)! > at)) client.heard(path);
@@ -121,11 +147,15 @@ export function init(
       }
       return () => {
         for (const type of ['visibilitychange', 'online']) page.removeEventListener?.(type, onChange);
+        page.removeEventListener?.('storage', onStorage);
         channel?.close();
       };
     },
   });
 }
+
+/** How long a tab has to say that it lives. */
+const ANSWER_MS = 1_000;
 
 const placeOf = (local: Storage, prefix = 'inlet-sdk:'): SharedPlace => ({
   keys: () => Array.from({ length: local.length }, (_, at) => local.key(at)!).flatMap((name) => (name.startsWith(prefix) ? [name.slice(prefix.length)] : [])),

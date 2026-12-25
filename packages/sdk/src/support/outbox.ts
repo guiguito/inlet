@@ -34,6 +34,8 @@ export type Item = {
   at: number;
   /** The ID of the last entry it was written after; empty when there was none, absent when that was not known. A message that failed stands there. */
   after?: string;
+  /** The tab or process that sends it, while it lives. None: whoever finds it. */
+  by?: string;
   /** Final, and in memory only: the server answered. */
   reason?: SupportErrorReason;
   /** Its images expired and were uploaded once more. */
@@ -51,25 +53,50 @@ const isItem = (value: unknown): value is Item => {
   return typeof item?.messageId === 'string' && typeof item.conversation === 'string' && typeof item.at === 'number' && typeof item.body?.text === 'string' && Array.isArray(item.images) && (item.owner === null || typeof item.owner === 'string');
 };
 
+/** One of several clients over one store: a tab, or a process. */
+export type Tab = {
+  id: string;
+  /** Whether that other one is still there, and sends what it holds. */
+  lives: (id: string) => boolean | Promise<boolean>;
+};
+
+/** What the client tells its queue, and is told. */
+type Hooks = {
+  /** Whose messages this client sends now. */
+  owner: () => string | null;
+  /** Something is not in the store: why. */
+  unstored: (why?: string) => void;
+  /** These are not this client's to send any more. */
+  dropped: (items: Item[]) => void;
+};
+
+/**
+ * **Several tabs over one store.** A message is of the tab that `by` names, for as long as it lives and its person is there: no
+ * other shows it or sends it. The store decides: what a tab had stored and finds gone was forgotten elsewhere, and what
+ * it finds under another name was taken over while it did not answer. Either leaves its memory, before it stores and before it sends.
+ */
 export class Outbox {
   items: Item[] = [];
   /** Settles when what was asked to be stored is, or could not be. */
   saved: Promise<void> = Promise.resolve();
   /** Every message this client has held: what the store holds beside them is another tab's, and is left there. */
   readonly #known = new Set<string>();
+  /** What the store held when it was last read, with several tabs. */
+  #seen = new Set<string>();
 
   /** What an earlier run left is not to come back. */
   #cleared = false;
   #closed = false;
   readonly #store: QueueStore;
   readonly #key: string;
-  readonly #refused: () => void;
+  readonly #tab: Tab | undefined;
+  readonly #hooks: Hooks;
 
-  /** `refused`: the store would not take it. */
-  constructor(store: QueueStore, key: string, refused: () => void) {
+  constructor(store: QueueStore, key: string, tab: Tab | undefined, hooks: Hooks) {
     this.#store = store;
     this.#key = key;
-    this.#refused = refused;
+    this.#tab = tab;
+    this.#hooks = hooks;
   }
 
   add(item: Item): void {
@@ -85,21 +112,30 @@ export class Outbox {
   }
 
   /**
-   * What an earlier run left, before what was written since. `owner`: who takes over what nobody signed in had
+   * What an earlier run or a tab that is gone left, before what was written since. `owner`: who takes over what nobody signed in had
    * written, asked once the store has answered. Whoever signs in while it is read is the first, and the next is not (SU-163).
+   * Answers whether there was any.
    */
-  async load(owner: () => string | null, now: number): Promise<void> {
+  async load(owner: () => string | null, now: number): Promise<boolean> {
+    await this.saved;
+    /** Whose messages may be taken. A tab that took one over meanwhile is not among them. */
+    const gone = new Set<string | undefined>([undefined, this.#tab?.id]);
+    const others = this.#tab ? new Set((await this.#read())?.map(({ by }) => by)) : [];
+    await Promise.all([...others].map(async (by) => gone.has(by) || (await this.#tab!.lives(by!)) || gone.add(by)));
+    let restored: Item[] = [];
     this.saved = this.saved.then(async () => {
-      const stored = await this.#stored();
+      const stored = (await this.#read()) ?? [];
       if (this.#closed) return;
+      this.#sync(stored);
       const first = owner();
-      const restored = stored.filter((item) => !this.#cleared && !this.#known.has(item.messageId) && now - item.at < OUTBOX_MAX_AGE_MS);
-      for (const item of stored) this.#known.add(item.messageId);
+      restored = stored.filter((item) => !this.#cleared && gone.has(item.by) && !this.items.some(({ messageId }) => messageId === item.messageId) && now - item.at < OUTBOX_MAX_AGE_MS);
+      for (const item of stored) if (gone.has(item.by)) this.#known.add(item.messageId);
       for (const item of restored) item.owner ??= first;
       this.items = [...restored, ...this.items];
+      await this.#put(stored, null);
     });
     await this.saved;
-    this.save();
+    return restored.length > 0;
   }
 
   /** Also once closed: what is forgotten must not leave at the next launch. */
@@ -108,8 +144,9 @@ export class Outbox {
     this.items = [];
     // Read first: a store of several tabs takes away what it was last seen to hold.
     this.saved = this.saved.then(async () => {
-      await this.#stored();
+      await this.#read();
       await this.#write([]);
+      this.#cleared = false;
     });
   }
 
@@ -124,18 +161,60 @@ export class Outbox {
   /** `owner`: who has just signed in, and takes over what another tab stored of nobody. */
   save(owner: string | null = null): void {
     if (this.#closed) return;
-    this.saved = this.saved.then(async () => {
-      const others = (await this.#stored()).filter((item) => !this.#known.has(item.messageId));
-      for (const item of others) item.owner ??= owner;
-      // What was refused has its answer. The latest 20: those of somebody who left never keep the next from writing.
-      const mine = this.items.filter((item) => item.reason === undefined);
-      if (others.length + mine.length > 0 || this.#known.size > 0) await this.#write([...others, ...mine].slice(-OUTBOX_MAX));
-    });
+    this.saved = this.saved.then(() => this.#save(owner));
   }
 
-  async #stored(): Promise<Item[]> {
+  /** Before something is sent: is it still this client's? */
+  look(): Promise<void> {
+    if (this.#tab) this.saved = this.saved.then(async () => this.#sync(await this.#read()));
+    return this.saved;
+  }
+
+  async #save(owner: string | null): Promise<void> {
+    const stored = await this.#read();
+    this.#sync(stored);
+    await this.#put(stored, owner);
+  }
+
+  async #put(stored: Item[] | null, owner: string | null): Promise<void> {
+    const others = (stored ?? []).filter((item) => !this.#known.has(item.messageId));
+    for (const item of others) item.owner ??= owner;
+    // What was refused has its answer. The latest 20: those of somebody who left never keep the next from writing.
+    const mine = this.items.filter((item) => item.reason === undefined);
+    if (mine.length > OUTBOX_MAX) this.#hooks.unstored('Only the latest 20 messages are stored.');
+    // One of somebody who is not here is free for the tab where they are.
+    for (const item of mine) item.by = item.owner === this.#hooks.owner() ? this.#tab?.id : undefined;
+    if (others.length + mine.length > 0 || this.#known.size > 0) await this.#write([...others, ...mine.slice(-OUTBOX_MAX)]);
+    // What it really took: one that never was there is not one that is gone.
+    if (this.#tab) this.#seen = new Set((await this.#read())?.map(({ messageId }) => messageId));
+  }
+
+  #sync(stored: Item[] | null): void {
+    if (!this.#tab || !stored) return;
+    const now = new Map(stored.map((item) => [item.messageId, item]));
+    const dropped = this.items.filter(({ messageId }) => {
+      const by = now.get(messageId)?.by;
+      if (by === undefined || by === this.#tab!.id) return !now.has(messageId) && this.#seen.has(messageId);
+      // It stays in the store, as another's.
+      return this.#known.delete(messageId);
+    });
+    this.#seen = new Set(now.keys());
+    if (dropped.length === 0) return;
+    this.items = this.items.filter((item) => !dropped.includes(item));
+    this.#hooks.dropped(dropped);
+  }
+
+  /** Null when it could not be read, which says nothing of what is there. */
+  async #read(): Promise<Item[] | null> {
+    let value: string | null;
     try {
-      const parsed: unknown = JSON.parse((await this.#store.get(this.#key)) || '[]');
+      value = await this.#store.get(this.#key);
+    } catch {
+      this.#hooks.unstored();
+      return null;
+    }
+    try {
+      const parsed: unknown = JSON.parse(value || '[]');
       return Array.isArray(parsed) ? parsed.filter(isItem) : [];
     } catch {
       // Nothing that can be read: nothing waits.
@@ -148,7 +227,7 @@ export class Outbox {
       await this.#store.set(this.#key, JSON.stringify(items));
     } catch {
       // Kept in memory, for as long as the page or process lives.
-      this.#refused();
+      this.#hooks.unstored();
     }
   }
 }

@@ -24,7 +24,7 @@ export { SUPPORT_IPC_CHANNEL, SUPPORT_STATE_CHANNEL, type RendererSupportMessage
  */
 
 type Listener = (...args: never[]) => void;
-type WebContentsLike = { send(channel: string, payload: unknown): void; isDestroyed?(): boolean; on?(event: string, listener: () => void): unknown };
+type WebContentsLike = { send(channel: string, payload: unknown): void; isDestroyed?(): boolean; on?(event: string, listener: () => void): unknown; off?(event: string, listener: () => void): unknown };
 export type ElectronSupportModule = {
   app: { getPath(name: 'userData'): string; getVersion(): string; getName(): string };
   ipcMain: {
@@ -32,6 +32,7 @@ export type ElectronSupportModule = {
     off?(channel: string, listener: Listener): unknown;
     removeListener?(channel: string, listener: Listener): unknown;
   };
+  webContents?: { getAllWebContents(): WebContentsLike[] };
 };
 
 async function electron(): Promise<ElectronSupportModule> {
@@ -52,14 +53,16 @@ export type ElectronMainSupport = SupportClient & {
   uninstall(): void;
 };
 
-/** What a window may hold open, the oldest that is not shown going first. */
-const HELD_MAX = 500;
+/** What a window may hold open: the oldest goes first, and those that are shown last. */
+const HELD_MAX = 200;
+/** Images a window may be adding, in all its conversations. */
+const IMAGES_MAX = 20;
 /** Of one image. The server has its own limit, which its operator sets. */
 const IMAGE_BYTES_MAX = 25 * 1024 * 1024;
 
 /** A conversation under the name a page gave it. Windows that show the same one have the same object, so also its images being added. */
 type Held = { conversation: SupportConversation; stop: (() => void) | null; sent: ConversationSnapshot | null };
-type Window = { contents: WebContentsLike; visible: boolean; sent: SupportSnapshot | null; lists: Map<string, () => void>; held: Map<string, Held> };
+type Window = { contents: WebContentsLike; unwatch: () => void; visible: boolean; sent: SupportSnapshot | null; lists: Map<string, () => void>; held: Map<string, Held> };
 
 /** Cut one past its limit, so that what is too long is still refused and shown so, without being carried around whole. */
 const bounded = (value: unknown, max: number): string | undefined => (typeof value === 'string' ? value.slice(0, max + 1) : undefined);
@@ -82,7 +85,7 @@ export async function installElectronMain(
   /** Tests pass a fake `electron`; applications leave it out. */
   deps: { electron?: ElectronSupportModule } = {},
 ): Promise<ElectronMainSupport> {
-  const { app, ipcMain } = deps.electron ?? (await electron());
+  const { app, ipcMain, webContents } = deps.electron ?? (await electron());
   const { persistenceDir, app: appOptions, ...rest } = options;
   const debug = rest.debug ?? (() => {});
   const id = appOptions?.id ?? app.getName();
@@ -96,7 +99,7 @@ export async function installElectronMain(
 
   const windows = new Map<WebContentsLike, Window>();
 
-  const send = ({ contents }: Window, state: SupportState) => {
+  const send = ({ contents }: Pick<Window, 'contents'>, state: SupportState) => {
     try {
       if (!contents.isDestroyed?.()) contents.send(SUPPORT_STATE_CHANNEL, state);
     } catch (error) {
@@ -110,7 +113,7 @@ export async function installElectronMain(
       if (list !== window.sent) send(window, { list: (window.sent = list) });
       for (const [at, held] of window.held) {
         const conversation = held.conversation.getSnapshot();
-        if (conversation !== held.sent) send(window, { at, conversation: (held.sent = conversation) });
+        if (conversation !== held.sent) send(window, { at, id: held.conversation.key, conversation: (held.sent = conversation) });
       }
     }
   };
@@ -141,26 +144,29 @@ export async function installElectronMain(
   const windowOf = (contents: WebContentsLike): Window => {
     let window = windows.get(contents);
     if (!window) {
-      const made: Window = (window = { contents, visible: true, sent: null, lists: new Map(), held: new Map() });
+      const made: Window = (window = { contents, unwatch: () => {}, visible: true, sent: null, lists: new Map(), held: new Map() });
       windows.set(contents, made);
-      contents.on?.('render-process-gone', () => windows.has(contents) && hide(made));
-      contents.on?.('destroyed', () => {
-        if (!windows.has(contents)) return;
+      const onGone = () => hide(made);
+      const onDestroyed = () => {
         hide(made);
         windows.delete(contents);
         for (const held of made.held.values()) release(held);
-      });
+      };
+      contents.on?.('render-process-gone', onGone);
+      contents.on?.('destroyed', onDestroyed);
+      made.unwatch = () => {
+        contents.off?.('render-process-gone', onGone);
+        contents.off?.('destroyed', onDestroyed);
+      };
     }
     return window;
   };
   const hold = (window: Window, at: string, conversation: SupportConversation) => {
     if (window.held.size >= HELD_MAX) {
-      const oldest = [...window.held].find(([, held]) => !held.stop);
-      if (oldest) {
-        const [name, { conversation: left }] = oldest;
-        window.held.delete(name);
-        if (left !== conversation && !everyHeld().some((other) => other.conversation === left)) left.release();
-      }
+      const [name, left] = [...window.held].find(([, held]) => !held.stop) ?? [...window.held][0]!;
+      window.held.delete(name);
+      left.stop?.();
+      if (left.conversation !== conversation && !everyHeld().some((other) => other.conversation === left.conversation)) left.conversation.release();
     }
     window.held.set(at, { conversation, stop: null, sent: null });
   };
@@ -215,7 +221,7 @@ export async function installElectronMain(
         return;
       case 'image':
         // The window gives the ID, which it has returned already.
-        if (isName(message.id) && conversation.getSnapshot().images.length < 2 * SUPPORT_LIMITS.imagesPerMessage) client.addImage(conversation, imageOf(message.image), false, message.id);
+        if (isName(message.id) && [...new Set([...window.held.values()].map((one) => one.conversation))].reduce((sum, one) => sum + one.getSnapshot().images.length, 0) < IMAGES_MAX) client.addImage(conversation, imageOf(message.image), false, message.id);
         return;
       case 'removeImage':
         if (isName(message.id)) conversation.removeImage(message.id);
@@ -240,12 +246,15 @@ export async function installElectronMain(
     }
   };
   ipcMain.on(SUPPORT_IPC_CHANNEL, onIpc);
+  // Pages that are open already, as after `uninstall`, say again what they show.
+  for (const contents of webContents?.getAllWebContents() ?? []) send({ contents }, { hello: true });
 
   return Object.assign(client, {
     uninstall: () => {
       (ipcMain.off ?? ipcMain.removeListener)?.call(ipcMain, SUPPORT_IPC_CHANNEL, onIpc as Listener);
       client.onChange = null;
       for (const window of windows.values()) {
+        window.unwatch();
         for (const stop of window.lists.values()) stop();
         for (const { stop } of window.held.values()) stop?.();
       }

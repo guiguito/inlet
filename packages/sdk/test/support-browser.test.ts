@@ -12,7 +12,7 @@ import { DATABASE, FakeSupport, KEY, resetSupportSlots } from './support-helpers
  * one process over one `localStorage`, one lock manager and one broadcast channel.
  */
 
-type Listener = () => void;
+type Listener = (event: { key?: string | null }) => void;
 class Page {
   document = { visibilityState: 'visible' };
   readonly listeners = new Map<string, Set<Listener>>();
@@ -22,8 +22,8 @@ class Page {
   removeEventListener(type: string, listener: Listener) {
     this.listeners.get(type)?.delete(listener);
   }
-  fire(type: string) {
-    for (const listener of [...(this.listeners.get(type) ?? [])]) listener();
+  fire(type: string, event = {}) {
+    for (const listener of [...(this.listeners.get(type) ?? [])]) listener(event);
   }
   show(visible: boolean) {
     this.document.visibilityState = visible ? 'visible' : 'hidden';
@@ -36,18 +36,28 @@ class Origin {
   readonly disk = new Map<string, string>();
   readonly locks = fakeLocks();
   readonly said: string[] = [];
-  private readonly views = new Set<Map<string, string>>();
+  private readonly views = new Map<Map<string, string>, Page | undefined>();
   private readonly channels = new Set<{ name: string; onmessage: ((event: { data: unknown }) => void) | null }>();
   full = false;
   constructor(readonly lag = 0) {}
 
-  storage(): Storage {
+  /** `page`: where the changes of the other tabs are told, as the `storage` event. */
+  storage(page?: Page): Storage {
     const mine = new Map(this.disk);
-    this.views.add(mine);
-    const write = (apply: (map: Map<string, string>) => void) => {
+    this.views.set(mine, page);
+    const write = (key: string | null, apply: (map: Map<string, string>) => void) => {
       apply(mine);
       apply(this.disk);
-      for (const view of this.views) if (view !== mine) this.lag ? setTimeout(() => apply(view), this.lag) : apply(view);
+      // What the others come to see is what is stored by then: of two that wrote together, all see the last.
+      for (const [view, other] of this.views) {
+        if (view === mine) continue;
+        const tell = () => {
+          view.clear();
+          for (const [name, value] of this.disk) view.set(name, value);
+          other?.fire('storage', { key });
+        };
+        this.lag ? setTimeout(tell, this.lag) : tell();
+      }
     };
     return {
       get length() {
@@ -57,10 +67,11 @@ class Origin {
       getItem: (key: string) => mine.get(key) ?? null,
       setItem: (key: string, value: string) => {
         if (this.full) throw new DOMException('full', 'QuotaExceededError');
-        write((map) => map.set(key, value));
+        write(key, (map) => map.set(key, value));
       },
-      removeItem: (key: string) => write((map) => map.delete(key)),
-      clear: () => write((map) => map.clear()),
+      // Nothing is told of what was not there.
+      removeItem: (key: string) => void (mine.has(key) && write(key, (map) => map.delete(key))),
+      clear: () => write(null, (map) => map.clear()),
     };
   }
   channel = (name: string) => {
@@ -122,7 +133,7 @@ function open(origin: Origin, more: Partial<SupportInitOptions> = {}, deps: Part
   const page = new Page();
   const client = init(
     { baseUrl: 'https://inlet.example.com', publishableKey: KEY, databaseId: DATABASE, app: { version: '1.2.0' }, fetch: slow, onError: (reason) => errors.push(reason), debug: (message) => said.push(message), ...more },
-    { localStorage: origin.storage(), locks: origin.locks, channel: origin.channel, page, ...deps },
+    { localStorage: origin.storage(page), locks: origin.locks, channel: origin.channel, page, ...deps },
   );
   tabs.push(client);
   return Object.assign(client, { page });
@@ -223,6 +234,286 @@ describe('several tabs that write', () => {
   });
 });
 
+describe('several tabs, and a message that waits', () => {
+  const waiting = (origin: Origin) => [...origin.disk].filter(([key]) => key.includes('queue'));
+  const shot = () => new File([new Uint8Array([1])], 'a.png', { type: 'image/png' });
+  /** Requests on this path take that long. */
+  const slowly = (path: string, ms: number) => {
+    inlet.respond = async (asked) => {
+      if (asked.method === 'POST' && asked.path === path) await new Promise((resolve) => setTimeout(resolve, ms));
+      return undefined;
+    };
+  };
+  const failed = (client: SupportClient) => client.getSnapshot().conversations.flatMap(({ id }) => client.conversation(id).getSnapshot().entries).filter(({ status }) => status === 'failed');
+
+  it('one whose image is on its way is not shown as failed by a tab that opens meanwhile, nor stored again', async () => {
+    const origin = new Origin();
+    slowly('/uploads', 4_000);
+    open(origin).openConversation({ text: 'Look', images: [shot()] });
+    await settle(500);
+    const later = open(origin);
+    later.subscribe(() => {});
+    for (let step = 0; step < 20; step += 1) {
+      await settle(500);
+      expect(failed(later)).toEqual([]);
+    }
+    expect(waiting(origin)).toEqual([]);
+    expect(inlet.conversations.map((c) => c.entries.length)).toEqual([1]);
+    expect(subjects(later)).toEqual(['Look']);
+  });
+
+  it('what one tab forgets no other sends, whoever wrote it', async () => {
+    const origin = new Origin();
+    inlet.offline = true;
+    const a = open(origin);
+    await settle();
+    a.openConversation({ text: 'of A' });
+    await settle();
+    const c = open(origin);
+    await settle();
+    c.openConversation({ text: 'of C' });
+    await settle();
+    await done(a.forget());
+    inlet.offline = false;
+    for (const client of [a, c]) (client as unknown as { page: Page }).page.fire('online');
+    await minutes(10);
+    expect(inlet.conversations).toEqual([]);
+    expect(inlet.devices).toEqual([]);
+    expect(subjects(c)).toEqual([]);
+    expect(origin.disk.size).toBe(0);
+  });
+
+  it('nor when it waited for its turn to make the device, or with an image that waited for the network', async () => {
+    const origin = new Origin();
+    const [a, b, c] = [open(origin), open(origin), open(origin)];
+    await settle();
+    slowly('/conversations', 3_000);
+    a.openConversation({ text: 'on its way' });
+    await settle(500);
+    b.openConversation({ text: 'waits its turn' });
+    await settle(500);
+    await done(c.forget());
+    await minutes(5);
+    expect(inlet.conversations.map((one) => one.subject)).toEqual(['on its way']);
+
+    await done(c.forget());
+    inlet.offline = true;
+    b.openConversation({ text: 'Look', images: [shot()] });
+    await settle();
+    await done(c.forget());
+    inlet.offline = false;
+    await minutes(10);
+    expect(inlet.uploads).toEqual([]);
+    expect(inlet.conversations).toHaveLength(1);
+  });
+
+  it('without locks, a tab that opens does not send the first message of another too', async () => {
+    const origin = new Origin();
+    slowly('/conversations', 3_000);
+    open(origin, {}, { locks: null }).openConversation({ text: 'Hello' });
+    await settle(300);
+    const later = open(origin, {}, { locks: null });
+    await settle(8_000);
+    expect(inlet.asked('POST', '/conversations')).toHaveLength(1);
+    await done(later.refresh());
+    await settle(5_000);
+    expect(subjects(later)).toEqual(['Hello']);
+  });
+
+  it('one of a tab that does not answer is taken over, and that tab leaves it when it comes back', async () => {
+    const origin = new Origin();
+    inlet.offline = true;
+    let sent = 0;
+    const own: typeof fetch = (input, init) => (init?.method === 'POST' && (sent += 1), slow(input, init));
+    let isFrozen = false;
+    const channel = (name: string) => {
+      const real = origin.channel(name);
+      return { postMessage: real.postMessage, close: real.close, set onmessage(hear: (event: { data: unknown }) => void) { real.onmessage = (event) => void (isFrozen || hear(event)); } };
+    };
+    const frozen = open(origin, { fetch: own }, { channel });
+    await settle();
+    frozen.openConversation({ text: 'Hello' });
+    await settle();
+    isFrozen = true;
+    const next = open(origin);
+    await settle();
+    expect(subjects(next)).toEqual(['Hello']);
+    isFrozen = false;
+    sent = 0;
+    inlet.offline = false;
+    frozen.page.fire('online');
+    await settle();
+    expect(sent).toBe(0);
+    next.page.fire('online');
+    await settle();
+    expect(inlet.asked('POST', '/conversations')).toHaveLength(1);
+  });
+
+  it('one that a closed tab left is sent by the tab that is open, once it is online again', async () => {
+    const origin = new Origin();
+    inlet.offline = true;
+    const [a, b] = [open(origin), open(origin)];
+    await settle();
+    a.openConversation({ text: 'left behind' });
+    await settle();
+    a.close();
+    inlet.offline = false;
+    b.page.fire('online');
+    await settle(3_000);
+    expect(inlet.conversations.map((c) => c.subject)).toEqual(['left behind']);
+  });
+
+  it('one of somebody who left a tab that is still open is sent by the tab where they are', async () => {
+    const origin = new Origin();
+    const as = { userId: 'ann', getUserToken: async () => inlet.token(sharedIdentity().userId!) };
+    const b = open(origin, { getUserToken: async () => inlet.token('ann') });
+    await settle();
+    const a = open(origin, as);
+    inlet.offline = true;
+    a.openConversation({ text: 'of Ann' });
+    await settle();
+    a.setUserId(null);
+    inlet.offline = false;
+    await settle();
+    b.setUserId('ann');
+    await settle(4_000);
+    expect(inlet.messagesOf('ann')).toEqual(['of Ann']);
+  });
+
+  it('never takes those of another tab out of the store to make room', async () => {
+    const origin = new Origin();
+    inlet.offline = true;
+    const [a, b] = [open(origin), open(origin)];
+    await settle();
+    for (const client of [a, b]) {
+      for (let at = 0; at < 15; at += 1) client.openConversation({ text: `${at}` });
+      await settle();
+    }
+    expect(waiting(origin)).toHaveLength(30);
+  });
+});
+
+describe('random stories of several tabs', () => {
+  /** mulberry32 */
+  const dice = (seed: number) => () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32;
+  };
+  const SEEDS = Number(process.env.SEEDS ?? 40);
+
+  it('each message arrives once, whichever tab closes, hides, opens or loses an answer', async () => {
+    for (let seed = 1; seed <= SEEDS; seed += 1) {
+      const roll = dice(seed);
+      const pick = <T>(from: T[]) => from[Math.floor(roll() * from.length)]!;
+      inlet = new FakeSupport();
+      inlet.limits.open = inlet.limits.message = inlet.limits.read = [10_000, 1_000];
+      const origin = new Origin(pick([0, 5]));
+      const withLocks = roll() < 0.5;
+      const go = () => open(origin, {}, withLocks ? {} : { locks: null });
+      let here = [go()];
+      const wrote: string[] = [];
+      const write = (client: SupportClient) => {
+        const text = `m${wrote.length}`;
+        const mine = client.getSnapshot().conversations;
+        wrote.push(text);
+        if (mine.length > 0 && roll() < 0.6) client.conversation(pick(mine).id).send({ text });
+        else client.openConversation({ text });
+      };
+      // Without locks, two that begin together are the exception that the README names.
+      write(here[0]!);
+      if (!withLocks) await settle(3_000);
+      for (let step = 0; step < 25; step += 1) {
+        const act = roll();
+        if (act < 0.4) write(pick(here));
+        else if (act < 0.5 && here.length < 4) here.push(go());
+        else if (act < 0.6 && here.length > 1) {
+          const gone = pick(here);
+          here = here.filter((one) => one !== gone);
+          gone.close();
+        } else if (act < 0.7) inlet.offline = !inlet.offline;
+        else if (act < 0.8) inlet.loseAnswers += 1;
+        else if (act < 0.9) pick(here).page.show(roll() < 0.5);
+        await settle(pick([0, 1, 40, 400, 3_000]));
+      }
+      inlet.offline = false;
+      inlet.loseAnswers = 0;
+      for (const { page } of here) page.show(true);
+      await minutes(12);
+      for (const { page } of here) page.fire('online');
+      await minutes(2);
+      const arrived = inlet.conversations.flatMap((c) => c.entries.map((entry) => entry.text));
+      expect(arrived.toSorted(), `seed ${seed}`).toEqual(wrote.toSorted());
+      expect([...origin.disk.keys()].filter((key) => key.includes('queue')), `seed ${seed}`).toEqual([]);
+      // All of them can be read, also where a lost answer had the server make a second device.
+      for (const client of here) {
+        await done(client.refresh());
+        expect(client.getSnapshot().conversations, `seed ${seed}`).toHaveLength(inlet.conversations.length);
+      }
+      for (const tab of tabs.splice(0)) tab.close();
+    }
+  }, 60_000 + SEEDS * 1_000);
+});
+
+describe('several tabs, one of which signs in without tokens (R33)', () => {
+  it('a tab where nobody is signed in does not take the place of a secret that is bound', async () => {
+    const origin = new Origin();
+    const a = open(origin, { userId: 'ann' });
+    a.openConversation({ text: 'of Ann' });
+    await settle();
+    const bound = [...origin.disk.values()][0]!;
+    const b = open(origin);
+    const c = b.openConversation({ text: 'of nobody' });
+    c.subscribe(() => {});
+    await settle();
+    expect([...origin.disk.values()]).toEqual([bound]);
+    expect(said.filter((line) => /secret/.test(line))).toHaveLength(1);
+    inlet.reply(inlet.conversations[1]!.id, 'Hi nobody');
+    await settle(6_000);
+    expect(c.getSnapshot().entries.at(-1)).toMatchObject({ text: 'Hi nobody' });
+    // Its own ends: that of Ann stays.
+    inlet.devices[1]!.secret = 'isp_other';
+    await settle(6_000);
+    expect([...origin.disk.values()]).toEqual([bound]);
+    await done(a.refresh());
+    expect(subjects(a)).toEqual(['of Ann']);
+  });
+
+  it('claims both when that somebody signs in there too, and what waited goes where it was written', async () => {
+    const origin = new Origin();
+    const more = { getUserToken: async () => inlet.token(sharedIdentity().userId!) };
+    const a = open(origin, more);
+    const c = a.openConversation({ text: 'first' });
+    await settle();
+    inlet.offline = true;
+    a.setUserId('ann');
+    c.send({ text: 'second' });
+    await settle();
+    a.close();
+    inlet.offline = false;
+    const b = open(origin, more);
+    b.openConversation({ text: 'of nobody' });
+    await settle(3_000);
+    b.setUserId('ann');
+    await settle(20_000);
+    expect(inlet.conversations.map((one) => [one.owner, ...one.entries.map((entry) => entry.text)])).toEqual([['u:ann', 'first', 'second'], ['u:ann', 'of nobody']]);
+    expect(errors.filter((reason) => reason === 'not-found')).toEqual([]);
+  });
+
+  it('and signs Ann out of the device all the same when it is told that nobody is there', async () => {
+    const origin = new Origin();
+    open(origin, { userId: 'ann' }).openConversation({ text: 'of Ann' });
+    await settle();
+    const b = open(origin);
+    b.openConversation({ text: 'of nobody' });
+    await settle();
+    b.setUserId(null);
+    expect([...origin.disk.values()].join()).not.toContain(inlet.devices[0]!.secret);
+    expect([...origin.disk.values()].join()).toContain(inlet.devices[1]!.secret);
+  });
+});
+
 describe('several tabs that read', () => {
   /** Tabs of one person, each showing the same conversation. */
   async function showing(count: number, more: Partial<SupportInitOptions> = {}) {
@@ -270,6 +561,68 @@ describe('several tabs that read', () => {
       await settle(5_600);
       for (const c of all) expect(c.getSnapshot().entries.at(-1)).toMatchObject({ text: `Reply ${round}` });
     }
+  });
+
+  it('a tab that subscribed before anybody wrote is told of the conversation another opens', async () => {
+    const origin = new Origin();
+    const [a, b] = [open(origin), open(origin)];
+    b.subscribe(() => {});
+    await minutes(1);
+    a.openConversation({ text: 'Hello' });
+    await settle();
+    expect(subjects(b)).toEqual(['Hello']);
+  });
+
+  it('subscribing again at each render asks no more than the interval does, and does not put the next off', async () => {
+    const { id, all } = await showing(1);
+    const { client } = all[0]!;
+    const c = client.conversation(id);
+    const render = (times: number, ms: number) => {
+      let stops: (() => void)[] = [];
+      return (async () => {
+        for (let at = 0; at < times; at += 1) {
+          for (const stop of stops) stop();
+          stops = [c.subscribe(() => {}), client.subscribe(() => {})];
+          await settle(ms);
+        }
+        for (const stop of stops) stop();
+      })();
+    };
+    all[0]!.release();
+    let before = inlet.requests.length;
+    await render(40, 50);
+    expect(inlet.requests.length - before).toBeLessThanOrEqual(2);
+    inlet.reply(id, 'Still asked for.');
+    await render(12, 500);
+    expect(c.getSnapshot().entries.at(-1)).toMatchObject({ text: 'Still asked for.' });
+    // Nor does it try to send, or ask for a token, at each of them.
+    let tried = 0;
+    inlet.respond = ({ method }) => (method === 'POST' ? ((tried += 1), new Response(null, { status: 503 })) : undefined);
+    const fresh = client.openConversation({ text: 'Not sent yet' });
+    for (let at = 0; at < 40; at += 1) {
+      fresh.subscribe(() => {})();
+      await settle(50);
+    }
+    expect(tried).toBeLessThanOrEqual(2);
+    before = inlet.requests.length;
+  });
+
+  it('a page shown while an asynchronous store is read asks', async () => {
+    const origin = new Origin();
+    open(origin).openConversation({ text: 'Hello' });
+    await settle();
+    const page = new Page();
+    page.document.visibilityState = 'hidden';
+    const slowStore = { get: () => new Promise<null>((resolve) => setTimeout(resolve, 200, null)), set: () => {} };
+    const client = open(origin, { store: slowStore }, { page });
+    client.subscribe(() => {});
+    await settle(50);
+    page.show(true);
+    await minutes(3);
+    expect(subjects(client)).toEqual(['Hello']);
+    const asked = inlet.requests.length;
+    await minutes(3);
+    expect(inlet.requests.length - asked).toBeGreaterThanOrEqual(2);
   });
 
   it('a hidden tab does not ask, and catches up when shown', async () => {
