@@ -179,9 +179,9 @@ it('contributes nothing for a config database never published', …);
 
 **Interfaces — produces:**
 - `POST /v1/projects/{projectId}/support-conversations/find`, body `{ userIds?, installationIds?, sessionIds?, addresses? }`, 1 to 20 in all; POST since it may hold an address. Answer: `{ items: { supportDatabaseId, supportDatabaseName, id, number, subject, state, assignee: string | null, foundBy: FoundBy[] }[] }`, the latest 20 of the support databases the reader may read; not the filtered or merged ones.
-- `supportOf(ctx, principal, groupId): Promise<{ supportDatabaseId, name, linked: number, waiting: number }[]>`, shown as `support` in `GET /v1/crash-databases/{id}/groups/{groupId}`.
+- `supportOf(ctx, principal, groupId): Promise<{ supportDatabaseId, name, linked: number, waiting: number }[] | null>` (null: not known), shown as `support` in `GET /v1/crash-databases/{id}/groups/{groupId}`.
 
-- [ ] **Step 1:** Failing tests:
+- [x] **Step 1:** Failing tests:
 
 ```ts
 it('finds them by each kind of ID, and says of each whether it is verified, vouched or claimed', …);
@@ -192,8 +192,8 @@ it('refuses an empty question and one of more than twenty IDs', …);           
 it('writes no address in a log', …);
 ```
 
-- [ ] **Step 2:** Run. Expected: FAIL, 404.
-- [ ] **Step 3:** Implement. **Step 4:** Run the file, `crash-reads`, `openapi`. Expected: PASS. Commit.
+- [x] **Step 2:** Run. Expected: FAIL, 404.
+- [x] **Step 3:** Implement. **Step 4:** Run the file, `crash-reads`, `openapi`. Expected: PASS. Commit.
 
 ### Task 6: Agents, erasure and export
 

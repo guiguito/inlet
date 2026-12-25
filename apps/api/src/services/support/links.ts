@@ -1,9 +1,9 @@
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { crashDatabases, crashGroups, crashReleases, supportCrashLinks } from '../../db/schema.js';
+import { crashDatabases, crashGroups, crashReleases, supportConversations, supportCrashLinks, supportDatabases } from '../../db/schema.js';
 import { ApiError, apiError } from '../../lib/errors.js';
-import { listAccessibleCrashDatabaseIds, requireCrashDatabase, type Principal, type SupportDatabaseAccess } from '../access.js';
+import { listAccessibleCrashDatabaseIds, listAccessibleSupportDatabaseIds, requireCrashDatabase, type Principal, type SupportDatabaseAccess } from '../access.js';
 import { actorOf } from '../config-databases.js';
 import { invalidField } from '../email/databases.js';
 import { groupTitle } from '../identity-links.js';
@@ -101,4 +101,36 @@ export async function linksOf(ctx: AppContext, principal: Principal, conversatio
     if (!group || !readable.has(database.id)) return { groupId, linkedAt, readable: false, deleted: readable.has(database.id) };
     return { groupId, linkedAt, readable: true, crashDatabaseId: database.id, crashDatabaseName: database.name, title: groupTitle(group), state: group.state, resolvedIn };
   });
+}
+
+/**
+ * CR-122: how many conversations are linked to a group and how many wait for it, in each support database that the principal can
+ * read and that has one. Those in Filtered enter no figure (SU-063). The caller has checked that they may read the group.
+ *
+ * It is on the crash page, which support neither slows nor fails: the count has a second, after which PostgreSQL ends it, and whatever
+ * goes wrong here is null, "not known", and never an empty list. For who can read no support database nothing is counted.
+ */
+export async function supportOf(ctx: AppContext, principal: Principal, groupId: string): Promise<{ supportDatabaseId: string; name: string; linked: number; waiting: number }[] | null> {
+  const c = supportConversations;
+  const d = supportDatabases;
+  try {
+    const readable = await listAccessibleSupportDatabaseIds(ctx.db, principal);
+    if (readable.length === 0) return [];
+    return await ctx.db.transaction(async (tx) => {
+      await tx.execute(sql`set local statement_timeout = '1s'`);
+      // Each by its ID, as in `findConversations`: never every conversation of the deployment.
+      const one = tx.select({ snoozedGroup: c.snoozedGroup, filteredReason: c.filteredReason }).from(c).where(eq(c.id, l.conversationId)).limit(1).as('one');
+      return tx
+        .select({ supportDatabaseId: d.id, name: d.name, linked: sql<number>`count(*)::int`, waiting: sql<number>`(count(*) filter (where ${one.snoozedGroup} = ${groupId}))::int` })
+        .from(l)
+        .innerJoinLateral(one, sql`true`)
+        .innerJoin(d, eq(d.id, l.supportDatabaseId))
+        .where(and(eq(l.crashGroupId, groupId), inArray(l.supportDatabaseId, readable), isNull(one.filteredReason)))
+        .groupBy(d.id)
+        .orderBy(asc(d.name), asc(d.id));
+    });
+  } catch (error) {
+    ctx.log.warn({ err: error, groupId }, 'the conversations of a crash group were not counted');
+    return null;
+  }
 }

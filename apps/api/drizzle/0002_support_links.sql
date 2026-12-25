@@ -17,7 +17,7 @@ UPDATE "support_participants" SET "session_ids" = ARRAY["session_id"] WHERE "ses
 ALTER TABLE "support_crash_links" ADD CONSTRAINT "support_crash_links_conversation_id_support_conversations_id_fk" FOREIGN KEY ("conversation_id") REFERENCES "public"."support_conversations"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "support_crash_links" ADD CONSTRAINT "support_crash_links_support_database_id_support_databases_id_fk" FOREIGN KEY ("support_database_id") REFERENCES "public"."support_databases"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "support_crash_links" ADD CONSTRAINT "support_crash_links_linked_by_users_id_fk" FOREIGN KEY ("linked_by") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
-CREATE INDEX "support_crash_links_group_idx" ON "support_crash_links" USING btree ("crash_group_id");--> statement-breakpoint
+CREATE INDEX "support_crash_links_group_idx" ON "support_crash_links" USING btree ("crash_group_id","support_database_id");--> statement-breakpoint
 CREATE INDEX "support_crash_links_woken_idx" ON "support_crash_links" USING btree ("crash_group_id") WHERE "support_crash_links"."woken_at" is not null;--> statement-breakpoint
 CREATE INDEX "support_conversations_snoozed_group_idx" ON "support_conversations" USING btree ("snoozed_group") WHERE "support_conversations"."snoozed_group" is not null;--> statement-breakpoint
 CREATE INDEX "support_participants_sessions_idx" ON "support_participants" USING gin ("session_ids");--> statement-breakpoint

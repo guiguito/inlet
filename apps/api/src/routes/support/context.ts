@@ -1,14 +1,18 @@
 import { z } from 'zod';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
+import { ANALYTICS_LIMITS, identityUuidSchema, sanitizeText } from '@inlet/shared';
+import { normalizeAddress } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import { requireSupportDatabase } from '../../services/access.js';
 import { clientGoneSignal } from '../../services/analytics-query.js';
 import { requireManagementPrincipal } from '../../services/principal.js';
 import { configPart, conversationsPart, crashesPart, emailPart, submissionsPart, usagePart } from '../../services/support/context.js';
 import { linkCrashGroup, linksOf, unlinkCrashGroup } from '../../services/support/links.js';
+import { findConversations } from '../../services/support/lookup.js';
 import { findConversation } from '../../services/support/replies.js';
 import { emailMessageStateEnum } from '../../db/schema.js';
-import { errorsFor } from '../schemas.js';
+import { withoutTheId } from '../erasures.js';
+import { errorsFor, projectIdParam } from '../schemas.js';
 import { conversationParams, readInletAs } from './conversations.js';
 
 /** What a conversation is tied to in the rest of Inlet (Customer Support 6.6, 7.2). The team's: no client route tells of it (SU-039). */
@@ -138,12 +142,67 @@ const partSchema = z.discriminatedUnion('part', [
       .describe('SU-102: the active version of each config database you can read. One with nothing published is left out.'),
   }),
 ]);
+const ASKED_MAX = 20;
+const askedList = <T extends z.ZodType>(id: T) => z.array(id).max(ASKED_MAX).default([]);
+/** SU-104. Each as it is stored, so that what a page holds finds what a client sent. */
+const findBodySchema = z
+  .strictObject({
+    userIds: askedList(z.string().overwrite(sanitizeText).min(1).max(ANALYTICS_LIMITS.userIdMaxLength)),
+    installationIds: askedList(identityUuidSchema),
+    sessionIds: askedList(identityUuidSchema),
+    addresses: askedList(
+      z.string().max(320).transform((value, issues) => {
+        const address = normalizeAddress(value);
+        if (address) return address.key;
+        issues.addIssue({ code: 'custom', message: 'That is not an email address.' });
+        return z.NEVER;
+      }),
+    ),
+  })
+  .refine((ids) => {
+    const asked = Object.values(ids).flat().length;
+    return asked >= 1 && asked <= ASKED_MAX;
+  }, `Ask for 1 to ${ASKED_MAX} IDs in all.`);
+const foundSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        supportDatabaseId: z.string(),
+        supportDatabaseName: z.string(),
+        id: z.string(),
+        number: z.int(),
+        subject: z.string(),
+        state: z.enum(['new', 'open', 'waiting', 'solved']),
+        assignee: z.string().nullable().describe('The name of the member it is assigned to.'),
+        foundBy: z.array(foundBySchema).describe('The kinds that matched, whichever participant has them. Where several of a kind did, the surest.'),
+      }),
+    )
+    .describe('The latest 20.'),
+});
 const PARTS = { conversations: conversationsPart, crashes: crashesPart, submissions: submissionsPart, usage: usagePart, email: emailPart, config: configPart };
 
 export function supportContextRoutes(ctx: AppContext): FastifyPluginAsyncZod {
   return async (app) => {
     const tags = ['Support conversations'];
     readInletAs(ctx, app);
+
+    app.post(
+      '/projects/:projectId/support-conversations/find',
+      {
+        schema: {
+          tags,
+          summary: 'Find the conversations that carry an ID or an address',
+          description: 'SU-104. For a page that holds the IDs: a profile, a contact, a submission, a crash report. The conversations of the support databases of the project that you can read; the others are not mentioned. Neither those in Filtered nor those merged into another. 1 to 20 IDs in all. A POST, since an address does not belong in a URL. `project_not_found` without a role in the project or in one of its support databases.',
+          params: projectIdParam,
+          body: findBodySchema,
+          response: { 200: foundSchema, ...errorsFor(400, 401, 403, 404) },
+        },
+      },
+      async (request) => {
+        const principal = await requireManagementPrincipal(ctx, request);
+        return withoutTheId(request, async () => ({ items: await findConversations(ctx, principal, request.params.projectId, request.body) }), 'finding conversations failed');
+      },
+    );
 
     app.get(
       '/support-databases/:databaseId/conversations/:conversationId/context/:part',

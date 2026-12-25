@@ -399,7 +399,8 @@ export const supportCrashLinks = pgTable(
   },
   (table) => [
     primaryKey({ columns: [table.conversationId, table.crashGroupId] }),
-    index('support_crash_links_group_idx').on(table.crashGroupId),
+    // With the database: a count reads nothing of one the reader cannot read (CR-122).
+    index('support_crash_links_group_idx').on(table.crashGroupId, table.supportDatabaseId),
     index('support_crash_links_woken_idx').on(table.crashGroupId).where(sql`${table.wokenAt} is not null`),
   ],
 );

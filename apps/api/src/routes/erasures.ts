@@ -68,14 +68,14 @@ const eraseSchema = z.object({
  * error's message carries the query's parameters, the erased ID among them (as the fetch route
  * logs, RC-044).
  */
-async function withoutTheId<T>(request: FastifyRequest, work: () => Promise<T>): Promise<T> {
+export async function withoutTheId<T>(request: FastifyRequest, work: () => Promise<T>, failed = 'erasure failed'): Promise<T> {
   try {
     return await work();
   } catch (error) {
     if (error instanceof ApiError) throw error;
     const { name, code } = error as { name?: string; code?: unknown };
     const cause = (error as { cause?: { code?: unknown } }).cause?.code;
-    request.log.error({ route: request.routeOptions.url, kind: name, code: typeof code === 'string' ? code : typeof cause === 'string' ? cause : undefined }, 'erasure failed');
+    request.log.error({ route: request.routeOptions.url, kind: name, code: typeof code === 'string' ? code : typeof cause === 'string' ? cause : undefined }, failed);
     throw apiError('internal_error', 'Something went wrong on our side.');
   }
 }
