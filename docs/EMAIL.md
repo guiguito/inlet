@@ -359,6 +359,23 @@ the answer says which. A batch sends no message to anybody.
 An attribute is a text of 500 characters at most, a number, `true` or `false`, or a date with its time. A
 contact holds 100 of them and 50 tags; a database, 500 different attribute names.
 
+### What people did
+
+Your backend can report what a person did. It shows on their timeline, and [segments](#segments) and [goals](#goals-and-people-kept-back) read it:
+
+```bash
+curl -s -X POST "$API/events" -H "$AUTH" -H "$JSON" -d '{
+  "contact": {"userId": "user_1842"}, "name": "project_created",
+  "params": {"plan": "pro", "seats": 5}, "eventId": "project-9921", "occurredAt": "2027-03-01T09:12:00Z"}'
+# 202 {"eventId": "project-9921", "repeated": false}
+```
+
+- **Give an `eventId`**, and the request can be sent again when its answer is lost: `repeated` is then true, and the first one stands, even when the second says something else.
+- **The time is yours.** `occurredAt` is when it happened, now when you leave it out. A time to come, or older than events are kept, is refused.
+- **Somebody who is no contact** is `404 contact_not_found`. With `createContact: true` and an `address`, the contact is created, on no list: it receives nothing for it.
+- **A name** has small letters, digits and `_`. An email database holds 500, so put what varies in `params`, 25 at most. `GET …/event-names` lists them, with their parameters and their last use.
+- As many a minute as messages, counted apart. Events are kept 13 months, and go with their contact.
+
 ### When a person changes address
 
 The user ID says it is the same person. Sending their user ID with another address is refused with
@@ -565,6 +582,7 @@ contact search, a bulk change or an export. A segment has 1 to 5 groups of 1 to 
 | `trackingChoice` | `equals`, `not_equals`, `one_of` with `unknown`, `granted`, `refused` |
 | `userId` | `exists`, `not_exists` |
 | `engagement` | `received`, `not_received`, with `days` or ever; `clicked`, `not_clicked`, `opened`, `not_opened`, `reached_goal`, with `days`. `list` and `sending` narrow it |
+| `event`, with its `name` and `days` | `performed`, `not_performed`; `times`, at least so many, 1 when left out |
 
 `one_of` takes an array in `value`. `before` and `after` take a time, `2026-12-24T09:00:00Z`, or a day.
 `within_last` and `more_than_ago` take `days` in place of `value`.
@@ -574,7 +592,7 @@ contact search, a bulk change or an export. A segment has 1 to 5 groups of 1 to 
 - **Text ignores case; a number compares with a number only.** `"3"` and `3` are two values. `fr` does not equal
   `fr-CA`: use `starts_with`.
 - **A mistake is refused, never read as "everyone".** `segment_invalid` gives the place of each one,
-  `groups.0.rules.2.key`. An attribute no contact ever had, or a list that does not exist, is a mistake. So is
+  `groups.0.rules.2.key`. An attribute no contact ever had, an event never reported, or a list that does not exist, is a mistake. So is
   "does not contain" with what the field can never hold, such as `@acme.com` in a domain, and "is not `"3"`" for an
   attribute that has only ever held numbers.
 - **Spaces around a name are ignored**, as when a contact is saved. An attribute is compared as it is.
@@ -865,9 +883,9 @@ larger (`audience_grew`). `held.details` has the checks, or both numbers. Confir
 
 **A service campaign** goes to people whatever their lists, suppressions aside. Only a signed-in Admin sends one, with `promotesNothing: true`: "This message concerns how these people use the product and promotes nothing."
 
-**A holdout** (`holdoutPercent`, 1 to 50) keeps back a share of the audience, drawn at random, who receive nothing.
+**A [goal](#goals-and-people-kept-back)** counts who did something afterwards, and a holdout tells whether the campaign is why.
 
-Tests of two versions and goals can be written and not sent yet.
+Tests of two versions can be written and not sent yet.
 
 ### Waves
 
@@ -911,6 +929,26 @@ curl -s -X PATCH "$API/limits" -H "$AUTH" -H "$JSON" -d '{"frequencyCap": {"mess
 - **A key may only make them stricter**: no more messages, in no fewer days; a night that holds all of the present one; and switching either on. While quiet hours are on it cannot change the timezone of the email database.
 - **Messages must be kept for as long as the cap looks back**: 28 days for one month of retention, 59 for two, 89 for three.
 - **A contact you delete takes their count along.** Added again, they are somebody new.
+
+### Goals, and people kept back
+
+What should people do after they read it? Your backend [reports it](#what-people-did), and the campaign counts who did:
+
+```bash
+curl -s -X PATCH "$API/campaigns/cmp_…" -H "$AUTH" -H "$JSON" -d '{"revision": 4, "holdoutPercent": 10,
+  "goal": {"source": "custom", "event": "project_created", "param": {"key": "plan", "operator": "equals", "value": "pro"}, "windowHours": 168}}'
+curl -s "$API/campaigns/cmp_…" -H "$AUTH"
+# "goal": {"reached": 212, "delivered": 4380, "share": 0.048, "medianMinutes": 1410, "until": "…", "final": false,
+#   "comparison": {"treated": {"count": 214, "of": 4500}, "heldOut": {"count": 19, "of": 500}, "difference": 0.0096, "low": -0.0118, "high": 0.0246, "clear": false}}
+```
+
+- **"After" is not "because of".** `reached` is who did it within `windowHours` of the acceptance of their message, one hour to 90 days, once each, at the time of the first event. `share` is of those delivered.
+- **A holdout says "because of".** `holdoutPercent`, 1 to 50, keeps back people drawn at random, who receive nothing. The comparison takes everybody drawn into each group, bounced or skipped included, or the two would not be alike. The time of both starts when the wave of their place is released.
+- **Read `clear` first.** False means not enough people to tell, whatever the difference looks like. Below 30 people in either group you get the counts alone. Ask beforehand: `POST …/campaigns/cmp_…/audience` with `{"compare": {"from": 0.10, "to": 0.12}}` says that each group needs 3,841 people, and how many it has.
+- **An event counts by its own time**, whenever it is reported, up to a day after the last window ends (`until`). Then the figures are kept as they are (`final`).
+- **Until then the messages are kept**, and a retention shorter than the window is refused.
+- **A follow-up** has a goal and figures of its own, and holds nobody back.
+- A goal on an event of an analytics database can be written and not sent yet.
 
 ### Whoever it left
 
@@ -1397,7 +1435,7 @@ database, and erasing a person, tell nothing; neither do tests and diagnostics, 
 ## How long things are kept
 
 ```bash
-curl -s -X PATCH "$API" -H "$AUTH" -H "$JSON" -d '{"retention": {"messageMonths": 13, "contentDays": 30, "eventDays": 90}}'
+curl -s -X PATCH "$API" -H "$AUTH" -H "$JSON" -d '{"retention": {"messageMonths": 13, "contentDays": 30, "eventDays": 90, "customEventMonths": 13}}'
 ```
 
 Those are the defaults. An Admin changes them, within the bounds of the deployment (`retentionBounds`).
@@ -1405,8 +1443,9 @@ Those are the defaults. An Admin changes them, within the bounds of the deployme
 | What | How long | What stays |
 | --- | --- | --- |
 | What a message said: its values, its subject, its inline content, its attachments | `contentDays` from its last attempt, 0 to 365 | The message, without them. It cannot be sent again, and its page says so |
-| Messages, with their events | `messageMonths` from the last attempt, 1 to 60; those of a [campaign](#campaigns) that is not over, once it is | Every figure of the reports, and that a contact received an issue or a campaign |
+| Messages, with their events | `messageMonths` from the last attempt, 1 to 60; those of a [campaign](#campaigns) that is not over, or whose goal is not, once it is | Every figure of the reports, and that a contact received an issue or a campaign |
 | Deliveries, clicks and the like, one by one, in PostgreSQL | `eventDays` | The figures, and the [event store's](#with-the-event-store) copy, 13 months |
+| [What your backend reported](#what-people-did) | `customEventMonths` from when it was reported, 1 to 60 | That a goal was reached, and the names of the events |
 | Provider events, records of the calls to the provider | 7 days | |
 | Webhook deliveries | 30 days | |
 | Contacts, consent, suppressions, reports, activity | Until you delete them | |
@@ -1430,12 +1469,12 @@ curl -s -X POST "$P/erasures" -H "$AUTH" -H "$JSON" \
 `kind` may be `user`, with a user ID. In the interface it is in the settings of the project, and behind "erase them instead" where a contact is deleted.
 
 - **Whom it finds.** The contact who has the address, or who had it before another one. Without any, the messages sent to the address. A `userIds` in the answer is how your *other* databases know the person: preview and erase that ID too.
-- **What goes.** The contact with its consent records; the content, values, attachments and diagnostics of their messages, and their address on them; the suppressions with their notes; webhook deliveries, imported files and provider
+- **What goes.** The contact with its consent records and custom events; the content, values, attachments and diagnostics of their messages, and their address on them; the suppressions with their notes; webhook deliveries, imported files and provider
   events that name them; and the tests that showed their values to somebody else. The address is also taken out of notes, segments, `replyTo`, the examples of template values, and labels, whose figures stay under
   a name such as `customer [erased-4f2a81c0]`. Messages that had not left are skipped. A call to the provider nobody answered is not repeated.
 - **Segments never grow.** A rule that named the address holds for whom it held without them: `equals` for nobody, `not_equals` for everybody. A `not_contains` whose text another contact's address holds too becomes nobody, for you to write again.
 - **What stays.** The figures. And what the person left or was suppressed for, as a code made with the secret of the email database, which names nobody and only recognises the same address: an import or a key cannot subscribe them again.
-- **What it does not reach.** What was written about others, or for everybody, and names them: messages to other people and what a server answered about those, attributes, tags and consent notes of other contacts, templates, senders and
+- **What it does not reach.** What was written about others, or for everybody, and names them: messages to other people and what a server answered about those, attributes, tags, consent notes and custom events of other contacts, templates, senders and
   webhooks. A user ID in a text or a label, since one may be `1`. The logs and lists of your mail provider; webhooks your programs received; files you exported; backups. The answer says so in `limits`.
 - What arrives afterwards is new: a message you send to the address the next day is in the log.
 

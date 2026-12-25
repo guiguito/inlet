@@ -8143,3 +8143,22 @@ On the development machine at a load of 5, 100,000 recipients beside 204,000 con
 - **A contact that is deleted takes their count along**, since a message forgets whose it was. Added again, they start from none.
 
 **`email-schema.test.ts` failed now and then because PostgreSQL plans by its last look at a table.** Those figures outlive the rows, and a vacuum that passed between two tests changed them, or removed the pages that made another plan dear. On nothing two plans cost the same. Each question is now asked in a transaction that truncates every table and forgets their statistics, which also keeps a vacuum out, and is undone.
+
+### 38.9 Custom events, goals and holdouts
+
+- **The two readings are two columns, each with a start of its own.** `email_messages.goal_reached_at` counts from the acceptance and answers "after"; `email_audience.goal_reached_at` from the release of the wave, held out or not, and answers "because of". A message that waited a night starts later than its wave, so one may hold and the other not.
+- **An event counts by its own time, and the earliest one wins**, whatever the order they are told in: one reported late moves the time back. The very moment of the start is not after it; the end of the window is within it.
+- **It is looked at from both sides**, since either may come last. An event is compared with the messages accepted and the places started; an acceptance (`writeMessages`, the one way in) and the start of a wave (`queueWave`) read the events there are. So one told while a message was `unknown` counts when a delivery proves it had left. Whoever reports holds the contact,
+  which an acceptance, a draw and a staging hold too, and then the row of the audience, which a wave writes: one of the two always sees the other. *Rejected*: recomputing each open goal every few minutes, which reads every event again and leaves the page late.
+- **`goal_until` is the last release and the window**, written with each wave. Figures are kept a day later (`freezeGoals`), once the sending is over: backends report in the night. Where a message was accepted long after its wave, by a night, a quota or a warm-up, `goal_until` is first moved to the end of its window. What is told later, or accepted later, counts no more.
+- **The comparison takes the places that have started**, of both groups: a sending on its way, or stopped, would else count people whose time never began. Those over the cap and those whose message bounced are in it, since each group was drawn in the same share of them.
+- **The share is of those delivered on both of its sides.** Somebody whose message bounced and who did it all the same is in `reached` and not in the share, which could pass 100% otherwise.
+- **Messages of an open goal do not expire**, and a retention shorter than the window of one is refused. The refusal alone does not hold: an operator may narrow the bounds, and a goal may begin after the setting.
+- **The same event ID with other data is a repetition**, and is found before the contact is looked for: nobody is created for it. Two at the same moment are told apart by the unique index, and the second runs again. *Rejected*: refusing other data, as an `Idempotency-Key` does: the ID names what happened, and a backend that adds a parameter in a new version would be refused for ever.
+- **A time more than five minutes ahead is refused, and one within them is now.** One older than custom events are kept is refused too. They are deleted by when they were reported, so that all are kept as long.
+- **Events have the limits of messages and a count of their own**: a busy backend would otherwise hold up its own receipts. It is of the credential, over every email database.
+- **A parameter compares as a segment does** (EM-062): whatever the case, a number with a number only, and one that is missing is only "not equal".
+- **The parameters listed for a name stop at 100.** Keys made of data would grow the row with each event. The events keep theirs.
+- **`not_performed` with `times`** holds for those who did it fewer times, none included.
+- **Nothing is said when a goal names an event never reported**: it is often set before the backend sends the first one.
+

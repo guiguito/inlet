@@ -296,9 +296,9 @@ When its time comes: held if pre-flight fails or the audience grew (`audienceGre
 - Segment rule `{field: 'event', name, operator: 'performed' | 'not_performed', days, times?}`.
 - The estimate of the editor: `peopleNeeded` with the size of the audience beside it.
 
-- [ ] **Red:** "one event ID twice is one event"; "an event for nobody is `contact_not_found`, and creates one only when asked, on no list"; "an event before the message, after the window, or of another name reaches nothing"; "reached once, by the first event"; "a parameter narrows the goal"; "held-out people receive nothing, are in no delivery figure, and count for the goal"; "with a message that changes nothing and a tenth bouncing, the shares are equal within chance" (2,000 people, seeded: `clear` false); "both groups' time starts with the wave"; "a segment of those who did not"; "events leave after their months, and with their contact".
-- [ ] **Green**, **Whole**, **Record**
-- [ ] **Commit** `Events a backend reports, goals they reach, and people kept back to compare with`
+- [x] **Red:** "one event ID twice is one event"; "an event for nobody is `contact_not_found`, and creates one only when asked, on no list"; "an event before the message, after the window, or of another name reaches nothing"; "reached once, by the first event"; "a parameter narrows the goal"; "held-out people receive nothing, are in no delivery figure, and count for the goal"; "with a message that changes nothing and a tenth bouncing, the shares are equal within chance" (2,000 people, seeded: `clear` false); "both groups' time starts with the wave"; "a segment of those who did not"; "events leave after their months, and with their contact".
+- [x] **Green**, **Whole**, **Record**
+- [x] **Commit** `Events a backend reports, goals they reach, and people kept back to compare with`
 
 ### Task 10: The linked analytics database
 
@@ -552,3 +552,17 @@ Each task appends what the next ones build on.
 - **`skippedFrequencyCap`** is in the figures of a wave and of every report. "312 people were over the cap" is `/follow-up` with `capped`.
 - **Plans in `email-schema.test.ts`** are asked with `asNew`, or `plan`, which does.
 - **Tests of the night**: PostgreSQL's clock is not faked, so put the clock in the days to come, and `wake` in `email-quiet-hours.test.ts` makes due what waited.
+
+### From task 9
+
+- **`goals.ts`** has all of it. **Task 7**: the winner by goal counts `email_messages.goal_reached_at` by `variant`, of the people of the test; ask nothing of the audience rows, whose time is that of the wave.
+- **Task 10** adds where the events come from, and nothing else: take the refusal out of `assertReleasable`; in the refresh, write `goal_reached_at` with the rule of `windowEnd` (messages through `changeMessages`, then the rows of the audience in the order of `sending_id`); in `readGoal`, leave people without a user ID out of both sides and give `withoutUserId`; in `freezeGoals`, the line that passes over a source other
+  than `custom`. `goal_until` and the retention are already right for both sources. `goalsReached`, `goalsSinceAcceptance` and `goalsSinceStart` ask for `custom` in their SQL. `reachesGoal` (shared) reads a parameter as a segment does: the event store must do the same.
+- **`goalFigures` null and `finishedAt` set** is a goal still open, for a day after the last window. Whoever clears a draw clears both columns (`NOT_DRAWN`).
+- **Whoever writes an acceptance or `started_at` elsewhere** calls what `writeMessages` and `queueWave` call. A restore that puts messages back (Task 15) changes neither.
+- **Task 12**: `reportEvent` creates a contact through `writeContact`, on no list, so it causes no welcome. Release 12 starts flows in `reportEvent`, after `goalsReached`, and counts EM-153 there.
+- **Task 15**: `goal` of a sending is `goalOf`. `messagesDue` keeps the messages of an open goal already, and `retention.messageMonths` is refused. An erasure and a deletion take the custom events; the preview does not count them. Rules of `draft` and `version` can name an event, never a person, but the `param.value` of a goal may hold an address.
+- **Task 16**: two tools, `track_email_event` and `list_email_event_names`, and their lines in `WITHOUT_TOOL`; `retention.customEventMonths` in `update_email_database`.
+- **Task 17**: `POST /campaigns/{id}/audience` with `compare: {from, to}` answers `{needed, receiving, heldOut, enough}`, and `peopleNeeded` of the shared package the same without a request. `clear: false` reads "Not enough people to tell"; null, the counts alone. A goal on an event never reported is saved without a word: offer the names of `/event-names`, and say it.
+- **Task 19**: the segment editor lists no `event` field yet, and shows such a rule as one written through the API. `FIELDS.event` has its words, `ruleOf` and `formOf` need the name and the times. The timeline shows custom events. `customEventMonths` is in `retention` and `retentionBounds`.
+- **Tests**: `addPeople` takes `id`, for a draw that is the same each time with a `salt`. `agrees` in `email-goals.test.ts` recomputes both readings from the events alone. A clock faked with `Date` stands still: move it a second before an event that must come after an acceptance.

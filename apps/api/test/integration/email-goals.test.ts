@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { eq, sql } from 'drizzle-orm';
 import type { Goal } from '@inlet/shared/email';
 import { emailCustomEvents } from '../../src/db/schema.js';
-import { freezeGoals } from '../../src/services/email/goals.js';
+import { freezeGoals, goalsSinceStart } from '../../src/services/email/goals.js';
 import { runEmailRetention } from '../../src/services/email/retention.js';
 import { SendingRunner } from '../../src/services/email/sending-runner.js';
 import { errorCode, errorDetails } from '../setup/api.js';
@@ -72,6 +72,8 @@ describe('goals', () => {
       const { acceptedAt } = await messageTo(id, last);
       const { startedAt } = await placeOf(id, last);
       await did(early, new Date(startedAt!.getTime() - 1_000));
+      // The very moment is not after it.
+      await did(early, startedAt!);
       await did(other, undefined, { name: 'order_lost' });
       travel(3 * DAY);
       await did(late);
@@ -157,6 +159,24 @@ describe('goals', () => {
       await agrees(id);
     });
 
+    it('nor one that comes between what a release writes and its commit', async () => {
+      const [ada] = (await people(2)) as [string];
+      const id = await send();
+      await h.ctx.db.execute(sql`update email_audience set started_at = null`);
+      const sending = await sendingRow(h.ctx, id);
+      let told: Promise<unknown>;
+      await h.ctx.db.transaction(async (tx) => {
+        const at = new Date(Date.now() - HOUR);
+        await tx.execute(sql`update email_audience set started_at = ${at.toISOString()}::timestamptz`);
+        await goalsSinceStart(tx, sending, [ada], at);
+        told = did(ada);
+        await new Promise((resolve) => setTimeout(resolve, 300));
+      });
+      await told!;
+      await agrees(id);
+      expect((await placeOf(id, ada)).goalReachedAt).not.toBeNull();
+    });
+
     it('nor those that come while it all happens', async () => {
       const all = await people(120);
       fake.latencyMs = 3;
@@ -208,7 +228,11 @@ describe('goals', () => {
       expect([comparison.treated.of, comparison.heldOut.of, delivered]).toEqual([1_000, 1_000, 900]);
       expect(comparison.treated.count + comparison.heldOut.count).toBe(ordering.length);
       expect(comparison.clear).toBe(false);
-      expect(share).toBeGreaterThan(0.1);
+      // Of those delivered on both sides: whoever ordered without having received it is not among them.
+      const received = (await stagedOf(h.ctx, id)).filter(({ deliveredAt }) => deliveredAt);
+      const ordered = received.filter(({ goalReachedAt }) => goalReachedAt).length;
+      expect(ordered).toBeLessThan(comparison.treated.count);
+      expect(share).toBe(ordered / 900);
     }, 120_000);
 
     it('both groups’ time starts with the wave', async () => {

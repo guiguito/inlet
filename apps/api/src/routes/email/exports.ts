@@ -79,7 +79,7 @@ export function emailExportRoutes(ctx: AppContext): FastifyPluginAsyncZod {
         schema: {
           tags,
           summary: 'Export all that is held of a contact',
-          description: 'EM-143. Viewer or above. One JSON document, to answer a person who asks what you hold about them: fields, lists, every consent record, suppressions, what they received, and each message with its events and values. Not the links that unsubscribe or confirm in their place.',
+          description: 'EM-143. Viewer or above. One JSON document, to answer a person who asks what you hold about them: fields, lists, every consent record, suppressions, what they received, each message with its events and values, and the custom events reported of them. Not the links that unsubscribe or confirm in their place.',
           params: databaseIdParam.extend({ contactId: z.string().min(1).max(64) }),
           produces: ['application/json'],
           response: errorsFor(401, 403, 404),

@@ -55555,7 +55555,7 @@
         "tags": [
           "Email exports"
         ],
-        "description": "EM-143. Viewer or above. One JSON document, to answer a person who asks what you hold about them: fields, lists, every consent record, suppressions, what they received, and each message with its events and values. Not the links that unsubscribe or confirm in their place.",
+        "description": "EM-143. Viewer or above. One JSON document, to answer a person who asks what you hold about them: fields, lists, every consent record, suppressions, what they received, each message with its events and values, and the custom events reported of them. Not the links that unsubscribe or confirm in their place.",
         "parameters": [
           {
             "schema": {

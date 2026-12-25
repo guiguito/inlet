@@ -96,7 +96,7 @@ export type GoalFigures = { reached: number; delivered: number; share: number | 
  * EM-625, EM-626. The share is of those delivered, on both of its sides; `reached` holds whoever did it, also when their message bounced. The comparison is of everybody drawn whose time has begun,
  * so that a sending that is stopped, or on its way, compares two groups that are alike.
  *
- * ponytail: reads every message of the sending, some tenths of a second for a hundred thousand, until its figures are kept.
+ * ponytail: reads every message of the sending, some tens of milliseconds for a hundred thousand, until its figures are kept.
  */
 export async function readGoal(db: Db, { id, version, audienceSize, heldOut, goalFigures }: SendingRow): Promise<GoalFigures | null> {
   if (!version?.goal || audienceSize === null) return null;

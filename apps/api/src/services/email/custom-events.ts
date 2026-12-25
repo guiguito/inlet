@@ -33,15 +33,17 @@ function timeOf(ctx: AppContext, database: EmailDatabaseRow, at: Date | undefine
  * EM-630: writes an event once. A second one with its ID changes nothing, whatever else it says, and is not read further. The contact is held from the start: nothing of it is written for
  * somebody who is being deleted, and `goals.ts` says what else depends on it.
  */
-export async function reportEvent(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, { contact: who, name, params = {}, occurredAt: given, eventId = randomUUID(), createContact = false }: ReportedEvent): Promise<{ eventId: string; repeated: boolean }> {
+export async function reportEvent(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, { contact: who, name, params = {}, occurredAt: given, eventId: theirs, createContact = false }: ReportedEvent): Promise<{ eventId: string; repeated: boolean }> {
   assertSendRate(ctx, principal, 'events');
   const occurredAt = timeOf(ctx, database, given);
+  const eventId = theirs ?? randomUUID();
   return contactTransaction(ctx, async (tx) => {
     await lockEmailDatabase(tx, database.id);
-    // Before anybody is looked for, or created: of two at the same moment, the second waits here.
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`inlet.email_custom_events ${database.id} ${eventId}`}, 0))`);
-    const [known] = await tx.select({ id: emailCustomEvents.id }).from(emailCustomEvents).where(and(eq(emailCustomEvents.emailDatabaseId, database.id), eq(emailCustomEvents.eventId, eventId)));
-    if (known) return { eventId, repeated: true };
+    if (theirs !== undefined) {
+      // Before anybody is looked for, or created. Of two at the same moment the second is refused by the index, runs again with nothing kept, and finds it here.
+      const [known] = await tx.select({ id: emailCustomEvents.id }).from(emailCustomEvents).where(and(eq(emailCustomEvents.emailDatabaseId, database.id), eq(emailCustomEvents.eventId, eventId)));
+      if (known) return { eventId, repeated: true };
+    }
     const contactId = createContact
       ? (await writeContact(tx, ctx, database, { address: who.address }, { proof: requestProof(principal), many: false })).contactId
       : (await holdContact(tx, database.id, who))?.id;

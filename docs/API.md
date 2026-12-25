@@ -2946,11 +2946,12 @@ Authorization: Bearer isk_…
   "timezone": "Europe/Paris",
   "defaultLanguage": "fr",
   "tracking": { "clicks": "total", "opens": "off" },
-  "retention": { "messageMonths": 13, "contentDays": 30, "eventDays": 90 },
+  "retention": { "messageMonths": 13, "contentDays": 30, "eventDays": 90, "customEventMonths": 13 },
   "retentionBounds": {
     "messageMonths": { "min": 1, "max": 60 },
     "contentDays": { "min": 0, "max": 365 },
-    "eventDays": { "min": 30, "max": 395 }
+    "eventDays": { "min": 30, "max": 395 },
+    "customEventMonths": { "min": 1, "max": 60 }
   },
   "keySending": false,
   "keyLimits": { "addressesPerDay": 10000, "criticalAddressesPerDay": 2000, "automaticPerHour": 100, "automaticPerDay": 500 },
@@ -2991,6 +2992,7 @@ or the project. What a request repeats as it is counts as no change and is never
 | `retention.messageMonths` | How long messages are kept | Yes |
 | `retention.contentDays` | How long their content and values are kept, from the last attempt; never longer than the messages | Yes |
 | `retention.eventDays` | How long deliveries, clicks and the like are kept one by one in PostgreSQL. Reports keep their figures | Yes |
+| `retention.customEventMonths` | How long the [events your backend reports](#custom-events) are kept | Yes |
 | `tracking.clicks`, `tracking.opens` | `off`, `total` (counted, tied to nobody) or `individual` (for people who agreed), for marketing and service messages | No |
 | `keySending` | Whether a key, and an agent through MCP, may cause mail to many people | Off only |
 | `keyLimits.addressesPerDay`, `.criticalAddressesPerDay` | Different addresses a key reaches in a day through the transactional route, and further ones for messages marked critical | Lower only |
@@ -3018,6 +3020,8 @@ GET    …/contacts/{contactId}/links       crash groups, submissions and analyt
 GET    /v1/projects/{projectId}/email-contacts?userId=   the other way round: that user ID's contact in each email database you can open, without its address
 GET    …/attributes                       {attributes: [{key, types, firstSeenAt}]}
 GET    …/tags                             ?cursor=&limit= → {tags: [{tag, contacts}], nextCursor}
+POST   …/events                           {contact: {address | userId | contactId}, name, params?, occurredAt?, eventId?, createContact?} → 202 {eventId, repeated}
+GET    …/event-names                      {events: [{name, params: {plan: ["string"]}, firstUsedAt, lastUsedAt}]}
 
 GET    …/lists                            {lists}, each with its counts
 POST   …/lists                            {name, key?, description?, translations?, senderId?, public?, doubleOptIn?, alsoSubscribeTo?}
@@ -3033,6 +3037,16 @@ POST   …/suppressions                     {address, reason?: "manual" | "unsub
 POST   …/suppressions/search              {search?, reason?, limit?, cursor?} → {suppressions, total, nextCursor}
 POST   …/suppressions/remove              {address, reason, confirm?, atProvider?} → {inForce, removedAtProvider}
 ```
+
+#### Custom events
+
+`POST …/events` records what somebody did, for the timeline, [segments](EMAIL.md#segments) and [goals](EMAIL.md#goals-and-people-kept-back). A secret key or a signed-in Creator, never a publishable key. As many a minute and an hour as messages, counted
+apart from them.
+
+- `name`: small letters, digits and `_`, 64 at most, not beginning with `email_` or `inlet_`; 500 different ones (`409 email_limit_reached`). `params`: 25 at most, named and valued as attributes are.
+- `eventId`, 1 to 256 characters: the same one again answers `repeated: true` and changes nothing, whatever else the request says. Left out, one is made.
+- `occurredAt`: now when left out. More than five minutes ahead, or older than custom events are kept, is `400 validation_failed`; up to five minutes ahead is now.
+- Nobody has the address, the user ID or the ID: `404 contact_not_found`. `createContact: true`, with an `address`, creates the contact, on no list.
 
 **An address or a user ID is in a body, never in a path or a query**, so searching is a `POST` that changes
 nothing. A cursor of these searches may hold an address too: send it back in the body.
@@ -3186,7 +3200,7 @@ POST   …/campaigns                             {name, content? | templateId?, 
 GET    …/campaigns/{campaignId}                ?body=markdown
 PATCH  …/campaigns/{campaignId}                {revision, …what changes}
 DELETE …/campaigns/{campaignId}                while nothing has left; afterwards an Admin, once it is over → {deleted, followUps}, how many were deleted with it
-POST   …/campaigns/{campaignId}/audience       {audience?, listId?, stream?, holdoutPercent?}, not saved → {recipients, matched, leftOut, languages, emptyValues, contacts}
+POST   …/campaigns/{campaignId}/audience       {audience?, listId?, stream?, holdoutPercent?}, compare?: {from: 0.1, to: 0.12}, not saved → {recipients, matched, leftOut, languages, emptyValues, contacts, comparison}
 POST   …/campaigns/{campaignId}/duplicate      → 201 a draft
 POST   …/campaigns/{campaignId}/archive        {archived?: false to bring it back}
 
@@ -3220,8 +3234,11 @@ key does it only while key sending is on (`403 key_sending_disabled`). One on th
 `403 insufficient_scope`.
 
 **`409 sending_state_conflict` names the state** when the act is not of it, such as sending one twice. A save to one that has started takes `plan`, `guard` and
-`pausedUntil`, and is refused with each other field in `details`. A test and a goal are saved, and refused
-with `validation_failed` when the campaign is sent: they cannot be followed yet.
+`pausedUntil`, and is refused with each other field in `details`. A test, and a goal on
+an event of an analytics database, are saved, and refused with `validation_failed` when the campaign is sent: they cannot be followed yet.
+
+**A goal** is `{source: "custom", event, param?: {key, operator, value}, windowHours}`, 1 to 2,160 hours and 168 when left out; `operator` is `equals`, `not_equals`, `contains`, `greater` or `less`. Once people are drawn, `goal` has `reached`,
+`delivered`, `share` (of those delivered), `medianMinutes`, `until`, `final` and, with a holdout, `comparison`: `treated` and `heldOut`, each `{count, of}`, with `difference`, `low`, `high` and `clear`, which are null below 30 people in either group. `clear: false`: not enough people to tell.
 
 **A plan** is `{steps, release, everyMinutes}`, whose steps are `{percent}`, `{people}` and last `{rest: true}`, each with a `release` of its own when it has one; or `{warmup: true}`.
 Once people are drawn, the campaign has `waves` with their figures, `nextWave` (`number`, `people`, `release`, `at`), `guard`, what the guard sees beside its limits, and `news`, of how many of the messages accepted nothing was heard.
@@ -3450,6 +3467,7 @@ the MCP tool ask for the exact name.
 | `setting_out_of_bounds` | 400 | A retention or a key limit outside the deployment's bounds, which the message names. |
 | `timezone_invalid` | 400 | A timezone that does not exist. |
 | `invalid_email_address` | 400 | Not an address a provider can deliver to. |
+| `contact_not_found` | 404 | An event about somebody who is no contact, without `createContact: true`. Nothing was recorded. |
 | `user_id_taken` | 409 | Another contact holds the user ID; `details` gives its ID. `moveUserId: true` takes it. |
 | `contact_conflict` | 409 | The address and the user ID, or the contact and its new address, belong to two contacts, both named. |
 | `address_change_required` | 409 | The user ID belongs to a contact with another address. `changeAddress: true` if it is a change. |
@@ -3459,7 +3477,7 @@ the MCP tool ask for the exact name.
 | `connection_not_ready` | 409 | The connection of the stream does not work, or was paused with no known end. Nothing was queued. |
 | `domain_not_verified` | 409 | The domain of a sender is not verified on the connection. The message names what is concerned. |
 | `provider_refused` | 502 | The mail provider refused what was asked of it, with its words. |
-| `rate_limit_exceeded` | 429 | Too many messages, or different addresses today, for this key. `Retry-After` says when. |
+| `rate_limit_exceeded` | 429 | Too many messages, custom events, or different addresses today, for this key. `Retry-After` says when. |
 | `payload_too_large` | 413 | Attachments of more than 10 MB together. |
 | `malware_detected` | 400 | An attachment that the malware scanner refuses. |
 | `list_in_use` | 409 | Deleting a list that a scheduled, held, running or paused sending is for, leaves out, or names in a rule or a segment of its audience. |

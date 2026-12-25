@@ -15,7 +15,7 @@ import { queueWebhookEvents, type WebhookEvent } from './webhook-events.js';
  *    several transactions.
  * 2. The contacts' rows, `for update`, in the order of their IDs and in one statement, before their
  *    subscriptions, tags, choice, opt-outs and suppressions.
- * 3. The attribute keys of the database, for a new one (`observeAttributes`).
+ * 3. The attribute keys of the database, for a new one (`observeAttributes`), or its event names (`custom-events.ts`).
  * 4. The day's figures of the lists, which every subscriber of a list shares: `countDay` keeps them
  *    until the work is done, and they are written last, in the order of the lists.
  *
