@@ -999,3 +999,5 @@ What later stages stand on. Each task adds what it leaves: modules, functions, t
 - `e2e/ui/support-helpers.ts` has `person` (somebody at their application), `memberPage` and `unreadable`, for Task 21.
 - No route answers `support_databases.held_deleted`, which Task 8 wanted shown with Filtered.
 - **The acceptance of stage A (Task 21, DECISIONS 38.21).** `support-acceptance.spec.ts` has `beside(env, work)`, a second server for a test, and `application(browser, s)`, a page with the packed SDK whose requests are in `sent`. Stages B to D add their criteria of section 12 there, and take their lines out of "What is not there yet" of `docs/SUPPORT.md`.
+- **The final review (DECISIONS 38.23).** Every transaction that writes something of a support database begins with `shareDatabase`, or is `inDatabase(ctx, databaseId, work)`: a new route that writes has its line in `writes` of `support-waits.test.ts`. A lock on that row that may meet a deletion goes through `lockSoon`.
+- In the interface, what `request` throws is an `ApiError` only when Inlet refused: never read a status of anything else. A route that answers a file of text is asked with `text: true`.
