@@ -6,7 +6,7 @@ import { pino } from 'pino';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { supportConversations, supportDevices, supportEntries, supportParticipants } from '../../src/db/schema.js';
 import type { Owner } from '../../src/services/support/live.js';
-import { appendActivity, appendEntry, applyCause, lockConversation, releaseEntry } from '../../src/services/support/timeline.js';
+import { appendActivity, appendEntry, applyCause, lockConversation, lockForMerge, releaseEntry } from '../../src/services/support/timeline.js';
 import { asAdmin, createCredential, createProject, errorCode, withKey } from '../setup/api.js';
 import { createHarness, type Harness } from '../setup/harness.js';
 import { countQueries, everyClientAnswer, message, setupSupport, type SupportSetup } from '../setup/support.js';
@@ -163,6 +163,42 @@ describe('the client routes of a support database', () => {
       expect(again).toMatchObject({ conversation: { id: first.conversation.id }, entry: { id: first.entry.id }, participantSecret: null });
       expect((await list({ token })).conversations).toHaveLength(1);
       expect(errorCode(await client('GET', '/conversations', undefined, { secret: first.participantSecret! }))).toBe('participant_invalid');
+    });
+
+    // Two tabs: the second stored its secret while the first waited for its answer, and the retry finds it.
+    it('stores once a first message whose answer was lost, sent again with the secret of another device', async () => {
+      const body = message('Hello');
+      const lost = await s.openAs({}, body);
+      const { participantSecret } = await s.openAs({}, message('From the other tab'));
+      const secret = participantSecret!;
+      const again = await s.openAs({ secret }, body);
+      expect(again).toMatchObject({ conversation: { id: lost.conversation.id }, entry: { id: lost.entry.id, messageId: body.messageId }, participantSecret: null });
+      expect((await list({ secret })).conversations).toHaveLength(2);
+      expect(await rows()).toHaveLength(2);
+      expect(await s.openAs({ secret }, body)).toEqual(again);
+      const token = await s.token('u-1');
+      for (const proof of [{ secret: lost.participantSecret! }, { secret: lost.participantSecret!, token }]) expect(errorCode(await client('GET', '/conversations', undefined, proof))).toBe('participant_invalid');
+      // Under a used secret, or with other content, the same ID takes nothing from anybody.
+      const [used, unused] = [message('Used'), message('Unused')];
+      await list({ secret: (await s.openAs({}, used)).participantSecret! });
+      await s.openAs({}, unused);
+      await s.openAs({ secret }, used);
+      await s.openAs({ secret }, { ...unused, text: 'Else' });
+      expect(await h.ctx.db.$count(supportConversations)).toBe(6);
+      expect((await list({ secret, token })).conversations).toHaveLength(4);
+    });
+
+    it('finds a message sent to a conversation that was merged since, under either ID', async () => {
+      const token = await s.token('a');
+      const [first, second] = [await s.openAs({ token }), await s.openAs({ token })];
+      const body = message('Once');
+      const sent = (await client('POST', `/conversations/${first.conversation.id}/messages`, body, { token })).json();
+      await h.ctx.db.update(supportConversations).set({ mergedInto: second.conversation.id }).where(eq(supportConversations.id, first.conversation.id));
+      for (const { conversation } of [first, second]) {
+        const again = await client('POST', `/conversations/${conversation.id}/messages`, body, { token });
+        expect(again.json()).toMatchObject({ entry: { id: sent.entry.id }, conversation: { id: second.conversation.id }, continues: null });
+      }
+      expect(await rows()).toHaveLength(3);
     });
 
     it('stores once a message repeated after signing in (Review Focus 4)', async () => {
@@ -349,6 +385,65 @@ describe('the client routes of a support database', () => {
       expect(await h.ctx.db.$count(supportParticipants, sql`device_id is not null`)).toBe(0);
     });
 
+    it('waits for what the device is sending or marking, and hands it over', async () => {
+      for (const [n, [end, body, answered]] of ([['/messages', message('On its way'), 201], ['/read', { position: 1 }, 204]] as const).entries()) {
+        const { conversation, participantSecret } = await s.openAs();
+        const secret = participantSecret!;
+        const token = await s.token(`u-${n}`);
+        await list({ secret });
+        const path = `/conversations/${conversation.id}${end}`;
+        const pending = await h.ctx.db.transaction(async (tx) => {
+          await lockConversation(tx, s.databaseId, conversation.id);
+          const writing = client('POST', path, body, { secret });
+          await setTimeout(200);
+          const claiming = client('GET', '/conversations', undefined, { secret, token });
+          expect(await Promise.race([claiming, setTimeout(200, 'waits')])).toBe('waits');
+          return { writing, claiming };
+        });
+        const written = await pending.writing;
+        expect([written.statusCode, (await pending.claiming).statusCode]).toEqual([answered, 200]);
+        const again = await client('POST', path, body, { token });
+        expect(again.statusCode).toBe(answered);
+        if (answered === 201) expect(again.json().entry.id).toBe(written.json().entry.id);
+      }
+      expect(await h.ctx.db.$count(supportEntries, sql`author_key like 'd:%'`)).toBe(0);
+    });
+
+    it('waits for a merge of the same conversations, which it would block and be blocked by', async () => {
+      const { conversation: from, participantSecret } = await s.openAs();
+      const secret = participantSecret!;
+      const { conversation: into } = await s.openAs({ secret });
+      const token = await s.token('u-1');
+      const { claiming } = await h.ctx.db.transaction(async (tx) => {
+        await lockForMerge(tx, s.databaseId, from.id, into.id);
+        await tx.update(supportEntries).set({ conversationId: into.id, position: 2, clientPosition: 2 }).where(eq(supportEntries.conversationId, from.id));
+        const claiming = client('GET', '/conversations', undefined, { secret, token });
+        expect(await Promise.race([claiming, setTimeout(300, 'waits')])).toBe('waits');
+        await tx.update(supportParticipants).set({ readClientPosition: 0 }).where(eq(supportParticipants.supportDatabaseId, s.databaseId));
+        await tx.update(supportConversations).set({ mergedInto: into.id }).where(eq(supportConversations.id, from.id));
+        await tx.update(supportConversations).set({ lastPosition: 2, lastClientPosition: 2, clientEpoch: 1 }).where(eq(supportConversations.id, into.id));
+        return { claiming };
+      });
+      expect((await claiming).json().conversations.map((one: { id: string }) => one.id)).toEqual([into.id]);
+      expect((await rows()).map((row) => row.authorKey)).toEqual(['u:u-1', 'u:u-1']);
+    });
+
+    it('gives one user two devices that used the same message ID, at once', async () => {
+      for (let n = 0; n < 5; n++) {
+        const body = message();
+        const secrets = [];
+        for (const text of ['One', 'Two']) {
+          const secret = (await s.openAs({}, { ...body, text })).participantSecret!;
+          await list({ secret });
+          secrets.push(secret);
+        }
+        const token = await s.token(`u-${n}`);
+        const claims = await Promise.all(secrets.map((secret) => client('GET', '/conversations', undefined, { secret, token })));
+        expect(claims.map(({ statusCode }) => statusCode)).toEqual([200, 200]);
+        expect((await list({ token })).conversations).toHaveLength(2);
+      }
+    });
+
     it('claims a device though the user already has a message of the same ID', async () => {
       const body = message('Hello');
       const { participantSecret } = await s.openAs({}, body);
@@ -466,6 +561,9 @@ describe('the client routes of a support database', () => {
       expect((await read(first.conversation.id, { token }, answer.cursor)).json()).toMatchObject({ entries: [{ text: 'News' }] });
       expect((await list({ token })).conversations).toHaveLength(1);
       expect((await client('POST', `/conversations/${first.conversation.id}/messages`, message('Three'), { token })).json()).toMatchObject({ conversation: { id: second.conversation.id }, continues: null });
+      // A position under the old ID is of another numbering, and marks nothing.
+      expect((await client('POST', `/conversations/${first.conversation.id}/read`, { position: 2 }, { token })).statusCode).toBe(204);
+      expect(await list({ token })).toMatchObject({ unread: 1 });
       // A conversation of somebody else at the end of the chain stays theirs.
       const theirs = await s.openAs({ token: await s.token('b') });
       await h.ctx.db.update(supportConversations).set({ mergedInto: theirs.conversation.id }).where(eq(supportConversations.id, second.conversation.id));

@@ -10,7 +10,7 @@ import { payloadHash } from '../../lib/crypto.js';
 import { apiError } from '../../lib/errors.js';
 import { conversationKey, isCurrent, listKey, personSees, remember, type Owner } from './live.js';
 import { authorKey, claimDevice, deviceOwner, holdDevice, newDevice, replaceSecret, type SupportProof } from './proof.js';
-import { appendEntry, applyCause, createConversation, endOf, lockConversation, type NewConversation } from './timeline.js';
+import { appendEntry, applyCause, createConversation, endOf, lockConversation, shareDatabase, type NewConversation } from './timeline.js';
 
 /**
  * What a person does from the application (SU-030 to SU-040): open, list, read, send, mark as read.
@@ -240,11 +240,12 @@ export async function readOwn(ctx: AppContext, proof: SupportProof, conversation
 const lockMessage = (tx: Db, databaseId: string, messageId: string) => tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`inlet.support.message ${databaseId} ${messageId}`}, 0))`);
 
 /**
- * SU-037: what makes a repeat the same message, with the conversation it was sent to, null on opening. The
- * context, the attributes and the IDs are left out: a repeat may come from a later run of the application, or after signing in.
+ * SU-037: what makes a repeat the same message. The context, the attributes and the IDs are left out: a
+ * repeat may come from a later run of the application, or after signing in. So is the conversation it
+ * was sent to, which may have been merged into another since.
  */
-const contentOf = (body: ClientMessageBody, conversationId: string | null) =>
-  payloadHash({ to: conversationId, text: body.text, subject: body.subject ?? null, email: body.email ?? null, name: body.name ?? null });
+const contentOf = (body: ClientMessageBody, opening: boolean) =>
+  payloadHash({ opening, text: body.text, subject: body.subject ?? null, email: body.email ?? null, name: body.name ?? null });
 
 /** The first result of a message this owner sent already, or null. */
 async function repeated(tx: Db, owner: Owner, now: number, messageId: string, hash: string): Promise<{ conversation: ClientConversation; entry: ClientEntry } | null> {
@@ -264,11 +265,14 @@ async function repeated(tx: Db, owner: Owner, now: number, messageId: string, ha
  */
 async function lostDevice(tx: Db, databaseId: string, messageId: string, hash: string): Promise<string | null> {
   const d = supportDevices;
+  // A deletion of the database takes it before its devices.
+  await shareDatabase(tx, databaseId);
   const [row] = await tx
     .select({ id: d.id })
     .from(d)
-    .innerJoin(e, eq(e.authorKey, sql`'d:' || ${d.id}`))
-    .where(and(eq(e.supportDatabaseId, databaseId), eq(e.clientMessageId, messageId), eq(e.clientPayloadHash, hash), eq(d.supportDatabaseId, databaseId), isNull(d.lastUsedAt), isNull(d.claimedAt)))
+    // From the entry to its device, by the device's primary key. The prefix too: a user may be called as a device is.
+    .innerJoin(e, eq(d.id, sql`substr(${e.authorKey}, 3)`))
+    .where(and(sql`left(${e.authorKey}, 2) = 'd:'`, eq(e.supportDatabaseId, databaseId), eq(e.clientMessageId, messageId), eq(e.clientPayloadHash, hash), eq(d.supportDatabaseId, databaseId), isNull(d.lastUsedAt), isNull(d.claimedAt)))
     .limit(1)
     .for('update', { of: d });
   return row?.id ?? null;
@@ -324,7 +328,7 @@ const write = (ctx: AppContext, tx: Db, conversation: SupportConversationRow, re
 /** SU-030, SU-031. The one thing the key alone does, and then the answer holds the secret of the device it made. */
 export async function openConversation(ctx: AppContext, proof: SupportProof, body: ClientMessageBody): Promise<{ conversation: ClientConversation; entry: ClientEntry; participantSecret: string | null }> {
   const databaseId = proof.database.id;
-  const hash = contentOf(body, null);
+  const hash = contentOf(body, true);
   const now = ctx.now();
   const owners: Owner[] = proof.owner ? [proof.owner] : [];
   const touched: string[] = [''];
@@ -332,16 +336,16 @@ export async function openConversation(ctx: AppContext, proof: SupportProof, bod
     return await ctx.db.transaction(async (tx) => {
       await lockMessage(tx, databaseId, body.messageId);
       let { owner } = proof;
-      if (owner?.kind === 'device') await holdDevice(tx, owner.id);
+      if (owner?.kind === 'device') await holdDevice(tx, owner);
       let first = owner && (await repeated(tx, owner, now, body.messageId, hash));
       let participantSecret: string | null = null;
 
-      if (!first && owner?.kind !== 'device') {
+      if (!first) {
         const lost = await lostDevice(tx, databaseId, body.messageId, hash);
         if (lost && owner) {
-          // They signed in before the retry: as a claim with the secret they never received.
+          // They signed in before the retry, or another tab stored its secret: a claim of the device whose secret they never received.
           owners.push(deviceOwner(databaseId, lost));
-          touched.push(...(await claimDevice(tx, databaseId, lost, owner.id)));
+          touched.push(...(await claimDevice(tx, databaseId, lost, owner)));
         } else if (lost) {
           owner = deviceOwner(databaseId, lost);
           participantSecret = await replaceSecret(tx, lost);
@@ -386,13 +390,13 @@ async function lockOwn(tx: Db, owner: Owner, conversationId: string): Promise<{ 
 export async function sendMessage(ctx: AppContext, proof: SupportProof, conversationId: string, body: ClientMessageBody): Promise<{ conversation: ClientConversation; entry: ClientEntry; continues: string | null }> {
   const { owner } = proof;
   if (!owner || !isConversationId(conversationId)) throw notFound();
-  const hash = contentOf(body, conversationId);
+  const hash = contentOf(body, false);
   const now = ctx.now();
   const touched = [conversationId];
   try {
     return await ctx.db.transaction(async (tx) => {
       await lockMessage(tx, owner.databaseId, body.messageId);
-      if (owner.kind === 'device') await holdDevice(tx, owner.id);
+      if (owner.kind === 'device') await holdDevice(tx, owner);
       const first = await repeated(tx, owner, now, body.messageId, hash);
       // The message that opened a conversation is its first, and was not sent to it.
       if (first) return { ...first, continues: first.entry.position === 1 && first.conversation.id !== conversationId ? first.conversation.continues : null };
@@ -421,19 +425,22 @@ export async function sendMessage(ctx: AppContext, proof: SupportProof, conversa
   }
 }
 
-/** Up to a client position, never back, and never past what there is to see. */
+/**
+ * Up to a client position, never back, and never past what there is to see. Under the ID of a conversation
+ * that was merged, the position is of a numbering that is no more, and marks nothing.
+ */
 export async function markRead(ctx: AppContext, proof: SupportProof, conversationId: string, position: number): Promise<void> {
   const { owner } = proof;
   if (!owner || !isConversationId(conversationId)) throw notFound();
-  const touched = [conversationId];
   try {
     await ctx.db.transaction(async (tx) => {
+      if (owner.kind === 'device') await holdDevice(tx, owner);
       const { conversation, requester } = await lockOwn(tx, owner, conversationId);
-      touched.push(conversation.id);
+      if (conversation.id !== conversationId) return;
       const read = Math.min(position, conversation.lastClientPosition);
       if (read > requester.readClientPosition) await tx.update(p).set({ readClientPosition: read }).where(eq(p.id, requester.id));
     });
   } finally {
-    for (const id of touched) personSees([owner], id);
+    personSees([owner], conversationId);
   }
 }

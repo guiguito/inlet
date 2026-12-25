@@ -121,7 +121,14 @@ export async function createConversation(
 }
 
 /** What nobody deletes the database under, and what an entry's foreign key asks for again. */
-const shareDatabase = (tx: Db, databaseId: string) => tx.execute(sql`select id from support_databases where id = ${databaseId} for key share`);
+export const shareDatabase = (tx: Db, databaseId: string) => tx.execute(sql`select id from support_databases where id = ${databaseId} for key share`);
+
+/**
+ * One merge, claim or deletion of conversations at a time per database, until its transaction ends.
+ * Each writes the participants and the entries of whole conversations, in its own order: two at once
+ * would wait for each other. After `shareDatabase`, and before any conversation, participant or entry.
+ */
+export const lockWholeConversations = (tx: Db, databaseId: string) => tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`inlet.support.merge ${databaseId}`}, 0))`);
 
 /** The conversation at the end of the merges `conversationId` went through: itself, when it was not merged. */
 export const endOf = (databaseId: string, conversationId: string) => sql`(
@@ -168,7 +175,7 @@ export async function lockConversation(tx: Db, databaseId: string, conversationI
  */
 export async function lockForMerge(tx: Db, databaseId: string, fromId: string, intoId: string): Promise<{ from: SupportConversationRow; into: SupportConversationRow }> {
   await shareDatabase(tx, databaseId);
-  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`inlet.support.merge ${databaseId}`}, 0))`);
+  await lockWholeConversations(tx, databaseId);
   // A statement of its own, after the wait: it sees what the merge before committed.
   const { rows } = await tx.execute<{ from: string | null; into: string | null }>(sql`select ${endOf(databaseId, fromId)} as "from", ${endOf(databaseId, intoId)} as "into"`);
   const { from, into } = rows[0]!;
@@ -290,9 +297,9 @@ export async function applyCause(tx: Db, conversation: SupportConversationRow, c
 }
 
 /**
- * SU-033: the messages of a device become the user's, so that one repeated after signing in is found.
- * One whose ID the user has used already keeps its key: the user's own is the one a repeat finds.
- * It changes no position and nothing anybody sees, and takes no conversation's lock.
+ * SU-033: the messages of a device become another owner's, so that one repeated after signing in is
+ * found. One whose ID that owner has used already keeps its key: their own is the one a repeat finds.
+ * It changes no position and nothing anybody sees. Under `lockWholeConversations`, and no conversation's lock.
  */
 export async function rekeyMessages(tx: Db, databaseId: string, conversationIds: string[], fromKey: string, toKey: string): Promise<void> {
   if (conversationIds.length === 0) return;

@@ -8142,8 +8142,13 @@ touch it.
 - **The same retry may come with a user token**, when the person signed in meanwhile. It then claims the device that
   never received its secret; otherwise the message would be stored twice, and one copy be out of everybody's reach.
 - **The unique index of message IDs begins with the ID, then the author**, because that retry knows no author.
-- **What makes a repeat the same message** is the conversation it was sent to, the text, and the subject, address and
-  name of an opening. The context, the attributes and the IDs may differ: a retry may come from a later run.
+- **Or with the secret of another device**, when a second tab stored its own meanwhile. What the lost device wrote goes
+  to that one, and the lost secret ends, with no user ID, so that no token makes it good again.
+- **What makes a repeat the same message** is whether it opens a conversation, the text, and the subject, address and
+  name of an opening. The context, the attributes and the IDs may differ: a retry may come from a later run. So may the
+  conversation it is sent to, which may have been merged.
+- **A claim runs under the lock that merges take** (`lockWholeConversations`), and takes no conversation's. Both write
+  the participants and the entries of whole conversations, and in another order they would wait for each other.
 - **A claim waits for what the device is writing** (`for share` on its row) and hands that over too. A message whose ID
   the user has used already keeps the device's key, or the claim would fail for ever on the unique index.
 - **An address and a name in a token win over those typed** (SU-035 says so of the user ID): vouched is surer than claimed.

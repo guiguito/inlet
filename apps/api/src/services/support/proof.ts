@@ -12,7 +12,7 @@ import { credentialFor, recordCredentialUse } from '../config-delivery.js';
 import { bearerToken } from '../principal.js';
 import { readUserToken, type UserTokenClaims } from '../user-tokens.js';
 import { forgetDatabaseAnswers, personSees, type Owner } from './live.js';
-import { rekeyMessages } from './timeline.js';
+import { lockWholeConversations, rekeyMessages, shareDatabase } from './timeline.js';
 
 /**
  * Who a client request is (SU-030 to SU-035). The key is public and says which project; it takes a
@@ -138,30 +138,37 @@ export const authorKey = (owner: Owner): string => `${owner.kind === 'device' ? 
 
 /**
  * Keeps a device as it is until the transaction ends: its claim waits for what the device is writing,
- * and hands that over too. Before any conversation is locked.
+ * and hands that over too. Before any conversation is locked, and after the database, which a deletion
+ * takes before the devices.
  */
-export async function holdDevice(tx: Db, deviceId: string): Promise<void> {
-  const [row] = await tx.select({ id: supportDevices.id }).from(supportDevices).where(and(eq(supportDevices.id, deviceId), isNull(supportDevices.claimedAt))).for('share');
+export async function holdDevice(tx: Db, { databaseId, id }: Owner): Promise<void> {
+  await shareDatabase(tx, databaseId);
+  const [row] = await tx.select({ id: supportDevices.id }).from(supportDevices).where(and(eq(supportDevices.id, id), isNull(supportDevices.claimedAt))).for('share');
   if (!row) throw participantInvalid();
 }
 
 /**
- * SU-033: what the device wrote is the user's from now on, and its secret ends. Once: the same user
- * again changes nothing, so that a retry succeeds; another is refused. Returns the conversations it handed over.
+ * SU-033: what the device wrote is another owner's from now on, and its secret ends. Once: the same
+ * user again changes nothing, so that a retry succeeds; anybody else is refused. The other owner is a
+ * device only for one that never had its secret (`lostDevice`): then no user ID is kept, and no token
+ * makes that secret good again. Returns the conversations it handed over.
  */
-export async function claimDevice(tx: Db, databaseId: string, deviceId: string, userId: string): Promise<string[]> {
+export async function claimDevice(tx: Db, databaseId: string, deviceId: string, to: Owner): Promise<string[]> {
+  const userId = to.kind === 'user' ? to.id : null;
+  await shareDatabase(tx, databaseId);
   const [device] = await tx.select().from(supportDevices).where(eq(supportDevices.id, deviceId)).for('update');
-  if (!device || (device.claimedAt && device.userId !== userId)) throw participantInvalid();
+  if (!device || (device.claimedAt && (userId === null || device.userId !== userId))) throw participantInvalid();
   if (device.claimedAt) return [];
   await tx.update(supportDevices).set({ userId, claimedAt: new Date() }).where(eq(supportDevices.id, deviceId));
+  await lockWholeConversations(tx, databaseId);
   const p = supportParticipants;
   const handed = await tx
     .update(p)
-    .set({ userId, userIdVerified: true, deviceId: null })
+    .set(userId === null ? { deviceId: to.id } : { userId, userIdVerified: true, deviceId: null })
     .where(and(eq(p.supportDatabaseId, databaseId), eq(p.deviceId, deviceId)))
     .returning({ conversationId: p.conversationId });
   const conversationIds = [...new Set(handed.map((row) => row.conversationId))];
-  await rekeyMessages(tx, databaseId, conversationIds, authorKey(deviceOwner(databaseId, deviceId)), authorKey(userOwner(databaseId, userId)));
+  await rekeyMessages(tx, databaseId, conversationIds, authorKey(deviceOwner(databaseId, deviceId)), authorKey(to));
   return conversationIds;
 }
 
@@ -169,7 +176,7 @@ async function claim(ctx: AppContext, databaseId: string, deviceId: string, user
   let conversationIds: string[] = [];
   try {
     await ctx.db.transaction(async (tx) => {
-      conversationIds = await claimDevice(tx, databaseId, deviceId, userId);
+      conversationIds = await claimDevice(tx, databaseId, deviceId, userOwner(databaseId, userId));
     });
   } finally {
     forgetDevice(deviceId);
