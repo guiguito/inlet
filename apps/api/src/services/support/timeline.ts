@@ -23,7 +23,8 @@ import { apiError } from '../../lib/errors.js';
  *
  * **Lock order.** Every write to a conversation begins with `lockConversation`, in one transaction: the
  * database row `for key share`, then the conversation `for update`. A transaction locks one
- * conversation, or the two of a merge through `lockForMerge`, and never comes back for another.
+ * conversation, or the two of a merge through `lockForMerge`, and never comes back for another. Only a
+ * member who leaves takes many, all at once (`unassignAll`).
  *
  * **A transaction that opens a conversation locks no existing one afterwards.** `createConversation`
  * updates the database row, for the next number, and the next opening waits for it. To lock, then
@@ -43,7 +44,9 @@ import { apiError } from '../../lib/errors.js';
 export type Actor = { kind: 'person'; participantId: string } | { kind: 'user'; id: string } | { kind: 'key'; id: string } | { kind: 'inlet' };
 
 /** SU-016. Every piece adds the kinds of what it records. */
-export type ConversationActivityKind = 'state_changed' | 'assigned' | 'snooze_ended' | 'filtered' | 'restored';
+export type ConversationActivityKind =
+  | 'state_changed' | 'assigned' | 'priority_changed' | 'subject_changed' | 'tag_added' | 'tag_removed'
+  | 'snoozed' | 'snooze_ended' | 'filtered' | 'restored' | 'merged';
 
 type ConversationInsert = typeof supportConversations.$inferInsert;
 type ParticipantInsert = typeof supportParticipants.$inferInsert;
@@ -79,9 +82,9 @@ export const attachmentNotFound = () => apiError('attachment_not_found', 'That i
 /** Section 7.1: how long an uploaded image waits for its message. */
 export const UPLOAD_USABLE_MS = 3_600_000;
 
-/** SU-005: room for one more conversation in the inbox. Under the database's row lock. */
+/** SU-005: room for one more conversation in the inbox. One that was merged is no conversation any more. Under the database's row lock. */
 export async function requireRoom(tx: Db, databaseId: string, limit: number): Promise<void> {
-  const held = await tx.$count(supportConversations, and(eq(supportConversations.supportDatabaseId, databaseId), isNull(supportConversations.filteredReason)));
+  const held = await tx.$count(supportConversations, and(eq(supportConversations.supportDatabaseId, databaseId), isNull(supportConversations.filteredReason), isNull(supportConversations.mergedInto)));
   if (held >= limit) {
     throw apiError('support_limit_reached', `This support database holds ${limit.toLocaleString('en-US')} conversations, the most this deployment allows (INLET_SUPPORT_CONVERSATIONS_MAX).`);
   }
@@ -301,6 +304,13 @@ const authorOf = (actor: Actor) => ({
   credentialId: actor.kind === 'key' ? actor.id : null,
 });
 
+const entriesFull = (limit: number) =>
+  apiError('support_limit_reached', `This conversation holds ${limit.toLocaleString('en-US')} entries, the most this deployment allows (INLET_SUPPORT_ENTRIES_MAX).`);
+
+/** SU-005. The last position bounds how many entries there are, so nothing is counted before it: a merge leaves a gap below them (`joinEntries`). */
+export const isFull = async (tx: Db, { id, lastPosition }: SupportConversationRow, limit: number): Promise<boolean> =>
+  lastPosition >= limit && (await tx.$count(supportEntries, eq(supportEntries.conversationId, id))) >= limit;
+
 /**
  * A message, a reply or a note, under the lock of `lockConversation` or in the transaction that
  * created the conversation.
@@ -311,10 +321,7 @@ const authorOf = (actor: Actor) => ({
  * A reply changes nothing here but the timeline: it ends the wait where it is sent (SU-082).
  */
 export async function appendEntry(tx: Db, conversation: SupportConversationRow, { limit, attachments, ...entry }: NewEntry): Promise<SupportEntryRow> {
-  // SU-005. The last position is how many entries were written, activities and those deleted since included.
-  if (conversation.lastPosition >= limit) {
-    throw apiError('support_limit_reached', `This conversation holds ${limit.toLocaleString('en-US')} entries, the most this deployment allows (INLET_SUPPORT_ENTRIES_MAX).`);
-  }
+  if (await isFull(tx, conversation, limit)) throw entriesFull(limit);
   if (entry.kind === 'message') {
     const { sent, ...message } = entry;
     const row = await write(tx, conversation, { ...message, ...sent, channel: 'app' });
@@ -440,4 +447,65 @@ export async function removeReply(tx: Db, conversation: SupportConversationRow, 
     lastEntryAt: sql`coalesce((select max(e.created_at) from support_entries e where e.conversation_id = ${conversation.id}), ${supportConversations.createdAt})`,
   });
   return images;
+}
+
+/**
+ * SU-017: the entries of `from` become those of `into`, all in order of time. Under `lockForMerge`.
+ *
+ * Every position is above those of both, so that what was held of either numbering means nothing in this
+ * one: a `lastSeen` meets `conversation_changed`, and a position marked as read marks nothing. A client
+ * starts over, by its epoch. What the person had read may come after what they had not, which one
+ * position cannot tell: such a reply says it itself (`read_before_merge`), and `read` is up to the first unread one.
+ */
+export async function joinEntries(tx: Db, from: SupportConversationRow, into: SupportConversationRow, limit: number): Promise<{ lastPosition: number; lastClientPosition: number; read: number }> {
+  const e = supportEntries;
+  if ((await tx.$count(e, inArray(e.conversationId, [from.id, into.id]))) > limit) throw entriesFull(limit);
+  const base = Math.max(from.lastPosition, into.lastPosition);
+  const clientBase = Math.max(from.lastClientPosition, into.lastClientPosition);
+  await tx.execute(sql`
+    with placed as (
+      select e.id,
+             row_number() over (order by e.created_at, e.conversation_id, e.position) as position,
+             row_number() over (partition by e.client_position is null order by coalesce(e.released_at, e.created_at), e.conversation_id, e.client_position) as client_position,
+             e.kind = 'reply' and (e.read_before_merge or coalesce(e.client_position <= p.read_client_position, false)) as was_read
+        from support_entries e join support_participants p on p.conversation_id = e.conversation_id and p.is_requester
+       where e.conversation_id in (${from.id}, ${into.id})
+    )
+    update support_entries e
+       set conversation_id = ${into.id}, position = ${base}::int + placed.position, read_before_merge = placed.was_read,
+           client_position = case when e.client_position is null then null else ${clientBase}::int + placed.client_position end
+      from placed where placed.id = e.id`);
+  const [now] = await tx
+    .select({
+      last: sql<number | null>`max(${e.position})`,
+      lastClient: sql<number | null>`max(${e.clientPosition})`,
+      unread: sql<number | null>`min(${e.clientPosition}) filter (where ${e.kind} = 'reply' and not ${e.readBeforeMerge})`,
+    })
+    .from(e)
+    .where(eq(e.conversationId, into.id));
+  const lastClientPosition = now!.lastClient ?? clientBase;
+  return { lastPosition: now!.last ?? base, lastClientPosition, read: now!.unread === null ? lastClientPosition : now!.unread - 1 };
+}
+
+/**
+ * SU-014: what a member may no longer answer is nobody's again, unless it is solved. Many conversations in
+ * one transaction, which no other writer does: under `lockWholeConversations`, and in the order of their IDs.
+ * Two statements and not a loop, since they may be thousands. Returns how many.
+ */
+export async function unassignAll(tx: Db, databaseId: string, userId: string, reason: string): Promise<number> {
+  const now = new Date().toISOString();
+  const { rows } = await tx.execute<{ id: string; position: number }>(sql`
+    with held as (
+      select id from support_conversations
+       where support_database_id = ${databaseId} and assignee_id = ${userId} and state <> 'solved' and merged_into is null
+       order by id for update
+    )
+    update support_conversations c set assignee_id = null, last_position = c.last_position + 1, last_entry_at = ${now}, updated_at = ${now}
+      from held where c.id = held.id returning c.id, c.last_position as position`);
+  if (rows.length === 0) return 0;
+  await tx.execute(sql`
+    insert into support_entries (id, support_database_id, conversation_id, position, kind, activity_kind, details, created_at)
+    select t.id, ${databaseId}, t.conversation_id, t.position, 'activity', 'assigned', ${JSON.stringify({ from: userId, to: null, reason })}::jsonb, ${now}
+      from unnest(${sql.param(rows.map(() => newId('conversationEntry')))}::text[], ${sql.param(rows.map(({ id }) => id))}::text[], ${sql.param(rows.map(({ position }) => position))}::int[]) as t(id, conversation_id, position)`);
+  return rows.length;
 }

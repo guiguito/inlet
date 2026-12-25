@@ -26,6 +26,7 @@ import type { Principal } from './access.js';
 import { actorOf } from './config-databases.js';
 import { recordEmailActivity } from './email/activity.js';
 import { recordSupportActivity } from './support/activity.js';
+import { holdSupportDatabases, releaseAssignments } from './support/assignments.js';
 import { hashPassword, randomToken, sha256 } from '../lib/crypto.js';
 
 /**
@@ -354,6 +355,8 @@ async function grantRole(
   userId: string,
 ): Promise<Omit<RedeemResult, 'userId' | 'created' | 'role'>> {
   if (row.projectId) {
+    // Customer Support SU-014: it may give less than they had, so it releases as memberships.ts does.
+    await holdSupportDatabases(tx, row.projectId);
     await tx
       .insert(projectMemberships)
       .values({ projectId: row.projectId, userId, role: row.role })
@@ -361,6 +364,7 @@ async function grantRole(
         target: [projectMemberships.projectId, projectMemberships.userId],
         set: { role: row.role, updatedAt: new Date() },
       });
+    await releaseAssignments(tx, row.projectId, userId);
     return { projectId: row.projectId, feedbackDatabaseId: null, crashDatabaseId: null, analyticsDatabaseId: null, configDatabaseId: null, emailDatabaseId: null, supportDatabaseId: null };
   }
 
@@ -424,6 +428,7 @@ async function grantRole(
     const supportRows = await tx.select({ projectId: supportDatabases.projectId }).from(supportDatabases).where(eq(supportDatabases.id, row.supportDatabaseId)).limit(1);
     const projectId = supportRows[0]?.projectId;
     if (!projectId) throw apiError('support_database_not_found', 'That support database no longer exists.');
+    await holdSupportDatabases(tx, projectId);
     await tx
       .insert(supportDatabaseMemberships)
       .values({ supportDatabaseId: row.supportDatabaseId, userId, role: row.role })
@@ -431,6 +436,7 @@ async function grantRole(
         target: [supportDatabaseMemberships.supportDatabaseId, supportDatabaseMemberships.userId],
         set: { role: row.role, updatedAt: new Date() },
       });
+    await releaseAssignments(tx, projectId, userId);
     return { projectId, feedbackDatabaseId: null, crashDatabaseId: null, analyticsDatabaseId: null, configDatabaseId: null, emailDatabaseId: null, supportDatabaseId: row.supportDatabaseId };
   }
 

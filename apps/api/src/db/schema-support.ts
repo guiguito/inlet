@@ -1,6 +1,6 @@
 import { getTableColumns, sql, type SQL } from 'drizzle-orm';
 import { boolean, check, customType, index, integer, jsonb, pgEnum, pgTable, primaryKey, text, timestamp, uniqueIndex, type AnyPgColumn } from 'drizzle-orm/pg-core';
-import type { SupportState } from '@inlet/shared/support-core';
+import type { SupportState, TagColor } from '@inlet/shared/support-core';
 import { projects, users } from './schema.js';
 import { roleEnum } from './schema-enums.js';
 
@@ -285,6 +285,8 @@ export const supportEntries = pgTable(
     leavesAt: timestamp('leaves_at', { withTimezone: true }),
     releasedAt: timestamp('released_at', { withTimezone: true }),
     undo: jsonb('undo').$type<ReplyUndo>(),
+    /** SU-017: of a reply the person had read before a merge, which may have placed it after one they had not. */
+    readBeforeMerge: boolean('read_before_merge').notNull().default(false),
     createdAt,
     /** SU-111: without stemming. Never selected: see `supportEntryColumns`. */
     search: tsvector('search').generatedAlwaysAs((): SQL => sql`to_tsvector('simple', ${supportEntries.text})`),
@@ -335,6 +337,31 @@ export const supportAttachments = pgTable(
   ],
 );
 
+/** SU-087. `name_key` is the name in lower case: two tags never differ by case alone. */
+export const supportTags = pgTable(
+  'support_tags',
+  {
+    id: text('id').primaryKey(),
+    supportDatabaseId: databaseId(),
+    name: text('name').notNull(),
+    nameKey: text('name_key').notNull(),
+    color: text('color').$type<TagColor>().notNull(),
+    createdAt,
+  },
+  (table) => [uniqueIndex('support_tags_name_idx').on(table.supportDatabaseId, table.nameKey)],
+);
+
+export const supportConversationTags = pgTable(
+  'support_conversation_tags',
+  {
+    conversationId: conversationId(),
+    tagId: text('tag_id')
+      .notNull()
+      .references(() => supportTags.id, { onDelete: 'cascade' }),
+  },
+  (table) => [primaryKey({ columns: [table.conversationId, table.tagId] }), index('support_conversation_tags_tag_idx').on(table.tagId)],
+);
+
 /** SU-085: the unsent text of a member in one conversation. */
 export const supportDrafts = pgTable(
   'support_drafts',
@@ -371,6 +398,7 @@ export const supportEntryColumns = entryColumns;
 
 export type SupportDatabaseRow = typeof supportDatabases.$inferSelect;
 export type SupportBlockRow = typeof supportBlocks.$inferSelect;
+export type SupportTagRow = typeof supportTags.$inferSelect;
 export type SupportDeviceRow = typeof supportDevices.$inferSelect;
 export type SupportConversationRow = typeof supportConversations.$inferSelect;
 export type SupportParticipantRow = typeof supportParticipants.$inferSelect;

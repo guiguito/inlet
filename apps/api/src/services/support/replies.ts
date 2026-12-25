@@ -4,13 +4,13 @@ import { savedReplyGaps, SUPPORT_LIMITS, type ClientAttachment, type SupportCaus
 import { replyText } from '@inlet/shared/support-markdown';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { projectCredentials, supportAttachments, supportConversations, supportDrafts, supportEntries, supportMentions, supportParticipants, users, type ReplyUndo, type SupportConversationRow, type SupportEntryRow } from '../../db/schema.js';
+import { projectCredentials, supportAttachments, supportConversations, supportDrafts, supportEntries, supportMentions, supportParticipants, users, type ReplyUndo, type SupportConversationRow, type SupportDatabaseRow, type SupportEntryRow } from '../../db/schema.js';
 import { ApiError, apiError, errors } from '../../lib/errors.js';
 import { supportDatabaseRoleOf, type Principal, type SupportDatabaseAccess } from '../access.js';
 import { invalidField } from '../email/databases.js';
-import { personSees } from './live.js';
+import { mayBeAssigned, mayReply } from './assignments.js';
 import { appendActivity, appendEntry, applyCause, endOf, endSnooze, handActivities, keepUndo, lockConversation, releaseEntry, removeReply, updateConversation } from './timeline.js';
-import { conversationActor, readersOf } from './triage.js';
+import { changing, conversationActor } from './triage.js';
 import { earlier, inherits, situationColumns, situationOf, without } from './undo.js';
 import { memberKey } from './uploads.js';
 
@@ -47,6 +47,7 @@ const viewColumns = {
   releasedAt: e.releasedAt,
   activityKind: e.activityKind,
   details: e.details,
+  readBeforeMerge: e.readBeforeMerge,
   readTo: sql<number>`(select coalesce(max(r.read_client_position), 0) from support_participants r where r.conversation_id = support_entries.conversation_id and r.is_requester)`,
   mentions: sql<string[]>`array(select m.user_id from support_mentions m where m.entry_id = support_entries.id order by m.user_id)`,
   attachments: sql<ClientAttachment[]>`(select coalesce(json_agg(json_build_object('id', a.id, 'name', a.name, 'width', a.width, 'height', a.height) order by a.position), '[]') from support_attachments a where a.entry_id = support_entries.id)`,
@@ -75,10 +76,10 @@ export async function entryViews(db: Db, conversationId: string, where: SQL | un
     .where(and(eq(e.conversationId, conversationId), where))
     .orderBy(desc(e.position))
     .limit(limit);
-  return rows.reverse().map(({ participantId, userId, credentialId, name, clientPosition, readTo, activityKind, details, ...row }) => ({
+  return rows.reverse().map(({ participantId, userId, credentialId, name, clientPosition, readTo, readBeforeMerge, activityKind, details, ...row }) => ({
     ...row,
     author: { kind: participantId ? 'person' : userId ? 'user' : credentialId ? 'key' : 'inlet', id: participantId ?? userId ?? credentialId, name },
-    status: row.kind !== 'reply' ? null : clientPosition === null ? 'leaving' : clientPosition <= readTo ? 'read' : 'sent',
+    status: row.kind !== 'reply' ? null : clientPosition === null ? 'leaving' : clientPosition <= readTo || readBeforeMerge ? 'read' : 'sent',
     activity: activityKind === null ? null : { kind: activityKind, details: details ?? {} },
   }));
 }
@@ -86,21 +87,6 @@ export async function entryViews(db: Db, conversationId: string, where: SQL | un
 const viewOf = async (tx: Db, entry: SupportEntryRow): Promise<EntryView> => (await entryViews(tx, entry.conversationId, eq(e.id, entry.id), 1))[0]!;
 
 // --- What replies and notes share ---------------------------------------------------------------------
-
-/** One transaction under the conversation's lock, after which the person's remembered answers are forgotten. */
-async function changing<T>(ctx: AppContext, databaseId: string, conversationId: string, work: (tx: Db, conversation: SupportConversationRow) => Promise<T>): Promise<T> {
-  let id: string | null = null;
-  try {
-    return await ctx.db.transaction(async (tx) => {
-      const conversation = await lockConversation(tx, databaseId, conversationId);
-      id = conversation.id;
-      return work(tx, conversation);
-    });
-  } finally {
-    // Asked after the commit: a device that was claimed while this was under way is its user by then.
-    if (id !== null) personSees(await readersOf(ctx.db, databaseId, [id]), id);
-  }
-}
 
 type TeamText = { markdown: string; attachmentIds: string[] };
 
@@ -208,6 +194,9 @@ export async function sendReply(ctx: AppContext, { database }: SupportDatabaseAc
     await keepUndo(tx, entry.id, { conversationId: conversation.id, before, after: situationOf(conversation), activities: written.map(({ id }) => id), assign: input.assign });
     await clearDraft(tx, principal, conversation.id, 'reply');
     return viewOf(tx, entry);
+  }, async (tx) => {
+    // SU-014: asked again, since it may assign them the conversation, and they may be leaving at this moment.
+    if (!(await mayBeAssigned(tx, database, principal.userId))) throw errors.forbidden('You can no longer reply in this support database.');
   });
 }
 
@@ -218,14 +207,16 @@ type SentReply = Pick<SupportEntryRow, 'id' | 'position' | 'userId' | 'credentia
  * been. What the next one did not change because this one had, it has done now: the same state, and
  * taking a conversation that nobody has (SU-014). Returns the activities that are theirs from now on.
  */
-async function handOver(tx: Db, conversation: SupportConversationRow, reply: SentReply & { undo: ReplyUndo }, later: SentReply[]): Promise<string[]> {
+async function handOver(tx: Db, database: SupportDatabaseRow, conversation: SupportConversationRow, reply: SentReply & { undo: ReplyUndo }, later: SentReply[]): Promise<string[]> {
   const { undo } = reply;
   const others = later.flatMap((one) => (one.undo?.conversationId === conversation.id ? [{ ...one, undo: one.undo }] : []));
   const next = others[0];
   const wrote = (await tx.$count(e, and(eq(e.conversationId, conversation.id), eq(e.kind, 'message'), gt(e.position, reply.position)))) > 0;
-  const since = { answered: later.length > 0, inherited: next !== undefined && inherits(next.undo, undo), wrote };
+  // One sent in a conversation that was merged since answered nothing here.
+  const since = { answered: others.length > 0, inherited: next !== undefined && inherits(next.undo, undo), wrote };
   const took = undo.before.assigneeId === null && undo.after.assigneeId !== null && conversation.assigneeId === undo.after.assigneeId;
-  const heir = took ? others.find((one) => one.undo.assign && one.userId !== null) : undefined;
+  let heir = took ? others.find((one) => one.undo.assign && one.userId !== null) : undefined;
+  if (heir && !(await mayReply(tx, database, heir.userId!))) heir = undefined;
 
   const made = next && since.inherited ? await handActivities(tx, undo.activities, ['state_changed', 'snooze_ended'], next) : [];
   const taken = heir ? await handActivities(tx, undo.activities, ['assigned'], heir, { from: null, to: heir.userId }) : [];
@@ -256,7 +247,7 @@ export async function undoReply(ctx: AppContext, { database }: SupportDatabaseAc
     const { undo } = reply;
     const later = await tx.select(columns).from(e).where(and(isReply, gt(e.position, reply.position))).orderBy(asc(e.position));
     const inPlace = undo.conversationId === conversation.id;
-    const handed = inPlace ? await handOver(tx, conversation, { ...reply, undo }, later) : [];
+    const handed = inPlace ? await handOver(tx, database, conversation, { ...reply, undo }, later) : [];
     const images = await removeReply(tx, conversation, reply.id, undo.activities.filter((id) => !handed.includes(id)));
     if (!inPlace && later.length === 0 && undo.before.awaitingSince !== null) {
       // Merged since (SU-017): what it was is of another conversation, but the person waits again, in this one.

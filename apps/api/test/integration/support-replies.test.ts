@@ -3,14 +3,14 @@ import { asc, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { ClientRead } from '@inlet/shared/support-core';
 import { supportAttachments, supportConversations, supportDatabases, supportDevices, supportDrafts, supportEntries, supportEntryColumns, supportMentions, supportParticipants } from '../../src/db/schema.js';
-import { requireSupportDatabase, type Principal } from '../../src/services/access.js';
+import { requireSupportDatabase } from '../../src/services/access.js';
 import { releaseDueReplies, sendReply, type ReplyInput } from '../../src/services/support/replies.js';
 import { applyCause, updateConversation } from '../../src/services/support/timeline.js';
 import { startSupportWorker } from '../../src/services/support/worker.js';
 import { errorCode, withKey } from '../setup/api.js';
 import { createHarness, signIn, type Harness } from '../setup/harness.js';
 import { png } from '../setup/images.js';
-import { everyClientAnswer, message, setupSupport, type SupportSetup } from '../setup/support.js';
+import { addMember, everyClientAnswer, message, setupSupport, type Call, type Member, type SupportSetup } from '../setup/support.js';
 
 /** The team's side of a conversation: replies with their ten seconds, notes, drafts (Customer Support SU-012, SU-014, SU-080 to SU-086, SU-124). */
 
@@ -27,20 +27,7 @@ describe('replies, notes and drafts', () => {
   let id: string;
   let secret: string;
 
-  type Member = Awaited<ReturnType<typeof member>>;
-  type Call = (method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: object) => ReturnType<typeof withKey>;
-
-  async function member(name: string, role = 'creator') {
-    const email = `${name}@inlet.test`;
-    const password = 'a-long-enough-password';
-    const invitation = (await withKey(h.app, s.secretKey, 'POST', `${s.base}/invitations`, { role })).json();
-    await h.app.inject({ method: 'POST', url: `/v1/invitations/${invitation.token}/redeem`, payload: { email, password } });
-    const cookie = await signIn(h.app, email, password);
-    const [row] = (await h.ctx.db.execute<{ id: string }>(sql`select id from users where email = ${email}`)).rows;
-    const call: Call = (method, path, body) => h.app.inject({ method, url: `${s.base}${path}`, headers: { cookie }, ...(body ? { payload: body } : {}) });
-    const principal: Principal = { kind: 'user', userId: row!.id, email };
-    return { id: row!.id, call, principal };
-  }
+  const member = (name: string, role?: string) => addMember(h, s, name, role);
 
   beforeAll(async () => {
     h = await createHarness();

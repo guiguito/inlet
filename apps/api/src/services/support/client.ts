@@ -11,7 +11,7 @@ import { apiError } from '../../lib/errors.js';
 import { holdsNow, releaseOpening, spend, type Undo } from './client-limits.js';
 import { conversationKey, isCurrent, listKey, personSees, remember, type Owner } from './live.js';
 import { authorKey, claimDevice, deviceOwner, holdDevice, newDevice, replaceSecret, type SupportProof } from './proof.js';
-import { appendEntry, applyCause, createConversation, endOf, lockConversation, shareDatabase, type NewConversation } from './timeline.js';
+import { appendEntry, applyCause, createConversation, endOf, isFull, lockConversation, shareDatabase, type NewConversation } from './timeline.js';
 import { blockedSql, isBlocked, refuseBlocked, trimHeld } from './triage.js';
 import { stateToTell } from './undo.js';
 
@@ -29,10 +29,12 @@ import { stateToTell } from './undo.js';
 // --- What a client sends (sections 9.1 and 9.2) ------------------------------------------------
 
 const short = (max: number) => z.string().overwrite(sanitizeText).max(max).nullish();
+/** What is shown on one line. */
+export const oneLine = (value: string) => sanitizeText(value).replace(/[\p{Cc}\u2028\u2029]+/gu, ' ').trim();
 const line = (max: number) =>
   z
     .string()
-    .overwrite((value) => sanitizeText(value).replace(/[\p{Cc}\u2028\u2029]+/gu, ' ').trim())
+    .overwrite(oneLine)
     .max(max)
     .nullish();
 const A = ANALYTICS_LIMITS;
@@ -136,7 +138,7 @@ function clientEntry(row: Seen, owner: Owner): ClientEntry {
 const closed = (row: Pick<SupportConversationRow, 'state' | 'solvedAt'>, now: number) => row.state === 'solved' && row.solvedAt !== null && now - row.solvedAt.getTime() > REOPEN_MS;
 
 /** What `stateToTell` leaves out, the latest first. Under the conversation's lock. */
-const leavingOf = async (tx: Db, conversationId: string): Promise<ReplyUndo[]> =>
+export const leavingOf = async (tx: Db, conversationId: string): Promise<ReplyUndo[]> =>
   (await tx.select({ undo: e.undo }).from(e).where(and(eq(e.conversationId, conversationId), eq(e.kind, 'reply'), isNull(e.releasedAt))).orderBy(desc(e.position))).flatMap(({ undo }) => undo ?? []);
 
 type View = { conversation: ClientConversation; epoch: number; last: number };
@@ -156,7 +158,7 @@ async function views(tx: Db, owner: Owner, now: number, conversationId?: string)
       epoch: c.clientEpoch,
       last: c.lastClientPosition,
       blocked: blockedSql(owner),
-      unread: sql<number>`(select count(*)::int from support_entries r where r.conversation_id = ${c.id} and r.kind = 'reply' and r.client_position > ${p.readClientPosition})`,
+      unread: sql<number>`(select count(*)::int from support_entries r where r.conversation_id = ${c.id} and r.kind = 'reply' and r.client_position > ${p.readClientPosition} and not r.read_before_merge)`,
       leaving: sql<ReplyUndo[] | null>`(select json_agg(r.undo order by r.position desc) from support_entries r where r.conversation_id = ${c.id} and r.kind = 'reply' and r.released_at is null and r.undo is not null)`,
       entry: seenColumns,
     })
@@ -464,7 +466,7 @@ export async function sendMessage(ctx: AppContext, proof: SupportProof, conversa
       const { conversation, requester } = await lockOwn(tx, owner, conversationId);
       touched.push(conversation.id);
       const news = said(proof, body);
-      if (closed(stateToTell(conversation, await leavingOf(tx, conversation.id)), now) || conversation.lastPosition >= ctx.env.limits.supportEntriesMax) {
+      if (closed(stateToTell(conversation, await leavingOf(tx, conversation.id)), now) || (await isFull(tx, conversation, ctx.env.limits.supportEntriesMax))) {
         const { deviceId, userId, userIdVerified, email, emailCertainty, name, installationId, sessionId } = requester;
         const next = await begin(ctx, tx, { owner, proven, address, counted }, body, hash, { deviceId, userId, userIdVerified, email, emailCertainty, name, installationId, sessionId, ...news }, conversation);
         held = next.held;

@@ -1,4 +1,5 @@
 import type { AppContext } from '../../context.js';
+import { solveSilent, wakeSnoozed } from './changes.js';
 import { releaseDueReplies } from './replies.js';
 import { deleteFiltered } from './triage.js';
 import { pruneUploads } from './uploads.js';
@@ -9,6 +10,8 @@ type Pass = { name: string; intervalMs: number; run: (ctx: AppContext) => Promis
 
 const passes: Pass[] = [
   { name: 'replies on their way', intervalMs: 1_000, run: (ctx) => releaseDueReplies(ctx) },
+  { name: 'snoozes at their end', intervalMs: 30_000, run: (ctx) => wakeSnoozed(ctx) },
+  { name: 'conversations without an answer', intervalMs: 10 * 60_000, run: (ctx) => solveSilent(ctx) },
   { name: 'images and devices of no conversation', intervalMs: 10 * 60_000, run: (ctx) => pruneUploads(ctx, new Date(ctx.now())) },
   { name: 'filtered conversations', intervalMs: 10 * 60_000, run: (ctx) => deleteFiltered(ctx, new Date(ctx.now())) },
 ];

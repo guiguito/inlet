@@ -4,7 +4,7 @@ import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
 import { supportBlocks, supportConversations, supportDatabases, supportDevices, supportParticipants, type SupportBlockRow, type SupportConversationRow } from '../../db/schema.js';
 import { apiError } from '../../lib/errors.js';
-import type { Principal } from '../access.js';
+import type { Principal, SupportDatabaseAccess } from '../access.js';
 import { actorOf } from '../config-databases.js';
 import { invalidField } from '../email/databases.js';
 import { recordSupportActivity } from './activity.js';
@@ -12,7 +12,7 @@ import { forgetOwnerAnswers, personSees, type Owner } from './live.js';
 import { deviceOwner, userOwner } from './proof.js';
 import { appendActivity, applyCause, databaseNotFound, lockConversation, lockForDeletion, requireRoom, shareDatabase, updateConversation, type Actor } from './timeline.js';
 
-/** What the team decides about conversations and people: blocks, Filtered (SU-041, SU-063, SU-064), and deletion. */
+/** What the team decides about conversations and people: blocks, Filtered (SU-041, SU-063, SU-064), and deletion. What it changes in one is in changes.ts, and merging in merge.ts. */
 
 const c = supportConversations;
 const b = supportBlocks;
@@ -126,6 +126,22 @@ export async function readersOf(tx: Db, databaseId: string, ids: string[]): Prom
   return rows.flatMap(({ deviceId, userId, userIdVerified }) => [...(deviceId ? [deviceOwner(databaseId, deviceId)] : []), ...(userId && userIdVerified ? [userOwner(databaseId, userId)] : [])]);
 }
 
+/** One transaction under the conversation's lock, after which the person's remembered answers are forgotten. `first` is what must be held before it. */
+export async function changing<T>(ctx: AppContext, databaseId: string, conversationId: string, work: (tx: Db, conversation: SupportConversationRow) => Promise<T>, first?: (tx: Db) => Promise<void>): Promise<T> {
+  let id: string | null = null;
+  try {
+    return await ctx.db.transaction(async (tx) => {
+      await first?.(tx);
+      const conversation = await lockConversation(tx, databaseId, conversationId);
+      id = conversation.id;
+      return work(tx, conversation);
+    });
+  } finally {
+    // Asked after the commit: a device that was claimed while this was under way is its user by then.
+    if (id !== null) personSees(await readersOf(ctx.db, databaseId, [id]), id);
+  }
+}
+
 /** SU-012: brought back, it is `new`. It counts toward SU-005 again, so there must be room. One that is not filtered stays as it is. */
 export async function restoreConversation(ctx: AppContext, databaseId: string, principal: Principal, conversationId: string): Promise<SupportConversationRow> {
   const owners: Owner[] = [];
@@ -161,7 +177,7 @@ export async function restoreConversation(ctx: AppContext, databaseId: string, p
  * `first` runs under the locks: it looks again at what made the caller choose this one, answers false to
  * leave it, and writes what must stand with the deletion. False too when it is gone or was merged.
  */
-export async function deleteConversation(
+export async function deleteWhole(
   ctx: AppContext,
   databaseId: string,
   conversationId: string,
@@ -184,6 +200,17 @@ export async function deleteConversation(
   }
 }
 
+/** SU-018: by an Admin, who repeats its number. One that was merged is deleted with the conversation it is in now, and not by its own ID. */
+export async function deleteConversation(ctx: AppContext, { database }: SupportDatabaseAccess, principal: Principal, conversationId: string, confirmNumber: string): Promise<void> {
+  const gone = await deleteWhole(ctx, database.id, conversationId, async (tx, { number }) => {
+    if (confirmNumber.trim() !== String(number)) throw apiError('confirmation_mismatch', 'Repeat the number of the conversation as `confirm` to delete it.');
+    // Of the log, which outlives it: by its number, and nobody named (SU-134, SU-142).
+    await recordSupportActivity(tx, { databaseId: database.id, kind: 'conversation_deleted', principal, details: { number } });
+    return true;
+  });
+  if (!gone) throw apiError('conversation_not_found', 'That conversation does not exist, or was merged into another.');
+}
+
 /**
  * SU-041: past the most a database holds, the oldest held conversation is deleted and counted. After the
  * one that was just held is stored, and never at its expense: a failure is logged, and the next one tries again.
@@ -198,7 +225,7 @@ export async function trimHeld(ctx: AppContext, databaseId: string): Promise<voi
     if (over <= 0) return;
     const oldest = await ctx.db.select({ id: c.id }).from(c).where(held).orderBy(asc(c.filteredAt), asc(c.id)).limit(Math.min(over, 2));
     for (const { id } of oldest) {
-      await deleteConversation(ctx, databaseId, id, async (tx, { filteredReason }) => {
+      await deleteWhole(ctx, databaseId, id, async (tx, { filteredReason }) => {
         if (filteredReason !== 'held' || (await excess(tx)) <= 0) return false;
         await tx.update(supportDatabases).set({ heldDeleted: sql`${supportDatabases.heldDeleted} + 1` }).where(eq(supportDatabases.id, databaseId));
         return true;
@@ -225,7 +252,7 @@ export async function deleteFiltered(ctx: AppContext, now: Date): Promise<number
   for (const { id, databaseId } of due) {
     try {
       // It may have been brought back since.
-      if (await deleteConversation(ctx, databaseId, id, async (_tx, { filteredAt }) => filteredAt !== null && filteredAt < before)) gone += 1;
+      if (await deleteWhole(ctx, databaseId, id, async (_tx, { filteredAt }) => filteredAt !== null && filteredAt < before)) gone += 1;
     } catch (error) {
       // One that cannot be deleted, or whose database is being, keeps nothing else here.
       ctx.log.error({ err: error, conversationId: id }, 'a filtered conversation could not be deleted');

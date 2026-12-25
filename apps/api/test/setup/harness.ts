@@ -39,6 +39,8 @@ export type Harness = {
 
 const TABLES = [
   'notification_deliveries',
+  'support_conversation_tags',
+  'support_tags',
   'support_drafts',
   'support_mentions',
   'support_attachments',

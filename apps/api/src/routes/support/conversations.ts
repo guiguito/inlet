@@ -10,8 +10,11 @@ import { readUpload } from '../../lib/multipart.js';
 import { apiError } from '../../lib/errors.js';
 import { requireSupportDatabase } from '../../services/access.js';
 import { requireManagementPrincipal } from '../../services/principal.js';
+import { oneLine } from '../../services/support/client.js';
+import { BULK_MAX, changeConversation, changeMany } from '../../services/support/changes.js';
+import { mergeConversation } from '../../services/support/merge.js';
 import { findConversation, saveDraft, sendReply, teamOwner, undoReply, writeNote } from '../../services/support/replies.js';
-import { blockSender, listBlocks, markSpam, restoreConversation, unblock } from '../../services/support/triage.js';
+import { blockSender, deleteConversation, listBlocks, markSpam, restoreConversation, unblock } from '../../services/support/triage.js';
 import { uploadForTeam } from '../../services/support/uploads.js';
 import { databaseIdParam, errorResponseSchema, errorsFor } from '../schemas.js';
 
@@ -70,10 +73,10 @@ const conversationChangedSchema = z
     error: z.object({
       code: z.literal('conversation_changed'),
       message: z.string(),
-      details: z.object({ conversationId: z.string().describe('The one asked for, or the one it was merged into.'), entries: z.array(entryViewSchema).describe('What others wrote after `lastSeen`, the latest 50.') }),
+      details: z.object({ conversationId: z.string().describe('The one asked for, or the one it was merged into.'), entries: z.array(entryViewSchema).describe('What was written after `lastSeen`, by anybody, their own entries included: the latest 50. All of the latest when it was merged since.') }),
     }),
   })
-  .describe('SU-082: somebody wrote since.');
+  .describe('SU-082: something was written since, or the conversation was merged.');
 
 const markdown = z.string().overwrite(sanitizeText).max(SUPPORT_LIMITS.replyMax).describe('Paragraphs, bold, italic, lists, quotes, links and code (SU-081).');
 const attachmentIds = z.array(z.string().max(64)).max(SUPPORT_LIMITS.imagesPerReply).default([]).describe('Images uploaded within the hour by the same member or key, 10 MB in all.');
@@ -87,6 +90,31 @@ const replyBodySchema = z.object({
 const noteBodySchema = z.object({ markdown, attachmentIds, mentions: z.array(z.string().max(64)).max(50).default([]).describe('User IDs. Those who cannot read the database are left out.') });
 const replyParams = conversationParams.extend({ entryId: z.string().min(1) });
 const draftBodySchema = z.object({ kind: z.enum(['reply', 'note']), markdown: markdown.describe('An empty text removes the draft.') });
+
+const tagNames = z.array(z.string().overwrite(oneLine).min(1).max(SUPPORT_LIMITS.tagNameMax)).max(20).optional();
+/** Matrix 7.3: what a selection takes too (SU-088). */
+const bulkChange = {
+  state: z.enum(['open', 'waiting', 'solved']).optional().describe('SU-012. Solving ends the wait and the snooze.'),
+  assigneeId: z.string().max(64).nullable().optional().describe('SU-014: the user ID of a Creator or Admin of the database; null for nobody. A new conversation becomes `open`.'),
+  tags: z.strictObject({ add: tagNames, remove: tagNames }).optional().describe('SU-087: by name, whatever its case. One that does not exist is created. A name in both is added.'),
+  snooze: z
+    .union([z.strictObject({ until: z.iso.datetime({ offset: true }) }), z.strictObject({ untilReply: z.literal(true) })])
+    .nullable()
+    .optional()
+    .describe('SU-015: until a time to come, or until the person writes, which ends either. Null ends it. Refused for a solved conversation.'),
+};
+const something = (patch: object) => Object.values(patch).some((value) => value !== undefined);
+const patchBodySchema = z
+  .strictObject({
+    ...bulkChange,
+    priority: z.enum(['normal', 'urgent']).optional(),
+    subject: z.string().overwrite(oneLine).min(1).max(SUPPORT_LIMITS.subjectMax).optional().describe('The person sees it.'),
+  })
+  .refine(something, 'Send at least one change.');
+const bulkBodySchema = z.object({
+  ids: z.array(z.string().min(1).max(64)).min(1).max(BULK_MAX),
+  change: z.strictObject({ ...bulkChange, spam: z.literal(true).optional().describe('SU-063: to Filtered.') }).refine(something, 'Send at least one change.'),
+});
 
 export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZod {
   return async (app) => {
@@ -159,6 +187,89 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
       },
     );
 
+    app.patch(
+      '/support-databases/:databaseId/conversations/:conversationId',
+      {
+        schema: {
+          tags,
+          summary: 'Change a conversation',
+          description: 'SU-010 to SU-016. Creator or Admin. State, assignee, priority, subject, tags and snooze, each with its activity when it changes. All of them, or none.',
+          params: conversationParams,
+          body: patchBodySchema,
+          response: { 204: z.undefined().describe('It is as asked.'), ...errorsFor(400, 401, 403, 404, 409) },
+        },
+      },
+      async (request, reply) => {
+        const principal = await requireManagementPrincipal(ctx, request);
+        const access = await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'creator');
+        await changeConversation(ctx, access, principal, request.params.conversationId, request.body);
+        return reply.code(204).send();
+      },
+    );
+
+    app.post(
+      '/support-databases/:databaseId/conversations/bulk',
+      {
+        schema: {
+          tags,
+          summary: 'Change up to 200 conversations',
+          description: 'SU-088. Creator or Admin. Each is changed by itself: those that could not be are in `refused`, and the others are changed all the same. There is no bulk reply.',
+          params: databaseIdParam,
+          body: bulkBodySchema,
+          response: {
+            200: z.object({ changed: z.int().describe('How many are as asked, those that were already included.'), refused: z.array(z.object({ id: z.string(), code: z.string().describe('The error code that changing this one alone would answer.') })) }),
+            ...errorsFor(400, 401, 403, 404),
+          },
+        },
+      },
+      async (request) => {
+        const principal = await requireManagementPrincipal(ctx, request);
+        const access = await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'creator');
+        return changeMany(ctx, access, principal, request.body.ids, request.body.change);
+      },
+    );
+
+    app.post(
+      '/support-databases/:databaseId/conversations/:conversationId/merge',
+      {
+        schema: {
+          tags,
+          summary: 'Merge a conversation into another',
+          description:
+            'SU-017. Creator or Admin, signed in. It cannot be undone. Both must be of the same person, by the same verified user ID or the same device, else `merge_refused`. The entries of the first take their place by time in `into`, which keeps its assignee and subject, and the ID of the first leads to it from then on.',
+          params: conversationParams,
+          body: z.object({ into: z.string().min(1).max(64).describe('The conversation that stays.') }),
+          response: { 204: z.undefined().describe('Merged.'), ...errorsFor(400, 401, 403, 404, 409) },
+        },
+      },
+      async (request, reply) => {
+        const principal = await requireManagementPrincipal(ctx, request);
+        const access = await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'creator');
+        await mergeConversation(ctx, access, principal, request.params.conversationId, request.body.into);
+        return reply.code(204).send();
+      },
+    );
+
+    app.delete(
+      '/support-databases/:databaseId/conversations/:conversationId',
+      {
+        schema: {
+          tags,
+          summary: 'Permanently delete a conversation',
+          description: 'SU-018. Admin, with `confirm` set to its number (`400 confirmation_mismatch` otherwise). Its entries and files go with it, and the person can no longer read it.',
+          params: conversationParams,
+          body: z.object({ confirm: z.string().max(20).describe('The number of the conversation.') }),
+          response: { 204: z.undefined().describe('Deleted.'), ...errorsFor(400, 401, 403, 404) },
+        },
+      },
+      async (request, reply) => {
+        const principal = await requireManagementPrincipal(ctx, request);
+        const access = await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'admin');
+        await deleteConversation(ctx, access, principal, request.params.conversationId, request.body.confirm);
+        return reply.code(204).send();
+      },
+    );
+
     app.post(
       '/support-databases/:databaseId/conversations/:conversationId/spam',
       {
@@ -202,7 +313,7 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
           tags,
           summary: 'Reply to the person',
           description:
-            'SU-082. Creator or Admin. It leaves ten seconds later, and its author can take it back until then. Refused with `conversation_changed`, and the entries since, when somebody else wrote after `lastSeen`; with `recipient_unreachable` when nobody would receive it; and in a filtered conversation until it is brought back. An API key is refused with `key_replies_disabled` (SU-151).',
+            'SU-082. Creator or Admin. It leaves ten seconds later, and its author can take it back until then. Refused with `conversation_changed`, and the entries since, when anything but an activity was written after `lastSeen`, by the sender too, so that a reply sent twice leaves once; with `recipient_unreachable` when nobody would receive it; and in a filtered conversation until it is brought back. An API key is refused with `key_replies_disabled` (SU-151).',
           params: conversationParams,
           body: replyBodySchema,
           response: { 201: entryViewSchema, ...errorsFor(400, 401, 403, 404), 409: z.union([errorResponseSchema, conversationChangedSchema]) },

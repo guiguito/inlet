@@ -1,5 +1,5 @@
 {
-  "id": "4f1279c5-6391-4964-8420-503b9dab016a",
+  "id": "46c3f67a-506b-483f-b51f-2d033ef29486",
   "prevId": "3dd5663b-6722-48ce-afb8-73b20e2d8a05",
   "version": "7",
   "dialect": "postgresql",
@@ -12698,6 +12698,82 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.support_conversation_tags": {
+      "name": "support_conversation_tags",
+      "schema": "",
+      "columns": {
+        "conversation_id": {
+          "name": "conversation_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "tag_id": {
+          "name": "tag_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "support_conversation_tags_tag_idx": {
+          "name": "support_conversation_tags_tag_idx",
+          "columns": [
+            {
+              "expression": "tag_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "support_conversation_tags_conversation_id_support_conversations_id_fk": {
+          "name": "support_conversation_tags_conversation_id_support_conversations_id_fk",
+          "tableFrom": "support_conversation_tags",
+          "tableTo": "support_conversations",
+          "columnsFrom": [
+            "conversation_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "support_conversation_tags_tag_id_support_tags_id_fk": {
+          "name": "support_conversation_tags_tag_id_support_tags_id_fk",
+          "tableFrom": "support_conversation_tags",
+          "tableTo": "support_tags",
+          "columnsFrom": [
+            "tag_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "support_conversation_tags_conversation_id_tag_id_pk": {
+          "name": "support_conversation_tags_conversation_id_tag_id_pk",
+          "columns": [
+            "conversation_id",
+            "tag_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.support_conversations": {
       "name": "support_conversations",
       "schema": "",
@@ -13694,6 +13770,13 @@
           "primaryKey": false,
           "notNull": false
         },
+        "read_before_merge": {
+          "name": "read_before_merge",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -14180,6 +14263,92 @@
           "value": "(\"support_participants\".\"email\" is null) = (\"support_participants\".\"email_certainty\" is null)"
         }
       },
+      "isRLSEnabled": false
+    },
+    "public.support_tags": {
+      "name": "support_tags",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "support_database_id": {
+          "name": "support_database_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name_key": {
+          "name": "name_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "color": {
+          "name": "color",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "support_tags_name_idx": {
+          "name": "support_tags_name_idx",
+          "columns": [
+            {
+              "expression": "support_database_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "name_key",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "support_tags_support_database_id_support_databases_id_fk": {
+          "name": "support_tags_support_database_id_support_databases_id_fk",
+          "tableFrom": "support_tags",
+          "tableTo": "support_databases",
+          "columnsFrom": [
+            "support_database_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
       "isRLSEnabled": false
     }
   },

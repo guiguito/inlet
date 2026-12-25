@@ -60,12 +60,17 @@ export function savedReplyGaps(text: string): string[] {
   return [...new Set(Array.from(text.matchAll(/\{\{\s*(name|agent|number|appVersion)\s*(?:\|[^{}]*)?\}\}/g), (match) => match[1]!))];
 }
 
+/** SU-087: the fixed set. The interface gives each its value in both themes. */
+export const TAG_COLORS = ['gray', 'red', 'orange', 'yellow', 'green', 'teal', 'blue', 'purple'] as const;
+export type TagColor = (typeof TAG_COLORS)[number];
+
 export const SUPPORT_LIMITS = {
   textMax: 10_000,
   replyMax: 20_000,
   imagesPerMessage: 5,
   imagesPerReply: 10,
   subjectMax: 200,
+  tagNameMax: 50,
   undoSeconds: 10,
   reopenDays: 30,
   pollShownSeconds: 5,

@@ -71,7 +71,10 @@ Recorded in `docs/DECISIONS.md` section 38 by the task that carries them out. An
 | `apps/api/src/services/support/client-limits.ts` | Rate limits and holding |
 | `apps/api/src/services/support/uploads.ts` | Images from people and from the team |
 | `apps/api/src/services/support/replies.ts` | Send, undo, release, notes, drafts |
-| `apps/api/src/services/support/triage.ts` | Assign, state, tags, priority, subject, snooze, spam, blocks, bulk, merge, delete |
+| `apps/api/src/services/support/triage.ts` | Blocks, spam and Filtered, deletion |
+| `apps/api/src/services/support/changes.ts` | State, assignee, tags, priority, subject, snooze, bulk; the end of a snooze and automatic solving |
+| `apps/api/src/services/support/assignments.ts` | Who may be assigned; what a member who leaves gives back |
+| `apps/api/src/services/support/merge.ts` | Merge |
 | `apps/api/src/services/support/inbox.ts` | Views, counts, search, one conversation, read markers |
 | `apps/api/src/services/support/presence.ts` | Who is looking, in memory |
 | `apps/api/src/services/support/library.ts` | Tags, saved replies, shown names |
@@ -897,7 +900,7 @@ What later stages stand on. Each task adds what it leaves: modules, functions, t
 - `shareDatabase` refuses when the database is gone, with `support_database_not_found`; the error handler of the client routes makes it `support_database_inaccessible`.
 - `admitUpload` stands between `proofOf` and `readUpload` in the route: before the image is read or decoded.
 - **Limits, holding, blocks (Task 8, DECISIONS 38.8).** Another client route that writes calls `refuseBlocked(tx, owner)` after its repeat and `spend(ctx, listKey(owner), kind)`; one that reads goes through `reader` of the route file. Limits are off in the test harness: set `h.ctx.env.INLET_DISABLE_RATE_LIMITS = false`, change `h.ctx.env.limits`, and move `h.ctx.now`.
-- **Delete a conversation with `deleteConversation(ctx, databaseId, id, first?)`** of `triage.ts` (Tasks 10 and 15), one transaction each. It takes the locks in the right order, queues the files, takes the merged rows along and tells the people. `first(tx, conversation)` looks again under the lock and writes what must stand with the deletion. False means gone, merged or left.
+- **Delete a conversation with `deleteWhole(ctx, databaseId, id, first?)`** of `triage.ts` (Task 15), one transaction each; `deleteConversation` is an Admin's, with the number repeated. It takes the locks in the right order, queues the files, takes the merged rows along and tells the people. `first(tx, conversation)` looks again under the lock and writes what must stand with the deletion. False means gone, merged or left.
 - `updateConversation` of `timeline.ts` writes any column of a locked conversation. `conversationActor(principal)` is the author of its activity.
 - Filtered is `filtered_reason is not null`: every view, count, search, report and announcement leaves it out but its own (Tasks 11 and 14). A held one is announced once for all of them: `begin` in `client.ts` knows `held`, inside its transaction. `support_databases.held_deleted` is to be shown with Filtered.
 - `filterConversation(tx, conversation, 'blocked', …)` waits for the email channel. `support_blocks.kind` is text, so an address and a domain need no migration of a type.
@@ -912,3 +915,11 @@ What later stages stand on. Each task adds what it leaves: modules, functions, t
 - The client of the interface stops saving a draft before it sends: a save that arrives after the reply brings the draft back.
 - Unread mentions: `support_mentions.seen_at is null` (Task 11).
 - `lastSeen` is refused for one's own entries too: after a send, the interface sends the `position` of the entry it got back (Task 19). A client route that asks whether a conversation is closed asks `stateToTell`.
+- **Changes (Task 10, DECISIONS 38.10).** `changing(ctx, databaseId, id, work, first?)` is now in `triage.ts`: the lock, then `personSees`. `first` is what is locked before the conversation.
+- **Whoever assigns a conversation calls `mayBeAssigned(tx, database, userId)` first in its transaction** (Task 13's `startConversation` too): it holds the member's role until the commit. Whoever writes a membership calls `holdSupportDatabases` before and `releaseAssignments` after, in one transaction (`changingAccess` of `memberships.ts`).
+- What a departure unassigns is one `conversations_unassigned` in `support_activity`, with `{ count, reason }`: Task 14 announces it there (`releaseAssignments`). An assignment is announced in `applyPatch` and in `sendReply`; `changeMany` calls the first up to 200 times.
+- Tags are given by name, and `tagsNamed` of `changes.ts` creates those that are missing. Task 12 compares with `tagKey`, takes `TAG_COLORS` from `support-core.ts`, and locks the database row `for no key update` before it creates or renames.
+- **`last_position` is no count**: a merge leaves a gap. Ask `isFull`. A merged row is `solved`, without entries, tags, drafts or participants; every view, count, search, report, export and retention leaves out `merged_into is not null` (Tasks 11, 15).
+- **A reply is read when its `client_position` is at most the requester's `read_client_position`, or `read_before_merge` is true** (Task 11, and the delayed email of stage C). Never one without the other.
+- After a merge the target has participants who are not its requester and are the same person. Erasure looks at every participant (Task 15). Stage C must not send them mail as if they were somebody else, and may use their address when the requester has none.
+- `support_entries.undo.conversationId` stays that of the conversation the reply was sent in. A target's own replies on their way have their `undo` rewritten by the merge.

@@ -8,7 +8,7 @@ import { processScreenshot } from '../../src/lib/images.js';
 import { credentialFor, isKnownCredential } from '../../src/services/config-delivery.js';
 import { claimDevice } from '../../src/services/support/proof.js';
 import { applyCause, lockConversation } from '../../src/services/support/timeline.js';
-import { deleteConversation } from '../../src/services/support/triage.js';
+import { deleteWhole } from '../../src/services/support/triage.js';
 import { startSupportWorker } from '../../src/services/support/worker.js';
 import { asAdmin, createCredential, errorCode, withKey } from '../setup/api.js';
 import { createHarness, signIn, type Harness } from '../setup/harness.js';
@@ -403,13 +403,13 @@ describe('limits, holding and blocks', () => {
 
     it('takes those merged into it, and never one of them for itself', async () => {
       const ids = await chain();
-      expect(await deleteConversation(h.ctx, s.databaseId, ids[0]!)).toBe(false);
+      expect(await deleteWhole(h.ctx, s.databaseId, ids[0]!)).toBe(false);
       expect(await rows()).toHaveLength(3);
-      expect(await deleteConversation(h.ctx, s.databaseId, ids[2]!, async () => false)).toBe(false);
-      expect(await deleteConversation(h.ctx, s.databaseId, ids[2]!)).toBe(true);
+      expect(await deleteWhole(h.ctx, s.databaseId, ids[2]!, async () => false)).toBe(false);
+      expect(await deleteWhole(h.ctx, s.databaseId, ids[2]!)).toBe(true);
       expect(await rows()).toEqual([]);
       expect(await h.ctx.db.$count(storagePurgeQueue)).toBe(3);
-      expect(await deleteConversation(h.ctx, s.databaseId, ids[2]!)).toBe(false);
+      expect(await deleteWhole(h.ctx, s.databaseId, ids[2]!)).toBe(false);
     });
 
     it('does not wait in a circle with a writer that holds a merged row', async () => {
@@ -417,7 +417,7 @@ describe('limits, holding and blocks', () => {
       let deletion: Promise<boolean> | undefined;
       await h.ctx.db.transaction(async (tx) => {
         await tx.select().from(supportConversations).where(eq(supportConversations.id, ids[0]!)).for('update');
-        deletion = deleteConversation(h.ctx, s.databaseId, ids[2]!);
+        deletion = deleteWhole(h.ctx, s.databaseId, ids[2]!);
         await setTimeout(300);
         await tx.select().from(supportConversations).where(eq(supportConversations.id, ids[2]!)).for('update');
       });

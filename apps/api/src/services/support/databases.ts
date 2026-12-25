@@ -1,4 +1,4 @@
-import { and, eq, isNotNull, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import { newId } from '@inlet/shared';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
@@ -129,7 +129,7 @@ export async function supportDeletionImpact(db: Db, databaseId: string) {
       waitingForTeam: sql<number>`(count(*) filter (where ${c.state} in ('new', 'open') and ${c.filteredReason} is null))::int`,
     })
     .from(c)
-    .where(eq(c.supportDatabaseId, databaseId));
+    .where(and(eq(c.supportDatabaseId, databaseId), isNull(c.mergedInto)));
   const attachments = await db.$count(supportAttachments, and(eq(supportAttachments.supportDatabaseId, databaseId), isNotNull(supportAttachments.entryId)));
   return { ...counts!, attachments, notice: SUPPORT_DELETION_NOTICE };
 }

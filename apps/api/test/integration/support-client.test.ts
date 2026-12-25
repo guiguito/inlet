@@ -4,7 +4,7 @@ import { setTimeout } from 'node:timers/promises';
 import { eq, sql } from 'drizzle-orm';
 import { pino } from 'pino';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { supportConversations, supportDevices, supportEntries, supportParticipants } from '../../src/db/schema.js';
+import { supportConversations, supportDevices, supportEntries, supportParticipants, supportTags } from '../../src/db/schema.js';
 import type { Owner } from '../../src/services/support/live.js';
 import { appendActivity, appendEntry, applyCause, lockConversation, lockForMerge, releaseEntry } from '../../src/services/support/timeline.js';
 import { asAdmin, createCredential, createProject, errorCode, withKey } from '../setup/api.js';
@@ -489,8 +489,10 @@ describe('the client routes of a support database', () => {
 
     it('opens another when the conversation is full (SU-005)', async () => {
       const { conversation, participantSecret } = await s.openAs();
-      await h.ctx.db.update(supportConversations).set({ lastPosition: limit }).where(eq(supportConversations.id, conversation.id));
+      const { limits } = h.ctx.env;
+      h.ctx.env.limits = { ...limits, supportEntriesMax: 1 };
       const sent = await client('POST', `/conversations/${conversation.id}/messages`, message('One more'), { secret: participantSecret! });
+      h.ctx.env.limits = limits;
       expect(sent.json()).toMatchObject({ continues: conversation.id, conversation: { number: 2 } });
     });
 
@@ -604,9 +606,18 @@ describe('the client routes of a support database', () => {
       const { conversation, participantSecret } = await s.openAs();
       const owner = await device();
       const [admin] = (await h.ctx.db.execute<{ id: string }>(sql`select id from users limit 1`)).rows;
+      // Merged into it, with what the team did and wrote in the other.
+      const other = (await s.openAs({ secret: participantSecret! }, message('Merged'))).conversation.id;
+      const team = async (method: 'PATCH' | 'POST', path: string, body: object) => expect((await asAdmin(h, method, `${s.base}/conversations/${path}`, body)).statusCode).toBeLessThan(300);
+      await team('POST', `${other}/notes`, { markdown: 'NOTE-OF-THE-OTHER' });
+      const patch = { assigneeId: admin!.id, priority: 'urgent', tags: { add: ['TAG-NAME'] }, snooze: { until: '2031-01-01T00:00:00Z' } };
+      await team('PATCH', other, patch);
+      await team('POST', `${other}/merge`, { into: conversation.id });
+      await team('PATCH', conversation.id, patch);
+      const [tag] = await h.ctx.db.select().from(supportTags);
       // On its way, with the state it makes, for as long as this test runs.
       h.ctx.now = () => Date.now() + DAY;
-      const sent = await asAdmin(h, 'POST', `${s.base}/conversations/${conversation.id}/replies`, { markdown: 'SENT-TEXT', then: 'solve', lastSeen: 1 });
+      const sent = await asAdmin(h, 'POST', `${s.base}/conversations/${conversation.id}/replies`, { markdown: 'SENT-TEXT', then: 'solve', lastSeen: 100 });
       h.ctx.now = Date.now;
       expect(sent.statusCode).toBe(201);
       const hidden = await s.asTeam(conversation.id, owner, async (tx, row) => {
@@ -617,10 +628,11 @@ describe('the client routes of a support database', () => {
         const leaving = await appendEntry(tx, row, { kind: 'reply', author: { kind: 'key', id: 'cred_key' }, authorName: 'LEAVING-AUTHOR', text: 'LEAVING-TEXT', markdown: 'LEAVING-MARKDOWN', leavesAt: new Date(Date.now() + DAY), limit });
         await appendActivity(tx, row, by, 'state_changed', { why: 'ACTIVITY-DETAIL' });
         await tx.update(supportConversations).set({ assigneeId: admin!.id, priority: 'urgent', sourceLabel: 'SOURCE-LABEL', snoozedUntil: new Date('2031-01-01'), filteredReason: 'FILTERED-REASON' }).where(eq(supportConversations.id, row.id));
-        return [sent.json().id, 'SENT-', 'solved', 'answered', note.id, leaving.id, admin!.id, 'cred_key', 'admin@inlet.test', 'state_changed', 'urgent', '2031', 'snooze', 'assign', 'NOTE-', 'LEAVING-', 'ACTIVITY-', 'SOURCE-', 'FILTERED-', 'IDEMPOTENCY-'];
+        return [sent.json().id, 'SENT-', 'TAG-', tag!.id, 'merge', 'solved', 'answered', note.id, leaving.id, admin!.id, 'cred_key', 'admin@inlet.test', 'state_changed', 'urgent', '2031', 'snooze', 'assign', 'NOTE-', 'LEAVING-', 'ACTIVITY-', 'SOURCE-', 'FILTERED-', 'IDEMPOTENCY-'];
       });
       const answers = await everyClientAnswer(s, { secret: participantSecret! }, conversation.id);
       expect(answers.join()).toContain('Seen');
+      expect(answers.join()).toContain('Merged');
       for (const answer of answers) for (const secret of hidden) expect(answer).not.toContain(secret);
     });
   });

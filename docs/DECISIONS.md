@@ -8250,3 +8250,34 @@ touch it.
 - **A member who may not read the database is left out of a note's mentions**, not refused; the answer names those kept.
 - **The remembered answers are forgotten for whoever can read the conversation after the commit**, asked then: a device
   claimed during the release is a user by that time.
+
+### 38.10 Changing, merging and deleting a conversation
+
+- **A new conversation that is assigned and given a state in one change** takes the state first, so it is written once.
+- **A tag is given by its name**, and created when nobody has used it. Two names that differ by case are one tag. One
+  that is created takes the next of eight colours.
+- **A selection is changed one conversation at a time**, each in its own transaction. What is wrong for all of them, such
+  as an assignee who may not reply, refuses the request; what is wrong for one is in `refused`, and the others stand.
+- **Who assigns and who removes a member meet on one lock**, of that member. Without it, a conversation assigned at the
+  moment somebody leaves would stay with them. A member who leaves is the one case where a transaction locks many
+  conversations: the membership and what follows from it stand together.
+- **Changes of a membership had no transaction**, of a project or of a database. Those of a project and of a support
+  database have one now. The other database types change nothing here, and are as they were.
+- **Automatic solving counts from the last reply that left**, or from when a member made the conversation `waiting` if
+  that is later: they have just decided to wait. One that is snoozed, filtered or has a reply on its way is left.
+- **A merge gives every entry a position above those of both.** A position held from before then means nothing: a reply
+  written before the merge is refused even if only activities follow it, and a client that marks an old position as
+  read marks nothing. Positions have a gap, so the limit of SU-005 counts entries once the last position passes it.
+- **What was read stays read, by a mark on the entry.** One read position cannot say that a later reply was read and an
+  earlier one was not, which is what a merge of two conversations makes.
+- **The requester of the first stays as a participant of the second**, and is no longer its requester. Their messages
+  keep their author, and their installation and address can still be found and erased.
+- **Two drafts of one member become one text**, and a note if either was: a merge never puts what was meant for the team
+  into a reply.
+- **A merge opens the target when the person waits in either**, as they know it: with a reply on its way in the first,
+  `answered` would announce it. Once that reply has left, the target stays `open`. The target's own replies on their
+  way have their `undo` rewritten, or taking one back would restore the state and the snooze from before the merge.
+- **A filtered conversation is not merged**, on either side: the inbox would lose one to Filtered, which deletes it.
+- **A conversation that continued the one merged into it continues what that one did**, and not itself.
+- **A deletion by an Admin asks for the number.** The ID of a merged conversation deletes nothing. The log keeps the
+  number, and nobody's name.

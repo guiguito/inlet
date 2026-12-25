@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
+import { sql } from 'drizzle-orm';
 import type { ClientConversation, ClientEntry } from '@inlet/shared/support-core';
 import type { Db } from '../../src/db/index.js';
 import type { SupportConversationRow } from '../../src/db/schema.js';
+import type { Principal } from '../../src/services/access.js';
 import { personSees, type Owner } from '../../src/services/support/live.js';
 import { lockConversation } from '../../src/services/support/timeline.js';
 import { asAdmin, createCredential, createProject, withKey } from './api.js';
-import type { Harness } from './harness.js';
+import { signIn, type Harness } from './harness.js';
 import { png } from './images.js';
 
 /** A support database as an application sees it (Customer Support 7.1): a publishable key, and proofs. */
@@ -55,6 +57,21 @@ export async function setupSupport(h: Harness) {
 }
 
 export type SupportSetup = Awaited<ReturnType<typeof setupSupport>>;
+
+export type Call = (method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, body?: object) => ReturnType<typeof withKey>;
+export type Member = { id: string; call: Call; principal: Principal };
+
+/** Somebody of the team, invited to the database or to its whole project. `call` is of the routes of the database. */
+export async function addMember(h: Harness, s: SupportSetup, name: string, role = 'creator', scope: 'database' | 'project' = 'database'): Promise<Member> {
+  const email = `${name}@inlet.test`;
+  const password = 'a-long-enough-password';
+  const invitation = (await withKey(h.app, s.secretKey, 'POST', `${scope === 'project' ? `/v1/projects/${s.projectId}` : s.base}/invitations`, { role })).json();
+  await h.app.inject({ method: 'POST', url: `/v1/invitations/${invitation.token}/redeem`, payload: { email, password } });
+  const cookie = await signIn(h.app, email, password);
+  const [row] = (await h.ctx.db.execute<{ id: string }>(sql`select id from users where email = ${email}`)).rows;
+  const call: Call = (method, path, body) => h.app.inject({ method, url: `${s.base}${path}`, headers: { cookie }, ...(body ? { payload: body } : {}) });
+  return { id: row!.id, call, principal: { kind: 'user', userId: row!.id, email } };
+}
 
 /**
  * SU-039: every client route called as the owner of a conversation, and all that came back, headers
