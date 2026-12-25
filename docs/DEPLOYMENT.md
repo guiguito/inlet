@@ -122,7 +122,7 @@ Every setting is an environment variable. Four are required and have no default;
 
 | Variable | Default | Notes |
 | --- | --- | --- |
-| `INLET_ADMIN_EMAIL` | — | Creates this Admin on first start if no account exists. |
+| `INLET_ADMIN_EMAIL` | — | At each start, creates this account if none has the address. See [The first account](#the-first-account). |
 | `INLET_ADMIN_PASSWORD` | — | Required alongside the email. |
 | `INLET_ADMIN_NAME` | `Admin` | |
 | `INLET_SESSION_TTL_DAYS` | `30` | Sliding expiry. |
@@ -565,12 +565,36 @@ one yourself.
 There is no public sign-up, by design. An account exists only two ways: the deployment
 bootstrap, or an invitation from someone who already has one.
 
-Set `INLET_ADMIN_EMAIL` and `INLET_ADMIN_PASSWORD` and start Inlet. It creates that
-Admin **only if the instance has no accounts at all**, so it is safe to leave the
-variables in place across restarts — it will not reset a password or create duplicates.
-The log says `bootstrapped the first administrator` when it acts.
+Set `INLET_ADMIN_EMAIL` and `INLET_ADMIN_PASSWORD` and start Inlet. At each start it creates
+that account **if none has this address**, whether or not there are others. It is safe to leave
+the variables in place across restarts: an account that exists keeps its password and its
+projects. The log says `bootstrapped the first Admin account` when it acts.
 
-Change the password after first sign-in, then remove the variables if you prefer.
+**Changing `INLET_ADMIN_EMAIL` later renames nobody.** The next start creates a second account,
+with the new address and the password that `INLET_ADMIN_PASSWORD` holds. It is in none of your
+projects, and can make its own. The first account stays as it was, with its password and its
+projects. To work under another address, invite it to your projects instead.
+
+Choose a long password: this version of Inlet has no way to change one, so what `.env` holds stays
+the password of that account. Keep the file as you keep a key.
+
+### When nobody who should is an Admin any more
+
+An Admin can remove or demote another, and the last one cannot be removed, but that one may be
+somebody who should never have been invited, as after a secret key
+[leaked](SUPPORT.md#who-should-hold-a-secret-key). Whoever runs the server can put the right
+person back. With the ID of the project, which is in the address of its page, and the address the
+person signs in with:
+
+```bash
+docker compose exec postgres psql -U inlet -d inlet -c "
+  insert into project_memberships (project_id, user_id, role)
+  select 'prj_…', id, 'admin' from users where lower(email) = lower('you@example.com')
+  on conflict (project_id, user_id) do update set role = 'admin', updated_at = now()"
+```
+
+It answers `INSERT 0 1`. `INSERT 0 0` means that no account has this address. It holds from the
+next request, without a restart. Then sign in, remove whoever should not be there, and do the steps for a leaked key.
 
 ## Malware scanning
 

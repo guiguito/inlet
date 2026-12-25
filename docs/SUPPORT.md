@@ -206,6 +206,10 @@ Your team sees which key added it. Say who the person is with an address, a user
 - **`userId`** is stored as **proven**. The conversation is then shown to that user in your application, and your team can answer there. Send one only when your own backend knows who wrote, as when they
   were signed in to your product. **Never copy it from what somebody typed**: a stranger could then write in the name of one of your users. When you are not sure, leave it out and give the address.
 
+**Before you import old conversations, switch off "A new conversation"** under Settings, Notifications, and switch it on again afterwards. Each one you add
+queues a Slack message of its own, and Inlet sends about 40 a minute for all its databases together: a thousand conversations would hold back your crash and
+email alerts for 25 minutes.
+
 The `Idempotency-Key` makes the request safe to send again. [Sending again safely](API.md#support-sending-again-safely) says how.
 
 ## What an agent may do
@@ -247,6 +251,9 @@ What to do about it:
 5. End the user tokens, under the project's API keys.
 6. Check where each database sends things: the Slack webhook, and the webhooks of email databases. Of a Slack webhook Inlet shows only the host and the last four characters: if you are not sure that it is yours, save yours again.
    Check that key replies are as you left them.
+
+If somebody the key had invited as an Admin removed you from the project or lowered your role, whoever runs the server can
+[make you an Admin again](DEPLOYMENT.md#when-nobody-who-should-is-an-admin-any-more). Then begin again with step 1.
 
 ## The personal data it holds
 
