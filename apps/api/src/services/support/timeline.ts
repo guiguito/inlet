@@ -17,6 +17,7 @@ import {
   type SupportParticipantRow,
 } from '../../db/schema.js';
 import { apiError } from '../../lib/errors.js';
+import { departureNow, type Departure } from './members.js';
 
 /**
  * The timeline of a conversation, and the only writer of `support_entries` (SU-016, section 9.3).
@@ -70,7 +71,7 @@ type Attached = { ownerKey: string; ids: string[] };
 
 /** What `appendEntry` takes. An activity is written by `appendActivity`, and carries no text. `limit` is `limits.supportEntriesMax`. */
 export type NewEntry = { limit: number; attachments?: Attached } & (
-  | { kind: 'message'; participantId: string; authorName?: string | null; text: string; sent?: Sent }
+  | { kind: 'message'; participantId: string; authorName?: string | null; text: string; sent?: Sent; continues?: string | null }
   | (TeamText & { kind: 'reply'; leavesAt: Date; undo?: ReplyUndo | null })
   | (TeamText & { kind: 'note' })
 );
@@ -350,9 +351,20 @@ export async function endSnooze(tx: Db, conversation: SupportConversationRow, ac
   await appendActivity(tx, conversation, actor, 'snooze_ended', details);
 }
 
+/** SU-014: a conversation that is not solved is taken from who may no longer reply, whom a departure left the solved ones. */
+async function unassignDeparted(tx: Db, conversation: SupportConversationRow): Promise<void> {
+  const from = conversation.assigneeId;
+  const reason = from && (await departureNow(tx, conversation.supportDatabaseId, from));
+  if (!reason) return;
+  await updateConversation(tx, conversation, { assigneeId: null });
+  await appendDeparture(tx, conversation, from, reason);
+}
+
+export const appendDeparture = (tx: Db, conversation: SupportConversationRow, from: string, reason: Departure) => appendActivity(tx, conversation, { kind: 'inlet' }, 'assigned', { from, to: null, reason });
+
 /**
  * SU-012, by `nextState`. A cause that leaves the state writes nothing. Solving ends the wait (SU-124)
- * and the snooze (SU-015); leaving `solved` is a reopening, whatever for.
+ * and the snooze (SU-015); leaving `solved` is a reopening, whatever for, and what a member who left had solved is nobody's then.
  */
 export async function applyCause(tx: Db, conversation: SupportConversationRow, cause: SupportCause, actor: Actor): Promise<SupportConversationRow> {
   const from = conversation.state;
@@ -367,6 +379,7 @@ export async function applyCause(tx: Db, conversation: SupportConversationRow, c
   });
   await appendActivity(tx, conversation, actor, 'state_changed', { from, to, cause });
   if (to === 'solved') await endSnooze(tx, conversation, actor);
+  if (from === 'solved') await unassignDeparted(tx, conversation);
   return conversation;
 }
 
@@ -421,16 +434,23 @@ export async function keepUndo(tx: Db, entryId: string, undo: ReplyUndo): Promis
   await tx.update(supportEntries).set({ undo }).where(eq(supportEntries.id, entryId));
 }
 
-/** SU-016: of the activities `ids`, those of these kinds are what another reply made, now that the one that wrote them is taken back. Returns them. */
+/** SU-016: of the activities `ids`, those of these kinds are what another reply made, now that the one that wrote them is taken back. Returns them. What Inlet did itself stays Inlet's (`departuresOf`). */
 export async function handActivities(tx: Db, ids: string[], kinds: ConversationActivityKind[], author: Pick<SupportEntryRow, 'userId' | 'credentialId'>, details?: Record<string, unknown>): Promise<string[]> {
   if (ids.length === 0) return [];
   const { userId, credentialId } = author;
   const handed = await tx
     .update(supportEntries)
     .set({ userId, credentialId, ...(details && { details }) })
-    .where(and(inArray(supportEntries.id, ids), inArray(supportEntries.activityKind, kinds)))
+    .where(and(inArray(supportEntries.id, ids), inArray(supportEntries.activityKind, kinds), sql`num_nonnulls(${supportEntries.userId}, ${supportEntries.credentialId}) = 1`))
     .returning({ id: supportEntries.id });
   return handed.map(({ id }) => id);
+}
+
+/** Of the activities `ids`, those that took the conversation from a member who had left. */
+export async function departuresOf(tx: Db, ids: string[]): Promise<string[]> {
+  const e = supportEntries;
+  if (ids.length === 0) return [];
+  return (await tx.select({ id: e.id }).from(e).where(and(inArray(e.id, ids), eq(e.activityKind, 'assigned'), isNull(e.userId), isNull(e.credentialId)))).map(({ id }) => id);
 }
 
 /**
@@ -491,21 +511,25 @@ export async function joinEntries(tx: Db, from: SupportConversationRow, into: Su
  * SU-014: what a member may no longer answer is nobody's again, unless it is solved. Many conversations in
  * one transaction, which no other writer does: under `lockWholeConversations`, and in the order of their IDs.
  * Two statements and not a loop, since they may be thousands. Returns how many.
+ *
+ * The time is read once all are locked, and is never before the last entry of each: a merge orders by it.
  */
-export async function unassignAll(tx: Db, databaseId: string, userId: string, reason: string): Promise<number> {
-  const now = new Date().toISOString();
-  const { rows } = await tx.execute<{ id: string; position: number }>(sql`
-    with held as (
-      select id from support_conversations
-       where support_database_id = ${databaseId} and assignee_id = ${userId} and state <> 'solved' and merged_into is null
-       order by id for update
-    )
-    update support_conversations c set assignee_id = null, last_position = c.last_position + 1, last_entry_at = ${now}, updated_at = ${now}
-      from held where c.id = held.id returning c.id, c.last_position as position`);
+export async function unassignAll(tx: Db, databaseId: string, userId: string, reason: Departure): Promise<number> {
+  const { rows } = await tx.execute<{ id: string }>(sql`
+    select id from support_conversations
+     where support_database_id = ${databaseId} and assignee_id = ${userId} and state <> 'solved' and merged_into is null
+     order by id for update`);
   if (rows.length === 0) return 0;
+  const now = new Date().toISOString();
   await tx.execute(sql`
+    with given as (
+      select * from unnest(${sql.param(rows.map(() => newId('conversationEntry')))}::text[], ${sql.param(rows.map(({ id }) => id))}::text[]) as t(entry_id, conversation_id)
+    ), moved as (
+      update support_conversations c
+         set assignee_id = null, last_position = c.last_position + 1, last_entry_at = greatest(c.last_entry_at, ${now}::timestamptz), updated_at = ${now}::timestamptz
+        from given where c.id = given.conversation_id returning given.entry_id, c.id, c.last_position, c.last_entry_at
+    )
     insert into support_entries (id, support_database_id, conversation_id, position, kind, activity_kind, details, created_at)
-    select t.id, ${databaseId}, t.conversation_id, t.position, 'activity', 'assigned', ${JSON.stringify({ from: userId, to: null, reason })}::jsonb, ${now}
-      from unnest(${sql.param(rows.map(() => newId('conversationEntry')))}::text[], ${sql.param(rows.map(({ id }) => id))}::text[], ${sql.param(rows.map(({ position }) => position))}::int[]) as t(id, conversation_id, position)`);
+    select entry_id, ${databaseId}, id, last_position, 'activity', 'assigned', ${JSON.stringify({ from: userId, to: null, reason })}::jsonb, last_entry_at from moved`);
   return rows.length;
 }

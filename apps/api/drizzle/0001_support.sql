@@ -153,6 +153,7 @@ CREATE TABLE "support_entries" (
 	"author_key" text,
 	"client_message_id" text,
 	"client_payload_hash" text,
+	"continues" text,
 	"leaves_at" timestamp with time zone,
 	"released_at" timestamp with time zone,
 	"undo" jsonb,

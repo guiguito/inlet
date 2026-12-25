@@ -268,14 +268,14 @@ const contentOf = (body: ClientMessageBody, opening: boolean) =>
   payloadHash({ opening, text: body.text, subject: body.subject ?? null, email: body.email ?? null, name: body.name ?? null, attachmentIds: [...new Set(body.attachmentIds)].sort() });
 
 /** The first result of a message this owner sent already, or null. */
-async function repeated(tx: Db, owner: Owner, now: number, messageId: string, hash: string): Promise<{ conversation: ClientConversation; entry: ClientEntry } | null> {
+async function repeated(tx: Db, owner: Owner, now: number, messageId: string, hash: string): Promise<{ answer: { conversation: ClientConversation; entry: ClientEntry }; continues: string | null } | null> {
   const [row] = await tx
-    .select({ ...seenColumns, conversationId: e.conversationId, hash: e.clientPayloadHash })
+    .select({ ...seenColumns, conversationId: e.conversationId, hash: e.clientPayloadHash, continues: e.continues })
     .from(e)
     .where(and(eq(e.supportDatabaseId, owner.databaseId), eq(e.clientMessageId, messageId), eq(e.authorKey, authorKey(owner))));
   if (!row) return null;
   if (row.hash !== hash) throw apiError('message_id_reused', 'That messageId was used for another message. Make a new one for each message.');
-  return { conversation: (await viewOf(tx, owner, now, row.conversationId)).conversation, entry: clientEntry(row, owner) };
+  return { answer: { conversation: (await viewOf(tx, owner, now, row.conversationId)).conversation, entry: clientEntry(row, owner) }, continues: row.continues };
 }
 
 /**
@@ -359,16 +359,17 @@ async function begin(ctx: AppContext, tx: Db, { owner, proven, address, counted 
     requester,
     limit: limits.supportConversationsMax,
   });
-  await write(ctx, tx, opened.conversation, opened.requester, { owner, proven }, body, hash);
+  await write(ctx, tx, opened.conversation, opened.requester, { owner, proven }, body, hash, earlier?.id);
   return { id: opened.conversation.id, held };
 }
 
-const write = (ctx: AppContext, tx: Db, conversation: SupportConversationRow, requester: SupportParticipantRow, { owner, proven }: Pick<Opener, 'owner' | 'proven'>, body: ClientMessageBody, hash: string) =>
+const write = (ctx: AppContext, tx: Db, conversation: SupportConversationRow, requester: SupportParticipantRow, { owner, proven }: Pick<Opener, 'owner' | 'proven'>, body: ClientMessageBody, hash: string, continues?: string) =>
   appendEntry(tx, conversation, {
     kind: 'message',
     participantId: requester.id,
     text: body.text,
     sent: { authorKey: authorKey(owner), clientMessageId: body.messageId, clientPayloadHash: hash },
+    continues: continues ?? null,
     // SU-041: one that is held keeps no image. They stay unsent, and go within the hour (`pruneUploads`).
     attachments: { ownerKey: authorKey(owner), ids: conversation.filteredReason === 'held' && !proven ? [] : (body.attachmentIds ?? []) },
     limit: ctx.env.limits.supportEntriesMax,
@@ -408,7 +409,7 @@ export async function openConversation(ctx: AppContext, proof: SupportProof, bod
         }
         if (lost && owner) first = await repeated(tx, owner, now, body.messageId, hash);
       }
-      if (first) return { ...first, participantSecret };
+      if (first) return { ...first.answer, participantSecret };
 
       if (owner) await refuseBlocked(tx, owner);
       else {
@@ -459,8 +460,8 @@ export async function sendMessage(ctx: AppContext, proof: SupportProof, conversa
       await lockMessage(tx, owner.databaseId, body.messageId);
       if (owner.kind === 'device') await holdDevice(tx, owner);
       const first = await repeated(tx, owner, now, body.messageId, hash);
-      // The message that opened a conversation is its first, and was not sent to it.
-      if (first) return { ...first, continues: first.entry.position === 1 && first.conversation.id !== conversationId ? first.conversation.continues : null };
+      // Sent again to the conversation it opened, it continues nothing.
+      if (first) return { ...first.answer, continues: first.answer.conversation.id === conversationId ? null : first.continues };
       await refuseBlocked(tx, owner);
 
       const { conversation, requester } = await lockOwn(tx, owner, conversationId);

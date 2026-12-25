@@ -7,7 +7,7 @@ import { supportConversations, supportConversationTags, supportDatabases, suppor
 import { ApiError, apiError } from '../../lib/errors.js';
 import type { Principal, SupportDatabaseAccess } from '../access.js';
 import { invalidField } from '../email/databases.js';
-import { mayBeAssigned } from './assignments.js';
+import { mayBeAssigned } from './members.js';
 import { appendActivity, applyCause, databaseNotFound, endSnooze, updateConversation, type Actor } from './timeline.js';
 import { changing, conversationActor, filterConversation } from './triage.js';
 

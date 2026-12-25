@@ -281,6 +281,8 @@ export const supportEntries = pgTable(
     authorKey: text('author_key'),
     clientMessageId: text('client_message_id'),
     clientPayloadHash: text('client_payload_hash'),
+    /** SU-013: of a message sent to a conversation that was closed or full, that one: it opened another, and a repeat is told so again, merged since or not. */
+    continues: text('continues'),
     /** SU-082: when a reply may be released, when it was, and what taking it back restores. */
     leavesAt: timestamp('leaves_at', { withTimezone: true }),
     releasedAt: timestamp('released_at', { withTimezone: true }),

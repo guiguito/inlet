@@ -73,7 +73,7 @@ Recorded in `docs/DECISIONS.md` section 38 by the task that carries them out. An
 | `apps/api/src/services/support/replies.ts` | Send, undo, release, notes, drafts |
 | `apps/api/src/services/support/triage.ts` | Blocks, spam and Filtered, deletion |
 | `apps/api/src/services/support/changes.ts` | State, assignee, tags, priority, subject, snooze, bulk; the end of a snooze and automatic solving |
-| `apps/api/src/services/support/assignments.ts` | Who may be assigned; what a member who leaves gives back |
+| `apps/api/src/services/support/members.ts`, `assignments.ts` | Who may be assigned; what a member who leaves gives back |
 | `apps/api/src/services/support/merge.ts` | Merge |
 | `apps/api/src/services/support/inbox.ts` | Views, counts, search, one conversation, read markers |
 | `apps/api/src/services/support/presence.ts` | Who is looking, in memory |
@@ -916,10 +916,11 @@ What later stages stand on. Each task adds what it leaves: modules, functions, t
 - Unread mentions: `support_mentions.seen_at is null` (Task 11).
 - `lastSeen` is refused for one's own entries too: after a send, the interface sends the `position` of the entry it got back (Task 19). A client route that asks whether a conversation is closed asks `stateToTell`.
 - **Changes (Task 10, DECISIONS 38.10).** `changing(ctx, databaseId, id, work, first?)` is now in `triage.ts`: the lock, then `personSees`. `first` is what is locked before the conversation.
-- **Whoever assigns a conversation calls `mayBeAssigned(tx, database, userId)` first in its transaction** (Task 13's `startConversation` too): it holds the member's role until the commit. Whoever writes a membership calls `holdSupportDatabases` before and `releaseAssignments` after, in one transaction (`changingAccess` of `memberships.ts`).
+- **Whoever assigns a conversation calls `mayBeAssigned(tx, database, userId)` first in its transaction** (Task 13's `startConversation` too): it is in `members.ts` and holds the member's role until the commit. It may wait, so never under a conversation's lock: `departureNow` is for there. A solved conversation may belong to who has left; `applyCause` takes it from them when it leaves `solved`, so never write `state` alone. Whoever writes a membership calls `holdSupportDatabases` before and `releaseAssignments` after, in one transaction (`changingAccess` of `memberships.ts`).
 - What a departure unassigns is one `conversations_unassigned` in `support_activity`, with `{ count, reason }`: Task 14 announces it there (`releaseAssignments`). An assignment is announced in `applyPatch` and in `sendReply`; `changeMany` calls the first up to 200 times.
 - Tags are given by name, and `tagsNamed` of `changes.ts` creates those that are missing. Task 12 compares with `tagKey`, takes `TAG_COLORS` from `support-core.ts`, and locks the database row `for no key update` before it creates or renames.
 - **`last_position` is no count**: a merge leaves a gap. Ask `isFull`. A merged row is `solved`, without entries, tags, drafts or participants; every view, count, search, report, export and retention leaves out `merged_into is not null` (Tasks 11, 15).
 - **A reply is read when its `client_position` is at most the requester's `read_client_position`, or `read_before_merge` is true** (Task 11, and the delayed email of stage C). Never one without the other.
 - After a merge the target has participants who are not its requester and are the same person. Erasure looks at every participant (Task 15). Stage C must not send them mail as if they were somebody else, and may use their address when the requester has none.
 - `support_entries.undo.conversationId` stays that of the conversation the reply was sent in. A target's own replies on their way have their `undo` rewritten by the merge.
+- `support_entries.continues` is of the message that had to open another conversation (SU-013), and is what a repeat is answered. The link of the conversation itself is `support_conversations.continues`, which a merge may move.

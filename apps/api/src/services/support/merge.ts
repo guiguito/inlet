@@ -1,13 +1,13 @@
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { supportConversationTags, supportDrafts, supportEntries, supportParticipants, type ReplySituation, type SupportConversationRow, type SupportParticipantRow } from '../../db/schema.js';
+import { supportConversations, supportConversationTags, supportDrafts, supportEntries, supportParticipants, type ReplySituation, type SupportConversationRow, type SupportParticipantRow } from '../../db/schema.js';
 import { apiError } from '../../lib/errors.js';
 import type { Principal, SupportDatabaseAccess } from '../access.js';
 import { invalidField } from '../email/databases.js';
 import { leavingOf } from './client.js';
 import { personSees } from './live.js';
-import { appendActivity, applyCause, endSnooze, joinEntries, keepUndo, lockForMerge, updateConversation } from './timeline.js';
+import { appendActivity, applyCause, endOf, endSnooze, joinEntries, keepUndo, lockForMerge, updateConversation } from './timeline.js';
 import { conversationActor, readersOf } from './triage.js';
 import { stateToTell } from './undo.js';
 
@@ -35,6 +35,20 @@ async function joinDrafts(tx: Db, fromId: string, intoId: string): Promise<void>
     on conflict (conversation_id, user_id) do update
       set markdown = d.markdown || E'\n\n' || excluded.markdown, kind = case when d.kind = excluded.kind then d.kind else 'note' end, updated_at = greatest(d.updated_at, excluded.updated_at)`);
   await tx.delete(d).where(eq(d.conversationId, fromId));
+}
+
+/** SU-013: what it continues, once `merged_into` is written: past every conversation that is itself by now, to what that one continued. */
+async function continuesOf(tx: Db, into: SupportConversationRow): Promise<string | null> {
+  const c = supportConversations;
+  const seen = new Set<string>();
+  let link = into.continues;
+  while (link !== null && !seen.has(link)) {
+    seen.add(link);
+    const [itself] = await tx.select({ continues: c.continues }).from(c).where(and(eq(c.id, link), sql`${endOf(into.supportDatabaseId, link)} = ${into.id}`));
+    if (!itself) return link;
+    link = itself.continues;
+  }
+  return null;
 }
 
 /**
@@ -69,7 +83,7 @@ export async function mergeConversation(ctx: AppContext, { database }: SupportDa
       await tx.delete(t).where(eq(t.conversationId, from.id));
       await joinDrafts(tx, from.id, into.id);
 
-      const { awaitingSince, firstRepliedAt, lastRepliedAt, lastPersonAt, latestContext, appVersion, attributes, number, continues } = from;
+      const { awaitingSince, firstRepliedAt, lastRepliedAt, lastPersonAt, latestContext, appVersion, attributes, number } = from;
       const newer = lastPersonAt !== null && (into.lastPersonAt === null || lastPersonAt > into.lastPersonAt);
       // Neither the team's nor anybody's any more: no view, count or reminder may find it.
       await updateConversation(tx, from, { mergedInto: into.id, state: 'solved', stateSince: new Date(), assigneeId: null, awaitingSince: null, snoozedUntil: null, snoozedUntilReply: false });
@@ -80,8 +94,7 @@ export async function mergeConversation(ctx: AppContext, { database }: SupportDa
         lastRepliedAt: latest(lastRepliedAt, into.lastRepliedAt),
         lastPersonAt: latest(lastPersonAt, into.lastPersonAt),
         ...(newer && { latestContext: latestContext ?? into.latestContext, appVersion: appVersion ?? into.appVersion, attributes }),
-        // SU-013: one that continued the other would lead to itself.
-        ...(into.continues === from.id && { continues }),
+        continues: await continuesOf(tx, into),
       });
       await appendActivity(tx, into, actor, 'merged', { from: from.id, number });
       if (waits) await openForTeam(tx, into, actor);

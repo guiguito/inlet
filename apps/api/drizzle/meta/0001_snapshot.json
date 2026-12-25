@@ -1,5 +1,5 @@
 {
-  "id": "46c3f67a-506b-483f-b51f-2d033ef29486",
+  "id": "cee7c232-773d-42e0-bae6-fbf29d1886f5",
   "prevId": "3dd5663b-6722-48ce-afb8-73b20e2d8a05",
   "version": "7",
   "dialect": "postgresql",
@@ -13748,6 +13748,12 @@
         },
         "client_payload_hash": {
           "name": "client_payload_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "continues": {
+          "name": "continues",
           "type": "text",
           "primaryKey": false,
           "notNull": false

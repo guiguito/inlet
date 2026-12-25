@@ -8281,3 +8281,10 @@ touch it.
 - **A conversation that continued the one merged into it continues what that one did**, and not itself.
 - **A deletion by an Admin asks for the number.** The ID of a merged conversation deletes nothing. The log keeps the
   number, and nobody's name.
+- **What a departed member had solved is taken from them when it is opened again**, whatever opens it, with the activity
+  a departure writes. Until then it stays theirs (SU-014). Taking back the reply that opened it gives it back to them,
+  solved. Under a conversation's lock nobody waits for a change of membership: one under way counts as a departure.
+- **When a reply is taken back, only the author of another reply on its way can take the conversation**, and their
+  role is held from before the conversation is locked.
+- **A message that had to open another conversation keeps which one it was sent to**, so that its repeat has the first
+  answer after a merge too.

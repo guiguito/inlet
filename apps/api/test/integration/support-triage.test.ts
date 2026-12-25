@@ -1,9 +1,11 @@
 import { and, asc, eq, ne, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { ClientRead } from '@inlet/shared/support-core';
-import { storagePurgeQueue, supportActivity, supportConversations, supportConversationTags, supportDatabases, supportDevices, supportDrafts, supportEntries, supportEntryColumns, supportParticipants, supportTags } from '../../src/db/schema.js';
+import { storagePurgeQueue, supportActivity, supportConversations, supportConversationTags, supportDatabaseMemberships, supportDatabases, supportDevices, supportDrafts, supportEntries, supportEntryColumns, supportParticipants, supportTags } from '../../src/db/schema.js';
 import { solveSilent, wakeSnoozed } from '../../src/services/support/changes.js';
 import { releaseDueReplies } from '../../src/services/support/replies.js';
+import { releaseAssignments } from '../../src/services/support/assignments.js';
+import { appendEntry, applyCause, lockConversation } from '../../src/services/support/timeline.js';
 import { pruneUploads } from '../../src/services/support/uploads.js';
 import { asAdmin, errorCode, withKey } from '../setup/api.js';
 import { createHarness, signIn, type Harness } from '../setup/harness.js';
@@ -65,6 +67,16 @@ describe('changing a conversation', () => {
   };
   const tagsOf = async (of = id) =>
     (await h.ctx.db.select({ name: supportTags.name }).from(supportConversationTags).innerJoin(supportTags, eq(supportTags.id, supportConversationTags.tagId)).where(eq(supportConversationTags.conversationId, of)).orderBy(supportTags.name)).map(({ name }) => name);
+  /** Until `count` transactions wait for a lock. */
+  const blocked = async (count = 1) => {
+    for (let i = 0; i < 400; i += 1) {
+      const { rows } = await h.ctx.db.execute(sql`select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`);
+      if (rows.length >= count) return;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    throw new Error('nothing waited');
+  };
+  const removeBen = () => asAdmin(h, 'DELETE', `${s.base}/members/${ben.id}`);
   const inDays = (days: number) => new Date(Date.now() + days * DAY).toISOString();
 
   describe('one conversation', () => {
@@ -299,6 +311,131 @@ describe('changing a conversation', () => {
       await undo(first);
       expect((await row()).assigneeId).toBeNull();
     });
+  });
+
+  describe('a solved conversation of a member who left', () => {
+    const gone = { kind: 'assigned', userId: null };
+    const theirs = async () => {
+      await ok({ assigneeId: ben.id, state: 'solved' });
+      await removeBen();
+      expect((await row()).assigneeId).toBe(ben.id);
+    };
+    const freed = async (of = id) => {
+      const now = await row(of);
+      expect(now.assigneeId).toBeNull();
+      expect(now.state).not.toBe('solved');
+      expect((await activities(of)).filter(({ kind, userId }) => kind === 'assigned' && userId === null)).toEqual([{ ...gone, details: { from: ben.id, to: null, reason: 'access_removed' } }]);
+    };
+
+    it.each([
+      ['the person writes', async () => void (await write())],
+      ['a member opens it', async () => ok({ state: 'open' })],
+      ['it is brought back from Filtered', async () => {
+        await ana.call('POST', `/conversations/${id}/spam`);
+        await ana.call('POST', `/conversations/${id}/restore`);
+      }],
+      ['one that waits is merged into it', async () => merged(await open(), id)],
+      ['a member answers and leaves it to nobody', async () => void (await reply())],
+    ])('is nobody’s when %s (SU-014)', async (_, act) => {
+      await theirs();
+      await act();
+      await freed();
+    });
+
+    it('is nobody’s when the reply that solved it is taken back', async () => {
+      await ok({ assigneeId: ben.id });
+      const entryId = await reply(id, { then: 'solve' });
+      await removeBen();
+      expect((await undo(entryId)).statusCode).toBe(200);
+      await freed();
+    });
+
+    it('is theirs again, as if nothing had been, when the reply that opened it is taken back', async () => {
+      await theirs();
+      const before = await activities();
+      const entryId = await reply(id, { assign: true });
+      expect((await row()).assigneeId).toBe(ana.id);
+      await undo(entryId);
+      expect(await row()).toMatchObject({ state: 'solved', assigneeId: ben.id });
+      expect(await activities()).toEqual(before);
+    });
+
+    it('goes to who replied next, or to nobody, when the reply that opened it is taken back', async () => {
+      const cat = await addMember(h, s, 'cat');
+      for (const assign of [true, false]) {
+        await h.ctx.db.delete(supportEntries).where(eq(supportEntries.kind, 'activity'));
+        await set({ state: 'solved', solvedAt: new Date(), assigneeId: ben.id });
+        if (assign) await removeBen();
+        const first = await reply(id, { assign: true });
+        const second = await reply(id, { assign }, cat);
+        await undo(first);
+        expect(await row()).toMatchObject({ state: 'waiting', assigneeId: assign ? cat.id : null });
+        expect((await activities()).filter(({ kind }) => kind === 'assigned')).toEqual([
+          { ...gone, details: { from: ben.id, to: null, reason: 'access_removed' } },
+          ...(assign ? [{ kind: 'assigned', userId: cat.id, details: { from: null, to: cat.id } }] : []),
+        ]);
+        await cat.call('POST', `/conversations/${id}/replies/${second}/undo`);
+        expect(await row()).toMatchObject({ state: 'solved', assigneeId: ben.id });
+        expect(await activities()).toEqual([]);
+      }
+    });
+
+    it('is nobody’s when they leave as it opens, whichever is first', async () => {
+      await ok({ assigneeId: ben.id, state: 'solved' });
+      let removal: ReturnType<typeof removeBen> | undefined;
+      await h.ctx.db.transaction(async (tx) => {
+        await applyCause(tx, await lockConversation(tx, s.databaseId, id), 'person_message', { kind: 'inlet' });
+        removal = removeBen();
+        await blocked();
+      });
+      expect((await removal!).statusCode).toBe(200);
+      await freed();
+
+      const cat = await addMember(h, s, 'cat');
+      const other = await open();
+      await ok({ assigneeId: cat.id, state: 'solved' }, other);
+      await h.ctx.db.transaction(async (tx) => {
+        await tx.delete(supportDatabaseMemberships).where(eq(supportDatabaseMemberships.userId, cat.id));
+        await releaseAssignments(tx, s.projectId, cat.id);
+        // It does not wait for them, or the two could wait for each other.
+        expect((await write(other)).statusCode).toBe(201);
+      });
+      expect(await row(other)).toMatchObject({ state: 'open', assigneeId: null });
+    });
+
+    it('is not given to who leaves while another reply is taken back', async () => {
+      const first = await reply(id, { assign: true });
+      const second = await reply(id, { assign: true }, ben);
+      let taking: ReturnType<typeof undo> | undefined;
+      let removal: ReturnType<typeof removeBen> | undefined;
+      await h.ctx.db.transaction(async (tx) => {
+        // Taking the first back stops here, after it has chosen who has the conversation.
+        await tx.select({ id: supportEntries.id }).from(supportEntries).where(eq(supportEntries.id, second)).for('update');
+        taking = undo(first);
+        await blocked();
+        removal = removeBen();
+        await Promise.race([removal, blocked(2)]);
+      });
+      expect([(await taking!).statusCode, (await removal!).statusCode]).toEqual([200, 200]);
+      expect((await row()).assigneeId).toBeNull();
+    });
+  });
+
+  it('writes the departure after what was written while it waited', async () => {
+    await ok({ assigneeId: ben.id });
+    let removal: ReturnType<typeof removeBen> | undefined;
+    await h.ctx.db.transaction(async (tx) => {
+      const conversation = await lockConversation(tx, s.databaseId, id);
+      removal = removeBen();
+      await blocked();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      await appendEntry(tx, conversation, { kind: 'note', author: { kind: 'user', id: ana.id }, text: 'x', markdown: 'x', limit: 100 });
+    });
+    await removal;
+    const [note, departure] = (await entries()).slice(-2);
+    expect([note!.kind, departure!.activityKind]).toEqual(['note', 'assigned']);
+    expect(departure!.createdAt.getTime()).toBeGreaterThanOrEqual(note!.createdAt.getTime());
+    expect((await row()).lastEntryAt).toEqual(departure!.createdAt);
   });
 
   describe('many at once (SU-088)', () => {
@@ -555,6 +692,52 @@ describe('changing a conversation', () => {
       expect((await read(next)).conversation.continues).toBe(id);
       await merged(id, next);
       expect((await read(next)).conversation.continues).toBeNull();
+    });
+
+    it('follows what it continues past every conversation that was merged into it', async () => {
+      const [a, b, last] = [id, await open(), await open()];
+      await set({ continues: a }, b);
+      await set({ continues: b }, last);
+      await merged(a, last);
+      expect((await row(last)).continues).toBe(b);
+      await merged(b, last);
+      expect((await row(last)).continues).toBeNull();
+
+      // It names one that was merged into the other before; and what that one continued stays.
+      const [root, old, from, into] = [await open(), await open(), await open(), await open()];
+      await set({ continues: root }, old);
+      await set({ continues: old }, into);
+      await merged(old, from);
+      await merged(from, into);
+      expect((await row(into)).continues).toBe(root);
+    });
+
+    it('keeps a draft that is saved during it (SU-085)', async () => {
+      const into = await open();
+      let saving: ReturnType<Call> | undefined;
+      await h.ctx.db.transaction(async (tx) => {
+        await lockConversation(tx, s.databaseId, id);
+        saving = ana.call('PUT', `/conversations/${id}/draft`, { kind: 'reply', markdown: 'Typed' });
+        await blocked();
+        await tx.update(supportConversations).set({ mergedInto: into }).where(eq(supportConversations.id, id));
+      });
+      expect((await saving!).statusCode).toBe(204);
+      expect(await h.ctx.db.select().from(supportDrafts)).toMatchObject([{ conversationId: into, markdown: 'Typed' }]);
+    });
+
+    it('answers a repeated message that had opened a conversation as the first time (SU-013, SU-037)', async () => {
+      const into = await open();
+      await set({ state: 'solved', solvedAt: new Date(Date.now() - 31 * DAY), awaitingSince: null });
+      const body = message('Again');
+      const send = async (sent: object = body) => (await s.client('POST', `/conversations/${id}/messages`, sent, proof)).json();
+      const first = await send();
+      expect(first.continues).toBe(id);
+      await merged(first.conversation.id, into);
+      expect(await send()).toMatchObject({ continues: id, conversation: { id: into }, entry: { id: first.entry.id } });
+      // One that was sent to a conversation opened nothing.
+      const plain = message('Plain');
+      const sent = (await s.client('POST', `/conversations/${into}/messages`, plain, proof)).json();
+      expect((await s.client('POST', `/conversations/${into}/messages`, plain, proof)).json()).toMatchObject({ continues: null, entry: { id: sent.entry.id } });
     });
 
     it('loses no message and waits in no circle when people write, reply and merge at once', async () => {
