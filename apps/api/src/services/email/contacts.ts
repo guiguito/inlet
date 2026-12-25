@@ -24,6 +24,7 @@ import { emailAttributeKeys, emailConfirmations, emailContacts, emailContactTags
 import { apiError, ApiError } from '../../lib/errors.js';
 import type { Principal } from '../access.js';
 import { recordEmailActivity } from './activity.js';
+import { forgetAudience } from './audience.js';
 import { chooseTracking, requestProof, type Proof } from './consent.js';
 import { announce, contactsWritten, contactTransaction, countDay, lockAddress } from './contacts-transaction.js';
 import { findList } from './lists.js';
@@ -436,6 +437,7 @@ async function joining(ctx: AppContext, database: EmailDatabaseRow, contacts: z.
 /**
  * EM-021: the contact, its subscriptions, consent, tags and custom events go; its messages stay in the counts without
  * its address, what they said or what the provider said of it; what had not left is skipped. Its
+ * place in the audience of a sending stays too, and is nobody's (`forgetAudience`). Its
  * suppressions and opt-outs remain, so an address that left cannot be brought back by an import.
  */
 export async function deleteContact(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, contactId: string): Promise<void> {
@@ -453,6 +455,7 @@ export async function removeContact(tx: Db, contact: EmailContactRow, erased = f
   await forgetRecipient(tx, contact.id);
   const subscribed = await tx.select({ listId: emailSubscriptions.listId }).from(emailSubscriptions).where(and(eq(emailSubscriptions.contactId, contact.id), eq(emailSubscriptions.state, 'subscribed')));
   for (const { listId } of subscribed) countDay(tx, listId, 'removed');
+  await forgetAudience(tx, contact.id);
   // No foreign key does it. Whoever reports one holds the contact, so none comes after.
   await tx.delete(emailCustomEvents).where(eq(emailCustomEvents.contactId, contact.id));
   await tx.delete(emailContacts).where(eq(emailContacts.id, contact.id));

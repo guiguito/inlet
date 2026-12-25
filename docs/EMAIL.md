@@ -373,6 +373,7 @@ curl -s -X POST "$API/events" -H "$AUTH" -H "$JSON" -d '{
 - **Give an `eventId`**, and the request can be sent again when its answer is lost: `repeated` is then true, and the first one stands, even when the second says something else.
 - **The time is yours.** `occurredAt` is when it happened, now when you leave it out. A time to come, or older than events are kept, is refused.
 - **Somebody who is no contact** is `404 contact_not_found`. With `createContact: true` and an `address`, the contact is created, on no list: it receives nothing for it.
+  An old request sent again brings back a contact you deleted or erased since: its events went with it, and so did the `eventId` that would have told. Do not repeat requests about somebody you were asked to forget.
 - **A name** has small letters, digits and `_`. An email database holds 500, so put what varies in `params`, 25 at most. `GET …/event-names` lists them, with their parameters and their last use.
 - As many a minute as messages, counted apart. Events are kept 13 months, and go with their contact.
 
@@ -944,6 +945,7 @@ curl -s "$API/campaigns/cmp_…" -H "$AUTH"
 
 - **"After" is not "because of".** `reached` is who did it within `windowHours` of the acceptance of their message, one hour to 90 days, once each, at the time of the first event. `share` is of those delivered.
 - **A holdout says "because of".** `holdoutPercent`, 1 to 50, keeps back people drawn at random, who receive nothing. The comparison takes everybody drawn into each group, bounced or skipped included, or the two would not be alike. The time of both starts when the wave of their place is released.
+- **Whoever you delete or erase stays counted, and is nobody.** Their place remains in its group, with whether the goal was reached, under a mark made at random. Otherwise cleaning your list of those who bounced, whom only one of the groups has, would make the campaign look better than it was.
 - **Read `clear` first.** False means not enough people to tell, whatever the difference looks like. Below 30 people in either group you get the counts alone. Ask beforehand: `POST …/campaigns/cmp_…/audience` with `{"compare": {"from": 0.10, "to": 0.12}}` says that each group needs 3,841 people, and how many it has.
 - **An event counts by its own time**, whenever it is reported, up to a day after the last window ends (`until`). Then the figures are kept as they are (`final`).
 - **Until then the messages are kept**, and a retention shorter than the window is refused.
@@ -1473,7 +1475,7 @@ curl -s -X POST "$P/erasures" -H "$AUTH" -H "$JSON" \
   events that name them; and the tests that showed their values to somebody else. The address is also taken out of notes, segments, `replyTo`, the examples of template values, and labels, whose figures stay under
   a name such as `customer [erased-4f2a81c0]`. Messages that had not left are skipped. A call to the provider nobody answered is not repeated.
 - **Segments never grow.** A rule that named the address holds for whom it held without them: `equals` for nobody, `not_equals` for everybody. A `not_contains` whose text another contact's address holds too becomes nobody, for you to write again.
-- **What stays.** The figures. And what the person left or was suppressed for, as a code made with the secret of the email database, which names nobody and only recognises the same address: an import or a key cannot subscribe them again.
+- **What stays.** The figures, and a place in the audience of each campaign, which names nobody. And what the person left or was suppressed for, as a code made with the secret of the email database, which names nobody and only recognises the same address: an import or a key cannot subscribe them again.
 - **What it does not reach.** What was written about others, or for everybody, and names them: messages to other people and what a server answered about those, attributes, tags, consent notes and custom events of other contacts, templates, senders and
   webhooks. A user ID in a text or a label, since one may be `1`. The logs and lists of your mail provider; webhooks your programs received; files you exported; backups. The answer says so in `limits`.
 - What arrives afterwards is new: a message you send to the address the next day is in the log.

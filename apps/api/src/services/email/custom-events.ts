@@ -35,7 +35,6 @@ function timeOf(ctx: AppContext, database: EmailDatabaseRow, at: Date | undefine
  */
 export async function reportEvent(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, { contact: who, name, params = {}, occurredAt: given, eventId: theirs, createContact = false }: ReportedEvent): Promise<{ eventId: string; repeated: boolean }> {
   assertSendRate(ctx, principal, 'events');
-  const occurredAt = timeOf(ctx, database, given);
   const eventId = theirs ?? randomUUID();
   return contactTransaction(ctx, async (tx) => {
     await lockEmailDatabase(tx, database.id);
@@ -44,6 +43,8 @@ export async function reportEvent(ctx: AppContext, database: EmailDatabaseRow, p
       const [known] = await tx.select({ id: emailCustomEvents.id }).from(emailCustomEvents).where(and(eq(emailCustomEvents.emailDatabaseId, database.id), eq(emailCustomEvents.eventId, eventId)));
       if (known) return { eventId, repeated: true };
     }
+    // After it: what was recorded once was in time then.
+    const occurredAt = timeOf(ctx, database, given);
     const contactId = createContact
       ? (await writeContact(tx, ctx, database, { address: who.address }, { proof: requestProof(principal), many: false })).contactId
       : (await holdContact(tx, database.id, who))?.id;

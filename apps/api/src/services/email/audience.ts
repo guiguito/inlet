@@ -233,6 +233,19 @@ export async function countAudience(ctx: AppContext, database: EmailDatabaseRow,
   });
 }
 
+// --- Who is gone since ----------------------------------------------------------
+
+/**
+ * EM-021, EM-146, EM-626: a contact who is deleted or erased stays a place, in their group, with the times of it, and is nobody: the mark is made at random. Without their rows a list that is cleaned of
+ * those who bounced, whom only one group has, would show an effect. The caller holds the contact, which a draw does too, so none is written after.
+ */
+export async function forgetAudience(tx: Db, contactId: string): Promise<void> {
+  await tx.execute(sql`update email_audience set contact_id = 'gone_' || gen_random_uuid() where contact_id = ${contactId}`);
+}
+
+/** Of rows of the audience, those whose contact is still there. A wave is a number of these. */
+export const stillThere = (contactId: SQL): SQL => sql`not starts_with(${contactId}, 'gone_')`;
+
 // --- The draw (EM-604, Email Campaigns A.1) -------------------------------------
 
 type Sending = typeof emailSendings.$inferSelect;
@@ -361,6 +374,6 @@ export async function drawAudience(ctx: AppContext, tx: Db, sending: Pick<Sendin
  */
 export async function waveEnd(db: Db, sendingId: string, { after, upTo, people }: { after: number; upTo: number; people: number }): Promise<number> {
   const { rows } = await db.execute<{ place: number }>(sql`
-    select place from email_audience where sending_id = ${sendingId} and place > ${after} and place <= ${upTo} and not held_out order by place offset ${people} limit 1`);
+    select place from email_audience where sending_id = ${sendingId} and place > ${after} and place <= ${upTo} and not held_out and ${stillThere(sql`contact_id`)} order by place offset ${people} limit 1`);
   return rows[0] ? rows[0].place - 1 : upTo;
 }

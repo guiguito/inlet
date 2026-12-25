@@ -916,11 +916,13 @@ migrations back for you.
 
 From the release with Email on, the PostgreSQL schema only grows: a new version adds what it needs at its first start and
 keeps your data, and the version before still starts on the result. **Before going back to it, stop or finish every issue
-and campaign**: it does not know that one is paused, and would send what waits. Nor does it know of custom events: an email database or a contact deleted, or a
-person erased, while it runs leaves theirs behind. When you are on the new version again, remove them:
+and campaign**: it does not know that one is paused, and would send what waits. Nor does it know of custom events, nor of who a campaign was for: an email database or a contact deleted, or a
+person erased, while it runs leaves the events behind, and the ID of the contact in the audience of a campaign. When you are on the new version again, remove them:
 
 ```sql
 delete from email_custom_events e where not exists (select 1 from email_contacts c where c.id = e.contact_id);
+update email_audience a set contact_id = 'gone_' || gen_random_uuid()
+  where not starts_with(a.contact_id, 'gone_') and not exists (select 1 from email_contacts c where c.id = a.contact_id);
 ```
 
 The ClickHouse schema is still edited in place, and an older deployment than the version before Email has no upgrade. Read the

@@ -1,9 +1,11 @@
-import { and, eq, gt, inArray, isNotNull, isNull, lte, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNotNull, isNull, lte, sql, type SQL } from 'drizzle-orm';
 import { compareShares, reachesGoal, type CustomEventParams, type Goal } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
 import { emailAudience, emailCustomEvents, emailMessages, emailSendings, type EmailMessageRow } from '../../db/schema.js';
-import { moveSending, type SendingRow } from './sending-states.js';
+import { ApiError } from '../../lib/errors.js';
+import { lockEmailDatabase } from './databases.js';
+import { findSending, moveSending, type SendingRow } from './sending-states.js';
 import { changeMessages } from './states.js';
 
 /**
@@ -27,8 +29,17 @@ const earlier = (at: Date, known: Date | null): boolean => known === null || at 
 /** Of a sending `s`: its goal, if it has one, is not over. Its version is a large document, which only those that pass this are read for. */
 const OPEN = sql`(s.goal_figures is null and (s.goal_until is not null or s.finished_at is null))`;
 
-/** An event of a contact whose row the caller holds, in its transaction. Locks: messages, their counters, then rows of the audience, as a release does. */
+/**
+ * Of these sendings, those whose goal is past its time and not kept yet, held until the transaction ends, so that `freezeGoals` counts what this writes or this finds that it has counted. After the contacts and before the
+ * messages, and in a statement before the one that asks whether a goal is open. The others are not held: a campaign on its way would wait for each of its events.
+ */
+export async function holdEndingGoals(tx: Db, sendingIds: SQL): Promise<void> {
+  await tx.execute(sql`select 1 from email_sendings where id in (${sendingIds}) and goal_until <= ${new Date().toISOString()}::timestamptz and goal_figures is null order by id for share`);
+}
+
+/** An event of a contact whose row the caller holds, in its transaction. Locks: the sendings whose goal ends, messages, their counters, then rows of the audience, as a release does. */
 export async function goalsReached(tx: Db, contactId: string, event: { name: string; params: CustomEventParams; occurredAt: Date }): Promise<void> {
+  await holdEndingGoals(tx, sql`select sending_id from email_audience where contact_id = ${contactId}`);
   const { rows } = await tx.execute<{ id: string; goal: Goal; message: string | null }>(sql`
     select s.id, s.version -> 'goal' as goal, (select m.id from email_messages m where m.sending_id = s.id and m.contact_id = a.contact_id and m.sending_kind in ('issue', 'campaign')) as message
     from email_audience a join email_sendings s on s.id = a.sending_id
@@ -133,16 +144,27 @@ export async function goalOf(db: Db, sending: SendingRow): Promise<(GoalFigures 
 export async function freezeGoals(ctx: AppContext): Promise<void> {
   const now = Date.now();
   const s = emailSendings;
-  const due = await ctx.db.select().from(s).where(and(isNull(s.goalFigures), isNotNull(s.finishedAt), lte(s.goalUntil, new Date(now - LATE_MS))));
-  for (const sending of due) {
-    const goal = sending.version?.goal;
-    // Task 10 brings those of the event store.
-    if (goal?.source !== 'custom') continue;
-    const [{ last } = { last: null }] = await ctx.db.select({ last: sql<Date | null>`max(${emailMessages.acceptedAt})`.mapWith(emailMessages.acceptedAt) }).from(emailMessages).where(eq(emailMessages.sendingId, sending.id));
-    const end = last === null ? null : windowEnd(goal, last);
-    const goesOn = end !== null && end.getTime() > now - LATE_MS;
-    await moveSending(ctx.db, sending.id, [sending.state], goesOn ? { goalUntil: end } : { goalFigures: await readGoal(ctx.db, sending) }, isNull(s.goalFigures));
+  const due = await ctx.db.select({ id: s.id, emailDatabaseId: s.emailDatabaseId }).from(s).where(and(isNull(s.goalFigures), isNotNull(s.finishedAt), lte(s.goalUntil, new Date(now - LATE_MS))));
+  for (const { id, emailDatabaseId } of due) {
+    await ctx.db.transaction(async (tx) => {
+      await lockEmailDatabase(tx, emailDatabaseId);
+      await freezeGoal(tx, await findSending(tx, emailDatabaseId, id, true), now);
+    }).catch((error: unknown) => {
+      // Deleted meanwhile. Any other is tried again at the next pass, and the others have their turn.
+      if (!(error instanceof ApiError)) ctx.log.error({ err: error, sendingId: id }, 'the figures of a goal could not be kept');
+    });
   }
+}
+
+/** One sending, which the caller holds: nobody writes a result of it until its figures are kept. */
+async function freezeGoal(tx: Db, sending: SendingRow, now: number): Promise<void> {
+  const goal = sending.version?.goal;
+  // Task 10 brings those of the event store.
+  if (goal?.source !== 'custom' || sending.goalFigures !== null || sending.finishedAt === null) return;
+  const [{ last } = { last: null }] = await tx.select({ last: sql<Date | null>`max(${emailMessages.acceptedAt})`.mapWith(emailMessages.acceptedAt) }).from(emailMessages).where(eq(emailMessages.sendingId, sending.id));
+  const end = last === null ? null : windowEnd(goal, last);
+  const goesOn = end !== null && end.getTime() > now - LATE_MS;
+  await moveSending(tx, sending.id, [sending.state], goesOn ? { goalUntil: end } : { goalFigures: await readGoal(tx, sending) });
 }
 
 /** EM-140: how many hours the longest goal that is still open looks at, 0 without one. */

@@ -7,6 +7,7 @@ import { apiError } from '../../lib/errors.js';
 import type { Principal } from '../access.js';
 import { actorOf } from '../config-databases.js';
 import { recordEmailActivity, type EmailActivityKind } from './activity.js';
+import { stillThere } from './audience.js';
 import { cappedSql } from './cap.js';
 import { lockEmailDatabase } from './databases.js';
 import { releasedMore } from './delivery.js';
@@ -105,7 +106,7 @@ export async function stillToReceive(db: Db, database: EmailDatabaseRow, sending
   const over = await cappedSql(db, database, versionOf(sending), sending.newsletterId, sql`a.contact_id`, new Date(), sql`m.id`);
   const { rows } = await db.execute<{ n: number }>(sql`
     select count(*)::int as n from email_audience a left join email_messages m on m.sending_id = a.sending_id and m.contact_id = a.contact_id and m.sending_kind in ('issue', 'campaign')
-    where a.sending_id = ${sending.id} and not a.held_out and not a.capped and (a.place > ${sending.stagedPlace} or m.state in ('pending', 'queued')) and not ${over}`);
+    where a.sending_id = ${sending.id} and not a.held_out and not a.capped and ${stillThere(sql`a.contact_id`)} and (a.place > ${sending.stagedPlace} or m.state in ('pending', 'queued')) and not ${over}`);
   return rows[0]!.n;
 }
 

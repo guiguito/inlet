@@ -1,5 +1,5 @@
 {
-  "id": "5b157334-ba1a-4d04-a727-015e6b1895cc",
+  "id": "4e5b8208-017a-4c80-ad29-baf8411d84bd",
   "prevId": "3dd5663b-6722-48ce-afb8-73b20e2d8a05",
   "version": "7",
   "dialect": "postgresql",
@@ -5966,19 +5966,6 @@
           "tableTo": "email_sendings",
           "columnsFrom": [
             "sending_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "email_audience_contact_id_email_contacts_id_fk": {
-          "name": "email_audience_contact_id_email_contacts_id_fk",
-          "tableFrom": "email_audience",
-          "tableTo": "email_contacts",
-          "columnsFrom": [
-            "contact_id"
           ],
           "columnsTo": [
             "id"

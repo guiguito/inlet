@@ -6,7 +6,9 @@ import type { AppContext } from '../../src/context.js';
 import { emailContacts, emailLists, emailMessages, emailSendings } from '../../src/db/schema.js';
 import { audienceSql, countAudience, drawAudience, FOLLOWS_NOBODY, SendingChanged, waveEnd } from '../../src/services/email/audience.js';
 import { figuresOf } from '../../src/services/email/counters.js';
-import { deleteContact } from '../../src/services/email/contacts.js';
+import { deleteContact, removeContact } from '../../src/services/email/contacts.js';
+import { stillToReceive } from '../../src/services/email/sending-acts.js';
+import { contactTransaction } from '../../src/services/email/contacts-transaction.js';
 import { stageMessages } from '../../src/services/email/staging.js';
 import { changeMessages, forgetRecipient } from '../../src/services/email/states.js';
 import { asAdmin, createProject, errorCode } from '../setup/api.js';
@@ -348,17 +350,43 @@ describe('the audience of a sending', () => {
       expect(written.filter((one) => held.includes(one!))).toEqual([]);
     });
 
+    it.each(['before', 'after'])('somebody deleted as they are drawn, %s the draw holds them, is nobody or left out, and never named', async (when) => {
+      const people = await addPeople(h.ctx, id, 20, { lists: [news] });
+      const sending = await startedSending(h.ctx, id, { listId: news });
+      const remove = () => contactTransaction(h.ctx, async (tx) => {
+        const [contact] = await tx.select().from(emailContacts).where(eq(emailContacts.id, people[0]!)).for('update');
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        await removeContact(tx, contact!);
+      });
+      const drawing = () => h.ctx.db.transaction(async (tx) => {
+        await drawAudience(h.ctx, tx, { id: sending }, new Date());
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      });
+      const [first, second] = when === 'before' ? [remove, drawing] : [drawing, remove];
+      const began = first();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      await Promise.all([began, second()]);
+      const audience = await audienceOf(h.ctx, sending);
+      expect(audience.filter(({ contactId }) => people.slice(1).includes(contactId))).toHaveLength(19);
+      expect(audience.map(({ contactId }) => contactId)).not.toContain(people[0]);
+      expect([audience.length, (await sendingRow(h.ctx, sending)).audienceSize]).toEqual(when === 'before' ? [19, 19] : [20, 20]);
+      expect(await stageMessages(h.ctx, sending)).toBe(true);
+      expect(await stagedOf(h.ctx, sending)).toHaveLength(19);
+    });
+
     it('cuts waves of people into places, everybody once, whoever is held out or gone (EM-614, EM-626)', async () => {
       const people = await addPeople(h.ctx, id, 200, { lists: [news] });
       const sending = await startedSending(h.ctx, id, { listId: news, holdoutPercent: 30 });
       const size = await draw(h.ctx, sending);
-      await h.ctx.db.delete(emailContacts).where(sql`id in (${people[3]}, ${people[77]})`);
+      for (const one of [people[3]!, people[77]!]) expect((await call('DELETE', `/contacts/${one}`)).statusCode).toBe(200);
       const audience = await audienceOf(h.ctx, sending);
-      const treated = audience.filter((one) => !one.heldOut).length;
+      expect(audience.map(({ place }) => place)).toEqual(Array.from({ length: 200 }, (_, i) => i + 1));
+      const receives = (one: (typeof audience)[number]) => !one.heldOut && people.includes(one.contactId);
+      const treated = audience.filter(receives).length;
       let after = 0;
       for (const wave of planSteps(WAVE_PLANS[0]!, treated)) {
         const end = await waveEnd(h.ctx.db, sending, { after, upTo: size, people: wave });
-        expect(audience.filter((one) => !one.heldOut && one.place > after && one.place <= end)).toHaveLength(wave);
+        expect(audience.filter((one) => receives(one) && one.place > after && one.place <= end)).toHaveLength(wave);
         after = end;
       }
       expect(after).toBe(size);
@@ -476,10 +504,10 @@ describe('the audience of a sending', () => {
       // One is being deleted, and holds its contact, when the batch that has it begins.
       let letGo = () => {};
       const waits = new Promise<void>((resolve) => (letGo = resolve));
-      const deletion = h.ctx.db.transaction(async (tx) => {
-        await tx.execute(sql`select 1 from email_contacts where id = ${audience[4]!.contactId} for update`);
+      const deletion = contactTransaction(h.ctx, async (tx) => {
+        const [contact] = await tx.select().from(emailContacts).where(eq(emailContacts.id, audience[4]!.contactId)).for('update');
         await waits;
-        await tx.delete(emailContacts).where(eq(emailContacts.id, audience[4]!.contactId));
+        await removeContact(tx, contact!);
       });
       const staging = stageMessages(h.ctx, sending);
       await new Promise((resolve) => setTimeout(resolve, 150));
@@ -492,7 +520,7 @@ describe('the audience of a sending', () => {
       await Promise.all(during);
 
       const messages = await stagedOf(h.ctx, sending);
-      const left = await audienceOf(h.ctx, sending);
+      const left = (await audienceOf(h.ctx, sending)).filter(({ contactId }) => people.includes(contactId));
       expect(left).toHaveLength(people.length - 23);
       expect(messages.filter((one) => one.contactId !== null).map((one) => one.place)).toEqual(left.map((one) => one.place));
       // Those deleted after their batch had a message, which nobody will receive.
@@ -501,6 +529,14 @@ describe('the audience of a sending', () => {
       expect((await sendingRow(h.ctx, sending)).stagedAt).not.toBeNull();
       const { counted, truth } = await countersAndTruth(h.ctx, id);
       expect(counted).toEqual(truth);
+    });
+
+    it('who is still to receive one that is not staged yet is counted without those deleted since', async () => {
+      const people = await addPeople(h.ctx, id, 5, { lists: [news] });
+      const sending = await startedSending(h.ctx, id, { listId: news });
+      await draw(h.ctx, sending);
+      expect((await call('DELETE', `/contacts/${people[0]}`)).statusCode).toBe(200);
+      expect(await stillToReceive(h.ctx.db, await databaseRow(h.ctx, id), await sendingRow(h.ctx, sending))).toBe(4);
     });
 
     it('takes the address and the values of the moment, and nobody who joined since the draw', async () => {

@@ -2,10 +2,10 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { eq, sql } from 'drizzle-orm';
 import type { Goal } from '@inlet/shared/email';
 import { emailCustomEvents } from '../../src/db/schema.js';
-import { freezeGoals, goalsSinceStart } from '../../src/services/email/goals.js';
+import { freezeGoals, goalsReached, goalsSinceStart } from '../../src/services/email/goals.js';
 import { runEmailRetention } from '../../src/services/email/retention.js';
 import { SendingRunner } from '../../src/services/email/sending-runner.js';
-import { errorCode, errorDetails } from '../setup/api.js';
+import { asAdmin, errorCode, errorDetails } from '../setup/api.js';
 import { campaigns, type Campaigns } from '../setup/campaigns.js';
 import { TEST_ENCRYPTION_KEYS } from '../setup/config.js';
 import { every, installFakeProvider, type FakeProvider } from '../setup/fake-provider.js';
@@ -266,6 +266,51 @@ describe('goals', () => {
       expect(await goalOf(id)).toMatchObject({ reached: 50, comparison: { treated: { count: 100, of: 100 }, heldOut: { count: 100, of: 100 }, clear: false } });
     });
 
+    it('counts who was deleted or erased since, before their turn or after it', async () => {
+      const all = await people(100);
+      const id = await send({ holdoutPercent: 50, plan: { steps: [{ people: 25 }, { rest: true }], release: 'by_hand', everyMinutes: 60 } });
+      await c.ok('POST', `/sendings/${id}/release`, { people: 25, wave: 1, confirmRecipientCount: 25 });
+      await c.leave();
+      const audience = await audienceOf(h.ctx, id);
+      const of = (heldOut: boolean, started: boolean) => audience.filter((one) => one.heldOut === heldOut && (one.startedAt !== null) === started).map(({ contactId }) => contactId);
+      const [treated, held] = [of(false, true), of(true, true)];
+      for (const one of [...treated.slice(0, 6), ...held.slice(0, 6)]) await did(one);
+      const before = (await goalOf(id)).comparison;
+      expect(before).toMatchObject({ treated: { count: 6, of: 25 }, heldOut: { count: 6, of: held.length } });
+
+      const forget = async (who: string, how: 'delete' | 'erase') => {
+        if (how === 'delete') return void (await c.ok('DELETE', `/contacts/${who}`));
+        const key = `p${all.indexOf(who) + 1}@example.com`;
+        const answer = await asAdmin(h, 'POST', `/v1/projects/${c.projectId}/erasures`, { kind: 'address', id: key, confirm: key, databases: [c.id] });
+        expect(answer.statusCode, answer.body).toBe(200);
+      };
+      // Of each group, one who did it and one who did not, and one whose turn has not come.
+      const gone = [treated, held].flatMap((group) => [group[0]!, group[1]!, group[7]!, group[8]!]).concat([false, true].flatMap((heldOut) => of(heldOut, false).slice(0, 2)));
+      for (const [i, who] of gone.entries()) await forget(who, i % 2 === 0 ? 'delete' : 'erase');
+      expect((await goalOf(id)).comparison).toEqual(before);
+      const after = await audienceOf(h.ctx, id);
+      expect([after.length, after.filter(({ contactId }) => gone.includes(contactId)), after.filter(({ contactId }) => contactId.startsWith('gone_')).length]).toEqual([100, [], 12]);
+
+      // Two of those who were to receive it are not there: the next wave is of the others, and everybody's time begins.
+      expect((await c.read(id)).nextWave).toMatchObject({ number: 2, people: 23 });
+      await c.ok('POST', `/sendings/${id}/release`, { percent: 100, wave: 2, confirmRecipientCount: 23 });
+      await c.leave();
+      expect(await c.read(id)).toMatchObject({ state: 'sent', waves: [{ people: 25 }, { people: 23 }], goal: { comparison: { treated: { count: 6, of: 50 }, heldOut: { count: 6, of: 50 } } } });
+      expect(fake.accepted).toHaveLength(48);
+    }, 60_000);
+
+    it('cleaning the list of those who bounced makes no effect of a message that had none', async () => {
+      await people(400);
+      const id = await send({ holdoutPercent: 50 });
+      const audience = await audienceOf(h.ctx, id);
+      const [treated, held] = [false, true].map((heldOut) => audience.filter((one) => one.heldOut === heldOut).map(({ contactId }) => contactId)) as [string[], string[]];
+      for (const one of [...treated.slice(0, 40), ...held.slice(0, 40)]) await did(one);
+      await h.ctx.db.execute(sql`insert into email_contact_tags (contact_id, tag_normalized, tag, email_database_id) select unnest(${sql.param(treated.slice(80))}::text[]), 'stale', 'stale', ${c.id}`);
+      expect(await c.ok('POST', '/contacts/bulk', { filter: { tag: 'stale' }, action: { do: 'delete' }, confirmContactCount: 120 })).toMatchObject({ contacts: 120 });
+      expect((await c.ok('POST', '/contacts/search', {})).total).toBe(280);
+      expect((await goalOf(id)).comparison).toMatchObject({ treated: { count: 40, of: 200 }, heldOut: { count: 40, of: 200 }, difference: 0, clear: false });
+    }, 60_000);
+
     it('says beforehand how many people a difference needs', async () => {
       await people(100);
       const { id } = await c.write({ holdoutPercent: 10 });
@@ -297,6 +342,68 @@ describe('goals', () => {
       expect(await goalOf(id)).toEqual(kept);
       await freezeGoals(h.ctx);
       expect(await goalOf(id)).toEqual(kept);
+    });
+
+    /** Its time over, and its figures not kept yet. */
+    const overdue = async (n: number): Promise<{ id: string; all: string[]; soon: Date }> => {
+      const all = await people(n);
+      const id = await send({ goal: { ...PAID, windowHours: 1 } });
+      const soon = new Date(Date.now() + HOUR / 2);
+      travel(26 * HOUR);
+      return { id, all, soon };
+    };
+    const waits = () => new Promise((resolve) => setTimeout(resolve, 300));
+
+    it('an event that is being written as they are kept is in them', async () => {
+      const { id, all: [ada], soon } = await overdue(1);
+      let kept: Promise<void>;
+      await h.ctx.db.transaction(async (tx) => {
+        await tx.execute(sql`select 1 from email_contacts where id = ${ada!} for update`);
+        await goalsReached(tx, ada!, { name: 'order_paid', params: {}, occurredAt: soon });
+        kept = freezeGoals(h.ctx);
+        await waits();
+      });
+      await kept!;
+      expect((await sendingRow(h.ctx, id)).goalFigures).toMatchObject({ reached: 1 });
+      expect((await c.read(id)).waves[0].figures.goalReached).toBe(1);
+    });
+
+    it.each(['an event', 'the news of an acceptance'])('%s that comes while they are being kept is in neither them nor the counters', async (what) => {
+      if (what !== 'an event') fake.answer = ({ messages }) => every(messages, { outcome: 'unknown', diagnostic: 'Lost' });
+      const { id, all: [ada], soon } = await overdue(1);
+      const [message] = await stagedOf(h.ctx, id);
+      if (what !== 'an event') {
+        // Told before anybody knew that it had left.
+        await did(ada!, soon);
+        expect(message!.state).toBe('unknown');
+      }
+      let told: Promise<unknown>;
+      await h.ctx.db.transaction(async (tx) => {
+        await tx.execute(sql`select 1 from email_sendings where id = ${id} for no key update`);
+        told = what === 'an event' ? did(ada!, soon) : provider.happens(provider.event('delivered', message!.id, { occurredAt: new Date(soon.getTime() - HOUR / 4).toISOString() }));
+        await waits();
+        await tx.execute(sql`update email_sendings set goal_figures = '{"reached":0,"delivered":0,"share":null,"medianMinutes":null,"withoutUserId":0,"comparison":null}' where id = ${id}`);
+      });
+      await told!;
+      expect((await messageTo(id, ada!)).goalReachedAt).toBeNull();
+      expect((await c.read(id)).waves[0].figures).toMatchObject({ goalReached: 0, accepted: 1 });
+    });
+
+    it('one that cannot be kept leaves the others their turn', async () => {
+      const { id } = await overdue(1);
+      vi.useRealTimers();
+      const other = await send({ goal: { ...PAID, windowHours: 1 } });
+      travel(30 * HOUR);
+      const [first] = (await h.ctx.db.execute<{ id: string }>(sql`select id from email_sendings limit 1`)).rows;
+      await h.ctx.db.execute(sql.raw(`create function broken() returns trigger language plpgsql as $$ begin if new.id = '${first!.id}' then raise exception 'broken'; end if; return new; end $$`));
+      await h.ctx.db.execute(sql`create trigger broken before update on email_sendings for each row execute function broken()`);
+      try {
+        await freezeGoals(h.ctx);
+      } finally {
+        await h.ctx.db.execute(sql`drop function broken cascade`);
+      }
+      const kept = [await sendingRow(h.ctx, id), await sendingRow(h.ctx, other)].filter(({ goalFigures }) => goalFigures !== null);
+      expect(kept.map((row) => row.id)).toEqual([[id, other].find((one) => one !== first!.id)]);
     });
 
     it('a message that left long after its wave has its time whole', async () => {

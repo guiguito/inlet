@@ -116,13 +116,14 @@ describe('erasing a person from email databases', () => {
     await h.ctx.db.execute(sql`insert into email_incidents (id, email_database_id, kind, figures) values ('inc_x', ${id}, 'connection', ${JSON.stringify({ message: `Refused: ${now} is not verified` })}::jsonb)`);
     await h.ctx.db.execute(sql`insert into email_activity (email_database_id, kind, subject_id, details) values (${id}, 'contacts_bulk', ${contact.id}, ${JSON.stringify({ filter: now })}::jsonb)`);
     await ok('POST', '/events', { contact: { contactId: contact.id }, name: 'order_paid', eventId: `order-of-${user}`, params: { receipt_to: now } });
+    await h.ctx.db.execute(sql`insert into email_audience (sending_id, contact_id, place, held_out) values ('cmp_1', ${contact.id}, 1, true)`);
     await new EventStoreCopy(h.ctx).tick();
 
     const needles = [old, now, encodeURIComponent(now), Buffer.from(now.toLowerCase()).toString('base64').replace(/=+$/, ''), user, contact.id, name];
     // The import of the former address made her a contact again: two people, one of whom has it now.
     const before = await findPerson(h, needles);
     const tables = new Set(before.map((row) => row.split(':')[0]));
-    for (const table of ['email_contacts', 'email_messages', 'email_provider_events', 'email_webhook_deliveries', 'email_suppressions', 'email_consent_records', 'email_imports', 'email_idempotency_keys', 'email_segments', 'email_incidents', 'email_activity', 'email_message_events', 'email_custom_events', 'email_counters', 'email_templates', 'email_template_versions', 'email_webhook_endpoints', 'object', 'event store']) {
+    for (const table of ['email_contacts', 'email_messages', 'email_provider_events', 'email_webhook_deliveries', 'email_suppressions', 'email_consent_records', 'email_imports', 'email_idempotency_keys', 'email_segments', 'email_incidents', 'email_activity', 'email_message_events', 'email_custom_events', 'email_audience', 'email_counters', 'email_templates', 'email_template_versions', 'email_webhook_endpoints', 'object', 'event store']) {
       expect([...tables]).toContain(table);
     }
     const figures = await counters();
@@ -145,6 +146,8 @@ describe('erasing a person from email databases', () => {
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
     expect(await findPerson(h, needles)).toEqual([]);
+    // Who a sending was for is still so many, and one of them is nobody.
+    expect((await h.ctx.db.execute(sql`select contact_id as who, place, held_out from email_audience`)).rows).toEqual([{ who: expect.stringMatching(/^gone_[0-9a-f-]{36}$/), place: 1, held_out: true }]);
 
     // Nothing moved but the message that waited, which is now skipped.
     const total = (text: string, name: string) => (JSON.parse(text) as Record<string, unknown>[]).filter((row) => row.dimension === 'total').reduce((sum, row) => sum + Number(row[name]), 0);

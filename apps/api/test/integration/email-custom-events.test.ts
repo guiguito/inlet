@@ -43,6 +43,9 @@ describe('custom events', () => {
     expect((await report({ eventId: 'order-7', params: { total: 12 } })).json()).toEqual({ eventId: 'order-7', repeated: true });
     // Other data, another person, or nobody: nothing of it is read, and nobody is created.
     expect((await report({ eventId: 'order-7', name: 'order_lost', contact: { address: 'new@example.com' }, createContact: true })).json()).toEqual({ eventId: 'order-7', repeated: true });
+    // However old it is said to be: it was recorded.
+    const old = await report({ eventId: 'order-7', occurredAt: '2020-01-01T00:00:00Z' });
+    expect([old.statusCode, old.json()]).toEqual([202, { eventId: 'order-7', repeated: true }]);
     expect(await stored()).toMatchObject([{ event: 'order-7', contact: ada, name: 'order_paid', params: { total: 12 } }]);
     expect((await c.ok('POST', '/contacts/search', {})).total).toBe(2);
     expect((await names()).map(({ name }: { name: string }) => name)).toEqual(['order_paid']);

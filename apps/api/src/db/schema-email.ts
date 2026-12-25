@@ -1603,16 +1603,15 @@ export const emailWaves = pgTable(
   ],
 );
 
-/** EM-604, EM-617, EM-626: everybody a sending was drawn for, once. Somebody held out has a row here and no message. */
+/** EM-604, EM-617, EM-626: everybody a sending was drawn for, once, those deleted since included and nobody any more. Somebody held out has a row here and no message. */
 export const emailAudience = pgTable(
   'email_audience',
   {
     sendingId: text('sending_id')
       .notNull()
       .references(() => emailSendings.id, { onDelete: 'cascade' }),
-    contactId: text('contact_id')
-      .notNull()
-      .references(() => emailContacts.id, { onDelete: 'cascade' }),
+    /** Without a foreign key: the row outlives its contact, or the two groups of a comparison would lose different people. What deletes a contact puts a mark in its place (`forgetAudience`). */
+    contactId: text('contact_id').notNull(),
     /** The order of leaving, from 1. Those held out have one too: `waveEnd` turns a number of people into places. */
     place: integer('place').notNull(),
     heldOut: boolean('held_out').notNull().default(false),

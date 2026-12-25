@@ -180,7 +180,6 @@ ALTER TABLE "email_lists" ADD COLUMN "welcome_published_revision" integer DEFAUL
 ALTER TABLE "email_lists" ADD COLUMN "welcome_published_at" timestamp with time zone;--> statement-breakpoint
 ALTER TABLE "email_messages" ADD COLUMN "counts_toward_cap" boolean DEFAULT false NOT NULL;--> statement-breakpoint
 ALTER TABLE "email_audience" ADD CONSTRAINT "email_audience_sending_id_email_sendings_id_fk" FOREIGN KEY ("sending_id") REFERENCES "public"."email_sendings"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "email_audience" ADD CONSTRAINT "email_audience_contact_id_email_contacts_id_fk" FOREIGN KEY ("contact_id") REFERENCES "public"."email_contacts"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "email_event_names" ADD CONSTRAINT "email_event_names_email_database_id_email_databases_id_fk" FOREIGN KEY ("email_database_id") REFERENCES "public"."email_databases"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "email_newsletter_slugs" ADD CONSTRAINT "email_newsletter_slugs_newsletter_id_email_newsletters_id_fk" FOREIGN KEY ("newsletter_id") REFERENCES "public"."email_newsletters"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "email_newsletters" ADD CONSTRAINT "email_newsletters_email_database_id_email_databases_id_fk" FOREIGN KEY ("email_database_id") REFERENCES "public"."email_databases"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint

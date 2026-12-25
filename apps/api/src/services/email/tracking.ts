@@ -5,6 +5,7 @@ import { emailContacts, emailMessageEvents, emailMessages } from '../../db/schem
 import { BucketedCounters } from '../../lib/buckets.js';
 import type { Tally } from './counters.js';
 import { lockEmailDatabase } from './databases.js';
+import { holdEndingGoals } from './goals.js';
 import { clickedByMachine, type Click } from './machines.js';
 import { afterEvent, lockMessages, recordMessageEvents, writeMessages, type MessageChange, type MessageEvent, type MessageFacts, type MessagePatch } from './states.js';
 import { grouped } from './suppressions.js';
@@ -171,6 +172,7 @@ async function personal(tx: Db, databaseId: string, ids: readonly string[]): Pro
   const contacts = [...new Set(found.flatMap(({ contactId }) => contactId ?? []))];
   if (contacts.length === 0) return new Map();
   const agreeing = new Set((await tx.select({ id: emailContacts.id, choice: emailContacts.trackingChoice }).from(emailContacts).where(inArray(emailContacts.id, contacts)).orderBy(asc(emailContacts.id)).for('key share')).filter(({ choice }) => choice === 'granted').map(({ id }) => id));
+  await holdEndingGoals(tx, sql`select sending_id from email_messages where id = any(${sql.param([...ids])}::text[])`);
   return new Map((await lockMessages(tx, ids)).filter((message) => message.emailDatabaseId === databaseId && message.trackedIndividually && message.contactId !== null && agreeing.has(message.contactId)).map((message) => [message.id, message]));
 }
 

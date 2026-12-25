@@ -3,7 +3,7 @@ import { sanitizeText } from '@inlet/shared';
 import type { Db } from '../../db/index.js';
 import { emailConfirmationsSent, emailMessageEvents, emailMessages, emailRecipients, type EmailMessageRow } from '../../db/schema.js';
 import { moveCounters, REFUSED_BY_LIST, type Tally } from './counters.js';
-import { goalsSinceAcceptance } from './goals.js';
+import { goalsSinceAcceptance, holdEndingGoals } from './goals.js';
 import type { Outcome, ProviderEvent } from './providers/contract.js';
 import { addressHash } from './suppressions.js';
 import { tellOutcomes } from './webhook-events.js';
@@ -146,12 +146,13 @@ async function rememberRecipients(tx: Db, written: readonly { before: MessageFac
   if (rows.length > 0) await tx.insert(emailRecipients).values(rows).onConflictDoNothing();
 }
 
-/** Before `lockMessages`, for whoever may write an acceptance: `rememberRecipients` refers to the contacts, which are held before messages, or it and a deletion would wait for each other. */
+/** Before `lockMessages`, for whoever may write an acceptance: `rememberRecipients` refers to the contacts, which are held before messages, or it and a deletion would wait for each other. So are the sendings whose goal is ending. */
 export async function holdRecipients(tx: Db, ids: readonly string[]): Promise<void> {
   if (ids.length === 0) return;
   await tx.execute(sql`
     select 1 from email_contacts where id in (select contact_id from email_messages where id = any(${sql.param([...ids])}::text[]) and sending_kind in (${sql.join(LASTING.map((kind) => sql`${kind}`), sql`, `)}))
     order by id for key share`);
+  await holdEndingGoals(tx, sql`select sending_id from email_messages where id = any(${sql.param([...ids])}::text[])`);
 }
 
 /** Locks, decides and writes. `decide` answers what changes, or null for nothing. */

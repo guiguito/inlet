@@ -7,7 +7,7 @@ import { apiError } from '../../lib/errors.js';
 import type { Principal } from '../access.js';
 import { actorOf } from '../config-databases.js';
 import { recordEmailActivity } from './activity.js';
-import { waveEnd } from './audience.js';
+import { stillThere, waveEnd } from './audience.js';
 import { lockEmailDatabase } from './databases.js';
 import { goalsSinceStart, windowEnd } from './goals.js';
 import { moveSending, type SendingRow } from './sending-states.js';
@@ -53,7 +53,7 @@ export async function nextWave(db: Db, sending: SendingRow, releasing = false): 
   const { id, audienceSize, releasedPlace, version } = sending;
   if (audienceSize === null || version === null || releasedPlace >= audienceSize) return null;
   const { rows: [facts] } = await db.execute<{ left: number; number: number }>(sql`
-    select (select count(*)::int from email_audience where sending_id = ${id} and place > ${releasedPlace} and not held_out) as left,
+    select (select count(*)::int from email_audience where sending_id = ${id} and place > ${releasedPlace} and not held_out and ${stillThere(sql`contact_id`)}) as left,
       (select coalesce(max(number), 0) + 1 from email_waves where sending_id = ${id})::int as number`);
   const { left, number } = facts!;
   const everybody = receiving(sending);
@@ -95,7 +95,7 @@ export async function releaseWave(tx: Db, sending: SendingRow, people: number, b
   if (!(await moveSending(tx, id, ['sending'], { releasedPlace: toPlace, nextWaveAt: null, ...(sending.version?.goal ? { goalUntil: windowEnd(sending.version.goal, createdAt) } : {}) }, eq(emailSendings.releasedPlace, releasedPlace)))) return null;
   const actor = by === null ? { userId: null, credentialId: null } : actorOf(by);
   const { rows: [facts] } = await tx.execute<{ people: number; number: number }>(sql`
-    select (select count(*)::int from email_audience where sending_id = ${id} and place > ${releasedPlace} and place <= ${toPlace} and not held_out) as people,
+    select (select count(*)::int from email_audience where sending_id = ${id} and place > ${releasedPlace} and place <= ${toPlace} and not held_out and ${stillThere(sql`contact_id`)}) as people,
       (select coalesce(max(number), 0) + 1 from email_waves where sending_id = ${id})::int as number`);
   const [wave] = await tx.insert(emailWaves).values({ sendingId: id, number: facts!.number, fromPlace: releasedPlace + 1, toPlace, people: facts!.people, releasedByUserId: actor.userId, releasedByCredentialId: actor.credentialId, createdAt }).returning();
   await recordEmailActivity(tx, { databaseId: sending.emailDatabaseId, kind: 'wave_released', principal: by, subjectId: id, details: { wave: wave!.number, people: wave!.people } });
