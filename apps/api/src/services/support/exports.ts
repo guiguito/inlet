@@ -50,6 +50,8 @@ const columns = {
   timesReopened: c.timesReopened,
   snoozedUntil: c.snoozedUntil,
   snoozedUntilReply: c.snoozedUntilReply,
+  /** Its ID, as `crashGroups`. */
+  snoozedGroup: c.snoozedGroup,
   filteredReason: c.filteredReason,
   filteredAt: c.filteredAt,
   continues: c.continues,

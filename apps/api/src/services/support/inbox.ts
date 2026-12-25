@@ -154,7 +154,7 @@ type Requester = Pick<SupportParticipantRow, 'id' | 'name' | 'email' | 'emailCer
 
 export type ConversationRowView = Pick<
   SupportConversationRow,
-  | 'id' | 'number' | 'subject' | 'state' | 'stateSince' | 'priority' | 'source' | 'sourceLabel' | 'language' | 'appVersion' | 'snoozedUntil' | 'snoozedUntilReply'
+  | 'id' | 'number' | 'subject' | 'state' | 'stateSince' | 'priority' | 'source' | 'sourceLabel' | 'language' | 'appVersion' | 'snoozedUntil' | 'snoozedUntilReply' | 'snoozedGroup'
   | 'awaitingSince' | 'filteredReason' | 'filteredAt' | 'createdAt' | 'lastEntryAt' | 'lastPersonAt' | 'lastRepliedAt' | 'solvedAt'
 > & {
   assignee: { id: string; name: string } | null;
@@ -187,6 +187,7 @@ const rowColumns = (reader: string | null) => ({
   appVersion: c.appVersion,
   snoozedUntil: c.snoozedUntil,
   snoozedUntilReply: c.snoozedUntilReply,
+  snoozedGroup: c.snoozedGroup,
   awaitingSince: c.awaitingSince,
   filteredReason: c.filteredReason,
   filteredAt: c.filteredAt,

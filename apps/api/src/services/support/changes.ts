@@ -1,12 +1,13 @@
-import { and, asc, eq, inArray, isNull, lte, sql, type SQL } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, lte, sql, type SQL } from 'drizzle-orm';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { supportConversations, supportConversationTags, supportTags, type SupportConversationRow } from '../../db/schema.js';
+import { crashGroups, supportConversations, supportConversationTags, supportCrashLinks, supportTags, type SupportConversationRow } from '../../db/schema.js';
 import { ApiError } from '../../lib/errors.js';
 import type { Principal, SupportDatabaseAccess } from '../access.js';
 import { invalidField } from '../email/databases.js';
 import { refuseKey, requireKeyReplies } from './key-replies.js';
 import { tagKey, tagsNamed } from './library.js';
+import { awaitGroup, requireAwaitable } from './links.js';
 import { mayBeAssigned } from './members.js';
 import { announceConversation, announceSelection } from './notices.js';
 import { appendActivity, applyCause, endSnooze, updateConversation, type Actor } from './timeline.js';
@@ -23,7 +24,7 @@ export type ConversationPatch = {
   subject?: string | undefined;
   /** By name. One that does not exist is created as it is used (SU-087). */
   tags?: { add?: string[] | undefined; remove?: string[] | undefined } | undefined;
-  snooze?: { until: string } | { untilReply: true } | null | undefined;
+  snooze?: { until: string } | { untilReply: true } | { crashGroupId: string } | null | undefined;
 };
 export type BulkPatch = Pick<ConversationPatch, 'state' | 'assigneeId' | 'tags' | 'snooze'> & { spam?: true | undefined };
 
@@ -48,8 +49,9 @@ export async function changeTags(tx: Db, conversation: SupportConversationRow, a
 // --- A change by a member or a key --------------------------------------------------------------------
 
 /** What is wrong whatever the conversation. */
-function requireFuture(ctx: AppContext, { snooze }: ConversationPatch): void {
+async function requireSnooze(ctx: AppContext, principal: Principal, { snooze }: ConversationPatch): Promise<void> {
   if (snooze && 'until' in snooze && Date.parse(snooze.until) <= ctx.now()) throw invalidField('snooze.until', 'Choose a time to come.');
+  if (snooze && 'crashGroupId' in snooze) await requireAwaitable(ctx, principal, snooze.crashGroupId);
 }
 
 async function requireAssignable(tx: Db, { database }: SupportDatabaseAccess, { assigneeId }: ConversationPatch): Promise<void> {
@@ -83,9 +85,12 @@ async function applyPatch(tx: Db, conversation: SupportConversationRow, actor: A
   else if (snooze) {
     if (conversation.state === 'solved') throw invalidField('snooze', 'A solved conversation cannot be snoozed. Open it first.');
     const until = 'until' in snooze ? new Date(snooze.until) : null;
-    if (conversation.snoozedUntil?.getTime() === until?.getTime() && conversation.snoozedUntilReply === (until === null)) return given;
-    await updateConversation(tx, conversation, { snoozedUntil: until, snoozedUntilReply: until === null });
-    await appendActivity(tx, conversation, actor, 'snoozed', until ? { until: until.toISOString() } : { untilReply: true });
+    const groupId = 'crashGroupId' in snooze ? snooze.crashGroupId : null;
+    const untilReply = 'untilReply' in snooze;
+    if (conversation.snoozedUntil?.getTime() === until?.getTime() && conversation.snoozedUntilReply === untilReply && conversation.snoozedGroup === groupId) return given;
+    if (groupId) await awaitGroup(tx, conversation.id, groupId);
+    await updateConversation(tx, conversation, { snoozedUntil: until, snoozedUntilReply: untilReply, snoozedGroup: groupId });
+    await appendActivity(tx, conversation, actor, 'snoozed', until ? { until: until.toISOString() } : groupId ? { groupId } : { untilReply });
   }
   return given;
 }
@@ -94,7 +99,7 @@ export async function changeConversation(ctx: AppContext, access: SupportDatabas
   // SU-151: the person reads the subject, and two hundred characters are enough for a link.
   const what = 'change the subject, which the person reads,';
   if (patch.subject !== undefined) refuseKey(access.database, principal, what);
-  requireFuture(ctx, patch);
+  await requireSnooze(ctx, principal, patch);
   await changing(
     ctx,
     access.database.id,
@@ -118,7 +123,7 @@ export const BULK_MAX = 200;
  */
 export async function changeMany(ctx: AppContext, access: SupportDatabaseAccess, principal: Principal, ids: string[], { spam, ...patch }: BulkPatch): Promise<{ changed: number; refused: { id: string; code: string }[] }> {
   if (ids.length > BULK_MAX) throw invalidField('ids', `Choose at most ${BULK_MAX} conversations.`);
-  requireFuture(ctx, patch);
+  await requireSnooze(ctx, principal, patch);
   await requireAssignable(ctx.db, access, patch);
   const actor = conversationActor(principal);
   let changed = 0;
@@ -178,6 +183,47 @@ export const wakeSnoozed = (ctx: AppContext, now: number = ctx.now()): Promise<n
     await applyCause(tx, conversation, 'snooze_ended', INLET);
   });
 
+const isOpen = sql`exists (select 1 from crash_groups g where g.id = ${c.snoozedGroup} and g.state = 'open')`;
+
+/**
+ * SU-015, Crash Reports CR-122: the conversations whose crash group is no longer open, whoever changed or deleted it. The groups
+ * are looked at and never locked, and nothing of Crash Reports knows of this: a report never waits for a conversation.
+ */
+export const wakeForCrashGroups = (ctx: AppContext): Promise<number> =>
+  eachDue(ctx, and(isNotNull(c.snoozedGroup), sql`not ${isOpen}`, isNull(c.mergedInto)), asc(c.lastEntryAt), 'a snooze on a crash group could not be ended', async (tx, conversation) => {
+    const groupId = conversation.snoozedGroup!;
+    const [group] = await tx.select({ state: crashGroups.state }).from(crashGroups).where(eq(crashGroups.id, groupId));
+    // Open again since it was found: it waits on.
+    if (group?.state === 'open') return;
+    await endSnooze(tx, conversation, INLET, { reason: group ? `group_${group.state}` : 'group_deleted', groupId });
+    await applyCause(tx, conversation, 'snooze_ended', INLET);
+    const l = supportCrashLinks;
+    if (group?.state === 'resolved') await tx.update(l).set({ wokenAt: new Date() }).where(and(eq(l.conversationId, conversation.id), eq(l.crashGroupId, groupId)));
+  });
+
+/** CR-028: resolving a group clears `regressed`, so one that is open and has it came back since. */
+const CAME_BACK = sql`(select id from crash_groups where state = 'open' and regressed)`;
+
+/**
+ * SU-012, SU-015: the crash that a conversation had waited for came back. Told once: `woken_at` is taken as it is told, however
+ * many reports follow. Whatever snooze the conversation has by then was decided since, and stays.
+ */
+export const tellRegressions = (ctx: AppContext): Promise<number> => {
+  const l = supportCrashLinks;
+  const due = sql`${c.id} in (select conversation_id from support_crash_links where woken_at is not null and crash_group_id in ${CAME_BACK})`;
+  return eachDue(ctx, and(due, isNull(c.mergedInto)), asc(c.lastEntryAt), 'a regression could not be told to a conversation', async (tx, conversation) => {
+    const told = await tx
+      .update(l)
+      .set({ wokenAt: null })
+      .where(and(eq(l.conversationId, conversation.id), isNotNull(l.wokenAt), sql`${l.crashGroupId} in ${CAME_BACK}`))
+      .returning({ groupId: l.crashGroupId });
+    for (const { groupId } of told) {
+      await appendActivity(tx, conversation, INLET, 'group_regressed', { groupId });
+      await applyCause(tx, conversation, 'group_regressed', INLET);
+    }
+  });
+};
+
 /**
  * SU-019: the days run from the last reply that left, or from when a member made it `waiting` after that:
  * they have just decided to wait. A reply on its way is an answer the person cannot have read, and a
@@ -193,6 +239,7 @@ export const solveSilent = (ctx: AppContext, now: number = ctx.now()): Promise<n
       isNull(c.filteredReason),
       isNull(c.snoozedUntil),
       eq(c.snoozedUntilReply, false),
+      isNull(c.snoozedGroup),
       sql`greatest(${c.lastRepliedAt}, ${c.stateSince}) <= ${new Date(now).toISOString()}::timestamptz - (select d.auto_solve_days * interval '24 hours' from support_databases d where d.id = ${c.supportDatabaseId})`,
       sql`not exists (select 1 from support_entries r where r.conversation_id = ${c.id} and r.kind = 'reply' and r.released_at is null)`,
     ),

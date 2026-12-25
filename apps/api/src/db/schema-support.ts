@@ -216,6 +216,7 @@ export type ReplySituation = {
   assigneeId: string | null;
   snoozedUntil: string | null;
   snoozedUntilReply: boolean;
+  snoozedGroup: string | null;
   awaitingSince: string | null;
 };
 /** SU-082: what taking a reply back restores. `conversationId` tells whether it was merged since; `activities` are the entries the reply wrote; `assign`, whether its author takes a conversation nobody has. */

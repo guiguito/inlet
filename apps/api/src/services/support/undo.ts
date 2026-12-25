@@ -13,6 +13,7 @@ export const situationOf = (row: SupportConversationRow): ReplySituation => ({
   assigneeId: row.assigneeId,
   snoozedUntil: iso(row.snoozedUntil),
   snoozedUntilReply: row.snoozedUntilReply,
+  snoozedGroup: row.snoozedGroup,
   awaitingSince: iso(row.awaitingSince),
 });
 
@@ -60,9 +61,10 @@ export function without(now: ReplySituation, { before, after }: ReplyUndo, { ans
   if (now.assigneeId === after.assigneeId) left.assigneeId = before.assigneeId;
   // One that is solved neither waits nor is snoozed (SU-015, SU-124).
   if (left.state === 'solved') return left;
-  if (!wrote && now.snoozedUntil === after.snoozedUntil && now.snoozedUntilReply === after.snoozedUntilReply) {
+  if (!wrote && now.snoozedUntil === after.snoozedUntil && now.snoozedUntilReply === after.snoozedUntilReply && now.snoozedGroup === after.snoozedGroup) {
     left.snoozedUntil = before.snoozedUntil;
     left.snoozedUntilReply = before.snoozedUntilReply;
+    left.snoozedGroup = before.snoozedGroup;
   }
   // Somebody who solved it since ended the wait there was.
   if (!answered && now.solvedAt === after.solvedAt) left.awaitingSince = earlier(before.awaitingSince, now.awaitingSince);

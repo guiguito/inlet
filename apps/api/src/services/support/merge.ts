@@ -114,7 +114,7 @@ export async function mergeConversation(ctx: AppContext, { database }: SupportDa
       const { awaitingSince, firstRepliedAt, lastRepliedAt, lastPersonAt, latestContext, appVersion, attributes, number } = from;
       const newer = lastPersonAt !== null && (into.lastPersonAt === null || lastPersonAt > into.lastPersonAt);
       // Neither the team's nor anybody's any more: no view, count or reminder may find it.
-      await updateConversation(tx, from, { mergedInto: into.id, state: 'solved', stateSince: new Date(), assigneeId: null, awaitingSince: null, snoozedUntil: null, snoozedUntilReply: false });
+      await updateConversation(tx, from, { mergedInto: into.id, state: 'solved', stateSince: new Date(), assigneeId: null, awaitingSince: null, snoozedUntil: null, snoozedUntilReply: false, snoozedGroup: null });
       await updateConversation(tx, into, {
         ...positions,
         clientEpoch: Math.max(from.clientEpoch, into.clientEpoch) + 1,
@@ -145,7 +145,7 @@ export async function mergeConversation(ctx: AppContext, { database }: SupportDa
 async function openForTeam(tx: Db, into: SupportConversationRow, actor: ReturnType<typeof conversationActor>): Promise<void> {
   await applyCause(tx, into, 'merged_for_team', actor);
   await endSnooze(tx, into, actor);
-  const opened = (of: ReplySituation): ReplySituation => ({ ...of, state: into.state, stateSince: into.stateSince.toISOString(), snoozedUntil: null, snoozedUntilReply: false });
+  const opened = (of: ReplySituation): ReplySituation => ({ ...of, state: into.state, stateSince: into.stateSince.toISOString(), snoozedUntil: null, snoozedUntilReply: false, snoozedGroup: null });
   const e = supportEntries;
   for (const { id, undo } of await tx.select({ id: e.id, undo: e.undo }).from(e).where(and(eq(e.conversationId, into.id), eq(e.kind, 'reply'), isNull(e.releasedAt)))) {
     if (undo?.conversationId === into.id) await keepUndo(tx, id, { ...undo, before: opened(undo.before), after: opened(undo.after) });

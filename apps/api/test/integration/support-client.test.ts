@@ -634,7 +634,7 @@ describe('the client routes of a support database', () => {
         const leaving = await appendEntry(tx, row, { kind: 'reply', author: { kind: 'key', id: 'cred_key' }, authorName: 'LEAVING-AUTHOR', text: 'LEAVING-TEXT', markdown: 'LEAVING-MARKDOWN', leavesAt: new Date(Date.now() + DAY), limit });
         await appendActivity(tx, row, by, 'state_changed', { why: 'ACTIVITY-DETAIL' });
         await tx.insert(supportCrashLinks).values({ conversationId: row.id, supportDatabaseId: s.databaseId, crashDatabaseId: 'cdb_LINKED', crashGroupId: 'cgr_LINKED' });
-        await tx.update(supportConversations).set({ assigneeId: admin!.id, priority: 'urgent', sourceLabel: 'SOURCE-LABEL', snoozedUntil: new Date('2031-01-01'), filteredReason: 'FILTERED-REASON' }).where(eq(supportConversations.id, row.id));
+        await tx.update(supportConversations).set({ assigneeId: admin!.id, priority: 'urgent', sourceLabel: 'SOURCE-LABEL', snoozedUntil: new Date('2031-01-01'), snoozedGroup: 'cgr_LINKED', filteredReason: 'FILTERED-REASON' }).where(eq(supportConversations.id, row.id));
         return [sent.json().id, 'SENT-', 'TAG-', tag!.id, 'merge', 'solved', 'answered', note.id, leaving.id, admin!.id, 'cred_key', 'admin@inlet.test', 'state_changed', 'urgent', '2031', 'snooze', 'assign', 'NOTE-', 'LEAVING-', 'ACTIVITY-', 'SOURCE-', 'FILTERED-', 'IDEMPOTENCY-', 'DRAFT-', 'PROPOSAL-', 'LINKED', key!.id, 'prepared', 'stale'];
       });
       const answers = await everyClientAnswer(s, { secret: participantSecret! }, conversation.id);

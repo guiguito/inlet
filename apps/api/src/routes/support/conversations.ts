@@ -101,6 +101,7 @@ const conversationRowSchema = z.object({
   appVersion: z.string().nullable().describe('Of the latest message that gave one.'),
   snoozedUntil: z.date().nullable(),
   snoozedUntilReply: z.boolean(),
+  snoozedGroup: z.string().nullable().describe('SU-015: the crash group whose resolution it waits for. What it is, `/links` says to who can read it.'),
   awaitingSince: z.date().nullable().describe('SU-124: since when the person waits for an answer.'),
   filteredReason: z.string().nullable().describe('`held`, `spam` or `blocked`; null in the inbox.'),
   filteredAt: z.date().nullable().describe('It is deleted 30 days later.'),
@@ -299,10 +300,10 @@ const bulkChange = {
   assigneeId: z.string().max(64).nullable().optional().describe('SU-014: the user ID of a Creator or Admin of the database; null for nobody. A new conversation becomes `open`.'),
   tags: z.strictObject({ add: tagNames, remove: tagNames }).optional().describe('SU-087: by name, whatever its case. One that does not exist is created. A name in both is added.'),
   snooze: z
-    .union([z.strictObject({ until: z.iso.datetime({ offset: true }) }), z.strictObject({ untilReply: z.literal(true) })])
+    .union([z.strictObject({ until: z.iso.datetime({ offset: true }) }), z.strictObject({ untilReply: z.literal(true) }), z.strictObject({ crashGroupId: z.string().min(1).max(64) })])
     .nullable()
     .optional()
-    .describe('SU-015: until a time to come, or until the person writes, which ends either. Null ends it. Refused for a solved conversation.'),
+    .describe('SU-015: until a time to come, until the person writes, or until a crash group is resolved, ignored or deleted: one that is open, that the conversation is linked to and that you can read. A message of the person ends any of them, and so does null. Refused for a solved conversation.'),
 };
 const something = (patch: object) => Object.values(patch).some((value) => value !== undefined);
 const patchBodySchema = z

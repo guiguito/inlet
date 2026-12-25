@@ -1,12 +1,13 @@
 import { and, asc, eq } from 'drizzle-orm';
 import type { AppContext } from '../../context.js';
+import type { Db } from '../../db/index.js';
 import { crashDatabases, crashGroups, crashReleases, supportCrashLinks } from '../../db/schema.js';
 import { ApiError, apiError } from '../../lib/errors.js';
 import { listAccessibleCrashDatabaseIds, requireCrashDatabase, type Principal, type SupportDatabaseAccess } from '../access.js';
 import { actorOf } from '../config-databases.js';
 import { invalidField } from '../email/databases.js';
 import { groupTitle } from '../identity-links.js';
-import { appendActivity } from './timeline.js';
+import { appendActivity, endSnooze } from './timeline.js';
 import { changing, conversationActor } from './triage.js';
 
 /**
@@ -28,6 +29,8 @@ export type CrashLinkView = { groupId: string; linkedAt: Date } & (
 
 /** One answer whatever is wrong, or whoever links would learn which crash databases and groups exist. */
 const groupNotFound = () => apiError('crash_group_not_found', 'No crash group that you can read in this project has that ID.');
+
+const notAwaitable = () => invalidField('snooze.crashGroupId', 'This is not a crash group that the conversation is linked to and that you can read.');
 
 async function requireReadableGroup(ctx: AppContext, principal: Principal, projectId: string, crashDatabaseId: string, groupId: string): Promise<void> {
   const { database } = await requireCrashDatabase(ctx.db, principal, crashDatabaseId, 'viewer').catch((error: unknown) => {
@@ -56,8 +59,27 @@ export async function unlinkCrashGroup(ctx: AppContext, { database }: SupportDat
   await changing(ctx, database.id, conversationId, async (tx, conversation) => {
     const [gone] = await tx.delete(l).where(and(eq(l.conversationId, conversation.id), eq(l.crashGroupId, groupId))).returning({ groupId: l.crashGroupId });
     if (!gone) throw apiError('crash_group_not_found', 'This conversation is not linked to that crash group.');
-    await appendActivity(tx, conversation, conversationActor(principal), 'crash_unlinked', { groupId });
+    const actor = conversationActor(principal);
+    await appendActivity(tx, conversation, actor, 'crash_unlinked', { groupId });
+    if (conversation.snoozedGroup === groupId) await endSnooze(tx, conversation, actor);
   });
+}
+
+/**
+ * SU-015: whether a conversation may wait for this group, whichever it is: asked before any lock, and once for a selection.
+ * Whoever cannot read it is told what they would be of a group that is not linked, or a refusal would say what state it is in.
+ */
+export async function requireAwaitable(ctx: AppContext, principal: Principal, groupId: string): Promise<void> {
+  const [group] = await ctx.db.select({ crashDatabaseId: g.crashDatabaseId, state: g.state }).from(g).where(eq(g.id, groupId));
+  if (!group || !(await listAccessibleCrashDatabaseIds(ctx.db, principal)).includes(group.crashDatabaseId)) throw notAwaitable();
+  // One that is resolved after this look is found by the next pass (`wakeForCrashGroups`).
+  if (group.state !== 'open') throw invalidField('snooze.crashGroupId', 'That crash group is not open: there is nothing to wait for.');
+}
+
+/** Under the conversation's lock. A new wait begins: a regression from before it is no news. */
+export async function awaitGroup(tx: Db, conversationId: string, groupId: string): Promise<void> {
+  const { rowCount } = await tx.update(l).set({ wokenAt: null }).where(and(eq(l.conversationId, conversationId), eq(l.crashGroupId, groupId)));
+  if (!rowCount) throw notAwaitable();
 }
 
 /** In the order they were linked. `conversationId` is that of `findConversation`, and the caller has checked that they may read it. */

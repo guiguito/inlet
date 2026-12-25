@@ -50,7 +50,7 @@ export type Actor = { kind: 'person'; participantId: string } | { kind: 'user'; 
 export type ConversationActivityKind =
   | 'state_changed' | 'assigned' | 'priority_changed' | 'subject_changed' | 'tag_added' | 'tag_removed'
   | 'snoozed' | 'snooze_ended' | 'filtered' | 'restored' | 'merged'
-  | 'crash_linked' | 'crash_unlinked';
+  | 'crash_linked' | 'crash_unlinked' | 'group_regressed';
 
 type ConversationInsert = typeof supportConversations.$inferInsert;
 type ParticipantInsert = typeof supportParticipants.$inferInsert;
@@ -374,8 +374,8 @@ export async function appendActivity(tx: Db, conversation: SupportConversationRo
 
 /** SU-015: ends the snooze there is, with its activity. `details` says why, when it is not the actor's doing. */
 export async function endSnooze(tx: Db, conversation: SupportConversationRow, actor: Actor, details?: Record<string, unknown>): Promise<void> {
-  if (!conversation.snoozedUntil && !conversation.snoozedUntilReply) return;
-  await updateConversation(tx, conversation, { snoozedUntil: null, snoozedUntilReply: false });
+  if (!conversation.snoozedUntil && !conversation.snoozedUntilReply && !conversation.snoozedGroup) return;
+  await updateConversation(tx, conversation, { snoozedUntil: null, snoozedUntilReply: false, snoozedGroup: null });
   await appendActivity(tx, conversation, actor, 'snooze_ended', details);
 }
 

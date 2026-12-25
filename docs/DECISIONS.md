@@ -8778,3 +8778,13 @@ transaction of the migration, since a pooler shares connections. *Rejected*: lea
 - **A merge joins the links, past ten**, and refuses nothing. For a group both had, `woken_at` keeps the later time, so that what was told stays told.
 - **A link is no entry of the activity log of the database** (SU-134 does not name it): it is in the timeline of its conversation, as a tag is.
 - **`0002` changes two indexes of `0001`**, those of To answer and Snoozed, which must know the third kind of snooze. Stage A would run on the migrated database, without the first of them for its view To answer.
+
+### 38.25 Stage B: waiting for a crash group (SU-015)
+
+- **Two passes of the support worker look at the groups, every 5 seconds, and lock none.** Resolving, ignoring and deleting, by whoever and however, are then one case, and a crash report never waits for a conversation. A group that is resolved and open again within one interval wakes nobody. A regression that is resolved within one is not told.
+- **Who cannot read the crash database cannot snooze on its groups**, linked or not, open or not, in one answer: that of a group that is not linked. *Rejected*: accepting whatever the state, since the conversation would come back within seconds and say that the group was resolved. They still read that a conversation of theirs waits, and why it came back, which SU-015 asks to be written in its timeline.
+- **What waited is told of a regression once, when the wait ended because the group was resolved** (`woken_at`). One whose snooze ended otherwise, by its person, a member or its solving, did not come back for it and is told nothing. Snoozing on the group again forgets the earlier wait.
+- **A regression opens a conversation however long ago it was solved**: SU-013's 30 days are of a message, and the team may open one at any time. Its assignee, if they have left, loses it as at any opening (SU-014). It ends no snooze: one that was set since is a later decision.
+- **A merge keeps the target's own snooze, of this kind as of the others.** The wait of the source ends with it, though its link moves. What the source was to be told of a regression goes to the target.
+- **Taking a reply back restores the wait, also on a group that is resolved by then**, and the next pass ends it. Not on a group unlinked meanwhile: nobody could end that wait where links are shown.
+- **One in Filtered comes back and is told as any other**, as when its time comes: nothing is announced, and it stays in Filtered.
