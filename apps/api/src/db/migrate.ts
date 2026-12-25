@@ -16,6 +16,8 @@ export async function runMigrations(db: Db, log: Log = consoleLog): Promise<void
   // Two that start at once: the migrator reads what is applied before its transaction, so the second would apply it again.
   // The lock is held on a connection of its own, and ends with it.
   await db.transaction(async (lock) => {
+    // It waits idle while the other migrates: a server that ends idle transactions would end the lock with it.
+    await lock.execute(sql`set local idle_in_transaction_session_timeout = 0`);
     await lock.execute(sql`select pg_advisory_xact_lock(hashtext('inlet.migrations'))`);
     await migrate(db, { migrationsFolder, migrationsTable: 'inlet_migrations' });
   });

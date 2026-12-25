@@ -176,6 +176,18 @@ describe('the upgrade to the version with Email', () => {
     }
   });
 
+  it('keeps its lock on a server that ends idle transactions', async () => {
+    await (await recreate(FRESH)).pool.end();
+    await admin.query(`alter database ${FRESH} set idle_in_transaction_session_timeout = '100ms'`);
+    const fresh = createDb(`${SERVER}/${FRESH}`);
+    try {
+      await runMigrations(fresh.db, quiet);
+      expect(await recorded(fresh)).toHaveLength(UPGRADED - 1);
+    } finally {
+      await fresh.pool.end();
+    }
+  });
+
   it('changes nothing when a table stays locked, says what to do, and succeeds afterwards', async () => {
     const before = await catalog(old);
     const other = await old.pool.connect();

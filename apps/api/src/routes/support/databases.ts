@@ -150,7 +150,7 @@ export function supportDatabaseRoutes(ctx: AppContext): FastifyPluginAsyncZod {
           tags,
           summary: 'Rename a support database or change its settings',
           description:
-            'SU-003. Send only what changes. A name takes a Creator or Admin; everything else an Admin of the database or the project. An API key is refused with `insufficient_scope` for the public name, the name shown on key replies, and turning key replies on; it may turn them off. Repeating a setting as it is changes nothing and is never refused. Changes are recorded in the activity, without their texts.',
+            'SU-003. Send only what changes. A name takes a Creator or Admin; everything else an Admin of the database or the project. An API key is refused with `insufficient_scope` for the public name, the name shown on key replies, and turning key replies on; it may turn them off. For an Admin or a key, repeating a setting as it is changes nothing and is not refused; a Creator sends `name` alone. Changes are recorded in the activity, without their texts.',
           params: databaseIdParam,
           body: updateBodySchema,
           response: { 200: supportDatabaseSchema, ...errorsFor(400, 401, 403, 404) },
