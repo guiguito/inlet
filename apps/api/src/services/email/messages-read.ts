@@ -57,7 +57,7 @@ async function waits(ctx: AppContext, database: EmailDatabaseRow, rows: readonly
   const warming = new Map(await Promise.all(connections.map(async ({ id }) => [id, await warmupFull(ctx.db, id, database.timezone)] as const)));
   const passedOver = new Set(await heldSendings(ctx.db, database.id));
   const testing = new Map((await ctx.db.execute<{ id: string; size: number }>(sql`
-    select s.id, s.test_size as size from email_sendings s where s.id = any(${sql.param([...new Set(rows.flatMap(({ state, sendingId }) => (state === 'pending' && sendingId !== null ? [sendingId] : [])))])}::text[]) and ${othersWaitSql}`)).rows.map(({ id, size }) => [id, size]));
+    select s.id, s.test_size as size from email_sendings s where s.id = any(${sql.param([...new Set(rows.flatMap(({ state, sendingId }) => (state === 'pending' && sendingId !== null ? [sendingId] : [])))])}::text[]) and ${othersWaitSql()}`)).rows.map(({ id, size }) => [id, size]));
   const now = new Date();
   const nextDay = dayStart(addDays(today(database, now.getTime()), 1), database.timezone);
   return (row) => {

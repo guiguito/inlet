@@ -49,7 +49,7 @@ export type NextWave = {
 const lastPlace = ({ releasedPlace, testSize, audienceSize }: SendingRow): number => (releasedPlace < testSize ? testSize : (audienceSize ?? 0));
 
 /** Of a sending `s` whose test has no winner: whether somebody is to receive it. Not those of another language than the test's, who have their version, nor those held out. */
-export const othersWaitSql = sql`(s.test_size > 0 and s.winner is null and exists (select 1 from email_audience a where a.sending_id = s.id and a.place > s.test_size and a.variant is null and not a.held_out and ${stillThere(sql`a.contact_id`)}))`;
+export const othersWaitSql = () => sql`(s.test_size > 0 and s.winner is null and exists (select 1 from email_audience a where a.sending_id = s.id and a.place > s.test_size and a.variant is null and not a.held_out and ${stillThere(sql`a.contact_id`)}))`;
 
 /** Everybody drawn who receives something: what a percentage is of. */
 export const receiving = ({ audienceSize, heldOut }: Pick<SendingRow, 'audienceSize' | 'heldOut'>): number => (audienceSize ?? 0) - heldOut;
@@ -65,7 +65,7 @@ export async function nextWave(db: Db, sending: SendingRow, releasing = false): 
   const { rows: [facts] } = await db.execute<{ left: number; number: number; waits: boolean }>(sql`
     select (select count(*)::int from email_audience where sending_id = ${id} and place > ${releasedPlace} and place <= ${lastPlace(sending)} and not held_out and ${stillThere(sql`contact_id`)}) as left,
       (select coalesce(max(number), 0) + 1 from email_waves where sending_id = ${id})::int as number,
-      ${releasedPlace < testSize || winner !== null ? sql`false` : sql`(select ${othersWaitSql} from email_sendings s where s.id = ${id})`} as waits`);
+      ${releasedPlace < testSize || winner !== null ? sql`false` : sql`(select ${othersWaitSql()} from email_sendings s where s.id = ${id})`} as waits`);
   const { left, number, waits } = facts!;
   const everybody = receiving(sending);
   let plan = planOf(version, everybody);

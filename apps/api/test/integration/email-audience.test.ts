@@ -175,12 +175,15 @@ describe('the audience of a sending', () => {
     await addPeople(h.ctx, id, 2, { prefix: 'de', lists: [news], language: 'de', firstName: null });
     await h.ctx.db.execute(sql`insert into email_opt_outs (email_database_id, address_hash, subject, source) select ${id}, address_hash, 'complaint', 'user' from email_contacts where address_normalized = 'none1@example.com'`);
     await h.ctx.db.execute(sql`update email_contacts set marketing_paused_until = now() + interval '1 day' where address_normalized = 'none2@example.com'`);
+    // Of the two who agreed, one receives nothing.
+    await h.ctx.db.execute(sql`update email_contacts set tracking_choice = 'granted' where address_normalized in ('none1@example.com', 'none3@example.com')`);
     const content = { en: edition('News {{company}}', 'Hello {{first_name}}'), fr: edition('Nouvelles', 'Bonjour {{first_name | "vous"}}'), de: edition('', 'Hallo') };
     expect(await count({ listId: news, content, holdoutPercent: 10 })).toEqual({
       recipients: 8, matched: 11,
       leftOut: { suppressed: 1, marketing_paused: 1, not_subscribed: 0, contact_deleted: 0, frequency_cap: 0, held_out: 1 },
       languages: [{ language: 'en', people: 4, edition: 'en' }, { language: 'fr-CA', people: 3, edition: 'fr' }, { language: 'de', people: 2, edition: 'en' }],
       // The French edition has a fallback; German readers get the English one.
+      agreed: { en: 1, 'fr-CA': 0, de: 0 },
       emptyValues: { company: 6, first_name: 2 },
     });
     // A draft of which nothing is written yet, or whose sender has gone, is counted all the same.
