@@ -1020,6 +1020,7 @@ test('an ended session, and somebody else’s, are called what they are, and not
   const notice = page.getByRole('alert').filter({ hasText: 'signed in' });
   await expect(notice).toContainText('Somebody else is signed in now in this browser.');
   await expect(send(page)).toBeDisabled();
+  await expect(page.getByText('Not up to date: somebody else is signed in')).toBeVisible({ timeout: 6_000 });
   await page.waitForTimeout(1_500);
   expect((await viewed(max, s, id)).draft).toBeNull();
   expect(await repliesIn(max, s, id)).toBe(0);
@@ -1223,6 +1224,66 @@ test('a reply is taken back while its answer is slow, and too late is said', asy
   await expect(page.getByText('That reply has left, and can no longer be taken back.')).toBeVisible({ timeout: 20_000 });
   await expect(reply(page)).toHaveValue('', { timeout: 15_000 });
   await expect(timeline(page).locator('[data-kind="reply"]')).toHaveCount(1);
+  await ana.close();
+});
+
+test('the late answer about a first message that was taken back takes neither its text nor the next one', async ({ page, request, browser }) => {
+  const s = await seed(request, 'opening-slow');
+  const ana = await person(browser, s, { userId: 'user_ana', name: 'Ana Ruiz' });
+  await ana.open('Somebody else');
+  await signIn(page);
+  await page.goto(inbox(s));
+  const dialog = page.getByRole('dialog');
+  const subjects = async () => ((await (await request.get(`${s.base}/conversations?view=all`)).json()).conversations as { subject: string }[]).map(({ subject }) => subject);
+  // Every request reaches Inlet at once. Its answer, or a refusal, comes when the test says.
+  const held: ((refused?: boolean) => Promise<void>)[] = [];
+  await page.route(`**${s.base}/conversations`, async (route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    const response = await route.fetch();
+    held.push((refused) => (refused ? route.fulfill({ status: 409, json: { error: { code: 'recipient_unreachable', message: 'A late refusal.' } } }) : route.fulfill({ response })));
+  });
+  const sendAndTakeBack = async (subject: string) => {
+    await dialog.getByRole('button', { name: 'Send', exact: true }).click();
+    await expect(dialog.getByRole('button', { name: 'Sending' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await rowOf(page, subject).getByRole('link').click();
+    await page.getByRole('button', { name: 'Take it back' }).click();
+    await expect(dialog.getByLabel('Message')).toHaveValue('It is ready.');
+  };
+  const textIsThere = async (subject: string) => {
+    await page.waitForTimeout(500);
+    await expect(dialog.getByLabel('Subject')).toHaveValue(subject);
+    await expect(dialog.getByLabel('Message')).toHaveValue('It is ready.');
+    await expect(dialog.getByRole('alert')).toHaveCount(0);
+    expect(await page.evaluate(() => JSON.stringify({ ...sessionStorage }))).toContain('It is ready.');
+    await expect(page).not.toHaveURL(/conversation=/);
+  };
+  await page.getByLabel('View').selectOption('all');
+  await page.getByRole('button', { name: 'Write to somebody' }).click();
+  await dialog.getByLabel('User ID').fill('user_cleo');
+  await dialog.getByLabel('Subject').fill('First');
+  await dialog.getByLabel('Message').fill('It is ready.');
+  await sendAndTakeBack('First');
+  await held[0]!();
+  await textIsThere('First');
+  await sendAndTakeBack('First');
+  await held[1]!(true);
+  await textIsThere('First');
+
+  // Corrected, and on its way when the answers about the two before it come.
+  await sendAndTakeBack('First');
+  await sendAndTakeBack('First');
+  await dialog.getByLabel('Subject').fill('Corrected');
+  await dialog.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect.poll(() => held.length).toBe(5);
+  await held[2]!();
+  await held[3]!(true);
+  await textIsThere('Corrected');
+  await expect(dialog.getByRole('button', { name: 'Sending' })).toBeVisible();
+  await held[4]!();
+  await expect(page.getByRole('heading', { name: 'Corrected' })).toBeVisible();
+  await expect(dialog).toHaveCount(0);
+  expect((await subjects()).toSorted()).toEqual(['Corrected', 'Somebody else']);
   await ana.close();
 });
 

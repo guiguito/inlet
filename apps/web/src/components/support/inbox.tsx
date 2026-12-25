@@ -5,7 +5,7 @@ import { InboxIcon, KeyboardIcon, ListFilterIcon, MessagesSquareIcon, PenLineIco
 import { toast } from 'sonner';
 import { SUPPORT_VIEWS } from '@inlet/shared/support-core';
 import { api } from '@/lib/api';
-import { actAs, inboxApi, isSessionError, type SupportConversationRow } from '@/lib/support-inbox';
+import { actAs, inboxApi, isSessionError, useSessionState, type SupportConversationRow } from '@/lib/support-inbox';
 import { EmptyState } from '@/components/empty-state';
 import { Failed, Pager, usePlace } from '@/components/email/parts';
 import { Button } from '@/components/ui/button';
@@ -44,6 +44,7 @@ export default function InboxPanel({ database, role, members, userId }: SupportP
   const queryClient = useQueryClient();
   // Before the first request: each one says for whom it is.
   actAs(userId);
+  const session = useSessionState();
   useEffect(() => {
     resumeSending(queryClient, userId);
     resumeOpenings(queryClient, { userId, databaseId: database.id });
@@ -380,7 +381,7 @@ export default function InboxPanel({ database, role, members, userId }: SupportP
                   />
                 ) : null}
                 <span aria-live="polite" className="min-w-0 truncate">
-                  {shown.error ? (isSessionError(shown.error) ? 'Not up to date: you are signed out' : 'Not up to date: Inlet does not answer') : shown.isPlaceholderData ? 'Loading' : search ? `Found in ${place}, the latest first` : (ORDER[view] ?? 'Latest first')}
+                  {shown.error ? `Not up to date: ${!isSessionError(shown.error) ? 'Inlet does not answer' : session === 'another' ? 'somebody else is signed in' : 'you are signed out'}` : shown.isPlaceholderData ? 'Loading' : search ? `Found in ${place}, the latest first` : (ORDER[view] ?? 'Latest first')}
                 </span>
               </div>
               <div ref={region} tabIndex={-1} className="flex min-h-0 flex-1 flex-col outline-hidden focus-visible:outline-hidden">

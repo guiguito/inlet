@@ -65,13 +65,14 @@ const isLost = (error: unknown) => !(error instanceof ApiError) || error.status 
 /** Refused before the server looked at the key: whether an earlier try went through stays open. */
 const saysNothing = (error: ApiError) => ['forbidden', 'insufficient_scope', 'support_database_not_found', 'conversation_not_found'].includes(error.code);
 
+/** Null once `isStopped`: an answer or a refusal that comes after that is of something no longer asked about. */
 export async function untilAnswered<T extends object>(ask: () => Promise<T>, { silent = false, onSilent, isStopped }: { silent?: boolean; onSilent: () => void; isStopped: () => boolean }): Promise<{ answer: T } | { error: unknown; unsure: boolean } | null> {
   for (let tries = 0; ; tries += 1) {
     if (isStopped()) return null;
     try {
       const answer = await ask();
       if (typeof answer !== 'object' || answer === null) throw new TypeError('Not an answer of Inlet.');
-      return { answer };
+      return isStopped() ? null : { answer };
     } catch (error) {
       if (isStopped()) return null;
       const waits = isLost(error) || (silent && (isSessionError(error) || (error as ApiError).status === 429));
