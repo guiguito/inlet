@@ -28,6 +28,7 @@ import {
 import type { AppContext } from './context.js';
 import { PLATFORM_CEILING } from './env.js';
 import { ApiError } from './lib/errors.js';
+import { readSessionCookie } from './lib/session.js';
 import { authRoutes } from './routes/auth.js';
 import { clientRoutes } from './routes/client.js';
 import {
@@ -129,10 +130,15 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
       max: PLATFORM_CEILING,
       timeWindow: '1 minute',
       // A project credential identifies a server-to-server integrator better than an
-      // IP does; fall back to the IP for browser clients.
+      // IP does, and a session a member better than the address of their office, where
+      // everybody's inbox asks every four seconds (Customer Support 9.4). Only for the ceiling:
+      // a tighter limit, such as that of signing in, stays of the address, or each session
+      // would allow another ten attempts.
       keyGenerator: (request) => {
         const auth = request.headers.authorization;
-        return auth ? `key:${auth.slice(-16)}` : `ip:${request.ip}`;
+        if (auth) return `key:${auth.slice(-16)}`;
+        const session = request.routeOptions.config.rateLimit === undefined ? readSessionCookie(request) : null;
+        return session ? `session:${session.slice(-16)}` : `ip:${request.ip}`;
       },
     });
   }

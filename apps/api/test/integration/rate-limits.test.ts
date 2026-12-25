@@ -1,4 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { PLATFORM_CEILING } from '../../src/env.js';
+import { ADMIN_EMAIL, ADMIN_PASSWORD } from '../setup/config.js';
 import { createHarness, ids, referenceDefinition, type Harness } from '../setup/harness.js';
 import {
   createDatabase,
@@ -24,6 +26,27 @@ describe('security rate limits', () => {
   });
   afterAll(async () => {
     await h.close();
+  });
+
+  /**
+   * The twenty members of Customer Support 9.4 ask 900 times a minute before anybody opens a second conversation. Counted by
+   * their office's address they were refused, and a new message was seen late (DECISIONS 38.22).
+   */
+  it('counts each signed-in session of its own, and whoever has none by their address', async () => {
+    const office = '203.0.113.20';
+    const signedIn = async () => {
+      const response = await h.app.inject({ method: 'POST', url: '/v1/auth/sign-in', remoteAddress: office, payload: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } });
+      return String(response.headers['set-cookie']).split(';')[0]!;
+    };
+    const left = async (method: 'GET' | 'POST', url: string, cookie?: string) =>
+      Number((await h.app.inject({ method, url, remoteAddress: office, headers: cookie ? { cookie } : {}, ...(method === 'POST' ? { payload: { email: ADMIN_EMAIL, password: 'a-wrong-password' } } : {}) })).headers['x-ratelimit-remaining']);
+    const [one, two] = [await signedIn(), await signedIn()];
+    expect([await left('GET', '/v1/auth/me', one), await left('GET', '/v1/auth/me', one), await left('GET', '/v1/auth/me', two)]).toEqual([PLATFORM_CEILING - 1, PLATFORM_CEILING - 2, PLATFORM_CEILING - 1]);
+    // A cookie Inlet did not sign is nobody's, so that making them up gives nothing.
+    expect([await left('GET', '/v1/auth/me'), await left('GET', '/v1/auth/me', 'inlet_session=made.up'), await left('GET', '/v1/auth/me', 'inlet_session=an.other')]).toEqual([PLATFORM_CEILING - 1, PLATFORM_CEILING - 2, PLATFORM_CEILING - 3]);
+    // Nor is a session a way around a tighter limit, or each sign-in would allow ten more.
+    const attempts = await left('POST', '/v1/auth/sign-in');
+    expect(await left('POST', '/v1/auth/sign-in', one)).toBe(attempts - 1);
   });
 
   it('throttles repeated sign-in attempts', async () => {

@@ -386,7 +386,8 @@ fifteen minutes; intent creation and finalization sixty an hour; uploads a hundr
 twenty an hour; form retrieval six hundred per five minutes; with a global thousand a
 minute ceiling. The key is the project credential when one is present and the IP
 otherwise, because a credential identifies a server-to-server integrator better than a
-shared address does.
+shared address does. The ceiling alone counts a signed-in session of its own (§38.22): a team shares
+the address of its office. A tighter limit stays of the address, or each sign-in would allow ten more.
 
 A single test-only environment variable can disable them, and `loadEnv` throws if it is
 set outside `NODE_ENV=test`, so the product guarantee holds in production. One
