@@ -36,7 +36,7 @@ Those of `support-release-13.md`, with these:
 
 Recorded in `docs/DECISIONS.md` section 38 by the task that carries them out.
 
-- **Conversations from submissions wait for stage C (SU-070, SU-071).** Such a requester has a claimed user ID and an address, and stage B has no way to answer either: `requireReachable` refuses the reply. A rule would fill the inbox with people nobody can answer. They become piece C6. *The owner is asked to confirm this one.*
+- **Conversations from submissions wait for stage C (SU-070, SU-071).** Such a requester has a claimed user ID and an address, and stage B has no way to answer either: `requireReachable` refuses the reply. A rule would fill the inbox with people nobody can answer. They become piece C6. The owner agreed on December 25, 2026.
 - **A pass looks, crash groups do not call.** Every 5 seconds the worker reads the conversations that wait for a group and the state of that group. Resolving by member, key or MCP, ignoring, deleting a group, a database or a project are then one case, and no crash transaction ever locks a conversation. Cost: up to 5 seconds, and a group resolved and reopened within them wakes nobody.
 - **A link has no foreign key to the group.** With one, whoever writes a conversation would wait for a group being deleted. A link whose group is gone is shown as "a crash group that was deleted" and may be removed.
 - **Who cannot read the crash database sees that a link exists, and not what to:** "a crash group you cannot open".

@@ -115,7 +115,7 @@ Recorded in `docs/DECISIONS.md` section 38 by the task that carries them out. An
 | 21 | Verification of stage A | all | |
 | **B** | **Context and links**: tasks in `support-release-13-b.md` | A | |
 | B1 | Context panel: other conversations, crash groups, submissions, profile, contact, received configuration (SU-100 to SU-103) | | |
-| B2 | Conversations from a submission, submission rules (SU-070, SU-071), links and the snooze on a crash group (SU-072, SU-015) | | |
+| B2 | Links and the snooze on a crash group (SU-072, SU-015) | | |
 | B3 | Links back from the profile, contact, submission and crash report (SU-104), with their screens and tools | | |
 | **C** | **The email channel** | A | |
 | C1 | Receiving: `receive` on the SES and Resend adapters, receiving domains (EM-247, EM-289, EM-297), stored events (SU-051, SU-054) | | |
@@ -123,7 +123,7 @@ Recorded in `docs/DECISIONS.md` section 38 by the task that carries them out. An
 | C3 | Inbound: verdicts, threading, participants, quoted text, HTML, files, automatic mail, spam, attaching to a user ID (SU-055 to SU-064, the email half of SU-032 and SU-064) | | |
 | C4 | Outbound: deliveries, delay, reply addresses, bounces, signatures, acknowledgement, the restore hold (SU-061, SU-065 to SU-069, SU-083) | | |
 | C5 | Replies to Email's messages (SU-075), its screens and tools | | |
-| C6 | Conversations from a submission, submission rules (SU-070, SU-071): proposed to move here from B2, since only email can answer them | | |
+| C6 | Conversations from a submission, submission rules (SU-070, SU-071), moved here from B2: only email can answer them (owner, December 25, 2026) | | |
 | **D** | **Figures, ratings and webhooks** | A; C for the email rating | |
 | D1 | Measures, Reports, reply target and Late (SU-120 to SU-124) | | |
 | D2 | Ratings and the public page (SU-125) | | |
