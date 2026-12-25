@@ -536,6 +536,69 @@ test('the focus goes to the heading of the part when what had it is gone', async
   await ana.close();
 });
 
+test('a part whose next question fails says so, whether or not it had something', async ({ page, request, browser }) => {
+  test.setTimeout(120_000);
+  const s = await seed(request, 'next-fails');
+  const app = await make(request, s, 'crash', 'Shop app');
+  const ana = await person(browser, s, { name: 'Ana Ruiz' });
+  const { id } = await ana.open('It closes', { sessionId: randomUUID() });
+  await signIn(page);
+  let fails = false;
+  await page.route('**/context/crashes*', (route) => (fails ? route.fulfill({ status: 500, json: { error: { code: 'internal_error', message: 'Inlet failed.' } } }) : route.continue()));
+  await page.goto(inbox(s, `&conversation=${id}`));
+  await expect(part(page, 'This conversation')).toBeVisible();
+  await expect(part(page, 'Crashes')).toHaveCount(0);
+
+  // It crashed, was opened again, and they write from there.
+  const again = async (type: string) => {
+    const sessionId = randomUUID();
+    await crash(request, s, app, type, { sessionId });
+    fails = true;
+    await ana.say(id, `It closed again: ${type}`, { sessionId });
+  };
+  await again('FirstError');
+  await expect(part(page, 'Crashes')).toContainText('This could not be read.', { timeout: SLOW });
+  fails = false;
+  await part(page, 'Crashes').getByRole('button', { name: /^Try again/ }).click();
+  await expect(part(page, 'Crashes')).toContainText('FirstError');
+
+  await again('SecondError');
+  await expect(part(page, 'Crashes').getByRole('alert')).toContainText('What is shown is from before.', { timeout: SLOW });
+  await expect(part(page, 'Crashes')).toContainText('FirstError');
+  fails = false;
+  await part(page, 'Crashes').getByRole('button', { name: /^Try again/ }).click();
+  await expect(part(page, 'Crashes')).toContainText('SecondError');
+  await expect(part(page, 'Crashes').getByRole('alert')).toHaveCount(0);
+  await ana.close();
+});
+
+test('a late part with nothing goes, and a focus that had left the panel is not taken back', async ({ page, request, browser }) => {
+  test.setTimeout(120_000);
+  const s = await seed(request, 'left');
+  const app = await make(request, s, 'crash', 'Shop app');
+  const groupId = await crash(request, s, app, 'OneError');
+  const ana = await person(browser, s, { userId: 'user_ana', name: 'Ana Ruiz' });
+  const { id } = await ana.open('A question');
+  await link(request, s, id, app, groupId);
+  await signIn(page);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route('**/context/submissions*', async (route) => (await held, route.continue()));
+  await page.goto(inbox(s, `&conversation=${id}`));
+  await expect(part(page, 'Submissions')).toContainText('No answer yet.', { timeout: SLOW });
+  release();
+  await expect(part(page, 'Submissions')).toHaveCount(0);
+  await expect(about(page)).not.toContainText('Nothing found');
+
+  const remove = part(page, 'Linked crashes').getByRole('button', { name: /^Remove the link/ });
+  await remove.focus();
+  await remove.evaluate((button: HTMLElement) => button.blur());
+  expect((await request.delete(`${s.base}/conversations/${id}/links/${groupId}`)).status()).toBe(204);
+  await expect(part(page, 'Linked crashes')).toHaveCount(0, { timeout: SLOW });
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+  await ana.close();
+});
+
 test('a country that fails keeps the form and the last answer, and a link that cannot be asked for says so', async ({ page, request, browser }) => {
   const s = await seed(request, 'fails');
   const app = await make(request, s, 'crash', 'Shop app');

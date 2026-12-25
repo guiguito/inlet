@@ -29,10 +29,10 @@ const SURE = { verified: 'verified', vouched: 'given by your backend', claimed: 
 /** SU-103: an ID or an address, and how sure it is, on one line. */
 const Known = ({ label, hidden = false, sure, children }: { label: string; hidden?: boolean; sure: keyof typeof SURE | null; children: ReactNode }) => (
   <div>
-    <dt className={hidden ? 'sr-only' : 'me-1 inline text-muted-foreground'}>{label}</dt>
+    <dt className={hidden ? 'sr-only' : 'inline text-muted-foreground'}>{label}</dt>{' '}
     <dd className="inline">
-      <bdi>{children}</bdi>
-      {sure ? <span className={cn('ms-1.5', sure === 'claimed' && 'font-semibold')}>{SURE[sure]}</span> : null}
+      <bdi>{children}</bdi>{' '}
+      {sure ? <span className={cn(sure === 'claimed' && 'font-semibold')}>{SURE[sure]}</span> : null}
     </dd>
   </div>
 );
@@ -42,7 +42,7 @@ const systemOf = (context: SupportContext | null) => [context?.os?.name, context
 const PLATFORMS: Record<string, string> = { ios: 'iOS', android: 'Android', macos: 'macOS', windows: 'Windows', linux: 'Linux', web: 'Web' };
 const SOURCES = { app: 'The app', team: 'Your team wrote first', backend: 'Added by your backend' } as const;
 
-/** How long the panel waits for its slowest part before it draws those after it. The API gives each a second. */
+/** How long the panel waits for its slowest part before it draws those after it. Of the API, only the usage has a limit, of a second. */
 const PATIENCE_MS = 1_500;
 
 type Props = { databaseId: string; conversation: SupportConversation; editable: boolean };

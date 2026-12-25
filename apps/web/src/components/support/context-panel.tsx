@@ -75,45 +75,57 @@ export function useFocusKept(box: RefObject<HTMLElement | null>): void {
       const headings = [...root.querySelectorAll<HTMLElement>('[data-part] h3')];
       (headings.find((heading) => heading.closest<HTMLElement>('[data-part]')!.dataset.part === part) ?? headings[0])?.focus({ preventScroll: true });
     });
+    // Left for something else, or for nothing: what goes afterwards takes no focus. An element that is taken off is left too, and is not there any more.
+    const leave = ({ target }: FocusEvent) =>
+      queueMicrotask(() => {
+        if (last?.element === target && last.element.isConnected && document.activeElement !== target) last = null;
+      });
     root.addEventListener('focusin', note);
+    root.addEventListener('focusout', leave);
     observer.observe(root, { childList: true, subtree: true });
     return () => {
       root.removeEventListener('focusin', note);
+      root.removeEventListener('focusout', leave);
       observer.disconnect();
     };
   }, []);
 }
 
 /**
- * A part among the others. One with nothing is not there. One that failed, or that came after the others were drawn (`late`),
+ * A part among the others. One with nothing is not there, unless the reader asked for it again. One that failed, or that came after the others were drawn (`late`),
  * has a line of one height in its place, and opens when it is asked to: nothing moves under a pointer by itself.
  */
 export function Slot<Data>({ title, read, late, opened, onOpen, has, children }: { title: string; read: Read<Data>; late: boolean; opened: boolean; onOpen: () => void; has: (data: Data) => boolean; children: (data: Data) => ReactNode }) {
-  const hadLine = useRef(false);
   const session = useSessionState();
   const { data, error, isFetching } = read;
   const something = data !== undefined && has(data);
-  if (data !== undefined && (opened || !late)) {
-    if (something)
-      return (
-        <Section title={title}>
-          {children(data)}
-          {error && session === 'here' ? (
-            <div role="alert" className="flex items-center justify-between gap-2 rounded-md border bg-rail px-2.5 py-1.5 text-xs">
-              <span>The last time this was asked, it could not be read. What is shown is from before.</span>
-              <Button variant="outline" size="sm" className="h-7 px-2" aria-label={`Try again: ${title}`} onClick={() => void read.again()}>
-                Try again
-              </Button>
-            </div>
-          ) : null}
-        </Section>
-      );
-    if (!hadLine.current) return null;
-  }
+  if (something && (opened || !late))
+    return (
+      <Section title={title}>
+        {children(data)}
+        {error && session === 'here' ? (
+          <div role="alert" className="flex items-center justify-between gap-2 rounded-md border bg-rail px-2.5 py-1.5 text-xs">
+            <span>The last time this was asked, it could not be read. What is shown is from before.</span>
+            <Button variant="outline" size="sm" className="h-7 px-2" aria-label={`Try again: ${title}`} onClick={() => void read.again()}>
+              Try again
+            </Button>
+          </div>
+        ) : null}
+      </Section>
+    );
   // Said once, over the page. The panel asks again when the session is back.
-  if (data === undefined && isSessionError(error) && session !== 'here') return null;
-  hadLine.current = true;
-  const [words, action] = data !== undefined ? (something ? ['Found after the rest.', 'Show'] : ['Nothing found.', null]) : error ? ['This could not be read.', 'Try again'] : opened && isFetching ? ['Asked again. No answer yet.', 'Try again'] : ['No answer yet.', 'Try again'];
+  if (!something && error && session !== 'here') return null;
+  // An answer from before says nothing of the question that failed since: another session may have a crash.
+  if (data !== undefined && !something && !error && !opened) return null;
+  const [words, action] = something
+    ? ['Found after the rest.', 'Show']
+    : error
+      ? ['This could not be read.', 'Try again']
+      : opened && isFetching
+        ? ['Asked again. No answer yet.', 'Try again']
+        : data !== undefined
+          ? ['Nothing found.', null]
+          : ['No answer yet.', 'Try again'];
   return (
     <section aria-label={title} data-part={title} className="flex min-h-18 items-center justify-between gap-2 border-t px-4 py-3">
       <div className="min-w-0">
