@@ -103,7 +103,7 @@ export async function requestConfirmation(tx: Db, { database, contact, list, pro
   await changeMessages(tx, waiting.map((message) => message.id), (message) => (message.state === 'pending' ? cancelation(message, 'asked_again') : null));
   await tx.insert(emailConfirmations).values({
     contactId: contact.id, listId: list.id, messageId: id, secretHash: sha256(confirmSecret(database, id)), expiresAt: new Date(Date.now() + LINK_DAYS * DAY),
-    source: proof.source, placement: proof.placement ?? null, wordingVersion: proof.wordingVersion ?? null, wording: proof.wording ?? null, language: proof.language ?? null, pageAddress: proof.pageAddress ?? null,
+    source: proof.source, placement: proof.placement ?? null, wordingVersion: proof.wordingVersion ?? null, wording: proof.wording ?? null, language: proof.language ?? null, pageAddress: proof.pageAddress ?? null, trackingWording: proof.trackingWording ?? null,
   });
   // Of one that waits, once it is released.
   if (returning && byAnother && state !== 'pending') await tx.update(emailSubscriptions).set({ reconfirmationAt: new Date() }).where(subscription);
@@ -154,7 +154,7 @@ async function confirmationVersion(ctx: AppContext, tx: Db, database: EmailDatab
 /** The content version of Inlet's own words, for a message of a list. */
 export async function ownVersion(ctx: AppContext, tx: Db, database: EmailDatabaseRow, input: FreezeInput): Promise<string> {
   const { sender, brand } = await compileContext(ctx, tx, database, {}, input);
-  const key = canonicalJson([database.id, input.sendingKind, input.sendingId, database.defaultLanguage, RENDERER_VERSION, sender, brand]);
+  const key = canonicalJson([database.id, input.sendingKind, input.sendingId, database.defaultLanguage, RENDERER_VERSION, sender, brand, sha256(canonicalJson(input.content))]);
   const known = own.get(key);
   if (known) return known;
   const id = await freezeContent(ctx, tx, database, input);

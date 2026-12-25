@@ -8,14 +8,17 @@ import { html, say, type Html, type Page } from './page.js';
 
 export type Look = { language: WordsLanguage; words: Words; brand: Brand };
 
-const act = (name: string) => html`<input type="hidden" name="act" value="${name}">`;
+export const act = (name: string) => html`<input type="hidden" name="act" value="${name}">`;
 const button = (name: string, label: string, options: { quiet?: boolean; more?: Html } = {}): Html =>
   html`<form method="post" class="wide">${act(name)}${options.more ?? null}<button type="submit"${options.quiet ? html` class="quiet"` : null}>${label}</button></form>`;
 
 /** The lists as a sentence names them: "A, B et C". */
 export const namesOf = (lists: readonly EmailListRow[], database: EmailDatabaseRow, language: string): string => formatList(lists.map((list) => listWords(database, list, language).name), language);
 
-const page = ({ language, brand }: Look, title: string, body: Html, more: Partial<Page> = {}): Page => ({ language, brand, title, body: html`<h1>${title}</h1>
+/** The language of the team's words where the page speaks another: a screen reader then says them in theirs. */
+export const spokenIn = (look: Look, language: string): Html | null => (language.split('-')[0] === look.language ? null : html` lang="${language}" dir="${languageDirection(language)}"`);
+
+export const page = ({ language, brand }: Look, title: string, body: Html, more: Partial<Page> = {}, spoken: Html | null = null): Page => ({ language, brand, title, body: html`<h1${spoken}>${title}</h1>
 ${body}`, ...more });
 
 export const problem = (look: Look, which: 'invalidLink' | 'notFound' | 'failed', status: number): Page =>
@@ -27,7 +30,7 @@ export const plainMessage = (look: Look, { subject, text }: { subject: string; t
 <p class="text">${text}</p></div>` });
 
 /** How long to wait: a minute, or as many as it takes. */
-const waiting = ({ words: { errors }, language }: Look, seconds: number): string => (seconds <= 60 ? errors.tooManyBody : fillWords(errors.tooManyWait, { time: formatMinutes(Math.ceil(seconds / 60), language) }));
+export const waiting = ({ words: { errors }, language }: Look, seconds: number): string => (seconds <= 60 ? errors.tooManyBody : fillWords(errors.tooManyWait, { time: formatMinutes(Math.ceil(seconds / 60), language) }));
 export const tooMany = (look: Look, seconds: number): Page => page(look, look.words.errors.tooManyTitle, html`<p>${waiting(look, seconds)}</p>`, { status: 429 });
 
 // --- Unsubscribing ------------------------------------------------------------------------
@@ -93,8 +96,7 @@ ${button('leave', p.leaveAllButton, { quiet: true })}`;
   const row = ({ list, state }: ShownList) => {
     const own = listWords(database, list, language);
     const on = state === 'subscribed';
-    // The team's words may be in another language than the page's: a screen reader then says them in theirs.
-    const as = own.language.split('-')[0] === language ? null : html` lang="${own.language}" dir="${languageDirection(own.language)}"`;
+    const as = spokenIn(look, own.language);
     return html`<label class="choice"><input type="checkbox" name="list.${list.id}" value="1"${on ? html` checked` : null}><span><b${as}>${own.name}</b>${was(`list.${list.id}`, on ? '1' : '0')}
 ${own.description ? html`<small${as}>${own.description}</small>` : null}${state === 'pending' ? html`<small>${p.pending}</small>` : null}${on && !list.public ? html`<small>${p.leaveOnly}</small>` : null}</span></label>`;
   };
@@ -124,9 +126,11 @@ ${lists.length === 0 ? null : html`<fieldset><legend>${p.listsTitle}</legend><di
 
 // --- Confirming -----------------------------------------------------------------------------
 
-export const confirming = (look: Look, state: 'open' | 'expired' | 'confirmed' | 'over' | 'asked', list: string, preferences: string | null): Page => {
+export const confirming = (look: Look, state: 'open' | 'expired' | 'confirmed' | 'over' | 'asked', list: string, preferences: string | null, asked: { trackingWording: string | null; language: string | null } = { trackingWording: null, language: null }): Page => {
   const { confirmationPage: c, preferencesPage: p, unsubscribePage: u } = look.words;
   if (state === 'open') return page(look, c.title, html`<p>${say(c.body, { list })}</p>
+${asked.trackingWording === null ? null : html`<p>${c.alsoAgreed}</p>
+<p class="text"${spokenIn(look, asked.language ?? look.language)}>${asked.trackingWording}</p>`}
 ${button('confirm', c.button)}`);
   if (state === 'confirmed') return page(look, c.doneTitle, html`<p>${say(c.doneBody, { list })}</p>
 ${preferences ? html`<p class="end"><a href="${preferences}">${u.managePreferences}</a></p>` : null}`);

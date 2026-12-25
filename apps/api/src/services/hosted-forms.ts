@@ -398,7 +398,7 @@ export async function hostedFormPublicView(
  * all-or-nothing cases, where it can express the same thing, for the benefit of
  * anything old enough not to read CSP.
  */
-export function frameHeaders(hosted: HostedFormRow): Record<string, string> {
+export function frameHeaders(hosted: Pick<HostedFormRow, 'embedding' | 'allowedOrigins'>): Record<string, string> {
   // Inlet's own origin is always allowed, in every mode. The management interface
   // previews the real page in a frame (FR-152), and an operator choosing "nowhere"
   // means nowhere else, not nowhere including their own settings page.

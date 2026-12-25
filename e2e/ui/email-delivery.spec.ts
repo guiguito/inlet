@@ -397,7 +397,7 @@ test('the link domain: what to create and forward, what is wrong, and used once 
   await card.getByRole('button', { name: 'Save' }).click();
   await expect(card).toContainText(`${E2E.linkDomain} is not used yet`);
   await expect(card).toContainText('could not be reached over HTTPS');
-  await expect(card).toContainText('/e/ and /m/');
+  await expect(card).toContainText('/e/, /m/, and /n/');
   await expect(card.getByRole('button', { name: 'Copy the name of the link domain record' })).toBeVisible();
 
   // The operator's proxy, which passes the Host header on.

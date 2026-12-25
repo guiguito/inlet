@@ -76,6 +76,7 @@ import { emailProviderEventRoutes } from './routes/email/provider-events.js';
 import { emailWebhookRoutes } from './routes/email/webhooks.js';
 import { emailReportRoutes } from './routes/email/reports.js';
 import { emailDeliverabilityRoutes } from './routes/email/deliverability.js';
+import { newsletterRoutes } from './public-email/newsletter-routes.js';
 import { publicEmailRoutes } from './public-email/routes.js';
 import { linkDomainAnswerRoute, onlyLinksOnLinkDomains } from './public-email/link-domain.js';
 import { LINK_PATHS } from './services/email/link-domain.js';
@@ -273,6 +274,8 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
   await app.register(publicMediaRoute(ctx));
   // The pages and the tracked links that messages lead to (EM-035, EM-040 to EM-046, EM-250 to EM-255).
   await app.register(publicEmailRoutes(ctx));
+  // Newsletters: the subscribe page and its embed (EM-461, EM-462).
+  await app.register(newsletterRoutes(ctx));
   await app.register(linkDomainAnswerRoute(ctx));
   await registerSpa(app, ctx);
 

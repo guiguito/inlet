@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { eq } from 'drizzle-orm';
-import { DEFAULT_BRAND, fillWords, wordsFor } from '@inlet/shared/email';
+import { fillWords, wordsFor } from '@inlet/shared/email';
 import type { AppContext } from '../context.js';
 import { emailLists, type EmailDatabaseRow, type EmailListRow } from '../db/schema.js';
 import { createAddressCeiling } from '../lib/address-ceiling.js';
@@ -20,6 +20,7 @@ import {
   askAgain, asksBack, confirm, giveReason, hasLeft, leave, leaveAll, leavesList, listOf, listsConfirmed, mayReturn, NOBODY, NotAccepted, onlyLeaves, openConfirmation, openLink, savePreferences, shownLists, undoLeaving, type OpenConfirmation, type OpenLink,
 } from './acts.js';
 import { guarded, send } from './page.js';
+import { plainLook, readForm, takeAnyBody, wantedLanguage } from './requests.js';
 import * as views from './views.js';
 import { openWebVersion, sendWebVersion } from './web-version.js';
 
@@ -36,7 +37,6 @@ import { openWebVersion, sendWebVersion } from './web-version.js';
 
 /** A one-click `POST` holds two words, the largest form a line for each of a thousand lists. */
 const BODY_LIMIT = 256 * 1024;
-const CONTENT_TYPE = /^[\w!#$%&'*+.^`|~-]+\/[\w!#$%&'*+.^`|~-]+\s*(;|$)/;
 /** How often in an hour one link may take back an unsubscribe, join a list or agree to tracking. Leaving and refusing are never counted. */
 const RETURNS_PER_HOUR = 10;
 /** What the consent records say of the wording: Inlet's own words, and their edition. */
@@ -46,21 +46,6 @@ const WORDING_VERSION = 'inlet-1';
 const PIXEL = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
 
 type TokenRequest = FastifyRequest<{ Params: { token: string } }>;
-
-/** Both encodings of a form (EM-041), or nothing: an unsubscribe whose body cannot be read is still one. */
-async function readForm(request: FastifyRequest): Promise<URLSearchParams> {
-  const fields = new URLSearchParams();
-  if (!Buffer.isBuffer(request.body) || request.body.length === 0) return fields;
-  try {
-    const form = await new Response(new Uint8Array(request.body), { headers: { 'content-type': request.headers['content-type'] ?? 'application/x-www-form-urlencoded' } }).formData();
-    for (const [name, value] of form) if (typeof value === 'string') fields.append(name, value);
-  } catch {
-    // Not a form.
-  }
-  return fields;
-}
-
-const wantedLanguage = (request: FastifyRequest): string | null => request.headers['accept-language']?.split(/[,;]/)[0]?.trim().slice(0, 35) ?? null;
 
 export function publicEmailRoutes(ctx: AppContext): FastifyPluginAsync {
   const limits = !ctx.env.INLET_DISABLE_RATE_LIMITS;
@@ -79,9 +64,6 @@ export function publicEmailRoutes(ctx: AppContext): FastifyPluginAsync {
     returns.add(key, 1, now);
     return null;
   }
-
-  /** Inlet's look and the reader's browser, while nobody is known. */
-  const plainLook = (request: FastifyRequest): views.Look => ({ ...wordsFor(wantedLanguage(request)), brand: { ...DEFAULT_BRAND, name: 'Email' } });
 
   const tooMany = (request: FastifyRequest, reply: FastifyReply, wait: number, look: views.Look = plainLook(request)) => send(reply.header('retry-after', String(wait)), views.tooMany(look, wait));
 
@@ -134,13 +116,7 @@ export function publicEmailRoutes(ctx: AppContext): FastifyPluginAsync {
   const REASONS: readonly UnsubscribeReason[] = ['too_many', 'not_relevant', 'never_signed_up', 'other'];
 
   return async (app: FastifyInstance) => {
-    // Any body is taken as it comes: a mail client may send either encoding of a form, or name none (EM-041).
-    app.removeAllContentTypeParsers();
-    app.addContentTypeParser('*', { parseAs: 'buffer', bodyLimit: BODY_LIMIT }, (_request, body, done) => done(null, body));
-    // Fastify refuses a type it cannot read before any parser sees it.
-    app.addHook('onRequest', async ({ raw: { headers } }) => {
-      if (headers['content-type'] !== undefined && !CONTENT_TYPE.test(headers['content-type'])) delete headers['content-type'];
-    });
+    takeAnyBody(app, BODY_LIMIT);
     app.setErrorHandler((error: Error & { statusCode?: number; code?: unknown }, request, reply) => {
       if (error.code === 'email_database_not_found') return invalid(request, reply);
       const status = error.statusCode && error.statusCode >= 400 && error.statusCode < 500 ? error.statusCode : 500;
@@ -266,7 +242,7 @@ export function publicEmailRoutes(ctx: AppContext): FastifyPluginAsync {
       const look = await lookOf(request, database, contact.language ?? open.confirmation.language, list);
       const subject = { contactId: contact.id, addressHash: addressHash(database, { key: contact.addressNormalized }), listId: list.id, sendingId: list.id, messageId: open.confirmation.messageId, test: false };
       const preferences = state === 'confirmed' ? emailPublicUrl(ctx, database, linkPath('preferences', writeLinkToken(database, 'preferences', subject))) : null;
-      return send(reply, views.confirming(look, state, views.namesOf(await listsConfirmed(ctx.db, open, state === 'confirmed'), database, look.language), preferences));
+      return send(reply, views.confirming(look, state, views.namesOf(await listsConfirmed(ctx.db, open, state === 'confirmed'), database, look.language), preferences, open.confirmation));
     }
 
     app.get('/e/c/:token', counted, async (request: TokenRequest, reply) => {

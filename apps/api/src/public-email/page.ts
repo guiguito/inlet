@@ -80,15 +80,25 @@ export type Page = {
   brand: Brand;
   title: string;
   body: Html;
+  /** More of the sheet, for the pages of newsletters. */
+  css?: string;
+  /** Search engines may list it (EM-469). No page with a token in its address. */
+  index?: boolean;
+  /** Who may frame it, as `frameHeaders` says: it is then laid out for a frame, without its header and its card. */
+  frame?: Record<string, string>;
+  /** The one script of a page, allowed by its hash. The page works without it. */
+  script?: string;
 };
+
+const hashOf = (text: string): string => `'sha256-${createHash('sha256').update(text).digest('base64')}'`;
 
 /**
  * Sent with everything that keeps a page with a token in its address to itself: never stored, listed, framed or
  * named to another site, and able to load only its own style and the logo of its brand.
  */
 export function send(reply: FastifyReply, page: Page): FastifyReply {
-  const { brand, language, title } = page;
-  const sheet = style(brand);
+  const { brand, language, title, index = false, frame, script } = page;
+  const sheet = style(brand) + (page.css ?? '');
   const logo = brand.logo ? new URL(brand.logo.url).origin : null;
   const icon = brand.icon ? new URL(brand.icon).origin : null;
   const images = [...new Set([logo, icon].filter((one) => one !== null))].join(' ');
@@ -97,8 +107,7 @@ export function send(reply: FastifyReply, page: Page): FastifyReply {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="robots" content="noindex,nofollow">
-<meta name="referrer" content="no-referrer">
+${index ? null : new Html('<meta name="robots" content="noindex,nofollow">\n')}<meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="light dark">
 <title>${title} · ${brand.name}</title>
 ${brand.icon ? html`<link rel="icon" href="${brand.icon}">` : html`<link rel="icon" href="data:,">`}
@@ -106,18 +115,25 @@ ${brand.icon ? html`<link rel="icon" href="${brand.icon}">` : html`<link rel="ic
 </head>
 <body>
 <div class="page">
-<header>${brand.logo ? html`<img src="${brand.logo.url}" alt="${brand.logo.alt || brand.name}">` : html`<bdi>${brand.name}</bdi>`}</header>
-<main>
+${frame ? null : html`<header>${brand.logo ? html`<img src="${brand.logo.url}" alt="${brand.logo.alt || brand.name}">` : html`<bdi>${brand.name}</bdi>`}</header>
+`}<main>
 ${page.body}
 </main>
 </div>
-</body>
+${script ? html`<script>${new Html(script)}</script>
+` : null}</body>
 </html>
 `;
-  return guarded(reply)
+  guarded(reply);
+  if (index) reply.removeHeader('x-robots-tag');
+  if (frame) reply.removeHeader('x-frame-options');
+  // What a frame may be in is a policy of its own there, and one part of this one here.
+  const { 'content-security-policy': ancestors = "frame-ancestors 'none'", ...framing } = frame ?? {};
+  return reply
+    .headers(framing)
     .code(page.status ?? 200)
     .type('text/html; charset=utf-8')
-    .header('content-security-policy', `default-src 'none'; style-src 'sha256-${createHash('sha256').update(sheet).digest('base64')}'; img-src data: ${images}; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`)
+    .header('content-security-policy', `default-src 'none'; style-src ${hashOf(sheet)};${script ? ` script-src ${hashOf(script)};` : ''} img-src data: ${images}; form-action 'self'; base-uri 'none'; ${ancestors}`)
     .header('content-language', language)
     .send(document.text);
 }

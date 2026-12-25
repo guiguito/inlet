@@ -340,6 +340,11 @@ export const confirm = (ctx: AppContext, open: OpenConfirmation, secret: string,
         pageAddress: confirmation.pageAddress ?? shown.pageAddress, requestedAt: confirmation.requestedAt, messageId: confirmation.messageId,
       },
     });
+    // EM-463: the page named it, and only now is it known to be theirs to give, a former refusal included (EM-032).
+    if (confirmation.trackingWording !== null) {
+      const { source, placement, wordingVersion, language, pageAddress, requestedAt, messageId } = confirmation;
+      await chooseTracking(tx, contact, 'granted', { source, actor: NOBODY, placement, wordingVersion, wording: confirmation.trackingWording, language, pageAddress, requestedAt, messageId });
+    }
     return 'confirmed';
   });
 
@@ -349,9 +354,9 @@ export const askAgain = (ctx: AppContext, open: OpenConfirmation, secret: string
     const now = await heldConfirmation(tx, open, secret);
     if (now?.state !== 'expired') return;
     const { confirmation, contact, list, database } = now;
-    const { source, placement, wordingVersion, wording, language, pageAddress } = confirmation;
+    const { source, placement, wordingVersion, wording, language, pageAddress, trackingWording } = confirmation;
     // EM-051: suppressed since. The page does not tell, as past the limits.
     const { reason } = await optOutsOf(tx, database.id, contact.addressHash);
     if (reason !== null && reason !== 'unsubscribed_all') return;
-    await requestConfirmation(tx, { database, contact, list, returning: true, proof: { source, actor: NOBODY, placement, wordingVersion, wording, language, pageAddress } });
+    await requestConfirmation(tx, { database, contact, list, returning: true, proof: { source, actor: NOBODY, placement, wordingVersion, wording, language, pageAddress, trackingWording } });
   });

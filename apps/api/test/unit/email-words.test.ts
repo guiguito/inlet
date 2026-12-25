@@ -30,6 +30,20 @@ describe('EM-450: the words of 18 languages', () => {
     if (language !== 'en') expect(own.filter(([key, text]) => english.get(key) === text && text.length > 12)).toEqual([]);
   });
 
+  it('each of the 18 languages has every new string of the subscribe page, and says a list, a sender and a number where English does', () => {
+    const keys = ['headline', 'email', 'firstName', 'button', 'consent', 'trackingConsent', 'readers', 'latestIssues', 'thanksTitle', 'thanksBody', 'invalidAddress', 'leaveEmpty'];
+    const said = WORDS_LANGUAGES.map((language) => wordsFor(language).words);
+    for (const { subscribePage, confirmationPage } of said) {
+      expect(Object.keys(subscribePage).toSorted()).toEqual(keys.toSorted());
+      expect([subscribePage.headline, subscribePage.consent, subscribePage.trackingConsent, subscribePage.readers].map((text) => places(text))).toEqual([['{list}'], ['{list}'], ['{sender}'], ['{count}']]);
+      expect(subscribePage.invalidAddress).toContain('ada@example.com');
+      expect(confirmationPage.alsoAgreed).toMatch(/[:：。.]$/);
+    }
+    // Nobody's words are another's: Danish and Norwegian alone share a few.
+    expect(new Set(said.map(({ subscribePage }) => subscribePage.trackingConsent)).size).toBe(18);
+    expect(new Set(said.map(({ subscribePage }) => subscribePage.consent)).size).toBe(18);
+  });
+
   it.each(WORDS_LANGUAGES)("%s: Inlet's own messages compile and render", (language) => {
     const list = 'Tides {{x}} \\{{y}} **& more**';
     const confirmation = render(confirmationEdition(language), { list_name: list }, { language, kind: 'confirmation' });

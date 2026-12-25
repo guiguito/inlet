@@ -4,6 +4,7 @@ ALTER TYPE "public"."inlet_delivery_kind" ADD VALUE 'email_sending_paused';--> s
 ALTER TYPE "public"."inlet_delivery_kind" ADD VALUE 'email_sending_held';--> statement-breakpoint
 ALTER TYPE "public"."inlet_delivery_kind" ADD VALUE 'email_sending_failed';--> statement-breakpoint
 ALTER TYPE "public"."inlet_delivery_kind" ADD VALUE 'email_automatic_held';--> statement-breakpoint
+ALTER TYPE "public"."inlet_email_sending_kind" ADD VALUE 'already_subscribed';--> statement-breakpoint
 CREATE TABLE "email_analytics_copies" (
 	"email_database_id" text NOT NULL,
 	"recorded_at" timestamp with time zone NOT NULL,
@@ -203,6 +204,7 @@ CREATE TABLE "email_welcomed" (
 --> statement-breakpoint
 ALTER TABLE "analytics_pending_erasures" ADD COLUMN "credential_id" text;--> statement-breakpoint
 ALTER TABLE "notification_deliveries" ADD COLUMN "email_activity_id" integer;--> statement-breakpoint
+ALTER TABLE "email_confirmations" ADD COLUMN "tracking_wording" text;--> statement-breakpoint
 ALTER TABLE "email_content_versions" ADD COLUMN "sender_names" jsonb;--> statement-breakpoint
 ALTER TABLE "email_content_versions" ADD COLUMN "link_params" jsonb;--> statement-breakpoint
 ALTER TABLE "email_databases" ADD COLUMN "cap_messages" integer;--> statement-breakpoint

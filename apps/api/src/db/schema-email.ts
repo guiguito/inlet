@@ -84,7 +84,7 @@ export const emailSourceEnum = pgEnum('inlet_email_source', ['user', 'key', 'imp
 /** EM-050, strongest first (EM-053): the enum's order is the order of strength. */
 export const emailSuppressionReasonEnum = pgEnum('inlet_email_suppression_reason', ['hard_bounce', 'complaint', 'manual', 'unsubscribed_all']);
 /** What produced a message (section 4, Sending). Nothing makes a `flow` before Release 12. */
-export const emailSendingKindEnum = pgEnum('inlet_email_sending_kind', ['transactional', 'confirmation', 'welcome', 'issue', 'campaign', 'flow', 'test', 'diagnostic']);
+export const emailSendingKindEnum = pgEnum('inlet_email_sending_kind', ['transactional', 'confirmation', 'welcome', 'issue', 'campaign', 'flow', 'test', 'diagnostic', 'already_subscribed']);
 /** EM-091, EM-220. */
 export const emailMessageStateEnum = pgEnum('inlet_email_message_state', [
   'pending',
@@ -545,6 +545,8 @@ export const emailConfirmations = pgTable(
     wording: text('wording'),
     language: text('language'),
     pageAddress: text('page_address'),
+    /** EM-463: the words of the box for individual tracking that was ticked with the request. Whoever confirms agrees to them. */
+    trackingWording: text('tracking_wording'),
     requestedAt: timestamp('requested_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [

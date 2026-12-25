@@ -218,7 +218,7 @@ function ByDomain({ domains, minimum }: { domains: Deliverability['domains']; mi
 // --- The ledger ---------------------------------------------------------------------
 
 const EFFECTS: Record<LedgerEffect, { tone: 'good' | 'warn' | 'bad'; words: string }> = { none: { tone: 'good', words: 'None' }, watch: { tone: 'warn', words: 'To watch' }, harmful: { tone: 'bad', words: 'Harmful' } };
-const SENDINGS: Record<string, string> = { transactional: 'Transactional messages', confirmation: 'Confirmations', issue: 'A newsletter issue', campaign: 'A campaign', flow: 'A flow' };
+const SENDINGS: Record<string, string> = { transactional: 'Transactional messages', confirmation: 'Confirmations', welcome: 'Welcome messages of a list', already_subscribed: 'Answers to those already subscribed', issue: 'A newsletter issue', campaign: 'A campaign', flow: 'A flow' };
 
 /** EM-271. */
 function Ledger({ ledger, days }: { ledger: Deliverability['ledger']; days: number }) {

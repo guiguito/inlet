@@ -38,6 +38,27 @@ export interface Words {
     website: string;
     sentWithInlet: string;
   };
+  /** EM-461 to EM-463: the subscribe page and the embed, where the team has no words of its own. */
+  subscribePage: {
+    /** `{list}`. */
+    headline: string;
+    email: string;
+    firstName: string;
+    button: string;
+    /** `{list}`, with every list that joining brings (EM-036): beside the button, and the wording of the consent record. */
+    consent: string;
+    /** `{sender}`. Beside a box that starts empty. */
+    trackingConsent: string;
+    /** `{count}`, which stands apart so that no language has to agree with it. */
+    readers: string;
+    latestIssues: string;
+    /** After the form, where the list asks nobody to confirm: whoever left it is asked all the same. */
+    thanksTitle: string;
+    thanksBody: string;
+    invalidAddress: string;
+    /** Beside the field that only programs fill, for whoever sees the page without its style. */
+    leaveEmpty: string;
+  };
   /** The message of EM-464, until the team writes its own. */
   confirmationMessage: {
     /** `{list}`. */
@@ -54,6 +75,8 @@ export interface Words {
     /** `{list}`, which may name several. */
     body: string;
     button: string;
+    /** Before the words of the box for tracking that was ticked with the request (EM-463). */
+    alsoAgreed: string;
     doneTitle: string;
     /** `{list}`. */
     doneBody: string;

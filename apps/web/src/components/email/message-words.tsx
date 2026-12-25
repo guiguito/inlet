@@ -7,7 +7,7 @@ import { peopleKey, usePeople } from './parts';
 
 export const inWords = (code: string) => code.replaceAll('_', ' ').replace(/^./, (first) => first.toUpperCase());
 
-export const KIND_WORDS: Record<string, string> = { transactional: 'Message', confirmation: 'Confirmation message', welcome: 'Welcome message', test: 'Test message', diagnostic: 'Diagnostic message' };
+export const KIND_WORDS: Record<string, string> = { transactional: 'Message', confirmation: 'Confirmation message', welcome: 'Welcome message', already_subscribed: 'Already subscribed', test: 'Test message', diagnostic: 'Diagnostic message' };
 type Tone = 'good' | 'warn' | 'bad' | 'paused' | 'waiting';
 export const MESSAGE_STATES: Record<MessageState, { words: string; tone: Tone; explains: string }> = {
   pending: { words: 'Held', tone: 'paused', explains: 'It waits for a person.' },

@@ -47,6 +47,10 @@ export const NEWSLETTER_PAGES = {
 /** EM-462, EM-463: what the form asks beside the address. The language is asked when somebody says so: with one language there is nothing to ask. */
 export const NEWSLETTER_ASKS = { firstName: true, language: false, trackingConsent: false };
 
+/** Where a form stands that subscribes, as `/n/{slug}/subscribe?from=` says it (EM-034, EM-480). `form`: on another site, which is also what anything else is taken for. */
+export const SIGN_UP_PLACEMENTS = ['subscribe_page', 'embed', 'form'] as const;
+export type SignUpPlacement = (typeof SIGN_UP_PLACEMENTS)[number];
+
 type Switches = Record<string, boolean>;
 const every = <S extends Switches, T extends z.ZodType>(defaults: S, make: (on: boolean) => T) => z.strictObject(Object.fromEntries(Object.entries(defaults).map(([name, on]) => [name, make(on)])) as Record<keyof S, T>);
 const whole = <S extends Switches>(defaults: S) => every(defaults, (on) => z.boolean().default(on));

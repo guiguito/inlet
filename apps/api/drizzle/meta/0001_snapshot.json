@@ -1,5 +1,5 @@
 {
-  "id": "363c84f0-2a36-442d-80f7-75a9f6bc1f6c",
+  "id": "66496d3a-3c63-41a9-b8eb-5e8f627eb066",
   "prevId": "3dd5663b-6722-48ce-afb8-73b20e2d8a05",
   "version": "7",
   "dialect": "postgresql",
@@ -6507,6 +6507,12 @@
         },
         "page_address": {
           "name": "page_address",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "tracking_wording": {
+          "name": "tracking_wording",
           "type": "text",
           "primaryKey": false,
           "notNull": false
@@ -14536,7 +14542,8 @@
         "campaign",
         "flow",
         "test",
-        "diagnostic"
+        "diagnostic",
+        "already_subscribed"
       ]
     },
     "public.inlet_email_sending_state": {
