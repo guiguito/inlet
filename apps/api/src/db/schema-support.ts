@@ -159,6 +159,8 @@ export const supportConversations = pgTable(
     /** SU-015: until a time, or until the person writes. */
     snoozedUntil: timestamp('snoozed_until', { withTimezone: true }),
     snoozedUntilReply: boolean('snoozed_until_reply').notNull().default(false),
+    /** Or until this crash group is resolved: one of `support_crash_links`, and without a foreign key as there. */
+    snoozedGroup: text('snoozed_group'),
     /** SU-124: the first message of the person since the last reply. Null: nobody waits for the team. */
     awaitingSince: timestamp('awaiting_since', { withTimezone: true }),
     firstRepliedAt: timestamp('first_replied_at', { withTimezone: true }),
@@ -191,14 +193,16 @@ export const supportConversations = pgTable(
     uniqueIndex('support_conversations_number_idx').on(table.supportDatabaseId, table.number),
     index('support_conversations_to_answer_idx')
       .on(table.supportDatabaseId, table.awaitingSince, table.id)
-      .where(sql`${table.state} in ('new', 'open') and ${table.filteredReason} is null and ${table.snoozedUntil} is null and not ${table.snoozedUntilReply}`),
+      .where(sql`${table.state} in ('new', 'open') and ${table.filteredReason} is null and ${table.snoozedUntil} is null and not ${table.snoozedUntilReply} and ${table.snoozedGroup} is null`),
     // What the inbox holds, the latest first: by state, and whole (SU-110). A merged row is `solved`, and in neither.
     index('support_conversations_state_idx').on(table.supportDatabaseId, table.state, table.lastEntryAt, table.id).where(sql`${table.filteredReason} is null and ${table.mergedInto} is null`),
     index('support_conversations_latest_idx').on(table.supportDatabaseId, table.lastEntryAt, table.id).where(sql`${table.filteredReason} is null and ${table.mergedInto} is null`),
     index('support_conversations_assignee_idx').on(table.supportDatabaseId, table.assigneeId, table.state),
     index('support_conversations_filtered_idx').on(table.supportDatabaseId, table.filteredAt, table.id).where(sql`${table.filteredReason} is not null`),
     index('support_conversations_merged_idx').on(table.mergedInto).where(sql`${table.mergedInto} is not null`),
-    index('support_conversations_snoozed_idx').on(table.supportDatabaseId, table.snoozedUntil, table.id).where(sql`${table.snoozedUntil} is not null or ${table.snoozedUntilReply}`),
+    index('support_conversations_snoozed_idx').on(table.supportDatabaseId, table.snoozedUntil, table.id).where(sql`${table.snoozedUntil} is not null or ${table.snoozedUntilReply} or ${table.snoozedGroup} is not null`),
+    // Those that wait for a crash group, whatever the database: the worker asks for them every few seconds.
+    index('support_conversations_snoozed_group_idx').on(table.snoozedGroup).where(sql`${table.snoozedGroup} is not null`),
     index('support_conversations_subject_idx').using('gin', sql`to_tsvector('simple', ${table.subject})`),
   ],
 );
@@ -238,7 +242,10 @@ export const supportParticipants = pgTable(
     emailCertainty: supportEmailCertaintyEnum('email_certainty'),
     name: text('name'),
     installationId: text('installation_id'),
+    /** The last one. */
     sessionId: text('session_id'),
+    /** The latest of them, that one included: an application that crashed is opened again in another session. */
+    sessionIds: text('session_ids').array().notNull().default([]),
     /** The last client position they have read. */
     readClientPosition: integer('read_client_position').notNull().default(0),
     createdAt,
@@ -251,6 +258,7 @@ export const supportParticipants = pgTable(
     // SU-111: a name by its beginning, whatever its case.
     index('support_participants_name_idx').on(table.supportDatabaseId, sql`lower(${table.name}) text_pattern_ops`),
     index('support_participants_installation_idx').on(table.supportDatabaseId, table.installationId),
+    index('support_participants_sessions_idx').using('gin', table.sessionIds),
     check('support_participants_email_certainty', sql`(${table.email} is null) = (${table.emailCertainty} is null)`),
   ],
 );
@@ -369,6 +377,30 @@ export const supportConversationTags = pgTable(
       .references(() => supportTags.id, { onDelete: 'cascade' }),
   },
   (table) => [primaryKey({ columns: [table.conversationId, table.tagId] }), index('support_conversation_tags_tag_idx').on(table.tagId)],
+);
+
+/**
+ * SU-072. By IDs alone: what a crash group says is read when it is shown, by the rights of the reader. The group and its
+ * database have no foreign key, or whoever writes to the conversation would wait for their deletion: a link may outlive them.
+ */
+export const supportCrashLinks = pgTable(
+  'support_crash_links',
+  {
+    conversationId: conversationId(),
+    supportDatabaseId: databaseId(),
+    crashDatabaseId: text('crash_database_id').notNull(),
+    crashGroupId: text('crash_group_id').notNull(),
+    /** Null: a key, or somebody whose account is gone. The timeline says who. */
+    linkedBy: text('linked_by').references(() => users.id, { onDelete: 'set null' }),
+    /** SU-015: when a snooze on this group ended because of it. A regression afterwards is told there. */
+    wokenAt: timestamp('woken_at', { withTimezone: true }),
+    createdAt,
+  },
+  (table) => [
+    primaryKey({ columns: [table.conversationId, table.crashGroupId] }),
+    index('support_crash_links_group_idx').on(table.crashGroupId),
+    index('support_crash_links_woken_idx').on(table.crashGroupId).where(sql`${table.wokenAt} is not null`),
+  ],
 );
 
 /**

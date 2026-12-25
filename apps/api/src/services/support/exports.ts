@@ -35,6 +35,8 @@ const columns = {
   priority: c.priority,
   assignee: { id: users.id, name: users.displayName },
   tags: sql<string[]>`array(select g.name from support_conversation_tags t join support_tags g on g.id = t.tag_id where t.conversation_id = ${c.id} order by g.name_key)`,
+  /** SU-072: their IDs. The words are the crash database's, which whoever exports may not read. */
+  crashGroups: sql<string[]>`array(select l.crash_group_id from support_crash_links l where l.conversation_id = ${c.id} order by l.created_at, l.crash_group_id)`,
   source: c.source,
   sourceLabel: c.sourceLabel,
   language: c.language,
@@ -87,7 +89,7 @@ const names = (attachments: { name: string }[]) => attachments.map(({ name }) =>
 const HEADER = [
   'number', 'id', 'subject', 'state', 'priority', 'assignee', 'tags', 'source', 'source_label', 'language', 'app_version',
   'name', 'email', 'email_certainty', 'user_id', 'user_id_verified', 'installation_id', 'session_id',
-  'created_at', 'first_replied_at', 'last_replied_at', 'last_person_at', 'last_entry_at', 'solved_at', 'times_reopened', 'messages', 'replies', 'filtered_reason', 'attributes',
+  'created_at', 'first_replied_at', 'last_replied_at', 'last_person_at', 'last_entry_at', 'solved_at', 'times_reopened', 'messages', 'replies', 'filtered_reason', 'attributes', 'crash_groups',
 ];
 const iso = (date: Date | null) => date?.toISOString() ?? null;
 function lineOf(one: Exported): (string | null)[] {
@@ -95,7 +97,7 @@ function lineOf(one: Exported): (string | null)[] {
   return [
     String(one.number), one.id, one.subject, one.state, one.priority, one.assignee?.name ?? null, one.tags.join('; '), one.source, one.sourceLabel, one.language, one.appVersion,
     person?.name ?? null, person?.email ?? null, person?.emailCertainty ?? null, person?.userId ?? null, person?.userId ? String(person.userIdVerified) : null, person?.installationId ?? null, person?.sessionId ?? null,
-    iso(one.createdAt), iso(one.firstRepliedAt), iso(one.lastRepliedAt), iso(one.lastPersonAt), iso(one.lastEntryAt), iso(one.solvedAt), String(one.timesReopened), String(one.messages), String(one.replies), one.filteredReason, JSON.stringify(one.attributes),
+    iso(one.createdAt), iso(one.firstRepliedAt), iso(one.lastRepliedAt), iso(one.lastPersonAt), iso(one.lastEntryAt), iso(one.solvedAt), String(one.timesReopened), String(one.messages), String(one.replies), one.filteredReason, JSON.stringify(one.attributes), one.crashGroups.join(' '),
   ];
 }
 

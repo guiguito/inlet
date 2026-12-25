@@ -57,7 +57,7 @@ export const LINKS_MAX = 100;
 export const ANSWER_PREVIEW_MAX = 500;
 
 /** The same title the crash screens show for a group (crash-database.tsx `groupTitle`). */
-function groupTitle(group: { kind: string; exceptionType: string | null; topFrame: string | null; module: string | null }): string {
+export function groupTitle(group: { kind: string; exceptionType: string | null; topFrame: string | null; module: string | null }): string {
   const head = group.exceptionType ?? group.kind;
   const where = group.topFrame ?? group.module;
   return where ? `${head} · ${where}` : head;

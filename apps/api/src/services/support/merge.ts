@@ -1,7 +1,7 @@
 import { and, eq, isNull, lt, sql } from 'drizzle-orm';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { supportConversations, supportConversationTags, supportDrafts, supportEntries, supportParticipants, supportProposals, type ReplySituation, type SupportConversationRow, type SupportParticipantRow } from '../../db/schema.js';
+import { supportConversations, supportConversationTags, supportCrashLinks, supportDrafts, supportEntries, supportParticipants, supportProposals, type ReplySituation, type SupportConversationRow, type SupportParticipantRow } from '../../db/schema.js';
 import { apiError } from '../../lib/errors.js';
 import type { Principal, SupportDatabaseAccess } from '../access.js';
 import { invalidField } from '../email/databases.js';
@@ -35,6 +35,17 @@ async function joinDrafts(tx: Db, fromId: string, intoId: string): Promise<void>
     on conflict (conversation_id, user_id) do update
       set markdown = d.markdown || E'\n\n' || excluded.markdown, kind = case when d.kind = excluded.kind then d.kind else 'note' end, updated_at = greatest(d.updated_at, excluded.updated_at)`);
   await tx.delete(d).where(eq(d.conversationId, fromId));
+}
+
+/** SU-017: past the ten of SU-072 too. Of a group that both had, what it had already told either stays told. */
+async function joinCrashLinks(tx: Db, fromId: string, intoId: string): Promise<void> {
+  const l = supportCrashLinks;
+  const moved = await tx.delete(l).where(eq(l.conversationId, fromId)).returning();
+  if (moved.length === 0) return;
+  await tx
+    .insert(l)
+    .values(moved.map((one) => ({ ...one, conversationId: intoId })))
+    .onConflictDoUpdate({ target: [l.conversationId, l.crashGroupId], set: { wokenAt: sql`greatest(${l.wokenAt}, excluded.woken_at)` } });
 }
 
 /**
@@ -96,6 +107,7 @@ export async function mergeConversation(ctx: AppContext, { database }: SupportDa
         insert into support_conversation_tags (conversation_id, tag_id)
         select ${into.id}, g.id from support_tags g where g.id in (select tag_id from support_conversation_tags where conversation_id = ${from.id}) order by g.id for key share on conflict do nothing`);
       await tx.delete(t).where(eq(t.conversationId, from.id));
+      await joinCrashLinks(tx, from.id, into.id);
       await joinDrafts(tx, from.id, into.id);
       await joinProposals(tx, from.id, into.id);
 

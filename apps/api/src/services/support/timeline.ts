@@ -49,7 +49,8 @@ export type Actor = { kind: 'person'; participantId: string } | { kind: 'user'; 
 /** SU-016. Every piece adds the kinds of what it records. */
 export type ConversationActivityKind =
   | 'state_changed' | 'assigned' | 'priority_changed' | 'subject_changed' | 'tag_added' | 'tag_removed'
-  | 'snoozed' | 'snooze_ended' | 'filtered' | 'restored' | 'merged';
+  | 'snoozed' | 'snooze_ended' | 'filtered' | 'restored' | 'merged'
+  | 'crash_linked' | 'crash_unlinked';
 
 type ConversationInsert = typeof supportConversations.$inferInsert;
 type ParticipantInsert = typeof supportParticipants.$inferInsert;

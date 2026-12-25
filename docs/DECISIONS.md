@@ -8769,3 +8769,12 @@ transaction of the migration, since a pooler shares connections. *Rejected*: lea
 - **`loadImage` gives a `Blob`** for an image of an entry the conversation shows, asked for each time and held nowhere (ruling R42). In Electron the bytes cross the IPC, and main answers for a conversation the window holds alone. It rejects with a `SupportError`, and `onError` is not told: whoever asked knows. The browser entry is 16.3 KB, and its limit 17.
 - **An address that cannot be one is left out by the SDK**, by a pattern a test holds to `emailAddressSchema`; the shared function needs `URL.canParse`, which React Native has not.
 - **Names lose their marks of direction in `personName`** and not in the markup alone, which reaches neither a title nor a toast. Of two colleagues with one name, the one chosen from the list is told, for as long as the tab has the note; of a name typed by hand, or a note from another browser, all of them are.
+
+### 38.24 Stage B: links to crash groups (SU-072)
+
+- **A link holds two IDs, and no foreign key to the group.** With one, whoever writes to the conversation would wait for a group, a crash database or a project being deleted. A link whose group is gone is shown as deleted, counts among the ten, and may be removed.
+- **Who cannot read the crash database is told that a link exists, and not to what.** The title, the state and the name of the database are read when they are shown, by the rights of the reader, and copied nowhere: an activity and an export hold IDs. The link is the conversation's, so a Creator may remove one they cannot read.
+- **One refusal for every reason**: another project, a database the member cannot read, one that does not exist, a group that does not. All are `crash_group_not_found`, in the same words. *Rejected*: the 403 or 404 of `requireCrashDatabase`, which tells which databases exist.
+- **A merge joins the links, past ten**, and refuses nothing. For a group both had, `woken_at` keeps the later time, so that what was told stays told.
+- **A link is no entry of the activity log of the database** (SU-134 does not name it): it is in the timeline of its conversation, as a tag is.
+- **`0002` changes two indexes of `0001`**, those of To answer and Snoozed, which must know the third kind of snooze. Stage A would run on the migrated database, without the first of them for its view To answer.

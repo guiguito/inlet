@@ -57,7 +57,7 @@ type Page = { cursor?: string | undefined; limit: number };
 const held = sql`${c.filteredReason} is null and ${c.mergedInto} is null`;
 const filtered = sql`${c.filteredReason} is not null and ${c.mergedInto} is null`;
 /** SU-015: a snoozed one leaves the team's views. */
-const awake = sql`${c.snoozedUntil} is null and not ${c.snoozedUntilReply}`;
+const awake = sql`${c.snoozedUntil} is null and not ${c.snoozedUntilReply} and ${c.snoozedGroup} is null`;
 const unsolved = sql`${c.state} in ('new', 'open', 'waiting')`;
 
 type View = { where: (reader: string | null) => SQL; at: PgColumn; longest?: true };
@@ -75,7 +75,7 @@ const VIEWS: Record<SupportView, View> = {
   to_answer: { where: () => sql`${held} and ${awake} and ${c.state} in ('new', 'open')`, at: c.awaitingSince, longest: true },
   waiting: { where: () => sql`${held} and ${awake} and ${c.state} = 'waiting'`, at: c.lastEntryAt },
   // The next to come back first.
-  snoozed: { where: () => sql`${held} and (${c.snoozedUntil} is not null or ${c.snoozedUntilReply})`, at: c.snoozedUntil, longest: true },
+  snoozed: { where: () => sql`${held} and (${c.snoozedUntil} is not null or ${c.snoozedUntilReply} or ${c.snoozedGroup} is not null)`, at: c.snoozedUntil, longest: true },
   solved: { where: () => sql`${held} and ${c.state} = 'solved'`, at: c.lastEntryAt },
   filtered: { where: () => filtered, at: c.filteredAt },
   all: { where: () => held, at: c.lastEntryAt },

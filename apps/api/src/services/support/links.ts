@@ -1,0 +1,79 @@
+import { and, asc, eq } from 'drizzle-orm';
+import type { AppContext } from '../../context.js';
+import { crashDatabases, crashGroups, crashReleases, supportCrashLinks } from '../../db/schema.js';
+import { ApiError, apiError } from '../../lib/errors.js';
+import { listAccessibleCrashDatabaseIds, requireCrashDatabase, type Principal, type SupportDatabaseAccess } from '../access.js';
+import { actorOf } from '../config-databases.js';
+import { invalidField } from '../email/databases.js';
+import { groupTitle } from '../identity-links.js';
+import { appendActivity } from './timeline.js';
+import { changing, conversationActor } from './triage.js';
+
+/**
+ * The crash groups a conversation is linked to (SU-072). Support keeps their IDs alone: what a group says is read when it is
+ * shown, by the rights of the reader, so that a deletion or a right that was taken back in Crash Reports holds here.
+ */
+
+const l = supportCrashLinks;
+const g = crashGroups;
+
+/** SU-072. A merge may leave more (SU-017). */
+const CRASH_LINKS_MAX = 10;
+
+export type CrashLinkView = { groupId: string; linkedAt: Date } & (
+  | { readable: true; crashDatabaseId: string; crashDatabaseName: string; title: string; state: 'open' | 'resolved' | 'ignored'; resolvedIn: string | null }
+  | { readable: false; deleted: boolean }
+);
+
+/** One answer whatever is wrong, or whoever links would learn which crash databases and groups exist. */
+const groupNotFound = () => apiError('crash_group_not_found', 'No crash group that you can read in this project has that ID.');
+
+async function requireReadableGroup(ctx: AppContext, principal: Principal, projectId: string, crashDatabaseId: string, groupId: string): Promise<void> {
+  const { database } = await requireCrashDatabase(ctx.db, principal, crashDatabaseId, 'viewer').catch((error: unknown) => {
+    throw error instanceof ApiError ? groupNotFound() : error;
+  });
+  // A member may read another project too.
+  if (database.projectId !== projectId || (await ctx.db.$count(g, and(eq(g.id, groupId), eq(g.crashDatabaseId, crashDatabaseId)))) === 0) throw groupNotFound();
+}
+
+/** Answers whether it is new: linked already, nothing is written. */
+export async function linkCrashGroup(ctx: AppContext, { database }: SupportDatabaseAccess, principal: Principal, conversationId: string, { crashDatabaseId, groupId }: { crashDatabaseId: string; groupId: string }): Promise<boolean> {
+  // Before the lock, which the person's own messages wait for. A group deleted since is a link to a deleted group.
+  await requireReadableGroup(ctx, principal, database.projectId, crashDatabaseId, groupId);
+  return changing(ctx, database.id, conversationId, async (tx, conversation) => {
+    const linked = await tx.select({ groupId: l.crashGroupId }).from(l).where(eq(l.conversationId, conversation.id));
+    if (linked.some((one) => one.groupId === groupId)) return false;
+    if (linked.length >= CRASH_LINKS_MAX) throw invalidField('groupId', `A conversation is linked to at most ${CRASH_LINKS_MAX} crash groups. Remove one first.`);
+    await tx.insert(l).values({ conversationId: conversation.id, supportDatabaseId: database.id, crashDatabaseId, crashGroupId: groupId, linkedBy: actorOf(principal).userId });
+    await appendActivity(tx, conversation, conversationActor(principal), 'crash_linked', { crashDatabaseId, groupId });
+    return true;
+  });
+}
+
+/** Whether or not the group can be read, or is still there: the link is the conversation's. */
+export async function unlinkCrashGroup(ctx: AppContext, { database }: SupportDatabaseAccess, principal: Principal, conversationId: string, groupId: string): Promise<void> {
+  await changing(ctx, database.id, conversationId, async (tx, conversation) => {
+    const [gone] = await tx.delete(l).where(and(eq(l.conversationId, conversation.id), eq(l.crashGroupId, groupId))).returning();
+    if (!gone) throw apiError('crash_group_not_found', 'This conversation is not linked to that crash group.');
+    await appendActivity(tx, conversation, conversationActor(principal), 'crash_unlinked', { crashDatabaseId: gone.crashDatabaseId, groupId });
+  });
+}
+
+/** In the order they were linked. `conversationId` is that of `findConversation`, and the caller has checked that they may read it. */
+export async function linksOf(ctx: AppContext, principal: Principal, conversationId: string): Promise<CrashLinkView[]> {
+  const rows = await ctx.db
+    .select({ groupId: l.crashGroupId, linkedAt: l.createdAt, group: g, database: { id: crashDatabases.id, name: crashDatabases.name }, resolvedIn: crashReleases.version })
+    .from(l)
+    .leftJoin(g, eq(g.id, l.crashGroupId))
+    .leftJoin(crashDatabases, eq(crashDatabases.id, g.crashDatabaseId))
+    .leftJoin(crashReleases, eq(crashReleases.id, g.resolvedInReleaseId))
+    .where(eq(l.conversationId, conversationId))
+    .orderBy(asc(l.createdAt), asc(l.crashGroupId));
+  if (rows.length === 0) return [];
+  const readable = new Set(await listAccessibleCrashDatabaseIds(ctx.db, principal));
+  return rows.map(({ groupId, linkedAt, group, database, resolvedIn }) =>
+    group && database && readable.has(database.id)
+      ? { groupId, linkedAt, readable: true, crashDatabaseId: database.id, crashDatabaseName: database.name, title: groupTitle(group), state: group.state, resolvedIn }
+      : { groupId, linkedAt, readable: false, deleted: group === null },
+  );
+}

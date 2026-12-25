@@ -1,6 +1,6 @@
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { projects, slackNotifications, supportDatabases, supportDevices } from '../../src/db/schema.js';
+import { crashGroups, projects, slackNotifications, supportDatabases, supportDevices } from '../../src/db/schema.js';
 import { forgetDevice } from '../../src/services/support/proof.js';
 import { asAdmin } from '../setup/api.js';
 import { createHarness, type Harness } from '../setup/harness.js';
@@ -54,6 +54,9 @@ describe('while a support database is being deleted', () => {
     const { id: tag } = (await admin('POST', '/tags', { name: 'billing' })).json();
     const block = (await admin('POST', '/blocks', { kind: 'user', value: 'u-9' })).json();
     const token = await s.token('u-1');
+    const { id: crashDatabaseId } = (await asAdmin(h, 'POST', `/v1/projects/${s.projectId}/crash-databases`, { name: 'Crashes' })).json();
+    const groupId = 'cgr_1';
+    await h.ctx.db.insert(crashGroups).values({ id: groupId, crashDatabaseId, fingerprint: 'x', kind: 'exception', firstSeenAt: new Date(), lastSeenAt: new Date() });
     // Sent once with a key that has expired since: the row that goes first, in the deletion too.
     const withKey = () => h.app.inject({ method: 'POST', url: `${s.base}/conversations`, headers: { authorization: `Bearer ${s.secretKey}`, 'idempotency-key': 'forum-1' }, payload: { from: 'person', text: 'Hello', userId: 'u-1' } });
     expect((await withKey()).statusCode).toBe(201);
@@ -75,6 +78,8 @@ describe('while a support database is being deleted', () => {
       draft: () => lea.call('PUT', `/conversations/${id}/draft`, { kind: 'reply', markdown: 'Half' }),
       noDraft: () => lea.call('PUT', `/conversations/${id}/draft`, { kind: 'reply', markdown: '' }),
       change: () => lea.call('PATCH', `/conversations/${id}`, { state: 'solved', assigneeId: lea.id }),
+      link: () => admin('POST', `/conversations/${id}/links`, { crashDatabaseId, groupId }),
+      unlink: () => admin('DELETE', `/conversations/${id}/links/${groupId}`),
       start: () => lea.call('POST', '/conversations', { from: 'team', userId: 'u-1', subject: 'Hello', markdown: 'Hello' }),
       behalf: () => h.app.inject({ method: 'POST', url: `${s.base}/conversations`, headers: { authorization: `Bearer ${s.secretKey}` }, payload: { from: 'person', text: 'Hello', userId: 'u-1' } }),
       expiredKey: withKey,
@@ -95,7 +100,7 @@ describe('while a support database is being deleted', () => {
       expect((await asAdmin(h, 'GET', '/v1/projects')).statusCode).toBe(200);
       const said = (await answers).map(([name, answer]) => [name, answer.statusCode, answer.json().error?.code]);
       expect(said).toEqual(Object.keys(writes).map((name) => [name, 503, 'support_busy']));
-      // Twenty-seven at once share nine connections.
+      // Twenty-nine at once share nine connections.
       expect(Date.now() - begun).toBeLessThan(6_000);
       expect((await writes.say!()).headers['retry-after']).toBeDefined();
     });

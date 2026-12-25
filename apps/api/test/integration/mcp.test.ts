@@ -310,6 +310,10 @@ describe('the support tools', () => {
     'GET /attachments/{attachmentId}': 'get_conversation gives its address, and no tool the content of a file (SU-153).',
     'GET /export': 'The same export as a file: export_conversations reads it a page at a time.',
     'GET /conversations/{conversationId}/proposal': 'get_conversation answers with it.',
+    // Until get_conversation_context, link_conversation and unlink_conversation are there (8.3).
+    'GET /conversations/{conversationId}/links': 'Its tool comes with this stage.',
+    'POST /conversations/{conversationId}/links': 'Its tool comes with this stage.',
+    'DELETE /conversations/{conversationId}/links/{groupId}': 'Its tool comes with this stage.',
   };
   /** What the matrix refuses to a key (7.3), with a body that reaches the refusal. */
   const REFUSED: Record<string, object | undefined> = {

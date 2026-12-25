@@ -71,7 +71,7 @@ Recorded in `docs/DECISIONS.md` section 38 by the task that carries them out.
 - Routes: `GET` and `POST /v1/support-databases/{id}/conversations/{conversationId}/links`, `DELETE …/links/{groupId}`.
 - Activity kinds `crash_linked`, `crash_unlinked`, with `details: { crashDatabaseId, groupId }`.
 
-- [ ] **Step 1:** Write `support-links.test.ts`, failing:
+- [x] **Step 1:** Write `support-links.test.ts`, failing:
 
 ```ts
 it('links a group its author can read, once, and says so in the timeline');           // 201, then the same again: 200, one activity
@@ -84,10 +84,10 @@ it('needs a Creator', …);                                                     
 it('a key links and unlinks', …);
 ```
 
-- [ ] **Step 2:** Run it: `cd apps/api && INLET_TEST_SLOT=3 rtk proxy npx vitest run test/integration/support-links.test.ts`. Expected: FAIL, 404 on `/links`.
-- [ ] **Step 3:** Schema, `npm run db:generate -w @inlet/api -- --name support_links`, the services and routes. Linking takes `lockConversation`, as every write. The right to the crash database is asked with `requireCrashDatabase(…, 'viewer')`, its refusal turned into `crash_group_not_found`.
-- [ ] **Step 4:** Add the table to `TABLES` of the harness and the columns to `ADDED` of the upgrade tests; add a Release 13 A database upgraded by `0002`, compared with a new one, to `upgrade-to-support.test.ts`. Exports gain a column `crash_groups`: IDs, separated by a space.
-- [ ] **Step 5:** Run the file, `upgrade-to-support`, `upgrade-to-email`, `support-triage`, `support-keys`, `mcp`. Expected: PASS once `tries` in `support-keys.test.ts` and `WITHOUT_TOOL` in `mcp.test.ts` name the routes. Commit.
+- [x] **Step 2:** Run it: `cd apps/api && INLET_TEST_SLOT=3 rtk proxy npx vitest run test/integration/support-links.test.ts`. Expected: FAIL, 404 on `/links`.
+- [x] **Step 3:** Schema, `npm run db:generate -w @inlet/api -- --name support_links`, the services and routes. Linking takes `lockConversation`, as every write. The right to the crash database is asked with `requireCrashDatabase(…, 'viewer')`, its refusal turned into `crash_group_not_found`.
+- [x] **Step 4:** Add the table to `TABLES` of the harness and the columns to `ADDED` of the upgrade tests; add a Release 13 A database upgraded by `0002`, compared with a new one, to `upgrade-to-support.test.ts`. Exports gain a column `crash_groups`: IDs, separated by a space.
+- [x] **Step 5:** Run the file, `upgrade-to-support`, `upgrade-to-email`, `support-triage`, `support-keys`, `mcp`. Expected: PASS once `tries` in `support-keys.test.ts` and `WITHOUT_TOOL` in `mcp.test.ts` name the routes. Commit.
 
 ### Task 2: Waiting for a crash to be fixed
 

@@ -51,7 +51,7 @@ const blockBodySchema = z.discriminatedUnion('kind', [
 ]);
 const blockParams = databaseIdParam.extend({ blockId: z.string().min(1) });
 
-const conversationParams = databaseIdParam.extend({ conversationId: z.string().min(1) });
+export const conversationParams = databaseIdParam.extend({ conversationId: z.string().min(1) });
 const filteredSchema = z.object({
   id: z.string().describe('The conversation asked for, or the one it was merged into.'),
   state: z.enum(['new', 'open', 'waiting', 'solved']),
@@ -317,25 +317,30 @@ const bulkBodySchema = z.object({
   change: z.strictObject({ ...bulkChange, spam: z.literal(true).optional().describe('SU-063: to Filtered.') }).refine(something, 'Send at least one change.'),
 });
 
+/**
+ * SU-085: a page that was opened by one member may still be there when another has signed in, in another tab of the
+ * browser. It says whose it is, in the request itself, so that nothing is read, saved or sent under the other's name.
+ * For every route of the plugin that calls it, before its first.
+ */
+export function readInletAs(ctx: AppContext, app: Parameters<FastifyPluginAsyncZod>[0]): void {
+  app.addHook('onRequest', async (request) => {
+    const as = request.headers['inlet-as'];
+    if (as === undefined) return;
+    const principal = await requireManagementPrincipal(ctx, request);
+    if (principal.kind === 'user' && principal.userId !== as) throw apiError('signed_in_as_another', 'Somebody else is signed in now in this browser. Sign in again to go on.');
+  });
+  // Said of every route there, since the hook above is of every one.
+  app.addHook('onRoute', ({ schema }) => {
+    if (!schema) return;
+    schema.headers = ((schema.headers as z.ZodObject | undefined) ?? z.looseObject({})).extend(asHeader);
+    if (schema.response) schema.response = { ...errorsFor(409), ...schema.response };
+  });
+}
+
 export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZod {
   return async (app) => {
     const tags = ['Support conversations'];
-    /**
-     * SU-085: a page that was opened by one member may still be there when another has signed in, in another tab of the
-     * browser. It says whose it is, in the request itself, so that nothing is read, saved or sent under the other's name.
-     */
-    app.addHook('onRequest', async (request) => {
-      const as = request.headers['inlet-as'];
-      if (as === undefined) return;
-      const principal = await requireManagementPrincipal(ctx, request);
-      if (principal.kind === 'user' && principal.userId !== as) throw apiError('signed_in_as_another', 'Somebody else is signed in now in this browser. Sign in again to go on.');
-    });
-    // Said of every route here, since the hook above is of every one.
-    app.addHook('onRoute', ({ schema }) => {
-      if (!schema) return;
-      schema.headers = ((schema.headers as z.ZodObject | undefined) ?? z.looseObject({})).extend(asHeader);
-      if (schema.response) schema.response = { ...errorsFor(409), ...schema.response };
-    });
+    readInletAs(ctx, app);
     const presentBlock = (row: SupportBlockRow) => ({
       id: row.id,
       kind: row.kind,
