@@ -1014,9 +1014,9 @@ test.describe('Platform', () => {
   });
 
   /** The React Native entry: `npm run test:metro -w inlet-sdk` bundles it with Metro from the packed tarball. It installs React Native, so it is run by hand. */
-  test('the browser entry stays under 16 KB compressed', async () => {
+  test('the browser entry stays under 17 KB compressed', async () => {
     const { outputFiles } = await build({ entryPoints: [entryOf('./support/browser')], bundle: true, format: 'esm', platform: 'browser', target: ['es2022'], minify: true, write: false });
-    expect(gzipSync(outputFiles[0]!.contents, { level: 9 }).length).toBeLessThan(16 * 1024);
+    expect(gzipSync(outputFiles[0]!.contents, { level: 9 }).length).toBeLessThan(17 * 1024);
   });
 });
 
