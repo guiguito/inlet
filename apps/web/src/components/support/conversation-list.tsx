@@ -8,7 +8,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { formatDateTime, formatRelative, pluralize } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { presenceWords } from './conversation';
-import { FILTERED_WORDS, STATE_WORDS, TagDot, ageWords, personName } from './parts';
+import { CLAIMED, FILTERED_WORDS, STATE_WORDS, TagDot, ageWords, isClaimed, personName } from './parts';
 import { useStill } from './use-conversation';
 
 const TAGS_SHOWN = 3;
@@ -79,6 +79,7 @@ function Row({ row, open, userId, nameOf, selected, onSelect }: { row: SupportCo
             {row.awaitingSince ? `Waits ${ageWords(row.awaitingSince)}` : formatRelative(row.lastEntryAt)}
           </span>
         </p>
+        {isClaimed(requester) ? <p className="text-xs text-muted-foreground">{CLAIMED}</p> : null}
         <Link to={to({ conversation: row.id, about: null })} aria-current={open ? 'true' : undefined} dir="auto" className={cn('block truncate text-left text-sm after:absolute after:inset-0 focus-visible:outline-hidden focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring', unread ? 'font-semibold' : 'font-medium')}>
           {row.subject || 'No subject'}
         </Link>
@@ -124,7 +125,7 @@ function Row({ row, open, userId, nameOf, selected, onSelect }: { row: SupportCo
                 <span className="truncate">{assignee.id === userId ? 'You' : assignee.name}</span>
               </>
             ) : (
-              'Nobody'
+              'Unassigned'
             )}
           </span>
         </div>

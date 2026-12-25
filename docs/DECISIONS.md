@@ -8644,13 +8644,25 @@ percentile, of 40 calls for a view or a conversation, of 10 when narrowed, and t
 
 - **A reply and a note are two boxes, not three buttons under one text.** The box of a reply has Send and Send and solve; the box of a note has Note, another frame, another ground, an icon and "For the team only". With the three side by side,
   a press beside the right one would tell a person what was meant for a colleague.
-- **`lastSeen` is what was under the reader's eyes**, not what the page holds: an entry counts once its last line was in view while the page was shown. A message that came below the fold is announced by a button and in a live region, and a
-  reply sent without going there meets `conversation_changed`, as if the page had not heard of it. The same position is what is marked as read.
+- **`lastSeen` is what was under the reader's eyes**, not what the page holds: an entry counts once its last line was in view, not behind the strip that lies over the foot of the timeline, while the page was shown. On a first visit nothing
+  was seen before that, and after a merge it is what the server says was read. It is read at the press. A reply sent without going down to what is announced meets `conversation_changed`. The same position is what is marked as read. A note raises it by nothing:
+  it is taken whatever was written meanwhile, so the page reads again and shows the first entry that was not seen.
+- **A reply has one `Idempotency-Key` from the press until its outcome is known**, as an opening has (38.13), and `POST …/replies` and `…/proposal/send` take it. `lastSeen` alone did not keep a reply to once: after a lost answer the next poll
+  showed the reply to its author, and with that let a second one through. The key is of the member, the conversation and every field; a repeat answers the reply as it is by now. It is written in the transaction of the reply,
+  after the locks of the member and the database and before that of the conversation, as for a message a backend adds. Taking the reply back frees the key, so the page lets a try end before it takes one back.
+- **What is being sent lives outside the components** (`sending.ts`, `openings.ts`), by member and conversation, and in `sessionStorage`: leaving the conversation or loading the page again changes nothing. When no answer comes, or one of 500 and more, the page
+  says that the reply may have left, and asks again with the same key, up to every ten seconds. It is never called unsent. "Stop asking" gives the text back, and says to look first. A refusal is an outcome, except one that comes before the key is
+  looked at (403, a conversation that is gone) once an answer was lost.
+- **A note has no key.** Its author looks at the timeline after a lost answer; nobody outside the team is told twice.
+- **Every request of the inbox says whose page it is** (`Inlet-As`), and the server refuses it under another session with `signed_in_as_another`. To ask who is signed in before each save would have left a moment between the two, and a save made
+  while the page closes has no time for two requests. The header gives no right: it only takes one away.
+- **Signing out saves first**, and asks when something would go that the server has no place for: a second text in a conversation, images, a first message to somebody, a reply without an answer.
+- **"claimed, not verified" stands beside a name whenever the person has neither a verified user ID nor an address the backend gave**, also when they typed a name: a name proves no more than an address.
 - **Nothing that arrives scrolls the page**, even for a reader at the end. The page measures where the visible entries stand before and after each drawing and corrects the difference (`useStill`), because browsers do this in part
   and may follow a row that itself moved. What comes and goes (who is here, the ten seconds, a proposal) has a place that is kept for it, or lies at the end of the timeline.
 - **The ten seconds follow the member to the next conversation.** Whoever answers forty in a row is two further on when they see their mistake. Taking a reply back leads back to its conversation. One that had opened its conversation reopens
   the dialog it was written in, with its text.
-- **Drafts are kept twice.** The server has one text for each member and conversation, of either kind. The tab keeps both kinds and their images in `sessionStorage`, by member and conversation, which signing out clears. The server's copy is
+- **Drafts are kept twice.** The server has one text for each member and conversation, of either kind. The tab keeps both kinds and their images in `sessionStorage`, by member and conversation, which signing out clears after it has saved them. The server's copy is
   what another browser starts from. Before a send, the page waits for the save that is on its way and starts none.
 - **A proposal is shown at the end of the timeline**, just above the box, so that one that arrives pushes neither the text being typed nor what is being read. Use sends it as it is. Edit adds it after what was begun, and replaces nothing.
 - **A link in a reply or a note always shows its address**, and not in a proposal alone: a key may have written either after reading a stranger. What a person wrote has no link at all.

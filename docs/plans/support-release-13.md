@@ -991,6 +991,9 @@ What later stages stand on. Each task adds what it leaves: modules, functions, t
 - **The inbox (Task 20, DECISIONS 38.20).** `lib/support-inbox.ts` has its types and calls (`inboxApi`). `inbox.tsx` holds the address, the list and the selection; `conversation.tsx` the open one; `use-conversation.ts` the polled cache, to which earlier entries are joined, and `useStill`.
 - Whatever is drawn in the timeline has a `data-still`, or it is not kept in place; an entry has a `data-position`, or it is never seen. Whatever comes by itself above the timeline or around the box has a place kept for it.
 - Change the cache of the open conversation with `editConversation` only for what was just done: it drops the read under way. What is written and not sent goes through `drafts.ts`, whose functions all take the conversation it is of.
+- Whatever sends something to a person goes through `untilAnswered` of `sending.ts`, with an `Idempotency-Key` that is kept until the outcome is known. On the server that is `once`, or `answered` where what is sent is gone by the second time.
+- `inboxApi` sends `Inlet-As` with every request; what outlives the page that began it names its member itself (`as`). The hook that reads it is in `routes/support/conversations.ts`, for its routes alone.
+- A saved reply, a tag of the settings or a block that is lifted goes through `api.ts`, without `Inlet-As`.
 - Stage B adds the rest of the context to `requester-panel.tsx`, and the crash group to `snooze-menu.tsx`. Stage C: who receives a reply and how is `isReachable` and one paragraph of `reply-box.tsx`; the channel in `filters-dialog.tsx`; an address and a domain in `blockOf` of `conversation-dialogs.tsx`. Stage D: Late in `conversation-list.tsx`.
 - `e2e/ui/support-helpers.ts` has `person` (somebody at their application), `memberPage` and `unreadable`, for Task 21.
 - No route answers `support_databases.held_deleted`, which Task 8 wanted shown with Filtered.

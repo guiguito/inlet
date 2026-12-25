@@ -31,8 +31,12 @@ export const FILTERED_WORDS: Record<string, string> = { held: 'Held: too many at
 /** SU-110: exact up to 1,000. Above, the server counts once a minute, and a figure to the unit would claim more than it knows. */
 export const countWords = (count: number) => (count > 1_000 ? `about ${Number(count.toPrecision(2)).toLocaleString()}` : count.toLocaleString());
 
-/** Whoever wrote, by the best that is known of them. What is claimed is marked where it is decided upon, in the panel and the reply box. */
-export const personName = ({ name, email, userId }: Pick<SupportRequester, 'name' | 'email' | 'userId'>) => name ?? email ?? userId ?? 'Somebody without a name';
+type Who = Pick<SupportRequester, 'name' | 'email' | 'emailCertainty' | 'userId' | 'userIdVerified'>;
+/** Whoever wrote, by the best that is known of them: what a backend says goes before what anybody can type. */
+export const personName = ({ name, email, emailCertainty, userId, userIdVerified }: Who) => name ?? (emailCertainty === 'vouched' ? email : null) ?? (userIdVerified ? userId : null) ?? email ?? userId ?? 'Somebody without a name';
+/** SU-103, journey 5.7: nothing but their own word says that they are who that name says. */
+export const isClaimed = ({ name, email, emailCertainty, userId, userIdVerified }: Who) => !userIdVerified && emailCertainty !== 'vouched' && (name ?? email ?? userId) !== null;
+export const CLAIMED = 'claimed, not verified';
 
 /** How long, in the fewest words: a wait is compared at a glance. */
 export function ageWords(since: string): string {

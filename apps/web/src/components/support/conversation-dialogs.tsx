@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { SUPPORT_LIMITS } from '@inlet/shared/support-core';
+import { ApiError } from '@/lib/api';
 import { inboxApi, type SupportConversation } from '@/lib/support-inbox';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { Field, errorText, useAct } from '@/components/email/parts';
@@ -167,7 +168,11 @@ function MergeDialog({ databaseId, conversation, userId, onClose, onMerged }: Pr
             </span>
           </p>
         ) : into.error ? (
-          `There is no conversation ${number}.`
+          into.error instanceof ApiError && into.error.code === 'conversation_not_found' ? (
+            `There is no conversation ${number}.`
+          ) : (
+            errorText(into.error, 'Inlet did not answer. Change the number, or try again.')
+          )
         ) : null}
       </div>
       <Problem>{merge.error ? errorText(merge.error) : null}</Problem>

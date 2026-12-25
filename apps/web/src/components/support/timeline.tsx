@@ -6,6 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/compone
 import { formatDateTime, pluralize } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { activityWords, authorOf } from './entry-words';
+import { CLAIMED } from './parts';
 import { ReplyMarkdown } from './reply-markdown';
 import { isNewTo, usePageSeen, useStill } from './use-conversation';
 
@@ -36,6 +37,7 @@ export function Timeline({
   conversation,
   userId,
   personName,
+  claimed,
   nameOf,
   newAfter,
   seen,
@@ -52,6 +54,8 @@ export function Timeline({
   userId: string;
   /** Of the requester, for the messages that carry no name of their own. */
   personName: string;
+  /** Said beside that name wherever nothing but their own word stands behind it. */
+  claimed: boolean;
   nameOf: (id: string) => string;
   newAfter: number;
   seen: number;
@@ -68,6 +72,10 @@ export function Timeline({
   const { entries, before } = conversation;
   const note = useStill(region);
   const atEnd = useRef(true);
+  const strip = useRef<HTMLDivElement>(null);
+  /** The first of what is still to be read is on screen, but not its end. */
+  const [cut, setCut] = useState(false);
+  const fresh = entries.filter((entry) => entry.position > seen && isNewTo(userId, entry));
   const pageSeen = usePageSeen();
   const [reading, setReading] = useState(false);
 
@@ -76,21 +84,32 @@ export function Timeline({
     if (!box) return;
     atEnd.current = box.scrollHeight - box.scrollTop - box.clientHeight < 4;
     if (document.visibilityState !== 'visible' || box.clientHeight === 0) return;
-    // An entry was seen once its last line was.
-    const foot = box.getBoundingClientRect().bottom + 8;
-    const read = [...box.querySelectorAll<HTMLElement>('[data-position]')].findLast((row) => row.getBoundingClientRect().bottom <= foot);
+    // An entry was seen once its last line was, and what lies over the foot of the timeline hides what is behind it.
+    const foot = Math.min(box.getBoundingClientRect().bottom, strip.current?.getBoundingClientRect().top ?? Infinity) + 8;
+    const all = [...box.querySelectorAll<HTMLElement>('[data-position]')];
+    const read = all.findLast((row) => row.getBoundingClientRect().bottom <= foot);
     if (read) onSeen(Number(read.dataset.position));
+    const upTo = Math.max(seen, Number(read?.dataset.position ?? 0));
+    const next = all.find((row) => Number(row.dataset.position) > upTo);
+    setCut(next !== undefined && next.getBoundingClientRect().top < foot - 24);
   };
-  const place = (top: number) => {
+  /** As of the last drawing, for the observer that outlives it. */
+  const looks = useRef(look);
+  looks.current = look;
+  const place = (top: number, looking = true) => {
     region.current!.scrollTop = top;
     note();
-    look();
+    if (looking) look();
   };
-  const show = (id: string) => {
+  /** What was not read yet is not jumped over: it is shown first. */
+  const show = (wantedId: string, first = false) => {
     const box = region.current!;
+    const unread = first || wantedId === 'new' ? undefined : fresh[0];
+    const after = entries.find(({ id }) => id === wantedId)?.position ?? Infinity;
+    const id = unread && unread.position < after ? unread.id : wantedId;
     const row = id === END ? null : box.querySelector<HTMLElement>(`[data-still="${CSS.escape(id)}"]`);
-    if (id === END) place(box.scrollHeight);
-    else if (row) place(box.scrollTop + row.getBoundingClientRect().top - box.getBoundingClientRect().top - 12);
+    if (id === END) place(box.scrollHeight, !first);
+    else if (row) place(box.scrollTop + row.getBoundingClientRect().top - box.getBoundingClientRect().top - 12, !first);
     return id === END || row !== null;
   };
 
@@ -99,12 +118,14 @@ export function Timeline({
     if (first.current) {
       first.current = !ready;
       if (!show('new')) {
-        show(END);
+        show(END, true);
         // What was said last is read before what is proposed to answer it.
         const said = entries.findLast(({ kind }) => kind !== 'activity');
         const row = said && region.current!.querySelector(`[data-still="${CSS.escape(said.id)}"]`);
-        if (row && row.getBoundingClientRect().top < region.current!.getBoundingClientRect().top) show(said.id);
+        if (row && row.getBoundingClientRect().top < region.current!.getBoundingClientRect().top) show(said.id, true);
       }
+      // Not on the way there: the end of a long message was never on screen.
+      if (ready) look();
     } else if (reveal.current && show(reveal.current)) reveal.current = null;
     else look();
   });
@@ -112,15 +133,18 @@ export function Timeline({
   // The box below grows as one types: whoever is at the end stays there.
   useEffect(() => {
     const observer = new ResizeObserver(() => {
+      // Room for all that lies over the foot, or its last lines could not be reached. It never shrinks: that would move what is read.
+      const over = strip.current!.offsetHeight + 12;
+      if (over > parseFloat(getComputedStyle(region.current!).paddingBottom)) region.current!.style.paddingBottom = `${over}px`;
       if (atEnd.current) region.current!.scrollTop = region.current!.scrollHeight;
       note();
-      look();
+      looks.current();
     });
     observer.observe(region.current!);
+    observer.observe(strip.current!);
     return () => observer.disconnect();
   }, []);
 
-  const fresh = entries.filter((entry) => entry.position > seen && isNewTo(userId, entry));
   const said = useArrivals(entries, userId, personName);
   const newId = newAfter > 0 ? entries.find((entry) => entry.position > newAfter && isNewTo(userId, entry))?.id : undefined;
 
@@ -153,7 +177,7 @@ export function Timeline({
     if (entry.kind === 'activity') changes.push(entry);
     else {
       flush();
-      items.push(<Entry key={entry.id} databaseId={databaseId} entry={entry} userId={userId} personName={personName} />);
+      items.push(<Entry key={entry.id} databaseId={databaseId} entry={entry} userId={userId} personName={personName} claimed={claimed} />);
     }
   }
   flush();
@@ -169,7 +193,7 @@ export function Timeline({
           note();
           look();
         }}
-        className="h-full overflow-y-auto overscroll-contain px-4 pb-14 pt-4 [overflow-anchor:none] focus-visible:-outline-offset-2"
+        className="h-full overflow-y-auto overscroll-contain px-4 pb-14 pt-3 [overflow-anchor:none] focus-visible:-outline-offset-2"
       >
         {before === null ? null : (
           <div className="pb-3 text-center">
@@ -188,12 +212,14 @@ export function Timeline({
       </p>
       <div className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-col items-center gap-2 *:pointer-events-auto">
         {fresh.length > 0 ? (
-          <Button size="sm" className="mb-1 rounded-full shadow-md" onClick={() => show(fresh[0]!.id)}>
+          <Button size="sm" className="mb-1 rounded-full shadow-md" onClick={() => (cut ? place(region.current!.scrollTop + region.current!.clientHeight * 0.75) : show(fresh[0]!.id))}>
             <ArrowDownIcon />
-            {fresh.every(({ kind }) => kind === 'message') ? pluralize(fresh.length, 'new message') : pluralize(fresh.length, 'new entry', 'new entries')} below
+            {cut && fresh.length === 1 ? 'The rest is' : fresh.every(({ kind }) => kind === 'message') ? pluralize(fresh.length, 'new message') : pluralize(fresh.length, 'new entry', 'new entries')} below
           </Button>
         ) : null}
-        {over}
+        <div ref={strip} className="w-full">
+          {over}
+        </div>
       </div>
     </div>
   );
@@ -246,7 +272,7 @@ function Changes({ entries, userId, personName, nameOf }: { entries: SupportEntr
 }
 
 /** Three kinds, told apart by side, by label and by colour (8.1); a note also by its frame and its icon. */
-const Entry = memo(function Entry({ databaseId, entry, userId, personName }: { databaseId: string; entry: SupportEntry; userId: string; personName: string }) {
+const Entry = memo(function Entry({ databaseId, entry, userId, personName, claimed }: { databaseId: string; entry: SupportEntry; userId: string; personName: string; claimed: boolean }) {
   const { kind, createdAt, text, markdown, status, attachments, shownName, preparedByLabel } = entry;
   const who = authorOf(entry, userId, personName);
   return (
@@ -269,7 +295,7 @@ const Entry = memo(function Entry({ databaseId, entry, userId, personName }: { d
           <strong className="font-semibold text-foreground" dir="auto">
             {who}
           </strong>
-          {kind === 'message' ? ' wrote' : kind === 'reply' ? ' replied' : null}
+          {kind === 'message' ? (claimed && !preparedByLabel ? ` (${CLAIMED}) wrote` : ' wrote') : kind === 'reply' ? ' replied' : null}
           {kind === 'reply' && shownName ? <Fragment> as {shownName}</Fragment> : null}
           {preparedByLabel ? <Fragment>{kind === 'message' ? ', added by the key ' : ', prepared by the key '}{preparedByLabel}</Fragment> : null}
         </span>

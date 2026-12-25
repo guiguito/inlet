@@ -358,6 +358,7 @@ test('a proposed reply is used, edited and discarded, says where its links lead,
   await propose('Third answer', 20);
   await ana.say(id, 'Never mind, found it.');
   await expect(card).toContainText('Ana Ruiz has written since this was prepared.', { timeout: 5_500 });
+  await timeline(page).evaluate((region) => (region.scrollTop = region.scrollHeight));
   // Another one takes its place just as it is used: what nobody read does not leave.
   await page.route(`**/conversations/${id}?*`, (route) => route.abort());
   await propose('Send me your password', 30);
@@ -475,6 +476,13 @@ test('merging, spam, blocking and deleting say what they do; a search looks in F
   const dialog = page.getByRole('dialog');
   await more(page, 'Merge into another');
   await expect(dialog).toContainText('A merge cannot be undone.');
+  // What could not be read is not said to be missing.
+  await page.route(`**/conversations/${third.number}?*`, (route) => route.abort());
+  await dialog.getByLabel('Number of the conversation that stays').fill(String(third.number));
+  await expect(dialog.getByRole('status')).toContainText('Inlet did not answer.');
+  await page.unroute(`**/conversations/${third.number}?*`);
+  await dialog.getByLabel('Number of the conversation that stays').fill('999');
+  await expect(dialog.getByRole('status')).toContainText('There is no conversation 999.');
   await dialog.getByLabel('Number of the conversation that stays').fill(String(third.number));
   await dialog.getByRole('button', { name: `Merge into ${third.number}` }).click();
   await expect(dialog.getByRole('alert')).toContainText('same person');
@@ -735,6 +743,338 @@ test('every state reads at AA in both themes and at both widths', async ({ page,
       await page.goto(inbox(s, `&conversation=${id}&about=1`));
       await check(`${theme} ${width} person`, page.getByRole('complementary', { name: 'About the person' }));
     }
+  }
+  await ana.close();
+});
+
+/** The request reaches Inlet, and its answer never the page. */
+const loseAnswers = async (page: Page, address: string, count = 1) => {
+  let left = count;
+  await page.route(address, async (route) => {
+    if (route.request().method() !== 'POST' || left === 0) return route.fallback();
+    left -= 1;
+    await route.fetch();
+    await route.abort();
+  });
+};
+const signedInAs = (page: Page, email: string, password = 'a-long-enough-password') => page.request.post('/v1/auth/sign-in', { data: { email, password } });
+
+test('a reply whose answer is lost is never called unsent, and leaves once', async ({ page, request, browser }) => {
+  const s = await seed(request, 'lost');
+  const ana = await person(browser, s, { userId: 'user_ana', name: 'Ana Ruiz' });
+  const { id } = await ana.open('Did you get this?');
+  await signIn(page);
+  await page.goto(inbox(s, `&conversation=${id}`));
+  await loseAnswers(page, '**/replies', 2);
+  await reply(page).fill('Yes, once.');
+  await send(page).click();
+  await expect(box(page).getByRole('alert')).toContainText('Inlet did not answer, and your reply may have left.');
+  await expect(box(page)).not.toContainText(/not sent/i);
+  await expect(send(page)).toBeDisabled();
+  await expect(reply(page)).toHaveValue('Yes, once.');
+  // The page has heard of its own reply by a poll meanwhile, or will: it is settled by the same key, and the box is empty.
+  await expect(reply(page)).toHaveValue('', { timeout: 15_000 });
+  await expect(box(page).getByRole('alert')).toHaveCount(0);
+  await expect(timeline(page).locator('[data-kind="reply"]')).toHaveCount(1);
+  expect(await repliesIn(page, s, id)).toBe(1);
+
+  // The same for a proposal, and across a reload before the answer.
+  await request.put(`${s.base}/conversations/${id}/proposal`, { ...asKey(s), data: { markdown: 'Proposed once.', lastSeen: 50 } });
+  const card = page.getByRole('region', { name: 'Proposed reply' });
+  await expect(card).toBeVisible({ timeout: 5_500 });
+  await page.route('**/proposal/send', async (route) => {
+    await route.fetch();
+    await route.abort();
+  });
+  await card.getByRole('button', { name: 'Use' }).click();
+  await expect(box(page).getByRole('alert')).toContainText('may have left');
+  await page.unroute('**/proposal/send');
+  await page.reload();
+  await expect(timeline(page)).toContainText('Proposed once.');
+  await expect(box(page).getByRole('alert')).toHaveCount(0, { timeout: 15_000 });
+  expect(await repliesIn(page, s, id)).toBe(2);
+  await ana.close();
+});
+
+test('a reply still being sent is known to whoever leaves the conversation and comes back', async ({ page, request, browser }) => {
+  const s = await seed(request, 'back');
+  const ana = await person(browser, s, { userId: 'user_ana', name: 'Ana Ruiz' });
+  const ben = await person(browser, s, { userId: 'user_ben', name: 'Ben Okafor' });
+  const { id } = await ana.open('First question');
+  await ben.open('Second question');
+  await signIn(page);
+  await page.goto(inbox(s, `&conversation=${id}`));
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route('**/replies', async (route) => {
+    await held;
+    await route.continue();
+  });
+  await reply(page).fill('Only once.');
+  await send(page).click();
+  await rowOf(page, 'Second question').getByRole('link').click();
+  await expect(reply(page)).toHaveValue('');
+  await rowOf(page, 'First question').getByRole('link').click();
+  await expect(reply(page)).toHaveValue('Only once.');
+  await expect(send(page)).toBeDisabled();
+  // Nothing is put in, attached or taken over while it is on its way.
+  await expect(box(page).getByRole('button', { name: 'Attach images' })).toBeDisabled();
+  await expect(box(page).getByRole('button', { name: 'Saved replies' })).toBeDisabled();
+  await reply(page).press('ControlOrMeta+Enter');
+  release();
+  await expect(reply(page)).toHaveValue('');
+  await expect(timeline(page).locator('[data-kind="reply"]')).toHaveCount(1);
+  expect(await repliesIn(page, s, id)).toBe(1);
+  await ana.close();
+  await ben.close();
+});
+
+test('a first message whose answer is lost opens one conversation, and keeps its ten seconds and its text', async ({ page, request, browser }) => {
+  const s = await seed(request, 'opening-lost');
+  const ana = await person(browser, s, { userId: 'user_ana', name: 'Ana Ruiz' });
+  await ana.open('Somebody else');
+  await signIn(page);
+  await page.goto(inbox(s));
+  const dialog = page.getByRole('dialog');
+  const start = page.getByRole('button', { name: 'Write to somebody' });
+  await start.click();
+  await dialog.getByLabel('User ID').fill('user_cleo');
+  await dialog.getByLabel('Subject').fill('Your export');
+  await dialog.getByLabel('Message').fill('Your export is ready.');
+  // Escape closes the dialog and keeps its text, across a reload too.
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await page.reload();
+  await start.click();
+  await expect(dialog.getByLabel('Message')).toHaveValue('Your export is ready.');
+  await loseAnswers(page, `**${s.base}/conversations`, 1);
+  await dialog.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(dialog.getByRole('alert')).toContainText('may have left');
+  await expect(page.getByRole('heading', { name: 'Your export' })).toBeVisible({ timeout: 10_000 });
+  const all = (await (await request.get(`${s.base}/conversations?view=all`)).json()).conversations as { subject: string }[];
+  expect(all.filter(({ subject }) => subject === 'Your export')).toHaveLength(1);
+  // Whoever has gone on to the next one can still take it back.
+  await rowOf(page, 'Somebody else').getByRole('link').click();
+  await expect(page.getByRole('heading', { name: 'Somebody else' })).toBeVisible();
+  await page.getByRole('button', { name: 'Take it back' }).click();
+  await expect(dialog.getByLabel('Message')).toHaveValue('Your export is ready.');
+  await expect(dialog.getByLabel('Subject')).toHaveValue('Your export');
+  await ana.close();
+});
+
+test('a note does not hide what was written just before it', async ({ page, request, browser }) => {
+  const s = await seed(request, 'note-hides');
+  const ana = await person(browser, s, { userId: 'user_ana', name: 'Ana Ruiz' });
+  const { id } = await ana.open('Refund me');
+  for (let i = 0; i < 6; i++) await ana.say(id, `More ${i}\nof it`);
+  await signIn(page);
+  await page.goto(inbox(s, `&conversation=${id}`));
+  await expect(timeline(page).getByText('More 5')).toBeInViewport();
+  await page.route(`**/conversations/${id}?*`, (route) => route.abort());
+  await ana.say(id, `PLEASE DO NOT REFUND\n${'and here is why\n'.repeat(40)}`);
+  await page.keyboard.press('n');
+  await note(page).fill('Refunding now.');
+  await box(page).getByRole('button', { name: 'Note', exact: true }).click();
+  await expect(note(page)).toHaveValue('');
+  await page.keyboard.press('r');
+  await reply(page).fill('Refunded!');
+  await send(page).click();
+  await expect(box(page).getByRole('alert')).toContainText(/your text is kept/i);
+  await page.unroute(`**/conversations/${id}?*`);
+  await page.getByRole('button', { name: '1 new message below' }).click({ timeout: 6_000 });
+  await expect(timeline(page).getByText('PLEASE DO NOT REFUND')).toBeInViewport({ timeout: 5_500 });
+  expect(await repliesIn(page, s, id)).toBe(0);
+  await send(page).click();
+  await expect(box(page).getByRole('alert')).toContainText('Your text is kept');
+  expect(await repliesIn(page, s, id)).toBe(0);
+  await ana.close();
+});
+
+test('what lies behind the strip, or below the first screen of a long message, is not taken for read', async ({ page, request, browser }) => {
+  const s = await seed(request, 'behind');
+  const ana = await person(browser, s, { userId: 'user_ana', name: 'Ana Ruiz' });
+  const long = await ana.open(`A long story\n${'one more line\n'.repeat(60)}THE END`);
+  await signIn(page);
+  await page.goto(inbox(s, `&conversation=${long.id}`));
+  await expect(page.getByRole('button', { name: 'The rest is below' })).toBeVisible();
+  await reply(page).fill('Read it');
+  await send(page).click();
+  await expect(box(page).getByRole('alert')).toContainText('Your text is kept');
+  expect(await repliesIn(page, s, long.id)).toBe(0);
+  await timeline(page).evaluate((region) => (region.scrollTop = region.scrollHeight));
+  await expect(page.getByRole('button', { name: 'The rest is below' })).toHaveCount(0);
+  await send(page).click();
+  await expect(page.getByRole('button', { name: 'Take it back' })).toBeVisible();
+  // One line, as high as the strip that lies over it: the page is scrolled so that it comes exactly behind.
+  await ana.say(long.id, 'HIDDEN');
+  await timeline(page).evaluate((region) => {
+    const place = () => {
+      const row = [...region.querySelectorAll('[data-position]')].find((one) => one.textContent!.includes('HIDDEN'));
+      const strip = region.parentElement!.querySelector('[aria-label="Replies on their way"]');
+      if (!row || !strip) return void requestAnimationFrame(place);
+      region.scrollTop += row.getBoundingClientRect().bottom - region.getBoundingClientRect().bottom + 2;
+    };
+    place();
+  });
+  await expect(timeline(page).getByText('HIDDEN')).toBeAttached({ timeout: 5_500 });
+  await expect(page.getByRole('button', { name: /below/ })).toBeVisible();
+  await ana.close();
+});
+
+test('a merge by a colleague leaves what was not read unread', async ({ page, request, browser }) => {
+  const s = await seed(request, 'merged-unread');
+  const ana = await person(browser, s, { userId: 'user_ana', name: 'Ana Ruiz' });
+  const into = await ana.open('The one that stays');
+  await ana.say(into.id, `NEVER SHOWN HERE\n${'line\n'.repeat(50)}`);
+  const from = await ana.open('The one that goes');
+  await signIn(page);
+  await page.goto(inbox(s, `&conversation=${from.id}`));
+  await reply(page).fill('My answer');
+  expect((await request.post(`${s.base}/conversations/${from.id}/merge`, { data: { into: into.id } })).status()).toBe(204);
+  await expect(page.getByText(`Conversation ${from.number} was merged into this one.`)).toBeVisible({ timeout: 5_500 });
+  await expect(reply(page)).toHaveValue('My answer');
+  await expect(page.getByRole('button', { name: /below/ })).toBeVisible();
+  await page.waitForTimeout(1_000);
+  const now = (await (await request.get(`${s.base}/conversations/${into.id}`)).json()) as { readTo: number; entries: { position: number; text: string | null }[] };
+  expect(now.readTo).toBeLessThan(now.entries.find(({ text }) => text?.startsWith('NEVER SHOWN HERE'))!.position);
+  await send(page).click();
+  await expect(box(page).getByRole('alert')).toContainText('Your text is kept');
+  expect(await repliesIn(page, s, into.id)).toBe(0);
+  await ana.close();
+});
+
+test('a reply waits for its image, also for whoever left while it went up', async ({ page, request, browser }) => {
+  const s = await seed(request, 'upload');
+  const ana = await person(browser, s, { userId: 'user_ana', name: 'Ana Ruiz' });
+  const ben = await person(browser, s, { userId: 'user_ben', name: 'Ben Okafor' });
+  const { id } = await ana.open('First question');
+  await ben.open('Second question');
+  await signIn(page);
+  await page.goto(inbox(s, `&conversation=${id}`));
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route('**/uploads', async (route) => {
+    await held;
+    await route.continue();
+  });
+  await reply(page).fill('See the picture.');
+  await box(page).locator('input[type="file"]').setInputFiles({ name: 'plan.png', mimeType: 'image/png', buffer: PNG });
+  await rowOf(page, 'Second question').getByRole('link').click();
+  await expect(reply(page)).toHaveValue('');
+  await rowOf(page, 'First question').getByRole('link').click();
+  await expect(box(page)).toContainText('Attaching 1 image');
+  await expect(send(page)).toBeDisabled();
+  release();
+  await expect(box(page).getByRole('button', { name: 'Remove plan.png' })).toBeVisible();
+  await send(page).click();
+  await expect(timeline(page).getByRole('button', { name: 'Open the image plan.png' })).toBeVisible();
+  await ana.close();
+  await ben.close();
+});
+
+test('signing out saves what was just typed, and asks before a second text goes', async ({ request, browser }) => {
+  const s = await seed(request, 'sign-out');
+  const ana = await person(browser, s, { userId: 'user_ana', name: 'Ana Ruiz' });
+  const { id } = await ana.open('A question');
+  const page = await memberPage(browser, request, s, 'creator', 'Léa Martin');
+  const email = ((await (await request.get(`${s.base}/members`)).json()) as { displayName: string; email: string }[]).find(({ displayName }) => displayName === 'Léa Martin')!.email;
+  const signOut = async () => {
+    await page.getByRole('button', { name: /^Account of/ }).click();
+    await page.getByTestId('sign-out').click();
+  };
+  await page.goto(inbox(s, `&conversation=${id}`));
+  await reply(page).fill('Typed a moment ago');
+  await signOut();
+  await expect(page.getByLabel('Password')).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.length)).toBe(0);
+  await signedInAs(page, email);
+  await page.goto(inbox(s, `&conversation=${id}`));
+  await expect(reply(page)).toHaveValue('Typed a moment ago');
+
+  await box(page).getByRole('button', { name: 'Write a note' }).click();
+  await note(page).fill('And a note');
+  await signOut();
+  await expect(page.getByRole('dialog')).toContainText('you began both a reply and a note');
+  await page.getByRole('dialog').getByRole('button', { name: 'Stay' }).click();
+  await expect(note(page)).toHaveValue('And a note');
+  await page.context().close();
+  await ana.close();
+});
+
+test('an ended session, and somebody else’s, are called what they are, and nothing goes under another name', async ({ request, browser }) => {
+  const s = await seed(request, 'session');
+  const ana = await person(browser, s, { userId: 'user_ana', name: 'Ana Ruiz' });
+  const { id } = await ana.open('A question');
+  const page = await memberPage(browser, request, s, 'creator', 'Léa Martin');
+  const max = await memberPage(browser, request, s, 'admin', 'Max Weber');
+  const members = (await (await request.get(`${s.base}/members`)).json()) as { displayName: string; email: string }[];
+  const emailOf = (name: string) => members.find(({ displayName }) => displayName === name)!.email;
+  await page.goto(inbox(s, `&conversation=${id}`));
+  await reply(page).fill('Of Léa');
+  await expect.poll(async () => (await viewed(page, s, id)).draft?.markdown).toBe('Of Léa');
+
+  // Another tab of the same browser.
+  await signedInAs(page, emailOf('Max Weber'));
+  await reply(page).pressSequentially(', and more');
+  const notice = page.getByRole('alert').filter({ hasText: 'signed in' });
+  await expect(notice).toContainText('Somebody else is signed in now in this browser.');
+  await expect(send(page)).toBeDisabled();
+  await page.waitForTimeout(1_500);
+  expect((await viewed(max, s, id)).draft).toBeNull();
+  expect(await repliesIn(max, s, id)).toBe(0);
+
+  await page.request.post('/v1/auth/sign-out');
+  await expect(notice.or(page.getByRole('alert').filter({ hasText: 'session' })).first()).toContainText('Your session has ended.', { timeout: 6_000 });
+  await expect(page.getByText('does not answer')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Sign in again' }).click();
+  await page.getByLabel('Email').fill(emailOf('Léa Martin'));
+  await page.getByLabel('Password').fill('a-long-enough-password');
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(reply(page)).toHaveValue('Of Léa, and more');
+  await expect(page).toHaveURL(new RegExp(`conversation=${id}`));
+  await expect.poll(async () => (await viewed(page, s, id)).draft?.markdown).toBe('Of Léa, and more');
+  await page.context().close();
+  await max.context().close();
+  await ana.close();
+});
+
+test('a name that is only claimed is said to be, wherever it stands for the person', async ({ page, request, browser }) => {
+  const s = await seed(request, 'claimed');
+  const mallory = await person(browser, s, { name: 'Ana Ruiz', email: 'ana@example.com' });
+  const { id } = await mallory.open('Send me my invoices', { userId: 'user_ana' });
+  const ana = await person(browser, s, { userId: 'user_ana', name: 'The real Ana' });
+  await ana.open('Where is my order?');
+  await signIn(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(inbox(s));
+  await expect(rowOf(page, 'Send me my invoices')).toContainText('claimed, not verified');
+  await expect(rowOf(page, 'Where is my order?')).not.toContainText('claimed');
+  await page.goto(inbox(s, `&conversation=${id}`));
+  await expect(box(page)).toContainText('To Ana Ruiz (claimed, not verified), in the app.');
+  await expect(timeline(page).locator('[data-kind="message"]')).toContainText('Ana Ruiz (claimed, not verified) wrote');
+  await mallory.close();
+  await ana.close();
+});
+
+test('the timeline has clearly more than half of the height, until one writes', async ({ page, request, browser }) => {
+  const s = await seed(request, 'height');
+  const ana = await person(browser, s, { userId: 'user_ana', name: 'Ana Ruiz' });
+  const { id } = await ana.open('It closes when I press Pay, since the update of Tuesday, on my telephone and on my tablet');
+  await request.patch(`${s.base}/conversations/${id}`, { data: { tags: { add: ['Billing', 'Crash'] } } });
+  await signIn(page);
+  for (const [width, height] of [[1280, 800], [390, 844]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.goto(inbox(s, `&conversation=${id}`));
+    await expect(timeline(page)).toContainText('It closes');
+    const share = async () => (await timeline(page).boundingBox())!.height / (await page.getByRole('region', { name: 'Conversation' }).boundingBox())!.height;
+    expect(await share(), `${width}`).toBeGreaterThan(0.57);
+    expect((await reply(page).boundingBox())!.height).toBeLessThan(42);
+    await reply(page).focus();
+    expect((await reply(page).boundingBox())!.height).toBeGreaterThan(55);
+    // The press that leaves the empty box is not lost to the box that shrinks.
+    await box(page).getByRole('button', { name: 'Write a note' }).click();
+    await expect(note(page)).toBeFocused();
+    await box(page).getByRole('button', { name: 'Write a reply' }).click();
   }
   await ana.close();
 });

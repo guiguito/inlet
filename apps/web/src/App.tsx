@@ -62,8 +62,10 @@ function useSession() {
 
 function SignInGate() {
   const session = useSession();
+  const location = useLocation();
   if (session.isLoading) return <Splash />;
-  if (session.data) return <Navigate to="/" replace />;
+  // Drawn before the page itself can lead back, as soon as somebody is signed in.
+  if (session.data) return <Navigate to={(location.state as { from?: string } | null)?.from ?? '/'} replace />;
   return <SignInPage />;
 }
 

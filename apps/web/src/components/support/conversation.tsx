@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeftIcon, CheckIcon, EllipsisIcon, RotateCcwIcon, UserRoundIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { api, ApiError, type Member, type SupportDatabase } from '@/lib/api';
-import { inboxApi, type SupportChange, type SupportConversation, type SupportConversationPage } from '@/lib/support-inbox';
+import { inboxApi, isSessionError, type SupportChange, type SupportConversation, type SupportConversationPage } from '@/lib/support-inbox';
 import { errorText, useAct, usePlace } from '@/components/email/parts';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -11,9 +11,9 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { formatDateTime } from '@/lib/format';
 import { ConversationDialog, blockOf, type Asking } from './conversation-dialogs';
 import { moveBox } from './drafts';
-import { FILTERED_WORDS, STATE_WORDS, ageWords, personName, useRefreshInbox } from './parts';
+import { FILTERED_WORDS, STATE_WORDS, ageWords, isClaimed, personName, useRefreshInbox } from './parts';
 import { Proposal } from './proposal';
-import { ReplyBox, type Left } from './reply-box';
+import { ReplyBox } from './reply-box';
 import { useShortcuts } from './shortcuts';
 import { SnoozeMenu, type Snooze } from './snooze-menu';
 import { TagBar } from './tag-bar';
@@ -27,7 +27,9 @@ const WRITING_MS = 8_000;
 /** Who else is here, in words. Their own name is not told to a member. */
 export function presenceWords(presence: SupportConversation['presence'], userId: string, nameOf: (id: string) => string): string | null {
   const others = presence.filter((one) => one.userId !== userId);
-  const list = (some: typeof others) => new Intl.ListFormat('en').format(some.map((one) => nameOf(one.userId)));
+  // What they are doing matters more than the end of a long name.
+  const short = (name: string) => (name.length > 22 ? `${name.slice(0, 20).trimEnd()}…` : name);
+  const list = (some: typeof others) => new Intl.ListFormat('en').format(some.map((one) => short(nameOf(one.userId))));
   const writing = others.filter((one) => one.writing);
   if (writing.length > 0) return `${list(writing)} ${writing.length === 1 ? 'is' : 'are'} writing`;
   return others.length > 0 ? `${list(others)} ${others.length === 1 ? 'is' : 'are'} here` : null;
@@ -47,7 +49,6 @@ export function Conversation({
   nameOf,
   strip,
   wanted,
-  onLeft,
   onGone,
 }: {
   database: SupportDatabase;
@@ -65,7 +66,6 @@ export function Conversation({
   /** The replies that can still be taken back. */
   strip: ReactNode;
   wanted: RefObject<string | null>;
-  onLeft: (left: Left) => void;
   onGone: () => void;
 }) {
   const { id, requester, entries } = conversation;
@@ -83,10 +83,10 @@ export function Conversation({
 
   // --- What the reader has had under their eyes (SU-082, SU-112) -----------------
 
-  // Opened for the first time, it begins at its end. Else where they left, and what is below is still to be read.
+  // Opened for the first time, it begins at its end, and nothing was read yet: the timeline says what is on screen.
   const [newAfter, setNewAfter] = useState(() => (conversation.readTo ? conversation.readTo : last));
-  const lastSeen = useRef(newAfter);
-  const [seen, setSeen] = useState(newAfter);
+  const lastSeen = useRef(conversation.readTo ?? 0);
+  const [seen, setSeen] = useState(lastSeen.current);
   const onSeen = useCallback((position: number) => {
     if (position <= lastSeen.current) return;
     lastSeen.current = position;
@@ -135,9 +135,11 @@ export function Conversation({
     const place = (conversationId: string) => ({ userId, databaseId: database.id, conversationId });
     moveBox(place(was.current), place(id), conversation.draft);
     was.current = id;
-    lastSeen.current = 0;
-    setSeen(last);
-    marked.current = 0;
+    // The entries have other positions now, and so has what this member had read.
+    lastSeen.current = conversation.readTo ?? 0;
+    marked.current = lastSeen.current;
+    setSeen(lastSeen.current);
+    setNewAfter(conversation.readTo ? conversation.readTo : last);
   }, [id]);
 
   // --- Presence (SU-084) -----------------------------------------------------------
@@ -210,39 +212,38 @@ export function Conversation({
 
   return (
     <section aria-label="Conversation" className="flex min-h-0 flex-1 flex-col">
-      <header className="shrink-0 space-y-2 border-b px-4 pb-2.5 pt-2.5">
-        <div className="flex items-center justify-between gap-2 @min-[60rem]/inbox:hidden">
-          <Button variant="ghost" size="sm" className="-ml-2 @min-[44rem]/inbox:invisible" onClick={() => go({ conversation: null, about: null })}>
-            <ArrowLeftIcon />
-            Inbox
-          </Button>
-          <Button variant="ghost" size="sm" className="-mr-2" onClick={() => go({ about: '1' })}>
-            <UserRoundIcon />
-            <span className="max-w-48 truncate">About {requester.name ?? 'this person'}</span>
-          </Button>
-        </div>
-        <div className="space-y-1">
-          <h2 ref={heading} tabIndex={-1} dir="auto" className="line-clamp-2 break-words text-left text-base font-semibold leading-snug tracking-tight outline-hidden focus-visible:outline-hidden" title={conversation.subject}>
-            {conversation.subject || 'No subject'}
-          </h2>
-          {/* One line, always: who comes and goes must not move the messages below. */}
-          <div className="flex h-5 items-center gap-x-3 overflow-hidden whitespace-nowrap text-[13px] text-muted-foreground">
-            <span className="numeric">Conversation {conversation.number}</span>
-            <span className="font-medium text-foreground">{STATE_WORDS[state]}</span>
-            {conversation.awaitingSince ? <span>Waits {ageWords(conversation.awaitingSince)}</span> : null}
-            {conversation.priority === 'urgent' ? <Badge variant="destructive">Urgent</Badge> : null}
+      <header className="shrink-0 space-y-1.5 border-b px-4 py-2">
+        <div className="space-y-0.5">
+          {/* Who else is here comes and goes in the line of the subject, which gives way: no message below moves. */}
+          <div className="flex h-7 items-center gap-2">
+            <Button variant="ghost" size="icon-sm" className="-ml-2 @min-[44rem]/inbox:hidden" aria-label="Inbox" title="Back to the inbox" onClick={() => go({ conversation: null, about: null })}>
+              <ArrowLeftIcon />
+            </Button>
+            <h2 ref={heading} tabIndex={-1} dir="auto" className="min-w-0 flex-1 truncate text-left text-base font-semibold tracking-tight outline-hidden focus-visible:outline-hidden" title={conversation.subject}>
+              {conversation.subject || 'No subject'}
+            </h2>
             {others ? (
-              <span data-testid="presence" className="ms-auto flex min-w-0 items-center gap-1.5 text-foreground">
+              <span data-testid="presence" className="flex min-w-0 max-w-[45%] shrink-0 items-center gap-1.5 text-[13px]">
                 <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-primary" />
                 <span className="truncate">{others}</span>
               </span>
             ) : null}
+            <Button variant="ghost" size="icon-sm" className="-mr-2 @min-[60rem]/inbox:hidden" aria-label={`About ${requester.name ?? 'this person'}`} title={`About ${name}`} onClick={() => go({ about: '1' })}>
+              <UserRoundIcon />
+            </Button>
+          </div>
+          <div className="flex min-h-6 flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted-foreground">
+            <span className="numeric">Conversation {conversation.number}</span>
+            <span className="font-medium text-foreground">{STATE_WORDS[state]}</span>
+            {conversation.awaitingSince ? <span>Waits {ageWords(conversation.awaitingSince)}</span> : null}
+            {conversation.priority === 'urgent' ? <Badge variant="destructive">Urgent</Badge> : null}
+            <TagBar databaseId={database.id} conversationId={id} tags={conversation.tags} editable={editable} />
           </div>
         </div>
         {editable ? (
           <div className="flex flex-wrap items-center gap-1.5 @min-[44rem]/inbox:gap-2">
             <select className="select-native h-8 min-w-26 max-w-44 flex-1 text-[13px]" aria-label="Assigned to" title="Assign to me (a)" value={assignee?.id ?? ''} onChange={(event) => assign.mutate({ assigneeId: event.target.value || null })}>
-              <option value="">Nobody</option>
+              <option value="">Unassigned</option>
               {assignee && !assignable.some((member) => member.userId === assignee.id) ? <option value={assignee.id}>{assignee.name}</option> : null}
               {assignable.map((member) => (
                 <option key={member.userId} value={member.userId}>
@@ -269,7 +270,6 @@ export function Conversation({
                 )}
               </>
             ) : null}
-            <TagBar databaseId={database.id} conversationId={id} tags={conversation.tags} editable />
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button variant="outline" size="icon-sm" className="ms-auto" aria-label="More actions" title="More actions">
@@ -294,12 +294,9 @@ export function Conversation({
             </DropdownMenu>
           </div>
         ) : (
-          <div className="flex flex-wrap gap-2">
-            <p className="text-[13px] text-muted-foreground">{assignee ? `Assigned to ${assignee.name}` : 'Assigned to nobody'}</p>
-            <TagBar databaseId={database.id} conversationId={id} tags={conversation.tags} editable={false} />
-          </div>
+          <p className="text-[13px] text-muted-foreground">{assignee ? `Assigned to ${assignee.name}` : 'Unassigned'}</p>
         )}
-        {error ? <Notice>{error instanceof ApiError && error.code === 'conversation_not_found' ? 'This conversation was deleted meanwhile. What you see is what it was.' : 'Not up to date: Inlet does not answer. It is asked again every few seconds.'}</Notice> : null}
+        {error && !isSessionError(error) ? <Notice>{error instanceof ApiError && error.code === 'conversation_not_found' ? 'This conversation was deleted meanwhile. What you see is what it was.' : 'Not up to date: Inlet does not answer. It is asked again every few seconds.'}</Notice> : null}
         {snoozed ? (
           <Notice>
             <span className="numeric">Snoozed until {conversation.snoozedUntil ? formatDateTime(conversation.snoozedUntil) : `${name} writes`}.</span>
@@ -331,6 +328,7 @@ export function Conversation({
         conversation={conversation}
         userId={userId}
         personName={name}
+        claimed={isClaimed(requester)}
         nameOf={nameOf}
         newAfter={newAfter}
         seen={seen}
@@ -354,10 +352,7 @@ export function Conversation({
           userId={userId}
           lastSeen={lastSeen}
           onSeen={onSeen}
-          onLeft={(left) => {
-            setNewAfter(left.entry.position);
-            onLeft(left);
-          }}
+          onSent={setNewAfter}
           onShow={onShow}
           wanted={wanted}
           onTyping={onTyping}

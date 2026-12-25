@@ -2,9 +2,7 @@ import { useEffect, useState } from 'react';
 import { Undo2Icon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { pluralize } from '@/lib/format';
-
-/** A reply of this member that has not left yet. `until` is by the clock of this page. */
-export type Leaving = { entryId: string; conversationId: string; name: string; until: number };
+import type { Leaving } from './leaving';
 
 /**
  * SU-082: ten seconds to take a reply back. It follows the member to the next conversation, since that is where they

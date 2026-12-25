@@ -46,7 +46,7 @@ export function TagBar({ databaseId, conversationId, tags, editable }: { databas
   if (tags.length === 0 && !editable) return null;
   const shown = all ? tags : tags.slice(0, SHOWN);
   return (
-    <ul aria-label="Tags" className={cn('flex flex-wrap items-center gap-1.5', tags.length > 0 && 'order-last basis-full')}>
+    <ul aria-label="Tags" className={cn('flex flex-wrap items-center gap-1.5')}>
       {shown.map((tag) => (
         <li key={tag.id} className="max-w-full">
           <Badge className="max-w-full">
@@ -101,7 +101,7 @@ export function TagBar({ databaseId, conversationId, tags, editable }: { databas
           ) : (
             <button ref={opener} type="button" aria-label="Add a tag" className="inline-flex h-6 items-center gap-1 rounded-full border border-dashed border-input px-2 text-xs text-muted-foreground hover:border-muted-foreground hover:text-foreground" onClick={() => setAdding(true)}>
               <PlusIcon className="size-3" />
-              <span className={tags.length === 0 ? 'hidden @min-[44rem]/inbox:inline' : ''}>Tag</span>
+              Tag
             </button>
           )}
         </li>

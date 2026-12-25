@@ -1,5 +1,6 @@
+import { useSyncExternalStore } from 'react';
 import type { SupportState, SupportView, TagColor } from '@inlet/shared/support-core';
-import { query, request } from '@/lib/api';
+import { ApiError, query, request as fetchApi } from '@/lib/api';
 
 /** The inbox of a support database (Customer Support 7.2): what the API answers, and what a member does there. */
 
@@ -81,6 +82,43 @@ export type SupportBulkChange = {
 };
 export type SupportChange = SupportBulkChange & { priority?: 'normal' | 'urgent'; subject?: string };
 export type SupportThen = 'wait' | 'solve';
+type Sent = { then: SupportThen; lastSeen: number; assign: boolean };
+export type SupportReplyBody = Sent & { markdown: string; attachmentIds: string[] };
+/** `createdAt` is of the proposal that was read. Without a text, it goes as it is. */
+export type SupportProposalBody = Sent & { markdown?: string; createdAt: string };
+
+// --- Whose page this is ----------------------------------------------------------------------------
+
+/** `ended`: nobody is signed in any more. `another`: somebody else is, from another tab of the browser. */
+export type SessionState = 'here' | 'ended' | 'another';
+let reader: string | null = null;
+let session: SessionState = 'here';
+const listeners = new Set<() => void>();
+function setSession(state: SessionState): void {
+  if (session === state) return;
+  session = state;
+  for (const listener of listeners) listener();
+}
+/** Every request of the inbox says for whom it is made, and is refused under anybody else's session. */
+export function actAs(userId: string): void {
+  if (reader === userId) return;
+  reader = userId;
+  session = 'here';
+}
+export const useSessionState = (): SessionState => useSyncExternalStore((listener) => (listeners.add(listener), () => void listeners.delete(listener)), () => session);
+export const isSessionError = (error: unknown): boolean => error instanceof ApiError && (error.code === 'unauthenticated' || error.code === 'signed_in_as_another');
+
+type Options = NonNullable<Parameters<typeof fetchApi>[1]>;
+async function request<T>(path: string, { as = reader, headers, ...options }: Options & { as?: string | null } = {}): Promise<T> {
+  try {
+    const answer = await fetchApi<T>(path, { ...options, headers: { ...headers, ...(as ? { 'inlet-as': as } : {}) } });
+    if (as === reader) setSession('here');
+    return answer;
+  } catch (error) {
+    if (as === reader && isSessionError(error)) setSession((error as ApiError).code === 'unauthenticated' ? 'ended' : 'another');
+    throw error;
+  }
+}
 
 const base = (databaseId: string) => `/v1/support-databases/${databaseId}`;
 const at = (databaseId: string, id: string) => `${base(databaseId)}/conversations/${encodeURIComponent(id)}`;
@@ -95,18 +133,19 @@ export const inboxApi = {
   markRead: (databaseId: string, id: string, position: number) => request<void>(`${at(databaseId, id)}/read`, { method: 'POST', body: { position } }),
   present: (databaseId: string, id: string, writing: boolean) => request<void>(`${at(databaseId, id)}/presence`, { method: 'POST', body: { writing } }),
   absent: (databaseId: string, id: string) => request<void>(`${at(databaseId, id)}/presence`, { method: 'DELETE', keepalive: true }),
-  start: (databaseId: string, body: { userId: string; subject: string; markdown: string }) => request<{ conversationId: string }>(`${base(databaseId)}/conversations`, { method: 'POST', body: { from: 'team', ...body } }),
-  reply: (databaseId: string, id: string, body: { markdown: string; attachmentIds: string[]; then: SupportThen; lastSeen: number; assign: boolean }) => request<SupportEntry>(`${at(databaseId, id)}/replies`, { method: 'POST', body }),
+  start: (databaseId: string, body: { userId: string; subject: string; markdown: string }, as: string, key: string) =>
+    request<{ conversationId: string; entryId: string }>(`${base(databaseId)}/conversations`, { method: 'POST', body: { from: 'team', ...body }, as, headers: { 'idempotency-key': key } }),
+  reply: (databaseId: string, id: string, body: SupportReplyBody, as: string, key: string) => request<SupportEntry>(`${at(databaseId, id)}/replies`, { method: 'POST', body, as, headers: { 'idempotency-key': key } }),
   takeBack: (databaseId: string, id: string, entryId: string) => request<{ markdown: string; attachments: SupportImage[] }>(`${at(databaseId, id)}/replies/${entryId}/undo`, { method: 'POST' }),
-  note: (databaseId: string, id: string, body: { markdown: string; attachmentIds: string[]; mentions: string[] }) => request<SupportEntry>(`${at(databaseId, id)}/notes`, { method: 'POST', body }),
+  note: (databaseId: string, id: string, body: { markdown: string; attachmentIds: string[]; mentions: string[] }, as: string) => request<SupportEntry>(`${at(databaseId, id)}/notes`, { method: 'POST', body, as }),
   /** An empty text removes it. */
-  saveDraft: (databaseId: string, id: string, body: { kind: 'reply' | 'note'; markdown: string }) => request<void>(`${at(databaseId, id)}/draft`, { method: 'PUT', body, keepalive: body.markdown.length < 15_000 }),
-  sendProposal: (databaseId: string, id: string, body: { markdown?: string; then: SupportThen; lastSeen: number; assign: boolean; createdAt: string }) => request<SupportEntry>(`${at(databaseId, id)}/proposal/send`, { method: 'POST', body }),
+  saveDraft: (databaseId: string, id: string, body: { kind: 'reply' | 'note'; markdown: string }, as: string) => request<void>(`${at(databaseId, id)}/draft`, { method: 'PUT', body, as, keepalive: body.markdown.length < 15_000 }),
+  sendProposal: (databaseId: string, id: string, body: SupportProposalBody, as: string, key: string) => request<SupportEntry>(`${at(databaseId, id)}/proposal/send`, { method: 'POST', body, as, headers: { 'idempotency-key': key } }),
   discardProposal: (databaseId: string, id: string) => request<void>(`${at(databaseId, id)}/proposal`, { method: 'DELETE' }),
-  upload: (databaseId: string, file: File) => {
+  upload: (databaseId: string, file: File, as: string) => {
     const body = new FormData();
     body.append('file', file);
-    return request<SupportImage>(`${base(databaseId)}/uploads`, { method: 'POST', body });
+    return request<SupportImage>(`${base(databaseId)}/uploads`, { method: 'POST', body, as });
   },
   change: (databaseId: string, id: string, body: SupportChange) => request<void>(at(databaseId, id), { method: 'PATCH', body }),
   changeMany: (databaseId: string, ids: string[], change: SupportBulkChange & { spam?: true }) => request<{ changed: number; refused: { id: string; code: string }[] }>(`${base(databaseId)}/conversations/bulk`, { method: 'POST', body: { ids, change } }),

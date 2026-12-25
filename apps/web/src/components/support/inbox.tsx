@@ -2,9 +2,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { InboxIcon, KeyboardIcon, ListFilterIcon, MessagesSquareIcon, PenLineIcon, SearchIcon, XIcon } from 'lucide-react';
+import { toast } from 'sonner';
 import { SUPPORT_VIEWS } from '@inlet/shared/support-core';
 import { api } from '@/lib/api';
-import { inboxApi, type SupportConversationRow } from '@/lib/support-inbox';
+import { actAs, inboxApi, isSessionError, type SupportConversationRow } from '@/lib/support-inbox';
 import { EmptyState } from '@/components/empty-state';
 import { Failed, Pager, usePlace } from '@/components/email/parts';
 import { Button } from '@/components/ui/button';
@@ -17,11 +18,14 @@ import { Conversation } from './conversation';
 import { ConversationList } from './conversation-list';
 import { ExportMenu } from './export-menu';
 import { FiltersDialog, asQuery, filterWords, useFilters } from './filters-dialog';
-import { VIEW_WORDS, canEdit, countWords, useRefreshInbox, type SupportPanelProps } from './parts';
+import { forgetStarted, resumeOpenings, useOpening } from './openings';
+import { VIEW_WORDS, canEdit, countWords, type SupportPanelProps } from './parts';
 import { RequesterPanel } from './requester-panel';
+import { resumeSending } from './sending';
+import { SessionNotice } from './session-notice';
 import { useShortcuts } from './shortcuts';
 import { ShortcutsDialog } from './shortcuts-dialog';
-import { StartDialog, type Opening } from './start-dialog';
+import { StartDialog } from './start-dialog';
 import { LIVE, useConversation } from './use-conversation';
 import { useTakeBack } from './use-take-back';
 
@@ -38,7 +42,12 @@ const ORDER = { to_answer: 'Longest wait first', snoozed: 'Next to come back fir
 export default function InboxPanel({ database, role, members, userId }: SupportPanelProps) {
   const { params, go } = usePlace();
   const queryClient = useQueryClient();
-  const refresh = useRefreshInbox(database.id);
+  // Before the first request: each one says for whom it is.
+  actAs(userId);
+  useEffect(() => {
+    resumeSending(queryClient, userId);
+    resumeOpenings(queryClient, { userId, databaseId: database.id });
+  }, [userId]);
   const view = SUPPORT_VIEWS.find((one) => one === params.get('view')) ?? 'to_answer';
   const asked = params.get('conversation');
   const about = asked !== null && params.has('about');
@@ -48,7 +57,7 @@ export default function InboxPanel({ database, role, members, userId }: SupportP
   const [search, setSearch] = useState<{ text: string; in: 'inbox' | 'filtered' } | null>(null);
   const [typed, setTyped] = useState('');
   const [dialog, setDialog] = useState<'keys' | 'filters' | null>(null);
-  const [starting, setStarting] = useState<Opening | null>(null);
+  const [starting, setStarting] = useState(false);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
 
   // --- The list ------------------------------------------------------------------
@@ -138,7 +147,17 @@ export default function InboxPanel({ database, role, members, userId }: SupportP
     left.current = openId;
   }, [openId]);
 
-  const { strip, onLeft } = useTakeBack({ databaseId: database.id, userId, conversation, wanted, onDeleted: setStarting });
+  const strip = useTakeBack({ databaseId: database.id, userId, conversation, wanted, onDeleted: () => setStarting(true) });
+
+  // A conversation the team opened is there: it is shown to whoever still waits for it, and told to whoever went on.
+  const { started } = useOpening({ userId, databaseId: database.id });
+  useEffect(() => {
+    if (!started) return;
+    forgetStarted({ userId, databaseId: database.id });
+    if (!starting) return void toast.success('Your first message is on its way.');
+    setStarting(false);
+    go({ conversation: started, about: null });
+  }, [started]);
 
   // --- What is drawn ---------------------------------------------------------------------
 
@@ -146,24 +165,14 @@ export default function InboxPanel({ database, role, members, userId }: SupportP
     <>
       {dialog === 'keys' ? <ShortcutsDialog onClose={() => setDialog(null)} /> : null}
       {dialog === 'filters' ? <FiltersDialog databaseId={database.id} members={members} onClose={() => setDialog(null)} /> : null}
-      {starting ? (
-        <StartDialog
-          databaseId={database.id}
-          begun={starting}
-          onClose={() => setStarting(null)}
-          onStarted={(id) => {
-            setStarting(null);
-            go({ conversation: id, about: null });
-            void refresh();
-          }}
-        />
-      ) : null}
+      {starting ? <StartDialog databaseId={database.id} userId={userId} onClose={() => setStarting(false)} /> : null}
     </>
   );
 
   if (isNew && search === null)
     return (
       <div className="mt-6 space-y-4">
+        <SessionNotice />
         <EmptyState
           icon={<InboxIcon />}
           title="Nobody has written yet"
@@ -174,7 +183,7 @@ export default function InboxPanel({ database, role, members, userId }: SupportP
                 <Link to="?tab=channels">Connect an application</Link>
               </Button>
               {editable ? (
-                <Button variant="outline" onClick={() => setStarting({ userId: '', subject: '', markdown: '' })}>
+                <Button variant="outline" onClick={() => setStarting(true)}>
                   Write to somebody
                 </Button>
               ) : null}
@@ -190,12 +199,13 @@ export default function InboxPanel({ database, role, members, userId }: SupportP
     <div
       data-frame
       className={cn(
-        '@container/inbox -mx-4 -mb-6 h-[calc(100dvh-6.25rem)] min-h-[26rem] sm:-mx-6 lg:-mx-8',
+        '@container/inbox flex flex-col -mx-4 -mb-6 h-[calc(100dvh-6.25rem)] min-h-[26rem] sm:-mx-6 lg:-mx-8',
         // On a phone an open conversation has the page to itself (`SupportDatabasePage` hides what is above).
         asked && 'max-md:-mt-6 max-md:h-[calc(100dvh-3.25rem)] max-md:min-h-0',
       )}
     >
-      <div className="flex h-full">
+      <SessionNotice />
+      <div className="flex min-h-0 flex-1">
         <section aria-label="Inbox" className={cn('min-h-0 w-full shrink-0 flex-col border-r @min-[44rem]/inbox:flex @min-[44rem]/inbox:w-72 @min-[84rem]/inbox:w-88', asked ? 'hidden' : 'flex')}>
           <div className="shrink-0 space-y-2 border-b px-3 py-2.5">
             <div className="flex items-center gap-1">
@@ -220,7 +230,7 @@ export default function InboxPanel({ database, role, members, userId }: SupportP
                 ))}
               </select>
               {editable ? (
-                <Button variant="ghost" size="icon-sm" aria-label="Write to somebody" title="Write to somebody" onClick={() => setStarting({ userId: '', subject: '', markdown: '' })}>
+                <Button variant="ghost" size="icon-sm" aria-label="Write to somebody" title="Write to somebody" onClick={() => setStarting(true)}>
                   <PenLineIcon />
                 </Button>
               ) : null}
@@ -348,7 +358,8 @@ export default function InboxPanel({ database, role, members, userId }: SupportP
           ) : null}
 
           {shown.error && !shown.data ? (
-            <div className="p-3">
+            // An ended session is said once, over the page.
+            isSessionError(shown.error) ? null : <div className="p-3">
               <Failed error={shown.error} retry={shown.refetch} />
             </div>
           ) : !shown.data ? (
@@ -369,7 +380,7 @@ export default function InboxPanel({ database, role, members, userId }: SupportP
                   />
                 ) : null}
                 <span aria-live="polite" className="min-w-0 truncate">
-                  {shown.error ? 'Not up to date: Inlet does not answer' : shown.isPlaceholderData ? 'Loading' : search ? `Found in ${place}, the latest first` : (ORDER[view] ?? 'Latest first')}
+                  {shown.error ? (isSessionError(shown.error) ? 'Not up to date: you are signed out' : 'Not up to date: Inlet does not answer') : shown.isPlaceholderData ? 'Loading' : search ? `Found in ${place}, the latest first` : (ORDER[view] ?? 'Latest first')}
                 </span>
               </div>
               <div ref={region} tabIndex={-1} className="flex min-h-0 flex-1 flex-col outline-hidden focus-visible:outline-hidden">
@@ -429,14 +440,13 @@ export default function InboxPanel({ database, role, members, userId }: SupportP
               nameOf={nameOf}
               strip={strip}
               wanted={wanted}
-              onLeft={onLeft}
               onGone={() => {
                 go({ conversation: null, about: null }, { replace: true });
                 queryClient.removeQueries({ queryKey: ['support-conversation', database.id, asked] });
               }}
             />
           ) : read.error ? (
-            <div className="space-y-3 p-4">
+            isSessionError(read.error) ? null : <div className="space-y-3 p-4">
               <Failed error={read.error} retry={read.refetch} />
               <Button variant="outline" size="sm" onClick={() => go({ conversation: null, about: null })}>
                 Back to the inbox

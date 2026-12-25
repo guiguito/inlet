@@ -5,26 +5,26 @@ import { ImagePlusIcon, MessageSquareTextIcon, StickyNoteIcon } from 'lucide-rea
 import { toast } from 'sonner';
 import { SUPPORT_LIMITS, savedReplyGaps } from '@inlet/shared/support-core';
 import { api, ApiError, type Member, type SupportDatabase, type SupportSavedReply } from '@/lib/api';
-import { inboxApi, type SupportConversation, type SupportEntry, type SupportProposal, type SupportThen } from '@/lib/support-inbox';
+import { inboxApi, useSessionState, type SupportConversation, type SupportProposal, type SupportThen } from '@/lib/support-inbox';
 import { errorText, useAct } from '@/components/email/parts';
 import { Problem } from '@/components/page-parts';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
 import { cn } from '@/lib/utils';
-import { boxOf, holds, resume, sent, settle, turnTo, useBox, write, type DraftKind, type Place } from './drafts';
+import { boxOf, holds, turnTo, useBox, write, type DraftKind, type Place } from './drafts';
 import { mentioned, useNaming } from './mentions';
-import { personName, useRefreshInbox } from './parts';
+import { CLAIMED, isClaimed, personName, useRefreshInbox } from './parts';
 import { Proposal } from './proposal';
 import { AttachedImages, IMAGE_TYPES, useUploads } from './reply-images';
 import { SavedReplyPicker } from './saved-reply-picker';
+import { forgetOutcome, isKindOf, startSending, stopAsking, useSending, watchSending, type Outcome } from './sending';
 import { MOD, useShortcuts } from './shortcuts';
-import { catchUp, editConversation, isNewTo } from './use-conversation';
+import { Unanswered } from './start-dialog';
+import { catchUp } from './use-conversation';
 
 /** SU-065, in this release: a proven user ID, or the device it was written from. */
 export const isReachable = ({ userIdVerified, deviceId }: SupportConversation['requester']) => userIdVerified || deviceId !== null;
-
-export type Left = { entry: SupportEntry; conversationId: string; name: string };
 
 /**
  * Where a reply and a note are written (SU-081 to SU-086, SU-152). Which of the two it is, and who will read it, is said
@@ -39,7 +39,7 @@ export function ReplyBox({
   userId,
   lastSeen,
   onSeen,
-  onLeft,
+  onSent,
   onShow,
   wanted,
   onTyping,
@@ -54,8 +54,8 @@ export function ReplyBox({
   /** The `position` up to which the timeline was under their eyes. */
   lastSeen: RefObject<number>;
   onSeen: (position: number) => void;
-  /** A reply has been taken, and leaves in ten seconds. */
-  onLeft: (left: Left) => void;
+  /** A reply was taken: what comes after it is new. */
+  onSent: (position: number) => void;
   /** Bring this entry, or the end, into view, and give the timeline the focus when `focus`. */
   onShow: (id: string | null, focus: boolean) => void;
   /** The conversation whose box should have the focus as soon as it is there. */
@@ -78,17 +78,23 @@ export function ReplyBox({
   const file = useRef<HTMLInputElement>(null);
   const [picking, setPicking] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const session = useSessionState();
+  const { attempt, silent, outcome } = useSending(place);
   /** SU-014: replying to a conversation nobody has takes it, unless they say otherwise. */
   const [takes, setTakes] = useState(true);
-  const here = useRef(true);
-  useEffect(() => {
-    here.current = true;
-    return () => void (here.current = false);
-  }, []);
   const proposal = conversation.proposal;
   /** The proposal this text began from, while it is still the one that waits. */
   const basis = box.reply.proposal !== null && box.reply.proposal === proposal?.createdAt ? proposal : null;
   const canReach = isReachable(requester) && !conversation.filteredReason;
+
+  /** One line high until one writes, so that the timeline has the room. */
+  const [tall, setTall] = useState(false);
+  const onLeave = () => {
+    const shrink = () => window.setTimeout(() => document.activeElement !== area.current && setTall(false));
+    // Not before the press that took the focus is over: what is pressed would move from under it.
+    if (document.documentElement.matches(':active')) window.addEventListener('pointerup', shrink, { once: true });
+    else shrink();
+  };
 
   // --- The caret -----------------------------------------------------------
 
@@ -116,75 +122,58 @@ export function ReplyBox({
 
   // --- Sending -------------------------------------------------------------
 
-  /** It is in the timeline at once, and what the server held of the draft is gone (SU-085). */
-  const written = async (entry: SupportEntry, tookProposal: boolean) => {
-    let unseen: string | undefined;
-    await editConversation(queryClient, database.id, asked, (held) => {
-      // A note is taken whatever was written meanwhile, which is then still to be read.
-      unseen = held.entries.find((one) => one.position > lastSeen.current && one.position < entry.position && isNewTo(userId, one))?.id;
-      return { ...held, entries: [...held.entries.filter(({ id }) => id !== entry.id), entry], draft: null, proposal: tookProposal ? null : held.proposal };
+  /** `whole`: the proposal, as it is. What the author had seen is read here, at the press, and not when it goes. */
+  const send = (then: SupportThen, whole?: string) => {
+    setProblem(null);
+    const { reply } = boxOf(place);
+    const from = whole ?? basis?.createdAt;
+    const common = { then, lastSeen: lastSeen.current, assign: takes };
+    startSending(queryClient, {
+      place,
+      name,
+      written: whole ? null : reply,
+      body: from ? { what: 'proposal', ...common, createdAt: from, ...(whole ? {} : { markdown: reply.text }) } : { what: 'reply', ...common, markdown: reply.text, attachmentIds: reply.images.map(({ id }) => id) },
     });
-    if (!unseen) onSeen(entry.position);
-    onTyping(false);
-    if (here.current) onShow(unseen ?? entry.id, true);
-    void refresh();
   };
-  /** SU-082: the text stays, and everything since is on the page before one can send again. */
-  const refused = async (error: unknown) => {
-    if (!here.current) {
-      toast.error(`Your ${kind} to ${name} was not sent. Its text is kept in the conversation.`);
-      return;
-    }
-    if (!(error instanceof ApiError) || error.code !== 'conversation_changed') {
-      setProblem(errorText(error, 'It was not sent. Check your connection and try again. Your text is kept.'));
-      return;
-    }
-    const from = lastSeen.current;
-    setProblem(`Not sent, and your text is kept. ${error.message}`);
-    const held = await catchUp(queryClient, database.id, asked, from).catch(() => undefined);
-    const since = held?.id === conversation.id ? held.entries.filter((entry) => entry.position > from && entry.kind !== 'activity') : [];
-    if (since.length > 0) setProblem(`Not sent: ${since.length === 1 ? 'something was' : `${since.length} entries were`} written since you last looked. Your text is kept. Read ${since.length === 1 ? 'it' : 'them'} above, then send again or change it.`);
-    onShow(since[0]?.id ?? null, false);
+  const note = () => {
+    setProblem(null);
+    const written = boxOf(place).note;
+    startSending(queryClient, { place, name, written, body: { what: 'note', markdown: written.text, attachmentIds: written.images.map(({ id }) => id), mentions: mentioned(written.text, members).map((member) => member.userId) } });
   };
 
-  const send = useAct({
-    mutationFn: async ({ then, whole }: { then: SupportThen; whole?: string }) => {
-      setProblem(null);
-      await settle(place);
-      const reply = boxOf(place).reply;
-      const body = { then, lastSeen: lastSeen.current, assign: takes };
-      try {
-        const from = whole ?? basis?.createdAt;
-        const entry = from
-          ? await inboxApi.sendProposal(database.id, conversation.id, { ...body, createdAt: from, ...(whole ? {} : { markdown: reply.text }) })
-          : await inboxApi.reply(database.id, conversation.id, { ...body, markdown: reply.text, attachmentIds: reply.images.map(({ id }) => id) });
-        // One that was used as it is leaves alone what was being written.
-        if (!whole) sent(place, 'reply');
-        resume(place);
-        onLeft({ entry, conversationId: conversation.id, name });
-        await written(entry, Boolean(from));
-      } catch (error) {
-        resume(place);
-        await refused(error);
-      }
-    },
-  });
-  const note = useAct({
-    mutationFn: async () => {
-      setProblem(null);
-      await settle(place);
-      const { text: markdown, images: attached } = boxOf(place).note;
-      try {
-        const entry = await inboxApi.note(database.id, conversation.id, { markdown, attachmentIds: attached.map(({ id }) => id), mentions: mentioned(markdown, members).map((member) => member.userId) });
-        sent(place, 'note');
-        resume(place);
-        await written(entry, false);
-      } catch (error) {
-        resume(place);
-        await refused(error);
-      }
-    },
-  });
+  /** SU-082: the text stays, and everything since is on the page before one can send again. */
+  const refused = async ({ attempt: { body }, error, unsure }: Extract<Outcome, { entry: null }>) => {
+    const what = body.what === 'note' ? 'note' : 'reply';
+    if (unsure) return setProblem(`${error === null ? '' : `${errorText(error)} `}Your ${what} may have ${what === 'note' ? 'been added' : 'left'}, and its text is kept here. Look at the timeline before you send it again.`);
+    if (!(error instanceof ApiError) || error.code !== 'conversation_changed' || body.what === 'note') return setProblem(`Not sent, and your text is kept. ${errorText(error)}`);
+    setProblem(`Not sent, and your text is kept. ${error.message}`);
+    const from = body.lastSeen;
+    const held = await catchUp(queryClient, database.id, asked, from).catch(() => undefined);
+    const since = held?.id === conversation.id ? held.entries.filter((entry) => entry.position > from && entry.kind !== 'activity') : [];
+    if (since.length > 0) setProblem(`Not sent: ${since.length === 1 ? 'something was' : `${since.length} entries were`} written since you last looked. Your text is kept. Read ${since.length === 1 ? 'it' : 'them'} to the end, then send again or change your reply.`);
+    onShow(since[0]?.id ?? null, false);
+  };
+  // Whoever sent it may have been away meanwhile: what became of it waits here (`sending.ts`).
+  useEffect(() => watchSending(place), []);
+  useEffect(() => {
+    if (!outcome) return;
+    forgetOutcome(place);
+    if (outcome.entry === null) return void refused(outcome);
+    const { entry, attempt: done } = outcome;
+    onTyping(false);
+    if (done.body.what !== 'note') {
+      // The server has made sure that its author had seen all that is before it.
+      onSeen(entry.position);
+      onSent(entry.position);
+      return onShow(entry.id, true);
+    }
+    // A note is taken whatever was written meanwhile, which only the timeline can say was read.
+    onShow(null, true);
+    void catchUp(queryClient, database.id, asked, lastSeen.current).then(
+      () => onShow(entry.id, false),
+      () => {},
+    );
+  }, [outcome]);
   const discard = useAct({
     mutationFn: () => inboxApi.discardProposal(database.id, conversation.id),
     onSuccess: async () => {
@@ -196,9 +185,10 @@ export function ReplyBox({
 
   const { uploading, add } = useUploads(place, kind, setProblem);
   const gaps = savedReplyGaps(box.reply.text);
-  const busy = send.isPending || note.isPending;
-  const mayReply = canReach && !busy && uploading === 0 && box.reply.text.trim() !== '' && gaps.length === 0;
-  const mayNote = !busy && uploading === 0 && box.note.text.trim() !== '';
+  const busy = attempt !== null;
+  const away = session !== 'here';
+  const mayReply = canReach && !busy && !away && uploading === 0 && box.reply.text.trim() !== '' && gaps.length === 0;
+  const mayNote = !busy && !away && uploading === 0 && box.note.text.trim() !== '';
 
   const noImages = kind === 'reply' && basis !== null;
 
@@ -224,7 +214,7 @@ export function ReplyBox({
     if (match) area.current?.setSelectionRange(match.index, match.index + match[0].length);
   };
 
-  useShortcuts({ r: () => begin('reply'), n: () => begin('note'), ';': canReach ? () => setPicking(true) : undefined });
+  useShortcuts({ r: () => begin('reply'), n: () => begin('note'), ';': canReach && !busy ? () => setPicking(true) : undefined });
 
   const naming = useNaming({
     members,
@@ -245,8 +235,8 @@ export function ReplyBox({
       onShow(null, true);
     } else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
       event.preventDefault();
-      if (kind === 'note') mayNote && note.mutate();
-      else if (mayReply) send.mutate({ then: event.shiftKey ? 'solve' : 'wait' });
+      if (kind === 'note') mayNote && note();
+      else if (mayReply) send(event.shiftKey ? 'solve' : 'wait');
       else if (gaps.length > 0) toGap();
     }
   };
@@ -264,12 +254,15 @@ export function ReplyBox({
     <Proposal
       proposal={proposal}
       name={name}
-      acts={{ busy: busy || discard.isPending, canUse: canReach, onUse: () => send.mutate({ then: 'wait', whole: proposal.createdAt }), onEdit: () => edit(proposal), onDiscard: () => discard.mutate() }}
+      acts={{ busy: busy || away || discard.isPending, canUse: canReach, onUse: () => send('wait', proposal.createdAt), onEdit: () => edit(proposal), onDiscard: () => discard.mutate() }}
     />
   ) : null;
 
   const switchTo = (to: DraftKind, words: string) => (
-    <button type="button" aria-pressed={kind === to} onClick={() => begin(to)} className={cn('h-7 rounded-md px-2.5 text-[13px] font-medium text-muted-foreground hover:text-foreground', kind === to && 'bg-card text-foreground shadow-xs')}>
+    <button
+      type="button"
+      aria-pressed={kind === to}
+      onClick={() => begin(to)} className={cn('h-7 rounded-md px-2.5 text-[13px] font-medium text-muted-foreground hover:text-foreground', kind === to && 'bg-card text-foreground shadow-xs')}>
       {words}
       {kind !== to && holds(box[to]) ? <span className="font-normal"> (begun)</span> : null}
     </button>
@@ -279,12 +272,12 @@ export function ReplyBox({
     <div
       data-testid="reply-box"
       data-kind={kind}
-      className={cn('shrink-0 space-y-2 border-t px-4 pb-3 pt-2.5', kind === 'note' && 'border-t-2 border-dashed border-warning bg-warning/8')}
+      className={cn('shrink-0 space-y-1.5 border-t px-4 py-2', kind === 'note' && 'border-t-2 border-dashed border-warning bg-warning/8')}
       onDragOver={(event) => event.dataTransfer.types.includes('Files') && event.preventDefault()}
       onDrop={(event) => {
         if (event.dataTransfer.files.length === 0) return;
         event.preventDefault();
-        if (!noImages) add([...event.dataTransfer.files]);
+        if (!noImages && !busy) add([...event.dataTransfer.files]);
       }}
     >
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
@@ -304,7 +297,8 @@ export function ReplyBox({
             'This conversation is in Filtered. Bring it back to the inbox to reply.'
           ) : canReach ? (
             <>
-              To <strong className="font-semibold text-foreground">{name}</strong>, in the app. They will see this when they next open the app.
+              To <strong className="font-semibold text-foreground">{name}</strong>
+              {isClaimed(requester) ? ` (${CLAIMED})` : ''}, in the app. They will see this when they next open the app.
             </>
           ) : (
             <>
@@ -329,7 +323,7 @@ export function ReplyBox({
           ref={area}
           key={kind}
           dir="auto"
-          rows={2}
+          rows={text === '' ? 1 : 3}
           value={text}
           maxLength={SUPPORT_LIMITS.replyMax}
           // What is typed after the press would be neither in what leaves nor in what stays.
@@ -340,16 +334,19 @@ export function ReplyBox({
           {...naming.field}
           placeholder={kind === 'note' ? 'Type @ to name a colleague' : 'Markdown works: **bold**, lists, links, `code`'}
           className={cn(
-            'field-sizing-content block max-h-[34dvh] min-h-16 w-full resize-none rounded-md border border-input bg-card px-3 py-2 text-sm leading-relaxed shadow-xs transition-colors',
+            'field-sizing-content block max-h-[34dvh] min-h-9 w-full resize-none rounded-md border border-input bg-card px-3 py-1.5 text-sm leading-relaxed shadow-xs transition-colors',
             'placeholder:text-muted-foreground hover:border-muted-foreground/50 focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-60',
             kind === 'note' && 'border-dashed border-warning',
+            (tall || text !== '') && 'min-h-16',
           )}
           onChange={(event) => {
             type(event.target.value);
             setCaret(event.target.selectionStart);
             naming.onType();
           }}
+          onBlur={onLeave}
           onFocus={(event) => {
+            setTall(true);
             // The first time, one goes on from the end of what was written before.
             if (caret === null && event.target.selectionEnd === 0) event.target.setSelectionRange(text.length, text.length);
           }}
@@ -358,14 +355,14 @@ export function ReplyBox({
           onPaste={(event) => {
             const files = [...event.clipboardData.files].filter(({ type: media }) => media.startsWith('image/'));
             // A copied table or page brings its picture along: the text is what was meant.
-            if (files.length === 0 || noImages || event.clipboardData.getData('text/plain') !== '') return;
+            if (files.length === 0 || noImages || busy || event.clipboardData.getData('text/plain') !== '') return;
             event.preventDefault();
             add(files);
           }}
         />
       </div>
 
-      <AttachedImages images={images} uploading={uploading} onRemove={(image) => (write(place, kind, { images: images.filter(({ id }) => id !== image.id) }), area.current?.focus())} />
+      <AttachedImages images={images} uploading={uploading} onRemove={busy ? null : (image) => (write(place, kind, { images: images.filter(({ id }) => id !== image.id) }), area.current?.focus())} />
 
       {kind === 'reply' && gaps.length > 0 ? (
         <p data-testid="reply-gaps" className="flex flex-wrap items-center gap-x-2 text-[13px]">
@@ -381,17 +378,18 @@ export function ReplyBox({
         </p>
       ) : null}
       <Problem>{problem}</Problem>
-      {box.unsaved ? <p className="text-[13px] text-muted-foreground">Inlet could not be reached, so this text is kept in this tab only for now.</p> : null}
+      {silent && attempt ? <Unanswered what={isKindOf(attempt)} onStop={() => stopAsking(place)} /> : null}
+      {box.unsaved && !away ? <p className="text-[13px] text-muted-foreground">Inlet could not be reached, so this text is kept in this tab only for now.</p> : null}
 
       <div className="flex flex-wrap items-center gap-2">
         <input ref={file} type="file" accept={IMAGE_TYPES.join()} multiple hidden onChange={(event) => (add([...(event.target.files ?? [])]), (event.target.value = ''))} />
-        <Button variant="ghost" size="icon-sm" aria-label="Attach images" title={noImages ? 'Images cannot go with a proposed reply' : 'Attach images, or paste one'} disabled={noImages || (kind === 'reply' && !canReach) || images.length >= SUPPORT_LIMITS.imagesPerReply} onClick={() => file.current?.click()}>
+        <Button variant="ghost" size="icon-sm" aria-label="Attach images" title={noImages ? 'Images cannot go with a proposed reply' : 'Attach images, or paste one'} disabled={busy || noImages || (kind === 'reply' && !canReach) || images.length >= SUPPORT_LIMITS.imagesPerReply} onClick={() => file.current?.click()}>
           <ImagePlusIcon />
         </Button>
         {kind === 'reply' ? (
-          <Button variant="ghost" size="sm" className="px-2" title="Find a saved reply (;)" disabled={!canReach} onClick={() => setPicking(true)}>
+          <Button variant="ghost" size="sm" className="px-2" aria-label="Saved replies" title="Find a saved reply (;)" disabled={!canReach || busy} onClick={() => setPicking(true)}>
             <MessageSquareTextIcon />
-            Saved replies
+            <span className="hidden @min-[30rem]/inbox:inline">Saved replies</span>
           </Button>
         ) : null}
         {kind === 'reply' && conversation.assignee === null && canReach ? (
@@ -404,16 +402,16 @@ export function ReplyBox({
         ) : null}
         <div className="ms-auto flex gap-2">
           {kind === 'note' ? (
-            <Button size="sm" disabled={!mayNote} title={`${MOD} Enter`} onClick={() => note.mutate()}>
+            <Button size="sm" disabled={!mayNote} title={`${MOD} Enter`} onClick={note}>
               <StickyNoteIcon />
               Note
             </Button>
           ) : (
             <>
-              <Button size="sm" variant="outline" disabled={!mayReply} title={`${MOD} Shift Enter`} onClick={() => send.mutate({ then: 'solve' })}>
+              <Button size="sm" variant="outline" disabled={!mayReply} title={`${MOD} Shift Enter`} onClick={() => send('solve')}>
                 Send and solve
               </Button>
-              <Button size="sm" disabled={!mayReply} title={`${MOD} Enter`} onClick={() => send.mutate({ then: 'wait' })}>
+              <Button size="sm" disabled={!mayReply} title={`${MOD} Enter`} onClick={() => send('wait')}>
                 Send
               </Button>
             </>
