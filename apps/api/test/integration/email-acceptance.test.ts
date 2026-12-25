@@ -793,6 +793,8 @@ describe('Release 10 acceptance', () => {
     await attack('POST', '/contacts/batch', { contacts: strangers });
     await attack('POST', '/contacts/batch', { contacts: strangers, sendConfirmations: true, confirmRecipientCount: 1_000 });
     await everyOne(FULL ? 1_000 : 300, (i) => attack('POST', '/contacts', { address: `call${i}@example.com`, subscriptions }));
+    // Half of its automatic messages on customers it signs up, before it spends the rest on asking people to come back (EM-032).
+    await everyOne(automatic / 2, (i) => attack('POST', '/contacts', { address: `early${i}@example.com`, subscriptions: [{ list: letterList }] }));
     await everyOne(many, (i) => attack('POST', `/lists/${at.listId}/subscriptions`, { address: `gone${i}@example.com`, askAgain: true }));
     await everyOne(many, (i) => attack('POST', '/contacts', { userId: `customer-${i}`, address: `moved${i}@example.com`, changeAddress: true }));
     const bulk = { filter: {}, action: { do: 'subscribe', list: at.listId }, sendConfirmations: true };
@@ -908,11 +910,11 @@ describe('Release 10 acceptance', () => {
     }
     // The members, and the one reader of the campaigns that `matrix` puts under way as a person would.
     const members = ['admin@inlet.test', 'target@example.com', 'reader@example.com'];
-    // Of the automatic messages, no more people than it may cause in an hour, and every other one waits for somebody, who was told once.
-    const caused = await h.ctx.db.select({ kind: emailMessages.sendingKind, address: emailMessages.addressNormalized, state: emailMessages.state, subject: emailMessages.subject }).from(emailMessages).where(sql`caused_by_credential_id = ${key.id} and (sending_kind = 'welcome' or wait_reason = 'automatic_held')`);
+    // Of the automatic messages, exactly as many people as it may cause in an hour, and every other one waits for somebody, who was told once.
+    const caused = await h.ctx.db.select({ kind: emailMessages.sendingKind, address: emailMessages.addressNormalized, state: emailMessages.state }).from(emailMessages).where(sql`caused_by_credential_id = ${key.id} and (sending_kind = 'welcome' or (sending_kind = 'confirmation' and address_normalized like 'gone%'))`);
     const welcomedBy = new Set(fake.accepted.filter(({ subject }) => /^You are now subscribed/.test(subject)).map(({ to }) => to.address.toLowerCase()));
-    expect(welcomedBy.size).toBeGreaterThan(0);
-    expect(new Set(caused.filter(({ kind, state }) => kind === 'welcome' && state !== 'pending').map(({ address }) => address)).size).toBeLessThanOrEqual(automatic);
+    expect(welcomedBy.size).toBeGreaterThanOrEqual(automatic / 2 - 5);
+    expect(new Set(caused.filter(({ state }) => state !== 'pending').map(({ address }) => address)).size).toBe(automatic);
     expect(told).toBeGreaterThanOrEqual(single - automatic);
     expect((await make('GET', '/held')).people).toBeGreaterThanOrEqual(heldBefore + told);
     expect((await h.ctx.db.execute(sql`select 1 from email_incidents where kind = 'automatic_held'`)).rows).toHaveLength(1);

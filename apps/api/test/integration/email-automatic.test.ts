@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { desc, eq, sql } from 'drizzle-orm';
 import { emailActivity, emailIncidents, emailMessages, emailSendings, notificationDeliveries } from '../../src/db/schema.js';
+import { buildEmailSlackMessage } from '../../src/services/email-slack-message.js';
 import { dropOldHeld } from '../../src/services/email/automatic.js';
 import { runImports } from '../../src/services/email/imports.js';
 import { forgetReach } from '../../src/services/email/key-ceilings.js';
@@ -78,6 +79,10 @@ describe('automatic messages a key causes', () => {
     // Told once.
     expect(await h.ctx.db.select().from(emailIncidents)).toMatchObject([{ kind: 'automatic_held', closedAt: null }]);
     expect((await h.ctx.db.select().from(notificationDeliveries)).map(({ kind }) => kind)).toEqual(['email_automatic_held']);
+    const [incident] = await h.ctx.db.select().from(emailIncidents);
+    const said = JSON.stringify(buildEmailSlackMessage('email_automatic_held', { databaseName: 'Harbour', databaseUrl: 'https://inlet.example.com/x', incident: incident!, resolution: false, keyLabel: null, endedBy: null, settings: { messageTitle: null, channel: null, username: null, iconEmoji: null } }));
+    expect(said).toContain('100 people an hour and 500 a day');
+    expect(said).not.toContain('@');
     expect((await c.ok('GET', '/overview')).attention).toMatchObject([{ about: 'automatic_held' }]);
 
     const { messages } = await c.ok('POST', '/messages/search', { state: 'pending' });
