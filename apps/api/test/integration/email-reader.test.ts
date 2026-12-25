@@ -6,6 +6,7 @@ import * as shared from '@inlet/shared/email';
 import { markdownToBlocks, wordsFor } from '@inlet/shared/email';
 import { emailSendings } from '../../src/db/schema.js';
 import { flushPageFigures } from '../../src/services/email/page-figures.js';
+import * as issues from '../../src/services/email/issues.js';
 import { asAdmin, createProject } from '../setup/api.js';
 import { campaigns, type Campaigns } from '../setup/campaigns.js';
 import { TEST_ENCRYPTION_KEYS } from '../setup/config.js';
@@ -334,5 +335,23 @@ describe('the reader of a newsletter, its archive and its feed', () => {
     await c.ok('PATCH', `/lists/${n.listId}`, { public: false });
     expect((await open('/feed.xml')).body).toContain(`<link>${ORIGIN}${N}/feed.xml</link>`);
     compiled.mockRestore();
+  });
+
+  it('keeps no feed under what it was made of before, when an issue is published while it is read', async () => {
+    await publish('Winter tides');
+    const late = await issue('Spring tides');
+    const { publicIssuesStamp } = issues;
+    const read = vi.spyOn(issues, 'publicIssuesStamp').mockImplementationOnce(async (...asked) => {
+      const before = await publicIssuesStamp(...asked);
+      late.revision = (await c.ok('POST', `/issues/${late.id}/publish-web`, { revision: late.revision })).revision;
+      return before;
+    });
+    try {
+      expect(items((await open('/feed.xml')).body).map(({ title }) => title)).toEqual(['Spring tides', 'Winter tides']);
+      await c.ok('PATCH', `/issues/${late.id}`, { revision: late.revision, public: false });
+      expect(items((await open('/feed.xml')).body).map(({ title }) => title)).toEqual(['Winter tides']);
+    } finally {
+      read.mockRestore();
+    }
   });
 });

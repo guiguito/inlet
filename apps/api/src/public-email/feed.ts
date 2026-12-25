@@ -1,7 +1,7 @@
 import { escapeHtml } from '@inlet/shared/email';
 import type { AppContext } from '../context.js';
 import { canonicalJson, sha256 } from '../lib/crypto.js';
-import { openedBy, publicAddresses, publicIssues, publicIssuesStamp } from '../services/email/issues.js';
+import { openedBy, publicAddresses, publicIssues, publicIssuesStamp, type PublicIssue } from '../services/email/issues.js';
 import { listWords } from '../services/email/subscriptions-confirmation.js';
 import { titleIn } from './newsletter-views.js';
 import { addressOf, articlesOf, editionFor, editionsOf, type Room } from './reader.js';
@@ -13,13 +13,14 @@ const FEED_ISSUES = 25;
 const xml = (text: string): string => escapeHtml(text.replace(/[^\t\n\r\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu, ''));
 const tag = (name: string, text: string, attributes = ''): string => `<${name}${attributes}>${xml(text)}</${name}>`;
 
-/** Finished feeds, by everything they are made of: 25 long issues take a second of the processor. The oldest go first, past some 50 MB in all. */
+/** Finished feeds, by everything they are made of: 25 long issues take a second of the processor. The oldest go first, past some 50 MB in all, a character taking two bytes at most. */
 const finished = new Map<string, string>();
 const making = new Map<string, Promise<string>>();
-const KEPT_MOST = 50_000_000;
+const KEPT_MOST = 25_000_000;
 let kept = 0;
 function keep(key: string, text: string): void {
-  if (text.length > KEPT_MOST) return;
+  // Two may have made the same one.
+  if (text.length > KEPT_MOST || finished.has(key)) return;
   finished.set(key, text);
   kept += text.length;
   for (const [one, { length }] of finished) {
@@ -37,25 +38,30 @@ function keep(key: string, text: string): void {
 export async function feed(ctx: AppContext, room: Room, language: string): Promise<string | null> {
   if (!openedBy(room.newsletter).feed) return null;
   const { newsletter, database, list, pages, brand, sender } = room;
-  const key = sha256(canonicalJson([newsletter, database, list, pages, brand, sender, language, addressOf(ctx, room, '', language), await publicIssuesStamp(ctx.db, newsletter, FEED_ISSUES)]));
+  const keyOf = (stamp: string): string => sha256(canonicalJson([newsletter, database, list, pages, brand, sender, language, addressOf(ctx, room, '', language), stamp]));
+  const key = keyOf(await publicIssuesStamp(ctx.db, newsletter, FEED_ISSUES));
   const known = finished.get(key) ?? making.get(key);
   if (known !== undefined) return known;
   // All who ask at once wait for one.
-  const made = compose(ctx, room, language);
+  const made = (async () => {
+    // Its issues and the stamp it is kept under are read as of one instant: one that is published or withdrawn meanwhile is in both or in neither.
+    const { stamp, issues } = await ctx.db.transaction(async (tx) => ({ stamp: await publicIssuesStamp(tx, newsletter, FEED_ISSUES), issues: await publicIssues(tx, newsletter, { limit: FEED_ISSUES }) }), { isolationLevel: 'repeatable read', accessMode: 'read only' });
+    const text = await compose(ctx, room, language, issues);
+    keep(keyOf(stamp), text);
+    return text;
+  })();
   making.set(key, made);
   try {
-    const text = await made;
-    keep(key, text);
-    return text;
+    return await made;
   } finally {
     making.delete(key);
   }
 }
 
-async function compose(ctx: AppContext, room: Room, language: string): Promise<string> {
+async function compose(ctx: AppContext, room: Room, language: string, all: readonly PublicIssue[]): Promise<string> {
   const { newsletter, database, list, brand, pages } = room;
   const opened = openedBy(newsletter);
-  const issues = (await publicIssues(ctx.db, newsletter, { limit: FEED_ISSUES })).flatMap((issue) => {
+  const issues = all.flatMap((issue) => {
     const edition = editionFor(editionsOf(issue), [language], newsletter);
     return edition === null ? [] : [{ issue, edition }];
   });

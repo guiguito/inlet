@@ -332,6 +332,8 @@ describe('the subscribe page of a newsletter', () => {
   });
 
   it('those that wait for another try are dropped as the server stops, and counted in its log', async () => {
+    // What a test before this one still waits for, on a busy machine.
+    stopSignUps(h.ctx);
     const error = vi.spyOn(h.ctx.log, 'error');
     await c.ok('POST', '/contacts', { address: 'held@example.com' });
     const letGo = await hold('held@example.com', 10_000);

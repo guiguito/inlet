@@ -75,9 +75,11 @@ const ENDS_P = names('address article aside blockquote center details dialog dir
 const BLOCKS = new Set([...ENDS_P, ...names('body caption head html tbody td tfoot th thead tr')]);
 /** Nothing in one of these ends what is around it, but a part of the table. */
 const WALLS = names('table td th caption');
-/** What each part of a table ends, up to the table. */
-const SECTIONS = 'td th caption tr tbody thead tfoot';
-const ENDS_IN_TABLE: Record<string, Set<string>> = { td: names('td th caption'), th: names('td th caption'), tr: names('td th caption tr'), tbody: names(SECTIONS), thead: names(SECTIONS), tfoot: names(SECTIONS), caption: names(SECTIONS) };
+const SECTIONS = 'tbody thead tfoot';
+/** What each part of a table stands in: what else is open there, wherever it was opened, ends before it. */
+const STANDS_IN: Record<string, Set<string>> = {
+  td: names(`table ${SECTIONS} tr`), th: names(`table ${SECTIONS} tr`), tr: names(`table ${SECTIONS}`), tbody: names('table'), thead: names('table'), tfoot: names('table'), caption: names('table'),
+};
 const IN_HEAD = names('base link meta noscript script style template title');
 /** These go on after the block they stand in has ended, until a tag ends them or the cell does. */
 const GOES_ON = names('a b big code em font i nobr s small strike strong tt u');
@@ -101,34 +103,41 @@ export interface ArticleHtml {
  */
 export function articleOf(html: string, ours: boolean): ArticleHtml {
   /** `out`: its start tag was written. `over`: its end tag came, and something it does not end is still open in it. */
-  const open: { name: string; hidden: boolean; out: boolean; over: boolean }[] = [];
+  const open: { id: number; name: string; hidden: boolean; out: boolean; over: boolean }[] = [];
   const count = new Map<string, number>();
   const breaks: { at: number; read: number; section: boolean }[] = [];
-  /** Hidden ones that go on, with how many cells were open. */
-  let goingOn: { name: string; cells: number }[] = [];
+  /** Bold words and links whose block ended before they did, in the order they began: hidden or not, since an end tag is that of the last one. `cells`, `walls`: how many were open there. */
+  let goingOn: { id: number; name: string; hidden: boolean; cells: number; walls: number }[] = [];
   let out = '';
   let text = '';
   let read = 0;
-  let [hiding, written, cells] = [0, 0, 0];
+  let [hiding, written, cells, walls, last] = [0, 0, 0, 0, 0];
   let quirks = true;
   let tooDeep = false;
 
   const named = (name: string): string => (name === 'h1' ? 'h2' : name);
-  const isHidden = (): boolean => hiding > 0 || goingOn.length > 0 || tooDeep;
+  const isHidden = (): boolean => tooDeep || hiding > 0 || goingOn.some((one) => one.hidden);
   const between = (name: string): void => {
     if (written === 0 && !HEADING.test(name)) breaks.push({ at: out.length, read, section: false });
   };
   /** Ends the innermost element, `itself` when a tag of its own says so. */
   const shut = (itself: boolean): void => {
-    const { name, hidden, out: wrote } = open.pop()!;
+    const { id, name, hidden, out: wrote, over } = open.pop()!;
     count.set(name, count.get(name)! - 1);
-    if (hidden) {
-      hiding -= 1;
-      if (!itself && GOES_ON.has(name)) goingOn.push({ name, cells });
+    if (!itself && !over && GOES_ON.has(name)) {
+      // Of those that nothing hidden came before, one of a name is as good as many.
+      if (!isHidden()) goingOn = goingOn.filter((one) => one.name !== name || one.cells !== cells);
+      goingOn.push({ id, name, hidden, cells, walls });
+      if (goingOn.length > DEEPEST) tooDeep = true;
     }
+    if (hidden) hiding -= 1;
     if (name === 'td' || name === 'th' || name === 'caption') {
       goingOn = goingOn.filter((one) => one.cells < cells);
       cells -= 1;
+    }
+    if (WALLS.has(name)) {
+      walls -= 1;
+      for (const one of goingOn) one.walls = Math.min(one.walls, walls);
     }
     if (!INLINE.has(name)) text += ' ';
     if (!wrote) return;
@@ -148,6 +157,15 @@ export function articleOf(html: string, ours: boolean): ArticleHtml {
     return -1;
   };
 
+  const begin = (name: string, hides = false, said = false): void => {
+    open.push({ id: (last += 1), name, hidden: hides, out: said, over: false });
+    count.set(name, (count.get(name) ?? 0) + 1);
+    if (hides) hiding += 1;
+    if (said) written += 1;
+    if (name === 'td' || name === 'th' || name === 'caption') cells += 1;
+    if (WALLS.has(name)) walls += 1;
+  };
+
   /** What begins ends what cannot hold it. */
   const makeRoom = (name: string): void => {
     if (open.at(-1)?.name === 'head' && !IN_HEAD.has(name)) shut(true);
@@ -164,28 +182,44 @@ export function articleOf(html: string, ours: boolean): ArticleHtml {
       const at = find((one) => one === 'p', WALLS);
       if (at !== -1) shutTo(at, true);
     }
-    if (HEADING.test(name) && HEADING.test(open.at(-1)?.name ?? '')) shut(true);
-    const ends = ENDS_IN_TABLE[name];
-    if (ends) {
-      let last = -1;
-      for (let at = open.length - 1; at >= 0 && open[at]!.name !== 'table'; at -= 1) if (ends.has(open[at]!.name)) last = at;
-      if (last !== -1) shutTo(last, true);
+    // Nor does it when a word goes on in the heading that is open.
+    if (HEADING.test(name) && HEADING.test(open.at(-1)?.name ?? '') && goingOn.length === 0) shut(true);
+    if (name === 'table') {
+      const at = open.findLastIndex((one) => WALLS.has(one.name));
+      if (open[at]?.name === 'table') shutTo(at, true);
     }
+    const inside = STANDS_IN[name];
+    if (!inside) return;
+    shutTo(open.findLastIndex((one) => inside.has(one.name)) + 1, false);
+    // The parts between, which are there though nobody wrote them.
+    if ((name === 'tr' || name === 'td' || name === 'th') && open.at(-1)?.name === 'table') begin('tbody');
+    if ((name === 'td' || name === 'th') && open.at(-1)?.name !== 'tr') begin('tr');
   };
 
   const end = (name: string): void => {
     // What stands after them belongs to the body all the same.
     if (name === 'body' || name === 'html') return;
-    const part = name === 'table' || ENDS_IN_TABLE[name] !== undefined;
+    const part = name === 'table' || STANDS_IN[name] !== undefined;
     const at = !count.get(name) && !HEADING.test(name) ? -1 : find((one) => one === name || (HEADING.test(name) && HEADING.test(one)), part ? new Set(['table']) : name === 'li' ? new Set([...WALLS, 'ul', 'ol']) : WALLS);
-    if (at === -1) {
-      const last = goingOn.findLastIndex((one) => one.name === name);
-      if (last !== -1) goingOn.splice(last, 1);
+    const on = goingOn.reduce((found, one, index) => (one.name === name && (found === -1 || one.id > goingOn[found]!.id) ? index : found), -1);
+    if (on !== -1 && (at === -1 || goingOn[on]!.id > open[at]!.id)) {
+      // Not from inside a table that began since.
+      if (goingOn[on]!.walls >= walls) goingOn.splice(on, 1);
       return;
     }
-    if (hiding > 0 && !BLOCKS.has(name) && open.slice(at + 1).some((one) => BLOCKS.has(one.name))) {
-      // It ends, and the blocks that began in it do not.
-      if (!GOES_ON.has(name)) return;
+    if (at === -1) return;
+    const blocks = BLOCKS.has(name) ? 0 : open.slice(at + 1).filter((one) => BLOCKS.has(one.name)).length;
+    if (blocks > 0) {
+      // A bold word or a link ends, and the blocks that began in it do not, unless they are eight: browsers give up there. Nothing else ends across a block.
+      if (!GOES_ON.has(name) || blocks >= 8) return;
+      for (let index = open.length - 1; index >= at; index -= 1) {
+        const one = open[index]!;
+        if (one.out) {
+          out += `</${named(one.name)}>`;
+          written -= 1;
+          one.out = false;
+        }
+      }
       const one = open[at]!;
       if (one.hidden) hiding -= 1;
       Object.assign(one, { hidden: false, over: true });
@@ -202,7 +236,7 @@ export function articleOf(html: string, ours: boolean): ArticleHtml {
       const value = (of: string) => attrs.find((one) => one.name === of)?.value;
       const style = value('style') ?? '';
       // Outside of a table, a part of one is nothing.
-      if (ENDS_IN_TABLE[name] && !count.get('table')) return;
+      if (STANDS_IN[name] && !count.get('table')) return;
       makeRoom(name);
       const isVoid = VOID.has(name);
       const hides = HIDDEN.has(name) || /display\s*:\s*none/i.test(style) || value('hidden') !== undefined;
@@ -210,8 +244,8 @@ export function articleOf(html: string, ours: boolean): ArticleHtml {
       if (!isVoid && open.length >= DEEPEST) tooDeep = true;
       if (tooDeep) return;
       if (said) {
-        const last = breaks.at(-1);
-        if (last && written === 0 && HEADING.test(name)) last.section = true;
+        const before = breaks.at(-1);
+        if (before && written === 0 && HEADING.test(name)) before.section = true;
         // As it was written: what `<h1` begins with is its name.
         if (ours) out += `<${named(name)}${html.slice(location!.startOffset + 1 + name.length, location!.endOffset)}`;
         else {
@@ -223,11 +257,7 @@ export function articleOf(html: string, ours: boolean): ArticleHtml {
         if (said) between(name);
         return;
       }
-      open.push({ name, hidden: hides, out: said, over: false });
-      count.set(name, (count.get(name) ?? 0) + 1);
-      if (hides) hiding += 1;
-      if (said) written += 1;
-      if (name === 'td' || name === 'th' || name === 'caption') cells += 1;
+      begin(name, hides, said);
     },
     onEndTag: ({ tagName }) => end(tagName),
     onText(chars) {

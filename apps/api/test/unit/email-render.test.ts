@@ -595,6 +595,9 @@ describe('EM-468, EM-469: an issue as an article', () => {
     ['the end of a span around it', `<span><div ${HIDE}>pre</span>SECRET</div></span>`],
     ['a bold word that goes on in the next paragraph', `<p><b ${HIDE}>pre</p><p>SECRET</b></p>`],
     ['a paragraph around a table, without a doctype', `<p ${HIDE}>pre<table><tr><td>SECRET</table>SECRET</p>`],
+    ['a bold word in a hidden one, across an item', `<ul><li><b ${HIDE}>pre<b></li></b><li>SECRET</b></ul>`],
+    ['what a row ends, and an end tag of it after', `<table><tr><td>${''}</td></tr><div ${HIDE}><tr><td><span ${HIDE}>pre</div>SECRET</span></td></tr></table>`],
+    ['a link in a paragraph, and a heading in a hidden one', `<p ${HIDE}><a><h2 ${HIDE}>pre<h2>SECRET</h2></h2></a>`],
     ['the attribute that hides', '<div hidden>SECRET</div>'],
     ['elements deeper than anybody writes', `<div ${HIDE}>${'<div>'.repeat(5_000)}${'</div>'.repeat(4_999)}SECRET</div></div>`],
   ])('shows nothing hidden because of it: %s', (_, body) => {
@@ -606,15 +609,23 @@ describe('EM-468, EM-469: an issue as an article', () => {
   it('hides whatever a browser hides, in twenty thousand documents that leave tags out', () => {
     const TAGS = ['p', 'div', 'span', 'b', 'a', 'ul', 'li', 'table', 'tr', 'td', 'th', 'tbody', 'h2', 'center', 'blockquote', 'dl', 'dt', 'dd'];
     let seed = 7;
-    const random = (n: number): number => { seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648; return Math.floor((seed / 2_147_483_648) * n); };
+    // Mulberry32. The products of a plain one pass what a number holds, and it soon repeats itself.
+    const random = (n: number): number => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let mixed = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
+      return Math.floor((((mixed ^ (mixed >>> 14)) >>> 0) / 4_294_967_296) * n);
+    };
+    const documents = new Set<string>();
     let [shownByBoth, shownByBrowser] = [0, 0];
     for (let run = 0; run < 20_000; run += 1) {
       let words = 0;
-      const body = Array.from({ length: 4 + random(14) }, () => {
+      const body = Array.from({ length: 4 + random(30) }, () => {
         const tag = TAGS[random(TAGS.length)]!;
         return [`<${tag}>`, `<${tag} ${HIDE}>`, `</${tag}>`, `w${(words += 1)}. `, `w${(words += 1)}. `][random(5)]!;
       }).join('');
       const html = `${random(2) ? '<!doctype html>' : ''}${body}`;
+      documents.add(html);
       const visible = (node: Tree.Node): string => ('tagName' in node && attr(node, 'style') !== undefined ? '' : 'value' in node ? node.value : 'childNodes' in node ? node.childNodes.map(visible).join('') : '');
       const browser = new Set(visible(parse(html)).match(/w\d+/g));
       const own = articleOf(html, false).text.match(/w\d+/g) ?? [];
@@ -622,6 +633,7 @@ describe('EM-468, EM-469: an issue as an article', () => {
       shownByBrowser += browser.size;
       shownByBoth += own.length;
     }
+    expect(documents.size).toBeGreaterThan(19_500);
     // What it leaves out beside is of documents that nobody writes.
     expect(shownByBoth / shownByBrowser).toBeGreaterThan(0.9);
   });
@@ -654,6 +666,13 @@ describe('EM-468, EM-469: an issue as an article', () => {
       const before = performance.now();
       renderArticle(compiled);
       expect(performance.now() - before, one).toBeLessThan(1_500);
+    }
+    // Hidden words that go on, without end.
+    const goingOn = `<p><b ${HIDE}>`.replace(HIDE, 'hidden').repeat(18_000);
+    for (const [name, html] of [['end tags of nothing', `${goingOn}${'</u>'.repeat(60_000)}`], ['cells', `${goingOn}<table>${'<tr><td>x</td>'.repeat(15_000)}`], ['cells that hold them', `${`<table><tr><td>${'<p><b hidden>'.repeat(100)}`.repeat(300)}${'</td>'.repeat(60_000)}`]] as const) {
+      const before = performance.now();
+      expect(articleOf(html, false).text, name).toBe('');
+      expect(performance.now() - before, name).toBeLessThan(1_500);
     }
   });
 });

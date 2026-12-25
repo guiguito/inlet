@@ -178,7 +178,7 @@ export const publicIssues = async (db: Db, newsletter: EmailNewsletterRow, { lim
 
 /**
  * What `publicIssues` would answer, as a fingerprint that PostgreSQL makes: so that a feed is not made again while it is the same. Not of the whole row, which an issue on its way
- * changes each second. Ask it first: what is read after is as new, or newer.
+ * changes each second. To keep something under it, read both in one repeatable-read transaction.
  */
 export async function publicIssuesStamp(db: Db, newsletter: EmailNewsletterRow, limit: number): Promise<string> {
   if (!openedBy(newsletter).archive) return '';
