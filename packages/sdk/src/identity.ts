@@ -1,4 +1,4 @@
-import { sha256Hex, uuidV7 } from '@inlet/shared/crash-core';
+import { sha256Hex, uuidV7 } from '@inlet/shared/text';
 import { IDENTITY_KEYS, type IdentityStorage } from './identity-keys.js';
 
 export { IDENTITY_KEYS, MemoryIdentityStorage, watchUserId, type IdentityStorage } from './identity-keys.js';

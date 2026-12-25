@@ -108,7 +108,7 @@ Recorded in `docs/DECISIONS.md` section 38 by the task that carries them out. An
 | 14 | Notifications | 8, 10, 13 | Built |
 | 15 | Retention, export, erasure | 10 | Built |
 | 16 | MCP | 11, 12, 13, 15 | Built |
-| 17 | SDK: the core | 6, 7 | |
+| 17 | SDK: the core | 6, 7 | Built |
 | 18 | SDK: the runtimes | 17 | |
 | 19 | Interface: database, Settings, Channels | 2, 3, 12, 18 | |
 | 20 | Interface: the inbox | 11, 12, 13, 19 | |
@@ -755,7 +755,7 @@ export function getClient(): SupportClient | null;
 
 `rate` is left out until stage D. A snapshot is the same object until something changes, which `useSyncExternalStore` requires.
 
-- [ ] **Step 1: Write the failing tests,** with fake timers:
+- [x] **Step 1: Write the failing tests,** with fake timers:
 
 ```ts
 it('makes no request for a person who never wrote, without getUserToken (SU-167)', async () => {
@@ -782,10 +782,10 @@ it('never throws after init', …);                                             
 it('refuses a secret key, an empty version and an ID not prefixed sup_', …);
 ```
 
-- [ ] **Step 2: Run** `npm run test -w inlet-sdk -- support`. Expected: FAIL.
-- [ ] **Step 3: Implement.** `outbox.ts` holds the queue, one stored document of at most 20 items, each with the SHA-256 of its owner and its conversation; the seven days are checked at load. The token's user ID is read from its payload, unverified, only to compare it with the one set.
-- [ ] **Step 4: Run it.** Expected: PASS.
-- [ ] **Step 5: Commit** `inlet-sdk/support: the client`.
+- [x] **Step 2: Run** `npm run test -w inlet-sdk -- support`. Expected: FAIL.
+- [x] **Step 3: Implement.** `outbox.ts` holds the queue, one stored document of at most 20 items, each with the SHA-256 of its owner and its conversation; the seven days are checked at load. The token's user ID is read from its payload, unverified, only to compare it with the one set.
+- [x] **Step 4: Run it.** Expected: PASS.
+- [x] **Step 5: Commit** `inlet-sdk/support: the client`.
 
 ### Task 18: SDK, the runtimes
 
@@ -962,6 +962,12 @@ What later stages stand on. Each task adds what it leaves: modules, functions, t
 - **The SDK drops its device secret once a claim has succeeded** (Task 17): the first answer to a request with both a secret and a token. A claimed device is deleted after 30 days, and its secret is then `participant_invalid`, with a good token too. On that code it sends again with the token alone.
 - A first message sent again may be answered `conversation_not_found`: what it opened was erased meanwhile. The SDK drops that message and does not send it as a new one (Task 17).
 - `analytics_pending_erasures.support_database_ids` is what the analytics worker erases conversations in once the event store answers. A type that comes later and follows AN-183 needs its own.
+- **The SDK's core (Task 17, DECISIONS 38.17).** A runtime calls `initWith(options, adapter)` of `support/index.ts`. `SupportAdapter` has `storage` (the secret, under `participantKey(options)`; it is read again each time, so no `storage` event is needed), `storageReady`, `context`, `foreground`, `lifecycle` (calls `foreground` and `background`; `foreground` also when online again) and `random`. The queue goes in `options.store`.
+- **For several tabs (Task 18)**: `adapter.exclusive(work)` runs what makes a device, and `work` reads the stored secret again; it must run `work` once, also where nothing can be locked. `adapter.ask(key, go)` is every request that reads: an equal `key` (person, path, cursor) means an equal answer, so one tab may ask and the others take its answer, held for less than an interval, in memory only, and dropped when the person changes. Without it each tab asks for itself.
+- Two tabs share the stored queue: each keeps what it does not know. Nothing locks that write, so one of two at the same instant may be missing from the store; it still leaves from its tab.
+- `build.mjs` has `support-core` among the declarations and the version of `support/client.ts`; the entries, the purity lists, `browserSize`, `package.json`, README and CHANGELOG are Task 18's. **The browser entry comes to about 13.7 KB with this core, over SU-169's 12**: see the proposal of Task 17's report.
+- `debug` is a boolean here and a function in the other modules, as the plan has it.
+- `FakeSupport` of `support-helpers.ts` answers as Task 6's routes; Task 21 runs the module against the real ones.
 - **MCP (Task 16, DECISIONS 38.16).** A new support tool goes in `NAMES` of `support-tools.ts`, or it is listed everywhere and a test fails; a tool of 8.3 that a stage brings leaves `LATER` in `mcp.test.ts`. A new route is reached by a tool, or has its line in `WITHOUT_TOOL` or `REFUSED` there.
 - An answer that may hold a word of a person goes through `data` of `support-tools.ts`, never `json`, with `userIdVerified` in it. `data` gives each image under `attachments` its address: received files (stage C) come under that name. A list that can grow goes through `latest`, `conversations` or `pageOf` there.
 - Another type listed only where it is used is a `ListingGate` in `app.ts`. Release 11 adds prompts of Email: those with `email` or `newsletter` in their name follow its gate, others need it to know them.

@@ -127,7 +127,7 @@ versionsAgree();
  */
 function standAlone() {
   // `feedback-core` re-exports these two, so their declarations travel with it.
-  const shared = ['feedback-core', 'errors', 'limits', 'config-core'];
+  const shared = ['feedback-core', 'errors', 'limits', 'config-core', 'support-core'];
   mkdirSync('dist/shared', { recursive: true });
   for (const name of shared) copyFileSync(`../shared/dist/${name}.d.ts`, `dist/shared/${name}.d.ts`);
 
@@ -174,7 +174,7 @@ function metroShims() {
  */
 function versionsAgree() {
   const { version } = JSON.parse(readFileSync('package.json', 'utf8'));
-  for (const file of ['src/crash/client.ts', 'src/feedback/client.ts', 'src/analytics/client.ts', 'src/config/client.ts']) {
+  for (const file of ['src/crash/client.ts', 'src/feedback/client.ts', 'src/analytics/client.ts', 'src/config/client.ts', 'src/support/client.ts']) {
     const declared = /export const SDK_VERSION = '([^']+)'/.exec(readFileSync(file, 'utf8'))?.[1];
     if (declared !== version) {
       throw new Error(`SDK_VERSION in ${file} is '${declared}' but package.json says '${version}'. Bump both.`);

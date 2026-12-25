@@ -15,7 +15,8 @@ type Move = Partial<Record<SupportState, SupportState>>;
 const from = (to: SupportState, ...states: SupportState[]): Move => Object.fromEntries(states.map((state) => [state, to]));
 const always = (to: SupportState): Move => from(to, 'new', 'open', 'waiting', 'solved');
 
-const MOVES: Record<SupportCause, Move> = {
+// Marked pure, so that the SDK's bundle, which moves no conversation, leaves it out (SU-169).
+const MOVES: Record<SupportCause, Move> = /* @__PURE__ */ (() => ({
   // SU-013: a conversation solved for more than 30 days is the caller's to see, and gets a new one instead.
   person_message: from('open', 'waiting', 'solved'),
   reply: always('waiting'),
@@ -34,7 +35,7 @@ const MOVES: Record<SupportCause, Move> = {
   restored: always('new'),
   // SU-017: only the caller knows whether either of the two waited for the team.
   merged_for_team: always('open'),
-};
+}))();
 
 /** SU-012, whole. A cause that does not apply to a state leaves it. */
 export function nextState(state: SupportState, cause: SupportCause): SupportState {

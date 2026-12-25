@@ -8523,3 +8523,35 @@ percentile, of 40 calls for a view or a conversation, of 10 when narrowed, and t
   and a client that asks before each destructive call does not stop at each of them. `delete_saved_reply` asks for no
   confirmation (ruling R29), since 8.3 has it among the writing tools. What a person reads, a subject or a state, is `openWorldHint`.
 - **The prompts do not name the tools that send**, not even to forbid them.
+
+### 38.17 The SDK's core
+
+- **A person is an object, and a turn is a number.** Signing in after nobody changes the object in place, so that what was open and
+  what waits go on (SU-033). Any other change makes a new one. Whatever waits for something remembers the turn it began
+  in: its answer, its token and the secret in it are worth nothing in another. A message carries the hash of its owner and is
+  looked for by that alone. A test plays random stories of three people on one device, over a network that loses answers.
+- **An answer that comes too late still says that the message is stored**, so it is not sent again. Except when it holds a secret:
+  that is dropped with the person, and the message sent again is given another (SU-037). A message of nobody can be stored
+  twice in one case: its answer was lost, and its secret went with a sign-out before it was claimed.
+- **The queue is one document of 20**, the latest of whoever wrote. A person who has 20 waiting is told that the next one was refused, rather
+  than losing the first. What somebody before them left counts for the document and not for them, or a shared device
+  could keep the next person from writing. Whatever the server refused leaves the document and stays shown until the client ends;
+  one whose images were lost stays in it.
+- **A conversation that waits to be opened is in the list**, with `number` 0 and an ID of the module's own. After a restart nothing
+  else would show it. That ID keeps working once the server has given another.
+- **When the secret went** (SU-168, or a sign-out), what waited for its conversations opens one, one for each of them. A message
+  answered `conversation_not_found` does the same when another device wrote it, and otherwise fails.
+- **An image refused because too many people write, or left out of a held conversation**, is `rate-limited` in `onError` with its name, and
+  `failed` among the images of the conversation until it is removed or another message is sent. One that is not an image
+  fails its message.
+- **Two tokens that serve nothing, of somebody else or refused, stop the asking** until the person writes, the application comes back
+  to the foreground, or `refresh`: the integrator's backend is not asked every minute. "Nobody is signed in" is believed for a minute.
+- **A token that ends within a minute by the device's clock is used until it is refused.** The clock is wrong more often than the token.
+- **`setAttributes` is forgotten when a person leaves**, for the attributes of `init`: they may say who that person was.
+- **A message is never sent when `beforeSend` throws.** It is there to take something out.
+- **A client that is closed shows nobody's words**: it is not told any more when the person changes.
+- **`#` members and not `private`**: every bundler shortens them, and only them, which is worth half a kilobyte. The bounds of
+  attributes are written out, and `support-core` marks its table as pure, for the same reason. `@inlet/shared/text` is a subpath, so that
+  the identity does not bring the tables of crash reports.
+- **The limit of 12 KB is not met.** The core is 12.7 KB, and a browser entry with its storage, context and locks about 13.7. The shared
+  identity with its UUIDs and SHA-256 is about 2.6 of it, and cannot be left out: the object it makes serves every other module.

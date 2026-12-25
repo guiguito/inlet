@@ -1,0 +1,1137 @@
+import { CONFIG_ATTRIBUTE_KEY_PATTERN, CONFIG_CONTEXT_LIMITS } from '@inlet/shared/config-core';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { init as initCrash } from '../src/crash/index.js';
+import { sharedIdentity } from '../src/identity.js';
+import { SupportClient, getClient, init, initWith, type OutgoingMessage, type SupportInitOptions } from '../src/support/index.js';
+import { ATTRIBUTES } from '../src/support/client.js';
+import { json } from './analytics-helpers.js';
+import { DATABASE, DiskStore, FakeSupport, KEY, resetSupportSlots } from './support-helpers.js';
+
+const START = Date.parse('2026-12-25T10:00:00.000Z');
+const BASE = 'https://inlet.example.com';
+let inlet: FakeSupport;
+let store: DiskStore;
+let errors: [string, unknown][];
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: START });
+  resetSupportSlots();
+  inlet = new FakeSupport();
+  store = new DiskStore();
+  errors = [];
+});
+afterEach(() => {
+  getClient()?.close();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+const options = (more: Partial<SupportInitOptions> = {}): SupportInitOptions => ({
+  baseUrl: BASE,
+  publishableKey: KEY,
+  databaseId: DATABASE,
+  app: { version: '1.2.0' },
+  store,
+  fetch: inlet.fetch,
+  onError: (reason, detail) => errors.push([reason, detail]),
+  ...more,
+});
+/** With a backend that gives a token to whoever is signed in. */
+const signedIn = (more: Partial<SupportInitOptions> = {}) => options({ getUserToken: async () => inlet.token(sharedIdentity().userId!), ...more });
+const settle = (ms = 2_000) => vi.advanceTimersByTimeAsync(ms);
+const restart = (o = options()) => {
+  getClient()?.close();
+  resetSupportSlots();
+  return init(o);
+};
+const texts = (c: { getSnapshot(): { entries: { text: string }[] } }) => c.getSnapshot().entries.map((e) => e.text);
+const statuses = (c: { getSnapshot(): { entries: { status: string }[] } }) => c.getSnapshot().entries.map((e) => e.status);
+const reasons = () => errors.map(([reason]) => reason);
+const png = (name = 'shot.png') => new File([new Uint8Array([1, 2, 3])], name, { type: 'image/png' });
+const secretOf = (r: { headers: Record<string, string> }) => r.headers['inlet-participant'];
+const tokenOf = (r: { headers: Record<string, string> }) => r.headers['inlet-user-token'];
+
+describe('requests', () => {
+  it('makes no request for a person who never wrote, without getUserToken (SU-167)', async () => {
+    const client = init(options());
+    client.subscribe(() => {});
+    await vi.advanceTimersByTimeAsync(600_000);
+    await client.refresh();
+    expect(inlet.requests).toEqual([]);
+    expect(store.dump()).toBe('[]');
+  });
+
+  it('makes none with getUserToken either, until somebody is signed in and the application asks', async () => {
+    const ask = vi.fn(async () => inlet.token('A'));
+    const client = init(options({ getUserToken: ask }));
+    client.subscribe(() => {});
+    await settle(600_000);
+    expect(ask).not.toHaveBeenCalled();
+    expect(inlet.requests).toEqual([]);
+    client.setUserId('A');
+    await settle();
+    expect(inlet.asked('GET', '/conversations')).toHaveLength(1);
+    expect(client.getSnapshot().status).toBe('ready');
+  });
+
+  it('polls every 5 s shown, 60 s in the foreground with something not solved, never in the background, within 10%', async () => {
+    const client = init(options());
+    const c = client.openConversation({ text: 'Hello' });
+    await settle();
+    const id = c.getSnapshot().conversation!.id;
+    const times = async (path: string, ms: number) => {
+      const before = inlet.asked('GET', path).length;
+      await settle(ms);
+      return inlet.asked('GET', path).length - before;
+    };
+    const lists = await times('/conversations', 660_000);
+    expect(lists).toBeGreaterThanOrEqual(10);
+    expect(lists).toBeLessThanOrEqual(12);
+    expect(inlet.asked('GET', `/conversations/${id}`)).toHaveLength(0);
+
+    const stop = c.subscribe(() => {});
+    const reads = await times(`/conversations/${id}`, 55_000);
+    expect(reads).toBeGreaterThanOrEqual(10);
+    expect(reads).toBeLessThanOrEqual(13);
+
+    client.background();
+    expect(await times(`/conversations/${id}`, 600_000)).toBe(0);
+    client.foreground();
+    expect(await times(`/conversations/${id}`, 100)).toBe(1);
+    stop();
+    inlet.reply(id, 'Done.', 'solved');
+    await client.refresh();
+    expect(await times('/conversations', 600_000)).toBe(0);
+  });
+
+  it('varies each wait by up to 10%', async () => {
+    const waits: number[] = [];
+    const client = init(options());
+    client.openConversation({ text: 'Hello' });
+    await settle();
+    let last = 0;
+    inlet.respond = ({ method, path }) => {
+      if (method === 'GET' && path.startsWith('/conversations')) {
+        if (last) waits.push(Date.now() - last);
+        last = Date.now();
+      }
+      return undefined;
+    };
+    await settle(3_600_000);
+    expect(Math.min(...waits)).toBeGreaterThanOrEqual(54_000);
+    expect(Math.max(...waits)).toBeLessThanOrEqual(66_100);
+    expect(new Set(waits).size).toBeGreaterThan(5);
+  });
+
+  it('waits Retry-After on 429', async () => {
+    const client = init(options());
+    let refuse = true;
+    inlet.respond = ({ method }) => (method === 'POST' && refuse ? json(429, { error: { code: 'rate_limit_exceeded' } }, { 'retry-after': '120' }) : undefined);
+    const c = client.openConversation({ text: 'one' });
+    await settle();
+    client.openConversation({ text: 'two' });
+    await client.refresh();
+    client.foreground();
+    refuse = false;
+    await settle(110_000);
+    expect(inlet.asked('POST', '/conversations')).toHaveLength(1);
+    expect(statuses(c)).toEqual(['sending']);
+    await settle(30_000);
+    expect(inlet.conversations.map((x) => x.subject)).toEqual(['one', 'two']);
+    expect(reasons()).toEqual(['rate-limited']);
+
+    inlet.respond = ({ method }) => (method === 'GET' ? json(429, {}, { 'retry-after': '300' }) : undefined);
+    await client.refresh();
+    const asked = inlet.asked('GET', /^\/conv/).length;
+    inlet.respond = null;
+    await client.refresh();
+    await settle(290_000);
+    expect(inlet.asked('GET', /^\/conv/)).toHaveLength(asked);
+    await settle(45_000);
+    expect(inlet.asked('GET', /^\/conv/).length).toBeGreaterThan(asked);
+  });
+
+  it('waits for a deployment that has no support, and says so once', async () => {
+    inlet.caps = ['feedback'];
+    const client = init(options());
+    const c = client.openConversation({ text: 'Hello' });
+    await settle(60_000);
+    expect(reasons()).toEqual(['capability-missing']);
+    expect(client.getSnapshot().status).toBe('unavailable');
+    inlet.caps = ['support'];
+    await settle(600_000);
+    expect(statuses(c)).toEqual(['sent']);
+  });
+});
+
+describe('messages', () => {
+  it('shows a message at once, sends it in order, and keeps it through a restart', async () => {
+    inlet.offline = true;
+    const c = init(options()).openConversation({ text: 'one', subject: 'Help', email: 'a@example.com', name: 'Ada' });
+    expect(texts(c)).toEqual(['one']);
+    expect(statuses(c)).toEqual(['sending']);
+    c.send({ text: 'two' });
+    c.send({ text: 'three' });
+    expect(texts(c)).toEqual(['one', 'two', 'three']);
+    await settle();
+
+    const client = restart();
+    await settle(10);
+    // Not opened yet: listed under an ID of the module's own, so that it can be shown.
+    const [waiting] = client.getSnapshot().conversations;
+    expect(waiting).toMatchObject({ number: 0, subject: 'Help', state: 'open' });
+    const again = client.conversation(waiting!.id);
+    expect(texts(again)).toEqual(['one', 'two', 'three']);
+    inlet.offline = false;
+    const flushed = vi.fn();
+    void client.flush().then(flushed);
+    await settle();
+    expect(flushed).toHaveBeenCalled();
+    expect(inlet.conversations).toHaveLength(1);
+    expect(inlet.conversations[0]!.entries.map((e) => e.text)).toEqual(['one', 'two', 'three']);
+    expect(statuses(again)).toEqual(['sent', 'sent', 'sent']);
+    expect(again.getSnapshot().conversation).toMatchObject({ number: 1, subject: 'Help' });
+    expect(client.getSnapshot().conversations).toHaveLength(1);
+    // Asked for by the ID it had in an earlier snapshot, too.
+    expect(texts(client.conversation(waiting!.id))).toEqual(['one', 'two', 'three']);
+    expect(store.dump()).not.toContain('three');
+  });
+
+  it('stores a message once when its answer is lost, with the same body each time (Review Focus 1)', async () => {
+    inlet.loseAnswers = 1;
+    const client = init(options());
+    const c = client.openConversation({ text: 'one' });
+    await settle(30_000);
+    inlet.loseAnswers = 1;
+    client.setAttributes({ plan: 'pro' });
+    c.send({ text: 'two' });
+    await settle(30_000);
+    expect(inlet.conversations).toHaveLength(1);
+    expect(inlet.conversations[0]!.entries.map((e) => e.text)).toEqual(['one', 'two']);
+    expect(statuses(c)).toEqual(['sent', 'sent']);
+    const [first, repeat] = inlet.asked('POST', '/conversations');
+    expect(repeat!.body).toEqual(first!.body);
+    const sends = inlet.asked('POST', /messages$/);
+    expect(sends[1]!.body).toEqual(sends[0]!.body);
+    // The secret of the second answer is the one that works.
+    expect(secretOf(sends[0]!)).toBe(inlet.devices[0]!.secret);
+  });
+
+  it('keeps the subject, the address and the name to the opening, and sends attributes when they change', async () => {
+    const client = init(options({ attributes: { plan: 'free' }, locale: 'fr_FR', userId: 'A' }));
+    const c = client.openConversation({ text: 'one', subject: 'S', email: 'a@example.com', name: 'Ada' });
+    c.send({ text: 'two' });
+    client.setAttributes({ plan: 'pro', beta: true });
+    c.send({ text: 'three' });
+    await settle();
+    expect(errors).toEqual([]);
+    const [open, two, three] = inlet.asked('POST', /^\/conversations/).map((r) => r.body);
+    expect(open).toMatchObject({ subject: 'S', email: 'a@example.com', name: 'Ada', attributes: { plan: 'free' }, userId: 'A', context: { platform: 'other', locale: 'fr-FR', app: { version: '1.2.0' }, sdk: { name: 'inlet-sdk' } } });
+    expect(open.sessionId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(open).not.toHaveProperty('installationId');
+    expect(two).not.toHaveProperty('attributes');
+    expect(three.attributes).toEqual({ plan: 'pro', beta: true });
+  });
+
+  it('attaches no identity with identity: false', async () => {
+    init(options({ identity: false, userId: 'A' })).openConversation({ text: 'one' });
+    await settle();
+    expect(Object.keys(inlet.asked('POST', '/conversations')[0]!.body).sort()).toEqual(['context', 'messageId', 'text']);
+  });
+
+  it('queues what beforeSend returned, drops what it returned null for, and never sends what it failed on', async () => {
+    let mode = 'change';
+    const beforeSend = (message: OutgoingMessage) => {
+      if (mode === 'null') return null;
+      if (mode === 'throw') throw new Error('mine');
+      return { ...message, text: message.text.replace('4242', '****'), extra: 1 } as OutgoingMessage;
+    };
+    const c = init(options({ beforeSend })).openConversation({ text: 'card 4242' });
+    expect(texts(c)).toEqual(['card ****']);
+    await settle();
+    mode = 'null';
+    c.send({ text: 'dropped' });
+    mode = 'throw';
+    c.send({ text: 'failed' });
+    await settle();
+    expect(c.getSnapshot().entries.map((e) => [e.text, e.status])).toEqual([['card ****', 'sent'], ['failed', 'failed']]);
+    expect(inlet.stored).toHaveLength(1);
+    expect(store.dump()).not.toContain('4242');
+  });
+
+  it('takes a refusal as final, says why, and goes on with the next', async () => {
+    const client = init(options());
+    const bad = client.openConversation({ text: 'x', email: 'nobody' });
+    inlet.respond = ({ body }) => (body?.email ? json(400, { error: { code: 'validation_failed' } }) : undefined);
+    const good = client.openConversation({ text: 'y' });
+    const empty = client.openConversation({ text: '  ' });
+    await settle(600_000);
+    expect(bad.getSnapshot().entries).toMatchObject([{ status: 'failed', reason: 'refused' }]);
+    expect(empty.getSnapshot().entries).toMatchObject([{ status: 'failed', reason: 'refused' }]);
+    expect(statuses(good)).toEqual(['sent']);
+    expect(inlet.asked('POST', '/conversations')).toHaveLength(2);
+  });
+
+  it('retries a 5xx and a lost network with a growing wait, and at once when the person writes again', async () => {
+    let down = true;
+    inlet.respond = ({ method }) => (down && method === 'POST' ? json(503, {}) : undefined);
+    const client = init(options());
+    client.openConversation({ text: 'one' });
+    await settle(600_000);
+    const tries = inlet.asked('POST', '/conversations').length;
+    expect(tries).toBeGreaterThan(4);
+    expect(tries).toBeLessThan(15);
+    down = false;
+    client.openConversation({ text: 'two' });
+    await settle(1_000);
+    expect(inlet.conversations.map((c) => c.subject)).toEqual(['one', 'two']);
+  });
+
+  it('holds at most 20, and says that the next one was not taken', async () => {
+    inlet.offline = true;
+    const client = init(options());
+    const c = client.openConversation({ text: '1' });
+    for (let n = 2; n <= 21; n += 1) c.send({ text: String(n) });
+    await settle();
+    expect(c.getSnapshot().entries.filter((e) => e.status === 'sending')).toHaveLength(20);
+    expect(c.getSnapshot().entries.at(-1)).toMatchObject({ text: '21', status: 'failed', reason: 'refused' });
+    expect(JSON.parse([...store.map].find(([key]) => key.startsWith('support-queue'))![1])).toHaveLength(20);
+  });
+
+  it('deletes at launch what waited for seven days', async () => {
+    inlet.offline = true;
+    init(options()).openConversation({ text: 'old' });
+    await settle();
+    getClient()!.close();
+    vi.setSystemTime(START + 7 * 86_400_000 + 5_000);
+    inlet.offline = false;
+    const client = restart();
+    await settle();
+    expect(client.getSnapshot().conversations).toEqual([]);
+    expect(inlet.stored).toEqual([]);
+    expect(store.dump()).not.toContain('old');
+  });
+
+  it('says that the person is blocked, who still reads what they have', async () => {
+    const client = init(options());
+    const c = client.openConversation({ text: 'one' });
+    await settle();
+    inlet.blocked.add(`d:${inlet.devices[0]!.id}`);
+    c.send({ text: 'two' });
+    await settle();
+    expect(c.getSnapshot().entries).toMatchObject([{ status: 'sent' }, { status: 'failed', reason: 'blocked' }]);
+    expect(client.getSnapshot().canWrite).toBe(false);
+    expect(reasons()).toEqual(['blocked']);
+  });
+
+  it('follows a message that went into another conversation (SU-013), and leaves the earlier one readable', async () => {
+    const client = init(options());
+    const c = client.openConversation({ text: 'one' });
+    await settle();
+    const earlier = c.getSnapshot().conversation!.id;
+    Object.assign(inlet.conversations[0]!, { state: 'solved', closed: true });
+    c.send({ text: 'two' });
+    c.send({ text: 'three' });
+    await settle();
+    expect(c.getSnapshot().conversation).toMatchObject({ continues: earlier, number: 2 });
+    expect(texts(c)).toEqual(['two', 'three']);
+    expect(inlet.conversations).toHaveLength(2);
+    expect(texts(client.conversation(earlier))).toEqual(['one']);
+  });
+});
+
+describe('reading', () => {
+  it('adds replies, counts them as unread, and tells the server once they were seen', async () => {
+    const client = init(options());
+    const c = client.openConversation({ text: 'one' });
+    const heard = vi.fn();
+    c.subscribe(heard);
+    await settle();
+    const { id } = c.getSnapshot().conversation!;
+    inlet.reply(id, 'Hi');
+    await settle(6_000);
+    expect(texts(c)).toEqual(['one', 'Hi']);
+    expect(client.getSnapshot()).toMatchObject({ unread: 1, conversations: [{ state: 'answered', unread: 1 }] });
+    inlet.offline = true;
+    c.markRead();
+    expect(client.getSnapshot().unread).toBe(0);
+    await settle(1_000);
+    inlet.offline = false;
+    await settle(30_000);
+    expect(inlet.asked('POST', `/conversations/${id}/read`).map((r) => r.body)).toEqual([{ position: 2 }]);
+    expect(inlet.conversations[0]!.read).toBe(2);
+  });
+
+  it('gives the same snapshot until something changes', async () => {
+    const client = init(options());
+    const c = client.openConversation({ text: 'one' });
+    client.subscribe(() => {});
+    const heard = vi.fn();
+    await settle();
+    c.subscribe(heard);
+    await settle(10_000);
+    heard.mockClear();
+    const [list, one] = [client.getSnapshot(), c.getSnapshot()];
+    await settle(120_000);
+    expect(client.getSnapshot()).toBe(list);
+    expect(c.getSnapshot()).toBe(one);
+    expect(heard).not.toHaveBeenCalled();
+    const other = client.openConversation({ text: 'another' });
+    expect(c.getSnapshot()).toBe(one);
+    expect(client.getSnapshot()).not.toBe(list);
+    other.release();
+  });
+
+  it('replaces everything it holds on restart, and goes on under the ID of a merged conversation', async () => {
+    const client = init(options());
+    const a = client.openConversation({ text: 'a' });
+    const b = client.openConversation({ text: 'b' });
+    a.subscribe(() => {});
+    b.subscribe(() => {});
+    await settle(6_000);
+    const [from, into] = [a.getSnapshot().conversation!.id, b.getSnapshot().conversation!.id];
+    inlet.merge(from, into);
+    await settle(6_000);
+    await client.refresh();
+    expect(texts(a)).toEqual(['a', 'b']);
+    expect(texts(b)).toEqual(['a', 'b']);
+    expect(a.getSnapshot().conversation!.id).toBe(into);
+    expect(client.getSnapshot().conversations).toHaveLength(1);
+  });
+
+  it('does not lose a message from the snapshot to a read that left before it was sent', async () => {
+    const client = init(options());
+    const c = client.openConversation({ text: 'one' });
+    c.subscribe(() => {});
+    await settle();
+    let release = () => {};
+    let once = true;
+    inlet.respond = async ({ method, path }) => {
+      if (method !== 'GET' || !path.startsWith('/conversations/') || !once) return undefined;
+      once = false;
+      const old = { cursor: '0.1.old', restart: true, polls: {}, conversation: client.getSnapshot().conversations[0], entries: c.getSnapshot().entries, more: false };
+      await new Promise<void>((resolve) => (release = resolve));
+      return json(200, old);
+    };
+    await settle(6_000);
+    c.send({ text: 'two' });
+    await settle(500);
+    expect(texts(c)).toEqual(['one', 'two']);
+    release();
+    await settle(10);
+    expect(texts(c)).toEqual(['one', 'two']);
+    expect(statuses(c)).toEqual(['sent', 'sent']);
+  });
+
+  it('says that a conversation is not there, and stops asking for it', async () => {
+    const client = init(options());
+    client.openConversation({ text: 'mine' });
+    await settle();
+    const c = client.conversation('cnv_of_somebody');
+    c.subscribe(() => {});
+    await settle(60_000);
+    expect(c.getSnapshot()).toMatchObject({ conversation: null, entries: [], status: 'unavailable' });
+    expect(inlet.asked('GET', '/conversations/cnv_of_somebody')).toHaveLength(1);
+    expect(reasons()).toEqual(['not-found']);
+  });
+});
+
+describe('who is asking', () => {
+  it('keeps the secret apart, bound to who was signed in (SU-165)', async () => {
+    const sent: string[] = [];
+    const recording: typeof fetch = async (input, init) => (sent.push(String(input) + JSON.stringify(init)), json(200, {}));
+    const crash = initCrash({ baseUrl: BASE, publishableKey: KEY, crashDatabaseId: 'cdb_1', release: '1.2.0', fetch: recording } as never);
+    const client = init(options());
+    client.setUserId('A');
+    await settle();
+    expect(store.dump()).toBe('[]');
+    const c = client.openConversation({ text: 'one' });
+    await settle();
+    const secret = inlet.devices[0]!.secret;
+    const held = () => [...store.map].find(([key]) => key.startsWith('support-participant'))?.[1] ?? '';
+    expect(held()).toContain(secret);
+    expect(JSON.parse(held()).owner).toMatch(/^[0-9a-f]{64}$/);
+    // In nothing another module sends, nor in the shared identity.
+    expect(JSON.stringify(sharedIdentity())).not.toContain(secret);
+    await crash.captureException(new Error('boom'));
+    await settle();
+    expect(sent.length).toBeGreaterThan(0);
+    expect(sent.join()).not.toContain(secret);
+
+    // The next launch, before anybody is signed in: not used, and not lost.
+    let next = restart();
+    next.subscribe(() => {});
+    await settle();
+    expect(next.getSnapshot().conversations).toEqual([]);
+    next.setUserId('A');
+    await settle();
+    expect(next.getSnapshot().conversations).toHaveLength(1);
+    expect(held()).toContain(secret);
+
+    next.setUserId(null);
+    expect(next.getSnapshot().conversations).toEqual([]);
+    await settle();
+    expect(held()).toBe('');
+    next = restart(options({ userId: 'A' }));
+    await next.refresh();
+    expect(next.getSnapshot().conversations).toEqual([]);
+    // Of a client that was closed: it hears of nobody who comes or goes.
+    expect(texts(c)).toEqual([]);
+  });
+
+  it('binds the secret of somebody who was not signed in to the first who signs in, and deletes it as they leave', async () => {
+    const client = init(options());
+    client.openConversation({ text: 'one' });
+    await settle();
+    sharedIdentity().userId = 'A';
+    await settle();
+    await client.refresh();
+    expect(client.getSnapshot().conversations).toHaveLength(1);
+    client.setUserId('B');
+    await client.refresh();
+    expect(client.getSnapshot().conversations).toEqual([]);
+    client.setUserId('A');
+    await client.refresh();
+    expect(client.getSnapshot().conversations).toHaveLength(1);
+    client.setUserId(null);
+    client.setUserId('A');
+    await client.refresh();
+    expect(client.getSnapshot().conversations).toEqual([]);
+  });
+
+  it.each(['with tokens', 'without'])('sends nothing A wrote as B, and gives it back to A (section 12), %s', async (how) => {
+    const client = init(how === 'without' ? options() : signedIn());
+    client.setUserId('A');
+    inlet.offline = true;
+    const c = client.openConversation({ text: 'from A' });
+    await settle();
+    client.setUserId(null);
+    client.setUserId('B');
+    inlet.offline = false;
+    client.subscribe(() => {});
+    await settle(60_000);
+    expect(inlet.messagesOf('B')).toEqual([]);
+    expect(inlet.stored).toEqual([]);
+    expect(texts(c)).toEqual([]);
+    expect(client.getSnapshot().conversations).toEqual([]);
+    client.setUserId('A');
+    await settle();
+    expect(inlet.messagesOf('A')).toHaveLength(1);
+    expect(texts(c)).toEqual(['from A']);
+  });
+
+  it('writes nothing of B into a conversation of A', async () => {
+    const client = init(signedIn({ userId: 'A' }));
+    const c = client.openConversation({ text: 'from A' });
+    await settle();
+    client.setUserId('B');
+    c.send({ text: 'from B' });
+    c.addImage(png());
+    await settle();
+    expect(inlet.messagesOf('A')).toEqual(['from A']);
+    expect(inlet.messagesOf('B')).toEqual([]);
+    expect(inlet.uploads).toEqual([]);
+    expect(reasons()).toEqual(['not-found', 'not-found']);
+  });
+
+  it("clears the snapshot of A in the same tick as setUserId('B')", async () => {
+    const client = init(signedIn({ userId: 'A' }));
+    const c = client.openConversation({ text: 'from A' });
+    await settle();
+    const seen: number[] = [];
+    client.subscribe(() => seen.push(client.getSnapshot().conversations.length));
+    c.subscribe(() => {});
+    await settle();
+    seen.length = 0;
+    expect(client.getSnapshot().conversations).toHaveLength(1);
+    // Through another module of the SDK.
+    sharedIdentity().userId = 'B';
+    expect(client.getSnapshot()).toMatchObject({ conversations: [], unread: 0 });
+    expect(c.getSnapshot()).toMatchObject({ conversation: null, entries: [], images: [] });
+    expect(seen).toEqual([0]);
+  });
+
+  it('throws away an answer and a token that arrive for the person before', async () => {
+    let arrive: (token: string) => void = () => {};
+    const ask = vi.fn(() => new Promise<string>((resolve) => (arrive = resolve)));
+    const client = init(options({ userId: 'A', getUserToken: ask }));
+    client.subscribe(() => {});
+    await settle();
+    client.setUserId('B');
+    const late = arrive;
+    late(inlet.token('A'));
+    await settle();
+    client.openConversation({ text: 'from B' });
+    await settle();
+    expect(inlet.requests.filter((r) => r.path !== '/health')).toEqual([]);
+    arrive(inlet.token('B'));
+    await settle();
+    expect(inlet.messagesOf('A')).toEqual([]);
+    expect(inlet.messagesOf('B')).toEqual(['from B']);
+
+    let release = () => {};
+    inlet.respond = async ({ method }) => {
+      if (method !== 'GET') return undefined;
+      await new Promise<void>((resolve) => (release = resolve));
+      return json(200, { cursor: 'x', polls: {}, canWrite: true, unread: 3, conversations: [{ id: 'cnv_b', state: 'open', unread: 3 }] });
+    };
+    void client.refresh();
+    await settle();
+    client.setUserId('C');
+    inlet.respond = null;
+    release();
+    await settle();
+    expect(client.getSnapshot()).toMatchObject({ unread: 0, conversations: [] });
+  });
+
+  it('keeps no secret from an answer that arrives after the person left, and still stores the message once', async () => {
+    const client = init(options({ userId: 'A' }));
+    let release = () => {};
+    let once = true;
+    inlet.respond = async ({ method }) => {
+      if (method === 'POST' && once) {
+        once = false;
+        await new Promise<void>((resolve) => (release = resolve));
+      }
+      return undefined;
+    };
+    client.openConversation({ text: 'from A' });
+    await settle();
+    client.setUserId(null);
+    release();
+    await settle();
+    expect([...store.map.keys()].filter((key) => key.startsWith('support-participant') && store.map.get(key))).toEqual([]);
+    client.subscribe(() => {});
+    await settle(120_000);
+    expect(client.getSnapshot().conversations).toEqual([]);
+    client.setUserId('A');
+    await settle();
+    expect(inlet.conversations).toHaveLength(1);
+    expect(client.getSnapshot().conversations).toHaveLength(1);
+  });
+
+  it('asks for a token a minute before its end and once after a refusal, and never falls back to a device', async () => {
+    let answer: () => Promise<string | null> = async () => inlet.token('A');
+    const ask = vi.fn(() => answer());
+    const client = init(options({ userId: 'A', getUserToken: ask }));
+    const c = client.openConversation({ text: 'one' });
+    c.subscribe(() => {});
+    await settle(3_530_000);
+    expect(ask).toHaveBeenCalledTimes(1);
+    await settle(30_000);
+    expect(ask).toHaveBeenCalledTimes(2);
+
+    inlet.revokeTokens();
+    await settle(10_000);
+    expect(ask).toHaveBeenCalledTimes(3);
+    expect(errors).toEqual([]);
+
+    // Refused again: the backend signs with something else. It is not asked for ever.
+    inlet.respond = ({ headers }) => (headers['inlet-user-token'] ? json(401, { error: { code: 'user_token_invalid' } }) : undefined);
+    ask.mockClear();
+    c.send({ text: 'two' });
+    await settle(600_000);
+    expect(ask.mock.calls.length).toBeLessThanOrEqual(2);
+    expect(client.getSnapshot().status).toBe('waiting-for-token');
+    expect(statuses(c)).toEqual(['sent', 'sending']);
+
+    inlet.respond = null;
+    answer = async () => {
+      throw new Error('the backend is down');
+    };
+    inlet.revokeTokens();
+    c.send({ text: 'three' });
+    await settle(60_000);
+    expect(new Set(reasons())).toEqual(new Set(['token-unavailable']));
+    expect(inlet.devices).toEqual([]);
+    expect(inlet.requests.filter((r) => r.path !== '/health').every((r) => tokenOf(r))).toBe(true);
+    answer = async () => inlet.token('A');
+    await settle(300_000);
+    expect(statuses(c)).toEqual(['sent', 'sent', 'sent']);
+    expect(client.getSnapshot().status).toBe('ready');
+  });
+
+  it('uses neither when the token names somebody else, and reports token-unavailable', async () => {
+    const ask = vi.fn(async () => inlet.token('Zoé'));
+    const client = init(options({ userId: 'A', getUserToken: ask }));
+    const c = client.openConversation({ text: 'one' });
+    await settle(600_000);
+    expect(ask).toHaveBeenCalledTimes(2);
+    expect(inlet.requests.filter((r) => r.path !== '/health')).toEqual([]);
+    expect(new Set(reasons())).toEqual(new Set(['token-unavailable']));
+    expect(client.getSnapshot().status).toBe('waiting-for-token');
+    expect(statuses(c)).toEqual(['sending']);
+    client.setUserId('Zoé');
+    client.openConversation({ text: 'mine' });
+    await settle();
+    expect(inlet.messagesOf('Zoé')).toEqual(['mine']);
+  });
+
+  it('acts as a device when getUserToken says that nobody is signed in, and waits where tokens are required', async () => {
+    let token: string | null = null;
+    const client = init(options({ userId: 'A', getUserToken: async () => token }));
+    client.openConversation({ text: 'one' });
+    await settle();
+    expect(inlet.devices).toHaveLength(1);
+    inlet.tokensRequired = true;
+    client.openConversation({ text: 'two' });
+    await settle(5_000);
+    expect(client.getSnapshot().status).toBe('waiting-for-token');
+    token = inlet.token('A');
+    await settle(60_000);
+    expect(inlet.messagesOf('A')).toEqual(['one', 'two']);
+    expect(client.getSnapshot().conversations).toHaveLength(2);
+  });
+
+  it('passes a device’s queued messages to the user who claims it (SU-163)', async () => {
+    const client = init(signedIn());
+    const c = client.openConversation({ text: 'one' });
+    await settle();
+    const secret = inlet.devices[0]!.secret;
+    inlet.offline = true;
+    c.send({ text: 'two' });
+    await settle();
+    client.setUserId('A');
+    inlet.offline = false;
+    await settle();
+    expect(inlet.conversations).toHaveLength(1);
+    expect(inlet.messagesOf('A')).toEqual(['one', 'two']);
+    await client.refresh();
+    expect(texts(client.conversation(client.getSnapshot().conversations[0]!.id))).toContain('two');
+    // The claim ended the secret: dropped, and not sent again.
+    expect(store.dump()).not.toContain(secret);
+    c.send({ text: 'three' });
+    await settle();
+    expect(secretOf(inlet.asked('POST', /messages$/).at(-1)!)).toBeUndefined();
+    expect(texts(c)).toContain('three');
+  });
+
+  it('stores once a first message whose answer was lost before the person signed in (Review Focus 4)', async () => {
+    inlet.loseAnswers = 1;
+    const client = init(signedIn());
+    client.openConversation({ text: 'one' });
+    await settle(500);
+    client.setUserId('A');
+    await settle();
+    expect(inlet.conversations).toHaveLength(1);
+    expect(inlet.messagesOf('A')).toEqual(['one']);
+  });
+
+  it('drops a secret the server no longer knows, and opens a new conversation with what was unsent (SU-168)', async () => {
+    const client = init(options());
+    const c = client.openConversation({ text: 'one' });
+    await settle();
+    inlet.offline = true;
+    c.send({ text: 'two' });
+    c.send({ text: 'three' });
+    await settle();
+    // A backup was restored.
+    inlet.devices.length = inlet.conversations.length = inlet.stored.length = 0;
+    inlet.offline = false;
+    await settle(30_000);
+    expect(inlet.conversations).toHaveLength(1);
+    expect(inlet.conversations[0]!.entries.map((e) => e.text)).toEqual(['two', 'three']);
+    expect(texts(c)).toEqual(['two', 'three']);
+    expect(inlet.devices).toHaveLength(1);
+    expect(store.dump()).toContain(inlet.devices[0]!.secret);
+  });
+
+  it('opens a new conversation for what A had not sent, when their secret went with their sign-out', async () => {
+    const client = init(options({ userId: 'A' }));
+    const c = client.openConversation({ text: 'one' });
+    await settle();
+    inlet.offline = true;
+    c.send({ text: 'two' });
+    client.setUserId(null);
+    inlet.offline = false;
+    client.openConversation({ text: 'somebody' });
+    await settle();
+    // Takes over the device of whoever wrote without signing in, which cannot read the first conversation.
+    client.setUserId('A');
+    await settle();
+    expect(inlet.conversations.map((x) => x.entries.map((e) => e.text))).toEqual([['one'], ['somebody'], ['two']]);
+  });
+
+  it('drops an ended secret and sends with the token alone (rulings R17 and R28)', async () => {
+    const client = init(signedIn());
+    client.openConversation({ text: 'one' });
+    await settle();
+    inlet.devices.length = 0;
+    client.setUserId('A');
+    client.openConversation({ text: 'two' });
+    await settle();
+    expect(inlet.messagesOf('A')).toEqual(['two']);
+    expect(store.dump()).not.toContain('isp_');
+  });
+
+  it('drops a first message whose conversation was erased meanwhile', async () => {
+    const client = init(options());
+    inlet.respond = ({ method }) => (method === 'POST' ? json(404, { error: { code: 'conversation_not_found' } }) : undefined);
+    const c = client.openConversation({ text: 'erased' });
+    await settle(30_000);
+    expect(texts(c)).toEqual([]);
+    expect(inlet.asked('POST', '/conversations')).toHaveLength(1);
+    expect(reasons()).toEqual(['not-found']);
+    expect(store.dump()).not.toContain('erased');
+  });
+
+  it('forgets the secret, what waits and what it shows', async () => {
+    const client = init(options());
+    client.openConversation({ text: 'one' });
+    await settle();
+    inlet.offline = true;
+    client.openConversation({ text: 'two' });
+    client.subscribe(() => {});
+    await client.forget();
+    expect(client.getSnapshot().conversations).toEqual([]);
+    expect(store.dump()).not.toMatch(/isp_|two/);
+    inlet.offline = false;
+    const before = inlet.requests.length;
+    await settle(300_000);
+    expect(inlet.requests).toHaveLength(before);
+    client.openConversation({ text: 'three' });
+    await settle();
+    expect(inlet.devices).toHaveLength(2);
+  });
+
+  it('forgets what an earlier run left, and not what is written after, also before the storage was read', async () => {
+    const first = init(options());
+    first.openConversation({ text: 'one' });
+    await settle();
+    inlet.offline = true;
+    first.openConversation({ text: 'two' });
+    await settle();
+    inlet.offline = false;
+    const client = restart();
+    void client.forget();
+    client.openConversation({ text: 'three' });
+    await settle();
+    expect(inlet.conversations.map((c) => c.subject)).toEqual(['one', 'three']);
+    expect(inlet.devices).toHaveLength(2);
+    expect(client.getSnapshot().conversations.map((c) => c.subject)).toEqual(['three']);
+  });
+
+  it('drops the installation ID from what waits when another module forgets it (FD-016)', async () => {
+    Object.assign(sharedIdentity(), { analyticsEnabled: true, installationId: '7f9c0000-0000-4000-8000-000000000001' });
+    inlet.offline = true;
+    const client = init(options());
+    client.openConversation({ text: 'one' });
+    await settle();
+    expect(store.dump()).toContain('7f9c0000');
+    await sharedIdentity().forgetQueued(null);
+    await settle(10);
+    expect(store.dump()).not.toContain('7f9c0000');
+  });
+});
+
+describe('whatever happens on a shared device', () => {
+  /** Reproducible: each seed is one story. */
+  const random = (seed: number) => () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+
+  const SEEDS = Number(process.env.SEEDS ?? 60);
+  it.each(['with tokens', 'without'])('shows and sends nobody’s words as another’s, and loses none, %s', async (how) => {
+    for (let seed = 1; seed <= SEEDS; seed += 1) {
+      const next = random(seed);
+      const pick = <T>(of: T[]) => of[Math.floor(next() * of.length)]!;
+      resetSupportSlots();
+      inlet = new FakeSupport();
+      store = new DiskStore();
+      vi.spyOn(Math, 'random').mockImplementation(next);
+      // The network takes its time, so that people come and go while something is on its way.
+      const slow: typeof fetch = async (input, init) => {
+        await new Promise((resolve) => setTimeout(resolve, next() * 3_000));
+        const answer = await inlet.fetch(input, init);
+        await new Promise((resolve) => setTimeout(resolve, next() * 3_000));
+        return answer;
+      };
+      const made = () => (how === 'without' ? options({ fetch: slow }) : signedIn({ fetch: slow }));
+      let client = init(made());
+      let who: string | null = null;
+      let open: ReturnType<SupportClient['openConversation']>[] = [];
+      const written: string[] = [];
+      // SU-033: what nobody signed in had written is of the next who signs in.
+      const mayBe = (text: string, user: string | null) => text.startsWith(`${user ?? '-'}:`) || text.startsWith('-:');
+      const look = () => {
+        for (const c of [...open, ...client.getSnapshot().conversations.map(({ id }) => client.conversation(id))]) {
+          for (const text of texts(c)) if (!mayBe(text, who)) throw new Error(`seed ${seed}: ${who} saw "${text}"`);
+        }
+        for (const { subject } of client.getSnapshot().conversations) if (!mayBe(subject, who)) throw new Error(`seed ${seed}: ${who} saw the subject "${subject}"`);
+      };
+      for (let step = 0; step < 40; step += 1) {
+        // SU-163: beyond 20 waiting, those written first are not kept through a restart.
+        const full = written.length - inlet.stored.length >= 20;
+        const act = pick(full ? ['person', 'network', 'wait', 'restart'] : ['write', 'write', 'send', 'person', 'person', 'network', 'lose', 'restart', 'wait', 'wait', 'show']);
+        if (act === 'write') {
+          written.push(`${who ?? '-'}:${step}`);
+          open.push(client.openConversation({ text: written.at(-1)! }));
+        } else if (act === 'send') {
+          const c = open.at(-1);
+          if (c && texts(c).length > 0) {
+            written.push(`${who ?? '-'}:${step}`);
+            c.send({ text: written.at(-1)! });
+          }
+        } else if (act === 'person') {
+          who = pick([null, 'A', 'B']);
+          if (next() < 0.5) client.setUserId(who);
+          else sharedIdentity().userId = who;
+        } else if (act === 'network') inlet.offline = !inlet.offline;
+        else if (act === 'lose') inlet.loseAnswers = 1;
+        else if (act === 'show') pick([client, ...open]).subscribe(look);
+        else if (act === 'restart') {
+          await settle(10);
+          client = restart(made());
+          open = [];
+          who = null;
+        } else await settle(next() * 20_000);
+        look();
+      }
+      inlet.offline = false;
+      inlet.loseAnswers = 0;
+      for (const person of [null, 'A', 'B', 'A', 'B']) {
+        client.setUserId((who = person));
+        await settle(400_000);
+        look();
+      }
+      for (const c of inlet.conversations) {
+        const people = new Set(c.entries.map((e) => e.text.split(':')[0]).filter((name) => name !== '-'));
+        if (people.size > 1) throw new Error(`seed ${seed}: ${[...people]} in one conversation`);
+        if (c.owner.startsWith('u:') && [...people].some((name) => `u:${name}` !== c.owner)) throw new Error(`seed ${seed}: ${c.owner} has the words of ${[...people]}`);
+      }
+      const arrived = inlet.conversations.flatMap((c) => c.entries.map((e) => e.text));
+      expect(written.filter((text) => !arrived.includes(text)), `seed ${seed}`).toEqual([]);
+      // One of nobody may be there twice: stored, its answer lost, and its secret gone with a sign-out before the claim.
+      const proven = arrived.filter((text) => !text.startsWith('-:'));
+      if (how === 'with tokens') expect(proven.length, `seed ${seed}`).toBe(new Set(proven).size);
+      client.close();
+    }
+  }, 60_000);
+});
+
+describe('images', () => {
+  it('uploads first, then names them in the message', async () => {
+    const client = init(options());
+    const c = client.openConversation({ text: 'look', images: [png('a.png'), new Uint8Array([1])] });
+    expect(c.getSnapshot().entries[0]).toMatchObject({ status: 'sending', images: [{ name: 'a.png', state: 'uploading' }, { name: 'image', state: 'uploading' }] });
+    await settle();
+    expect(inlet.devices).toHaveLength(1);
+    expect(inlet.conversations[0]!.entries[0]!.attachments.map((a) => a.name)).toEqual(['a.png', 'image']);
+    const id = c.addImage(png('b.png'));
+    const gone = c.addImage(png('c.png'));
+    expect(c.getSnapshot().images).toEqual([{ id, state: 'uploading' }, { id: gone, state: 'uploading' }]);
+    await settle();
+    expect(c.getSnapshot().images).toEqual([{ id, state: 'uploaded' }, { id: gone, state: 'uploaded' }]);
+    c.removeImage(gone);
+    await settle();
+    expect(inlet.uploads.map((u) => u.name)).toEqual(['a.png', 'image', 'b.png']);
+    c.send({ text: 'and this' });
+    expect(c.getSnapshot().images).toEqual([]);
+    await settle();
+    expect(inlet.conversations[0]!.entries[1]!.attachments.map((a) => a.name)).toEqual(['b.png']);
+  });
+
+  it('fails a message whose images were lost, and says which', async () => {
+    inlet.offline = true;
+    const client = init(options());
+    client.openConversation({ text: 'look', images: [png('a.png')] });
+    await settle();
+    inlet.offline = false;
+    for (let launch = 0; launch < 2; launch += 1) {
+      const c = restart();
+      await settle();
+      const [waiting] = c.getSnapshot().conversations;
+      expect(c.conversation(waiting!.id).getSnapshot().entries).toMatchObject([{ text: 'look', status: 'failed', reason: 'images-lost', images: [{ name: 'a.png', state: 'failed' }] }]);
+    }
+    expect(inlet.stored).toEqual([]);
+  });
+
+  it('sends the same images again after a restart, and uploads again those that expired', async () => {
+    const client = init(options());
+    client.openConversation({ text: 'first' });
+    await settle();
+    inlet.loseAnswers = 2;
+    // The upload's answer is lost, and then the message's.
+    client.openConversation({ text: 'look', images: [png('a.png')] });
+    await settle(400);
+    inlet.loseAnswers = 0;
+    await settle(30_000);
+    inlet.loseAnswers = 1;
+    client.openConversation({ text: 'again', images: [png('b.png')] });
+    inlet.loseAnswers = 0;
+    inlet.respond = ({ path }) => {
+      if (path === '/conversations') {
+        inlet.respond = null;
+        inlet.loseAnswers = 1;
+      }
+      return undefined;
+    };
+    await settle(500);
+    restart();
+    await settle(30_000);
+    expect(inlet.conversations.map((c) => [c.subject, c.entries[0]!.attachments.map((a) => a.name)])).toEqual([['first', []], ['look', ['a.png']], ['again', ['b.png']]]);
+
+    // Expired between the upload and the message.
+    inlet.respond = ({ method, path }) => {
+      if (method !== 'POST' || path !== '/conversations') return undefined;
+      inlet.respond = null;
+      inlet.uploads = [];
+      return undefined;
+    };
+    const c = getClient()!.openConversation({ text: 'late', images: [png('c.png')] });
+    await settle();
+    expect(c.getSnapshot().entries).toMatchObject([{ status: 'sent', attachments: [{ name: 'c.png' }] }]);
+  });
+
+  it('sends the text alone when images are refused for now, and says so (SU-041)', async () => {
+    inlet.imagesRefused = true;
+    const client = init(options());
+    const c = client.openConversation({ text: 'look', images: [png('a.png')] });
+    await settle();
+    expect(statuses(c)).toEqual(['sent']);
+    expect(errors).toEqual([['rate-limited', expect.objectContaining({ images: ['a.png'] })]]);
+    expect(c.getSnapshot().images).toEqual([{ id: expect.any(String), state: 'failed' }]);
+    c.removeImage(c.getSnapshot().images[0]!.id);
+    expect(c.getSnapshot().images).toEqual([]);
+  });
+
+  it('says that the images of a held conversation were left out (SU-041)', async () => {
+    inlet.holding = true;
+    const c = init(options()).openConversation({ text: 'look', images: [png('a.png')] });
+    await settle();
+    expect(c.getSnapshot()).toMatchObject({ entries: [{ status: 'sent', attachments: [] }], images: [{ state: 'failed' }] });
+    expect(errors).toEqual([['rate-limited', expect.objectContaining({ images: ['a.png'] })]]);
+  });
+
+  it('fails a message with a file that is no image, and marks one added by hand', async () => {
+    const client = init(options());
+    const c = client.openConversation({ text: 'look', images: [png('a.txt')] });
+    await settle();
+    expect(c.getSnapshot().entries).toMatchObject([{ status: 'failed', reason: 'refused', images: [{ name: 'a.txt', state: 'failed' }] }]);
+    c.addImage(png('b.txt'));
+    await settle();
+    expect(c.getSnapshot().images).toMatchObject([{ state: 'failed' }]);
+    c.send({ text: 'without' });
+    await settle();
+    expect(inlet.conversations.map((x) => x.subject)).toEqual(['without']);
+  });
+});
+
+describe('never in the way', () => {
+  const garbage: [string, typeof fetch][] = [
+    ['nonsense', async (input) => (String(input).endsWith('/health') ? json(200, { capabilities: ['support'] }) : new Response('<html>', { status: 200 }))],
+    ['wrong shapes', async (input) => (String(input).endsWith('/health') ? json(200, { capabilities: ['support'] }) : json(200, { conversation: 4, conversations: [null, {}], entries: 'x', participantSecret: 7, polls: 'no', more: true, cursor: {} }))],
+    ['a refusal without words', async (input) => (String(input).endsWith('/health') ? json(200, { capabilities: ['support'] }) : new Response(null, { status: 418 }))],
+    ['a synchronous throw', () => { throw new Error('sync'); }],
+    ['nothing', (async () => undefined) as never],
+  ];
+  it.each(garbage)('never throws after init: %s', async (_name, bad) => {
+    const unhandled = vi.fn();
+    process.on('unhandledRejection', unhandled);
+    const thrower = () => {
+      throw new Error('mine');
+    };
+    const client = init(options({ fetch: bad, store: { get: thrower, set: thrower }, onError: thrower, getUserToken: thrower as never, beforeSend: (m) => m, debug: false }));
+    for (const id of [null, 'A']) {
+      client.setUserId(id);
+      client.subscribe(thrower);
+      const c = client.openConversation({ text: 'one', images: [png(), 5 as never] });
+      c.subscribe(thrower);
+      c.send({ text: 'two' });
+      c.send(undefined as never);
+      c.removeImage(c.addImage(png()));
+      c.removeImage('none');
+      c.markRead();
+      client.conversation('cnv_1').subscribe(thrower);
+      client.conversation(undefined as never).send({ text: 'x' });
+      client.setAttributes({ a: 1, 'not a key': 2, b: null });
+      client.setAttributes(undefined as never);
+      client.openConversation(undefined as never);
+      client.background();
+      client.foreground();
+      await settle(400_000);
+      const settled = vi.fn();
+      void client.refresh().then(settled);
+      void client.flush(10).then(settled);
+      await settle();
+      expect(settled).toHaveBeenCalledTimes(2);
+      expect(client.getSnapshot().conversations.every((x) => typeof x.id === 'string')).toBe(true);
+      c.release();
+    }
+    await client.forget();
+    client.close();
+    client.close();
+    client.openConversation({ text: 'after' });
+    await client.refresh();
+    await client.flush();
+    client.foreground();
+    await settle(60_000);
+    vi.useRealTimers();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    process.off('unhandledRejection', unhandled);
+    expect(unhandled).not.toHaveBeenCalled();
+  });
+
+  it('does not hammer a server that answers nonsense', async () => {
+    let count = 0;
+    const client = init(options({ userId: 'A', getUserToken: async () => inlet.token('A'), fetch: async (input) => (String(input).endsWith('/health') ? json(200, { capabilities: ['support'] }) : ((count += 1), json(200, { more: true, cursor: 'x', entries: [], polls: { shownSeconds: 0 }, conversation: { id: 'cnv_1', state: 'open', unread: 0 } }))) }));
+    client.conversation('cnv_1').subscribe(() => {});
+    await settle(60_000);
+    expect(count).toBeLessThan(30);
+  });
+
+  it('refuses a secret key, an empty version and an ID not prefixed sup_', () => {
+    expect(() => init(options({ publishableKey: 'isk_secret' }))).toThrow(/publishable/);
+    expect(() => init(options({ app: { version: ' ' } }))).toThrow(/version/);
+    expect(() => init(options({ databaseId: 'fdb_1' }))).toThrow(/sup_/);
+    expect(() => init(options({ baseUrl: '' }))).toThrow(/baseUrl/);
+    expect(getClient()).toBeNull();
+  });
+
+  it('bounds attributes as the server does', () => {
+    expect(ATTRIBUTES).toEqual({ key: CONFIG_ATTRIBUTE_KEY_PATTERN, max: CONFIG_CONTEXT_LIMITS.attributesMax, valueMax: CONFIG_CONTEXT_LIMITS.attributeValueMaxLength });
+  });
+
+  it('is one client per application', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const client = init(options());
+    expect(client).toBeInstanceOf(SupportClient);
+    expect(init(options())).toBe(client);
+    expect(getClient()).toBe(client);
+    expect(warn).toHaveBeenCalledTimes(1);
+    client.close();
+    expect(getClient()).toBeNull();
+  });
+});
+
+describe('what an adapter supplies', () => {
+  it('makes a device inside the lock, which reads the stored secret again', async () => {
+    const values = new Map<string, string>();
+    const storage = { read: (key: string) => values.get(key) ?? null, write: (key: string, value: string | null) => void (value === null ? values.delete(key) : values.set(key, value)) };
+    let chain: Promise<unknown> = Promise.resolve();
+    const exclusive = <T>(work: () => Promise<T>) => (chain = chain.then(work, work)) as Promise<T>;
+    const [a, b] = [1, 2].map(() => new SupportClient(options({ store: new DiskStore() }), { storage, exclusive }));
+    a!.openConversation({ text: 'one' });
+    b!.openConversation({ text: 'two' });
+    await settle();
+    expect(inlet.devices).toHaveLength(1);
+    await a!.refresh();
+    expect(a!.getSnapshot().conversations.map((c) => c.subject).sort()).toEqual(['one', 'two']);
+    a!.close();
+    b!.close();
+  });
+
+  it('asks through the adapter, which may answer for several, with a key that tells people apart', async () => {
+    const keys: string[] = [];
+    const client = initWith(signedIn({ userId: 'A' }), { ask: (key, go) => (keys.push(key), go()), context: { platform: 'web' } });
+    client.subscribe(() => {});
+    await settle();
+    client.setUserId('B');
+    await settle();
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).not.toBe(keys[1]);
+  });
+});

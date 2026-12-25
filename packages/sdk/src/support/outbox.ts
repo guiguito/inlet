@@ -1,0 +1,128 @@
+import { IDENTITY_KEYS } from '../identity-keys.js';
+import type { QueueStore } from '../store.js';
+import type { OutgoingMessage, SupportErrorReason } from './types.js';
+
+/**
+ * The messages that wait for the server's answer (SU-163, Foundations FD-012): one stored document of
+ * at most 20, in the order they were written.
+ *
+ * Each is kept with whose it is. `owner` is the hash of the user ID that was set, or null for whoever uses
+ * this device without one: there is only one such participant at a time, and what they wrote passes to the
+ * first who signs in, as their conversations do (SU-033).
+ */
+
+/** An image of a message. Its bytes are in the memory of the client alone. */
+export type ItemImage = {
+  id: string;
+  name: string;
+  /** Once uploaded. Stored: a retry must name the same images (SU-037). */
+  attachmentId?: string;
+  /** Refused: the message goes without it, or failed with it. */
+  left?: true;
+};
+
+export type Item = {
+  messageId: string;
+  owner: string | null;
+  /** A conversation of the server, or a key of our own for one it does not know yet: the first message of that one opens it. */
+  conversation: string;
+  /** What `beforeSend` returned, as it is sent each time. */
+  body: OutgoingMessage;
+  images: ItemImage[];
+  /** Written without a token at hand: the hash of the device's secret it was written under (SU-163), empty when there was none yet. */
+  device?: string;
+  at: number;
+  /** Final, and in memory only: the server answered. */
+  reason?: SupportErrorReason;
+  /** Its images expired and were uploaded once more. */
+  again?: boolean;
+};
+
+export const OUTBOX_MAX = 20;
+export const OUTBOX_MAX_AGE_MS = 7 * 86_400_000;
+
+/** Whether the server knows this conversation. */
+export const isOpened = (conversation: string): boolean => conversation.startsWith('cnv_');
+
+const isItem = (value: unknown): value is Item => {
+  const item = value as Item | null;
+  return typeof item?.messageId === 'string' && typeof item.conversation === 'string' && typeof item.at === 'number' && typeof item.body?.text === 'string' && Array.isArray(item.images) && (item.owner === null || typeof item.owner === 'string');
+};
+
+export class Outbox {
+  items: Item[] = [];
+  /** Settles when what was asked to be stored is, or could not be. */
+  saved: Promise<void> = Promise.resolve();
+  /** Every message this client has held: what the store holds beside them is another tab's, and is left there. */
+  readonly #known = new Set<string>();
+
+  /** What an earlier run left is not to come back. */
+  #cleared = false;
+  readonly #store: QueueStore;
+  readonly #key: string;
+
+  constructor(store: QueueStore, key: string) {
+    this.#store = store;
+    this.#key = key;
+  }
+
+  add(item: Item): void {
+    this.#known.add(item.messageId);
+    this.items.push(item);
+    this.save();
+  }
+
+  remove(item: Item): void {
+    this.items = this.items.filter((other) => other !== item);
+    this.save();
+  }
+
+  /** What an earlier run left, before what was written since. `owner`: who takes over what nobody signed in had written. */
+  async load(owner: string | null, now: number): Promise<void> {
+    this.saved = this.saved.then(async () => {
+      const stored = await this.#stored();
+      const restored = stored.filter((item) => !this.#cleared && !this.#known.has(item.messageId) && now - item.at < OUTBOX_MAX_AGE_MS);
+      for (const item of stored) this.#known.add(item.messageId);
+      for (const item of restored) item.owner ??= owner;
+      this.items = [...restored, ...this.items];
+    });
+    await this.saved;
+    this.save();
+  }
+
+  clear(): void {
+    this.#cleared = true;
+    this.items = [];
+    this.saved = this.saved.then(() => this.#write([]));
+  }
+
+  save(): void {
+    this.saved = this.saved.then(async () => {
+      const others = (await this.#stored()).filter((item) => !this.#known.has(item.messageId));
+      // What was refused has its answer. The latest 20: those of somebody who left never keep the next from writing.
+      const mine = this.items.filter((item) => item.reason === undefined);
+      if (others.length + mine.length > 0 || this.#known.size > 0) await this.#write([...others, ...mine].slice(-OUTBOX_MAX));
+    });
+  }
+
+  async #stored(): Promise<Item[]> {
+    try {
+      const parsed: unknown = JSON.parse((await this.#store.get(this.#key)) || '[]');
+      return Array.isArray(parsed) ? parsed.filter(isItem) : [];
+    } catch {
+      // Nothing that can be read: nothing waits.
+      return [];
+    }
+  }
+
+  async #write(items: Item[]): Promise<void> {
+    try {
+      await this.#store.set(this.#key, JSON.stringify(items));
+    } catch {
+      // Kept in memory, for as long as the page or process lives.
+    }
+  }
+}
+
+/** The names under which a deployment and database keep theirs, so that two never mix. `digest`: of both. */
+export const storageKeys = (digest: string) => ({ queue: `support-queue:${digest}`, participant: `${IDENTITY_KEYS.supportParticipant}:${digest}` });
