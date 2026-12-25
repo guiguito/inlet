@@ -262,7 +262,7 @@ export function registerEmailSendingTools(server: McpServer, client: InletClient
     'follow_up_email_sending',
     {
       title: 'Prepare a follow-up for whoever was not reached',
-      description: 'Once it is over. Makes a draft with the same content, for the people it left out, and nobody it was for already receives it again. Sends nothing: pre-flight it and send it as any other. A follow-up of what had begun before a restore from a backup is a signed-in person’s: insufficient_scope.',
+      description: 'Once it is over. Makes a draft with the same content, for the people it left out. Nobody that it reached is among them, but those in doubt whom a person accepts with `mayReceiveTwice`. Sends nothing: pre-flight it and send it as any other. A follow-up of what had begun before a restore from a backup is a signed-in person’s: insufficient_scope.',
       inputSchema: {
         emailDatabaseId, sendingId,
         what: z.enum(['capped', 'joined_since', 'not_released', 'not_received']).describe('`capped`: over the frequency cap. `joined_since`: joined the list after. `not_released`: it was stopped before their wave. `not_received`: their message failed or is unknown.'),

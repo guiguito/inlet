@@ -8307,3 +8307,13 @@ On the development machine at a load of 5, 100,000 recipients beside 204,000 con
 - **The calendar has every wave that left on another day than the start**, says when it is cut at 2,000 sendings, and **compares lists**, and not people: two segments that overlap are not marked. To know would mean to compute each audience for each month shown.
 - **The export of a sending's people says `received` once the message is past its retention**, and nothing more, for that is all that is kept.
 - **An erasure takes a person out of the names, rules and goal values of sendings**, in the draft and in what was frozen, and leaves the content: what was sent is what was sent. It and retention now take their locks in the order of everybody else, contacts and sendings before messages; both had it the other way round and could stop a sending by a deadlock.
+
+### 38.16 Newsletters and campaigns for agents
+
+- **A save never makes anything leave**, so an agent's client need not ask before each draft. The API takes another plan for a campaign under way in the same request as its name; over MCP that plan goes through `update_scheduled_email_sending`, which is destructive and demands the number still to receive it, and the end of a pause through `resume_email_sending`. *Rejected*: marking the saves destructive, which makes the warning worthless.
+- **Only the destructive tool switches a welcome message on** (`publish_email_list_message`, `switchOn`), as EM-150 counts it among the sendings to many. `save_email_list` switches it off.
+- **The answer to a refused number tells the agent to show it to a person.** The message of the API gives the number to repeat, which is right for a program and too good an invitation for an agent. No tool can know that somebody agreed: it says so, demands the number, and never supplies it.
+- **`hold_email_wave` compares the wave in the tool**, since the route takes none. Holding another one than was looked at harms nobody, but the agent would tell a person something false.
+- **`delete_newsletter` without `confirm` answers what would go**, as a bulk action does with its count.
+- **No new name for what 8.3 does not name.** The link to the analytics database is in `get_email_database`, archiving in `save_email_campaign`, the correction of a page in `publish_newsletter_issue_on_web`, a test in `send_email_test`.
+- **What a person alone may do has no parameter**: whether a restored sending had left, a service campaign, an exemption from the cap. The tools that read say what it waits for.

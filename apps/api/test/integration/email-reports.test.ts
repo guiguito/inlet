@@ -448,14 +448,14 @@ describe('email reports', () => {
     }
   });
 
-  it('serves the prompt that audits deliverability over HTTP too, and its tools answer (EM-157)', async () => {
+  it('serves the four prompts over HTTP too, and the tools of the audit answer (EM-157)', async () => {
     const { secret } = await createCredential(h, project, 'secret');
     const rpc = async (method: string, params: object) => {
       const answer = await h.app.inject({ method: 'POST', url: '/v1/mcp', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${secret}` }, payload: { jsonrpc: '2.0', id: 1, method, params } });
       expect(answer.statusCode, answer.body).toBe(200);
       return answer.json().result;
     };
-    expect((await rpc('prompts/list', {})).prompts).toMatchObject([{ name: 'audit_email_deliverability', arguments: [{ name: 'emailDatabaseId', required: false }] }]);
+    expect((await rpc('prompts/list', {})).prompts).toMatchObject([{ name: 'draft_newsletter_issue' }, { name: 'review_newsletter_performance' }, { name: 'plan_email_campaign' }, { name: 'audit_email_deliverability', arguments: [{ name: 'emailDatabaseId', required: false }] }]);
     expect((await rpc('prompts/get', { name: 'audit_email_deliverability', arguments: { emailDatabaseId: id } })).messages[0].content.text).toContain(id);
     for (const name of ['get_email_overview', 'get_email_report', 'get_email_deliverability']) expect((await rpc('tools/call', { name, arguments: { emailDatabaseId: id } })).isError, name).toBeFalsy();
     const refused = await rpc('tools/call', { name: 'update_email_limits', arguments: { emailDatabaseId: id, bouncePercent: 3 } });

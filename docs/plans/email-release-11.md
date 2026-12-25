@@ -376,9 +376,9 @@ When its time comes: held if pre-flight fails or the audience grew (`audienceGre
 
 **Interfaces, produces:** the names of hub 8.3, no other: 11 of newsletters and issues, `get_email_calendar`, 5 of campaigns, `count_email_audience`, `track_email_event`, `list_email_event_names`, `list_held_email_messages`, `preflight_email_sending`, `send_email_sending`, `schedule_email_sending`, `update_scheduled_email_sending`, `unschedule_email_sending`, `confirm_email_sending`, `follow_up_email_sending`, `release_email_wave`, `hold_email_wave`, `pause_email_sending`, `resume_email_sending`, `stop_email_sending`, `retry_email_sending_failures`, `choose_email_variant`. The welcome message goes through `publish_email_list_message`. Those that send to many are destructive and demand `confirmRecipientCount`. The three prompts of EM-157, each ending before the send.
 
-- [ ] **Red:** "lists the tools of 8.3 and no other" with the new count; each tool called once; "with key sending off the answer of `send_email_sending` is the page where a person can do it"; "a prompt never tells the agent to send".
-- [ ] **Green**, **Whole**, **Record**
-- [ ] **Commit** `Newsletters and campaigns for agents, up to the send`
+- [x] **Red:** "lists the tools of 8.3 and no other" with the new count; each tool called once; "with key sending off the answer of `send_email_sending` is the page where a person can do it"; "a prompt never tells the agent to send".
+- [x] **Green**, **Whole**, **Record**
+- [x] **Commit** `Newsletters and campaigns for agents, up to the send`
 
 ### Task 17: Interface: the send dialog and campaigns
 
@@ -653,3 +653,12 @@ Each task appends what the next ones build on.
 - **Task 19**: the hold has `waiting.sendings`. The page of a restored sending asks whether it had left; confirming with `true` needs no number. `held.details.hadLeft` is an answer whose work was cut short: offer that same answer, or to stop it. After a stop without an answer, a follow-up needs `mayReceiveTwice`. `attention` of the Overview has `about: 'sending'`, which has no link yet. The incidents are `sending_paused` and `sending_held`, and the ledger of the score has `sendingName`.
 - **Release 12**: `flow.completed` is the one event that is still refused. `fromBackupSql` is the question for a key that sends anything again.
 - **Tests**: a `scheduled_at` written in SQL has whole milliseconds, or the sending never matches what was read of it.
+
+### From task 16
+
+- **`WITHOUT_TOOL` has no line of a later task.** A new route that a key may call is reached by a tool or has its reason there. `LATER_TOOLS` holds flows, `get_email_reply_settings` and the two of receiving domains; Release 12 takes the first out of it.
+- **`describe` in `email-tools.ts` adds what an agent does next** to `key_sending_disabled` and `recipient_count_mismatch` (`NEXT`): every tool has it.
+- **`sendingFields`, `audience`, `HELD`** (`email-sending-tools.ts`) are what a save takes and what a reader is told. A new field of `sendingPatchSchema` is added there by hand. Release 12: a step of a flow has the same content and test.
+- **Task 17**: `key_sending_disabled` leads to `?tab=messages`, not to the campaign itself (`SENDINGS_PAGE`). Once the page opens at `panel=campaigns&open=…`, as Slack's links do, `assertMaySend` can give that address.
+- **Task 20**: 231 tools in MCP.md, README.md and USING-INLET.md.
+- **Tests**: `connectEmail` in `apps/mcp/test/email-harness.ts`; `agentSends` in `email-acceptance.test.ts` goes from a draft to a follow-up by tools alone.

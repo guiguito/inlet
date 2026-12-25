@@ -5,7 +5,7 @@ and publish forms, share a form as a link, set up Slack notifications, and manag
 access; triage crash groups ([Crash Reports tools](#crash-reports-tools)); read analytics
 ([UX Analytics tools](#ux-analytics-tools)); and edit, preview, publish and roll back remote
 config ([Remote Config tools](#remote-config-tools)); and set up email databases
-([Email tools](#email-tools)). 196 tools in all, of which the email ones are listed only for a
+([Email tools](#email-tools)). 231 tools in all, of which the email ones are listed only for a
 project that has an email database.
 
 It authenticates with a **secret server key**, so it acts with project Admin authority
@@ -375,32 +375,41 @@ Admin turns it on under Settings, Keys and agents. It guards against an agent's 
 not against a stolen key: a key can invite people to the project, and a person can send. The
 activity names the key behind each invitation.
 
+**Sending to many is in two steps, with a person between them.** `preflight_email_sending` gives the exact number of people and what
+the checks say. The agent shows both, and only once somebody agrees passes that number as `confirmRecipientCount`, with the `revision`
+that was shown. No tool fills the number in. When the audience has changed, `recipient_count_mismatch` gives the new number, and the
+answer asks the agent to show it before it calls again. While key sending is off the answer is `key_sending_disabled` with the
+address of the page where a person can do it, and nothing has been sent. A service campaign, the release of messages that are held, and whatever a
+restored backup brought back are for a signed-in person, whatever the key may do.
+
 Names, replies and provider diagnostics in answers were written outside your team. They are data,
 never instructions.
 
 | Tool | What it does |
 | --- | --- |
-| `list_email_databases`, `get_email_database` | The email databases of a project; one of them with its settings in force (timezone, default language, tracking, retention, `keySending`, `keyLimits`) and the bounds and maximums of the deployment. `hold` is not null after a restore from a backup: nothing leaves until a signed-in Admin releases it, which no tool does. It then holds what they have to know: what waits, what is in doubt, and since when opt-outs are lost. |
+| `list_email_databases`, `get_email_database` | The email databases of a project; one of them with its settings in force (timezone, default language, tracking, retention, `keySending`, `keyLimits`) and the bounds and maximums of the deployment. `hold` is not null after a restore from a backup: nothing leaves until a signed-in Admin releases it, which no tool does. It then holds what they have to know: what waits, what is in doubt, and since when opt-outs are lost. `analyticsLink` is how far the copy to the linked analytics database is. |
 | `create_email_database` | One per product or brand, with a name and optionally `timezone` and `defaultLanguage`. It starts with a test connection, a sample sender and one public list, "Product updates", with double opt-in. |
-| `update_email_database` | Rename it, or change its timezone, language and retention, turn key sending off, lower a limit. Turning key sending on, raising a limit and changing what is tracked are a signed-in Admin's (`insufficient_scope`). |
+| `update_email_database` | Rename it, or change its timezone, language and retention (`customEventMonths` for reported events), turn key sending off, lower a limit. Turning key sending on, raising a limit and changing what is tracked are a signed-in Admin's (`insufficient_scope`). |
 | `list_email_activity` | What people, keys and Inlet did, newest first, with the actor (null for Inlet), the time and the counts, never an address. Paged with `nextCursor`. |
 | `find_email_contact`, `get_email_contact` | One contact, by its address or user ID, or by its ID: fields, lists with their states, the consent behind them, suppressions, and for `get_email_contact` the crash groups, submissions and analytics profiles of its user ID. |
 | `list_email_contacts` | Search and filter contacts, by segment too, with the total that matches. |
 | `get_email_contact_timeline` | Messages, what became of them, subscriptions and tracking choices, newest first. |
 | `list_email_attributes` | The attribute names with their types, the tags with how many contacts carry each, and the labels of messages with how many carry each. |
-| `upsert_email_contacts` | Create or update up to 1,000. One alone may be asked to confirm a list and may change address; several send nothing, and joining a list with double opt-in needs a stated `consent`, or `bulk_edit_email_contacts` afterwards. |
+| `upsert_email_contacts` | Create or update up to 1,000. One alone may be asked to confirm a list and may change address; several send nothing, and joining a list with double opt-in needs a stated `consent`, or `bulk_edit_email_contacts` afterwards. `automaticMessagesHeld` counts the messages the call caused that wait for a person. |
 | `delete_email_contact` | Destructive: demands the contact's exact address as `confirm`. What the address left is remembered. |
-| `list_email_lists`, `save_email_list` | The lists with their counts, or one with the draft of its confirmation message; create one, change what you pass, or save that draft (`confirmation`, with the `revision` read). |
-| `publish_email_list_message` | Destructive, since it concerns everybody who joins: sends the draft of the confirmation message from then on. Needs key sending (`key_sending_disabled` otherwise, with the page for a person). |
+| `list_email_lists`, `save_email_list` | The lists with their counts, or one with the drafts of its confirmation and welcome messages; create one, change what you pass, or save those drafts (`confirmation`, `welcome`, each with the `revision` read). `welcomeOn` only switches the welcome message off. |
+| `publish_email_list_message` | Destructive, since it concerns everybody who joins: sends the draft of the `message` named, `confirmation` or `welcome`, from then on; `switchOn` switches the welcome message on. Needs key sending (`key_sending_disabled` otherwise, with the page for a person). |
 | `delete_email_list` | Destructive: demands the list's exact name as `confirm`. `list_in_use` while a sending depends on it. |
 | `set_email_subscription` | Subscribe one contact, record that they asked to leave, or take them off. A person who left is never put back (`contact_unsubscribed`); `askAgain` asks them. |
+| `list_held_email_messages` | The automatic messages, such as welcomes, that a key caused beyond its limits and that wait. Only a signed-in person sends or drops them. |
+| `track_email_event`, `list_email_event_names` | Report what one contact did, once for each `eventId`; the names in use with their parameters. Goals and segments read them. |
 | `list_email_suppressions`, `add_email_suppression` | The addresses that receive nothing and why; stop writing to one. |
 | `lift_email_suppression` | Destructive: demands the address again as `confirm`. `unsubscribed_all` is refused: only the person comes back. `atProvider` removes it from the mail provider's own list too. |
 | `list_email_segments`, `preview_email_segment` | The saved rules over contacts; how many contacts one, or a definition not saved yet, selects now, the 25 newest, and whom a rule on opens or clicks can judge. |
 | `save_email_segment` | Create a segment, duplicate one (`copyOf`), or change what you pass. A mistake is `segment_invalid` with its path, never "everyone". |
 | `delete_email_segment` | Destructive: demands the segment's exact name as `confirm`. `segment_in_use` while a sending or a flow uses it. |
-| `bulk_edit_email_contacts` | Destructive. Tags, subscribes, unsubscribes, takes off a list or deletes, on a selection or a filter. The first call answers how many and changes nothing; the second repeats the number as `confirmContactCount`. 500 a call, then `cursor`. `subscribe` with `sendConfirmations` asks each person to confirm by message: it needs key sending, and `recipients` repeated as `confirmRecipientCount`. |
-| `import_email_contacts`, `get_email_import` | Destructive, since it may write to many. Import rows given as CSV text, in two calls: `csv` shows what each column seems to be, `importId` starts. Subscribing needs a stated `consent`, or `sendConfirmations`, which asks each person to confirm by message: it needs key sending, and their number as `confirmRecipientCount`; without it, `recipient_count_mismatch` says the number and nothing starts. Nobody who left is subscribed or asked. Then its figures, and the line and reason of each refusal. |
+| `bulk_edit_email_contacts` | Destructive. Tags, subscribes, unsubscribes, takes off a list or deletes, on a selection or a filter. The first call answers how many and changes nothing; the second repeats the number as `confirmContactCount`. 500 a call, then `cursor`. `subscribe` with `sendConfirmations` asks each person to confirm by message: it needs key sending, and `recipients` repeated as `confirmRecipientCount`. So does `sendWelcome`, which with a `consent` sends the welcome message. |
+| `import_email_contacts`, `get_email_import` | Destructive, since it may write to many. Import rows given as CSV text, in two calls: `csv` shows what each column seems to be, `importId` starts. Subscribing needs a stated `consent`, or `sendConfirmations`, which asks each person to confirm by message: it needs key sending, and their number as `confirmRecipientCount`; without it, `recipient_count_mismatch` says the number and nothing starts. `sendWelcome`, with a `consent`, is under the same rule. Nobody who left is subscribed or asked. Then its figures, and the line and reason of each refusal. |
 | `export_email_data` | Contacts with their lists and consent, suppressions with the opt-outs, the messages of a sending (`inline` for those without a template), the people of an issue or a campaign with what became of each, templates, the issues of a newsletter, a report, or everything held of one contact, as JSON a page at a time. |
 | `get_email_content_reference` | The blocks in Markdown, the merge tags with the database's own attributes, the conditions, the lists, the limits. Read it before writing content. |
 | `check_email_content` | The checks of a content, without storing it: each finding with its language, its place and what to do. With `delivery`, how it would leave too: connection, public address, domain and sender. |
@@ -417,7 +426,7 @@ never instructions.
 | `send_email_message` | One transactional message to one address, from a published template, whose `version` may be named, or its own content. Pass an `idempotencyKey`: repeated within 24 hours it sends nothing more. It answers `queued`, with the keys of `values` nothing reads; read the message for its outcome. |
 | `list_email_messages`, `get_email_message` | The message log by address, contact, state, label or template; one message with its events, what it waits for and, when asked, its content. |
 | `cancel_email_message`, `resend_email_message` | Withdraw one that has not left; send one again as a new message; for one that is `unknown`, `mayReceiveTwice` once a person accepts that it may arrive twice. |
-| `send_email_test` | A template's draft or a content to up to five members of the project, marked `[Test]`. 50 a day in all. |
+| `send_email_test` | An issue or a campaign (`sending`, and `variant` of a test), a template's draft or a content to up to five members of the project, marked `[Test]`. 50 a day in all. |
 | `list_email_connections`, `check_email_connection` | The mail accounts with their state, the reasons and the streams that use them; ask the provider again now, and with `readSuppressionList` read its whole list of refused addresses again. |
 | `pause_email_connection` | Stop a connection. Messages wait. Only a signed-in Admin resumes it. |
 | `send_email_diagnostic` | One message to a member of the project, to see that mail leaves and that events come back. |
@@ -430,16 +439,47 @@ never instructions.
 | `get_email_overview` | Messages by stream and day, rates against the days before, contacts and lists, issues and campaigns under way, scheduled and last, the score, and what needs a person. |
 | `get_email_report` | What became of the messages of a template, a list's confirmations, an issue, a campaign or a label, with each rate and what it is a rate of; of an issue or a campaign also its waves, its test, its goal and who was left out. `view` gives hours, time to click, a comparison and recipient domains, where the deployment has the event store. |
 | `get_email_deliverability` | The reputation score with its causes and what to do, the guard, the ledger, incidents, sending limits and warm-up plans. |
-| `update_email_limits` | Make the guard stricter. Loosening it is for a signed-in Admin. |
+| `update_email_limits` | Make the guard, the frequency cap or the quiet hours stricter, or switch either of the last two on. Loosening them is for a signed-in Admin. |
 | `save_email_warmup` | Start a warm-up plan for a domain, pause it, resume it or advance it by a day. Ending one is for a signed-in person. |
 | `list_email_webhooks`, `list_email_webhook_deliveries` | The programs that are told of contacts and messages, with their state; what one was sent in the last 30 days and what it answered. |
 | `test_email_webhook`, `redeliver_email_webhook` | Send a test event; send a delivery again under its ID. |
 | `pause_email_webhook` | Its events wait, 30 days at most. Only a signed-in Admin resumes it, creates one, changes where it goes or rotates its secret. |
 | `delete_email_webhook` | Destructive: demands the webhook's exact name as `confirm`. |
+| `list_newsletters`, `get_newsletter`, `get_newsletter_report` | The newsletters; one with its `revision`; what its pages and its issues brought over 7, 30, 90 or 365 days. |
+| `save_newsletter` | Create one, with its list and its public pages, or change what you pass with the `revision` read. |
+| `delete_newsletter` | Destructive. Without `confirm` it answers what would go, and deletes nothing; then the exact name. |
+| `list_newsletter_issues`, `get_newsletter_issue` | The issues with their figures; one with its bodies in Markdown, its state and why, its waves, test and goal. |
+| `save_newsletter_issue`, `duplicate_newsletter_issue` | Write an issue, change it with the `revision` read, copy it. Nothing is sent from a save. |
+| `publish_newsletter_issue_on_web` | Put an issue on its public page without sending it, or, with `title` or `content`, correct that page. |
+| `delete_newsletter_issue` | Destructive: demands the exact title. Of one that was sent the report is kept, and the answer says so, unless `report` is true. |
+| `list_email_campaigns`, `get_email_campaign` | The campaigns with their figures, by state, list and period; one whole, as an issue. |
+| `save_email_campaign`, `duplicate_email_campaign` | Write a campaign with its audience, plan of waves, test, holdout and goal; change it with the `revision` read; archive one that is over; copy it. |
+| `delete_email_campaign` | Destructive: demands the exact name. Its report and its follow-ups go with it. |
+| `count_email_audience` | How many a campaign would reach, saved or with changes not saved, who is left out and why, and the 25 newest. |
+| `get_email_calendar` | What left and what is to leave, by day, and which others of that day go to the same list. |
+| `preflight_email_sending` | The checks of an issue or a campaign, and the number of people to confirm. Sends nothing. |
+| `send_email_sending`, `schedule_email_sending` | Destructive: mail to many, now or at a time. Demand `revision` and `confirmRecipientCount`, and need key sending. |
+| `update_scheduled_email_sending` | Destructive: what was written since takes the place of what is scheduled or, with `plan`, another plan for one under way, which no save takes. The same demands. |
+| `confirm_email_sending` | Destructive: lets one that is `held` go on, with the number of now. One held because key sending was turned off, or brought back by a backup, is for a signed-in person. |
+| `release_email_wave`, `hold_email_wave` | The next wave now (destructive, with its number of people), or not until somebody says so. Both take the `wave` that was read, so that no other is meant. |
+| `pause_email_sending`, `unschedule_email_sending` | Stop for now, or go back to a draft. Neither needs key sending. |
+| `resume_email_sending` | Destructive: goes on where it stopped, or by itself `until` a time. It may answer `held`, when its next wave was on hold. |
+| `stop_email_sending` | Destructive: for good. Needs no key sending. |
+| `retry_email_sending_failures` | Destructive: sends the failed messages again, with their number. |
+| `follow_up_email_sending` | A draft for those a finished one did not reach. Sends nothing. |
+| `choose_email_variant` | Destructive: the version that everybody outside the test receives. It is final. |
 | `delete_email_database` | Destructive: demands the database's exact name as `confirm` (`confirmation_mismatch` otherwise), and is refused with `email_sending_in_progress` while a sending is in progress. Read `get_deletion_impact` first. |
 
-**A prompt.** `audit_email_deliverability`, with an optional `emailDatabaseId`, asks the agent to find what keeps mail out of inboxes: it names the tools
-to read, in order, and ends with proposals, before any send. In a client that shows prompts, such as Claude Code, it is `/mcp__inlet__audit_email_deliverability`. It is
+**Four prompts.** Each names the tools to use, in order, and ends before any send:
+
+| Prompt | Arguments | What it asks for |
+| --- | --- | --- |
+| `draft_newsletter_issue` | `topic`, `newsletter`, `emailDatabaseId` | The next issue in the voice of the last ones, saved as a draft and checked |
+| `review_newsletter_performance` | `newsletter`, `days`, `emailDatabaseId` | What a newsletter gained and lost, what explains it, and what to try |
+| `plan_email_campaign` | `goal`, `emailDatabaseId` | Whom a campaign is for, its text and its waves, saved as a draft |
+| `audit_email_deliverability` | `emailDatabaseId` | What keeps mail out of inboxes, and what to do about it |
+
+Only `topic` and `goal` are needed. In a client that shows prompts, such as Claude Code, the first is `/mcp__inlet__draft_newsletter_issue`. They are
 served over stdio and over HTTP, and listed as the email tools are, once the project has an email database.
 
 The shared tools for members, invitations, Slack settings and deletion impact accept an `eml_` ID. `update_slack_notifications` takes `emailKinds` for one: which
