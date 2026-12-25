@@ -14,6 +14,7 @@ import { assertKeyMayReply, countKeyReply, keysMayReply, refuseKey, uncountKeyRe
 import { replyName } from './library.js';
 import { personSees } from './live.js';
 import { departureNow, mayBeAssigned } from './members.js';
+import { announceProposal } from './notices.js';
 import { userOwner } from './proof.js';
 import { appendActivity, appendDeparture, appendEntry, applyCause, createConversation, departuresOf, endOf, endSnooze, handActivities, keepUndo, lockConversation, releaseEntry, removeReply, updateConversation, type Actor } from './timeline.js';
 import { changing, conversationActor, deleteWhole } from './triage.js';
@@ -394,6 +395,7 @@ async function holdBack(tx: Db, conversation: SupportConversationRow, entryId: s
   const q = supportProposals;
   const values = { markdown: reply.markdown!, reason: 'Key replies were turned off before this reply left.', userId: null, credentialId: reply.credentialId, lastSeen: reply.position, createdAt: reply.createdAt };
   await tx.insert(q).values({ conversationId: conversation.id, ...values }).onConflictDoUpdate({ target: q.conversationId, set: values, setWhere: lt(q.createdAt, reply.createdAt) });
+  await announceProposal(tx, conversation);
 }
 
 /** ponytail: this many conversations a pass, one after the other; the next pass is a second later. */

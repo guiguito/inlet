@@ -3,6 +3,7 @@ import type { Db } from '../../db/index.js';
 import { supportDatabases } from '../../db/schema.js';
 import { recordSupportActivity } from './activity.js';
 import { departureOf, lockDeparture } from './members.js';
+import { announceActivity } from './notices.js';
 import { lockWholeConversations, unassignAll } from './timeline.js';
 
 /** SU-014: what a member who may no longer reply gives back. members.ts says how it meets whoever assigns them one. */
@@ -24,7 +25,8 @@ export async function releaseAssignments(tx: Db, projectId: string, userId: stri
     if (!reason) continue;
     await lockWholeConversations(tx, database.id);
     const count = await unassignAll(tx, database.id, userId, reason);
-    // What SU-130 announces.
-    if (count > 0) await recordSupportActivity(tx, { databaseId: database.id, kind: 'conversations_unassigned', principal: null, subjectId: userId, details: { count, reason } });
+    if (count === 0) continue;
+    const activityId = await recordSupportActivity(tx, { databaseId: database.id, kind: 'conversations_unassigned', principal: null, subjectId: userId, details: { count, reason } });
+    await announceActivity(tx, database.id, 'support_unassigned', activityId);
   }
 }

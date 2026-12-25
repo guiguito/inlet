@@ -9,6 +9,7 @@ import { changeTags } from './changes.js';
 import { asRequester, isClosed, leavingOf } from './client.js';
 import { once, type Opened } from './idempotency.js';
 import { personSees, type Owner } from './live.js';
+import { announceConversation, announceMessage } from './notices.js';
 import { userOwner } from './proof.js';
 import { appendEntry, applyCause, createConversation, endOf, isFull, lockConversation, shareDatabase } from './timeline.js';
 import { isBlocked, readersOf } from './triage.js';
@@ -63,6 +64,7 @@ export async function openOnBehalf(ctx: AppContext, { database }: SupportDatabas
       id = conversation.id;
       const entry = await append(ctx, tx, conversation, requester, credentialId, text);
       if (tags) await changeTags(tx, conversation, { kind: 'key', id: credentialId }, { add: tags }, supportTagsMax);
+      await announceConversation(tx, database.id, 'support_conversation_opened', id);
       return { conversationId: id, number: conversation.number, entryId: entry.id, continues: null };
     });
   } finally {
@@ -88,9 +90,11 @@ export async function addOnBehalf(ctx: AppContext, { database }: SupportDatabase
         const next = await createConversation(tx, database.id, { source: 'backend', sourceLabel, subject: subjectFrom(text), language, attributes, continues: conversation.id, requester: asRequester(person!), limit: ctx.env.limits.supportConversationsMax });
         touched.push(next.conversation.id);
         const entry = await append(ctx, tx, next.conversation, next.requester, credentialId, text, conversation.id);
+        await announceConversation(tx, database.id, 'support_conversation_opened', next.conversation.id);
         return { conversationId: next.conversation.id, number: next.conversation.number, entryId: entry.id, continues: conversation.id };
       }
       const entry = await append(ctx, tx, conversation, person!, credentialId, text);
+      await announceMessage(tx, conversation);
       await applyCause(tx, conversation, 'person_message', { kind: 'person', participantId: person!.id });
       return { conversationId: conversation.id, number: conversation.number, entryId: entry.id, continues: null };
     });

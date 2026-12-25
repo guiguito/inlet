@@ -8398,3 +8398,26 @@ percentile, of 40 calls for a view or a conversation, of 10 when narrowed, and t
   rather than answer with an ID that leads nowhere.
 - **The list says which conversations have a proposal, and whether it is stale** (journey 5.6). It is read for the rows of a page
   alone, by the key of the proposals and the index of the positions.
+
+### 38.14 What Slack is told
+
+- **The content level of a support database begins at `link_only`.** The other types begin at `answers`, which here would send
+  what people write as soon as somebody pastes a webhook. SU-131 has it off by default. Nor does a message carry the subject,
+  which is the first line of what the person wrote, or the label of a backend's source, which may name somebody.
+- **A conversation brought back from Filtered is not announced.** In stage A whatever is in Filtered was announced already: a
+  held one with the others, and one marked as spam when it opened. Whoever brings it back is looking at it, and bringing back
+  fifty after a flood would be fifty messages. Mail that is filtered as it arrives (stage C) was never announced, and asks
+  the question again.
+- **An episode of holding ends when an hour passes without another conversation held.** SU-041 says "announced together once". A
+  flood of five hours is one announcement. It is read from the conversations in Filtered: when all of them were deleted, marked
+  as spam or brought back, the next one held is news. Openings take their number one after the other, so two are never both the first.
+- **Two kinds of the activity log exist to be announced**, `conversations_held` and `replies_proposed`, since these belong to
+  no conversation and a delivery has one source (FD-006). The second is written once an hour at most, whether or not Slack is
+  on, and the hour is counted from it. A proposal within that hour is not announced later: the message says how many wait, and
+  what the person wrote was announced by itself.
+- **How many wait is counted when the message leaves**, for held conversations and proposals, and nothing is sent when none
+  does. What a departure left to nobody is the count of that moment.
+- **The two minutes are of messages.** An assignment within them is announced, and does not silence a message.
+- **Assigning a selection announces each conversation**: a selection of 200 is 200 messages, at one a second. SU-130 announces
+  a conversation assigned, and joining them would need a source that names several.
+- **A message after a merge names both numbers** and leads to the conversation there is now, whose tags and assignee it has.

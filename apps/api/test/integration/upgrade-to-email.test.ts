@@ -57,7 +57,7 @@ async function catalog(of: DbHandle): Promise<string[]> {
 async function contents(of: DbHandle, tables: string[]): Promise<Record<string, unknown[]>> {
   const out: Record<string, unknown[]> = {};
   for (const table of tables) {
-    const { rows } = await of.pool.query<{ row: unknown }>(`select to_jsonb(t) - '{email_database_id,support_database_id,user_token_secret,created_by_credential_id,email_incident_id,muted_kinds}'::text[] as row from "${table}" t order by t::text`);
+    const { rows } = await of.pool.query<{ row: unknown }>(`select to_jsonb(t) - '{email_database_id,support_database_id,user_token_secret,created_by_credential_id,email_incident_id,support_conversation_id,support_activity_id,muted_kinds}'::text[] as row from "${table}" t order by t::text`);
     out[table] = rows.map((one) => one.row);
   }
   return out;

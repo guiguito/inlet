@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { and, count, eq } from 'drizzle-orm';
-import { BRANDING_LIMITS, EMAIL_NOTIFICATION_KINDS, maskWebhookUrl, validateParsedTemplate, type EmailNotificationKind } from '@inlet/shared';
+import { BRANDING_LIMITS, maskWebhookUrl, validateParsedTemplate } from '@inlet/shared';
 import type { AppContext } from '../context.js';
 import {
   notificationDeliveries,
@@ -38,6 +38,7 @@ import { deletionImpact } from '../services/submissions.js';
 import {
   getSlackNotifications,
   sendTestMessage,
+  announcedKinds,
   updateSlackNotifications,
 } from '../services/notifications.js';
 import { EXPORT_NOTICE } from '../services/export.js';
@@ -499,7 +500,7 @@ export function slackNotificationRoutes(
     channel: row.channel,
     username: row.username,
     iconEmoji: row.iconEmoji,
-    ...(row.feedbackDatabaseId.startsWith('eml_') ? { emailKinds: Object.fromEntries(EMAIL_NOTIFICATION_KINDS.map((kind) => [kind, !row.mutedKinds.includes(kind)])) as Record<EmailNotificationKind, boolean> } : {}),
+    ...announcedKinds(row),
     lastDeliveryAt: row.lastDeliveryAt,
     lastErrorAt: row.lastErrorAt,
     lastError: row.lastError,

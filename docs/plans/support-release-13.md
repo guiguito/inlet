@@ -105,7 +105,7 @@ Recorded in `docs/DECISIONS.md` section 38 by the task that carries them out. An
 | 11 | Reading the inbox | 10 | |
 | 12 | Tags, saved replies, shown names | 10 | |
 | 13 | Conversations opened by the team or a backend; proposals; key replies | 9 | |
-| 14 | Notifications | 8, 10, 13 | |
+| 14 | Notifications | 8, 10, 13 | Built |
 | 15 | Retention, export, erasure | 10 | |
 | 16 | MCP | 11, 12, 13, 15 | |
 | 17 | SDK: the core | 6, 7 | |
@@ -693,9 +693,9 @@ it('lets a person with a token find the conversation the team opened to their us
 **Interfaces:**
 - Produces: `announceConversation(tx, databaseId, kind: 'support_conversation_opened' | 'support_person_replied' | 'support_assigned', conversationId)`; `announceActivity(tx, databaseId, kind: 'support_unassigned' | 'support_proposals_waiting' | 'support_held', activityId)`.
 
-- [ ] **Step 1: Write the failing tests:** each of the six kinds is sent once with the words of section 8.2; three messages in two minutes make one announcement and one three minutes later makes another; a message to an `open` conversation announces nothing; a kind switched off is not queued; proposals are announced at most once an hour, and holding once per episode; at the default content level the message holds no text, name, address, user ID, attribute or note, checked with a distinct word planted in each; with `answers` it holds the first 300 characters, escaped, `<!channel>` included; a deleted conversation is announced by nothing; assigning to oneself announces nothing.
-- [ ] **Step 2: Run it.** Expected: FAIL. **Step 3: Implement.** The two minutes are a `not exists` on `notification_deliveries` of that conversation and `created_at`, in the insert itself. For support `link_only` and `answers` are the two content levels; `answers_with_email` is refused. **Step 4: Run it, and** `slack-notifications`, `email-slack`. Expected: PASS.
-- [ ] **Step 5: Commit** `Slack says that somebody wrote`.
+- [x] **Step 1: Write the failing tests:** each of the six kinds is sent once with the words of section 8.2; three messages in two minutes make one announcement and one three minutes later makes another; a message to an `open` conversation announces nothing; a kind switched off is not queued; proposals are announced at most once an hour, and holding once per episode; at the default content level the message holds no text, name, address, user ID, attribute or note, checked with a distinct word planted in each; with `answers` it holds the first 300 characters, escaped, `<!channel>` included; a deleted conversation is announced by nothing; assigning to oneself announces nothing.
+- [x] **Step 2: Run it.** Expected: FAIL. **Step 3: Implement.** The two minutes are a `not exists` on `notification_deliveries` of that conversation and `created_at`, in the insert itself. For support `link_only` and `answers` are the two content levels; `answers_with_email` is refused. **Step 4: Run it, and** `slack-notifications`, `email-slack`. Expected: PASS.
+- [x] **Step 5: Commit** `Slack says that somebody wrote`.
 
 ### Task 15: Retention, export, erasure
 
@@ -945,3 +945,9 @@ What later stages stand on. Each task adds what it leaves: modules, functions, t
 - A message is the person's own when `prepared_by_credential_id` is null: whatever a secret key writes has its ID there, through a client route too (`proof.secretKeyId`). `preparedByLabel` names the key of a message or a reply.
 - A conversation with `last_client_position` 0 is invisible to its person (`isOwn`). Taking back the reply that opened one deletes it: the interface leaves the page (Task 19).
 - Erasure and export (Task 15): `support_proposals` holds a text about the person; `support_idempotency_keys` holds IDs and a hash of the request, for 24 hours, and goes with its conversation; `support_key_replies` holds an entry's ID for an hour.
+- **Slack (Task 14, DECISIONS 38.14).** `services/support/notices.ts` queues, in the transaction of what is announced, and `services/notifications.ts` renders. Whoever opens a conversation for a person calls `announceConversation(…, 'support_conversation_opened', …)`; whoever adds a message of theirs calls `announceMessage` **before** `applyCause`, since it asks the state from before. Neither announces what is in Filtered.
+- A kind that comes later (`support_late`, `support_webhook_disabled`, `support_channel_problem`) goes in `SUPPORT_NOTIFICATION_KINDS`, in the enum of the deliveries, in the headings and in a renderer. Once `0001` is deployed, that takes a new migration, which cannot use the value it adds.
+- Mail that is filtered on arrival was never announced: `restoreConversation` announces nothing, which stage C decides again.
+- **The interface (Tasks 19 and 20) opens the addresses Slack links to**: `/support-databases/{id}?tab=inbox&conversation={cnv}`, `?tab=inbox&view=unassigned`, `?tab=inbox&view=filtered`, and `?tab=inbox` for proposals. `view` is a `SupportView`.
+- The settings of a support database answer and take `supportKinds`, as `emailKinds`. Its panel offers `link_only`, its default, and `answers`; `answers_with_email` is refused. `update_slack_notifications` of MCP does not take `supportKinds` yet (Task 16), and `docs/API.md` does not name it.
+- A deletion takes the deliveries of its conversation along, by cascade: retention and erasure (Task 15) have nothing to do for them.

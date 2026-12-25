@@ -5,6 +5,7 @@ import { projectCredentials, supportProposals, users } from '../../db/schema.js'
 import { apiError } from '../../lib/errors.js';
 import type { Principal, SupportDatabaseAccess } from '../access.js';
 import { actorOf } from '../config-databases.js';
+import { announceProposal } from './notices.js';
 import { ConversationChanged, plainText, sendReply, type EntryView, type ReplyInput } from './replies.js';
 import { lockConversation } from './timeline.js';
 
@@ -66,6 +67,7 @@ export async function propose(ctx: AppContext, { database }: SupportDatabaseAcce
     const lastSeen = conversation.id === conversationId ? Math.min(input.lastSeen, conversation.lastPosition) : 0;
     const values = { markdown: input.markdown, reason: input.reason || null, ...actorOf(principal), lastSeen, createdAt: new Date() };
     await tx.insert(q).values({ conversationId: conversation.id, ...values }).onConflictDoUpdate({ target: q.conversationId, set: values });
+    await announceProposal(tx, conversation);
     return readProposal(tx, conversation.id);
   });
 }

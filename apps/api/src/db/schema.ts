@@ -25,7 +25,7 @@ import {
   type StoredAnswers,
 } from '@inlet/shared';
 import { emailDatabases, emailIncidents } from './schema-email.js';
-import { supportDatabases } from './schema-support.js';
+import { supportActivity, supportConversations, supportDatabases } from './schema-support.js';
 import { cornerRadiusEnum, deliveryStatusEnum, roleEnum, scanStatusEnum, typefaceEnum } from './schema-enums.js';
 
 export * from './schema-enums.js';
@@ -73,6 +73,13 @@ export const deliveryKindEnum = pgEnum('inlet_delivery_kind', [
   'email_transactional_guard',
   'email_key_ceiling',
   'email_webhook_disabled',
+  // Customer Support SU-132: a conversation or an activity of a support database.
+  'support_conversation_opened',
+  'support_person_replied',
+  'support_assigned',
+  'support_unassigned',
+  'support_proposals_waiting',
+  'support_held',
 ]);
 
 /** CR-026. */
@@ -571,7 +578,7 @@ export const slackNotifications = pgTable('slack_notifications', {
   username: text('username'),
   iconEmoji: text('icon_emoji'),
 
-  /** Email EM-121: what an email database does not announce. The kinds left out, so that a new one is announced. */
+  /** Email EM-121, Customer Support SU-130: what an email or a support database does not announce. The kinds left out, so that a new one is announced. */
   mutedKinds: text('muted_kinds').array().notNull().default(sql`'{}'::text[]`),
 
   // --- Delivery outcome, written by the worker (FR-169) ---
@@ -620,6 +627,9 @@ export const notificationDeliveries = pgTable(
     resolution: boolean('analytics_resolution').notNull().default(false),
     /** RC-080, FD-006: the source of a `config_*` delivery; it goes with its activity. */
     configActivityId: integer('config_activity_id').references(() => configActivity.id, { onDelete: 'cascade' }),
+    /** SU-132: the source of what is announced of one conversation, and of the other `support_*` kinds; it goes with it. */
+    supportConversationId: text('support_conversation_id').references(() => supportConversations.id, { onDelete: 'cascade' }),
+    supportActivityId: integer('support_activity_id').references(() => supportActivity.id, { onDelete: 'cascade' }),
     /** The database whose Slack settings render and receive the message; `fdb_`, `cdb_`, `adb_`, `cfg_`, `eml_` or `sup_`. */
     feedbackDatabaseId: text('feedback_database_id').notNull(),
     status: deliveryStatusEnum('status').notNull().default('pending'),
@@ -632,6 +642,9 @@ export const notificationDeliveries = pgTable(
   (table) => [
     index('notification_deliveries_next_idx').on(table.status, table.nextAttemptAt),
     uniqueIndex('notification_deliveries_submission_idx').on(table.submissionId),
+    // For what a message of a person asks (SU-130), and for the deletion of either. No kind is named: the migration that adds them cannot use one.
+    index('notification_deliveries_support_conversation_idx').on(table.supportConversationId).where(sql`${table.supportConversationId} is not null`),
+    index('notification_deliveries_support_activity_idx').on(table.supportActivityId).where(sql`${table.supportActivityId} is not null`),
   ],
 );
 

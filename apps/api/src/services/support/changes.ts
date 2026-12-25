@@ -8,6 +8,7 @@ import { invalidField } from '../email/databases.js';
 import { refuseKey, requireKeyReplies } from './key-replies.js';
 import { tagKey, tagsNamed } from './library.js';
 import { mayBeAssigned } from './members.js';
+import { announceConversation } from './notices.js';
 import { appendActivity, applyCause, endSnooze, updateConversation, type Actor } from './timeline.js';
 import { changing, conversationActor, filterConversation } from './triage.js';
 
@@ -63,7 +64,11 @@ async function applyPatch(tx: Db, conversation: SupportConversationRow, actor: A
     const from = conversation.assigneeId;
     await updateConversation(tx, conversation, { assigneeId });
     await appendActivity(tx, conversation, actor, 'assigned', { from, to: assigneeId });
-    if (assigneeId !== null) await applyCause(tx, conversation, 'assigned', actor);
+    if (assigneeId !== null) {
+      await applyCause(tx, conversation, 'assigned', actor);
+      // SU-130: whoever takes one knows it.
+      if (actor.kind !== 'user' || actor.id !== assigneeId) await announceConversation(tx, conversation.supportDatabaseId, 'support_assigned', conversation.id);
+    }
   }
   if (priority && priority !== conversation.priority) {
     const from = conversation.priority;

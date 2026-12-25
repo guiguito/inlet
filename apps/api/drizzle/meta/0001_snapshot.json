@@ -1,5 +1,5 @@
 {
-  "id": "d48132ea-421e-40e5-8ca5-8279ecd80c50",
+  "id": "4fe13897-a634-4c9a-85b0-9d16dd191551",
   "prevId": "3dd5663b-6722-48ce-afb8-73b20e2d8a05",
   "version": "7",
   "dialect": "postgresql",
@@ -4279,6 +4279,18 @@
           "primaryKey": false,
           "notNull": false
         },
+        "support_conversation_id": {
+          "name": "support_conversation_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "support_activity_id": {
+          "name": "support_activity_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
         "feedback_database_id": {
           "name": "feedback_database_id",
           "type": "text",
@@ -4363,6 +4375,38 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "notification_deliveries_support_conversation_idx": {
+          "name": "notification_deliveries_support_conversation_idx",
+          "columns": [
+            {
+              "expression": "support_conversation_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"notification_deliveries\".\"support_conversation_id\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "notification_deliveries_support_activity_idx": {
+          "name": "notification_deliveries_support_activity_idx",
+          "columns": [
+            {
+              "expression": "support_activity_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"notification_deliveries\".\"support_activity_id\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -4424,6 +4468,32 @@
           "tableTo": "config_activity",
           "columnsFrom": [
             "config_activity_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "notification_deliveries_support_conversation_id_support_conversations_id_fk": {
+          "name": "notification_deliveries_support_conversation_id_support_conversations_id_fk",
+          "tableFrom": "notification_deliveries",
+          "tableTo": "support_conversations",
+          "columnsFrom": [
+            "support_conversation_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "notification_deliveries_support_activity_id_support_activity_id_fk": {
+          "name": "notification_deliveries_support_activity_id_support_activity_id_fk",
+          "tableFrom": "notification_deliveries",
+          "tableTo": "support_activity",
+          "columnsFrom": [
+            "support_activity_id"
           ],
           "columnsTo": [
             "id"
@@ -15009,7 +15079,13 @@
         "email_domain_problem",
         "email_transactional_guard",
         "email_key_ceiling",
-        "email_webhook_disabled"
+        "email_webhook_disabled",
+        "support_conversation_opened",
+        "support_person_replied",
+        "support_assigned",
+        "support_unassigned",
+        "support_proposals_waiting",
+        "support_held"
       ]
     },
     "public.inlet_embedding": {

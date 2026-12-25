@@ -10,6 +10,7 @@ import { payloadHash } from '../../lib/crypto.js';
 import { apiError } from '../../lib/errors.js';
 import { holdsNow, releaseOpening, spend, type Undo } from './client-limits.js';
 import { conversationKey, isCurrent, listKey, personSees, remember, type Owner } from './live.js';
+import { announceConversation, announceHeld, announceMessage } from './notices.js';
 import { authorKey, claimDevice, deviceOwner, holdDevice, newDevice, replaceSecret, type SupportProof } from './proof.js';
 import { appendEntry, applyCause, createConversation, endOf, isFull, lockConversation, shareDatabase, type NewConversation } from './timeline.js';
 import { blockedSql, isBlocked, refuseBlocked, trimHeld } from './triage.js';
@@ -367,6 +368,7 @@ async function begin(ctx: AppContext, tx: Db, { owner, proven, secretKeyId, addr
     limit: limits.supportConversationsMax,
   });
   await write(ctx, tx, opened.conversation, opened.requester, { owner, proven, secretKeyId }, body, hash, earlier?.id);
+  await (held ? announceHeld(tx, opened.conversation) : announceConversation(tx, owner.databaseId, 'support_conversation_opened', opened.conversation.id));
   return { id: opened.conversation.id, held };
 }
 
@@ -484,6 +486,7 @@ export async function sendMessage(ctx: AppContext, proof: SupportProof, conversa
 
       counted.push(spend(ctx, listKey(owner), 'message'));
       await write(ctx, tx, conversation, requester, { owner, proven, secretKeyId }, body, hash);
+      await announceMessage(tx, conversation);
       await applyCause(tx, conversation, 'person_message', { kind: 'person', participantId: requester.id });
       if (Object.keys(news).length > 0) await tx.update(p).set(news).where(eq(p.id, requester.id));
       const latest = {

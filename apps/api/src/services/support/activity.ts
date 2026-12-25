@@ -6,7 +6,7 @@ import type { Principal } from '../access.js';
 import { actorOf } from '../config-databases.js';
 
 /** The activity log of a support database (SU-134). Every piece adds the kinds of what it records. */
-export const SUPPORT_ACTIVITY_KINDS = ['settings_changed', 'key_replies_changed', 'member_invited', 'sender_blocked', 'sender_unblocked', 'conversation_deleted', 'conversations_unassigned', 'tag_deleted', 'saved_reply_deleted'] as const;
+export const SUPPORT_ACTIVITY_KINDS = ['settings_changed', 'key_replies_changed', 'member_invited', 'sender_blocked', 'sender_unblocked', 'conversation_deleted', 'conversations_unassigned', 'conversations_held', 'replies_proposed', 'tag_deleted', 'saved_reply_deleted'] as const;
 
 export type SupportActivityKind = (typeof SUPPORT_ACTIVITY_KINDS)[number];
 
@@ -99,6 +99,8 @@ export function supportActivityWords(kind: SupportActivityKind, details: Facts):
     case 'sender_unblocked': return `The block of ${who(details.kind)} was lifted.`;
     case 'conversation_deleted': return details.number === undefined ? 'A conversation was deleted.' : `Conversation ${String(details.number)} was deleted.`;
     case 'conversations_unassigned': return `${some(details.count, 'conversation')} lost ${details.count === 1 ? 'its' : 'their'} assignee, who ${details.reason === 'access_removed' ? 'no longer has access' : 'may no longer reply'}.`;
+    case 'conversations_held': return 'Conversations began to be held in Filtered, because too many were opened at once.';
+    case 'replies_proposed': return 'Replies were proposed, and wait for a member.';
     case 'tag_deleted': return `A tag was deleted, and taken from ${some(details.conversations, 'conversation')}.`;
     case 'saved_reply_deleted': return 'A saved reply was deleted.';
   }
