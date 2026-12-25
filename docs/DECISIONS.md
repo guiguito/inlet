@@ -8609,5 +8609,8 @@ percentile, of 40 calls for a view or a conversation, of 10 when narrowed, and t
 - **React Native keeps a message under its ID and a hash of its content**, because `ReactNativeStore` writes an item once, and a message that waits changes.
 - **A store that cannot be read is not an empty one.** Nothing is written over it: what waits stays in memory and is tried again after five seconds, and at each change. What `forget`
   is to take away is what was written until then; it is neither shown nor sent, and `debug` says that it is still there, until the store was read and emptied.
+- **The same for a secret in an asynchronous store** (ruling R35; React Native, or a `store` given to the bare entry), which is read once at launch. `identityStorageOver` now says which keys it
+  could not read, and changes nothing for who does not ask. The secret is read again every five seconds. Until then what is written makes a device in memory; once it is read, whoever
+  signed in or out meanwhile counts for it, and it is used in that run if nothing was written, and otherwise from the next.
 - **The browser entry is 15.9 KB, under a limit of 16** (ruling R34, after the 15 of R31). 12 is out of reach without losing a function: by share of the minified code, the client is about 11.3 KB, the shared
   identity with its SHA-256 and UUIDs about 2.6, the context and the health probe about 0.8, and the storage, locks and channel about 1.1.

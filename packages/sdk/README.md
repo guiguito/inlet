@@ -950,7 +950,7 @@ keeps sending. An event the server answered, accepted or refused, is never sent 
 first, and keeps nothing running after it, so a command-line tool can end with
 `await analytics.close()` and exit at once.
 
-**Size.** `inlet-sdk/analytics/browser` is 15.5 KB minified and gzipped, the event rules
+**Size.** `inlet-sdk/analytics/browser` is 15.6 KB minified and gzipped, the event rules
 included. The build fails past 20 KB.
 
 ## Analytics options

@@ -1,5 +1,5 @@
-import { identityStorageOver } from '../store.js';
-import { CLIENT_SLOT, participantKey, SupportClient, type SupportAdapter } from './client.js';
+import { CLIENT_SLOT, SupportClient, type SupportAdapter } from './client.js';
+import { secretIn } from './secret.js';
 import type { SupportInitOptions } from './types.js';
 
 /**
@@ -29,8 +29,7 @@ export function initWith(options: SupportInitOptions, adapter: SupportAdapter): 
 /** The core: memory, or `options.store` for what waits and for the device's secret. */
 export function init(options: SupportInitOptions): SupportClient {
   if (!options?.store) return initWith(options, {});
-  const { storage, ready } = identityStorageOver(options.store, [participantKey(options)]);
-  return initWith(options, { storage, ...(ready ? { storageReady: ready } : {}) });
+  return initWith(options, secretIn(options.store, options));
 }
 
 /** The application's client. Null before `init`. */

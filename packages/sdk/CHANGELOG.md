@@ -5,7 +5,7 @@
 Customer support.
 
 **What an existing application sees.** Nothing. The crash, feedback, analytics and config modules behave
-and weigh as in 0.5.0. The module does nothing until `inlet-sdk/support` is initialised.
+as in 0.5.0. The module does nothing until `inlet-sdk/support` is initialised.
 `SDK_VERSION` is `0.6.0` in every module.
 
 - **`inlet-sdk/support`** (Customer Support SU-160 to SU-169), with `/browser`, `/node`, `/electron`,

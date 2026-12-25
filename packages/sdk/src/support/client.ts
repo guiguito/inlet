@@ -67,7 +67,7 @@ export type SupportAdapter = {
 };
 
 /** The secret of the device participant, and the hash of the user ID it is bound to, or null for none (SU-165). */
-type Device = { secret: string; owner: string | null };
+export type Device = { secret: string; owner: string | null };
 type Held = { conversation: ClientConversation | null; entries: ClientEntry[]; cursor?: string; loaded: boolean; missing?: boolean; readTo?: number; /** The last it took: section 9.1, "when they change". */ attributes?: string };
 type Written = { conversation: ClientConversation; entry: ClientEntry; participantSecret?: unknown; continues?: string | null };
 
@@ -92,6 +92,8 @@ const REFUSED = { value: null, until: 0 };
 const LEFT = new Error('left');
 
 const hashOf = (value: string) => sha256Hex(new TextEncoder().encode(`inlet-support:${value}`));
+/** Whose something is, as it is stored: never the ID itself. */
+export const ownerOf = (userId: string | null) => (userId === null ? null : hashOf(`user ${userId}`));
 const jitter = (ms: number) => ms * (0.9 + Math.random() * 0.2);
 const backoff = (failures: number) => Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** (failures - 1)) * (0.5 + Math.random() / 2);
 const seconds = (value: unknown, fallback: number) => (typeof value === 'number' && value >= 1 ? value : fallback);
@@ -243,7 +245,7 @@ export class SupportClient {
         this.#move(key, conversation);
         this.#active = true;
         this.#changed();
-        this.#resume();
+        this.resume();
       },
     });
     this.#mergeAttributes(options.attributes);
@@ -279,7 +281,7 @@ export class SupportClient {
     if (this.#closed) return;
     this.#active ||= this.#next() !== undefined;
     this.#changed();
-    this.#resume();
+    this.resume();
   }
 
   // --- Public surface (SU-162) -------------------------------------------------------------
@@ -387,7 +389,7 @@ export class SupportClient {
   /** Shown to the person again, or online again: asks and sends at once. */
   foreground(): void {
     this.#foregrounded = true;
-    this.#resume();
+    this.resume();
     this.#takeOver();
   }
 
@@ -485,7 +487,7 @@ export class SupportClient {
     if (Date.now() - (this.#readAt.get(key) ?? 0) < this.#interval(key)) return this.#schedule(key);
     if (this.#readAt.size > 500) this.#readAt.clear();
     this.#readAt.set(key, Date.now());
-    this.#resume();
+    this.resume();
   }
 
   /** @internal */
@@ -561,7 +563,7 @@ export class SupportClient {
   // --- Who is there (SU-164, SU-165) -------------------------------------------------------------
 
   #ownerNow(): string | null {
-    return this.#identity.userId === null ? null : hashOf(`user ${this.#identity.userId}`);
+    return ownerOf(this.#identity.userId);
   }
 
   /** In the tick of the change, whichever module made it. */
@@ -582,7 +584,7 @@ export class SupportClient {
     this.#active = this.#listeners.size > 0 || [...this.#shown].some((by) => this.#isHere(by)) || this.#next() !== undefined;
     this.#reset();
     this.#changed();
-    this.#resume();
+    this.resume();
     this.#takeOver();
   }
 
@@ -1141,7 +1143,7 @@ export class SupportClient {
         this.#active = true;
         this.#wrote();
         this.#changed();
-        this.#resume();
+        this.resume();
         void this.#ask(LIST);
       }
       return;
@@ -1232,8 +1234,8 @@ export class SupportClient {
     return this.#device() !== null || (this.#options.getUserToken !== undefined && this.#identity.userId !== null);
   }
 
-  /** Something happened: sends and asks at once for what is wanted. */
-  #resume(): void {
+  /** @internal Something happened: sends and asks at once for what is wanted. */
+  resume(): void {
     if (!this.#booted || this.#closed) return;
     this.#sendNow();
     for (const key of [LIST, ...this.#shownKeys()]) if (this.#wants(key)) void this.#ask(key);
@@ -1305,7 +1307,7 @@ export class SupportClient {
         this.#readFailures += 1;
         this.#stopped = failure.wait === undefined;
         if (failure.wait) this.#readAfter = Date.now() + Math.ceil(failure.wait);
-        if (failure.wait === 0) this.#resume();
+        if (failure.wait === 0) this.resume();
         // Last, as in `drain`: whoever hears of it may sign out.
         if (failure.wait === undefined) this.#setStatus('unavailable');
         else this.#failed(failure);
