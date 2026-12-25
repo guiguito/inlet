@@ -830,6 +830,6 @@ describe('the entry', () => {
   });
 
   it('stays under its limit (SU-169)', async () => {
-    expect(await browserSize('src/support/browser.ts', 15)).toBeLessThanOrEqual(15 * 1024);
+    expect(await browserSize('src/support/browser.ts', 16)).toBeLessThanOrEqual(16 * 1024);
   });
 });

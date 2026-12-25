@@ -8563,7 +8563,7 @@ percentile, of 40 calls for a view or a conversation, of 10 when narrowed, and t
 - **`atob` reads a token.** React Native has it from 0.74, the oldest version the package takes (AN-239). Where there is none a token cannot be
   compared with the user ID, and is not used.
 - **The limit of 12 KB is not met.** The core is 13.1 KB, and a browser entry with its storage, context and locks about 14.0, under the
-  15 of ruling R31. The shared identity with its UUIDs and SHA-256 is about 2.6 of it, and cannot be left out: the object it makes serves every other module.
+  15 of ruling R31, which became 16 (38.18). The shared identity with its UUIDs and SHA-256 is about 2.6 of it, and cannot be left out: the object it makes serves every other module.
 
 ### 38.18 The SDK's runtimes
 
@@ -8584,8 +8584,8 @@ percentile, of 40 calls for a view or a conversation, of 10 when narrowed, and t
 - **Subscribing asks at once unless that was asked for within its interval**, and the next question counts from the last one, not from the subscription. React subscribes
   again at each render when it is given a new function.
 - **A file that cannot be read is not taken for none.** The client goes on in memory and leaves it, so that a permission that is put right gives the conversations back.
-- **The constants of SHA-256 are computed**, not listed: 460 bytes of every bundle that has them. The nearest comes within 0.02 of a whole number, thousands of
-  times the error of a double, and a test holds all 64 to the published ones.
+- **The constants of SHA-256 stay listed** (ruling R34). Computing them from cube roots would save 460 bytes, but the language lets each engine approximate
+  `Math.cbrt`, and crash fingerprints and the bucketing of Remote Config stand on that table.
 - **No tab is in charge of asking.** Whoever asks tells the others the answer over a `BroadcastChannel`, and a tab that lives on such answers
   has its next turn one and a half intervals later. It therefore asks by itself when nothing comes any more, whatever became of the other. A leader holding a
   lock would have to be noticed when it is frozen. When the other tab goes, the next question may come 2.5 seconds late.
@@ -8599,5 +8599,5 @@ percentile, of 40 calls for a view or a conversation, of 10 when narrowed, and t
   change. A renderer signs nobody in: `setUserId`, `setAttributes` and `forget` are main's, unlike the config module's, since they decide whose conversations are read (SU-169).
 - **What a window sends is cut one past its limit**, so that the client refuses it and shows it as refused. An image is at most 25 MB there; the server has its own limit.
 - **React Native keeps a message under its ID and a hash of its content**, because `ReactNativeStore` writes an item once, and a message that waits changes.
-- **The browser entry is 14.7 KB, under a limit of 15** (ruling R31). 12 is out of reach without losing a function: by share of the minified code, the client is about 10.4 KB, the shared
-  identity with its SHA-256 and UUIDs about 2.4, the context and the health probe about 0.8, and the storage, locks and channel about 1.1.
+- **The browser entry is 15.2 KB, under a limit of 16** (ruling R34, after the 15 of R31). 12 is out of reach without losing a function: by share of the minified code, the client is about 10.6 KB, the shared
+  identity with its SHA-256 and UUIDs about 2.6, the context and the health probe about 0.8, and the storage, locks and channel about 1.1.

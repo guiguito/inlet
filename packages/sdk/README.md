@@ -950,7 +950,7 @@ keeps sending. An event the server answered, accepted or refused, is never sent 
 first, and keeps nothing running after it, so a command-line tool can end with
 `await analytics.close()` and exit at once.
 
-**Size.** `inlet-sdk/analytics/browser` is 15.0 KB minified and gzipped, the event rules
+**Size.** `inlet-sdk/analytics/browser` is 15.5 KB minified and gzipped, the event rules
 included. The build fails past 20 KB.
 
 ## Analytics options
@@ -1480,7 +1480,7 @@ export function useConversation(id: string) {
 | `inlet-sdk/support/react-native` | React Native 0.74 or later | The AsyncStorage-compatible store you give it |
 | `inlet-sdk/support` | Any other runtime with `fetch` | Memory, or the `store` you give it |
 
-**The browser entry is 14.7 KB minified and gzipped**, and the build fails past 15 KB. The module asks for
+**The browser entry is 15.2 KB minified and gzipped**, and the build fails past 16 KB. The module asks for
 nothing until the person writes, or until you subscribe or call `refresh` for somebody who has written or
 is signed in. It then asks every 5 seconds for a conversation that is shown and every 60 for the list, and not
 at all in the background.
