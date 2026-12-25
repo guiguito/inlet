@@ -8162,3 +8162,19 @@ touch it.
   become visible after it was announced, and a read in between would otherwise hold the old state without end.
 - **The list holds the latest 200 conversations**, without pages. Every client answer is `no-store`, because one address
   answers each person differently.
+
+### 38.7 Images
+
+- **A file is marked as kept when it is uploaded**, not when it is sent, as Feedback does. It is stored pending, its row
+  is written, then it is marked. Sending a message then touches no storage while it holds its conversation, and what is
+  never sent is `pruneUploads`' to delete. The storage's own rule takes what failed before the row.
+- **One owner column.** `owner_key` is the `authorKey` of a person, or `m:` and the user ID of a member. Every question
+  asks for the database too, because one user ID may be known in several.
+- **Claiming moves every image of the device**, also when it has no conversation: the first one is uploaded before it.
+- **The images of a message are a set**, shown in the order they were uploaded. The hash of SU-037 sorts their IDs, and
+  the repeat is found before anything is bound, so it never meets images that are bound already.
+- **A device is deleted after a day only if nobody claimed it, it is in no conversation, and no image of its waits.** It
+  is locked, then asked again: a first conversation may be opened between the two.
+- **`Cache-Control: private` on an image, `no-store` on its refusal.** The file is named by its ID in the header, and by
+  the name the person gave in the entry.
+- **A database deleted while a request waits for it** refuses the request, where it answered 500.

@@ -2,7 +2,7 @@ import { and, asc, desc, eq, gt, isNull, lte, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { ANALYTICS_LIMITS, ANALYTICS_PLATFORMS, canonicalLocale, CONFIG_ATTRIBUTE_KEY_PATTERN, CONFIG_CONTEXT_LIMITS, identityUuidSchema, isId, isPlaceholderUserId, sanitizeText } from '@inlet/shared';
 import { emailAddressSchema, normalizeAddress } from '@inlet/shared/email';
-import { clientState, subjectFrom, SUPPORT_LIMITS, type ClientConversation, type ClientEntry, type ClientList, type ClientRead, type NotModified } from '@inlet/shared/support-core';
+import { clientState, subjectFrom, SUPPORT_LIMITS, type ClientAttachment, type ClientConversation, type ClientEntry, type ClientList, type ClientRead, type NotModified } from '@inlet/shared/support-core';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
 import { supportConversations, supportDevices, supportEntries, supportParticipants, type SupportConversationRow, type SupportEntryRow, type SupportParticipantRow } from '../../db/schema.js';
@@ -67,6 +67,7 @@ export const openingBodySchema = z.strictObject({
     .describe('SU-035: claimed, and gives access to nothing. Dropped when a user token is sent.'),
   sessionId: identityUuidSchema.nullish(),
   installationId: identityUuidSchema.nullish(),
+  attachmentIds: z.array(z.string().max(64)).max(SUPPORT_LIMITS.imagesPerMessage).nullish().describe('SU-036: images uploaded within the hour by the same person.'),
 });
 /** What section 9.1 takes on opening only is an unknown field afterwards. */
 export const messageBodySchema = openingBodySchema.omit({ subject: true, email: true, name: true });
@@ -91,7 +92,7 @@ const notFound = () => apiError('conversation_not_found', 'That conversation doe
 const isConversationId = (id: string) => id.length <= 64 && isId('conversation', id);
 
 /** A requester is theirs by its device, or by a user ID that was proven: never by one that is claimed (SU-035). */
-const isOwn = (owner: Owner) =>
+export const isOwn = (owner: Owner) =>
   and(eq(p.supportDatabaseId, owner.databaseId), eq(p.isRequester, true), owner.kind === 'device' ? eq(p.deviceId, owner.id) : and(eq(p.userId, owner.id), eq(p.userIdVerified, true)));
 
 const seenColumns = {
@@ -105,8 +106,11 @@ const seenColumns = {
   authorName: e.authorName,
   authorKey: e.authorKey,
   clientMessageId: e.clientMessageId,
+  // Null for none: with a value here, the entry of a left join would never be absent. The column is
+  // spelled out, since a query of one table names its columns alone, and `id` would be the image's.
+  attachments: sql<ClientAttachment[] | null>`(select json_agg(json_build_object('id', a.id, 'name', a.name, 'width', a.width, 'height', a.height) order by a.created_at, a.id) from support_attachments a where a.entry_id = support_entries.id)`,
 };
-type Seen = Pick<SupportEntryRow, keyof typeof seenColumns>;
+type Seen = Pick<SupportEntryRow, Exclude<keyof typeof seenColumns, 'attachments'>> & { attachments: ClientAttachment[] | null };
 
 function clientEntry(row: Seen, owner: Owner): ClientEntry {
   const reply = row.kind === 'reply';
@@ -121,7 +125,7 @@ function clientEntry(row: Seen, owner: Owner): ClientEntry {
     author: reply ? (row.authorName ?? 'Support') : null,
     // Theirs only: a key's own idempotency key is the team's.
     messageId: row.authorKey === authorKey(owner) ? row.clientMessageId : null,
-    attachments: [],
+    attachments: row.attachments ?? [],
   };
 }
 
@@ -242,10 +246,11 @@ const lockMessage = (tx: Db, databaseId: string, messageId: string) => tx.execut
 /**
  * SU-037: what makes a repeat the same message. The context, the attributes and the IDs are left out: a
  * repeat may come from a later run of the application, or after signing in. So is the conversation it
- * was sent to, which may have been merged into another since.
+ * was sent to, which may have been merged into another since. The images are a set: they are shown in the
+ * order they were uploaded.
  */
 const contentOf = (body: ClientMessageBody, opening: boolean) =>
-  payloadHash({ opening, text: body.text, subject: body.subject ?? null, email: body.email ?? null, name: body.name ?? null });
+  payloadHash({ opening, text: body.text, subject: body.subject ?? null, email: body.email ?? null, name: body.name ?? null, attachmentIds: [...new Set(body.attachmentIds)].sort() });
 
 /** The first result of a message this owner sent already, or null. */
 async function repeated(tx: Db, owner: Owner, now: number, messageId: string, hash: string): Promise<{ conversation: ClientConversation; entry: ClientEntry } | null> {
@@ -298,7 +303,7 @@ function said({ user }: SupportProof, body: ClientMessageBody): Requester {
   };
 }
 
-/** A conversation and the message it begins with. */
+/** A conversation and the message it begins with. Returns its ID. */
 async function begin(ctx: AppContext, tx: Db, owner: Owner, body: ClientMessageBody, hash: string, requester: Requester, earlier?: SupportConversationRow) {
   const { limits } = ctx.env;
   const opened = await createConversation(tx, owner.databaseId, {
@@ -312,8 +317,8 @@ async function begin(ctx: AppContext, tx: Db, owner: Owner, body: ClientMessageB
     requester,
     limit: limits.supportConversationsMax,
   });
-  const entry = await write(ctx, tx, opened.conversation, opened.requester, owner, body, hash);
-  return { conversationId: opened.conversation.id, entry };
+  await write(ctx, tx, opened.conversation, opened.requester, owner, body, hash);
+  return opened.conversation.id;
 }
 
 const write = (ctx: AppContext, tx: Db, conversation: SupportConversationRow, requester: SupportParticipantRow, owner: Owner, body: ClientMessageBody, hash: string) =>
@@ -322,8 +327,15 @@ const write = (ctx: AppContext, tx: Db, conversation: SupportConversationRow, re
     participantId: requester.id,
     text: body.text,
     sent: { authorKey: authorKey(owner), clientMessageId: body.messageId, clientPayloadHash: hash },
+    attachments: { ownerKey: authorKey(owner), ids: body.attachmentIds ?? [] },
     limit: ctx.env.limits.supportEntriesMax,
   });
+
+/** The conversation after a message was written to it, under its lock: that message is the last entry the person sees. */
+async function written(tx: Db, owner: Owner, now: number, conversationId: string): Promise<{ conversation: ClientConversation; entry: ClientEntry }> {
+  const { conversation } = await viewOf(tx, owner, now, conversationId);
+  return { conversation, entry: conversation.lastEntry! };
+}
 
 /** SU-030, SU-031. The one thing the key alone does, and then the answer holds the secret of the device it made. */
 export async function openConversation(ctx: AppContext, proof: SupportProof, body: ClientMessageBody): Promise<{ conversation: ClientConversation; entry: ClientEntry; participantSecret: string | null }> {
@@ -359,9 +371,8 @@ export async function openConversation(ctx: AppContext, proof: SupportProof, bod
         owner = deviceOwner(databaseId, device.id);
         participantSecret = device.secret;
       }
-      const { conversationId, entry } = await begin(ctx, tx, owner, body, hash, { ...said(proof, body), deviceId: owner.kind === 'device' ? owner.id : null });
-      const { conversation } = await viewOf(tx, owner, now, conversationId);
-      return { conversation, entry: clientEntry(entry, owner), participantSecret };
+      const conversationId = await begin(ctx, tx, owner, body, hash, { ...said(proof, body), deviceId: owner.kind === 'device' ? owner.id : null });
+      return { ...(await written(tx, owner, now, conversationId)), participantSecret };
     });
   } finally {
     for (const id of touched) personSees(owners, id);
@@ -407,10 +418,10 @@ export async function sendMessage(ctx: AppContext, proof: SupportProof, conversa
       if (closed(conversation, now) || conversation.lastPosition >= ctx.env.limits.supportEntriesMax) {
         const { deviceId, userId, userIdVerified, email, emailCertainty, name, installationId, sessionId } = requester;
         const next = await begin(ctx, tx, owner, body, hash, { deviceId, userId, userIdVerified, email, emailCertainty, name, installationId, sessionId, ...news }, conversation);
-        return { conversation: (await viewOf(tx, owner, now, next.conversationId)).conversation, entry: clientEntry(next.entry, owner), continues: conversation.id };
+        return { ...(await written(tx, owner, now, next)), continues: conversation.id };
       }
 
-      const entry = await write(ctx, tx, conversation, requester, owner, body, hash);
+      await write(ctx, tx, conversation, requester, owner, body, hash);
       await applyCause(tx, conversation, 'person_message', { kind: 'person', participantId: requester.id });
       if (Object.keys(news).length > 0) await tx.update(p).set(news).where(eq(p.id, requester.id));
       const latest = {
@@ -418,7 +429,7 @@ export async function sendMessage(ctx: AppContext, proof: SupportProof, conversa
         ...(body.attributes ? { attributes: body.attributes } : {}),
       };
       if (Object.keys(latest).length > 0) await tx.update(c).set(latest).where(eq(c.id, conversation.id));
-      return { conversation: (await viewOf(tx, owner, now, conversation.id)).conversation, entry: clientEntry(entry, owner), continues: null };
+      return { ...(await written(tx, owner, now, conversation.id)), continues: null };
     });
   } finally {
     for (const id of touched) personSees([owner], id);

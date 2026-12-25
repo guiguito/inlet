@@ -248,6 +248,9 @@ describe('cross-origin collection', () => {
       [`${base}/client/conversations/cnv_x`, 'GET'],
       [`${base}/client/conversations/cnv_x/messages`, 'POST'],
       [`${base}/client/conversations/cnv_x/read`, 'POST'],
+      [`${base}/client/uploads`, 'POST'],
+      [`${base}/client/uploads/sat_x`, 'DELETE'],
+      [`${base}/client/attachments/sat_x`, 'GET'],
     ];
     for (const [url, method] of routes) {
       const open = await preflight(url, method, 'authorization,content-type,inlet-participant,inlet-user-token');
@@ -263,6 +266,11 @@ describe('cross-origin collection', () => {
       [`${base}/client/conversations`, 'DELETE'],
       [`${base}/client/conversations/cnv_x`, 'POST'],
       [`${base}/client/conversations/cnv_x/messages`, 'GET'],
+      [`${base}/client/uploads`, 'GET'],
+      [`${base}/client/uploads/sat_x`, 'GET'],
+      [`${base}/client/attachments/sat_x`, 'DELETE'],
+      [`${base}/client/attachments`, 'GET'],
+      [`${base}/uploads`, 'POST'],
       [`${base}/client`, 'GET'],
       [base, 'GET'],
       [base, 'DELETE'],

@@ -6,6 +6,7 @@ import { personSees, type Owner } from '../../src/services/support/live.js';
 import { lockConversation } from '../../src/services/support/timeline.js';
 import { asAdmin, createCredential, createProject, withKey } from './api.js';
 import type { Harness } from './harness.js';
+import { png } from './images.js';
 
 /** A support database as an application sees it (Customer Support 7.1): a publishable key, and proofs. */
 
@@ -22,12 +23,19 @@ export async function setupSupport(h: Harness) {
   const base = `/v1/support-databases/${databaseId}`;
 
   /** A client route, with the publishable key and the proof given. */
-  const client = (method: 'GET' | 'POST', path: string, body?: unknown, proof: Proof = {}, headers: Record<string, string> = {}) =>
+  const client = (method: 'GET' | 'POST' | 'DELETE', path: string, body?: unknown, proof: Proof = {}, headers: Record<string, string> = {}) =>
     withKey(h.app, key, method, `${base}/client${path}`, body, {
       ...(proof.secret === undefined ? {} : { 'inlet-participant': proof.secret }),
       ...(proof.token === undefined ? {} : { 'inlet-user-token': proof.token }),
       ...headers,
     });
+  /** An image, as a browser's form sends it. */
+  const upload = async (file: Buffer, proof: Proof = {}, name = 'screenshot.png', type = 'image/png') => {
+    const form = new FormData();
+    form.append('file', new Blob([new Uint8Array(file)], { type }), name);
+    const sent = new Response(form);
+    return client('POST', '/uploads', Buffer.from(await sent.arrayBuffer()), proof, { 'content-type': sent.headers.get('content-type')! });
+  };
   /** What the integrator's backend obtains. */
   const token = async (userId: string, over: Record<string, unknown> = {}): Promise<string> => (await withKey(h.app, secretKey, 'POST', `/v1/projects/${projectId}/user-tokens`, { userId, ...over })).json().token;
   const openAs = async (proof: Proof = {}, body: Record<string, unknown> = message()): Promise<Opened> => {
@@ -43,7 +51,7 @@ export async function setupSupport(h: Harness) {
       personSees([owner], conversationId);
     }
   };
-  return { projectId, databaseId, base, key, secretKey, client, token, openAs, asTeam };
+  return { projectId, databaseId, base, key, secretKey, client, upload, token, openAs, asTeam };
 }
 
 export type SupportSetup = Awaited<ReturnType<typeof setupSupport>>;
@@ -53,16 +61,21 @@ export type SupportSetup = Awaited<ReturnType<typeof setupSupport>>;
  * included. A piece that adds something of the team's fills it in the conversation before, and
  * expects none of its texts and IDs here. A client route added later is added here.
  */
-export async function everyClientAnswer({ client }: SupportSetup, proof: Proof, conversationId: string): Promise<string[]> {
+export async function everyClientAnswer({ client, upload }: SupportSetup, proof: Proof, conversationId: string): Promise<string[]> {
   const one = `/conversations/${conversationId}`;
   const list = await client('GET', '/conversations', undefined, proof);
   const read = await client('GET', one, undefined, proof);
+  const image = await upload(await png(), proof);
+  const unused = await upload(await png(), proof);
   const answers = [
     list,
     read,
+    image,
+    await client('DELETE', `/uploads/${unused.json().attachment.id}`, undefined, proof),
     await client('GET', `/conversations?cursor=${list.json().cursor}`, undefined, proof),
     await client('GET', `${one}?cursor=${read.json().cursor}`, undefined, proof),
-    await client('POST', `${one}/messages`, message('Anyone?'), proof),
+    await client('POST', `${one}/messages`, message('Anyone?', { attachmentIds: [image.json().attachment.id] }), proof),
+    await client('GET', `/attachments/${image.json().attachment.id}`, undefined, proof),
     await client('POST', `${one}/read`, { position: 1 }, proof),
     await client('POST', '/conversations', message('Something else'), proof),
     await client('GET', one, undefined, proof),

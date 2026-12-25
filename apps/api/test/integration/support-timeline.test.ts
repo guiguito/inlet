@@ -41,6 +41,11 @@ describe('the timeline of a conversation', () => {
   const append = (id: string, entry: NewEntry) => locked(id, (tx, conversation) => appendEntry(tx, conversation, entry));
   const read = async (id: string) => (await h.ctx.db.select().from(supportConversations).where(eq(supportConversations.id, id)))[0]!;
   const entries = (id: string) => h.ctx.db.select(supportEntryColumns).from(supportEntries).where(eq(supportEntries.conversationId, id)).orderBy(asc(supportEntries.position));
+  /** Another database of the same project. */
+  const otherDatabase = async (): Promise<string> => {
+    const { projectId } = (await asAdmin(h, 'GET', base)).json();
+    return (await asAdmin(h, 'POST', `/v1/projects/${projectId}/support-databases`, { name: 'Other' })).json().id;
+  };
   const upTo = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
   const code = (work: Promise<unknown>) => work.then(() => 'no error', (error: { code?: string }) => error.code);
 
@@ -96,7 +101,9 @@ describe('the timeline of a conversation', () => {
   describe('the lock', () => {
     it('finds a conversation in its own database only', async () => {
       const { id } = await open();
-      expect(await code(inTx((tx) => lockConversation(tx, 'sup_other', id)))).toBe('conversation_not_found');
+      const other = await otherDatabase();
+      expect(await code(inTx((tx) => lockConversation(tx, other, id)))).toBe('conversation_not_found');
+      expect(await code(inTx((tx) => lockConversation(tx, 'sup_none', id)))).toBe('support_database_not_found');
       expect(await code(inTx((tx) => lockConversation(tx, databaseId, 'cnv_none')))).toBe('conversation_not_found');
     });
 
@@ -136,7 +143,8 @@ describe('the timeline of a conversation', () => {
       expect(await pair(c.id, a.id)).toEqual([c.id, b.id]);
       expect(await pair(a.id, b.id)).toEqual([b.id, b.id]);
       expect(await code(pair(a.id, 'cnv_none'))).toBe('conversation_not_found');
-      expect(await code(inTx((tx) => lockForMerge(tx, 'sup_other', a.id, c.id)))).toBe('conversation_not_found');
+      const other = await otherDatabase();
+      expect(await code(inTx((tx) => lockForMerge(tx, other, a.id, c.id)))).toBe('conversation_not_found');
     });
 
     it('lets two merges that meet through a link follow one another', async () => {

@@ -94,7 +94,7 @@ Recorded in `docs/DECISIONS.md` section 38 by the task that carries them out. An
 | 4 | States, limits, Markdown | — | Built |
 | 5 | The timeline and remembered answers | 2, 4 | Built |
 | 6 | Client routes and proofs | 3, 5 | Built |
-| 7 | Images | 6 | |
+| 7 | Images | 6 | Built |
 | 8 | Limits, holding, blocks | 6, 7 | |
 | 9 | Replies, notes, drafts | 5, 7 | |
 | 10 | Changing a conversation | 9 | |
@@ -490,16 +490,16 @@ In `cors.test.ts`: the seven routes answer a preflight for their own method with
 
 **Files:**
 - Create: `services/support/uploads.ts`
-- Modify: `schema-support.ts` (`support_attachments`: `id`, `entry_id` null until used, `owner_key` or `user_id`, `name`, `declared_type`, `stored_type`, `bytes`, `width`, `height`, `storage_key`, `created_at`), `routes/support/client.ts`, `timeline.ts` (binding in `appendEntry`)
+- Modify: `schema-support.ts` (`support_attachments`: `id`, `entry_id` null until used, `owner_key` (of a member: `m:<user ID>`), `name`, `declared_type`, `stored_type`, `bytes`, `width`, `height`, `storage_key`, `created_at`), `routes/support/client.ts`, `timeline.ts` (binding in `appendEntry`)
 - Test: `apps/api/test/integration/support-uploads.test.ts`
 
 **Interfaces:**
 - Consumes: `processScreenshot`, `Storage.keyFor`, `putPending`, `ctx.scanner.scan`, `enqueuePurge`, `readUpload`.
-- Produces: `uploadForPerson(ctx, proof, file, name): Promise<{attachment: ClientAttachment; participantSecret: string | null}>`; `uploadForTeam(ctx, access, userId, file, name)`; `discardUpload(ctx, ownerKey, id)`; `bindAttachments(tx, entry, ownerKey, ids: string[]): Promise<void>`; `pruneUploads(ctx, now): Promise<number>`; `attachmentFor(ctx, reader: {proof} | {principal}, id)`.
+- Produces: `uploadForPerson(ctx, proof, file, name, declaredType): Promise<{attachment: ClientAttachment; participantSecret: string | null}>`; `uploadForTeam(ctx, access, userId, file, name): Promise<ClientAttachment>`; `discardUpload(ctx, databaseId, ownerKey, id)`; `attachments: { ownerKey, ids }` of `appendEntry`, which binds them; `pruneUploads(ctx, now): Promise<number>`; `attachmentFor(ctx, reader: {proof} | {principal}, id)`.
 
-- [ ] **Step 1: Write the failing tests:** a PNG with EXIF comes back re-encoded without it; a PDF is refused with the code feedback uploads use; a first upload without a proof returns a secret, and the message that follows uses it; an upload is bound by its owner only, once, within the hour (`attachment_not_found` otherwise) and a sixth is refused; the requester downloads an image of their message and of a released reply, and gets `attachment_not_found` for one of a note, of an unreleased reply and of another person; answers carry `nosniff` and `Content-Disposition: attachment`; `pruneUploads` two hours later removes the row and queues the object, and a day later removes a device with no conversation; a claim moves `owner_key` with the device.
-- [ ] **Step 2: Run it.** Expected: FAIL. **Step 3: Implement**, regenerate `0001`. **Step 4: Run it.** Expected: PASS.
-- [ ] **Step 5: Commit** `Images in conversations`.
+- [x] **Step 1: Write the failing tests:** a PNG with EXIF comes back re-encoded without it; a PDF is refused with the code feedback uploads use; a first upload without a proof returns a secret, and the message that follows uses it; an upload is bound by its owner only, once, within the hour (`attachment_not_found` otherwise) and a sixth is refused; the requester downloads an image of their message and of a released reply, and gets `attachment_not_found` for one of a note, of an unreleased reply and of another person; answers carry `nosniff` and `Content-Disposition: attachment`; `pruneUploads` two hours later removes the row and queues the object, and a day later removes a device with no conversation; a claim moves `owner_key` with the device.
+- [x] **Step 2: Run it.** Expected: FAIL. **Step 3: Implement**, regenerate `0001`. **Step 4: Run it.** Expected: PASS.
+- [x] **Step 5: Commit** `Images in conversations`.
 
 ### Task 8: Limits, holding, blocks
 
@@ -863,7 +863,6 @@ What later stages stand on. Each task adds what it leaves: modules, functions, t
 - A column that `0001` adds to a table that existed before Email belongs in the list `contents()` of `upgrade-to-email.test.ts` leaves out, or that test fails.
 - `npm run test:integration -w @inlet/api -- <file>` runs the whole suite (the filters are OR). For one file: `npx vitest run <file>` in `apps/api`.
 - **The support database (Task 2, DECISIONS 38.2).** Tables go in `db/schema-support.ts`, and in `TABLES` of the test harness. `requireSupportDatabase` and `requireClientSupportDatabase` answer the whole row, `secret` included: present field by field. The retention in force is `effectiveSupportRetention`, never the column.
-- `supportDeletionImpact` counts conversations; its attachments are 0 until Task 7. `deleteSupportDatabase`, and `deleteProject` in `services/projects.ts`, must enqueue the storage keys in their transaction once there are files.
 - The activity is written (`recordSupportActivity`, kinds in `SUPPORT_ACTIVITY_KINDS`) and has no route to read it yet.
 - `DELETE /v1/support-databases/{id}` takes `{ "confirm": "<exact name>" }` in its body, which the other types do not ask over HTTP.
 - `keyReplyName` may be null while key replies are on: whoever shows a key's reply needs a fallback (SU-083 says "Support").
@@ -881,13 +880,19 @@ What later stages stand on. Each task adds what it leaves: modules, functions, t
 - One transaction locks one conversation, or the two of a merge: a bulk action, a retention batch or an erasure takes one transaction for each. One that opens a conversation locks no existing one afterwards; to lock, then open (SU-013), is fine.
 - A new activity kind goes in `ConversationActivityKind`. Activities are never refused for the entries limit. Select `supportEntryColumns`, never `supportEntries`: the row holds its search index.
 - **Remembered answers.** Call `personSees` in a `finally` around the transaction, never inside it, with every owner who can read the conversation. An answer is believed for ten minutes at most, which covers what changes with time alone (the 30 days of SU-013).
-- **The client routes (Task 6, DECISIONS 38.6).** `proofOf` says who asks; `proof.owner` is null for the key alone, and `proof.deviceId` is set whenever a secret came, also with a token. A new client route goes in `routes/support/client.ts` (its hook sets `no-store`, its error handler makes `unknown_field`), takes `config: { rateLimit: false }`, and has its line in `CROSS_ORIGIN_BY_METHOD`, in `cors.test.ts` and in `everyClientAnswer`. Only the five routes that exist are open: Task 7 adds those of the images.
+- **The client routes (Task 6, DECISIONS 38.6).** `proofOf` says who asks; `proof.owner` is null for the key alone, and `proof.deviceId` is set whenever a secret came, also with a token. A new client route goes in `routes/support/client.ts` (its hook sets `no-store`, its error handler makes `unknown_field`), takes `config: { rateLimit: false }`, and has its line in `CROSS_ORIGIN_BY_METHOD`, in `cors.test.ts` and in `everyClientAnswer`. Rating (stage D) is not open yet.
 - Whoever changes what a client sees goes through `requesterOf` or `lockOwn` first: ownership is asked before the lock, and again after it. A write by a device calls `holdDevice` before it locks a conversation.
 - `everyClientAnswer` of `test/setup/support.ts` calls every client route as the owner. Tasks 10 and 13 add tags, a draft and a proposal to the conversation of the SU-039 test, and their texts and IDs to its `hidden` list. `asTeam` there writes as the team does.
 - A setting or a deletion calls `forgetSupportDatabase`, which forgets the answers too. A block (Task 8) calls `forgetDevice` and `personSees`, and sets `canWrite` and `writable`, which are of the owner. A conversation that `sendMessage` opens because the earlier one was closed or full counts as an opening for its limits.
-- The body of `/messages` refuses `subject`, `email` and `name`, taken on opening only: the SDK (Task 17) must not send them there. Task 7 adds `attachmentIds` to `openingBodySchema` and to `contentOf`. A device that never used its secret is one whose answer was lost: an upload that makes a device must not set `last_used_at`.
+- The body of `/messages` refuses `subject`, `email` and `name`, taken on opening only: the SDK (Task 17) must not send them there. A device that never used its secret is one whose answer was lost: an upload that makes a device must not set `last_used_at`.
 - **What the person sees during a reply's ten seconds (Task 9).** `clientState` reads `state`, so a conversation set to `waiting` when the reply is sent says `answered` before the reply can be read, and `open` again if it is taken back. Task 9 must show the state from before while a reply waits.
 - **A merge (Task 10)** leaves one requester on the target, sets its `client_epoch` to one more than the higher of the two (a cursor of the source must not be read as one of the target), brings `read_client_position` to the new numbering, and calls `personSees` for both conversations.
 - **Deleting (Tasks 10 and 15).** A merged row is never deleted for itself: it goes with the conversation at the end of its chain. `lockConversation` of a merged ID returns that end, so never delete what it returned without comparing IDs.
 - **Whoever deletes conversations takes `shareDatabase`, then `lockWholeConversations(tx, databaseId)`, before it locks one** (Tasks 10 and 15): the cascade meets participants and entries in its own order, and a claim of the same conversations would wait for it while it waits for the claim. `lockForMerge` takes both already.
 - Attaching a conversation to a verified user ID (stage C) clears the participant's `device_id`, as a claim does. Otherwise the device's next message, with a claimed ID, would replace the proven one.
+- **Images (Task 7, DECISIONS 38.7).** `appendEntry` takes `attachments: { ownerKey, ids }` and refuses the whole entry with `attachment_not_found`. How many is the caller's to check (`imagesPerMessage`, `imagesPerReply`, and the 10 MB of SU-081). A member's owner key is `memberKey(userId)` of `uploads.ts`. Both calls of `uploadForTeam` and `appendEntry` must name the same person: one member cannot send what another uploaded.
+- The team's upload and download routes are Task 9's and 11's. `attachmentFor(ctx, { principal }, id)` checks the role and answers `attachment_not_found` for everything else; compare `supportDatabaseId` with the one of the path. Copy the headers of the client's route.
+- **Whoever deletes an entry or a conversation queues its files first, in the same transaction** (Tasks 9, 10 and 15): the rows go by cascade and nothing would know their keys. `purgeSupportFiles` does it for whole databases. Taking a reply back (SU-082) keeps its images only if `entry_id` is set to null, and `created_at` anew, before the entry is deleted: an upload is usable for an hour.
+- `pruneUploads(ctx, new Date(ctx.now()))` has no caller until Task 8's worker. It deletes an unclaimed device of more than a day that is in no conversation, also one whose conversations were deleted since: its secret is then `participant_invalid`. A block on a device (Task 8) must not count on its row. A merge (Task 10) must leave the device of the source a participant somewhere.
+- `shareDatabase` refuses when the database is gone, with `support_database_not_found`; the error handler of the client routes makes it `support_database_inaccessible`.
+- The limits of uploads (Task 8) go between `proofOf` and `readUpload` in the route, before the image is read or decoded.

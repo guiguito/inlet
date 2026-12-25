@@ -23,6 +23,7 @@ import { forgetTrackedLinks } from './email/tracked-links.js';
 import { assertNoEmailSendingInProgress } from './email/sendings.js';
 import { countProjectAdmins, type Principal } from './access.js';
 import { forgetSupportDatabase } from './support/proof.js';
+import { purgeSupportFiles } from './support/uploads.js';
 
 /**
  * Projects and feedback databases (FR-010 to FR-027).
@@ -160,6 +161,7 @@ export async function deleteProject(
     // database; then the storage keys and the rows a worker removes.
     await recordEmailRemoval(tx, sql`select id from email_databases where project_id = ${projectId}`);
     await assertNoEmailSendingInProgress(tx, sql`select id from email_databases where project_id = ${projectId}`);
+    await purgeSupportFiles(tx, sql`select id from support_databases where project_id = ${projectId}`);
     const deleted = await tx
       .delete(projects)
       .where(eq(projects.id, projectId))

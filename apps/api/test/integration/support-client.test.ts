@@ -101,7 +101,7 @@ describe('the client routes of a support database', () => {
         expect([answer.statusCode, errorCode(answer), answer.json().error.details[0].path]).toEqual([400, 'unknown_field', path]);
       };
       await refused(message('Hello', { page: 'https://example.com/a' }), 'page');
-      await refused(message('Hello', { attachmentIds: [] }), 'attachmentIds');
+      await refused(message('Hello', { attachments: [] }), 'attachments');
       await refused(message('Hello', { context: { country: 'FR' } }), 'context.country');
       await refused(message('Hello', { context: { os: { name: 'iOS', arch: 'arm64' } } }), 'context.os.arch');
       const { conversation, participantSecret } = await s.openAs();
@@ -650,7 +650,7 @@ describe('what the client routes keep and log (SU-042, FD-036)', () => {
     const text = lines.join('');
     for (const hidden of [secret, token, id, 'person-42', 'Private words', 'More words', 'Spy/9.9', '198.51.100.23', 'example.com', s.key, '0.1.zzz']) expect(text).not.toContain(hidden);
     expect(lines.map((line) => (JSON.parse(line) as { req?: object }).req)).toContainEqual({ method: 'GET', route: '/v1/support-databases/:databaseId/client/conversations/:conversationId' });
-    const tables = ['support_databases', 'support_devices', 'support_conversations', 'support_participants', 'support_entries', 'support_activity'];
+    const tables = ['support_databases', 'support_devices', 'support_conversations', 'support_participants', 'support_entries', 'support_attachments', 'support_activity'];
     const stored = JSON.stringify(await Promise.all(tables.map(async (table) => (await h.ctx.db.execute(sql.raw(`select * from ${table}`))).rows)));
     expect(stored).toContain('More words');
     for (const hidden of ['Spy/9.9', '198.51.100.23', 'example.com', secret, token]) expect(stored).not.toContain(hidden);

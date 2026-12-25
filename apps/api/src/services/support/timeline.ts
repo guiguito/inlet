@@ -1,9 +1,10 @@
-import { and, eq, inArray, isNull, lte, sql, type SQL } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNull, lte, sql, type SQL } from 'drizzle-orm';
 import type { PgUpdateSetSource } from 'drizzle-orm/pg-core';
 import { newId } from '@inlet/shared';
 import { nextState, type SupportCause } from '@inlet/shared/support-core';
 import type { Db } from '../../db/index.js';
 import {
+  supportAttachments,
   supportConversations,
   supportDatabases,
   supportEntries,
@@ -59,14 +60,22 @@ type Sent = { authorKey: string; clientMessageId: string; clientPayloadHash: str
 type TeamAuthor = Extract<Actor, { kind: 'user' | 'key' }>;
 type TeamText = { author: TeamAuthor; authorName?: string | null; text: string; markdown: string; preparedByCredentialId?: string | null; sent?: Sent };
 
+/** Images uploaded before, and as whom (`support_attachments.owner_key`). How many is the caller's to check. */
+type Attached = { ownerKey: string; ids: string[] };
+
 /** What `appendEntry` takes. An activity is written by `appendActivity`, and carries no text. `limit` is `limits.supportEntriesMax`. */
-export type NewEntry = { limit: number } & (
+export type NewEntry = { limit: number; attachments?: Attached } & (
   | { kind: 'message'; participantId: string; authorName?: string | null; text: string; sent?: Sent }
   | (TeamText & { kind: 'reply'; leavesAt: Date; undo?: Record<string, unknown> | null })
   | (TeamText & { kind: 'note' })
 );
 
 const notFound = () => apiError('conversation_not_found', 'That conversation does not exist.');
+const databaseNotFound = () => apiError('support_database_not_found', 'That support database does not exist.');
+/** One answer for an image that does not exist, is not theirs, was sent already or waited too long. */
+export const attachmentNotFound = () => apiError('attachment_not_found', 'That image does not exist, or can no longer be used.');
+/** Section 7.1: how long an uploaded image waits for its message. */
+export const UPLOAD_USABLE_MS = 3_600_000;
 
 /**
  * SU-010. The number is taken under the database's row lock, so it has no gap: one opening at a time
@@ -82,7 +91,7 @@ export async function createConversation(
     .set({ nextNumber: sql`${supportDatabases.nextNumber} + 1` })
     .where(eq(supportDatabases.id, databaseId))
     .returning({ nextNumber: supportDatabases.nextNumber });
-  if (!database) throw apiError('support_database_not_found', 'That support database does not exist.');
+  if (!database) throw databaseNotFound();
   const number = database.nextNumber - 1;
 
   // SU-005, SU-041: what is filtered neither meets the limit nor counts toward it. The number bounds the
@@ -120,8 +129,15 @@ export async function createConversation(
   return { conversation: conversation!, requester: participant! };
 }
 
-/** What nobody deletes the database under, and what an entry's foreign key asks for again. */
-export const shareDatabase = (tx: Db, databaseId: string) => tx.execute(sql`select id from support_databases where id = ${databaseId} for key share`);
+/**
+ * What nobody deletes the database under, and what an entry's foreign key asks for again. It may have
+ * waited for that deletion, and then there is nothing to write to. The client routes give the refusal
+ * their own code (routes/support/client.ts).
+ */
+export async function shareDatabase(tx: Db, databaseId: string): Promise<void> {
+  const { rows } = await tx.execute(sql`select id from support_databases where id = ${databaseId} for key share`);
+  if (rows.length === 0) throw databaseNotFound();
+}
 
 /**
  * One merge, claim or deletion of conversations at a time per database, until its transaction ends.
@@ -231,6 +247,25 @@ async function write(tx: Db, conversation: SupportConversationRow, entry: EntryV
   return row!;
 }
 
+/**
+ * SU-036: gives an entry the images its author uploaded, each once and within the hour, or refuses the
+ * whole entry. Locked in the order of their IDs: two entries that name the same ones would wait for each
+ * other. Nothing of the storage is touched: the file is kept since it was uploaded (uploads.ts).
+ */
+async function bindAttachments(tx: Db, entry: SupportEntryRow, { ownerKey, ids }: Attached): Promise<void> {
+  const wanted = [...new Set(ids)];
+  if (wanted.length === 0) return;
+  const a = supportAttachments;
+  const held = await tx
+    .select({ id: a.id })
+    .from(a)
+    .where(and(inArray(a.id, wanted), eq(a.supportDatabaseId, entry.supportDatabaseId), eq(a.ownerKey, ownerKey), isNull(a.entryId), gt(a.createdAt, new Date(Date.now() - UPLOAD_USABLE_MS))))
+    .orderBy(a.id)
+    .for('update');
+  if (held.length < wanted.length) throw attachmentNotFound();
+  await tx.update(a).set({ entryId: entry.id }).where(inArray(a.id, wanted));
+}
+
 const authorOf = (actor: Actor) => ({
   participantId: actor.kind === 'person' ? actor.participantId : null,
   userId: actor.kind === 'user' ? actor.id : null,
@@ -246,7 +281,7 @@ const authorOf = (actor: Actor) => ({
  * state is the caller's, by `applyCause(…, 'person_message', …)`, because of the 30 days of SU-013.
  * A reply changes nothing here but the timeline: it ends the wait where it is sent (SU-082).
  */
-export async function appendEntry(tx: Db, conversation: SupportConversationRow, { limit, ...entry }: NewEntry): Promise<SupportEntryRow> {
+export async function appendEntry(tx: Db, conversation: SupportConversationRow, { limit, attachments, ...entry }: NewEntry): Promise<SupportEntryRow> {
   // SU-005. The last position is how many entries were written, activities and those deleted since included.
   if (conversation.lastPosition >= limit) {
     throw apiError('support_limit_reached', `This conversation holds ${limit.toLocaleString('en-US')} entries, the most this deployment allows (INLET_SUPPORT_ENTRIES_MAX).`);
@@ -254,11 +289,14 @@ export async function appendEntry(tx: Db, conversation: SupportConversationRow, 
   if (entry.kind === 'message') {
     const { sent, ...message } = entry;
     const row = await write(tx, conversation, { ...message, ...sent, channel: 'app' });
+    if (attachments) await bindAttachments(tx, row, attachments);
     await endSnooze(tx, conversation, { kind: 'person', participantId: entry.participantId });
     return row;
   }
   const { author, sent, ...text } = entry;
-  return write(tx, conversation, { ...text, ...sent, ...authorOf(author), channel: entry.kind === 'reply' ? 'app' : null });
+  const row = await write(tx, conversation, { ...text, ...sent, ...authorOf(author), channel: entry.kind === 'reply' ? 'app' : null });
+  if (attachments) await bindAttachments(tx, row, attachments);
+  return row;
 }
 
 /**
@@ -300,8 +338,10 @@ export async function applyCause(tx: Db, conversation: SupportConversationRow, c
  * SU-033: the messages of a device become another owner's, so that one repeated after signing in is
  * found. One whose ID that owner has used already keeps its key: their own is the one a repeat finds.
  * It changes no position and nothing anybody sees. Under `lockWholeConversations`, and no conversation's lock.
+ * The images go too, those not sent yet included, whether it has a conversation or not.
  */
 export async function rekeyMessages(tx: Db, databaseId: string, conversationIds: string[], fromKey: string, toKey: string): Promise<void> {
+  await tx.update(supportAttachments).set({ ownerKey: toKey }).where(and(eq(supportAttachments.supportDatabaseId, databaseId), eq(supportAttachments.ownerKey, fromKey)));
   if (conversationIds.length === 0) return;
   await tx
     .update(supportEntries)

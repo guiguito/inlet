@@ -2,9 +2,12 @@ import { z } from 'zod';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { hasZodFastifySchemaValidationErrors } from 'fastify-type-provider-zod';
 import type { AppContext } from '../../context.js';
-import { apiError } from '../../lib/errors.js';
+import { ApiError, apiError } from '../../lib/errors.js';
+import { readUpload } from '../../lib/multipart.js';
 import { listOwn, markRead, messageBodySchema, openConversation, openingBodySchema, readOwn, sendMessage } from '../../services/support/client.js';
-import { proofOf } from '../../services/support/proof.js';
+import { authorKey, proofOf } from '../../services/support/proof.js';
+import { attachmentNotFound } from '../../services/support/timeline.js';
+import { attachmentFor, discardUpload, uploadForPerson } from '../../services/support/uploads.js';
 import { databaseIdParam, errorsFor } from '../schemas.js';
 
 /**
@@ -49,6 +52,7 @@ const readSchema = z.object({
 });
 
 const cursorQuery = z.object({ cursor: z.string().max(100).optional().describe('The `cursor` of the last answer.') });
+const attachmentParams = databaseIdParam.extend({ attachmentId: z.string().min(1) });
 const conversationParams = databaseIdParam.extend({ conversationId: z.string().min(1) });
 
 const PROOF = 'Send the project’s publishable or secret key as the bearer token, and who is asking: the participant secret as `Inlet-Participant`, or a user token as `Inlet-User-Token`. Both together hand the device’s conversations to the user and end the secret (SU-033).';
@@ -69,6 +73,10 @@ export function supportClientRoutes(ctx: AppContext): FastifyPluginAsyncZod {
 
     /** Section 9.1: an unknown field is refused by its name. Everything else goes to the handler of the whole API. */
     app.setErrorHandler((error, _request, _reply) => {
+      // Deleted while the request waited for it (`shareDatabase`): to a client, as one that never was (7.4).
+      if (error instanceof ApiError && error.code === 'support_database_not_found') {
+        throw apiError('support_database_inaccessible', 'That support database does not belong to this API key’s project.');
+      }
       const unknown = hasZodFastifySchemaValidationErrors(error) ? error.validation.find((issue) => issue.keyword === 'unrecognized_keys') : undefined;
       if (!unknown) throw error;
       const under = unknown.instancePath.split('/').filter(Boolean);
@@ -171,6 +179,80 @@ export function supportClientRoutes(ctx: AppContext): FastifyPluginAsyncZod {
       async (request, reply) => {
         await markRead(ctx, await proofOf(ctx, request, request.params.databaseId), request.params.conversationId, request.body.position);
         return reply.code(204).send();
+      },
+    );
+
+    app.post(
+      '/support-databases/:databaseId/client/uploads',
+      {
+        config,
+        schema: {
+          tags,
+          summary: 'Upload an image',
+          description: `SU-030, SU-031, SU-038. ${PROOF} Multipart, with the image in a part named \`file\`: PNG, JPEG or WebP, at most 10 MB. It is encoded again without its metadata, and belongs to the person who sent it: name it in \`attachmentIds\` of a message within the hour. With the key alone it makes a device participant and returns its secret, this once: send the message with it.`,
+          security,
+          params: databaseIdParam,
+          consumes: ['multipart/form-data'],
+          response: {
+            201: z.object({ attachment: attachmentSchema, participantSecret: z.string().nullable().describe('Prefixed isp_. Null when a proof was sent.') }),
+            ...errorsFor(400, 401, 403, 413, 415),
+          },
+        },
+      },
+      async (request, reply) => {
+        const proof = await proofOf(ctx, request, request.params.databaseId);
+        const { file, filename, mediaType } = await readUpload(request);
+        if (!file) throw apiError('validation_failed', 'Send the image in a part named file.', [{ path: 'file', code: 'required', message: 'file is required.' }]);
+        return reply.code(201).send(await uploadForPerson(ctx, proof, file, filename, mediaType));
+      },
+    );
+
+    app.delete(
+      '/support-databases/:databaseId/client/uploads/:attachmentId',
+      {
+        config,
+        schema: {
+          tags,
+          summary: 'Take back an image that was not sent',
+          description: `${PROOF} One that a message holds stays with it, and is \`attachment_not_found\` here.`,
+          security,
+          params: attachmentParams,
+          response: { 204: z.undefined().describe('Removed.'), ...errorsFor(400, 401, 403, 404) },
+        },
+      },
+      async (request, reply) => {
+        const { database, owner } = await proofOf(ctx, request, request.params.databaseId);
+        if (!owner) throw attachmentNotFound();
+        await discardUpload(ctx, database.id, authorKey(owner), request.params.attachmentId);
+        return reply.code(204).send();
+      },
+    );
+
+    app.get(
+      '/support-databases/:databaseId/client/attachments/:attachmentId',
+      {
+        config,
+        schema: {
+          tags,
+          summary: 'Download an image of one’s own conversation',
+          description: `SU-038, SU-039. ${PROOF} Of a message or a reply the person can read. Any other is \`attachment_not_found\`, as one that does not exist. A browser shows it from a blob, since an \`<img>\` sends no header.`,
+          security,
+          params: attachmentParams,
+          produces: ['image/webp'],
+          // No response schema: the body is the image, streamed from storage.
+        },
+      },
+      async (request, reply) => {
+        const proof = await proofOf(ctx, request, request.params.databaseId);
+        const attachment = await attachmentFor(ctx, { proof }, request.params.attachmentId);
+        const object = await ctx.storage.get(attachment.storageKey);
+        if (!object) throw attachmentNotFound();
+        return reply
+          .type(attachment.storedType)
+          .header('content-disposition', `attachment; filename="${attachment.id}.webp"`)
+          .header('x-content-type-options', 'nosniff')
+          .header('cache-control', 'private')
+          .send(object.stream);
       },
     );
   };

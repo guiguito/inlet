@@ -265,6 +265,36 @@ export const supportEntries = pgTable(
   ],
 );
 
+/**
+ * SU-038: an image, re-encoded, of a person or of a member. It belongs to who uploaded it until an entry
+ * takes it (`bindAttachments`), and goes with that entry; its file is queued by whoever deletes it (FD-005).
+ */
+export const supportAttachments = pgTable(
+  'support_attachments',
+  {
+    id: text('id').primaryKey(),
+    supportDatabaseId: databaseId(),
+    /** Null until an entry takes it. */
+    entryId: text('entry_id').references(() => supportEntries.id, { onDelete: 'cascade' }),
+    /** `authorKey` of a person, or `memberKey` of a member. */
+    ownerKey: text('owner_key').notNull(),
+    name: text('name').notNull(),
+    /** What the sender said it was: believed by nothing. */
+    declaredType: text('declared_type').notNull(),
+    storedType: text('stored_type').notNull(),
+    bytes: integer('bytes').notNull(),
+    width: integer('width').notNull(),
+    height: integer('height').notNull(),
+    storageKey: text('storage_key').notNull(),
+    createdAt,
+  },
+  (table) => [
+    index('support_attachments_entry_idx').on(table.entryId),
+    index('support_attachments_owner_idx').on(table.supportDatabaseId, table.ownerKey),
+    index('support_attachments_unused_idx').on(table.createdAt).where(sql`${table.entryId} is null`),
+  ],
+);
+
 const { search: _search, ...entryColumns } = getTableColumns(supportEntries);
 /** What every query takes of an entry: its search index is for `where` alone, and as long as its text. */
 export const supportEntryColumns = entryColumns;
@@ -273,4 +303,5 @@ export type SupportDatabaseRow = typeof supportDatabases.$inferSelect;
 export type SupportDeviceRow = typeof supportDevices.$inferSelect;
 export type SupportConversationRow = typeof supportConversations.$inferSelect;
 export type SupportParticipantRow = typeof supportParticipants.$inferSelect;
+export type SupportAttachmentRow = typeof supportAttachments.$inferSelect;
 export type SupportEntryRow = Omit<typeof supportEntries.$inferSelect, 'search'>;

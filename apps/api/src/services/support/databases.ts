@@ -1,8 +1,8 @@
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, sql } from 'drizzle-orm';
 import { newId } from '@inlet/shared';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { supportConversations, supportDatabases, type SupportDatabaseRow } from '../../db/schema.js';
+import { supportAttachments, supportConversations, supportDatabases, type SupportDatabaseRow } from '../../db/schema.js';
 import type { OperatorLimits } from '../../env.js';
 import { randomToken } from '../../lib/crypto.js';
 import { apiError, errors } from '../../lib/errors.js';
@@ -12,6 +12,7 @@ import { invalidField, personOnly, readLanguage } from '../email/databases.js';
 import { deleteNotificationRows } from '../projects.js';
 import { recordSupportActivity } from './activity.js';
 import { forgetSupportDatabase } from './proof.js';
+import { purgeSupportFiles } from './uploads.js';
 
 /**
  * Support databases (SU-001 to SU-005): creation, the settings a read reports and a change checks,
@@ -119,7 +120,7 @@ export async function updateSupportDatabase(ctx: AppContext, databaseId: string,
 export const SUPPORT_DELETION_NOTICE =
   'Deleting removes the conversations with their entries, attachments and participants, the tags, saved replies and blocks, the memberships, invitations and notification settings. People can no longer read their conversations in the application. The export contains no attachment: download those you need first.';
 
-/** SU-004, FD-008. Nothing writes attachments yet: they are counted once their table exists. */
+/** SU-004, FD-008. An image no entry holds is nobody's to miss, and is not counted. */
 export async function supportDeletionImpact(db: Db, databaseId: string) {
   const c = supportConversations;
   const [counts] = await db
@@ -129,14 +130,16 @@ export async function supportDeletionImpact(db: Db, databaseId: string) {
     })
     .from(c)
     .where(eq(c.supportDatabaseId, databaseId));
-  return { ...counts!, attachments: 0, notice: SUPPORT_DELETION_NOTICE };
+  const attachments = await db.$count(supportAttachments, and(eq(supportAttachments.supportDatabaseId, databaseId), isNotNull(supportAttachments.entryId)));
+  return { ...counts!, attachments, notice: SUPPORT_DELETION_NOTICE };
 }
 
-/** SU-004: the row takes everything with it by cascade but the notification rows. */
+/** SU-004: the row takes everything with it by cascade but the notification rows and the files. */
 export async function deleteSupportDatabase(ctx: AppContext, database: SupportDatabaseRow, confirm: string): Promise<void> {
   if (confirm.trim() !== database.name) throw apiError('confirmation_mismatch', 'Repeat the exact name of the support database as `confirm` to delete it.');
   try {
     await ctx.db.transaction(async (tx) => {
+      await purgeSupportFiles(tx, sql`select ${database.id}`);
       await deleteNotificationRows(tx, sql`select ${database.id}`);
       const deleted = await tx.delete(supportDatabases).where(eq(supportDatabases.id, database.id)).returning({ id: supportDatabases.id });
       if (!deleted[0]) throw notFound();

@@ -20,10 +20,12 @@ export async function* fromForm<T>(source: AsyncIterable<T>): AsyncGenerator<T> 
 }
 
 /** The part named `file` of a form, held in memory, and its text fields. */
-export async function readUpload(request: FastifyRequest): Promise<{ file: Buffer | undefined; filename: string; fields: Map<string, string> }> {
+export async function readUpload(request: FastifyRequest): Promise<{ file: Buffer | undefined; filename: string; mediaType: string; fields: Map<string, string> }> {
   if (!request.isMultipart()) throw apiError('unsupported_media_type', 'Send the file as multipart/form-data, in a part named file.');
   let file: Buffer | undefined;
   let filename = '';
+  /** What the sender says: never believed. */
+  let mediaType = '';
   const fields = new Map<string, string>();
   for await (const part of fromForm(request.parts())) {
     if (part.type === 'file') {
@@ -31,8 +33,8 @@ export async function readUpload(request: FastifyRequest): Promise<{ file: Buffe
       const bytes = await part.toBuffer().catch((error: unknown) => {
         throw unreadable(error);
       });
-      if (part.fieldname === 'file') [file, filename] = [bytes, part.filename ?? ''];
+      if (part.fieldname === 'file') [file, filename, mediaType] = [bytes, part.filename ?? '', part.mimetype];
     } else fields.set(part.fieldname, String(part.value));
   }
-  return { file, filename, fields };
+  return { file, filename, mediaType, fields };
 }

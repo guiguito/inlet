@@ -393,6 +393,9 @@ const CROSS_ORIGIN_BY_METHOD: { path: RegExp; method: string }[] = [
   { path: /^\/v1\/support-databases\/[^/]+\/client\/conversations$/, method: 'POST' },
   { path: /^\/v1\/support-databases\/[^/]+\/client\/conversations(\/[^/]+)?$/, method: 'GET' },
   { path: /^\/v1\/support-databases\/[^/]+\/client\/conversations\/[^/]+\/(messages|read)$/, method: 'POST' },
+  { path: /^\/v1\/support-databases\/[^/]+\/client\/uploads$/, method: 'POST' },
+  { path: /^\/v1\/support-databases\/[^/]+\/client\/uploads\/[^/]+$/, method: 'DELETE' },
+  { path: /^\/v1\/support-databases\/[^/]+\/client\/attachments\/[^/]+$/, method: 'GET' },
 ];
 
 /** The methods a preflight may be told, or null when the request is not cross-origin at all. */
