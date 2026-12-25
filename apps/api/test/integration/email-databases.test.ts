@@ -321,6 +321,7 @@ describe('email databases', () => {
         ['GET', `/v1/email-databases/${id}/newsletters/nwl_1`],
         ['PATCH', `/v1/email-databases/${id}/newsletters/nwl_1`, { revision: 0 }],
         ['GET', `/v1/email-databases/${id}/newsletters/nwl_1/deletion-impact`],
+        ['GET', `/v1/email-databases/${id}/newsletters/nwl_1/report`],
         ['DELETE', `/v1/email-databases/${id}/newsletters/nwl_1?confirm=x`],
         ['GET', `/v1/email-databases/${id}/newsletters/nwl_1/issues`],
         ['POST', `/v1/email-databases/${id}/newsletters/nwl_1/issues`, { name: 'x' }],
