@@ -27,7 +27,7 @@ type Reader = { read: <T extends Row>(select: string, more?: string, params?: Re
  * The bundled stack always names a ClickHouse, which nothing answers for without the `analytics` profile, so a store that never answered since the
  * start is one only if it did before: events are copied oldest first, and the oldest says so.
  */
-async function hasEventStore({ db, eventStore }: AppContext, database: EmailDatabaseRow): Promise<boolean> {
+export async function hasEventStore({ db, eventStore }: AppContext, database: EmailDatabaseRow): Promise<boolean> {
   if (eventStore === null || eventStore.readySinceStart) return eventStore !== null;
   const { rows } = await db.execute<{ copied: boolean }>(sql`select copied_to_event_store as copied from email_message_events where email_database_id = ${database.id} order by recorded_at limit 1`);
   return rows[0]?.copied ?? false;

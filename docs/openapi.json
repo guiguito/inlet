@@ -90261,7 +90261,7 @@
                               "type": "integer",
                               "minimum": -9007199254740991,
                               "maximum": 9007199254740991,
-                              "description": "EM-627: left out of a goal on a product event, since nobody can tell."
+                              "description": "EM-627: people without a user ID when their wave left. They are in neither side of the share nor of a comparison of a goal on a product event, since nobody can tell what they did."
                             },
                             "comparison": {
                               "anyOf": [
@@ -90367,6 +90367,25 @@
                             "final": {
                               "type": "boolean",
                               "description": "Its time is over, and the figures do not change any more."
+                            },
+                            "refreshedAt": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "EM-627: a goal on a product event is read each hour from the event store, and this is the last time. Null for an event that your backend reports, which counts at once."
+                            },
+                            "note": {
+                              "description": "What to say of figures that wait for the event store, or that ended with the link to the analytics database.",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             }
                           },
                           "required": [
@@ -90377,7 +90396,9 @@
                             "withoutUserId",
                             "comparison",
                             "until",
-                            "final"
+                            "final",
+                            "refreshedAt",
+                            "note"
                           ],
                           "additionalProperties": false
                         },
@@ -90456,7 +90477,7 @@
                               "description": "When the rule decides, once the last message of the test has left. Later while too little was heard of them. Null when a person chooses."
                             },
                             "note": {
-                              "description": "What to say of a choice that was not clear.",
+                              "description": "What to say of a choice that was not clear, or of a rule that waits for the figures of the goal.",
                               "type": [
                                 "string",
                                 "null"
@@ -91956,7 +91977,7 @@
                               "type": "integer",
                               "minimum": -9007199254740991,
                               "maximum": 9007199254740991,
-                              "description": "EM-627: left out of a goal on a product event, since nobody can tell."
+                              "description": "EM-627: people without a user ID when their wave left. They are in neither side of the share nor of a comparison of a goal on a product event, since nobody can tell what they did."
                             },
                             "comparison": {
                               "anyOf": [
@@ -92062,6 +92083,25 @@
                             "final": {
                               "type": "boolean",
                               "description": "Its time is over, and the figures do not change any more."
+                            },
+                            "refreshedAt": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "EM-627: a goal on a product event is read each hour from the event store, and this is the last time. Null for an event that your backend reports, which counts at once."
+                            },
+                            "note": {
+                              "description": "What to say of figures that wait for the event store, or that ended with the link to the analytics database.",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             }
                           },
                           "required": [
@@ -92072,7 +92112,9 @@
                             "withoutUserId",
                             "comparison",
                             "until",
-                            "final"
+                            "final",
+                            "refreshedAt",
+                            "note"
                           ],
                           "additionalProperties": false
                         },
@@ -92151,7 +92193,7 @@
                               "description": "When the rule decides, once the last message of the test has left. Later while too little was heard of them. Null when a person chooses."
                             },
                             "note": {
-                              "description": "What to say of a choice that was not clear.",
+                              "description": "What to say of a choice that was not clear, or of a rule that waits for the figures of the goal.",
                               "type": [
                                 "string",
                                 "null"
@@ -96597,7 +96639,7 @@
                               "type": "integer",
                               "minimum": -9007199254740991,
                               "maximum": 9007199254740991,
-                              "description": "EM-627: left out of a goal on a product event, since nobody can tell."
+                              "description": "EM-627: people without a user ID when their wave left. They are in neither side of the share nor of a comparison of a goal on a product event, since nobody can tell what they did."
                             },
                             "comparison": {
                               "anyOf": [
@@ -96703,6 +96745,25 @@
                             "final": {
                               "type": "boolean",
                               "description": "Its time is over, and the figures do not change any more."
+                            },
+                            "refreshedAt": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "EM-627: a goal on a product event is read each hour from the event store, and this is the last time. Null for an event that your backend reports, which counts at once."
+                            },
+                            "note": {
+                              "description": "What to say of figures that wait for the event store, or that ended with the link to the analytics database.",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             }
                           },
                           "required": [
@@ -96713,7 +96774,9 @@
                             "withoutUserId",
                             "comparison",
                             "until",
-                            "final"
+                            "final",
+                            "refreshedAt",
+                            "note"
                           ],
                           "additionalProperties": false
                         },
@@ -96792,7 +96855,7 @@
                               "description": "When the rule decides, once the last message of the test has left. Later while too little was heard of them. Null when a person chooses."
                             },
                             "note": {
-                              "description": "What to say of a choice that was not clear.",
+                              "description": "What to say of a choice that was not clear, or of a rule that waits for the figures of the goal.",
                               "type": [
                                 "string",
                                 "null"
@@ -100850,7 +100913,7 @@
                               "type": "integer",
                               "minimum": -9007199254740991,
                               "maximum": 9007199254740991,
-                              "description": "EM-627: left out of a goal on a product event, since nobody can tell."
+                              "description": "EM-627: people without a user ID when their wave left. They are in neither side of the share nor of a comparison of a goal on a product event, since nobody can tell what they did."
                             },
                             "comparison": {
                               "anyOf": [
@@ -100956,6 +101019,25 @@
                             "final": {
                               "type": "boolean",
                               "description": "Its time is over, and the figures do not change any more."
+                            },
+                            "refreshedAt": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "EM-627: a goal on a product event is read each hour from the event store, and this is the last time. Null for an event that your backend reports, which counts at once."
+                            },
+                            "note": {
+                              "description": "What to say of figures that wait for the event store, or that ended with the link to the analytics database.",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             }
                           },
                           "required": [
@@ -100966,7 +101048,9 @@
                             "withoutUserId",
                             "comparison",
                             "until",
-                            "final"
+                            "final",
+                            "refreshedAt",
+                            "note"
                           ],
                           "additionalProperties": false
                         },
@@ -101045,7 +101129,7 @@
                               "description": "When the rule decides, once the last message of the test has left. Later while too little was heard of them. Null when a person chooses."
                             },
                             "note": {
-                              "description": "What to say of a choice that was not clear.",
+                              "description": "What to say of a choice that was not clear, or of a rule that waits for the figures of the goal.",
                               "type": [
                                 "string",
                                 "null"
@@ -102527,7 +102611,7 @@
                               "type": "integer",
                               "minimum": -9007199254740991,
                               "maximum": 9007199254740991,
-                              "description": "EM-627: left out of a goal on a product event, since nobody can tell."
+                              "description": "EM-627: people without a user ID when their wave left. They are in neither side of the share nor of a comparison of a goal on a product event, since nobody can tell what they did."
                             },
                             "comparison": {
                               "anyOf": [
@@ -102633,6 +102717,25 @@
                             "final": {
                               "type": "boolean",
                               "description": "Its time is over, and the figures do not change any more."
+                            },
+                            "refreshedAt": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "EM-627: a goal on a product event is read each hour from the event store, and this is the last time. Null for an event that your backend reports, which counts at once."
+                            },
+                            "note": {
+                              "description": "What to say of figures that wait for the event store, or that ended with the link to the analytics database.",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             }
                           },
                           "required": [
@@ -102643,7 +102746,9 @@
                             "withoutUserId",
                             "comparison",
                             "until",
-                            "final"
+                            "final",
+                            "refreshedAt",
+                            "note"
                           ],
                           "additionalProperties": false
                         },
@@ -102722,7 +102827,7 @@
                               "description": "When the rule decides, once the last message of the test has left. Later while too little was heard of them. Null when a person chooses."
                             },
                             "note": {
-                              "description": "What to say of a choice that was not clear.",
+                              "description": "What to say of a choice that was not clear, or of a rule that waits for the figures of the goal.",
                               "type": [
                                 "string",
                                 "null"
@@ -104706,7 +104811,7 @@
                               "type": "integer",
                               "minimum": -9007199254740991,
                               "maximum": 9007199254740991,
-                              "description": "EM-627: left out of a goal on a product event, since nobody can tell."
+                              "description": "EM-627: people without a user ID when their wave left. They are in neither side of the share nor of a comparison of a goal on a product event, since nobody can tell what they did."
                             },
                             "comparison": {
                               "anyOf": [
@@ -104812,6 +104917,25 @@
                             "final": {
                               "type": "boolean",
                               "description": "Its time is over, and the figures do not change any more."
+                            },
+                            "refreshedAt": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "EM-627: a goal on a product event is read each hour from the event store, and this is the last time. Null for an event that your backend reports, which counts at once."
+                            },
+                            "note": {
+                              "description": "What to say of figures that wait for the event store, or that ended with the link to the analytics database.",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             }
                           },
                           "required": [
@@ -104822,7 +104946,9 @@
                             "withoutUserId",
                             "comparison",
                             "until",
-                            "final"
+                            "final",
+                            "refreshedAt",
+                            "note"
                           ],
                           "additionalProperties": false
                         },
@@ -104901,7 +105027,7 @@
                               "description": "When the rule decides, once the last message of the test has left. Later while too little was heard of them. Null when a person chooses."
                             },
                             "note": {
-                              "description": "What to say of a choice that was not clear.",
+                              "description": "What to say of a choice that was not clear, or of a rule that waits for the figures of the goal.",
                               "type": [
                                 "string",
                                 "null"
@@ -106438,7 +106564,7 @@
                               "type": "integer",
                               "minimum": -9007199254740991,
                               "maximum": 9007199254740991,
-                              "description": "EM-627: left out of a goal on a product event, since nobody can tell."
+                              "description": "EM-627: people without a user ID when their wave left. They are in neither side of the share nor of a comparison of a goal on a product event, since nobody can tell what they did."
                             },
                             "comparison": {
                               "anyOf": [
@@ -106544,6 +106670,25 @@
                             "final": {
                               "type": "boolean",
                               "description": "Its time is over, and the figures do not change any more."
+                            },
+                            "refreshedAt": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "EM-627: a goal on a product event is read each hour from the event store, and this is the last time. Null for an event that your backend reports, which counts at once."
+                            },
+                            "note": {
+                              "description": "What to say of figures that wait for the event store, or that ended with the link to the analytics database.",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             }
                           },
                           "required": [
@@ -106554,7 +106699,9 @@
                             "withoutUserId",
                             "comparison",
                             "until",
-                            "final"
+                            "final",
+                            "refreshedAt",
+                            "note"
                           ],
                           "additionalProperties": false
                         },
@@ -106633,7 +106780,7 @@
                               "description": "When the rule decides, once the last message of the test has left. Later while too little was heard of them. Null when a person chooses."
                             },
                             "note": {
-                              "description": "What to say of a choice that was not clear.",
+                              "description": "What to say of a choice that was not clear, or of a rule that waits for the figures of the goal.",
                               "type": [
                                 "string",
                                 "null"
@@ -108128,7 +108275,7 @@
                               "type": "integer",
                               "minimum": -9007199254740991,
                               "maximum": 9007199254740991,
-                              "description": "EM-627: left out of a goal on a product event, since nobody can tell."
+                              "description": "EM-627: people without a user ID when their wave left. They are in neither side of the share nor of a comparison of a goal on a product event, since nobody can tell what they did."
                             },
                             "comparison": {
                               "anyOf": [
@@ -108234,6 +108381,25 @@
                             "final": {
                               "type": "boolean",
                               "description": "Its time is over, and the figures do not change any more."
+                            },
+                            "refreshedAt": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "EM-627: a goal on a product event is read each hour from the event store, and this is the last time. Null for an event that your backend reports, which counts at once."
+                            },
+                            "note": {
+                              "description": "What to say of figures that wait for the event store, or that ended with the link to the analytics database.",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             }
                           },
                           "required": [
@@ -108244,7 +108410,9 @@
                             "withoutUserId",
                             "comparison",
                             "until",
-                            "final"
+                            "final",
+                            "refreshedAt",
+                            "note"
                           ],
                           "additionalProperties": false
                         },
@@ -108323,7 +108491,7 @@
                               "description": "When the rule decides, once the last message of the test has left. Later while too little was heard of them. Null when a person chooses."
                             },
                             "note": {
-                              "description": "What to say of a choice that was not clear.",
+                              "description": "What to say of a choice that was not clear, or of a rule that waits for the figures of the goal.",
                               "type": [
                                 "string",
                                 "null"
@@ -109848,7 +110016,7 @@
                               "type": "integer",
                               "minimum": -9007199254740991,
                               "maximum": 9007199254740991,
-                              "description": "EM-627: left out of a goal on a product event, since nobody can tell."
+                              "description": "EM-627: people without a user ID when their wave left. They are in neither side of the share nor of a comparison of a goal on a product event, since nobody can tell what they did."
                             },
                             "comparison": {
                               "anyOf": [
@@ -109954,6 +110122,25 @@
                             "final": {
                               "type": "boolean",
                               "description": "Its time is over, and the figures do not change any more."
+                            },
+                            "refreshedAt": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "EM-627: a goal on a product event is read each hour from the event store, and this is the last time. Null for an event that your backend reports, which counts at once."
+                            },
+                            "note": {
+                              "description": "What to say of figures that wait for the event store, or that ended with the link to the analytics database.",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             }
                           },
                           "required": [
@@ -109964,7 +110151,9 @@
                             "withoutUserId",
                             "comparison",
                             "until",
-                            "final"
+                            "final",
+                            "refreshedAt",
+                            "note"
                           ],
                           "additionalProperties": false
                         },
@@ -110043,7 +110232,7 @@
                               "description": "When the rule decides, once the last message of the test has left. Later while too little was heard of them. Null when a person chooses."
                             },
                             "note": {
-                              "description": "What to say of a choice that was not clear.",
+                              "description": "What to say of a choice that was not clear, or of a rule that waits for the figures of the goal.",
                               "type": [
                                 "string",
                                 "null"
@@ -111568,7 +111757,7 @@
                               "type": "integer",
                               "minimum": -9007199254740991,
                               "maximum": 9007199254740991,
-                              "description": "EM-627: left out of a goal on a product event, since nobody can tell."
+                              "description": "EM-627: people without a user ID when their wave left. They are in neither side of the share nor of a comparison of a goal on a product event, since nobody can tell what they did."
                             },
                             "comparison": {
                               "anyOf": [
@@ -111674,6 +111863,25 @@
                             "final": {
                               "type": "boolean",
                               "description": "Its time is over, and the figures do not change any more."
+                            },
+                            "refreshedAt": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "EM-627: a goal on a product event is read each hour from the event store, and this is the last time. Null for an event that your backend reports, which counts at once."
+                            },
+                            "note": {
+                              "description": "What to say of figures that wait for the event store, or that ended with the link to the analytics database.",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             }
                           },
                           "required": [
@@ -111684,7 +111892,9 @@
                             "withoutUserId",
                             "comparison",
                             "until",
-                            "final"
+                            "final",
+                            "refreshedAt",
+                            "note"
                           ],
                           "additionalProperties": false
                         },
@@ -111763,7 +111973,7 @@
                               "description": "When the rule decides, once the last message of the test has left. Later while too little was heard of them. Null when a person chooses."
                             },
                             "note": {
-                              "description": "What to say of a choice that was not clear.",
+                              "description": "What to say of a choice that was not clear, or of a rule that waits for the figures of the goal.",
                               "type": [
                                 "string",
                                 "null"
@@ -113302,7 +113512,7 @@
                               "type": "integer",
                               "minimum": -9007199254740991,
                               "maximum": 9007199254740991,
-                              "description": "EM-627: left out of a goal on a product event, since nobody can tell."
+                              "description": "EM-627: people without a user ID when their wave left. They are in neither side of the share nor of a comparison of a goal on a product event, since nobody can tell what they did."
                             },
                             "comparison": {
                               "anyOf": [
@@ -113408,6 +113618,25 @@
                             "final": {
                               "type": "boolean",
                               "description": "Its time is over, and the figures do not change any more."
+                            },
+                            "refreshedAt": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "EM-627: a goal on a product event is read each hour from the event store, and this is the last time. Null for an event that your backend reports, which counts at once."
+                            },
+                            "note": {
+                              "description": "What to say of figures that wait for the event store, or that ended with the link to the analytics database.",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             }
                           },
                           "required": [
@@ -113418,7 +113647,9 @@
                             "withoutUserId",
                             "comparison",
                             "until",
-                            "final"
+                            "final",
+                            "refreshedAt",
+                            "note"
                           ],
                           "additionalProperties": false
                         },
@@ -113497,7 +113728,7 @@
                               "description": "When the rule decides, once the last message of the test has left. Later while too little was heard of them. Null when a person chooses."
                             },
                             "note": {
-                              "description": "What to say of a choice that was not clear.",
+                              "description": "What to say of a choice that was not clear, or of a rule that waits for the figures of the goal.",
                               "type": [
                                 "string",
                                 "null"
@@ -115020,7 +115251,7 @@
                               "type": "integer",
                               "minimum": -9007199254740991,
                               "maximum": 9007199254740991,
-                              "description": "EM-627: left out of a goal on a product event, since nobody can tell."
+                              "description": "EM-627: people without a user ID when their wave left. They are in neither side of the share nor of a comparison of a goal on a product event, since nobody can tell what they did."
                             },
                             "comparison": {
                               "anyOf": [
@@ -115126,6 +115357,25 @@
                             "final": {
                               "type": "boolean",
                               "description": "Its time is over, and the figures do not change any more."
+                            },
+                            "refreshedAt": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "EM-627: a goal on a product event is read each hour from the event store, and this is the last time. Null for an event that your backend reports, which counts at once."
+                            },
+                            "note": {
+                              "description": "What to say of figures that wait for the event store, or that ended with the link to the analytics database.",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             }
                           },
                           "required": [
@@ -115136,7 +115386,9 @@
                             "withoutUserId",
                             "comparison",
                             "until",
-                            "final"
+                            "final",
+                            "refreshedAt",
+                            "note"
                           ],
                           "additionalProperties": false
                         },
@@ -115215,7 +115467,7 @@
                               "description": "When the rule decides, once the last message of the test has left. Later while too little was heard of them. Null when a person chooses."
                             },
                             "note": {
-                              "description": "What to say of a choice that was not clear.",
+                              "description": "What to say of a choice that was not clear, or of a rule that waits for the figures of the goal.",
                               "type": [
                                 "string",
                                 "null"
@@ -116712,7 +116964,7 @@
                               "type": "integer",
                               "minimum": -9007199254740991,
                               "maximum": 9007199254740991,
-                              "description": "EM-627: left out of a goal on a product event, since nobody can tell."
+                              "description": "EM-627: people without a user ID when their wave left. They are in neither side of the share nor of a comparison of a goal on a product event, since nobody can tell what they did."
                             },
                             "comparison": {
                               "anyOf": [
@@ -116818,6 +117070,25 @@
                             "final": {
                               "type": "boolean",
                               "description": "Its time is over, and the figures do not change any more."
+                            },
+                            "refreshedAt": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "EM-627: a goal on a product event is read each hour from the event store, and this is the last time. Null for an event that your backend reports, which counts at once."
+                            },
+                            "note": {
+                              "description": "What to say of figures that wait for the event store, or that ended with the link to the analytics database.",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             }
                           },
                           "required": [
@@ -116828,7 +117099,9 @@
                             "withoutUserId",
                             "comparison",
                             "until",
-                            "final"
+                            "final",
+                            "refreshedAt",
+                            "note"
                           ],
                           "additionalProperties": false
                         },
@@ -116907,7 +117180,7 @@
                               "description": "When the rule decides, once the last message of the test has left. Later while too little was heard of them. Null when a person chooses."
                             },
                             "note": {
-                              "description": "What to say of a choice that was not clear.",
+                              "description": "What to say of a choice that was not clear, or of a rule that waits for the figures of the goal.",
                               "type": [
                                 "string",
                                 "null"
@@ -118429,7 +118702,7 @@
                               "type": "integer",
                               "minimum": -9007199254740991,
                               "maximum": 9007199254740991,
-                              "description": "EM-627: left out of a goal on a product event, since nobody can tell."
+                              "description": "EM-627: people without a user ID when their wave left. They are in neither side of the share nor of a comparison of a goal on a product event, since nobody can tell what they did."
                             },
                             "comparison": {
                               "anyOf": [
@@ -118535,6 +118808,25 @@
                             "final": {
                               "type": "boolean",
                               "description": "Its time is over, and the figures do not change any more."
+                            },
+                            "refreshedAt": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "EM-627: a goal on a product event is read each hour from the event store, and this is the last time. Null for an event that your backend reports, which counts at once."
+                            },
+                            "note": {
+                              "description": "What to say of figures that wait for the event store, or that ended with the link to the analytics database.",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             }
                           },
                           "required": [
@@ -118545,7 +118837,9 @@
                             "withoutUserId",
                             "comparison",
                             "until",
-                            "final"
+                            "final",
+                            "refreshedAt",
+                            "note"
                           ],
                           "additionalProperties": false
                         },
@@ -118624,7 +118918,7 @@
                               "description": "When the rule decides, once the last message of the test has left. Later while too little was heard of them. Null when a person chooses."
                             },
                             "note": {
-                              "description": "What to say of a choice that was not clear.",
+                              "description": "What to say of a choice that was not clear, or of a rule that waits for the figures of the goal.",
                               "type": [
                                 "string",
                                 "null"
@@ -120187,7 +120481,7 @@
                               "type": "integer",
                               "minimum": -9007199254740991,
                               "maximum": 9007199254740991,
-                              "description": "EM-627: left out of a goal on a product event, since nobody can tell."
+                              "description": "EM-627: people without a user ID when their wave left. They are in neither side of the share nor of a comparison of a goal on a product event, since nobody can tell what they did."
                             },
                             "comparison": {
                               "anyOf": [
@@ -120293,6 +120587,25 @@
                             "final": {
                               "type": "boolean",
                               "description": "Its time is over, and the figures do not change any more."
+                            },
+                            "refreshedAt": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "EM-627: a goal on a product event is read each hour from the event store, and this is the last time. Null for an event that your backend reports, which counts at once."
+                            },
+                            "note": {
+                              "description": "What to say of figures that wait for the event store, or that ended with the link to the analytics database.",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             }
                           },
                           "required": [
@@ -120303,7 +120616,9 @@
                             "withoutUserId",
                             "comparison",
                             "until",
-                            "final"
+                            "final",
+                            "refreshedAt",
+                            "note"
                           ],
                           "additionalProperties": false
                         },
@@ -120382,7 +120697,7 @@
                               "description": "When the rule decides, once the last message of the test has left. Later while too little was heard of them. Null when a person chooses."
                             },
                             "note": {
-                              "description": "What to say of a choice that was not clear.",
+                              "description": "What to say of a choice that was not clear, or of a rule that waits for the figures of the goal.",
                               "type": [
                                 "string",
                                 "null"
@@ -121899,7 +122214,7 @@
                               "type": "integer",
                               "minimum": -9007199254740991,
                               "maximum": 9007199254740991,
-                              "description": "EM-627: left out of a goal on a product event, since nobody can tell."
+                              "description": "EM-627: people without a user ID when their wave left. They are in neither side of the share nor of a comparison of a goal on a product event, since nobody can tell what they did."
                             },
                             "comparison": {
                               "anyOf": [
@@ -122005,6 +122320,25 @@
                             "final": {
                               "type": "boolean",
                               "description": "Its time is over, and the figures do not change any more."
+                            },
+                            "refreshedAt": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "EM-627: a goal on a product event is read each hour from the event store, and this is the last time. Null for an event that your backend reports, which counts at once."
+                            },
+                            "note": {
+                              "description": "What to say of figures that wait for the event store, or that ended with the link to the analytics database.",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             }
                           },
                           "required": [
@@ -122015,7 +122349,9 @@
                             "withoutUserId",
                             "comparison",
                             "until",
-                            "final"
+                            "final",
+                            "refreshedAt",
+                            "note"
                           ],
                           "additionalProperties": false
                         },
@@ -122094,7 +122430,7 @@
                               "description": "When the rule decides, once the last message of the test has left. Later while too little was heard of them. Null when a person chooses."
                             },
                             "note": {
-                              "description": "What to say of a choice that was not clear.",
+                              "description": "What to say of a choice that was not clear, or of a rule that waits for the figures of the goal.",
                               "type": [
                                 "string",
                                 "null"
@@ -123607,7 +123943,7 @@
                               "type": "integer",
                               "minimum": -9007199254740991,
                               "maximum": 9007199254740991,
-                              "description": "EM-627: left out of a goal on a product event, since nobody can tell."
+                              "description": "EM-627: people without a user ID when their wave left. They are in neither side of the share nor of a comparison of a goal on a product event, since nobody can tell what they did."
                             },
                             "comparison": {
                               "anyOf": [
@@ -123713,6 +124049,25 @@
                             "final": {
                               "type": "boolean",
                               "description": "Its time is over, and the figures do not change any more."
+                            },
+                            "refreshedAt": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "EM-627: a goal on a product event is read each hour from the event store, and this is the last time. Null for an event that your backend reports, which counts at once."
+                            },
+                            "note": {
+                              "description": "What to say of figures that wait for the event store, or that ended with the link to the analytics database.",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             }
                           },
                           "required": [
@@ -123723,7 +124078,9 @@
                             "withoutUserId",
                             "comparison",
                             "until",
-                            "final"
+                            "final",
+                            "refreshedAt",
+                            "note"
                           ],
                           "additionalProperties": false
                         },
@@ -123802,7 +124159,7 @@
                               "description": "When the rule decides, once the last message of the test has left. Later while too little was heard of them. Null when a person chooses."
                             },
                             "note": {
-                              "description": "What to say of a choice that was not clear.",
+                              "description": "What to say of a choice that was not clear, or of a rule that waits for the figures of the goal.",
                               "type": [
                                 "string",
                                 "null"
@@ -125299,7 +125656,7 @@
                               "type": "integer",
                               "minimum": -9007199254740991,
                               "maximum": 9007199254740991,
-                              "description": "EM-627: left out of a goal on a product event, since nobody can tell."
+                              "description": "EM-627: people without a user ID when their wave left. They are in neither side of the share nor of a comparison of a goal on a product event, since nobody can tell what they did."
                             },
                             "comparison": {
                               "anyOf": [
@@ -125405,6 +125762,25 @@
                             "final": {
                               "type": "boolean",
                               "description": "Its time is over, and the figures do not change any more."
+                            },
+                            "refreshedAt": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "EM-627: a goal on a product event is read each hour from the event store, and this is the last time. Null for an event that your backend reports, which counts at once."
+                            },
+                            "note": {
+                              "description": "What to say of figures that wait for the event store, or that ended with the link to the analytics database.",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             }
                           },
                           "required": [
@@ -125415,7 +125791,9 @@
                             "withoutUserId",
                             "comparison",
                             "until",
-                            "final"
+                            "final",
+                            "refreshedAt",
+                            "note"
                           ],
                           "additionalProperties": false
                         },
@@ -125494,7 +125872,7 @@
                               "description": "When the rule decides, once the last message of the test has left. Later while too little was heard of them. Null when a person chooses."
                             },
                             "note": {
-                              "description": "What to say of a choice that was not clear.",
+                              "description": "What to say of a choice that was not clear, or of a rule that waits for the figures of the goal.",
                               "type": [
                                 "string",
                                 "null"

@@ -3,7 +3,7 @@ import { completeLanguages, type SendingDraft, type SendingState } from '@inlet/
 import type { Db } from '../../db/index.js';
 import { emailSendings } from '../../db/schema.js';
 import { variantsOf } from './content.js';
-import { comparedShares, readGoal, type ComparedShares, type GoalFigures, type Group } from './goals.js';
+import { comparedShares, goalReadSince, readGoal, type ComparedShares, type GoalFigures, type Group } from './goals.js';
 import { sumCounters } from './reports.js';
 import { heardEnough, mayContinue, newsOf } from './sending-guard.js';
 import { maySend, moveSending, type SendingRow } from './sending-states.js';
@@ -71,12 +71,21 @@ export async function dueWinner(db: Db, sending: SendingRow): Promise<(Winner & 
   if (!next?.waits) return null;
   const time = await decidesAt(db, sending, next);
   if (time === null || time.at.getTime() > now) return null;
+  // EM-627: on what people did by then, and not on what was known an hour before. While the event store is away it waits.
+  if (rule.by === 'goal' && !goalReadSince(sending, time.at)) return null;
   const { verdict } = await mayContinue(db, sending, time.left);
   if (verdict === 'wait' || (verdict !== 'yes' && next.release === 'by_itself')) return null;
   const found = (await testFigures(db, sending))[rule.by];
   if (found === null) throw new Error(`The sending ${sending.id} is decided by a goal that it does not have.`);
   const { a, b, clear, difference } = found;
   return { ...(clear ? { winner: difference! > 0 ? 'b' : 'a', by: 'rule' } : { winner: 'a', by: 'unclear' }), rule: rule.by, a, b };
+}
+
+/** When the rule of a test looks at its goal, while the others wait for it: `product-goals.ts` reads it again then. */
+export async function goalDecidesAt(db: Db, sending: SendingRow): Promise<Date | null> {
+  if (ruleOf(sending)?.by !== 'goal' || sending.testSize === 0 || sending.winner !== null) return null;
+  const next = await nextWave(db, sending);
+  return next?.waits ? ((await decidesAt(db, sending, next))?.at ?? null) : null;
 }
 
 const UNDER_WAY: readonly SendingState[] = ['sending', 'paused', 'held'];
@@ -93,10 +102,12 @@ export async function testOf(db: Db, sending: SendingRow, next: NextWave | null,
   const { version, audienceSize, testSize: size, winner, winnerBy, winnerAt } = sending;
   if (!version?.test || audienceSize === null) return null;
   const waiting = next?.waits ?? false;
+  const decides = waiting && ruleOf(sending) ? ((await decidesAt(db, sending, next!))?.at ?? null) : null;
+  const unread = decides !== null && decides <= new Date() && ruleOf(sending)!.by === 'goal' && !goalReadSince(sending, decides);
   return {
     size, waiting, winner, winnerBy, winnerAt,
-    decidesAt: waiting && ruleOf(sending) ? ((await decidesAt(db, sending, next!))?.at ?? null) : null,
-    note: winnerBy === 'unclear' ? 'Not enough people to tell the versions apart, so version A leaves.' : null,
+    decidesAt: decides,
+    note: winnerBy === 'unclear' ? 'Not enough people to tell the versions apart, so version A leaves.' : unread ? 'The time of the rule has come, and it waits for the figures of the goal, which the event store has. A person may choose meanwhile.' : null,
     ...(await testFigures(db, sending, goal)),
   };
 }

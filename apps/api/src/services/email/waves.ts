@@ -2,7 +2,7 @@ import { and, eq, isNull, sql } from 'drizzle-orm';
 import { planOf, releaseOfWave, waveSize, type SendingDraft } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { emailMessages, emailSendings, emailWaves } from '../../db/schema.js';
+import { emailMessages, emailSendings, emailWaves, type EmailDatabaseRow } from '../../db/schema.js';
 import { apiError } from '../../lib/errors.js';
 import type { Principal } from '../access.js';
 import { actorOf } from '../config-databases.js';
@@ -22,14 +22,14 @@ import { warmupWave } from './warmup-gate.js';
 
 export type WaveRow = typeof emailWaves.$inferSelect;
 
-const refused = (path: string, message: string) => apiError('validation_failed', message, [{ path, code: 'not_available_yet', message }]);
+const refused = (path: string, message: string) => apiError('validation_failed', message, [{ path, code: 'analytics_not_linked', message }]);
 
 /** EM-615. A click is of the messages tracked one by one. */
 export const WAVE_FIGURES = ['accepted', 'delivered', 'bouncedHard', 'bouncedSoft', 'complained', 'failed', 'unknown', 'skippedFrequencyCap', 'trackedClicked', 'goalReached'] as const;
 
-/** What is saved and cannot be followed yet is refused by its name, and never left out: Task 10 takes away the goal on a product event. */
-export function assertReleasable(draft: SendingDraft): void {
-  if (draft.goal?.source === 'analytics') throw refused('goal', 'Goals on events of an analytics database are not measured yet. Choose an event that your backend reports, or take the goal out.');
+/** What is saved and could not be followed is refused by its name, and never left out: a goal on an event of an analytics database that is not linked (EM-627). */
+export function assertReleasable(draft: SendingDraft, { analyticsDatabaseId }: Pick<EmailDatabaseRow, 'analyticsDatabaseId'>): void {
+  if (draft.goal?.source === 'analytics' && analyticsDatabaseId === null) throw refused('goal', 'The goal is an event of the linked analytics database, and none is linked. Link one in the settings, choose an event that your backend reports, or take the goal out.');
 }
 
 // --- What comes next (EM-611 to EM-614) -------------------------------------------
@@ -148,7 +148,9 @@ export async function queueWave(ctx: AppContext, sending: SendingRow, wave: Wave
       const waiting = await tx.select({ id: emailMessages.id }).from(emailMessages).where(and(eq(emailMessages.emailDatabaseId, sending.emailDatabaseId), eq(emailMessages.sendingId, sending.id), eq(emailMessages.state, 'pending'), isNull(emailMessages.wave), sql`${emailMessages.place} between ${from} and ${to}`));
       await changeMessages(tx, waiting.map(({ id }) => id), ({ state, variant }) => (state === 'pending' ? { state: 'queued', wave: wave.number, variant: variant ?? now.winner } : null));
       // After the messages, as the deletion of a contact takes them.
-      const started = await tx.execute<{ id: string }>(sql`update email_audience set started_at = ${wave.createdAt.toISOString()}::timestamptz, variant = case when held_out then null else coalesce(variant, ${now.winner}::text) end where sending_id = ${sending.id} and place between ${from} and ${to} and started_at is null returning contact_id as id`);
+      // EM-627: decided now, for both groups, whatever they do afterwards.
+      const known = sending.version?.goal?.source === 'analytics' ? sql`, known_by_user_id = exists (select 1 from email_contacts c where c.id = contact_id and c.user_id is not null)` : sql``;
+      const started = await tx.execute<{ id: string }>(sql`update email_audience set started_at = ${wave.createdAt.toISOString()}::timestamptz, variant = case when held_out then null else coalesce(variant, ${now.winner}::text) end ${known} where sending_id = ${sending.id} and place between ${from} and ${to} and started_at is null returning contact_id as id`);
       await goalsSinceStart(tx, sending, started.rows.map(({ id }) => id), wave.createdAt);
       if (to === wave.toPlace) await tx.update(emailWaves).set({ releasedAt: new Date() }).where(and(eq(emailWaves.sendingId, sending.id), eq(emailWaves.number, wave.number)));
       return true;

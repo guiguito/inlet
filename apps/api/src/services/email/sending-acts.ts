@@ -79,7 +79,7 @@ async function confirmed(ctx: AppContext, database: EmailDatabaseRow, sending: S
   if (input.revision !== undefined && input.revision !== sending.revision) throw staleRevision(sending, input.revision);
   const counted = of(sending);
   const draft = counted === 'draft' ? sending.draft : versionOf(sending);
-  assertReleasable(draft);
+  assertReleasable(draft, database);
   const found = await preflightOf(ctx, database, sending, counted, at);
   if (!found.sendable) throw preflightFailed(sending, found);
   const recipients = found.recipients!;

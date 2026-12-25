@@ -199,7 +199,7 @@ export class SendingRunner {
     const { sendable, checks, audience } = await preflightSending(this.ctx, database, sending, version);
     if (!sendable || audience === null) return new Unfit('preflight_failed', { checks: checks.flatMap(({ check, findings }) => findings.filter(({ status }) => status === 'failure').map(({ message }) => ({ check, message }))).slice(0, 20) });
     if (audienceGrew(sending.confirmedCount ?? 0, audience.recipients)) return new Unfit('audience_grew', { confirmed: sending.confirmedCount ?? 0, recipients: audience.recipients });
-    return unfollowed(version);
+    return unfollowed(version, database);
   }
 
   /**
@@ -216,7 +216,7 @@ export class SendingRunner {
         if (recipients === null) return;
         if (recipients === 0) throw new Unfit('preflight_failed', NOBODY);
         if (audienceGrew(drawn.confirmedCount ?? 0, recipients)) throw new Unfit('audience_grew', { confirmed: drawn.confirmedCount ?? 0, recipients });
-        const unfit = unfollowed(versionOf(drawn));
+        const unfit = unfollowed(versionOf(drawn), database);
         if (unfit) throw unfit;
       });
       return true;
@@ -418,9 +418,9 @@ const ifChanged = (error: unknown): void => {
 };
 
 /** What `assertReleasable` refuses, whoever froze it. */
-function unfollowed(version: Parameters<typeof assertReleasable>[0]): Unfit | null {
+function unfollowed(...asked: Parameters<typeof assertReleasable>): Unfit | null {
   try {
-    assertReleasable(version);
+    assertReleasable(...asked);
     return null;
   } catch (error) {
     if (!(error instanceof ApiError)) throw error;

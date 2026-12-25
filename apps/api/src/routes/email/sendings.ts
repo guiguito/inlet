@@ -73,17 +73,19 @@ export const sendingSchema = z.object({
   goal: z.object({
     reached: z.int().describe('People who did it after their message was accepted, within the window. After, and not because of it: the comparison says that.'),
     delivered: z.int(), share: z.number().nullable().describe('Of those delivered, who did it.'), medianMinutes: z.number().nullable().describe('From the acceptance of the message to the event, for half of them.'),
-    withoutUserId: z.int().describe('EM-627: left out of a goal on a product event, since nobody can tell.'),
+    withoutUserId: z.int().describe('EM-627: people without a user ID when their wave left. They are in neither side of the share nor of a comparison of a goal on a product event, since nobody can tell what they did.'),
     comparison: z.object({
       treated: grouped, heldOut: grouped, difference: z.number().nullable(), low: z.number().nullable(), high: z.number().nullable(), clear: z.boolean().nullable().describe('False: not enough people to tell.'),
     }).nullable().describe('EM-626: everybody drawn into each group whose wave was released, delivered or not, from its release. The difference with its 95% interval, null below 30 people in either group. Null without a holdout.'),
     until: z.date().nullable().describe('When the last window ends, as far as is known. Null before the first wave.'), final: z.boolean().describe('Its time is over, and the figures do not change any more.'),
+    refreshedAt: z.date().nullable().describe('EM-627: a goal on a product event is read each hour from the event store, and this is the last time. Null for an event that your backend reports, which counts at once.'),
+    note: z.string().nullable().describe('What to say of figures that wait for the event store, or that ended with the link to the analytics database.'),
   }).nullable().describe('EM-624 to EM-626. Null without a goal, and until people are drawn.'),
   test: z.object({
     size: z.int().describe('The last place of the test, those held out among them included. 0: it rounds to nobody, and everybody receives A.'),
     waiting: z.boolean().describe('The test is out, and the others wait for the winner: `POST /choose-variant`, or the rule.'),
     winner: z.enum(['a', 'b']).nullable(), winnerBy: z.enum(['person', 'rule', 'unclear']).nullable().describe('`unclear`: the rule could not tell, and A leaves.'), winnerAt: z.date().nullable(),
-    decidesAt: z.date().nullable().describe('When the rule decides, once the last message of the test has left. Later while too little was heard of them. Null when a person chooses.'), note: z.string().nullable().describe('What to say of a choice that was not clear.'),
+    decidesAt: z.date().nullable().describe('When the rule decides, once the last message of the test has left. Later while too little was heard of them. Null when a person chooses.'), note: z.string().nullable().describe('What to say of a choice that was not clear, or of a rule that waits for the figures of the goal.'),
     figures: z.object({ a: variantFigures, b: variantFigures }).describe('Of the test alone: what leaves after the choice is not in them.'),
     clicks: variantComparison.describe('People who clicked, of those tracked individually whose message was delivered.'), goal: variantComparison.nullable().describe('People who reached the goal after their message, of those delivered. Null without a goal.'),
   }).nullable().describe('EM-617 to EM-619. Null without a test, and until people are drawn.'),

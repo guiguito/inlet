@@ -95,7 +95,7 @@ export async function readSending(ctx: AppContext, database: EmailDatabaseRow, r
     return Object.fromEntries(WAVE_FIGURES.map((name) => [name, found?.[name] ?? 0])) as Record<(typeof WAVE_FIGURES)[number], number>;
   };
   const under = hasStarted(row) ? await nextWave(ctx.db, row) : null;
-  const goal = await goalOf(ctx.db, row);
+  const goal = await goalOf(ctx, database, row);
   return {
     ...summary(row),
     draft: row.draft,

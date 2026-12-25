@@ -9,6 +9,7 @@ import { forgetOldReach } from './key-ceilings.js';
 import { closeKeyCeilings } from './notices.js';
 import { expireImportFiles, runImports } from './imports.js';
 import { freezeGoals } from './goals.js';
+import { refreshProductGoals } from './product-goals.js';
 import { EventStoreCopy } from './event-store.js';
 import { ensureEventPartitions } from './partitions.js';
 import { forgetOldEvents, processEvents } from './provider-events.js';
@@ -55,6 +56,7 @@ const passes: Pass[] = [
   { name: 'key ceilings', intervalMs: 60_000, run: (ctx) => closeKeyCeilings(ctx.db) },
   { name: 'guard on the transactional stream', intervalMs: 30_000, run: watchTransactional },
   { name: 'days of warm-up plans', intervalMs: 60_000, run: rollWarmups },
+  { name: 'goals on product events', intervalMs: 60_000, run: refreshProductGoals },
   { name: 'goals whose time is over', intervalMs: 5 * 60_000, run: freezeGoals },
   { name: 'copied clicks to delete', intervalMs: 5 * 60_000, run: (ctx) => removeCopiedClicks(ctx) },
   { name: 'log of outbound webhooks', intervalMs: 60_000, run: forgetOldDeliveries },

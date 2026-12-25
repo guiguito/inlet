@@ -1,12 +1,15 @@
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
 import { analyticsDatabases, analyticsEventNames, emailClickRemovals, emailContacts, emailMessageEvents } from '../../src/db/schema.js';
 import { runAnalyticsErasures } from '../../src/services/analytics-erasure.js';
 import { analyticsIngestTimings, invalidateAnalyticsCatalog } from '../../src/services/analytics-ingest.js';
+import { querySlots } from '../../src/services/analytics-query.js';
 import { AnalyticsCopy, copyToAnalytics, removeCopiedClicks } from '../../src/services/email/analytics-link.js';
 import { chooseTracking } from '../../src/services/email/consent.js';
 import { contactTransaction } from '../../src/services/email/contacts-transaction.js';
+import { freezeGoals } from '../../src/services/email/goals.js';
+import { refreshProductGoals } from '../../src/services/email/product-goals.js';
 import { flushTracking } from '../../src/services/email/tracking.js';
 import { asAdmin, createCredential, errorCode, errorDetails, withKey } from '../setup/api.js';
 import { campaigns, type Campaigns } from '../setup/campaigns.js';
@@ -14,10 +17,10 @@ import { TEST_ENCRYPTION_KEYS, TEST_ENV } from '../setup/config.js';
 import { installFakeProvider, type FakeProvider } from '../setup/fake-provider.js';
 import { createHarness, signIn, type Harness } from '../setup/harness.js';
 import { fakeEvents } from '../setup/mail-events.js';
-import { databaseRow } from '../setup/mail.js';
+import { countersAndTruth, databaseRow } from '../setup/mail.js';
 import { Proxy } from '../setup/proxy.js';
 import { linkOf, press } from '../setup/public.js';
-import { addPeople, edition } from '../setup/sendings.js';
+import { addPeople, audienceOf, edition, stagedOf } from '../setup/sendings.js';
 
 /** What happens to email in the funnels of the product (EM-106, EM-107, EM-251, UX Analytics AN-049), through a proxy that a test can cut. */
 
@@ -403,6 +406,191 @@ describe('the linked analytics database', () => {
       await c.ok('PATCH', `/contacts/${ada}`, { userId: 'somebody' });
       await removed();
       expect(await named('email_clicked')).toEqual([]);
+    });
+  });
+
+  describe('goals on what people did in the product', () => {
+    const PAID = { source: 'analytics', event: 'order_paid', windowHours: 24 };
+    const DAY = 24 * HOUR;
+    const refresh = () => refreshProductGoals(h.ctx);
+    const travel = (ms: number) => vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + ms });
+    afterEach(() => void vi.useRealTimers());
+    const launch = async (more: object = {}) => {
+      const { id } = await c.write({ goal: PAID, ...more });
+      const { recipients } = await c.ok('POST', `/sendings/${id}/preflight`, {});
+      await c.ok('POST', `/sendings/${id}/send`, { confirmRecipientCount: recipients });
+      await c.leave();
+      return id;
+    };
+    const goalOf = async (id: string) => (await c.read(id)).goal;
+    const did = (userId: string, at = Date.now(), params: object = {}) => product('order_paid', userId, { timestamp: new Date(at).toISOString(), params });
+    /** What both readings must be, from the events of the test alone. */
+    const agrees = async (id: string, events: { user: string; at: number }[]) => {
+      const users = new Map((await h.ctx.db.select().from(emailContacts)).map((row) => [row.id, row.userId]));
+      const first = (contact: string | null, start: Date | null) => {
+        const counting = events.filter(({ user, at }) => start !== null && user === users.get(contact ?? '') && at > start.getTime() && at <= start.getTime() + DAY).map(({ at }) => at);
+        return counting.length === 0 ? null : new Date(Math.min(...counting));
+      };
+      for (const message of await stagedOf(h.ctx, id)) expect(message.goalReachedAt, `message of ${message.address}`).toEqual(first(message.contactId, message.acceptedAt));
+      for (const person of await audienceOf(h.ctx, id)) expect(person.goalReachedAt, `place ${person.place}`).toEqual(first(person.contactId, person.startedAt));
+      const { counted, truth } = await countersAndTruth(h.ctx, c.id);
+      expect(counted).toEqual(truth);
+    };
+
+    it('a goal on a product event is found by user ID, and people without one are counted apart', async () => {
+      const ids = await people(5);
+      await h.ctx.db.execute(sql`update email_contacts set user_id = null where id in (${ids[3]}, ${ids[4]})`);
+      await link();
+      const id = await launch();
+      await c.heard(id);
+      travel(HOUR);
+      await did('u1');
+      await did('u2', Date.now() - 2 * DAY);
+      await did('nobody');
+      // An account opened afterwards may be the effect of the message: it enters neither side.
+      await h.ctx.db.execute(sql`update email_contacts set user_id = 'u4' where id = ${ids[3]}`);
+      await did('u4');
+      expect(await goalOf(id)).toMatchObject({ reached: 0, delivered: 3, withoutUserId: 2, refreshedAt: null, note: null });
+      await refresh();
+      expect(await goalOf(id)).toMatchObject({ reached: 1, delivered: 3, share: 1 / 3, withoutUserId: 2, final: false, note: null });
+      expect((await goalOf(id)).refreshedAt).not.toBeNull();
+      expect((await goalOf(id)).medianMinutes).toBeCloseTo(60, 0);
+      expect((await c.read(id)).waves[0].figures.goalReached).toBe(1);
+    });
+
+    it('both readings are the first event that counts after each start, however late and often they are told', async () => {
+      await people(260);
+      await link();
+      const id = await launch({ holdoutPercent: 40, plan: { steps: [{ people: 60 }, { rest: true }], release: 'by_hand', everyMinutes: 60 } });
+      const released = async (n: number, wave: number) => (await c.ok('POST', `/sendings/${id}/release`, { people: n, wave, confirmRecipientCount: n }), await c.leave());
+      await released(60, 1);
+      const began = Date.now();
+      travel(6 * HOUR);
+      const left = 260 - 104 - 60;
+      await released(left, 2);
+      const told: { user: string; at: number }[] = [];
+      let seed = 11;
+      const chance = (n: number) => (seed = (seed * 48_271) % 2_147_483_647) % n;
+      travel(2 * DAY);
+      for (let round = 0; round < 3; round += 1) {
+        const batch = Array.from({ length: 90 }, () => ({ user: `u${1 + chance(260)}`, at: began - HOUR + chance(33 * 60) * 60_000 + 7 }));
+        told.push(...batch);
+        const events = batch.map(({ user, at }) => ({ eventId: randomUUID(), timestamp: new Date(at).toISOString(), name: 'order_paid', userId: user, installationId: randomUUID(), platform: 'web', app: { version: '1' }, sdk: { name: 'x', version: '1' } }));
+        expect((await withKey(h.app, publishable, 'POST', `/v1/analytics-databases/${usage.id}/batch`, { sentAt: new Date().toISOString(), events })).json()).toMatchObject({ accepted: 90 });
+        await h.ctx.db.execute(sql`update email_sendings set goal_refreshed_at = null`);
+        await refresh();
+        await agrees(id, told);
+      }
+      const { comparison } = await goalOf(id);
+      expect([comparison.treated.of, comparison.heldOut.of]).toEqual([156, 104]);
+      const rows = await audienceOf(h.ctx, id);
+      expect(comparison.heldOut.count).toBe(rows.filter(({ heldOut, goalReachedAt }) => heldOut && goalReachedAt).length);
+      expect(comparison.heldOut.count).toBeGreaterThan(5);
+    }, 60_000);
+
+    it.each([
+      [{ key: 'total', operator: 'greater', value: 50 }, ['u1']],
+      [{ key: 'plan', operator: 'equals', value: 'PRO' }, ['u1']],
+      [{ key: 'plan', operator: 'not_equals', value: 'pro' }, ['u2', 'u3']],
+      [{ key: 'gift', operator: 'equals', value: true }, ['u2']],
+    ])('its parameter %j is compared as that of a custom event', async (param, reached) => {
+      await people(3);
+      await link();
+      const id = await launch({ goal: { ...PAID, param } });
+      travel(HOUR);
+      await did('u1', undefined, { total: 60, plan: 'Pro', gift: false });
+      await did('u2', undefined, { total: 50, plan: 'free', gift: true });
+      await did('u3', undefined, {});
+      await refresh();
+      expect((await stagedOf(h.ctx, id)).filter(({ goalReachedAt }) => goalReachedAt).map(({ address }) => address!.replace(/^p(\d).*/, 'u$1')).toSorted()).toEqual(reached);
+    });
+
+    it('is read each hour, and with the event store away stays open and says that it waits', async () => {
+      await people(2);
+      await link();
+      const id = await launch();
+      travel(HOUR);
+      await refresh();
+      const { refreshedAt } = await goalOf(id);
+      await did('u1');
+      await refresh();
+      expect(await goalOf(id)).toMatchObject({ reached: 0, refreshedAt });
+      await proxy.cut();
+      travel(3 * DAY);
+      await refresh();
+      await freezeGoals(h.ctx);
+      const waits = await goalOf(id);
+      expect(waits).toMatchObject({ reached: 0, final: false, refreshedAt });
+      expect(waits.note).toMatch(/does not answer/);
+      await proxy.open();
+      await refresh();
+      expect(await goalOf(id)).toMatchObject({ reached: 1, final: false, note: null });
+      await freezeGoals(h.ctx);
+      expect(await goalOf(id)).toMatchObject({ reached: 1, final: true, note: null });
+    });
+
+    it('without the link it is not sent, and one whose link goes keeps its figures and says that it can go no further', async () => {
+      await people(2);
+      const { id: early } = await c.write({ goal: PAID });
+      const refused = await c.act(early, 'send', { confirmRecipientCount: 2 });
+      expect([refused.statusCode, errorDetails(refused)[0]!.path]).toEqual([400, 'goal']);
+      await link();
+      const id = await launch();
+      travel(HOUR);
+      await did('u1');
+      await refresh();
+      await link(null);
+      expect((await goalOf(id)).note).toMatch(/not linked any more/);
+      // Linked again is another link: nothing says what was missed.
+      await link();
+      travel(2 * HOUR);
+      await did('u2');
+      await refresh();
+      const stopped = await goalOf(id);
+      expect(stopped).toMatchObject({ reached: 1, final: true });
+      expect(stopped.note).toMatch(/not linked any more/);
+      expect((await stagedOf(h.ctx, id)).filter(({ goalReachedAt }) => goalReachedAt)).toHaveLength(1);
+    });
+
+    it('a rule by such a goal decides once the figures were read after its hour, and waits visibly until then', async () => {
+      await people(200);
+      await link();
+      const id = await launch({ test: { what: 'subject', b: { subjects: { en: 'Other' } }, sharePercent: 60, splitPercent: 50, choose: { by: 'goal', afterHours: 2 } } });
+      await c.heard(id);
+      const versions = (await stagedOf(h.ctx, id)).filter(({ variant }) => variant);
+      travel(HOUR);
+      await refresh();
+      await Promise.all(versions.filter(({ variant }, i) => variant === 'b' && i % 10 > 1).map(({ address }) => did(address!.replace(/^p(\d+)@.*/, 'u$1'))));
+      await proxy.cut();
+      travel(90 * 60_000);
+      await refresh();
+      await c.leave();
+      const waits = (await c.read(id)).test;
+      expect(waits).toMatchObject({ winner: null, waiting: true });
+      expect(waits.note).toMatch(/waits for the figures of the goal/);
+      await proxy.open();
+      await refresh();
+      await c.leave();
+      const { test } = await c.read(id);
+      expect(test).toMatchObject({ winner: 'b', winnerBy: 'rule' });
+      expect(test.goal.a.of + test.goal.b.of).toBe(120);
+    }, 30_000);
+
+    it('takes one slot of the analytics queries, and never the one kept for people', async () => {
+      await people(1);
+      await link();
+      const id = await launch();
+      travel(HOUR);
+      await did('u1');
+      const free = await Promise.all(['a', 'b'].map((key) => querySlots.acquire({ id: `credential:${key}`, user: false }, 'query')));
+      const reading = refresh();
+      await vi.waitFor(() => expect(querySlots.waiting).toBe(1));
+      (await querySlots.acquire({ id: 'user:somebody', user: true }, 'query'))();
+      expect((await goalOf(id)).reached).toBe(0);
+      for (const release of free) release();
+      await reading;
+      expect((await goalOf(id)).reached).toBe(1);
+      expect(querySlots.inUse).toBe(0);
     });
   });
 });

@@ -790,9 +790,13 @@ export function clientGoneSignal(reply: FastifyReply): AbortSignal {
  * an outage answers `analytics_unavailable` at once rather than after the slot wait. `signal`
  * (from `clientGoneSignal`) stops the wait and cancels the running statement when it fires.
  */
-export async function runAnalyticsQuery<T>(
+export const runAnalyticsQuery = <T>(ctx: AppContext, principal: Principal, kind: QueryKind, work: (store: ReadStore, settings: QuerySettings) => Promise<T>, signal?: AbortSignal): Promise<T> =>
+  runAnalyticsQueryAs(ctx, queryCaller(principal), kind, work, signal);
+
+/** The same for a worker of Inlet's: by its own name, one at a time, and like a credential never in the slot that is kept for people. */
+export async function runAnalyticsQueryAs<T>(
   ctx: AppContext,
-  principal: Principal,
+  caller: QueryCaller,
   kind: QueryKind,
   work: (store: ReadStore, settings: QuerySettings) => Promise<T>,
   signal?: AbortSignal,
@@ -800,7 +804,7 @@ export async function runAnalyticsQuery<T>(
   const store = requireEventStore(ctx.eventStore);
   slotCapacity = ctx.env.limits.analyticsQuerySlots;
   const bound: ReadStore = { query: (sql, params, settings) => store.query(sql, params, settings, signal) };
-  return querySlots.run(queryCaller(principal), kind, async () => work(bound, await querySettings(ctx, store, kind)), signal);
+  return querySlots.run(caller, kind, async () => work(bound, await querySettings(ctx, store, kind)), signal);
 }
 
 /** The in-memory state of the query layer, for the test harness and a simulated restart. */
