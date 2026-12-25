@@ -134,6 +134,11 @@ describe('newsletters', () => {
       const all = await Promise.all(Array.from({ length: 6 }, () => newsletter()));
       expect(all.map(({ slug }) => slug).toSorted()).toEqual(['harbour-notes', ...[2, 3, 4, 5, 6].map((n) => `harbour-notes-${n}`)]);
       expect((await newsletter({ name: '冬の潮' })).slug).toBe('newsletter');
+      // Nor in several email databases, which nothing else keeps one after the other.
+      const bases = [];
+      for (const name of ['One', 'Two', 'Three', 'Four']) bases.push((await asAdmin(h, 'POST', `/v1/projects/${c.projectId}/email-databases`, { name })).json().id as string);
+      const elsewhere = await Promise.all(bases.map((id) => asAdmin(h, 'POST', `/v1/email-databases/${id}/newsletters`, { name: 'Tide' })));
+      expect(elsewhere.map((answer) => answer.json().slug).toSorted()).toEqual(['tide', 'tide-2', 'tide-3', 'tide-4']);
     });
 
     it('is saved by its revision, a switch at a time, and refuses what does not exist', async () => {

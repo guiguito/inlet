@@ -127,7 +127,7 @@ for (const look of [
       await page.getByRole('tab', { name: 'General' }).click();
       await page.getByRole('button', { name: 'Delete' }).click();
       const confirm = page.getByRole('dialog');
-      await expect(confirm.getByText('This deletes 0 contacts, 0 of them subscribed, and 0 messages.')).toBeVisible();
+      await expect(confirm.getByText('This deletes 0 contacts, 0 of them subscribed, 0 newsletters and 0 messages.')).toBeVisible();
       await expect(confirm.getByText(/suppressions and opt-outs go too/)).toBeVisible();
       const download = page.waitForEvent('download');
       await confirm.getByRole('link', { name: 'the suppressions and opt-outs' }).click();
