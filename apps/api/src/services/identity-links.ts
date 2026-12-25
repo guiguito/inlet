@@ -1,5 +1,4 @@
 import { and, desc, eq, inArray, max, or, sql, type SQL } from 'drizzle-orm';
-import type { PgColumn } from 'drizzle-orm/pg-core';
 import { listQuestions, type FormDefinition, type StoredAnswers } from '@inlet/shared';
 import { normalizeUuid, PLACEHOLDER_USER_IDS } from '@inlet/shared/analytics-core';
 import type { AppContext } from '../context.js';
@@ -124,14 +123,18 @@ const kindsOf = (row: Found): LinkKind[] => LINK_KINDS.filter((kind) => row[kind
 export async function idsCarried(ctx: AppContext, table: typeof crashReports | typeof submissions, databases: Readable, ids: IdentitySet, notOf?: { userId: string | null }): Promise<Wanted> {
   const wanted = normalized(ids);
   if (databases.length === 0 || asksNothing(wanted)) return { installationIds: [], userIds: [], sessionIds: [] };
-  const ways = waysOf(table, wanted);
-  const carried = (column: PgColumn, way: SQL) => sql<string[]>`coalesce(array_agg(distinct ${column}::text) filter (where ${way}), '{}')`;
+  const inDatabases = inArray('crashDatabaseId' in table ? table.crashDatabaseId : table.feedbackDatabaseId, databases.map(({ id }) => id));
   const another = notOf && sql`${table.userId} is distinct from ${notOf.userId} and lower(btrim(${table.userId})) <> all(${sql.param(['', ...PLACEHOLDER_USER_IDS])}::text[])`;
-  const [row] = await ctx.db
-    .select({ installationIds: carried(table.installationId, ways.installation), userIds: carried(table.userId, ways.user), sessionIds: carried(table.sessionId, ways.session) })
-    .from(table)
-    .where(and(inArray('crashDatabaseId' in table ? table.crashDatabaseId : table.feedbackDatabaseId, databases.map(({ id }) => id)), or(...Object.values(ways)), another));
-  return row!;
+  // Each ID stops at the first row that answers for it: an installation may have a hundred thousand.
+  const asked = [
+    ...wanted.installationIds.map((id) => ({ list: 'installationIds' as const, id, has: eq(table.installationId, id) })),
+    ...wanted.userIds.map((id) => ({ list: 'userIds' as const, id, has: eq(table.userId, id) })),
+    ...wanted.sessionIds.map((id) => ({ list: 'sessionIds' as const, id, has: eq(table.sessionId, id) })),
+  ];
+  const { rows } = await ctx.db.execute<{ carried: boolean[] }>(sql`select array[${sql.join(asked.map(({ has }) => sql`exists (select 1 from ${table} where ${and(inDatabases, has, another)})`), sql`, `)}] as carried`);
+  const { carried } = rows[0]!;
+  const of = (list: keyof Wanted) => asked.flatMap((one, n) => (one.list === list && carried[n] ? [one.id] : []));
+  return { installationIds: of('installationIds'), userIds: of('userIds'), sessionIds: of('sessionIds') };
 }
 
 /** FR-066: the first free-text answer a respondent gave, in the order the form asked. */
