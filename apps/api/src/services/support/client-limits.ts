@@ -1,8 +1,9 @@
 import type { AppContext } from '../../context.js';
 import type { OperatorLimits } from '../../env.js';
-import { addressKey, type AddressCeiling } from '../../lib/address-ceiling.js';
+import type { AddressCeiling } from '../../lib/address-ceiling.js';
 import { BucketedCounters } from '../../lib/buckets.js';
 import { ApiError } from '../../lib/errors.js';
+import { addressNetwork } from '../../lib/ip.js';
 
 /**
  * The limits of the client routes (SU-041), in memory on one instance (FD-031).
@@ -73,7 +74,7 @@ export function moveClientLimits(fromKey: string, toKey: string, now: number): v
   for (const { counters } of Object.values(own)) counters.move(fromKey, toKey, now);
 }
 
-const addressIn = (databaseId: string, address: string) => `${databaseId}\0${addressKey(address)}`;
+const addressIn = (databaseId: string, address: string) => `${databaseId}\0${addressNetwork(address)}`;
 
 /** SU-142: the key holds their user ID. */
 export function forgetClientLimits(ownerKey: string): void {

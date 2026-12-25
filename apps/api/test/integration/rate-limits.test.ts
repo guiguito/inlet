@@ -44,6 +44,9 @@ describe('security rate limits', () => {
     expect([await left('GET', '/v1/auth/me', one), await left('GET', '/v1/auth/me', one), await left('GET', '/v1/auth/me', two)]).toEqual([PLATFORM_CEILING - 1, PLATFORM_CEILING - 2, PLATFORM_CEILING - 1]);
     // A cookie Inlet did not sign is nobody's, so that making them up gives nothing.
     expect([await left('GET', '/v1/auth/me'), await left('GET', '/v1/auth/me', 'inlet_session=made.up'), await left('GET', '/v1/auth/me', 'inlet_session=an.other')]).toEqual([PLATFORM_CEILING - 1, PLATFORM_CEILING - 2, PLATFORM_CEILING - 3]);
+    // An address counts by its network, or a host on IPv6 would have an allowance for each of its 2^64.
+    const from = async (remoteAddress: string) => Number((await h.app.inject({ url: '/v1/auth/me', remoteAddress })).headers['x-ratelimit-remaining']);
+    expect([await from('2001:db8:0:7::1'), await from('2001:db8:0:7:ffff::2'), await from('2001:db8:0:8::1')]).toEqual([PLATFORM_CEILING - 1, PLATFORM_CEILING - 2, PLATFORM_CEILING - 1]);
     // What is no key counts as nothing, or whoever is signed in would have an allowance for each word they put there.
     const claims = async (authorization: string) => Number((await h.app.inject({ url: '/v1/auth/me', remoteAddress: office, headers: { cookie: one, authorization } })).headers['x-ratelimit-remaining']);
     expect([await claims('Basic one'), await claims('two')]).toEqual([PLATFORM_CEILING - 3, PLATFORM_CEILING - 4]);

@@ -28,6 +28,7 @@ import {
 import type { AppContext } from './context.js';
 import { PLATFORM_CEILING } from './env.js';
 import { ApiError } from './lib/errors.js';
+import { addressNetwork } from './lib/ip.js';
 import { readSessionCookie } from './lib/session.js';
 import { bearerToken } from './services/principal.js';
 import { authRoutes } from './routes/auth.js';
@@ -141,7 +142,7 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
         const key = bearerToken(request);
         if (key) return `key:${key.slice(-16)}`;
         const session = request.routeOptions.config.rateLimit === undefined ? readSessionCookie(request) : null;
-        return session ? `session:${session.slice(-16)}` : `ip:${request.ip}`;
+        return session ? `session:${session.slice(-16)}` : `ip:${addressNetwork(request.ip)}`;
       },
     });
   }

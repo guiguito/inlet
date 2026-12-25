@@ -470,6 +470,14 @@ describe('limits by address, behind a trusted proxy (SU-041)', () => {
     expect((await h.ctx.db.select().from(supportConversations).orderBy(supportConversations.number)).map((row) => row.filteredReason)).toEqual([...Array<null>(10).fill(null), 'held', 'held', null]);
   });
 
+  it('takes the addresses of one IPv6 /64 for one', async () => {
+    await h.reset();
+    const s = await setupSupport(h);
+    for (let i = 1; i <= 11; i += 1) expect((await s.client('POST', '/conversations', message(), {}, { 'x-forwarded-for': `2001:db8:0:7::${i}` })).statusCode).toBe(201);
+    await s.client('POST', '/conversations', message(), {}, { 'x-forwarded-for': '2001:db8:0:8::1' });
+    expect((await h.ctx.db.select().from(supportConversations).orderBy(supportConversations.number)).map((row) => row.filteredReason)).toEqual([...Array<null>(10).fill(null), 'held', null]);
+  });
+
   it('still knows a key while it reads it again', async () => {
     const { key } = await setupSupport(h);
     await credentialFor(h.ctx, key);

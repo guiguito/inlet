@@ -394,6 +394,10 @@ address and nothing the request says of itself (`perAddress`, `lib/rate-limit.ts
 they inherited the key above, which is read before anything has verified it: with a new invented
 `Authorization` in each request, passwords could be guessed without a limit.
 
+Every limit that counts an address counts an IPv6 one by its /64, which one host has to itself, and an IPv4
+one whole, in either way of writing it (`addressNetwork`, `lib/ip.ts`): these routes, the ceiling, the
+ceilings of ingest, the config fetch and the public email pages, and the limits of the support client.
+
 A single test-only environment variable can disable them, and `loadEnv` throws if it is
 set outside `NODE_ENV=test`, so the product guarantee holds in production. One
 integration test runs with limits on and asserts they fire.
