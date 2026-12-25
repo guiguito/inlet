@@ -723,6 +723,7 @@
                   "email_database_inaccessible",
                   "invalid_email_address",
                   "user_id_taken",
+                  "contact_not_found",
                   "contact_conflict",
                   "address_change_required",
                   "contact_unsubscribed",
@@ -4363,6 +4364,7 @@
                   "email_database_inaccessible",
                   "invalid_email_address",
                   "user_id_taken",
+                  "contact_not_found",
                   "contact_conflict",
                   "address_change_required",
                   "contact_unsubscribed",
@@ -41599,12 +41601,19 @@
                             "minimum": -9007199254740991,
                             "maximum": 9007199254740991,
                             "description": "How long the events behind them are kept in PostgreSQL."
+                          },
+                          "customEventMonths": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991,
+                            "description": "EM-631: how long the events your backend reports are kept."
                           }
                         },
                         "required": [
                           "messageMonths",
                           "contentDays",
-                          "eventDays"
+                          "eventDays",
+                          "customEventMonths"
                         ],
                         "additionalProperties": false,
                         "description": "EM-140: in force, the stored values at the deployment’s current bounds."
@@ -41671,12 +41680,33 @@
                               "max"
                             ],
                             "additionalProperties": false
+                          },
+                          "customEventMonths": {
+                            "type": "object",
+                            "properties": {
+                              "min": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              "max": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              }
+                            },
+                            "required": [
+                              "min",
+                              "max"
+                            ],
+                            "additionalProperties": false
                           }
                         },
                         "required": [
                           "messageMonths",
                           "contentDays",
-                          "eventDays"
+                          "eventDays",
+                          "customEventMonths"
                         ],
                         "additionalProperties": false,
                         "description": "FD-032: the bounds on this deployment."
@@ -41984,12 +42014,19 @@
                           "minimum": -9007199254740991,
                           "maximum": 9007199254740991,
                           "description": "How long the events behind them are kept in PostgreSQL."
+                        },
+                        "customEventMonths": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991,
+                          "description": "EM-631: how long the events your backend reports are kept."
                         }
                       },
                       "required": [
                         "messageMonths",
                         "contentDays",
-                        "eventDays"
+                        "eventDays",
+                        "customEventMonths"
                       ],
                       "additionalProperties": false,
                       "description": "EM-140: in force, the stored values at the deployment’s current bounds."
@@ -42056,12 +42093,33 @@
                             "max"
                           ],
                           "additionalProperties": false
+                        },
+                        "customEventMonths": {
+                          "type": "object",
+                          "properties": {
+                            "min": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "max": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "min",
+                            "max"
+                          ],
+                          "additionalProperties": false
                         }
                       },
                       "required": [
                         "messageMonths",
                         "contentDays",
-                        "eventDays"
+                        "eventDays",
+                        "customEventMonths"
                       ],
                       "additionalProperties": false,
                       "description": "FD-032: the bounds on this deployment."
@@ -42348,12 +42406,19 @@
                           "minimum": -9007199254740991,
                           "maximum": 9007199254740991,
                           "description": "How long the events behind them are kept in PostgreSQL."
+                        },
+                        "customEventMonths": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991,
+                          "description": "EM-631: how long the events your backend reports are kept."
                         }
                       },
                       "required": [
                         "messageMonths",
                         "contentDays",
-                        "eventDays"
+                        "eventDays",
+                        "customEventMonths"
                       ],
                       "additionalProperties": false,
                       "description": "EM-140: in force, the stored values at the deployment’s current bounds."
@@ -42420,12 +42485,33 @@
                             "max"
                           ],
                           "additionalProperties": false
+                        },
+                        "customEventMonths": {
+                          "type": "object",
+                          "properties": {
+                            "min": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "max": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "min",
+                            "max"
+                          ],
+                          "additionalProperties": false
                         }
                       },
                       "required": [
                         "messageMonths",
                         "contentDays",
-                        "eventDays"
+                        "eventDays",
+                        "customEventMonths"
                       ],
                       "additionalProperties": false,
                       "description": "FD-032: the bounds on this deployment."
@@ -42674,6 +42760,11 @@
                         "type": "integer",
                         "minimum": -9007199254740991,
                         "maximum": 9007199254740991
+                      },
+                      "customEventMonths": {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
                       }
                     }
                   },
@@ -42831,12 +42922,19 @@
                           "minimum": -9007199254740991,
                           "maximum": 9007199254740991,
                           "description": "How long the events behind them are kept in PostgreSQL."
+                        },
+                        "customEventMonths": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991,
+                          "description": "EM-631: how long the events your backend reports are kept."
                         }
                       },
                       "required": [
                         "messageMonths",
                         "contentDays",
-                        "eventDays"
+                        "eventDays",
+                        "customEventMonths"
                       ],
                       "additionalProperties": false,
                       "description": "EM-140: in force, the stored values at the deployment’s current bounds."
@@ -42903,12 +43001,33 @@
                             "max"
                           ],
                           "additionalProperties": false
+                        },
+                        "customEventMonths": {
+                          "type": "object",
+                          "properties": {
+                            "min": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "max": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "min",
+                            "max"
+                          ],
+                          "additionalProperties": false
                         }
                       },
                       "required": [
                         "messageMonths",
                         "contentDays",
-                        "eventDays"
+                        "eventDays",
+                        "customEventMonths"
                       ],
                       "additionalProperties": false,
                       "description": "FD-032: the bounds on this deployment."
@@ -45575,6 +45694,7 @@
                                   "email_database_inaccessible",
                                   "invalid_email_address",
                                   "user_id_taken",
+                                  "contact_not_found",
                                   "contact_conflict",
                                   "address_change_required",
                                   "contact_unsubscribed",
@@ -47948,7 +48068,7 @@
         "tags": [
           "Email contacts"
         ],
-        "description": "EM-021. Database or project Admin. Its subscriptions, consent records and tags go; its messages stay in the reports without its address or their content, and those that had not left are skipped. Its suppressions and the lists it left are remembered, so that creating or importing the address again cannot subscribe it. To forget the person entirely, erase the address.",
+        "description": "EM-021. Database or project Admin. Its subscriptions, consent records, tags and custom events go; its messages stay in the reports without its address or their content, and those that had not left are skipped. Its suppressions and the lists it left are remembered, so that creating or importing the address again cannot subscribe it. To forget the person entirely, erase the address.",
         "parameters": [
           {
             "schema": {
@@ -48032,7 +48152,7 @@
         "tags": [
           "Email contacts"
         ],
-        "description": "EM-020. Viewer or above. Messages, what became of them, subscriptions and tracking choices, newest first. `details` depends on `kind`: a `message` has messageId, sendingKind, stream, subject, state and stateReason; an `event` messageId, type, bounceClass, machine, count, linkId and diagnostic; a `subscription` or a `tracking` listId, listName, state, source, placement, reason and messageId.",
+        "description": "EM-020. Viewer or above. Messages, what became of them, subscriptions, tracking choices and custom events, newest first. `details` depends on `kind`: a `message` has messageId, sendingKind, stream, subject, state and stateReason; an `event` messageId, type, bounceClass, machine, count, linkId and diagnostic; a `subscription` or a `tracking` listId, listName, state, source, placement, reason and messageId; a `custom_event` eventId, name and params.",
         "parameters": [
           {
             "schema": {
@@ -48098,7 +48218,8 @@
                               "message",
                               "event",
                               "subscription",
-                              "tracking"
+                              "tracking",
+                              "custom_event"
                             ]
                           },
                           "details": {
@@ -51500,7 +51621,7 @@
                       "type": "string"
                     },
                     "additionalProperties": {},
-                    "description": "`{match: \"all\"|\"any\", groups: [{match: \"all\"|\"any\", rules: [rule]}]}`: 1 to 5 groups of 1 to 10 rules. A rule is `{field, operator, value}`:\n- address, addressDomain, firstName, lastName, company, language, timezone: equals, not_equals, contains, not_contains, starts_with, ends_with, one_of (value: an array), exists, not_exists (no value). Whatever the case.\n- attribute, with `key`: the same, and with a number greater, greater_or_equal, less, less_or_equal; with a time before, after (value: RFC 3339 or a day), within_last, more_than_ago (`days` in place of value). \"3\" and 3 are different values.\n- tag: equals (carries it), not_equals, one_of, exists, not_exists.\n- list, with `list` (ID or key): equals, not_equals, one_of with pending, subscribed or unsubscribed; exists, not_exists.\n- subscribedAt, with `list`, and createdAt: before, after, within_last, more_than_ago.\n- source: equals, not_equals, one_of with user, key, import, bulk or public_page. trackingChoice: the same with unknown, granted or refused. userId: exists, not_exists.\n- engagement, about marketing messages: received, not_received, with optional `days`; clicked, not_clicked, opened, not_opened, reached_goal, with `days`. Optional `list` and `sending` narrow it. Opens and clicks are known only of people who accepted individual tracking.\nA missing value makes a rule false, except not_equals, not_contains and not_exists."
+                    "description": "`{match: \"all\"|\"any\", groups: [{match: \"all\"|\"any\", rules: [rule]}]}`: 1 to 5 groups of 1 to 10 rules. A rule is `{field, operator, value}`:\n- address, addressDomain, firstName, lastName, company, language, timezone: equals, not_equals, contains, not_contains, starts_with, ends_with, one_of (value: an array), exists, not_exists (no value). Whatever the case.\n- attribute, with `key`: the same, and with a number greater, greater_or_equal, less, less_or_equal; with a time before, after (value: RFC 3339 or a day), within_last, more_than_ago (`days` in place of value). \"3\" and 3 are different values.\n- tag: equals (carries it), not_equals, one_of, exists, not_exists.\n- list, with `list` (ID or key): equals, not_equals, one_of with pending, subscribed or unsubscribed; exists, not_exists.\n- subscribedAt, with `list`, and createdAt: before, after, within_last, more_than_ago.\n- source: equals, not_equals, one_of with user, key, import, bulk or public_page. trackingChoice: the same with unknown, granted or refused. userId: exists, not_exists.\n- engagement, about marketing messages: received, not_received, with optional `days`; clicked, not_clicked, opened, not_opened, reached_goal, with `days`. Optional `list` and `sending` narrow it. Opens and clicks are known only of people who accepted individual tracking.\n- event, what your backend reported, with its `name` and `days`: performed, not_performed. `times`: so many times at least, 1 when left out; not_performed is fewer.\nA missing value makes a rule false, except not_equals, not_contains and not_exists."
                   }
                 },
                 "required": [
@@ -51675,7 +51796,7 @@
                           "type": "string"
                         },
                         "additionalProperties": {},
-                        "description": "`{match: \"all\"|\"any\", groups: [{match: \"all\"|\"any\", rules: [rule]}]}`: 1 to 5 groups of 1 to 10 rules. A rule is `{field, operator, value}`:\n- address, addressDomain, firstName, lastName, company, language, timezone: equals, not_equals, contains, not_contains, starts_with, ends_with, one_of (value: an array), exists, not_exists (no value). Whatever the case.\n- attribute, with `key`: the same, and with a number greater, greater_or_equal, less, less_or_equal; with a time before, after (value: RFC 3339 or a day), within_last, more_than_ago (`days` in place of value). \"3\" and 3 are different values.\n- tag: equals (carries it), not_equals, one_of, exists, not_exists.\n- list, with `list` (ID or key): equals, not_equals, one_of with pending, subscribed or unsubscribed; exists, not_exists.\n- subscribedAt, with `list`, and createdAt: before, after, within_last, more_than_ago.\n- source: equals, not_equals, one_of with user, key, import, bulk or public_page. trackingChoice: the same with unknown, granted or refused. userId: exists, not_exists.\n- engagement, about marketing messages: received, not_received, with optional `days`; clicked, not_clicked, opened, not_opened, reached_goal, with `days`. Optional `list` and `sending` narrow it. Opens and clicks are known only of people who accepted individual tracking.\nA missing value makes a rule false, except not_equals, not_contains and not_exists."
+                        "description": "`{match: \"all\"|\"any\", groups: [{match: \"all\"|\"any\", rules: [rule]}]}`: 1 to 5 groups of 1 to 10 rules. A rule is `{field, operator, value}`:\n- address, addressDomain, firstName, lastName, company, language, timezone: equals, not_equals, contains, not_contains, starts_with, ends_with, one_of (value: an array), exists, not_exists (no value). Whatever the case.\n- attribute, with `key`: the same, and with a number greater, greater_or_equal, less, less_or_equal; with a time before, after (value: RFC 3339 or a day), within_last, more_than_ago (`days` in place of value). \"3\" and 3 are different values.\n- tag: equals (carries it), not_equals, one_of, exists, not_exists.\n- list, with `list` (ID or key): equals, not_equals, one_of with pending, subscribed or unsubscribed; exists, not_exists.\n- subscribedAt, with `list`, and createdAt: before, after, within_last, more_than_ago.\n- source: equals, not_equals, one_of with user, key, import, bulk or public_page. trackingChoice: the same with unknown, granted or refused. userId: exists, not_exists.\n- engagement, about marketing messages: received, not_received, with optional `days`; clicked, not_clicked, opened, not_opened, reached_goal, with `days`. Optional `list` and `sending` narrow it. Opens and clicks are known only of people who accepted individual tracking.\n- event, what your backend reported, with its `name` and `days`: performed, not_performed. `times`: so many times at least, 1 when left out; not_performed is fewer.\nA missing value makes a rule false, except not_equals, not_contains and not_exists."
                       }
                     },
                     "required": [
@@ -52142,7 +52263,7 @@
                       "type": "string"
                     },
                     "additionalProperties": {},
-                    "description": "`{match: \"all\"|\"any\", groups: [{match: \"all\"|\"any\", rules: [rule]}]}`: 1 to 5 groups of 1 to 10 rules. A rule is `{field, operator, value}`:\n- address, addressDomain, firstName, lastName, company, language, timezone: equals, not_equals, contains, not_contains, starts_with, ends_with, one_of (value: an array), exists, not_exists (no value). Whatever the case.\n- attribute, with `key`: the same, and with a number greater, greater_or_equal, less, less_or_equal; with a time before, after (value: RFC 3339 or a day), within_last, more_than_ago (`days` in place of value). \"3\" and 3 are different values.\n- tag: equals (carries it), not_equals, one_of, exists, not_exists.\n- list, with `list` (ID or key): equals, not_equals, one_of with pending, subscribed or unsubscribed; exists, not_exists.\n- subscribedAt, with `list`, and createdAt: before, after, within_last, more_than_ago.\n- source: equals, not_equals, one_of with user, key, import, bulk or public_page. trackingChoice: the same with unknown, granted or refused. userId: exists, not_exists.\n- engagement, about marketing messages: received, not_received, with optional `days`; clicked, not_clicked, opened, not_opened, reached_goal, with `days`. Optional `list` and `sending` narrow it. Opens and clicks are known only of people who accepted individual tracking.\nA missing value makes a rule false, except not_equals, not_contains and not_exists."
+                    "description": "`{match: \"all\"|\"any\", groups: [{match: \"all\"|\"any\", rules: [rule]}]}`: 1 to 5 groups of 1 to 10 rules. A rule is `{field, operator, value}`:\n- address, addressDomain, firstName, lastName, company, language, timezone: equals, not_equals, contains, not_contains, starts_with, ends_with, one_of (value: an array), exists, not_exists (no value). Whatever the case.\n- attribute, with `key`: the same, and with a number greater, greater_or_equal, less, less_or_equal; with a time before, after (value: RFC 3339 or a day), within_last, more_than_ago (`days` in place of value). \"3\" and 3 are different values.\n- tag: equals (carries it), not_equals, one_of, exists, not_exists.\n- list, with `list` (ID or key): equals, not_equals, one_of with pending, subscribed or unsubscribed; exists, not_exists.\n- subscribedAt, with `list`, and createdAt: before, after, within_last, more_than_ago.\n- source: equals, not_equals, one_of with user, key, import, bulk or public_page. trackingChoice: the same with unknown, granted or refused. userId: exists, not_exists.\n- engagement, about marketing messages: received, not_received, with optional `days`; clicked, not_clicked, opened, not_opened, reached_goal, with `days`. Optional `list` and `sending` narrow it. Opens and clicks are known only of people who accepted individual tracking.\n- event, what your backend reported, with its `name` and `days`: performed, not_performed. `times`: so many times at least, 1 when left out; not_performed is fewer.\nA missing value makes a rule false, except not_equals, not_contains and not_exists."
                   }
                 }
               }
@@ -84785,6 +84906,294 @@
         }
       }
     },
+    "/v1/email-databases/{databaseId}/events": {
+      "post": {
+        "summary": "Report what a contact did",
+        "tags": [
+          "Email contacts"
+        ],
+        "description": "EM-630. A secret key, or a Creator or Admin. It is on the timeline of the contact, and goals and segments read it. With an `eventId` the request can be repeated safely: the first one stands, whatever the others say, and `repeated` is true. `contact_not_found` when nobody is meant and `createContact` is not given. `email_limit_reached` for one name too many. As many a minute and an hour as messages, counted apart (`rate_limit_exceeded`, with `Retry-After`).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "contact": {
+                    "type": "object",
+                    "properties": {
+                      "contactId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      },
+                      "address": {
+                        "type": "string",
+                        "maxLength": 1000
+                      },
+                      "userId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      }
+                    },
+                    "description": "Whom it is about: one of `contactId`, `address` and `userId`."
+                  },
+                  "name": {
+                    "type": "string",
+                    "pattern": "^(?!email_|inlet_)[a-z][a-z0-9_]{0,63}$",
+                    "description": "Such as order_paid. 500 different ones at most."
+                  },
+                  "params": {
+                    "description": "25 at most: strings, numbers and booleans.",
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                    },
+                    "additionalProperties": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "maxLength": 500
+                        },
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "boolean"
+                        }
+                      ]
+                    }
+                  },
+                  "occurredAt": {
+                    "description": "Now when left out. Not in the future, nor older than events are kept.",
+                    "type": "string",
+                    "maxLength": 64
+                  },
+                  "eventId": {
+                    "description": "Yours, such as the ID of the order: the same one again records nothing more. Made for you when left out.",
+                    "type": "string",
+                    "pattern": "^[\\x20-\\x7E]{1,256}$"
+                  },
+                  "createContact": {
+                    "description": "Create the contact when nobody has the `address`. It is on no list, and receives nothing for it.",
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "contact",
+                  "name"
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "path",
+            "name": "databaseId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "eventId": {
+                      "type": "string"
+                    },
+                    "repeated": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "eventId",
+                    "repeated"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/email-databases/{databaseId}/event-names": {
+      "get": {
+        "summary": "List the custom events in use",
+        "tags": [
+          "Email contacts"
+        ],
+        "description": "EM-631. Viewer or above. Every name ever reported, with the parameters seen, by the types they had, and when it was last used, to the minute.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "path",
+            "name": "databaseId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "events": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "params": {
+                            "type": "object",
+                            "propertyNames": {
+                              "type": "string"
+                            },
+                            "additionalProperties": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "firstUsedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "lastUsedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "params",
+                          "firstUsedAt",
+                          "lastUsedAt"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "events"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/email-databases/{databaseId}/campaigns": {
       "get": {
         "summary": "List campaigns",
@@ -87921,6 +88330,46 @@
                                             "additionalProperties": false
                                           }
                                         ]
+                                      },
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "field": {
+                                            "type": "string",
+                                            "enum": [
+                                              "event"
+                                            ]
+                                          },
+                                          "name": {
+                                            "type": "string",
+                                            "pattern": "^(?!email_|inlet_)[a-z][a-z0-9_]{0,63}$"
+                                          },
+                                          "operator": {
+                                            "type": "string",
+                                            "enum": [
+                                              "performed",
+                                              "not_performed"
+                                            ]
+                                          },
+                                          "days": {
+                                            "type": "integer",
+                                            "minimum": 1,
+                                            "maximum": 3650
+                                          },
+                                          "times": {
+                                            "default": 1,
+                                            "type": "integer",
+                                            "minimum": 1,
+                                            "maximum": 1000
+                                          }
+                                        },
+                                        "required": [
+                                          "field",
+                                          "name",
+                                          "operator",
+                                          "days"
+                                        ],
+                                        "additionalProperties": false
                                       }
                                     ]
                                   }
@@ -88175,7 +88624,7 @@
                               },
                               "event": {
                                 "type": "string",
-                                "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                                "pattern": "^(?!email_|inlet_)[a-z][a-z0-9_]{0,63}$"
                               },
                               "param": {
                                 "type": "object",
@@ -89373,6 +89822,166 @@
                       ],
                       "description": "EM-260: what the guard sees, since a person resumed it if it paused."
                     },
+                    "goal": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "reached": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "People who did it after their message was accepted, within the window. After, and not because of it: the comparison says that."
+                            },
+                            "delivered": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "share": {
+                              "description": "Of those delivered, who did it.",
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "medianMinutes": {
+                              "description": "From the acceptance of the message to the event, for half of them.",
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "withoutUserId": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "EM-627: left out of a goal on a product event, since nobody can tell."
+                            },
+                            "comparison": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "treated": {
+                                      "type": "object",
+                                      "properties": {
+                                        "count": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991,
+                                          "description": "Who reached the goal."
+                                        },
+                                        "of": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991
+                                        }
+                                      },
+                                      "required": [
+                                        "count",
+                                        "of"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "heldOut": {
+                                      "type": "object",
+                                      "properties": {
+                                        "count": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991,
+                                          "description": "Who reached the goal."
+                                        },
+                                        "of": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991
+                                        }
+                                      },
+                                      "required": [
+                                        "count",
+                                        "of"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "difference": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "low": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "high": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "clear": {
+                                      "description": "False: not enough people to tell.",
+                                      "type": [
+                                        "boolean",
+                                        "null"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "treated",
+                                    "heldOut",
+                                    "difference",
+                                    "low",
+                                    "high",
+                                    "clear"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "EM-626: everybody drawn into each group whose wave was released, delivered or not, from its release. The difference with its 95% interval, null below 30 people in either group. Null without a holdout."
+                            },
+                            "until": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "When the last window ends, as far as is known. Null before the first wave."
+                            },
+                            "final": {
+                              "type": "boolean",
+                              "description": "Its time is over, and the figures do not change any more."
+                            }
+                          },
+                          "required": [
+                            "reached",
+                            "delivered",
+                            "share",
+                            "medianMinutes",
+                            "withoutUserId",
+                            "comparison",
+                            "until",
+                            "final"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-624 to EM-626. Null without a goal, and until people are drawn."
+                    },
                     "news": {
                       "anyOf": [
                         {
@@ -89431,6 +90040,7 @@
                     "waves",
                     "nextWave",
                     "guard",
+                    "goal",
                     "news"
                   ],
                   "additionalProperties": false
@@ -90451,6 +91061,166 @@
                       ],
                       "description": "EM-260: what the guard sees, since a person resumed it if it paused."
                     },
+                    "goal": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "reached": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "People who did it after their message was accepted, within the window. After, and not because of it: the comparison says that."
+                            },
+                            "delivered": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "share": {
+                              "description": "Of those delivered, who did it.",
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "medianMinutes": {
+                              "description": "From the acceptance of the message to the event, for half of them.",
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "withoutUserId": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "EM-627: left out of a goal on a product event, since nobody can tell."
+                            },
+                            "comparison": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "treated": {
+                                      "type": "object",
+                                      "properties": {
+                                        "count": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991,
+                                          "description": "Who reached the goal."
+                                        },
+                                        "of": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991
+                                        }
+                                      },
+                                      "required": [
+                                        "count",
+                                        "of"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "heldOut": {
+                                      "type": "object",
+                                      "properties": {
+                                        "count": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991,
+                                          "description": "Who reached the goal."
+                                        },
+                                        "of": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991
+                                        }
+                                      },
+                                      "required": [
+                                        "count",
+                                        "of"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "difference": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "low": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "high": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "clear": {
+                                      "description": "False: not enough people to tell.",
+                                      "type": [
+                                        "boolean",
+                                        "null"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "treated",
+                                    "heldOut",
+                                    "difference",
+                                    "low",
+                                    "high",
+                                    "clear"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "EM-626: everybody drawn into each group whose wave was released, delivered or not, from its release. The difference with its 95% interval, null below 30 people in either group. Null without a holdout."
+                            },
+                            "until": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "When the last window ends, as far as is known. Null before the first wave."
+                            },
+                            "final": {
+                              "type": "boolean",
+                              "description": "Its time is over, and the figures do not change any more."
+                            }
+                          },
+                          "required": [
+                            "reached",
+                            "delivered",
+                            "share",
+                            "medianMinutes",
+                            "withoutUserId",
+                            "comparison",
+                            "until",
+                            "final"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-624 to EM-626. Null without a goal, and until people are drawn."
+                    },
                     "news": {
                       "anyOf": [
                         {
@@ -90509,6 +91279,7 @@
                     "waves",
                     "nextWave",
                     "guard",
+                    "goal",
                     "news"
                   ],
                   "additionalProperties": false
@@ -92950,6 +93721,46 @@
                                             "additionalProperties": false
                                           }
                                         ]
+                                      },
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "field": {
+                                            "type": "string",
+                                            "enum": [
+                                              "event"
+                                            ]
+                                          },
+                                          "name": {
+                                            "type": "string",
+                                            "pattern": "^(?!email_|inlet_)[a-z][a-z0-9_]{0,63}$"
+                                          },
+                                          "operator": {
+                                            "type": "string",
+                                            "enum": [
+                                              "performed",
+                                              "not_performed"
+                                            ]
+                                          },
+                                          "days": {
+                                            "type": "integer",
+                                            "minimum": 1,
+                                            "maximum": 3650
+                                          },
+                                          "times": {
+                                            "default": 1,
+                                            "type": "integer",
+                                            "minimum": 1,
+                                            "maximum": 1000
+                                          }
+                                        },
+                                        "required": [
+                                          "field",
+                                          "name",
+                                          "operator",
+                                          "days"
+                                        ],
+                                        "additionalProperties": false
                                       }
                                     ]
                                   }
@@ -93204,7 +94015,7 @@
                               },
                               "event": {
                                 "type": "string",
-                                "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                                "pattern": "^(?!email_|inlet_)[a-z][a-z0-9_]{0,63}$"
                               },
                               "param": {
                                 "type": "object",
@@ -94424,6 +95235,166 @@
                       ],
                       "description": "EM-260: what the guard sees, since a person resumed it if it paused."
                     },
+                    "goal": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "reached": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "People who did it after their message was accepted, within the window. After, and not because of it: the comparison says that."
+                            },
+                            "delivered": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "share": {
+                              "description": "Of those delivered, who did it.",
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "medianMinutes": {
+                              "description": "From the acceptance of the message to the event, for half of them.",
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "withoutUserId": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "EM-627: left out of a goal on a product event, since nobody can tell."
+                            },
+                            "comparison": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "treated": {
+                                      "type": "object",
+                                      "properties": {
+                                        "count": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991,
+                                          "description": "Who reached the goal."
+                                        },
+                                        "of": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991
+                                        }
+                                      },
+                                      "required": [
+                                        "count",
+                                        "of"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "heldOut": {
+                                      "type": "object",
+                                      "properties": {
+                                        "count": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991,
+                                          "description": "Who reached the goal."
+                                        },
+                                        "of": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991
+                                        }
+                                      },
+                                      "required": [
+                                        "count",
+                                        "of"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "difference": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "low": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "high": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "clear": {
+                                      "description": "False: not enough people to tell.",
+                                      "type": [
+                                        "boolean",
+                                        "null"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "treated",
+                                    "heldOut",
+                                    "difference",
+                                    "low",
+                                    "high",
+                                    "clear"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "EM-626: everybody drawn into each group whose wave was released, delivered or not, from its release. The difference with its 95% interval, null below 30 people in either group. Null without a holdout."
+                            },
+                            "until": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "When the last window ends, as far as is known. Null before the first wave."
+                            },
+                            "final": {
+                              "type": "boolean",
+                              "description": "Its time is over, and the figures do not change any more."
+                            }
+                          },
+                          "required": [
+                            "reached",
+                            "delivered",
+                            "share",
+                            "medianMinutes",
+                            "withoutUserId",
+                            "comparison",
+                            "until",
+                            "final"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-624 to EM-626. Null without a goal, and until people are drawn."
+                    },
                     "news": {
                       "anyOf": [
                         {
@@ -94482,6 +95453,7 @@
                     "waves",
                     "nextWave",
                     "guard",
+                    "goal",
                     "news"
                   ],
                   "additionalProperties": false
@@ -94656,7 +95628,7 @@
         "tags": [
           "Email issues and campaigns"
         ],
-        "description": "EM-601. Viewer or above. As it is saved, or with the changes sent here, which are not saved: how many, who is left out and why, the languages they read, and the 25 newest.",
+        "description": "EM-601. Viewer or above. As it is saved, or with the changes sent here, which are not saved: how many, who is left out and why, the languages they read, and the 25 newest. EM-626: `compare` says how many people the comparison with a holdout needs.",
         "requestBody": {
           "required": true,
           "content": {
@@ -96584,6 +97556,46 @@
                                             "additionalProperties": false
                                           }
                                         ]
+                                      },
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "field": {
+                                            "type": "string",
+                                            "enum": [
+                                              "event"
+                                            ]
+                                          },
+                                          "name": {
+                                            "type": "string",
+                                            "pattern": "^(?!email_|inlet_)[a-z][a-z0-9_]{0,63}$"
+                                          },
+                                          "operator": {
+                                            "type": "string",
+                                            "enum": [
+                                              "performed",
+                                              "not_performed"
+                                            ]
+                                          },
+                                          "days": {
+                                            "type": "integer",
+                                            "minimum": 1,
+                                            "maximum": 3650
+                                          },
+                                          "times": {
+                                            "default": 1,
+                                            "type": "integer",
+                                            "minimum": 1,
+                                            "maximum": 1000
+                                          }
+                                        },
+                                        "required": [
+                                          "field",
+                                          "name",
+                                          "operator",
+                                          "days"
+                                        ],
+                                        "additionalProperties": false
                                       }
                                     ]
                                   }
@@ -96686,6 +97698,27 @@
                   },
                   "capExempt": {
                     "type": "boolean"
+                  },
+                  "compare": {
+                    "description": "The share of people who would reach the goal by themselves, and the one you hope for: 0.1 and 0.12.",
+                    "type": "object",
+                    "properties": {
+                      "from": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "to": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      }
+                    },
+                    "required": [
+                      "from",
+                      "to"
+                    ],
+                    "additionalProperties": false
                   }
                 },
                 "additionalProperties": false
@@ -96944,6 +97977,46 @@
                         ],
                         "additionalProperties": false
                       }
+                    },
+                    "comparison": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "needed": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "In each group, for the difference to be seen four times in five."
+                            },
+                            "receiving": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "heldOut": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "enough": {
+                              "type": "boolean",
+                              "description": "The smaller group has as many."
+                            }
+                          },
+                          "required": [
+                            "needed",
+                            "receiving",
+                            "heldOut",
+                            "enough"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-626: with `compare`."
                     }
                   },
                   "required": [
@@ -96952,7 +98025,8 @@
                     "leftOut",
                     "languages",
                     "emptyValues",
-                    "contacts"
+                    "contacts",
+                    "comparison"
                   ],
                   "additionalProperties": false
                 }
@@ -97958,6 +99032,166 @@
                       ],
                       "description": "EM-260: what the guard sees, since a person resumed it if it paused."
                     },
+                    "goal": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "reached": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "People who did it after their message was accepted, within the window. After, and not because of it: the comparison says that."
+                            },
+                            "delivered": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "share": {
+                              "description": "Of those delivered, who did it.",
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "medianMinutes": {
+                              "description": "From the acceptance of the message to the event, for half of them.",
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "withoutUserId": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "EM-627: left out of a goal on a product event, since nobody can tell."
+                            },
+                            "comparison": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "treated": {
+                                      "type": "object",
+                                      "properties": {
+                                        "count": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991,
+                                          "description": "Who reached the goal."
+                                        },
+                                        "of": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991
+                                        }
+                                      },
+                                      "required": [
+                                        "count",
+                                        "of"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "heldOut": {
+                                      "type": "object",
+                                      "properties": {
+                                        "count": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991,
+                                          "description": "Who reached the goal."
+                                        },
+                                        "of": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991
+                                        }
+                                      },
+                                      "required": [
+                                        "count",
+                                        "of"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "difference": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "low": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "high": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "clear": {
+                                      "description": "False: not enough people to tell.",
+                                      "type": [
+                                        "boolean",
+                                        "null"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "treated",
+                                    "heldOut",
+                                    "difference",
+                                    "low",
+                                    "high",
+                                    "clear"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "EM-626: everybody drawn into each group whose wave was released, delivered or not, from its release. The difference with its 95% interval, null below 30 people in either group. Null without a holdout."
+                            },
+                            "until": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "When the last window ends, as far as is known. Null before the first wave."
+                            },
+                            "final": {
+                              "type": "boolean",
+                              "description": "Its time is over, and the figures do not change any more."
+                            }
+                          },
+                          "required": [
+                            "reached",
+                            "delivered",
+                            "share",
+                            "medianMinutes",
+                            "withoutUserId",
+                            "comparison",
+                            "until",
+                            "final"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-624 to EM-626. Null without a goal, and until people are drawn."
+                    },
                     "news": {
                       "anyOf": [
                         {
@@ -98016,6 +99250,7 @@
                     "waves",
                     "nextWave",
                     "guard",
+                    "goal",
                     "news"
                   ],
                   "additionalProperties": false
@@ -99018,6 +100253,166 @@
                       ],
                       "description": "EM-260: what the guard sees, since a person resumed it if it paused."
                     },
+                    "goal": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "reached": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "People who did it after their message was accepted, within the window. After, and not because of it: the comparison says that."
+                            },
+                            "delivered": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "share": {
+                              "description": "Of those delivered, who did it.",
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "medianMinutes": {
+                              "description": "From the acceptance of the message to the event, for half of them.",
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "withoutUserId": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "EM-627: left out of a goal on a product event, since nobody can tell."
+                            },
+                            "comparison": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "treated": {
+                                      "type": "object",
+                                      "properties": {
+                                        "count": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991,
+                                          "description": "Who reached the goal."
+                                        },
+                                        "of": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991
+                                        }
+                                      },
+                                      "required": [
+                                        "count",
+                                        "of"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "heldOut": {
+                                      "type": "object",
+                                      "properties": {
+                                        "count": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991,
+                                          "description": "Who reached the goal."
+                                        },
+                                        "of": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991
+                                        }
+                                      },
+                                      "required": [
+                                        "count",
+                                        "of"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "difference": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "low": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "high": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "clear": {
+                                      "description": "False: not enough people to tell.",
+                                      "type": [
+                                        "boolean",
+                                        "null"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "treated",
+                                    "heldOut",
+                                    "difference",
+                                    "low",
+                                    "high",
+                                    "clear"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "EM-626: everybody drawn into each group whose wave was released, delivered or not, from its release. The difference with its 95% interval, null below 30 people in either group. Null without a holdout."
+                            },
+                            "until": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "When the last window ends, as far as is known. Null before the first wave."
+                            },
+                            "final": {
+                              "type": "boolean",
+                              "description": "Its time is over, and the figures do not change any more."
+                            }
+                          },
+                          "required": [
+                            "reached",
+                            "delivered",
+                            "share",
+                            "medianMinutes",
+                            "withoutUserId",
+                            "comparison",
+                            "until",
+                            "final"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-624 to EM-626. Null without a goal, and until people are drawn."
+                    },
                     "news": {
                       "anyOf": [
                         {
@@ -99076,6 +100471,7 @@
                     "waves",
                     "nextWave",
                     "guard",
+                    "goal",
                     "news"
                   ],
                   "additionalProperties": false
@@ -100580,6 +101976,166 @@
                       ],
                       "description": "EM-260: what the guard sees, since a person resumed it if it paused."
                     },
+                    "goal": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "reached": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "People who did it after their message was accepted, within the window. After, and not because of it: the comparison says that."
+                            },
+                            "delivered": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "share": {
+                              "description": "Of those delivered, who did it.",
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "medianMinutes": {
+                              "description": "From the acceptance of the message to the event, for half of them.",
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "withoutUserId": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "EM-627: left out of a goal on a product event, since nobody can tell."
+                            },
+                            "comparison": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "treated": {
+                                      "type": "object",
+                                      "properties": {
+                                        "count": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991,
+                                          "description": "Who reached the goal."
+                                        },
+                                        "of": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991
+                                        }
+                                      },
+                                      "required": [
+                                        "count",
+                                        "of"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "heldOut": {
+                                      "type": "object",
+                                      "properties": {
+                                        "count": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991,
+                                          "description": "Who reached the goal."
+                                        },
+                                        "of": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991
+                                        }
+                                      },
+                                      "required": [
+                                        "count",
+                                        "of"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "difference": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "low": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "high": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "clear": {
+                                      "description": "False: not enough people to tell.",
+                                      "type": [
+                                        "boolean",
+                                        "null"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "treated",
+                                    "heldOut",
+                                    "difference",
+                                    "low",
+                                    "high",
+                                    "clear"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "EM-626: everybody drawn into each group whose wave was released, delivered or not, from its release. The difference with its 95% interval, null below 30 people in either group. Null without a holdout."
+                            },
+                            "until": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "When the last window ends, as far as is known. Null before the first wave."
+                            },
+                            "final": {
+                              "type": "boolean",
+                              "description": "Its time is over, and the figures do not change any more."
+                            }
+                          },
+                          "required": [
+                            "reached",
+                            "delivered",
+                            "share",
+                            "medianMinutes",
+                            "withoutUserId",
+                            "comparison",
+                            "until",
+                            "final"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-624 to EM-626. Null without a goal, and until people are drawn."
+                    },
                     "news": {
                       "anyOf": [
                         {
@@ -100638,6 +102194,7 @@
                     "waves",
                     "nextWave",
                     "guard",
+                    "goal",
                     "news"
                   ],
                   "additionalProperties": false
@@ -101695,6 +103252,166 @@
                       ],
                       "description": "EM-260: what the guard sees, since a person resumed it if it paused."
                     },
+                    "goal": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "reached": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "People who did it after their message was accepted, within the window. After, and not because of it: the comparison says that."
+                            },
+                            "delivered": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "share": {
+                              "description": "Of those delivered, who did it.",
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "medianMinutes": {
+                              "description": "From the acceptance of the message to the event, for half of them.",
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "withoutUserId": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "EM-627: left out of a goal on a product event, since nobody can tell."
+                            },
+                            "comparison": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "treated": {
+                                      "type": "object",
+                                      "properties": {
+                                        "count": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991,
+                                          "description": "Who reached the goal."
+                                        },
+                                        "of": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991
+                                        }
+                                      },
+                                      "required": [
+                                        "count",
+                                        "of"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "heldOut": {
+                                      "type": "object",
+                                      "properties": {
+                                        "count": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991,
+                                          "description": "Who reached the goal."
+                                        },
+                                        "of": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991
+                                        }
+                                      },
+                                      "required": [
+                                        "count",
+                                        "of"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "difference": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "low": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "high": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "clear": {
+                                      "description": "False: not enough people to tell.",
+                                      "type": [
+                                        "boolean",
+                                        "null"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "treated",
+                                    "heldOut",
+                                    "difference",
+                                    "low",
+                                    "high",
+                                    "clear"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "EM-626: everybody drawn into each group whose wave was released, delivered or not, from its release. The difference with its 95% interval, null below 30 people in either group. Null without a holdout."
+                            },
+                            "until": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "When the last window ends, as far as is known. Null before the first wave."
+                            },
+                            "final": {
+                              "type": "boolean",
+                              "description": "Its time is over, and the figures do not change any more."
+                            }
+                          },
+                          "required": [
+                            "reached",
+                            "delivered",
+                            "share",
+                            "medianMinutes",
+                            "withoutUserId",
+                            "comparison",
+                            "until",
+                            "final"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-624 to EM-626. Null without a goal, and until people are drawn."
+                    },
                     "news": {
                       "anyOf": [
                         {
@@ -101753,6 +103470,7 @@
                     "waves",
                     "nextWave",
                     "guard",
+                    "goal",
                     "news"
                   ],
                   "additionalProperties": false
@@ -102768,6 +104486,166 @@
                       ],
                       "description": "EM-260: what the guard sees, since a person resumed it if it paused."
                     },
+                    "goal": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "reached": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "People who did it after their message was accepted, within the window. After, and not because of it: the comparison says that."
+                            },
+                            "delivered": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "share": {
+                              "description": "Of those delivered, who did it.",
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "medianMinutes": {
+                              "description": "From the acceptance of the message to the event, for half of them.",
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "withoutUserId": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "EM-627: left out of a goal on a product event, since nobody can tell."
+                            },
+                            "comparison": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "treated": {
+                                      "type": "object",
+                                      "properties": {
+                                        "count": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991,
+                                          "description": "Who reached the goal."
+                                        },
+                                        "of": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991
+                                        }
+                                      },
+                                      "required": [
+                                        "count",
+                                        "of"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "heldOut": {
+                                      "type": "object",
+                                      "properties": {
+                                        "count": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991,
+                                          "description": "Who reached the goal."
+                                        },
+                                        "of": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991
+                                        }
+                                      },
+                                      "required": [
+                                        "count",
+                                        "of"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "difference": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "low": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "high": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "clear": {
+                                      "description": "False: not enough people to tell.",
+                                      "type": [
+                                        "boolean",
+                                        "null"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "treated",
+                                    "heldOut",
+                                    "difference",
+                                    "low",
+                                    "high",
+                                    "clear"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "EM-626: everybody drawn into each group whose wave was released, delivered or not, from its release. The difference with its 95% interval, null below 30 people in either group. Null without a holdout."
+                            },
+                            "until": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "When the last window ends, as far as is known. Null before the first wave."
+                            },
+                            "final": {
+                              "type": "boolean",
+                              "description": "Its time is over, and the figures do not change any more."
+                            }
+                          },
+                          "required": [
+                            "reached",
+                            "delivered",
+                            "share",
+                            "medianMinutes",
+                            "withoutUserId",
+                            "comparison",
+                            "until",
+                            "final"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-624 to EM-626. Null without a goal, and until people are drawn."
+                    },
                     "news": {
                       "anyOf": [
                         {
@@ -102826,6 +104704,7 @@
                     "waves",
                     "nextWave",
                     "guard",
+                    "goal",
                     "news"
                   ],
                   "additionalProperties": false
@@ -103871,6 +105750,166 @@
                       ],
                       "description": "EM-260: what the guard sees, since a person resumed it if it paused."
                     },
+                    "goal": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "reached": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "People who did it after their message was accepted, within the window. After, and not because of it: the comparison says that."
+                            },
+                            "delivered": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "share": {
+                              "description": "Of those delivered, who did it.",
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "medianMinutes": {
+                              "description": "From the acceptance of the message to the event, for half of them.",
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "withoutUserId": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "EM-627: left out of a goal on a product event, since nobody can tell."
+                            },
+                            "comparison": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "treated": {
+                                      "type": "object",
+                                      "properties": {
+                                        "count": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991,
+                                          "description": "Who reached the goal."
+                                        },
+                                        "of": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991
+                                        }
+                                      },
+                                      "required": [
+                                        "count",
+                                        "of"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "heldOut": {
+                                      "type": "object",
+                                      "properties": {
+                                        "count": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991,
+                                          "description": "Who reached the goal."
+                                        },
+                                        "of": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991
+                                        }
+                                      },
+                                      "required": [
+                                        "count",
+                                        "of"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "difference": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "low": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "high": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "clear": {
+                                      "description": "False: not enough people to tell.",
+                                      "type": [
+                                        "boolean",
+                                        "null"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "treated",
+                                    "heldOut",
+                                    "difference",
+                                    "low",
+                                    "high",
+                                    "clear"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "EM-626: everybody drawn into each group whose wave was released, delivered or not, from its release. The difference with its 95% interval, null below 30 people in either group. Null without a holdout."
+                            },
+                            "until": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "When the last window ends, as far as is known. Null before the first wave."
+                            },
+                            "final": {
+                              "type": "boolean",
+                              "description": "Its time is over, and the figures do not change any more."
+                            }
+                          },
+                          "required": [
+                            "reached",
+                            "delivered",
+                            "share",
+                            "medianMinutes",
+                            "withoutUserId",
+                            "comparison",
+                            "until",
+                            "final"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-624 to EM-626. Null without a goal, and until people are drawn."
+                    },
                     "news": {
                       "anyOf": [
                         {
@@ -103929,6 +105968,7 @@
                     "waves",
                     "nextWave",
                     "guard",
+                    "goal",
                     "news"
                   ],
                   "additionalProperties": false
@@ -104974,6 +107014,166 @@
                       ],
                       "description": "EM-260: what the guard sees, since a person resumed it if it paused."
                     },
+                    "goal": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "reached": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "People who did it after their message was accepted, within the window. After, and not because of it: the comparison says that."
+                            },
+                            "delivered": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "share": {
+                              "description": "Of those delivered, who did it.",
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "medianMinutes": {
+                              "description": "From the acceptance of the message to the event, for half of them.",
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "withoutUserId": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "EM-627: left out of a goal on a product event, since nobody can tell."
+                            },
+                            "comparison": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "treated": {
+                                      "type": "object",
+                                      "properties": {
+                                        "count": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991,
+                                          "description": "Who reached the goal."
+                                        },
+                                        "of": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991
+                                        }
+                                      },
+                                      "required": [
+                                        "count",
+                                        "of"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "heldOut": {
+                                      "type": "object",
+                                      "properties": {
+                                        "count": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991,
+                                          "description": "Who reached the goal."
+                                        },
+                                        "of": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991
+                                        }
+                                      },
+                                      "required": [
+                                        "count",
+                                        "of"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "difference": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "low": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "high": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "clear": {
+                                      "description": "False: not enough people to tell.",
+                                      "type": [
+                                        "boolean",
+                                        "null"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "treated",
+                                    "heldOut",
+                                    "difference",
+                                    "low",
+                                    "high",
+                                    "clear"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "EM-626: everybody drawn into each group whose wave was released, delivered or not, from its release. The difference with its 95% interval, null below 30 people in either group. Null without a holdout."
+                            },
+                            "until": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "When the last window ends, as far as is known. Null before the first wave."
+                            },
+                            "final": {
+                              "type": "boolean",
+                              "description": "Its time is over, and the figures do not change any more."
+                            }
+                          },
+                          "required": [
+                            "reached",
+                            "delivered",
+                            "share",
+                            "medianMinutes",
+                            "withoutUserId",
+                            "comparison",
+                            "until",
+                            "final"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-624 to EM-626. Null without a goal, and until people are drawn."
+                    },
                     "news": {
                       "anyOf": [
                         {
@@ -105032,6 +107232,7 @@
                     "waves",
                     "nextWave",
                     "guard",
+                    "goal",
                     "news"
                   ],
                   "additionalProperties": false
@@ -106091,6 +108292,166 @@
                       ],
                       "description": "EM-260: what the guard sees, since a person resumed it if it paused."
                     },
+                    "goal": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "reached": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "People who did it after their message was accepted, within the window. After, and not because of it: the comparison says that."
+                            },
+                            "delivered": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "share": {
+                              "description": "Of those delivered, who did it.",
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "medianMinutes": {
+                              "description": "From the acceptance of the message to the event, for half of them.",
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "withoutUserId": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "EM-627: left out of a goal on a product event, since nobody can tell."
+                            },
+                            "comparison": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "treated": {
+                                      "type": "object",
+                                      "properties": {
+                                        "count": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991,
+                                          "description": "Who reached the goal."
+                                        },
+                                        "of": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991
+                                        }
+                                      },
+                                      "required": [
+                                        "count",
+                                        "of"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "heldOut": {
+                                      "type": "object",
+                                      "properties": {
+                                        "count": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991,
+                                          "description": "Who reached the goal."
+                                        },
+                                        "of": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991
+                                        }
+                                      },
+                                      "required": [
+                                        "count",
+                                        "of"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "difference": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "low": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "high": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "clear": {
+                                      "description": "False: not enough people to tell.",
+                                      "type": [
+                                        "boolean",
+                                        "null"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "treated",
+                                    "heldOut",
+                                    "difference",
+                                    "low",
+                                    "high",
+                                    "clear"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "EM-626: everybody drawn into each group whose wave was released, delivered or not, from its release. The difference with its 95% interval, null below 30 people in either group. Null without a holdout."
+                            },
+                            "until": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "When the last window ends, as far as is known. Null before the first wave."
+                            },
+                            "final": {
+                              "type": "boolean",
+                              "description": "Its time is over, and the figures do not change any more."
+                            }
+                          },
+                          "required": [
+                            "reached",
+                            "delivered",
+                            "share",
+                            "medianMinutes",
+                            "withoutUserId",
+                            "comparison",
+                            "until",
+                            "final"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-624 to EM-626. Null without a goal, and until people are drawn."
+                    },
                     "news": {
                       "anyOf": [
                         {
@@ -106149,6 +108510,7 @@
                     "waves",
                     "nextWave",
                     "guard",
+                    "goal",
                     "news"
                   ],
                   "additionalProperties": false
@@ -107166,6 +109528,166 @@
                       ],
                       "description": "EM-260: what the guard sees, since a person resumed it if it paused."
                     },
+                    "goal": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "reached": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "People who did it after their message was accepted, within the window. After, and not because of it: the comparison says that."
+                            },
+                            "delivered": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "share": {
+                              "description": "Of those delivered, who did it.",
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "medianMinutes": {
+                              "description": "From the acceptance of the message to the event, for half of them.",
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "withoutUserId": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "EM-627: left out of a goal on a product event, since nobody can tell."
+                            },
+                            "comparison": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "treated": {
+                                      "type": "object",
+                                      "properties": {
+                                        "count": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991,
+                                          "description": "Who reached the goal."
+                                        },
+                                        "of": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991
+                                        }
+                                      },
+                                      "required": [
+                                        "count",
+                                        "of"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "heldOut": {
+                                      "type": "object",
+                                      "properties": {
+                                        "count": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991,
+                                          "description": "Who reached the goal."
+                                        },
+                                        "of": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991
+                                        }
+                                      },
+                                      "required": [
+                                        "count",
+                                        "of"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "difference": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "low": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "high": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "clear": {
+                                      "description": "False: not enough people to tell.",
+                                      "type": [
+                                        "boolean",
+                                        "null"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "treated",
+                                    "heldOut",
+                                    "difference",
+                                    "low",
+                                    "high",
+                                    "clear"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "EM-626: everybody drawn into each group whose wave was released, delivered or not, from its release. The difference with its 95% interval, null below 30 people in either group. Null without a holdout."
+                            },
+                            "until": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "When the last window ends, as far as is known. Null before the first wave."
+                            },
+                            "final": {
+                              "type": "boolean",
+                              "description": "Its time is over, and the figures do not change any more."
+                            }
+                          },
+                          "required": [
+                            "reached",
+                            "delivered",
+                            "share",
+                            "medianMinutes",
+                            "withoutUserId",
+                            "comparison",
+                            "until",
+                            "final"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-624 to EM-626. Null without a goal, and until people are drawn."
+                    },
                     "news": {
                       "anyOf": [
                         {
@@ -107224,6 +109746,7 @@
                     "waves",
                     "nextWave",
                     "guard",
+                    "goal",
                     "news"
                   ],
                   "additionalProperties": false
@@ -108266,6 +110789,166 @@
                       ],
                       "description": "EM-260: what the guard sees, since a person resumed it if it paused."
                     },
+                    "goal": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "reached": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "People who did it after their message was accepted, within the window. After, and not because of it: the comparison says that."
+                            },
+                            "delivered": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "share": {
+                              "description": "Of those delivered, who did it.",
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "medianMinutes": {
+                              "description": "From the acceptance of the message to the event, for half of them.",
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "withoutUserId": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "EM-627: left out of a goal on a product event, since nobody can tell."
+                            },
+                            "comparison": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "treated": {
+                                      "type": "object",
+                                      "properties": {
+                                        "count": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991,
+                                          "description": "Who reached the goal."
+                                        },
+                                        "of": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991
+                                        }
+                                      },
+                                      "required": [
+                                        "count",
+                                        "of"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "heldOut": {
+                                      "type": "object",
+                                      "properties": {
+                                        "count": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991,
+                                          "description": "Who reached the goal."
+                                        },
+                                        "of": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991
+                                        }
+                                      },
+                                      "required": [
+                                        "count",
+                                        "of"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "difference": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "low": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "high": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "clear": {
+                                      "description": "False: not enough people to tell.",
+                                      "type": [
+                                        "boolean",
+                                        "null"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "treated",
+                                    "heldOut",
+                                    "difference",
+                                    "low",
+                                    "high",
+                                    "clear"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "EM-626: everybody drawn into each group whose wave was released, delivered or not, from its release. The difference with its 95% interval, null below 30 people in either group. Null without a holdout."
+                            },
+                            "until": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "When the last window ends, as far as is known. Null before the first wave."
+                            },
+                            "final": {
+                              "type": "boolean",
+                              "description": "Its time is over, and the figures do not change any more."
+                            }
+                          },
+                          "required": [
+                            "reached",
+                            "delivered",
+                            "share",
+                            "medianMinutes",
+                            "withoutUserId",
+                            "comparison",
+                            "until",
+                            "final"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-624 to EM-626. Null without a goal, and until people are drawn."
+                    },
                     "news": {
                       "anyOf": [
                         {
@@ -108359,6 +111042,7 @@
                     "waves",
                     "nextWave",
                     "guard",
+                    "goal",
                     "news",
                     "retried"
                   ],
@@ -109407,6 +112091,166 @@
                       ],
                       "description": "EM-260: what the guard sees, since a person resumed it if it paused."
                     },
+                    "goal": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "reached": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "People who did it after their message was accepted, within the window. After, and not because of it: the comparison says that."
+                            },
+                            "delivered": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "share": {
+                              "description": "Of those delivered, who did it.",
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "medianMinutes": {
+                              "description": "From the acceptance of the message to the event, for half of them.",
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "withoutUserId": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "EM-627: left out of a goal on a product event, since nobody can tell."
+                            },
+                            "comparison": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "treated": {
+                                      "type": "object",
+                                      "properties": {
+                                        "count": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991,
+                                          "description": "Who reached the goal."
+                                        },
+                                        "of": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991
+                                        }
+                                      },
+                                      "required": [
+                                        "count",
+                                        "of"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "heldOut": {
+                                      "type": "object",
+                                      "properties": {
+                                        "count": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991,
+                                          "description": "Who reached the goal."
+                                        },
+                                        "of": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991
+                                        }
+                                      },
+                                      "required": [
+                                        "count",
+                                        "of"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "difference": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "low": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "high": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "clear": {
+                                      "description": "False: not enough people to tell.",
+                                      "type": [
+                                        "boolean",
+                                        "null"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "treated",
+                                    "heldOut",
+                                    "difference",
+                                    "low",
+                                    "high",
+                                    "clear"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "EM-626: everybody drawn into each group whose wave was released, delivered or not, from its release. The difference with its 95% interval, null below 30 people in either group. Null without a holdout."
+                            },
+                            "until": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "When the last window ends, as far as is known. Null before the first wave."
+                            },
+                            "final": {
+                              "type": "boolean",
+                              "description": "Its time is over, and the figures do not change any more."
+                            }
+                          },
+                          "required": [
+                            "reached",
+                            "delivered",
+                            "share",
+                            "medianMinutes",
+                            "withoutUserId",
+                            "comparison",
+                            "until",
+                            "final"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-624 to EM-626. Null without a goal, and until people are drawn."
+                    },
                     "news": {
                       "anyOf": [
                         {
@@ -109465,6 +112309,7 @@
                     "waves",
                     "nextWave",
                     "guard",
+                    "goal",
                     "news"
                   ],
                   "additionalProperties": false
@@ -110502,6 +113347,166 @@
                       ],
                       "description": "EM-260: what the guard sees, since a person resumed it if it paused."
                     },
+                    "goal": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "reached": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "People who did it after their message was accepted, within the window. After, and not because of it: the comparison says that."
+                            },
+                            "delivered": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "share": {
+                              "description": "Of those delivered, who did it.",
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "medianMinutes": {
+                              "description": "From the acceptance of the message to the event, for half of them.",
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "withoutUserId": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "EM-627: left out of a goal on a product event, since nobody can tell."
+                            },
+                            "comparison": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "treated": {
+                                      "type": "object",
+                                      "properties": {
+                                        "count": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991,
+                                          "description": "Who reached the goal."
+                                        },
+                                        "of": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991
+                                        }
+                                      },
+                                      "required": [
+                                        "count",
+                                        "of"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "heldOut": {
+                                      "type": "object",
+                                      "properties": {
+                                        "count": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991,
+                                          "description": "Who reached the goal."
+                                        },
+                                        "of": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991
+                                        }
+                                      },
+                                      "required": [
+                                        "count",
+                                        "of"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "difference": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "low": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "high": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "clear": {
+                                      "description": "False: not enough people to tell.",
+                                      "type": [
+                                        "boolean",
+                                        "null"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "treated",
+                                    "heldOut",
+                                    "difference",
+                                    "low",
+                                    "high",
+                                    "clear"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "EM-626: everybody drawn into each group whose wave was released, delivered or not, from its release. The difference with its 95% interval, null below 30 people in either group. Null without a holdout."
+                            },
+                            "until": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "When the last window ends, as far as is known. Null before the first wave."
+                            },
+                            "final": {
+                              "type": "boolean",
+                              "description": "Its time is over, and the figures do not change any more."
+                            }
+                          },
+                          "required": [
+                            "reached",
+                            "delivered",
+                            "share",
+                            "medianMinutes",
+                            "withoutUserId",
+                            "comparison",
+                            "until",
+                            "final"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-624 to EM-626. Null without a goal, and until people are drawn."
+                    },
                     "news": {
                       "anyOf": [
                         {
@@ -110560,6 +113565,7 @@
                     "waves",
                     "nextWave",
                     "guard",
+                    "goal",
                     "news"
                   ],
                   "additionalProperties": false
@@ -111593,6 +114599,166 @@
                       ],
                       "description": "EM-260: what the guard sees, since a person resumed it if it paused."
                     },
+                    "goal": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "reached": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "People who did it after their message was accepted, within the window. After, and not because of it: the comparison says that."
+                            },
+                            "delivered": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "share": {
+                              "description": "Of those delivered, who did it.",
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "medianMinutes": {
+                              "description": "From the acceptance of the message to the event, for half of them.",
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "withoutUserId": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "EM-627: left out of a goal on a product event, since nobody can tell."
+                            },
+                            "comparison": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "treated": {
+                                      "type": "object",
+                                      "properties": {
+                                        "count": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991,
+                                          "description": "Who reached the goal."
+                                        },
+                                        "of": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991
+                                        }
+                                      },
+                                      "required": [
+                                        "count",
+                                        "of"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "heldOut": {
+                                      "type": "object",
+                                      "properties": {
+                                        "count": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991,
+                                          "description": "Who reached the goal."
+                                        },
+                                        "of": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991
+                                        }
+                                      },
+                                      "required": [
+                                        "count",
+                                        "of"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "difference": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "low": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "high": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "clear": {
+                                      "description": "False: not enough people to tell.",
+                                      "type": [
+                                        "boolean",
+                                        "null"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "treated",
+                                    "heldOut",
+                                    "difference",
+                                    "low",
+                                    "high",
+                                    "clear"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "EM-626: everybody drawn into each group whose wave was released, delivered or not, from its release. The difference with its 95% interval, null below 30 people in either group. Null without a holdout."
+                            },
+                            "until": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "When the last window ends, as far as is known. Null before the first wave."
+                            },
+                            "final": {
+                              "type": "boolean",
+                              "description": "Its time is over, and the figures do not change any more."
+                            }
+                          },
+                          "required": [
+                            "reached",
+                            "delivered",
+                            "share",
+                            "medianMinutes",
+                            "withoutUserId",
+                            "comparison",
+                            "until",
+                            "final"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-624 to EM-626. Null without a goal, and until people are drawn."
+                    },
                     "news": {
                       "anyOf": [
                         {
@@ -111651,6 +114817,7 @@
                     "waves",
                     "nextWave",
                     "guard",
+                    "goal",
                     "news"
                   ],
                   "additionalProperties": false
@@ -112668,6 +115835,166 @@
                       ],
                       "description": "EM-260: what the guard sees, since a person resumed it if it paused."
                     },
+                    "goal": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "reached": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "People who did it after their message was accepted, within the window. After, and not because of it: the comparison says that."
+                            },
+                            "delivered": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "share": {
+                              "description": "Of those delivered, who did it.",
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "medianMinutes": {
+                              "description": "From the acceptance of the message to the event, for half of them.",
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "withoutUserId": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "EM-627: left out of a goal on a product event, since nobody can tell."
+                            },
+                            "comparison": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "treated": {
+                                      "type": "object",
+                                      "properties": {
+                                        "count": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991,
+                                          "description": "Who reached the goal."
+                                        },
+                                        "of": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991
+                                        }
+                                      },
+                                      "required": [
+                                        "count",
+                                        "of"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "heldOut": {
+                                      "type": "object",
+                                      "properties": {
+                                        "count": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991,
+                                          "description": "Who reached the goal."
+                                        },
+                                        "of": {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991
+                                        }
+                                      },
+                                      "required": [
+                                        "count",
+                                        "of"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "difference": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "low": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "high": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "clear": {
+                                      "description": "False: not enough people to tell.",
+                                      "type": [
+                                        "boolean",
+                                        "null"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "treated",
+                                    "heldOut",
+                                    "difference",
+                                    "low",
+                                    "high",
+                                    "clear"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "EM-626: everybody drawn into each group whose wave was released, delivered or not, from its release. The difference with its 95% interval, null below 30 people in either group. Null without a holdout."
+                            },
+                            "until": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "When the last window ends, as far as is known. Null before the first wave."
+                            },
+                            "final": {
+                              "type": "boolean",
+                              "description": "Its time is over, and the figures do not change any more."
+                            }
+                          },
+                          "required": [
+                            "reached",
+                            "delivered",
+                            "share",
+                            "medianMinutes",
+                            "withoutUserId",
+                            "comparison",
+                            "until",
+                            "final"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-624 to EM-626. Null without a goal, and until people are drawn."
+                    },
                     "news": {
                       "anyOf": [
                         {
@@ -112726,6 +116053,7 @@
                     "waves",
                     "nextWave",
                     "guard",
+                    "goal",
                     "news"
                   ],
                   "additionalProperties": false

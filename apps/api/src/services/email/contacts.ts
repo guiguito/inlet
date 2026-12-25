@@ -20,7 +20,7 @@ import {
 } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { emailAttributeKeys, emailConfirmations, emailContacts, emailContactTags, emailLists, emailOptOuts, emailSubscriptions, emailSuppressions, type EmailContactRow, type EmailDatabaseRow } from '../../db/schema.js';
+import { emailAttributeKeys, emailConfirmations, emailContacts, emailContactTags, emailCustomEvents, emailLists, emailOptOuts, emailSubscriptions, emailSuppressions, type EmailContactRow, type EmailDatabaseRow } from '../../db/schema.js';
 import { apiError, ApiError } from '../../lib/errors.js';
 import type { Principal } from '../access.js';
 import { recordEmailActivity } from './activity.js';
@@ -251,7 +251,7 @@ async function changeSubscription(tx: Db, database: EmailDatabaseRow, contact: E
 /** The route that names a list and one contact, who exists already. */
 export async function setSubscription(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, listId: string, who: ContactRef, request: SubscriptionRequest): Promise<{ contactId: string; subscription: SubscriptionAnswer }> {
   return contactTransaction(ctx, async (tx) => {
-    const [contact] = await lockContacts(tx, database.id, refOf(who));
+    const contact = await holdContact(tx, database.id, who);
     if (!contact) throw contactNotFound();
     const { subscription } = await changeSubscription(tx, database, contact, { ...request, list: listId }, { proof: requestProof(principal), many: false });
     return { contactId: contact.id, subscription };
@@ -261,6 +261,11 @@ export async function setSubscription(ctx: AppContext, database: EmailDatabaseRo
 /** Exactly one of the three. */
 export type ContactRef = { contactId?: string | undefined; address?: string | undefined; userId?: string | undefined };
 const refOf = (who: ContactRef) => (who.contactId !== undefined ? { id: who.contactId } : who.address !== undefined ? { key: readAddress(who.address).key } : { userId: who.userId! });
+
+/** The contact a request names, held until the transaction ends. */
+export async function holdContact(tx: Db, databaseId: string, who: ContactRef): Promise<EmailContactRow | null> {
+  return (await lockContacts(tx, databaseId, refOf(who)))[0] ?? null;
+}
 
 /** POST /contacts/find: by address, user ID or ID, all in the body. */
 export async function findContact(ctx: AppContext, database: EmailDatabaseRow, who: ContactRef): Promise<string> {
@@ -429,7 +434,7 @@ async function joining(ctx: AppContext, database: EmailDatabaseRow, contacts: z.
 // --- Deletion ---------------------------------------------------------------
 
 /**
- * EM-021: the contact, its subscriptions, consent and tags go; its messages stay in the counts without
+ * EM-021: the contact, its subscriptions, consent, tags and custom events go; its messages stay in the counts without
  * its address, what they said or what the provider said of it; what had not left is skipped. Its
  * suppressions and opt-outs remain, so an address that left cannot be brought back by an import.
  */
@@ -448,6 +453,8 @@ export async function removeContact(tx: Db, contact: EmailContactRow, erased = f
   await forgetRecipient(tx, contact.id);
   const subscribed = await tx.select({ listId: emailSubscriptions.listId }).from(emailSubscriptions).where(and(eq(emailSubscriptions.contactId, contact.id), eq(emailSubscriptions.state, 'subscribed')));
   for (const { listId } of subscribed) countDay(tx, listId, 'removed');
+  // No foreign key does it. Whoever reports one holds the contact, so none comes after.
+  await tx.delete(emailCustomEvents).where(eq(emailCustomEvents.contactId, contact.id));
   await tx.delete(emailContacts).where(eq(emailContacts.id, contact.id));
   if (!erased) announce(tx, contact.emailDatabaseId, { event: 'contact.deleted', occurredAt: new Date(), person: personOf(contact), data: {} });
 }

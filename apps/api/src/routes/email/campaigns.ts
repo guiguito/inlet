@@ -16,6 +16,7 @@ import { audienceCountSchema, pausedUntilSchema, presentSending, sendingFieldsSc
 /** Campaigns as they are written (Email Campaigns 4). What is done with one is in `sendings.ts`, for issues too. */
 
 const nameSchema = z.string().overwrite((text) => sanitizeText(text).replace(/\s+/g, ' ').trim()).min(1).max(200);
+const share = z.number().min(0).max(1);
 /** Two versions of a content, each in every language. */
 const BODY_LIMIT = 2 * CONTENT_BODY_LIMIT;
 
@@ -106,13 +107,14 @@ export function emailCampaignRoutes(ctx: AppContext): FastifyPluginAsyncZod {
       {
         schema: {
           tags, summary: 'Count who a campaign would reach',
-          description: 'EM-601. Viewer or above. As it is saved, or with the changes sent here, which are not saved: how many, who is left out and why, the languages they read, and the 25 newest.',
-          params, body: sendingFieldsSchema.pick({ stream: true, listId: true, audience: true, holdoutPercent: true, capExempt: true }), response: { 200: audienceCountSchema.extend({ contacts: z.array(contactSchema) }), ...errorsFor(400, 401, 403, 404, 503) },
+          description: 'EM-601. Viewer or above. As it is saved, or with the changes sent here, which are not saved: how many, who is left out and why, the languages they read, and the 25 newest. EM-626: `compare` says how many people the comparison with a holdout needs.',
+          params, body: sendingFieldsSchema.pick({ stream: true, listId: true, audience: true, holdoutPercent: true, capExempt: true }).extend({ compare: z.strictObject({ from: share, to: share }).refine(({ from, to }) => from !== to, { path: ['to'], message: 'Give two shares that differ.' }).optional().describe('The share of people who would reach the goal by themselves, and the one you hope for: 0.1 and 0.12.') }), response: { 200: audienceCountSchema.extend({ contacts: z.array(contactSchema), comparison: z.object({ needed: z.int().describe('In each group, for the difference to be seen four times in five.'), receiving: z.int(), heldOut: z.int(), enough: z.boolean().describe('The smaller group has as many.') }).nullable().describe('EM-626: with `compare`.') }), ...errorsFor(400, 401, 403, 404, 503) },
         },
       },
       async (request) => {
         const { database } = await access(request, 'viewer');
-        return previewAudience(ctx, database, await findCampaign(ctx, database.id, request.params.campaignId), request.body);
+        const { compare, ...changes } = request.body;
+        return previewAudience(ctx, database, await findCampaign(ctx, database.id, request.params.campaignId), changes, compare);
       },
     );
 

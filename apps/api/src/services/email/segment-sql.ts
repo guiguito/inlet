@@ -2,8 +2,8 @@ import { and, eq, isNotNull, sql, type SQL } from 'drizzle-orm';
 import { instantOrDay, readSegment, tagKey, type SegmentDefinition, type SegmentProblem, type SegmentRule } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { emailAttributeKeys, emailContacts, emailLists, emailSegments, emailSendings, type EmailDatabaseRow } from '../../db/schema.js';
-import { daysInMonths, type OperatorLimits } from '../../env.js';
+import { emailAttributeKeys, emailContacts, emailEventNames, emailLists, emailSegments, emailSendings, type EmailDatabaseRow } from '../../db/schema.js';
+import { daysInMonths, leastDaysInMonths, type OperatorLimits } from '../../env.js';
 import { apiError } from '../../lib/errors.js';
 import { effectiveEmailRetention } from './databases.js';
 
@@ -158,6 +158,14 @@ function engagementRule(rule: Engagement, at: At): SQL {
   }
 }
 
+// --- Custom events (EM-631) ---------------------------------------------------
+
+function eventRule({ name, operator, days, times }: Rule<'event'>, at: At): SQL {
+  const performed = sql`exists (
+    select 1 from email_custom_events e where e.contact_id = ${emailContacts.id} and e.email_database_id = ${at.databaseId} and e.name = ${name} and e.occurred_at >= ${ago(days, at)}::timestamptz and e.occurred_at <= ${at.now.toISOString()}::timestamptz offset ${times - 1})`;
+  return operator === 'performed' ? performed : sql`not ${performed}`;
+}
+
 // --- The registry -----------------------------------------------------------
 
 /** One entry for each field of `segmentRuleSchema`: Release 12 adds its signal rules there and here, and what they need checked in `checkSegment`. */
@@ -178,6 +186,7 @@ const FIELDS: { [F in SegmentRule['field']]: (rule: Rule<F>, at: At) => SQL } = 
   createdAt: (rule, at) => time(sql`${emailContacts.createdAt}`, rule, at),
   subscribedAt: (rule, at) => subscription(rule.list, sql` and s.state = 'subscribed' and ${time(sql`s.since`, rule, at)}`),
   engagement: engagementRule,
+  event: eventRule,
 };
 
 const ruleSql = (rule: SegmentRule, at: At): SQL => (FIELDS[rule.field] as (rule: SegmentRule, at: At) => SQL)(rule, at);
@@ -219,7 +228,10 @@ export async function checkSegment(db: Db, limits: OperatorLimits, database: Ema
   const uses = (field: SegmentRule['field'][]) => rules.some(({ rule }) => field.includes(rule.field));
   const lists = uses(['list', 'subscribedAt', 'engagement']) ? await db.select({ id: emailLists.id, key: emailLists.key }).from(emailLists).where(eq(emailLists.emailDatabaseId, database.id)) : [];
   const attributes = new Map(uses(['attribute']) ? (await db.select({ key: emailAttributeKeys.key, types: emailAttributeKeys.observedTypes }).from(emailAttributeKeys).where(eq(emailAttributeKeys.emailDatabaseId, database.id))).map(({ key, types }) => [key, types]) : []);
-  const kept = daysInMonths(effectiveEmailRetention(database, limits).messageMonths);
+  const events = new Set(uses(['event']) ? (await db.select({ name: emailEventNames.name }).from(emailEventNames).where(eq(emailEventNames.emailDatabaseId, database.id))).map(({ name }) => name) : []);
+  const { messageMonths, customEventMonths } = effectiveEmailRetention(database, limits);
+  const kept = daysInMonths(messageMonths);
+  const eventsKept = leastDaysInMonths(customEventMonths);
   const problems: SegmentProblem[] = [];
   for (const { rule, path } of rules) {
     if (rule.field === 'attribute') {
@@ -234,6 +246,10 @@ export async function checkSegment(db: Db, limits: OperatorLimits, database: Ema
       const list = lists.find(({ id, key }) => id === rule.list || key === rule.list);
       if (list) rule.list = list.id;
       else problems.push({ path: `${path}.list`, message: `The list ${rule.list} does not exist in this email database.` });
+    }
+    if (rule.field === 'event') {
+      if (!events.has(rule.name)) problems.push({ path: `${path}.name`, message: `No event named ${rule.name} was ever reported here. See the event names of this database.` });
+      if (rule.days > eventsKept) problems.push({ path: `${path}.days`, message: `Custom events are kept ${eventsKept} days here. Ask for at most ${eventsKept} days.` });
     }
     if (rule.field !== 'engagement') continue;
     if (rule.sending !== undefined) {

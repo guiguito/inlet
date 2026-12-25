@@ -3,6 +3,7 @@ import { sanitizeText } from '@inlet/shared';
 import type { Db } from '../../db/index.js';
 import { emailConfirmationsSent, emailMessageEvents, emailMessages, emailRecipients, type EmailMessageRow } from '../../db/schema.js';
 import { moveCounters, REFUSED_BY_LIST, type Tally } from './counters.js';
+import { goalsSinceAcceptance } from './goals.js';
 import type { Outcome, ProviderEvent } from './providers/contract.js';
 import { addressHash } from './suppressions.js';
 import { tellOutcomes } from './webhook-events.js';
@@ -97,10 +98,12 @@ const truthful = (before: MessageFacts, patch: MessagePatch): MessagePatch => ({
  */
 export async function writeMessages(tx: Db, changes: readonly MessageChange[], also: readonly Tally[] = []): Promise<MessageFacts[]> {
   const at = new Date();
+  const reached = await goalsSinceAcceptance(tx, changes);
   const written = changes
     .filter(({ patch }) => Object.keys(patch).length > 0)
     .map(({ before, patch: decided }) => {
-      const patch = truthful(before, decided);
+      const goalReachedAt = reached.get(before.id);
+      const patch = truthful(before, goalReachedAt ? { ...decided, goalReachedAt } : decided);
       const moves = patch.state !== undefined && patch.state !== before.state;
       if (moves && !NEXT[before.state].includes(patch.state!)) throw new Error(`A message cannot go from ${before.state} to ${patch.state}.`);
       const change: Partial<EmailMessageRow> = moves ? { stateReason: null, stateAt: at, ...patch } : patch;

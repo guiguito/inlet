@@ -115,13 +115,14 @@ describe('erasing a person from email databases', () => {
     const segment = await ok('POST', '/segments', { name: 'A few', definition: { groups: [{ match: 'any', rules: [{ field: 'address', operator: 'one_of', value: [now, 'zoe@example.com'] }, { field: 'address', operator: 'equals', value: now }] }] } });
     await h.ctx.db.execute(sql`insert into email_incidents (id, email_database_id, kind, figures) values ('inc_x', ${id}, 'connection', ${JSON.stringify({ message: `Refused: ${now} is not verified` })}::jsonb)`);
     await h.ctx.db.execute(sql`insert into email_activity (email_database_id, kind, subject_id, details) values (${id}, 'contacts_bulk', ${contact.id}, ${JSON.stringify({ filter: now })}::jsonb)`);
+    await ok('POST', '/events', { contact: { contactId: contact.id }, name: 'order_paid', eventId: `order-of-${user}`, params: { receipt_to: now } });
     await new EventStoreCopy(h.ctx).tick();
 
     const needles = [old, now, encodeURIComponent(now), Buffer.from(now.toLowerCase()).toString('base64').replace(/=+$/, ''), user, contact.id, name];
     // The import of the former address made her a contact again: two people, one of whom has it now.
     const before = await findPerson(h, needles);
     const tables = new Set(before.map((row) => row.split(':')[0]));
-    for (const table of ['email_contacts', 'email_messages', 'email_provider_events', 'email_webhook_deliveries', 'email_suppressions', 'email_consent_records', 'email_imports', 'email_idempotency_keys', 'email_segments', 'email_incidents', 'email_activity', 'email_message_events', 'email_counters', 'email_templates', 'email_template_versions', 'email_webhook_endpoints', 'object', 'event store']) {
+    for (const table of ['email_contacts', 'email_messages', 'email_provider_events', 'email_webhook_deliveries', 'email_suppressions', 'email_consent_records', 'email_imports', 'email_idempotency_keys', 'email_segments', 'email_incidents', 'email_activity', 'email_message_events', 'email_custom_events', 'email_counters', 'email_templates', 'email_template_versions', 'email_webhook_endpoints', 'object', 'event store']) {
       expect([...tables]).toContain(table);
     }
     const figures = await counters();

@@ -49,9 +49,10 @@ export const emailDatabaseSchema = z.object({
       messageMonths: z.int().describe('How long messages are kept.'),
       contentDays: z.int().describe('How long the content and values of a message are kept, from its last attempt; never longer than the message.'),
       eventDays: z.int().describe('How long the events behind them are kept in PostgreSQL.'),
+      customEventMonths: z.int().describe('EM-631: how long the events your backend reports are kept.'),
     })
     .describe('EM-140: in force, the stored values at the deployment’s current bounds.'),
-  retentionBounds: z.object({ messageMonths: bounds, contentDays: bounds, eventDays: bounds }).describe('FD-032: the bounds on this deployment.'),
+  retentionBounds: z.object({ messageMonths: bounds, contentDays: bounds, eventDays: bounds, customEventMonths: bounds }).describe('FD-032: the bounds on this deployment.'),
   keySending: z.boolean().describe('EM-150: whether an API key, and so MCP, may cause mail to many people.'),
   keyLimits: keyLimitsSchema.describe('In force: the database’s own, or the deployment’s default.'),
   keyLimitMaximums: keyLimitsSchema.describe('FD-032: the most an Admin may set on this deployment.'),
@@ -93,7 +94,7 @@ const updateBodySchema = z
     defaultLanguage: createBodySchema.shape.defaultLanguage,
     tracking: z.object({ clicks: trackingMode.optional(), opens: trackingMode.optional() }).optional().describe('A signed-in Admin only.'),
     retention: z
-      .object({ messageMonths: z.int().optional(), contentDays: z.int().optional(), eventDays: z.int().optional() })
+      .object({ messageMonths: z.int().optional(), contentDays: z.int().optional(), eventDays: z.int().optional(), customEventMonths: z.int().optional() })
       .optional()
       .describe('Within `retentionBounds`, else `setting_out_of_bounds`.'),
     keySending: z.boolean().optional().describe('A key may turn it off; only a signed-in Admin turns it on.'),

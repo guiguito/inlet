@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   audienceGrew, audienceSchema, firstTenth, goalSchema, groupSizes, linkParamsSchema, NEXT_SENDING_STATE, planOf, planSchema, planSteps,
-  releaseOfWave, RESERVED_ISSUE_SLUGS, SENDING_STATES, sendingDraftSchema, sendingPatchSchema, slugOf, testSchema, utmOf, WAVE_PLANS, withLinkParams,
+  reachesGoal, releaseOfWave, RESERVED_ISSUE_SLUGS, SENDING_STATES, sendingDraftSchema, sendingPatchSchema, slugOf, testSchema, utmOf, WAVE_PLANS, withLinkParams,
 } from '@inlet/shared/email';
 
 /** The rules of sendings (Email Delivery EM-217, EM-262; Email Campaigns EM-600 to EM-619). */
@@ -195,8 +195,19 @@ describe('the draft of a sending', () => {
     for (const bad of [
       { source: 'custom', event: 'Order Paid' }, { source: 'custom', event: 'order_paid', windowHours: 2_161 },
       { source: 'custom', event: 'order_paid', param: { key: 'total', operator: 'greater', value: '10' } },
-      { source: 'custom', event: 'order_paid', param: { key: 'plan', operator: 'contains', value: 3 } },
+      { source: 'custom', event: 'order_paid', param: { key: 'plan', operator: 'contains', value: 3 } }, { source: 'custom', event: 'inlet_order' },
     ]) expect(goalSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+  });
+
+  it.each([
+    ['equals', 'Pro', { plan: 'PRO' }, true], ['equals', 'é', { plan: 'E\u0301' }, true], ['equals', 3, { plan: '3' }, false], ['equals', true, { plan: true }, true], ['equals', 'pro', {}, false],
+    ['not_equals', 'pro', { plan: 'Pro' }, false], ['not_equals', 'pro', {}, true], ['not_equals', 3, { plan: '3' }, true],
+    ['contains', 'RO', { plan: 'pro' }, true], ['contains', '3', { plan: 3 }, false], ['contains', 'x', {}, false],
+    ['greater', 3, { plan: 3.1 }, true], ['greater', 3, { plan: 3 }, false], ['greater', 3, { plan: '4' }, false], ['less', 3, { plan: 2 }, true], ['less', 3, {}, false],
+  ] as const)('a goal whose parameter %s %j, and an event with %j: %j', (operator, value, params, reached) => {
+    const goal = goalSchema.parse({ source: 'custom', event: 'order_paid', param: { key: 'plan', operator, value } });
+    expect(reachesGoal(goal, { name: 'order_paid', params })).toBe(reached);
+    expect(reachesGoal(goal, { name: 'order_lost', params })).toBe(false);
   });
 });
 

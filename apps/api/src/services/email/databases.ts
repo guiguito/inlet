@@ -22,6 +22,7 @@ import { actorOf } from '../config-databases.js';
 import { deleteNotificationRows } from '../projects.js';
 import { recordEmailActivity } from './activity.js';
 import { capOf, nightOf } from './cap.js';
+import { longestOpenGoal } from './goals.js';
 import { here } from './hold.js';
 import { recordEmailRemoval } from './removals.js';
 import { forgetTrackedLinks } from './tracked-links.js';
@@ -40,13 +41,15 @@ export const TEST_MAIL_DOMAIN = 'test.inlet';
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
-export type EmailRetention = { messageMonths: number; contentDays: number; eventDays: number };
+export type EmailRetention = { messageMonths: number; contentDays: number; eventDays: number; customEventMonths: number };
 
 export function emailRetentionBounds(limits: OperatorLimits) {
   return {
     messageMonths: { min: limits.emailMessageMonthsMin, max: limits.emailMessageMonthsMax },
     contentDays: { min: limits.emailContentDaysMin, max: limits.emailContentDaysMax },
     eventDays: { min: limits.emailEventDaysMin, max: limits.emailEventDaysMax },
+    /** EM-631. */
+    customEventMonths: { min: 1, max: 60 },
   };
 }
 
@@ -56,7 +59,7 @@ export function emailRetentionBounds(limits: OperatorLimits) {
  * retention pass applies, the values in force.
  */
 export function effectiveEmailRetention(
-  database: Pick<EmailDatabaseRow, 'messageRetentionMonths' | 'contentRetentionDays' | 'eventRetentionDays'>,
+  database: Pick<EmailDatabaseRow, 'messageRetentionMonths' | 'contentRetentionDays' | 'eventRetentionDays' | 'customEventMonths'>,
   limits: OperatorLimits,
 ): EmailRetention {
   const bounds = emailRetentionBounds(limits);
@@ -65,6 +68,7 @@ export function effectiveEmailRetention(
     messageMonths,
     contentDays: Math.min(daysInMonths(messageMonths), clamp(database.contentRetentionDays, bounds.contentDays.min, bounds.contentDays.max)),
     eventDays: clamp(database.eventRetentionDays, bounds.eventDays.min, bounds.eventDays.max),
+    customEventMonths: database.customEventMonths,
   };
 }
 
@@ -189,6 +193,7 @@ const RETENTION_WORDS = {
   messageMonths: ['Messages are kept', 'months'],
   contentDays: ['The content of messages is kept', 'days'],
   eventDays: ['Events are kept', 'days'],
+  customEventMonths: ['Custom events are kept', 'months'],
 } as const satisfies Record<keyof EmailRetention, readonly [string, string]>;
 
 /**
@@ -229,10 +234,12 @@ export async function updateEmailDatabase(ctx: AppContext, databaseId: string, p
       messageMonths: patch.retention?.messageMonths ?? kept.messageMonths,
       contentDays: patch.retention?.contentDays ?? kept.contentDays,
       eventDays: patch.retention?.eventDays ?? kept.eventDays,
+      customEventMonths: patch.retention?.customEventMonths ?? kept.customEventMonths,
     };
-    if (retention.messageMonths !== kept.messageMonths || retention.contentDays !== kept.contentDays || retention.eventDays !== kept.eventDays) {
+    const fields = Object.keys(RETENTION_WORDS) as (keyof EmailRetention)[];
+    if (fields.some((field) => retention[field] !== kept[field])) {
       const bounds = emailRetentionBounds(limits);
-      for (const field of ['messageMonths', 'contentDays', 'eventDays'] as const) {
+      for (const field of fields) {
         const { min, max } = bounds[field];
         const [subject, unit] = RETENTION_WORDS[field];
         if (retention[field] < min || retention[field] > max) throw outOfBounds(`retention.${field}`, `${subject} from ${min} to ${max.toLocaleString('en-US')} ${unit} on this deployment.`);
@@ -246,7 +253,11 @@ export async function updateEmailDatabase(ctx: AppContext, databaseId: string, p
       if (cap !== null && retention.messageMonths < kept.messageMonths && leastDaysInMonths(retention.messageMonths) < cap.days) {
         throw outOfBounds('retention.messageMonths', `The frequency cap counts the messages of ${cap.days} days, so they cannot be kept for less. Keep them longer, or have the cap look back less.`);
       }
-      Object.assign(set, { messageRetentionMonths: retention.messageMonths, contentRetentionDays: retention.contentDays, eventRetentionDays: retention.eventDays });
+      const goalHours = retention.messageMonths < kept.messageMonths ? await longestOpenGoal(tx, databaseId) : 0;
+      if (goalHours > leastDaysInMonths(retention.messageMonths) * 24) {
+        throw outOfBounds('retention.messageMonths', `The goal of a sending looks at what people do for ${Math.ceil(goalHours / 24)} days after its messages, so they cannot be kept for less until it is over.`);
+      }
+      Object.assign(set, { messageRetentionMonths: retention.messageMonths, contentRetentionDays: retention.contentDays, eventRetentionDays: retention.eventDays, customEventMonths: retention.customEventMonths });
       await record('retention_changed', { before: kept, after: retention });
     }
 

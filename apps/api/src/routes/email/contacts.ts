@@ -245,7 +245,7 @@ export function emailContactRoutes(ctx: AppContext): FastifyPluginAsyncZod {
           tags: ['Email contacts'],
           summary: 'Delete a contact',
           description:
-            'EM-021. Database or project Admin. Its subscriptions, consent records and tags go; its messages stay in the reports without its address or their content, and those that had not left are skipped. Its suppressions and the lists it left are remembered, so that creating or importing the address again cannot subscribe it. To forget the person entirely, erase the address.',
+            'EM-021. Database or project Admin. Its subscriptions, consent records, tags and custom events go; its messages stay in the reports without its address or their content, and those that had not left are skipped. Its suppressions and the lists it left are remembered, so that creating or importing the address again cannot subscribe it. To forget the person entirely, erase the address.',
           params: contactIdParam,
           response: { 200: z.object({ deleted: z.literal(true) }), ...errorsFor(401, 403, 404) },
         },
@@ -265,11 +265,11 @@ export function emailContactRoutes(ctx: AppContext): FastifyPluginAsyncZod {
           tags: ['Email contacts'],
           summary: 'Read what happened with a contact',
           description:
-            'EM-020. Viewer or above. Messages, what became of them, subscriptions and tracking choices, newest first. `details` depends on `kind`: a `message` has messageId, sendingKind, stream, subject, state and stateReason; an `event` messageId, type, bounceClass, machine, count, linkId and diagnostic; a `subscription` or a `tracking` listId, listName, state, source, placement, reason and messageId.',
+            'EM-020. Viewer or above. Messages, what became of them, subscriptions, tracking choices and custom events, newest first. `details` depends on `kind`: a `message` has messageId, sendingKind, stream, subject, state and stateReason; an `event` messageId, type, bounceClass, machine, count, linkId and diagnostic; a `subscription` or a `tracking` listId, listName, state, source, placement, reason and messageId; a `custom_event` eventId, name and params.',
           params: contactIdParam,
           querystring: z.object({ cursor, limit }),
           response: {
-            200: z.object({ timeline: z.array(z.object({ at: z.date(), kind: z.enum(['message', 'event', 'subscription', 'tracking']), details: z.record(z.string(), z.unknown()) })), nextCursor: z.string().nullable() }),
+            200: z.object({ timeline: z.array(z.object({ at: z.date(), kind: z.enum(['message', 'event', 'subscription', 'tracking', 'custom_event']), details: z.record(z.string(), z.unknown()) })), nextCursor: z.string().nullable() }),
             ...errorsFor(400, 401, 403, 404),
           },
         },

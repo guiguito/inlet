@@ -16,12 +16,12 @@ export const edition = (subject: string, text: string) => ({ format: 'blocks' as
 export const CONTENT = { en: edition('News for {{first_name | "you"}}', 'Hello {{first_name | "there"}}') };
 export const draftOf = (draft: z.input<typeof sendingDraftSchema> = {}): SendingDraft => sendingDraftSchema.parse({ name: 'Spring', content: CONTENT, ...draft });
 
-type People = { prefix?: string; lists?: string[]; state?: 'subscribed' | 'pending' | 'unsubscribed'; language?: string | null; tags?: string[]; firstName?: string | null };
+type People = { prefix?: string; lists?: string[]; state?: 'subscribed' | 'pending' | 'unsubscribed'; language?: string | null; tags?: string[]; firstName?: string | null; /** Of the nth, for a draw that is the same each time: with the salt, an ID decides everything. */ id?: (n: number) => string };
 
 /** `n` contacts, `{prefix}1@example.com` on, with the hash of their address and, on each list, a subscription in one state. Answers their IDs. */
-export async function addPeople(ctx: AppContext, databaseId: string, n: number, { prefix = 'p', lists = [], state = 'subscribed', language = null, tags = [], firstName = 'Ada' }: People = {}): Promise<string[]> {
+export async function addPeople(ctx: AppContext, databaseId: string, n: number, { prefix = 'p', lists = [], state = 'subscribed', language = null, tags = [], firstName = 'Ada', id = () => newId('emailContact') }: People = {}): Promise<string[]> {
   const database = await databaseRow(ctx, databaseId);
-  const people = Array.from({ length: n }, (_, i) => ({ id: newId('emailContact'), key: `${prefix}${i + 1}@example.com` }));
+  const people = Array.from({ length: n }, (_, i) => ({ id: id(i + 1), key: `${prefix}${i + 1}@example.com` }));
   const rows = people.map(({ id, key }) => ({ id, emailDatabaseId: databaseId, address: key, addressNormalized: key, addressHash: addressHash(database, { key }), firstName, language, source: 'import' as const }));
   for (let i = 0; i < rows.length; i += 2_000) await ctx.db.insert(emailContacts).values(rows.slice(i, i + 2_000));
   const ids = people.map(({ id }) => id);

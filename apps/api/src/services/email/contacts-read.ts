@@ -155,12 +155,12 @@ export async function contactsOfUser(ctx: AppContext, principal: Principal, proj
 
 export type TimelineEntry = {
   at: Date;
-  /** Flow steps and custom events join them with Releases 11 and 12. */
-  kind: 'message' | 'event' | 'subscription' | 'tracking';
+  /** `event`: of a message. `custom_event`: one a backend reported (EM-630). Flow steps join them with Release 12. */
+  kind: 'message' | 'event' | 'subscription' | 'tracking' | 'custom_event';
   details: Record<string, unknown>;
 };
 
-/** EM-020: messages, what happened to them, and what the contact agreed to, newest first. */
+/** EM-020: messages, what happened to them, what the contact agreed to, and what they did, newest first. */
 export async function contactTimeline(ctx: AppContext, databaseId: string, contactId: string, page: { cursor?: string | undefined; limit: number }): Promise<{ timeline: TimelineEntry[]; nextCursor: string | null }> {
   await contactRow(ctx.db, databaseId, contactId);
   const after = readCursor(page.cursor, 2);
@@ -183,6 +183,9 @@ export async function contactTimeline(ctx: AppContext, databaseId: string, conta
           jsonb_build_object('listId', c.list_id, 'listName', l.name, 'state', c.state, 'source', c.source, 'placement', c.placement, 'reason', c.reason, 'messageId', c.message_id)
         from email_consent_records c left join email_lists l on l.id = c.list_id
         where c.contact_id = ${contactId}`)}
+      union all ${newest(sql`
+        select occurred_at, id::text collate "C", 'custom_event', jsonb_build_object('eventId', event_id, 'name', name, 'params', params)
+        from email_custom_events where contact_id = ${contactId} and email_database_id = ${databaseId}`)}
     ) as entries order by at desc, key desc limit ${limit}`);
   const shown = found.rows.slice(0, page.limit);
   const last = shown.at(-1);

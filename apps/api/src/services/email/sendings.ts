@@ -11,6 +11,7 @@ import { actorOf } from '../config-databases.js';
 import { at, withFollowUps, type Follows } from './audience.js';
 import { compileForFreezing, stampContent } from './content.js';
 import { lockEmailDatabase } from './databases.js';
+import { goalOf } from './goals.js';
 import { sumCounters } from './reports.js';
 import { guardLimitsOf } from './reputation.js';
 import { clearDraw, findSending, freezingOfSending, hasLeft, moveSending, stateConflict, wordOf, type SendingRow } from './sending-states.js';
@@ -104,6 +105,7 @@ export async function readSending(ctx: AppContext, database: EmailDatabaseRow, r
     nextWave: under && { number: under.number, people: under.people, release: under.release, at: row.nextWaveAt },
     guard: row.audienceSize === null ? null : await guardOf(ctx.db, database, row, true),
     followUps: await followUpsOf(ctx.db, row.id),
+    goal: await goalOf(ctx.db, row),
     news: row.audienceSize === null ? null : await newsOf(ctx.db, row),
   };
 }

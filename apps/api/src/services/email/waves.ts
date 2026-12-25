@@ -9,6 +9,7 @@ import { actorOf } from '../config-databases.js';
 import { recordEmailActivity } from './activity.js';
 import { waveEnd } from './audience.js';
 import { lockEmailDatabase } from './databases.js';
+import { goalsSinceStart, windowEnd } from './goals.js';
 import { moveSending, type SendingRow } from './sending-states.js';
 import { changeMessages } from './states.js';
 import { warmupWave } from './warmup-gate.js';
@@ -23,10 +24,10 @@ export type WaveRow = typeof emailWaves.$inferSelect;
 
 const refused = (path: string, message: string) => apiError('validation_failed', message, [{ path, code: 'not_available_yet', message }]);
 
-/** What is saved and cannot be followed yet is refused by its name, and never left out: Task 7 takes the test away from here, Task 9 the goal. */
+/** What is saved and cannot be followed yet is refused by its name, and never left out: Task 7 takes the test away from here, Task 10 the goal on a product event. */
 export function assertReleasable(draft: SendingDraft): void {
   if (draft.test !== null) throw refused('test', 'Tests of two versions cannot be sent yet. Take the test out.');
-  if (draft.goal !== null) throw refused('goal', 'Goals are not measured yet. Take the goal out.');
+  if (draft.goal?.source === 'analytics') throw refused('goal', 'Goals on events of an analytics database are not measured yet. Choose an event that your backend reports, or take the goal out.');
 }
 
 // --- What comes next (EM-611 to EM-614) -------------------------------------------
@@ -89,13 +90,14 @@ export async function releaseWave(tx: Db, sending: SendingRow, people: number, b
   const { id, releasedPlace, audienceSize } = sending;
   if (audienceSize === null || releasedPlace >= audienceSize) return null;
   const toPlace = await waveEnd(tx, id, { after: releasedPlace, upTo: audienceSize, people });
-  if (!(await moveSending(tx, id, ['sending'], { releasedPlace: toPlace, nextWaveAt: null }, eq(emailSendings.releasedPlace, releasedPlace)))) return null;
+  // Of the clock of this process, as every time a person or a plan reads.
+  const createdAt = new Date();
+  if (!(await moveSending(tx, id, ['sending'], { releasedPlace: toPlace, nextWaveAt: null, ...(sending.version?.goal ? { goalUntil: windowEnd(sending.version.goal, createdAt) } : {}) }, eq(emailSendings.releasedPlace, releasedPlace)))) return null;
   const actor = by === null ? { userId: null, credentialId: null } : actorOf(by);
   const { rows: [facts] } = await tx.execute<{ people: number; number: number }>(sql`
     select (select count(*)::int from email_audience where sending_id = ${id} and place > ${releasedPlace} and place <= ${toPlace} and not held_out) as people,
       (select coalesce(max(number), 0) + 1 from email_waves where sending_id = ${id})::int as number`);
-  // Of the clock of this process, as every time a person or a plan reads.
-  const [wave] = await tx.insert(emailWaves).values({ sendingId: id, number: facts!.number, fromPlace: releasedPlace + 1, toPlace, people: facts!.people, releasedByUserId: actor.userId, releasedByCredentialId: actor.credentialId, createdAt: new Date() }).returning();
+  const [wave] = await tx.insert(emailWaves).values({ sendingId: id, number: facts!.number, fromPlace: releasedPlace + 1, toPlace, people: facts!.people, releasedByUserId: actor.userId, releasedByCredentialId: actor.credentialId, createdAt }).returning();
   await recordEmailActivity(tx, { databaseId: sending.emailDatabaseId, kind: 'wave_released', principal: by, subjectId: id, details: { wave: wave!.number, people: wave!.people } });
   return wave!;
 }
@@ -118,7 +120,8 @@ export async function queueWave(ctx: AppContext, sending: SendingRow, wave: Wave
       const waiting = await tx.select({ id: emailMessages.id }).from(emailMessages).where(and(eq(emailMessages.emailDatabaseId, sending.emailDatabaseId), eq(emailMessages.sendingId, sending.id), eq(emailMessages.state, 'pending'), isNull(emailMessages.wave), sql`${emailMessages.place} between ${from} and ${to}`));
       await changeMessages(tx, waiting.map(({ id }) => id), ({ state }) => (state === 'pending' ? { state: 'queued', wave: wave.number } : null));
       // After the messages, as the deletion of a contact takes them.
-      await tx.execute(sql`update email_audience set started_at = ${wave.createdAt.toISOString()}::timestamptz where sending_id = ${sending.id} and place between ${from} and ${to} and started_at is null`);
+      const started = await tx.execute<{ id: string }>(sql`update email_audience set started_at = ${wave.createdAt.toISOString()}::timestamptz where sending_id = ${sending.id} and place between ${from} and ${to} and started_at is null returning contact_id as id`);
+      await goalsSinceStart(tx, sending, started.rows.map(({ id }) => id), wave.createdAt);
       if (to === wave.toPlace) await tx.update(emailWaves).set({ releasedAt: new Date() }).where(and(eq(emailWaves.sendingId, sending.id), eq(emailWaves.number, wave.number)));
       return true;
     });

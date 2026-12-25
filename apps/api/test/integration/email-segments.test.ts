@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { and, eq, sql } from 'drizzle-orm';
-import { emailContacts, emailContactTags, emailDatabases, emailMessages, emailRecipients, emailSubscriptions, type EmailDatabaseRow } from '../../src/db/schema.js';
+import { emailContacts, emailContactTags, emailCustomEvents, emailDatabases, emailMessages, emailRecipients, emailSubscriptions, type EmailDatabaseRow } from '../../src/db/schema.js';
 import { boundedRead, checkSegment, segmentSql } from '../../src/services/email/segment-sql.js';
 import { segmentUseCounters } from '../../src/services/email/segments.js';
 import { emailPeople } from '../setup/email.js';
@@ -23,6 +23,7 @@ type Person = {
   id: string; address: string; domain: string; firstName: string | null; lastName: string | null; company: string | null; language: string | null; timezone: string | null; source: string; userId: string | null; tracking: string; created: number;
   attributes: Record<string, string | number | boolean>; tags: string[]; subs: Record<string, { state: string; since: number }>;
   received: { sending: string; list: string | null; kind: string; at: number }[]; messages: Message[];
+  events: { name: string; at: number }[];
 };
 
 // --- The PRD, read a second time ---------------------------------------------
@@ -102,6 +103,7 @@ function ruleHolds(person: Person, rule: any): boolean {
     case 'list': return onSet(person.subs[rule.list] ? [person.subs[rule.list]!.state] : [], rule.operator, rule.value);
     case 'createdAt': return onTime(person.created, rule);
     case 'subscribedAt': return onTime(person.subs[rule.list]?.state === 'subscribed' ? person.subs[rule.list]!.since : null, rule);
+    case 'event': return (person.events.filter((one) => one.name === rule.name && one.at >= NOW - rule.days * DAY).length >= (rule.times ?? 1)) === (rule.operator === 'performed');
     default: return onEngagement(person, rule);
   }
 }
@@ -132,6 +134,7 @@ const TAGS = ['Beta', 'VIP', 'à voir'];
 const KEYS = ['plan', 'seats', 'since', 'on'];
 const VALUES: (string | number | boolean)[] = ['pro', 'PRO', 'Free', '3', 3, 3.5, -1, 0, 1e21, true, false, 'true', '', '2026-12-20T00:00:00Z', '2026-12-20T09:30:00.250+02:00', '2026-12-20', '2026-02-30', '2026-02-30T00:00:00Z', 'yesterday', 'now', '2025-01-01', '2027-01-01T00:00:00Z'];
 const SENDINGS = ['iss_1', 'cmp_1', 'flw_1', 'cmp_service'];
+const EVENTS = ['order_paid', 'visited'];
 const WINDOWS = [1, 7, 30, 90, 200];
 /** Never on the edge of a window, where the milliseconds of both would have to agree. */
 const past = (most: number) => NOW - Math.floor(random() * most * DAY) - 1_000;
@@ -153,6 +156,7 @@ function person(i: number, lists: string[]): Person {
     // Recipients outlive messages (EM-142), so some have no message any more.
     received: [...new Map([...messages.filter((one) => !one.test).map((one) => ({ sending: one.sending, list: one.list, kind: one.kind, at: one.accepted })), ...(chance(0.3) ? [{ sending: 'iss_1', list: lists[0]!, kind: 'issue', at: past(900) }] : [])].map((one) => [one.sending, one])).values()],
     messages,
+    events: Array.from({ length: chance(0.5) ? Math.floor(random() * 6) : 0 }, () => ({ name: pick(EVENTS), at: past(300) })),
   };
 }
 
@@ -165,7 +169,7 @@ function rule(lists: string[]): Record<string, unknown> {
   const presence = () => ({ operator: pick(['exists', 'not_exists']) });
   const parts = (of: readonly string[] = PIECES) => ({ operator: pick(['contains', 'not_contains', 'starts_with', 'ends_with']), value: pick(of) });
   const text = (from: readonly unknown[], of?: readonly string[]) => pick([() => set(from), presence, () => parts(of)])();
-  const field = pick(['address', 'addressDomain', 'firstName', 'lastName', 'company', 'language', 'timezone', 'source', 'tag', 'attribute', 'attribute', 'attribute', 'list', 'userId', 'createdAt', 'subscribedAt', 'trackingChoice', 'engagement', 'engagement', 'engagement']);
+  const field = pick(['address', 'addressDomain', 'firstName', 'lastName', 'company', 'language', 'timezone', 'source', 'tag', 'attribute', 'attribute', 'attribute', 'list', 'userId', 'createdAt', 'subscribedAt', 'trackingChoice', 'engagement', 'engagement', 'engagement', 'event', 'event']);
   switch (field) {
     case 'address': return { field, ...text([...known.map((one) => one.toUpperCase()), 'P3@münchen.example'], ['p1', 'P2', 'p11', '@MAIL', '.example', 'le.com', '_']) };
     case 'addressDomain': return { field, ...text([...DOMAINS, 'München.example'], ['mail', 'EXAMPLE', '.com', '-']) };
@@ -184,6 +188,7 @@ function rule(lists: string[]): Record<string, unknown> {
       if (chance(0.3)) return { field, operator: pick(['received', 'not_received']), ...(chance(0.5) ? { days: pick(WINDOWS) } : {}), ...scope };
       return { field, operator: pick(['clicked', 'not_clicked', 'opened', 'not_opened', 'reached_goal']), days: pick(WINDOWS), ...scope };
     }
+    case 'event': return { field, name: pick(EVENTS), operator: pick(['performed', 'not_performed']), days: pick(WINDOWS), ...(chance(0.5) ? { times: pick([1, 2, 3]) } : {}) };
     default: return { field, ...text(NAMES) };
   }
 }
@@ -222,6 +227,8 @@ describe('email segments', () => {
     await db.insert(emailContactTags).values(people.flatMap((p) => p.tags.map((tag) => ({ contactId: p.id, tag, tagNormalized: tag.normalize('NFC').toLowerCase(), emailDatabaseId: id }))));
     await db.insert(emailSubscriptions).values(people.flatMap((p) => Object.entries(p.subs).map(([listId, sub]) => ({ contactId: p.id, listId, state: sub.state as 'pending', since: new Date(sub.since), source: 'user' as const }))));
     await db.insert(emailRecipients).values(people.flatMap((p) => p.received.map((r) => ({ contactId: p.id, sendingId: r.sending, sendingKind: r.kind as 'issue', listId: r.list, receivedAt: new Date(r.at) }))));
+    await db.insert(emailCustomEvents).values(people.flatMap((p) => p.events.map((one, i) => ({ emailDatabaseId: id, eventId: `${p.id} ${i}`, contactId: p.id, name: one.name, occurredAt: new Date(one.at) }))));
+    await db.execute(sql`insert into email_event_names (email_database_id, name) values (${id}, 'order_paid'), (${id}, 'visited')`);
     await db.execute(sql`insert into email_attribute_keys (email_database_id, key, observed_types) select ${id}, unnest(array['plan', 'seats', 'since', 'on']), array['string', 'number', 'boolean', 'instant'] union all values (${id}, 'size', array['number']), (${id}, 'renewal', array['instant'])`);
     // What has been sent: a rule may name nothing else. Flows have a table of their own with Release 12.
     await db.execute(sql`insert into email_sendings (id, email_database_id, kind, name, state, draft, audience_size) select unnest(${sql.param(SENDINGS)}::text[]), ${id}, 'campaign', 'Sent', 'sent', '{}', 250`);

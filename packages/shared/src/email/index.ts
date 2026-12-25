@@ -5,6 +5,7 @@
 export * from './address.js';
 export * from './language.js';
 export * from './contact.js';
+export * from './custom-events.js';
 export * from './segments.js';
 export * from './import-statuses.js';
 export * from './brand.js';

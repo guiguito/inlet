@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 import { newId } from '@inlet/shared';
-import { sendingDraftSchema, type SendingPatch } from '@inlet/shared/email';
+import { peopleNeeded, sendingDraftSchema, type SendingPatch } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import { emailContacts, emailSendings, type EmailDatabaseRow } from '../../db/schema.js';
 import { apiError } from '../../lib/errors.js';
@@ -40,13 +40,18 @@ export async function findCampaign(ctx: AppContext, databaseId: string, id: stri
 
 const PREVIEW = 25;
 
-/** EM-601: how many it would reach with these changes, saved or not, who is left out and why, the languages they read, and the newest of them. */
-export async function previewAudience(ctx: AppContext, database: EmailDatabaseRow, campaign: SendingRow, changes: SendingPatch) {
+/**
+ * EM-601: how many it would reach with these changes, saved or not, who is left out and why, the languages they read, and the newest of them.
+ * EM-626: with `compare`, how many people each group needs for one share to be told from the other, beside those it has.
+ */
+export async function previewAudience(ctx: AppContext, database: EmailDatabaseRow, campaign: SendingRow, changes: SendingPatch, compare?: { from: number; to: number }) {
   const draft = { ...campaign.draft, ...(await readDraft(ctx, ctx.db, database, changes, campaign.draft)) } as SendingRow['draft'];
   const counted = await countAudience(ctx, database, draft, campaign);
   const contacts = await boundedRead(ctx, async (tx) => {
     const matching = await audienceSql(ctx, tx, database, draft, campaign, new Date(ctx.now()));
     return withTags(tx, database.id, await tx.select().from(emailContacts).where(matching).orderBy(sql`${emailContacts.createdAt} desc, ${emailContacts.id} desc`).limit(PREVIEW));
   });
-  return { ...counted, contacts };
+  const { recipients, leftOut: { held_out: heldOut } } = counted;
+  const needed = compare && peopleNeeded(compare.from, compare.to);
+  return { ...counted, contacts, comparison: needed === undefined ? null : { needed, receiving: recipients, heldOut, enough: Math.min(recipients, heldOut) >= needed } };
 }

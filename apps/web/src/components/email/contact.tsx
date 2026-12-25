@@ -337,7 +337,7 @@ function TimelineCard({ contactId }: { contactId: string }) {
     <Card data-testid="contact-timeline">
       <CardHeader>
         <CardTitle>Timeline</CardTitle>
-        <CardDescription>Messages, what became of them, and what they chose. Newest first.</CardDescription>
+        <CardDescription>Messages, what became of them, what they chose, and what your app reported. Newest first.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
         {timeline.isLoading ? (
@@ -364,8 +364,17 @@ function TimelineCard({ contactId }: { contactId: string }) {
   );
 }
 
-function describeEntry({ kind, details }: TimelineEntry, subjects: Map<unknown, unknown>): ReactNode {
+function describeEntry(entry: TimelineEntry, subjects: Map<unknown, unknown>): ReactNode {
   const muted = (text: ReactNode) => <span className="text-muted-foreground">{text}</span>;
+  if (entry.kind === 'custom_event') {
+    const { name, params } = entry.details;
+    return (
+      <>
+        <span className="font-mono text-[13px]">{name}</span> {muted(Object.entries(params).map(([key, value]) => `${key}: ${String(value)}`).join(', '))}
+      </>
+    );
+  }
+  const { kind, details } = entry;
   const code = (value: unknown) => String(value ?? '');
   const source = SOURCE_WORDS[details.source as keyof typeof SOURCE_WORDS];
   if (kind === 'message') {

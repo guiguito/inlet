@@ -4,6 +4,7 @@ import { sanitizeText } from '../text.js';
 import { contentSchema } from './blocks.js';
 import { domainToAscii } from './address.js';
 import { languageSchema, tagSchema } from './contact.js';
+import { CUSTOM_EVENT_NAME_PATTERN, type CustomEventParams } from './custom-events.js';
 import { GUARD, type GuardMeasure } from './reputation.js';
 import { segmentDefinitionSchema } from './segments.js';
 import { KEY_PATTERN } from './tags.js';
@@ -196,9 +197,6 @@ export type SendingTest = z.infer<typeof testSchema>;
 
 // --- Goals ------------------------------------------------------------------
 
-/** EM-630: the name of a custom event. */
-export const CUSTOM_EVENT_NAME_PATTERN = /^[a-z][a-z0-9_]{0,63}$/;
-
 const goalShape = (event: RegExp, key: RegExp) => ({
   event: z.string().regex(event, 'This is not the name of an event.'),
   param: z.strictObject({
@@ -218,6 +216,20 @@ export const goalSchema = z.discriminatedUnion('source', [
   z.strictObject({ source: z.literal('analytics'), ...goalShape(EVENT_NAME_PATTERN, PARAM_KEY_PATTERN) }),
 ]);
 export type Goal = z.infer<typeof goalSchema>;
+
+const folded = (value: unknown): unknown => (typeof value === 'string' ? value.normalize('NFC').toLowerCase() : value);
+
+/** Whether an event is the one a goal asks for, by its name and its parameter, compared as a segment compares (EM-062): whatever the case, a number with a number only, and one that is missing is only "not equal". */
+export function reachesGoal({ event, param }: Goal, { name, params }: { name: string; params: CustomEventParams }): boolean {
+  if (name !== event) return false;
+  if (param === undefined) return true;
+  const { operator } = param;
+  const [held, value] = [folded(Object.hasOwn(params, param.key) ? params[param.key] : undefined), folded(param.value)];
+  if (operator === 'equals') return held === value;
+  if (operator === 'not_equals') return held !== value;
+  if (operator === 'contains') return typeof held === 'string' && held.includes(value as string);
+  return typeof held === 'number' && (operator === 'greater' ? held > (value as number) : held < (value as number));
+}
 
 // --- Link parameters --------------------------------------------------------
 

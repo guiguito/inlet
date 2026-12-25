@@ -236,7 +236,7 @@ describe('campaigns', () => {
 
     it('what is not there yet is refused by its name, and never ignored', async () => {
       await addPeople(h.ctx, c.id, 10, { lists: [c.listId] });
-      for (const [path, more] of [['test', { test: { what: 'subject', b: { subjects: { en: 'Other' } } } }], ['goal', { goal: { source: 'custom', event: 'bought' } }]] as const) {
+      for (const [path, more] of [['test', { test: { what: 'subject', b: { subjects: { en: 'Other' } } } }], ['goal', { goal: { source: 'analytics', event: 'bought' } }]] as const) {
         const made = await c.write(more);
         const answer = await c.act(made.id, 'send', { confirmRecipientCount: 10 });
         expect([answer.statusCode, errorDetails(answer)], path).toMatchObject([400, [{ path }]]);

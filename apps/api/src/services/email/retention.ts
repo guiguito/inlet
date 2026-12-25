@@ -47,12 +47,12 @@ async function forgetContent(db: Db, databaseId: string, kept: EmailRetention): 
 
 /**
  * EM-140. By the log's index: a message is created before its last attempt, so what is due is among the oldest. Those of an issue or a
- * campaign that is not over stay, however long it is paused or held: they alone say whom it reached, and so that it may not begin again (EM-217).
+ * campaign that is not over stay, however long it is paused or held: they alone say whom it reached, and so that it may not begin again (EM-217). So do those of a goal that is still open, which are what it is read from.
  */
 export const messagesDue = (databaseId: string, { messageMonths }: Pick<EmailRetention, 'messageMonths'>): SQL => sql`
   select m.id from email_messages m
   where m.email_database_id = ${databaseId} and m.created_at < now() - make_interval(months => ${messageMonths}) and ${age} < now() - make_interval(months => ${messageMonths}) and ${over}
-    and not exists (select 1 from email_sendings s where s.id = m.sending_id and s.finished_at is null)
+    and not exists (select 1 from email_sendings s where s.id = m.sending_id and (s.finished_at is null or (s.goal_until is not null and s.goal_figures is null)))
   order by m.created_at, m.id limit ${BATCH}`;
 
 async function forgetMessages(db: Db, databaseId: string, kept: EmailRetention): Promise<number> {
@@ -82,6 +82,13 @@ async function forgetEvents(db: Db, databaseId: string, { eventDays }: EmailRete
   return (await db.execute(sql`delete from email_message_events where email_database_id = ${databaseId} and recorded_at <= ${rows[0]!.upTo}::timestamptz`)).rowCount ?? 0;
 }
 
+/** EM-631: from when each was reported, so one told late is kept as long as the others. */
+async function forgetCustomEvents(db: Db, databaseId: string, { customEventMonths }: EmailRetention): Promise<number> {
+  return (await db.execute(sql`
+    delete from email_custom_events where id in (
+      select id from email_custom_events where email_database_id = ${databaseId} and recorded_at < now() - make_interval(months => ${customEventMonths}) order by recorded_at limit ${ROWS})`)).rowCount ?? 0;
+}
+
 /** Not by their outcome: one whose messages were all settled by events keeps none. What `resolve_at` still names is in doubt, and stays. */
 async function forgetBatches(db: Db, databaseId: string): Promise<number> {
   return (await db.execute(sql`
@@ -93,6 +100,7 @@ const steps: Step[] = [
   { most: BATCH, run: forgetContent },
   { most: BATCH, run: forgetMessages },
   { most: ROWS, run: forgetEvents },
+  { most: ROWS, run: forgetCustomEvents },
   { most: ROWS, run: forgetBatches },
 ];
 
@@ -100,7 +108,7 @@ const steps: Step[] = [
  * The months that every email database is past, whole: a file deleted, in place of millions of rows. It needs the table for an
  * instant, and gives up when it is not free at once, so that no event waits behind it: it is tried again a minute later.
  */
-export async function dropEventMonths(ctx: AppContext, databases: readonly EmailRetention[]): Promise<string[]> {
+export async function dropEventMonths(ctx: AppContext, databases: readonly Pick<EmailRetention, 'eventDays'>[]): Promise<string[]> {
   // Without an email database, the longest any could ask for.
   const days = Math.max(...(databases.length > 0 ? databases.map(({ eventDays }) => eventDays) : [ctx.env.limits.emailEventDaysMax]));
   const { rows } = await ctx.db.execute<{ name: string }>(sql`

@@ -57,6 +57,7 @@ import { emailContactRoutes } from './routes/email/contacts.js';
 import { emailDatabaseRoutes } from './routes/email/databases.js';
 import { emailListRoutes } from './routes/email/lists.js';
 import { emailSuppressionRoutes } from './routes/email/suppressions.js';
+import { emailCustomEventRoutes } from './routes/email/custom-events.js';
 import { emailCampaignRoutes } from './routes/email/campaigns.js';
 import { emailSegmentRoutes } from './routes/email/segments.js';
 import { emailSendingRoutes } from './routes/email/sendings.js';
@@ -246,6 +247,7 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
       await v1.register(emailReportRoutes(ctx));
       await v1.register(emailDeliverabilityRoutes(ctx));
       // Release 11: campaigns, and what is done with any sending (EM-600 to EM-606, EM-217, EM-440, EM-471).
+      await v1.register(emailCustomEventRoutes(ctx));
       await v1.register(emailCampaignRoutes(ctx));
       await v1.register(emailSendingRoutes(ctx));
       // And a fifth time for email databases (EM-121). Their messages carry no content either (EM-122).

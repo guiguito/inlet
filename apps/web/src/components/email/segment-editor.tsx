@@ -378,7 +378,7 @@ function RuleRow({ rule, label, problems, judged, onChange, onRemove }: { rule: 
           >
             {FIELD_GROUPS.map((group) => (
               <optgroup key={group} label={group}>
-                {(Object.keys(FIELDS) as FieldName[]).filter((name) => FIELDS[name].group === group).map((name) => (
+                {(Object.keys(FIELDS) as FieldName[]).filter((name) => FIELDS[name].group === group && name !== 'event').map((name) => (
                   <option key={name} value={name}>
                     {FIELDS[name].label}
                   </option>

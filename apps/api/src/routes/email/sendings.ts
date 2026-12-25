@@ -27,6 +27,7 @@ const guardPause = z.object({
   waveHeld: z.boolean().optional().describe('Its next wave was on hold, and is again once it is resumed.'),
 });
 const judged = z.object({ ...measured, minimum: z.int().describe('Fewer pause nothing.') });
+const grouped = z.object({ count: z.int().describe('Who reached the goal.'), of: z.int() });
 export const sendingStateSchema = z.enum(SENDING_STATES);
 
 const summaryShape = {
@@ -63,6 +64,15 @@ export const sendingSchema = z.object({
   })),
   nextWave: z.object({ number: z.int(), people: z.int(), release: z.enum(['by_hand', 'by_itself']), at: z.date().nullable().describe('When it leaves by itself, if the guard finds nothing and at least 80% of the messages accepted were heard of. Null: once the wave before was handed over, or when a person releases it.') }).nullable(),
   guard: z.object({ bounces: judged, complaints: judged }).nullable().describe('EM-260: what the guard sees, since a person resumed it if it paused.'),
+  goal: z.object({
+    reached: z.int().describe('People who did it after their message was accepted, within the window. After, and not because of it: the comparison says that.'),
+    delivered: z.int(), share: z.number().nullable().describe('Of those delivered, who did it.'), medianMinutes: z.number().nullable().describe('From the acceptance of the message to the event, for half of them.'),
+    withoutUserId: z.int().describe('EM-627: left out of a goal on a product event, since nobody can tell.'),
+    comparison: z.object({
+      treated: grouped, heldOut: grouped, difference: z.number().nullable(), low: z.number().nullable(), high: z.number().nullable(), clear: z.boolean().nullable().describe('False: not enough people to tell.'),
+    }).nullable().describe('EM-626: everybody drawn into each group whose wave was released, delivered or not, from its release. The difference with its 95% interval, null below 30 people in either group. Null without a holdout.'),
+    until: z.date().nullable().describe('When the last window ends, as far as is known. Null before the first wave.'), final: z.boolean().describe('Its time is over, and the figures do not change any more.'),
+  }).nullable().describe('EM-624 to EM-626. Null without a goal, and until people are drawn.'),
   news: z.object({ accepted: z.int(), silent: z.int().describe('Neither delivered nor bounced so far.') }).nullable().describe('EM-262: of the messages the guard judges.'),
 });
 

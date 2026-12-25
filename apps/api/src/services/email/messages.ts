@@ -53,7 +53,7 @@ type Answer = { sent: Sent } | { refused: { id: string; reason: string } };
 
 export const SCHEDULE_DAYS = 30;
 /** A clock a little behind asks for a time that has just passed. */
-const CLOCK_DRIFT_MS = 5 * 60_000;
+export const CLOCK_DRIFT_MS = 5 * 60_000;
 
 // --- How fast one caller may send (EM-079) ----------------------------------------
 
@@ -64,15 +64,16 @@ export function forgetSendRates(): void {
   perHour.clear();
 }
 
-export function assertSendRate(ctx: AppContext, by: Principal | ReturnType<typeof actorOf>): void {
+/** `what`: messages and events have the same limits, each its own count, so that a busy backend's events never hold up a receipt. */
+export function assertSendRate(ctx: AppContext, by: Principal | ReturnType<typeof actorOf>, what: 'messages' | 'events' = 'messages'): void {
   if (ctx.env.INLET_DISABLE_RATE_LIMITS) return;
   // Of the caller, over every email database it writes to: a key may create another one.
   const { userId, credentialId } = 'kind' in by ? actorOf(by) : by;
-  const key = `${credentialId ?? userId}`;
+  const key = `${what} ${credentialId ?? userId}`;
   const now = Date.now();
   const { emailSendPerKeyMinute: minute, emailSendPerKeyHour: hour } = ctx.env.limits;
   const wait = Math.max(perMinute.waitMs(key, 1, minute, now), perHour.waitMs(key, 1, hour, now));
-  if (wait > 0) throw new ApiError('rate_limit_exceeded', `At most ${minute.toLocaleString('en-US')} messages a minute and ${hour.toLocaleString('en-US')} an hour.`, undefined, { retryAfterSeconds: Math.ceil(wait / 1000) });
+  if (wait > 0) throw new ApiError('rate_limit_exceeded', `At most ${minute.toLocaleString('en-US')} ${what} a minute and ${hour.toLocaleString('en-US')} an hour.`, undefined, { retryAfterSeconds: Math.ceil(wait / 1000) });
   perMinute.add(key, 1, now);
   perHour.add(key, 1, now);
 }

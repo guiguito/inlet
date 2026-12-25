@@ -7,6 +7,7 @@ import {
   emailAttributeKeys,
   emailConsentRecords,
   emailContacts,
+  emailCustomEvents,
   emailLists,
   emailMessageEvents,
   emailMessages,
@@ -369,7 +370,7 @@ async function* jsonText(head: Record<string, unknown>, lists: Record<string, As
 
 /**
  * EM-143: everything held of one contact, to answer a request for access: its fields, its lists, each
- * consent, its suppressions and those lifted since, what it received, and its messages with their events,
+ * consent, its suppressions and those lifted since, what it received, what a backend reported of it, and its messages with their events,
  * their attachments' names and the values they were written with. Not the links that act for the person
  * (EM-092): whoever is sent this document could use them. Nor the values of a message that holds a secret,
  * which the log does not show either while it waits (EM-078).
@@ -408,8 +409,22 @@ export async function exportContact(ctx: AppContext, database: EmailDatabaseRow,
       cursor = page.next;
     }
   };
+  const customEvents = async function* () {
+    const e = emailCustomEvents;
+    for (let after: { at: string; id: string } | undefined; ; ) {
+      const rows = await db
+        .select({ id: e.id, at: sql<string>`${e.occurredAt}::text`, event: { eventId: e.eventId, name: e.name, params: e.params, occurredAt: e.occurredAt } })
+        .from(e)
+        .where(and(eq(e.contactId, contactId), eq(e.emailDatabaseId, database.id), after && sql`(${e.occurredAt}, ${e.id}) > (${after.at}::timestamptz, ${after.id}::uuid)`))
+        .orderBy(asc(e.occurredAt), asc(e.id))
+        .limit(PAGE);
+      yield rows.map(({ event }) => event);
+      if (rows.length < PAGE) return;
+      after = rows.at(-1);
+    }
+  };
   const { consent, ...fields } = contact!;
-  return jsonText({ emailDatabaseId: database.id, exportedAt: new Date(), contact: { ...fields, suppressions: history }, consent: consent.map(presentConsent), received }, { messages: messages() });
+  return jsonText({ emailDatabaseId: database.id, exportedAt: new Date(), contact: { ...fields, suppressions: history }, consent: consent.map(presentConsent), received }, { messages: messages(), customEvents: customEvents() });
 }
 
 const withoutActing = (values: Record<string, unknown> | null) => values && Object.fromEntries(Object.entries(values).filter(([tag]) => MERGE_TAGS[tag]?.link !== true));

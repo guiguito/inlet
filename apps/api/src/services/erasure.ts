@@ -81,7 +81,7 @@ export const ADDRESS_MATCHES_NOTE =
 
 /** EM-146: what the erasure in an email database leaves, and what it cannot reach. */
 export const EMAIL_LIMITS_NOTE =
-  'In an email database, the lists the person left and their suppressions survive as keyed hashes, so that no import or key subscribes them again, and messages stay in the counts without naming anybody. Messages not sent yet are skipped. It does not reach what was written about others or for everybody and names this person: messages to other people and what was reported of them, the attributes, tags and consent notes of other contacts, templates, senders and webhooks; nor a user ID in a text or a label. It does not reach the logs and suppression lists of your mail provider, webhooks your own servers have received, past exports, or backups: after a restore, erase again.';
+  'In an email database, the lists the person left and their suppressions survive as keyed hashes, so that no import or key subscribes them again, and messages stay in the counts without naming anybody. Messages not sent yet are skipped. It does not reach what was written about others or for everybody and names this person: messages to other people and what was reported of them, the attributes, tags, consent notes and custom events of other contacts, templates, senders and webhooks; nor a user ID in a text or a label. It does not reach the logs and suppression lists of your mail provider, webhooks your own servers have received, past exports, or backups: after a restore, erase again.';
 
 export type ErasureKind = 'installation' | 'user' | 'address';
 export type ErasureSubject = { kind: ErasureKind; id: string };

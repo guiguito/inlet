@@ -198,6 +198,7 @@ describe('Release 10 acceptance', () => {
       ['-kca', 'POST /contacts', { address: 'ada@example.com', company: 'Harbour' }], ['-kca', 'POST /contacts/batch', { contacts: [{ address: 'ada@example.com' }] }], ['vkca', 'POST /contacts/search', {}], ['vkca', 'POST /contacts/find', { address: 'ada@example.com' }],
       ['vkca', 'GET /contacts/{contactId}'], ['-kca', 'PATCH /contacts/{contactId}', { firstName: 'Ada' }], ['-k-a', 'DELETE /contacts/{contactId}', undefined, { path: async () => ({ contactId: await fresh.contact() }) }],
       ['vkca', 'GET /contacts/{contactId}/timeline'], ['vkca', 'GET /contacts/{contactId}/links'], ['vkca', 'GET /contacts/{contactId}/export'], ['vkca', 'GET /attributes'], ['vkca', 'GET /tags'],
+      ['-kca', 'POST /events', { contact: { address: 'ada@example.com' }, name: 'order_paid' }], ['vkca', 'GET /event-names'],
       ['-kca', 'POST /contacts/bulk', { filter: { tag: 'nobody' }, action: { do: 'add_tags', tags: ['x'] } }, { as: 'edit' }], ['-k-a', 'POST /contacts/bulk', { filter: { tag: 'nobody' }, action: { do: 'delete' } }, { as: 'delete' }],
       ['vkca', 'GET /lists'], ['-kca', 'POST /lists', { name: 'More' }], ['vkca', 'GET /lists/{listId}'], ['-kca', 'PATCH /lists/{listId}', { description: 'x' }],
       ['-kca', 'DELETE /lists/{listId}', undefined, { path: async () => { const list = await fresh.list(); return { listId: list.id, name: list.name }; }, query: ({ name }) => `?confirm=${encodeURIComponent(name!)}` }],
@@ -279,9 +280,9 @@ describe('Release 10 acceptance', () => {
     // The one route no credential opens: a provider's signature does (EM-231).
     const own = [...new Set(rows.map(([, route]) => route)), 'POST /v1/email-provider-events/{connectionId}'];
     expect(served.toSorted()).toEqual(own.toSorted());
-    expect(served.filter((route) => /newsletter|issue|flow|calendar|\/held|\/events$|replies|welcome/.test(route))).toEqual(['GET /messages/{messageId}/events']);
+    expect(served.filter((route) => /newsletter|issue|flow|calendar|\/held|\/events$|replies|welcome/.test(route))).toEqual(['GET /messages/{messageId}/events', 'POST /events']);
     // What a sending of Release 11 or 12 would be asked for is no route: a program that tries it is told so.
-    for (const path of ['/newsletters', '/flows', '/calendar', '/held', '/events', '/replies']) for (const method of ['GET', 'POST'] as const) expect((await admin(method, `${base}${path}`, method === 'POST' ? {} : undefined)).statusCode, `${method} ${path}`).toBe(404);
+    for (const path of ['/newsletters', '/flows', '/calendar', '/held', '/replies']) for (const method of ['GET', 'POST'] as const) expect((await admin(method, `${base}${path}`, method === 'POST' ? {} : undefined)).statusCode, `${method} ${path}`).toBe(404);
   });
 
   it('answers every route for each role, at each scope, and each credential exactly as 7.2 says', { timeout: 240_000 }, async () => {
@@ -472,7 +473,7 @@ describe('Release 10 acceptance', () => {
     'GET /connections/{connectionId}': 'list_email_connections holds each whole.',
     'GET /senders/{senderId}': 'list_email_senders holds each whole.',
     'GET /warmups/{warmupId}': 'get_email_deliverability holds each whole.',
-    ...Object.fromEntries(['GET /campaigns', 'POST /campaigns', 'GET /campaigns/{campaignId}', 'PATCH /campaigns/{campaignId}', 'DELETE /campaigns/{campaignId}', 'POST /campaigns/{campaignId}/audience', 'POST /campaigns/{campaignId}/duplicate', 'POST /campaigns/{campaignId}/archive',
+    ...Object.fromEntries(['POST /events', 'GET /event-names', 'GET /campaigns', 'POST /campaigns', 'GET /campaigns/{campaignId}', 'PATCH /campaigns/{campaignId}', 'DELETE /campaigns/{campaignId}', 'POST /campaigns/{campaignId}/audience', 'POST /campaigns/{campaignId}/duplicate', 'POST /campaigns/{campaignId}/archive',
       'POST /sendings/{sendingId}/preflight', 'POST /sendings/{sendingId}/test', 'POST /sendings/{sendingId}/send', 'PUT /sendings/{sendingId}/schedule', 'DELETE /sendings/{sendingId}/schedule', 'POST /sendings/{sendingId}/update-scheduled',
       'POST /sendings/{sendingId}/confirm', 'POST /sendings/{sendingId}/pause', 'POST /sendings/{sendingId}/resume', 'POST /sendings/{sendingId}/release', 'POST /sendings/{sendingId}/hold', 'POST /sendings/{sendingId}/follow-up', 'POST /sendings/{sendingId}/retry-failures', 'POST /sendings/{sendingId}/stop'].map((route) => [route, 'Task 16'])),
   };

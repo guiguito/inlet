@@ -79,7 +79,7 @@ const list = (values: unknown) => (Array.isArray(values) ? new Intl.ListFormat('
 const FIELD_WORDS: Record<string, string> = {
   fromName: 'From name', fromAddress: 'From address', fromDomain: 'its domain', replyTo: 'reply-to address', postalAddress: 'postal address', brandId: 'brand',
   accessKeyId: 'credential', secretAccessKey: 'its secret', apiKey: 'credential', signingSecret: 'signing secret', configurationSet: 'configuration set', queueUrl: 'event queue', dailyLimit: 'daily limit', monthlyLimit: 'monthly limit',
-  trackingOff: 'the statement that tracking is off', url: 'address', listIds: 'lists', messageMonths: 'messages', contentDays: 'their content', eventDays: 'events',
+  trackingOff: 'the statement that tracking is off', url: 'address', listIds: 'lists', messageMonths: 'messages', contentDays: 'their content', eventDays: 'events', customEventMonths: 'custom events',
   addressesPerDay: 'different addresses a day', criticalAddressesPerDay: 'further addresses a day for critical messages', automaticPerHour: 'automatic messages an hour', automaticPerDay: 'automatic messages a day',
   bouncePercent: 'refused for good, in %', complaintPercent: 'reported as spam, in %',
 };

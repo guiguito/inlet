@@ -83,7 +83,10 @@ export type ContactChange = {
 };
 export type WrittenContact = { outcome: 'created' | 'updated' | 'unchanged'; contact: ContactDetail };
 
-export type TimelineEntry = { at: string; kind: 'message' | 'event' | 'subscription' | 'tracking'; details: Record<string, string | number | boolean | null> };
+type TimelineDetails = Record<string, string | number | boolean | null>;
+export type TimelineEntry =
+  | { at: string; kind: 'message' | 'event' | 'subscription' | 'tracking'; details: TimelineDetails }
+  | { at: string; kind: 'custom_event'; details: { eventId: string; name: string; params: TimelineDetails } };
 
 export type ContactLinks = {
   userId: string | null;

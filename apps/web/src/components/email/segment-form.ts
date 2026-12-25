@@ -35,7 +35,7 @@ const PRESENCE: Operator[] = ['exists', 'not_exists'];
 const TEXT: Operator[] = [...EQUALITY, 'contains', 'not_contains', 'starts_with', 'ends_with', ...PRESENCE];
 const TIME: Operator[] = ['within_last', 'more_than_ago', 'before', 'after'];
 
-type Kind = 'text' | 'choice' | 'time' | 'presence' | 'engagement';
+type Kind = 'text' | 'choice' | 'time' | 'presence' | 'engagement' | 'event';
 type Described = { label: string; group: string; kind: Kind; operators: Operator[]; options?: [string, string][] };
 
 export const FIELDS: Record<FieldName, Described> = {
@@ -55,6 +55,8 @@ export const FIELDS: Record<FieldName, Described> = {
   subscribedAt: { label: 'Joined a list', group: 'What they agreed to', kind: 'time', operators: TIME },
   trackingChoice: { label: 'Individual tracking', group: 'What they agreed to', kind: 'choice', operators: EQUALITY, options: (['granted', 'refused', 'unknown'] as const).map((choice) => [choice, TRACKING_WORDS[choice].toLowerCase()]) },
   engagement: { label: 'Marketing messages', group: 'What they did', kind: 'engagement', operators: ['received', 'not_received', 'clicked', 'not_clicked', 'opened', 'not_opened'] },
+  // Read here and written through the API, until the editor has its inputs (Task 19): `formOf` keeps such a rule as it is.
+  event: { label: 'What your app reported', group: 'What they did', kind: 'event', operators: ['performed', 'not_performed'] },
 };
 export const FIELD_GROUPS = [...new Set(Object.values(FIELDS).map((field) => field.group))];
 
@@ -83,6 +85,8 @@ const OPERATOR_WORDS: Record<Operator, string> = {
   opened: 'opened',
   not_opened: 'did not open',
   reached_goal: 'reached a goal',
+  performed: 'did',
+  not_performed: 'did not do',
 };
 /** The same operator reads otherwise beside a tag or a list. */
 export function operatorWords(rule: Pick<RuleForm, 'field' | 'operator'>): string {
@@ -201,6 +205,7 @@ export function describeRule(rule: SegmentRule, listName: (id: string) => string
     const did = operator === 'received' ? 'received a marketing message' : operator === 'not_received' ? 'received no marketing message' : operatorWords(rule);
     return `${did}${list && ` of ${list}`}${when}`;
   }
+  if (field === 'event') return `${operatorWords(rule)} ${rule.name}${rule.times > 1 ? ` ${rule.times} times` : ''}${when}`;
   if (field === 'list') return operator === 'exists' ? `on ${list}, in any state` : operator === 'not_exists' ? `not on ${list}` : `${operator === 'not_equals' ? 'not ' : ''}${values} on ${list}`;
   const name = field === 'attribute' ? rule.key : field === 'subscribedAt' ? `joined ${list}` : FIELDS[field].label.toLowerCase().replace(/ id$/, ' ID');
   return days === undefined ? [name, operatorWords(rule), values].filter(Boolean).join(' ') : `${name}${when}`;

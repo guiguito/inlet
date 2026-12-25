@@ -101,8 +101,8 @@ describe('email databases', () => {
         timezone: 'UTC',
         defaultLanguage: 'en',
         tracking: { clicks: 'total', opens: 'off' },
-        retention: { messageMonths: 13, contentDays: 30, eventDays: 90 },
-        retentionBounds: { messageMonths: { min: 1, max: 60 }, contentDays: { min: 0, max: 365 }, eventDays: { min: 30, max: 395 } },
+        retention: { messageMonths: 13, contentDays: 30, eventDays: 90, customEventMonths: 13 },
+        retentionBounds: { messageMonths: { min: 1, max: 60 }, contentDays: { min: 0, max: 365 }, eventDays: { min: 30, max: 395 }, customEventMonths: { min: 1, max: 60 } },
         keySending: false,
         keyLimits: { addressesPerDay: 10_000, criticalAddressesPerDay: 2_000, automaticPerHour: 100, automaticPerDay: 500 },
         keyLimitMaximums: { addressesPerDay: 1_000_000, criticalAddressesPerDay: 1_000_000, automaticPerHour: 100_000, automaticPerDay: 1_000_000 },
@@ -190,7 +190,7 @@ describe('email databases', () => {
       const activity = await activityOf(id);
       expect(activity.map((entry) => entry.kind)).toEqual(['key_limits_changed', 'key_sending_changed', 'retention_changed', 'tracking_changed']);
       expect(activity[0]!.actor).toMatchObject({ kind: 'user', name: 'Test Admin' });
-      expect(activity[2]!.details).toEqual({ before: { messageMonths: 13, contentDays: 30, eventDays: 90 }, after: { messageMonths: 24, contentDays: 0, eventDays: 90 } });
+      expect(activity[2]!.details).toEqual({ before: { messageMonths: 13, contentDays: 30, eventDays: 90, customEventMonths: 13 }, after: { messageMonths: 24, contentDays: 0, eventDays: 90, customEventMonths: 13 } });
 
       // What a client read and sends back is no change.
       expect((await patch(id, expected)).statusCode).toBe(200);
@@ -302,6 +302,8 @@ describe('email databases', () => {
         ['POST', `/v1/email-databases/${id}/content/render`, { content: { en: { subject: 's', markdown: 'x' } } }],
         ['POST', `/v1/email-databases/${id}/content/convert`, { markdown: 'x' }],
         ['GET', `/v1/email-databases/${id}/content/reference`],
+        ['POST', `/v1/email-databases/${id}/events`, { contact: { address: 'a@example.com' }, name: 'order_paid' }],
+        ['GET', `/v1/email-databases/${id}/event-names`],
         ['GET', `/v1/email-databases/${id}/campaigns`],
         ['POST', `/v1/email-databases/${id}/campaigns`, { name: 'x' }],
         ['GET', `/v1/email-databases/${id}/campaigns/cmp_1`],
