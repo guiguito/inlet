@@ -519,8 +519,8 @@ function registerErrorHandler(app: FastifyInstance): void {
   });
 }
 
-/** The 503s the analytics routes answer by design; logged at warn by the error handler. */
-const EXPECTED_UNAVAILABILITY: ReadonlySet<string> = new Set(['analytics_unavailable', 'analytics_busy', 'query_limit_exceeded']);
+/** The 503s that are answered by design; logged at warn by the error handler. */
+const EXPECTED_UNAVAILABILITY: ReadonlySet<string> = new Set(['analytics_unavailable', 'analytics_busy', 'query_limit_exceeded', 'support_busy']);
 
 /**
  * Fastify and plugin errors carry their own codes and statuses; map them into the

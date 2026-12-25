@@ -13,6 +13,7 @@ import { deleteNotificationRows } from '../projects.js';
 import { recordSupportActivity } from './activity.js';
 import { forgetSupportDatabase } from './proof.js';
 import { purgeSupportFiles } from './uploads.js';
+import { inDatabase } from './timeline.js';
 
 /**
  * Support databases (SU-001 to SU-005): creation, the settings a read reports and a change checks,
@@ -81,7 +82,7 @@ const VALUES = ['defaultLanguage', 'userTokensRequired', 'autoSolveDays', 'reten
 export async function updateSupportDatabase(ctx: AppContext, databaseId: string, principal: Principal, patch: SupportDatabasePatch): Promise<SupportDatabaseRow> {
   const limits = ctx.env.limits;
   const byKey = principal.kind === 'credential';
-  const change = ctx.db.transaction(async (tx) => {
+  const change = inDatabase(ctx, databaseId, async (tx) => {
     const [row] = await tx.select().from(supportDatabases).where(eq(supportDatabases.id, databaseId)).for('no key update').limit(1);
     if (!row) throw notFound();
     const current = { ...row, retentionMonths: effectiveSupportRetention(row, limits) };

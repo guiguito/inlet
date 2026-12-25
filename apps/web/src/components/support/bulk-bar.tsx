@@ -26,7 +26,7 @@ function whyWords(code: string, change: Change): string {
   if (code === 'conversation_not_found') return 'it was deleted meanwhile';
   if (code === 'validation_failed' && change.snooze) return 'it is solved, and a solved conversation cannot be snoozed';
   if (code === 'support_limit_reached') return 'this support database holds as many tags as it can';
-  return code === 'internal_error' ? 'Inlet failed at it. Try again' : `Inlet refused it (${code})`;
+  return code === 'internal_error' || code === 'support_busy' ? 'Inlet failed at it. Try again' : `Inlet refused it (${code})`;
 }
 
 export type Outcome = { did: string; refused: { row: SupportConversationRow | undefined; id: string; why: string }[] };

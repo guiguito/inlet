@@ -16,7 +16,7 @@ import { personSees } from './live.js';
 import { departureNow, mayBeAssigned } from './members.js';
 import { announceProposal } from './notices.js';
 import { userOwner } from './proof.js';
-import { appendActivity, appendDeparture, appendEntry, applyCause, createConversation, departuresOf, endOf, endSnooze, handActivities, keepUndo, lockConversation, releaseEntry, removeReply, updateConversation, type Actor } from './timeline.js';
+import { appendActivity, appendDeparture, appendEntry, applyCause, createConversation, departuresOf, endOf, endSnooze, handActivities, inDatabase, keepUndo, lockConversation, releaseEntry, removeReply, updateConversation, type Actor } from './timeline.js';
 import { changing, conversationActor, deleteWhole, readersOf } from './triage.js';
 import { earlier, inherits, situationColumns, situationOf, without } from './undo.js';
 import { memberKey } from './uploads.js';
@@ -503,9 +503,9 @@ export async function findConversation(db: Db, databaseId: string, conversationI
 }
 
 /** One a member and conversation. Null, or an empty text, removes it. The caller has checked that they may write there. */
-export async function saveDraft(ctx: AppContext, userId: string, conversationId: string, input: { kind: 'reply' | 'note'; markdown: string } | null): Promise<void> {
+export async function saveDraft(ctx: AppContext, databaseId: string, userId: string, conversationId: string, input: { kind: 'reply' | 'note'; markdown: string } | null): Promise<void> {
   const d = supportDrafts;
-  await ctx.db.transaction(async (tx) => {
+  await inDatabase(ctx, databaseId, async (tx) => {
     // The conversation first: a draft half written would ask for it through its foreign key, while who holds it waits for the draft.
     // It may have waited for a merge, and the draft goes where that one led (SU-017).
     let id = conversationId;

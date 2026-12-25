@@ -11,7 +11,7 @@ import { invalidField } from '../email/databases.js';
 import { recordSupportActivity } from './activity.js';
 import { oneLine } from './client.js';
 import { COUNTED_LIVE, rememberCount } from './live.js';
-import { databaseNotFound, shareDatabase } from './timeline.js';
+import { inDatabase, shareDatabase } from './timeline.js';
 
 /**
  * What a team prepares for its answers: tags (SU-087), saved replies (SU-086) and the names people are
@@ -19,13 +19,13 @@ import { databaseNotFound, shareDatabase } from './timeline.js';
  *
  * Locks: the database's row first, for the counts, then tags, then saved replies. A deletion shares that row
  * first (`shareDatabase`): its activity asks for it at the end, while a deletion of the database would hold it
- * and wait for the tag. Whoever renames a tag takes none.
+ * and wait for the tag. Whoever renames a tag shares it alone.
  */
 
 /** One creation at a time, for the count. */
 async function lockDatabase(tx: Db, databaseId: string): Promise<void> {
-  const [row] = await tx.select({ id: supportDatabases.id }).from(supportDatabases).where(eq(supportDatabases.id, databaseId)).for('no key update');
-  if (!row) throw databaseNotFound();
+  await shareDatabase(tx, databaseId);
+  await tx.select({ id: supportDatabases.id }).from(supportDatabases).where(eq(supportDatabases.id, databaseId)).for('no key update');
 }
 
 /** Something of this database that another has already, which its unique index found. */
@@ -102,7 +102,8 @@ export async function saveTag(ctx: AppContext, databaseId: string, input: { name
     });
   } else {
     try {
-      const changed = await ctx.db.update(g).set({ ...(color && { color }), ...(name !== undefined && { name, nameKey: tagKey(name) }) }).where(and(eq(g.id, id), eq(g.supportDatabaseId, databaseId))).returning({ id: g.id });
+      const own = and(eq(g.id, id), eq(g.supportDatabaseId, databaseId));
+      const changed = await inDatabase(ctx, databaseId, (tx) => tx.update(g).set({ ...(color && { color }), ...(name !== undefined && { name, nameKey: tagKey(name) }) }).where(own).returning({ id: g.id }));
       if (!changed[0]) throw tagNotFound();
     } catch (error) {
       throw name !== undefined && isTaken(error) ? tagTaken(name) : error;
@@ -247,5 +248,5 @@ export async function readShownName(db: Db, databaseId: string, userId: string):
 
 /** Null: the common one again. What was sent keeps the name it was sent under. */
 export async function setShownName(ctx: AppContext, databaseId: string, userId: string, name: string | null): Promise<void> {
-  await ctx.db.insert(m).values({ supportDatabaseId: databaseId, userId, shownName: name }).onConflictDoUpdate({ target: [m.supportDatabaseId, m.userId], set: { shownName: name } });
+  await inDatabase(ctx, databaseId, (tx) => tx.insert(m).values({ supportDatabaseId: databaseId, userId, shownName: name }).onConflictDoUpdate({ target: [m.supportDatabaseId, m.userId], set: { shownName: name } }));
 }

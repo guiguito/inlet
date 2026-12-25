@@ -4,7 +4,7 @@ import { supportDatabases } from '../../db/schema.js';
 import { recordSupportActivity } from './activity.js';
 import { departureOf, lockDeparture } from './members.js';
 import { announceActivity } from './notices.js';
-import { lockWholeConversations, unassignAll } from './timeline.js';
+import { lockSoon, lockWholeConversations, unassignAll } from './timeline.js';
 
 /** SU-014: what a member who may no longer reply gives back. members.ts says how it meets whoever assigns them one. */
 
@@ -13,8 +13,8 @@ import { lockWholeConversations, unassignAll } from './timeline.js';
  * of the project or of a database takes them before the memberships, and would wait in a circle.
  */
 export async function holdSupportDatabases(tx: Db, projectId: string): Promise<void> {
-  await tx.execute(sql`select id from projects where id = ${projectId} for key share`);
-  await tx.execute(sql`select id from support_databases where project_id = ${projectId} order by id for key share`);
+  await lockSoon(tx, sql`select id from projects where id = ${projectId} for key share`);
+  await lockSoon(tx, sql`select id from support_databases where project_id = ${projectId} order by id for key share`);
 }
 
 /** After every change of a membership, of the project or of one of its support databases, in its transaction. Changes nothing for who may still reply. */

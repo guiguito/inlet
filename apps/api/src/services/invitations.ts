@@ -27,6 +27,7 @@ import { actorOf } from './config-databases.js';
 import { recordEmailActivity } from './email/activity.js';
 import { recordSupportActivity } from './support/activity.js';
 import { holdSupportDatabases, releaseAssignments } from './support/assignments.js';
+import { shareDatabase } from './support/timeline.js';
 import { hashPassword, randomToken, sha256 } from '../lib/crypto.js';
 
 /**
@@ -159,6 +160,7 @@ export async function createInvitation(
   const token = randomToken();
   const actor = actorOf(principal);
   const row = await ctx.db.transaction(async (tx) => {
+    if (scope.kind === 'supportDatabase') await shareDatabase(tx, scope.supportDatabaseId);
     const [inserted] = await tx
       .insert(invitations)
       .values({
@@ -227,12 +229,11 @@ export async function revokeInvitation(
   }
   if (existing.revokedAt) return toView(ctx.db, existing);
 
-  const updated = await ctx.db
-    .update(invitations)
-    .set({ revokedAt: new Date() })
-    .where(eq(invitations.id, invitationId))
-    .returning();
-  const row = updated[0];
+  const row = await ctx.db.transaction(async (tx) => {
+    if (scope.kind === 'supportDatabase') await shareDatabase(tx, scope.supportDatabaseId);
+    const [updated] = await tx.update(invitations).set({ revokedAt: new Date() }).where(eq(invitations.id, invitationId)).returning();
+    return updated;
+  });
   if (!row) throw apiError('not_found', 'That invitation does not exist.');
   return toView(ctx.db, row);
 }

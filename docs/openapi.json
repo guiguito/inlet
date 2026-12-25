@@ -760,6 +760,7 @@
                   "key_replies_disabled",
                   "key_reply_limit",
                   "support_limit_reached",
+                  "support_busy",
                   "slack_delivery_failed",
                   "rate_limit_exceeded",
                   "internal_error"
@@ -4442,6 +4443,7 @@
                   "key_replies_disabled",
                   "key_reply_limit",
                   "support_limit_reached",
+                  "support_busy",
                   "slack_delivery_failed",
                   "rate_limit_exceeded",
                   "internal_error"
@@ -46601,6 +46603,7 @@
                                   "key_replies_disabled",
                                   "key_reply_limit",
                                   "support_limit_reached",
+                                  "support_busy",
                                   "slack_delivery_failed",
                                   "rate_limit_exceeded",
                                   "internal_error"

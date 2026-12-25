@@ -230,6 +230,8 @@ export const ERROR_STATUS = {
   key_reply_limit: 409,
   /** SU-005: names the limit reached. */
   support_limit_reached: 409,
+  /** SU-004: the database is being deleted, and nobody waits for that. Nothing was written. With `Retry-After`. */
+  support_busy: 503,
 
   // --- Notifications -------------------------------------------------------
   /**

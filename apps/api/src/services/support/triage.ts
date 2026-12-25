@@ -11,7 +11,7 @@ import { recordSupportActivity } from './activity.js';
 import { forgetConversations } from './idempotency.js';
 import { forgetDatabaseAnswers, forgetOwnerAnswers, personSees, type Owner } from './live.js';
 import { blockValues, deviceOwner, isErasedBlock, userOwner } from './proof.js';
-import { appendActivity, applyCause, databaseNotFound, lockConversation, lockForDeletion, requireRoom, shareDatabase, updateConversation, type Actor } from './timeline.js';
+import { appendActivity, applyCause, databaseNotFound, inDatabase, lockConversation, lockForDeletion, requireRoom, shareDatabase, updateConversation, type Actor } from './timeline.js';
 
 /** What the team decides about conversations and people: blocks, Filtered (SU-041, SU-063, SU-064), and deletion. What it changes in one is in changes.ts, and merging in merge.ts. */
 
@@ -91,7 +91,7 @@ export async function blockSender(ctx: AppContext, databaseId: string, principal
 export async function unblock(ctx: AppContext, databaseId: string, principal: Principal, id: string): Promise<void> {
   let lifted: SupportBlockRow | undefined;
   try {
-    await ctx.db.transaction(async (tx) => {
+    await inDatabase(ctx, databaseId, async (tx) => {
       const [block] = await tx.delete(b).where(and(eq(b.id, id), eq(b.supportDatabaseId, databaseId))).returning();
       if (!block) throw apiError('not_found', 'That block does not exist, or was lifted.');
       lifted = block;
@@ -134,7 +134,10 @@ export async function changing<T>(ctx: AppContext, databaseId: string, conversat
   let id: string | null = null;
   try {
     return await ctx.db.transaction(async (tx) => {
-      await first?.(tx);
+      if (first) {
+        await shareDatabase(tx, databaseId);
+        await first(tx);
+      }
       const conversation = await lockConversation(tx, databaseId, conversationId);
       id = conversation.id;
       return work(tx, conversation);

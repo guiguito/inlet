@@ -14,6 +14,7 @@ import { COUNTED_LIVE, rememberCount } from './live.js';
 import { presenceOf } from './presence.js';
 import { proposalOf, staleSql, type ProposalView } from './proposals.js';
 import { entryViews, findConversation, type EntryView } from './replies.js';
+import { inDatabase } from './timeline.js';
 
 /**
  * What the team reads (SU-084, SU-100, SU-110 to SU-112): the views and their counts, search, one
@@ -355,8 +356,8 @@ export function readConversation(ctx: AppContext, { database }: SupportDatabaseA
  * (SU-085). Under the ID of a conversation that was merged, the position is of a numbering that is no more,
  * and marks nothing.
  */
-export async function markReadByMember(ctx: AppContext, userId: string, conversationId: string, position: number): Promise<void> {
-  await ctx.db.transaction(async (tx) => {
+export async function markReadByMember(ctx: AppContext, databaseId: string, userId: string, conversationId: string, position: number): Promise<void> {
+  await inDatabase(ctx, databaseId, async (tx) => {
     // The conversation first, as `saveDraft` does: a marker would ask for it through its foreign key, while a merge holds it and waits for the marker.
     const [row] = await tx.select({ last: c.lastPosition }).from(c).where(and(eq(c.id, conversationId), isNull(c.mergedInto))).for('key share');
     if (!row) return;

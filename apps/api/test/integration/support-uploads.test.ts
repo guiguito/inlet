@@ -352,6 +352,14 @@ describe('images in a support conversation', () => {
       expect(errorCode(await s.upload(picture, idle.proof))).toBe('participant_invalid');
     });
 
+    it('takes them all, however many one address made since the last time (SU-041)', async () => {
+      await h.ctx.db.execute(sql`
+        insert into support_devices (id, support_database_id, secret_hash, created_at)
+        select 'sdv_' || i, ${s.databaseId}, 'hash ' || i, now() - interval '2 days' from generate_series(1, 2500) i`);
+      expect(await pruneUploads(h.ctx, new Date())).toBe(2_500);
+      expect(await h.ctx.db.$count(supportDevices)).toBe(0);
+    });
+
     it('leaves a device that has an image it may still send', async () => {
       const { proof } = await upload();
       await h.ctx.db.update(supportDevices).set({ createdAt: new Date(Date.now() - 48 * HOUR) });

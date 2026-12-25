@@ -142,6 +142,8 @@ export async function deleteProject(
     const locked = await tx.execute(sql`select id from projects where id = ${projectId} for update`);
     if (locked.rows.length === 0) throw errors.projectNotFound();
     supportIds = await tx.select({ id: supportDatabases.id }).from(supportDatabases).where(eq(supportDatabases.projectId, projectId));
+    // They are locked before their Slack settings, as `updateSlackNotifications` and `deleteSupportDatabase` do.
+    await purgeSupportFiles(tx, sql`select id from support_databases where project_id = ${projectId}`);
     await deleteNotificationRows(tx, sql`
       select id from feedback_databases where project_id = ${projectId}
       union all select id from crash_databases where project_id = ${projectId}
@@ -161,7 +163,6 @@ export async function deleteProject(
     // database; then the storage keys and the rows a worker removes.
     await recordEmailRemoval(tx, sql`select id from email_databases where project_id = ${projectId}`);
     await assertNoEmailSendingInProgress(tx, sql`select id from email_databases where project_id = ${projectId}`);
-    await purgeSupportFiles(tx, sql`select id from support_databases where project_id = ${projectId}`);
     const deleted = await tx
       .delete(projects)
       .where(eq(projects.id, projectId))

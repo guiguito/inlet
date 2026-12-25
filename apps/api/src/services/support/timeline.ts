@@ -17,7 +17,8 @@ import {
   type SupportEntryRow,
   type SupportParticipantRow,
 } from '../../db/schema.js';
-import { apiError } from '../../lib/errors.js';
+import type { AppContext } from '../../context.js';
+import { ApiError, apiError } from '../../lib/errors.js';
 import { departureNow, type Departure } from './members.js';
 
 /**
@@ -140,14 +141,39 @@ export async function createConversation(
 }
 
 /**
- * What nobody deletes the database under, and what an entry's foreign key asks for again. It may have
- * waited for that deletion, and then there is nothing to write to. The client routes give the refusal
+ * Locks rows that a deletion holds until its cascade has ended, which takes a minute for a large database. Whoever waits
+ * holds one of the connections of the process, and ten of them would stop all of Inlet: they are told to come back instead.
+ * For this statement alone, and never for the connection: what the transaction waits for next is somebody's short write.
+ */
+export async function lockSoon(tx: Db, query: SQL, ms = 500): Promise<unknown[]> {
+  await tx.execute(sql`select set_config('lock_timeout', ${`${ms}ms`}, true)`);
+  try {
+    const { rows } = await tx.execute(query);
+    await tx.execute(sql`set local lock_timeout to default`);
+    return rows;
+  } catch (error) {
+    // lock_not_available. The transaction is over.
+    if ((error as { cause?: { code?: string } }).cause?.code !== '55P03') throw error;
+    throw new ApiError('support_busy', 'This support database is being deleted, or changed as a whole. Nothing was written: try again in a moment.', undefined, { retryAfterSeconds: 5 });
+  }
+}
+
+/**
+ * What nobody deletes the database under, and what an entry's foreign key asks for again. **Every transaction that writes
+ * something of a database begins with it**, or the write waits for a deletion without end (`lockSoon`). It conflicts with a
+ * deletion alone. The database may be gone by then, and there is nothing to write to. The client routes give the refusal
  * their own code (routes/support/client.ts).
  */
 export async function shareDatabase(tx: Db, databaseId: string): Promise<void> {
-  const { rows } = await tx.execute(sql`select id from support_databases where id = ${databaseId} for key share`);
-  if (rows.length === 0) throw databaseNotFound();
+  if ((await lockSoon(tx, sql`select id from support_databases where id = ${databaseId} for key share`)).length === 0) throw databaseNotFound();
 }
+
+/** One transaction that begins so. */
+export const inDatabase = <T>(ctx: AppContext, databaseId: string, work: (tx: Db) => Promise<T>): Promise<T> =>
+  ctx.db.transaction(async (tx) => {
+    await shareDatabase(tx, databaseId);
+    return work(tx);
+  });
 
 /**
  * One merge, claim or deletion of conversations at a time per database, until its transaction ends.

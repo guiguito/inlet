@@ -15,7 +15,7 @@ import { readUserToken, type UserTokenClaims } from '../user-tokens.js';
 import { recordSupportActivity } from './activity.js';
 import { moveClientLimits } from './client-limits.js';
 import { forgetDatabaseAnswers, listKey, personSees, type Owner } from './live.js';
-import { lockWholeConversations, rekeyMessages, shareDatabase } from './timeline.js';
+import { inDatabase, lockWholeConversations, rekeyMessages, shareDatabase } from './timeline.js';
 
 /**
  * Who a client request is (SU-030 to SU-035). The key is public and says which project; it takes a
@@ -63,7 +63,7 @@ function hold<T extends { id: string }>(held: Lru<string, Held<T>>, key: string,
   entry.value.then(
     ({ id }) => (entry.id = id),
     (error: unknown) => {
-      if (!(error instanceof ApiError) && held.get(key) === entry) held.delete(key);
+      if (!(error instanceof ApiError && error.status < 500) && held.get(key) === entry) held.delete(key);
     },
   );
   return entry.value;
@@ -115,7 +115,7 @@ async function loadDevice(ctx: AppContext, databaseId: string, secretHash: strin
   const its = and(eq(d.supportDatabaseId, databaseId), eq(d.secretHash, secretHash));
   let [row] = await ctx.db.select().from(d).where(its);
   if (row && (row.lastUsedAt === null || row.lastUsedAt.getTime() < Date.now() - USE_WRITTEN_MS)) {
-    [row] = await ctx.db.update(d).set({ lastUsedAt: new Date() }).where(its).returning();
+    [row] = await inDatabase(ctx, databaseId, (tx) => tx.update(d).set({ lastUsedAt: new Date() }).where(its).returning());
   }
   if (!row) throw participantInvalid();
   return { id: row.id, claimed: row.claimedAt !== null, userId: row.userId };

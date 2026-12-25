@@ -14,7 +14,7 @@ import { countImage, imageWait, spend, tooMany } from './client-limits.js';
 import { isOwn } from './client.js';
 import { listKey, type Owner } from './live.js';
 import { authorKey, deviceOwner, holdDevice, newDevice, type SupportProof } from './proof.js';
-import { attachmentNotFound, databaseNotFound, shareDatabase, UPLOAD_USABLE_MS } from './timeline.js';
+import { attachmentNotFound, databaseNotFound, inDatabase, lockSoon, shareDatabase, UPLOAD_USABLE_MS } from './timeline.js';
 import { refuseBlocked } from './triage.js';
 
 /**
@@ -30,6 +30,10 @@ import { refuseBlocked } from './triage.js';
 const DAY_MS = 86_400_000;
 const CLAIMED_MS = 30 * DAY_MS;
 const PRUNE_BATCH = 1_000;
+/** Less than its worker's ten minutes. */
+const PRUNE_MS = 60_000;
+/** A deletion waits for the writes under way, the longest of which is another deletion's or an erasure's. */
+const DELETION_WAIT_MS = 15_000;
 
 /** `support_attachments.owner_key` of what a member uploaded. A person's is their `authorKey`. */
 export const memberKey = (userId: string): string => `m:${userId}`;
@@ -125,7 +129,7 @@ export async function uploadForTeam(ctx: AppContext, { database }: Pick<SupportD
 /** An image its owner takes back before sending it. The database too: one user ID may be known in several. */
 export async function discardUpload(ctx: AppContext, databaseId: string, ownerKey: string, id: string): Promise<void> {
   const a = supportAttachments;
-  await ctx.db.transaction(async (tx) => {
+  await inDatabase(ctx, databaseId, async (tx) => {
     const [row] = await tx
       .delete(a)
       .where(and(eq(a.id, id), eq(a.supportDatabaseId, databaseId), eq(a.ownerKey, ownerKey), isNull(a.entryId)))
@@ -169,7 +173,7 @@ export async function attachmentFor(ctx: AppContext, reader: { proof: SupportPro
  * a pending file.
  */
 export async function purgeSupportFiles(tx: Db, databaseIds: SQL): Promise<void> {
-  await tx.execute(sql`select id from support_databases where id in (${databaseIds}) for update`);
+  await lockSoon(tx, sql`select id from support_databases where id in (${databaseIds}) order by id for update`, DELETION_WAIT_MS);
   await tx.execute(sql`insert into storage_purge_queue (storage_key) select storage_key from support_attachments where support_database_id in (${databaseIds})`);
 }
 
@@ -180,9 +184,22 @@ export async function purgeSupportFiles(tx: Db, databaseIds: SQL): Promise<void>
  * A claimed device goes after 30 days: it owns nothing any more, and its row holds a user ID. Until then it lets its user
  * repeat the claim, with an application that does not know yet that the first one succeeded.
  *
- * ponytail: a thousand of each a run, and the devices that wrote are read again each time; a mark on the device if they become many.
+ * A thousand of each at a time, until fewer come: one address may make 864,000 devices a day (SU-041).
+ *
+ * ponytail: for a minute a run, and the devices that wrote are read again each time; a mark on the device if they become many.
  */
 export async function pruneUploads(ctx: AppContext, now: Date): Promise<number> {
+  const end = Date.now() + PRUNE_MS;
+  let gone = 0;
+  for (let more = true; more && Date.now() < end; ) {
+    const counts = await pruneBatch(ctx, now);
+    gone += counts.reduce((sum, count) => sum + count, 0);
+    more = counts.some((count) => count >= PRUNE_BATCH);
+  }
+  return gone;
+}
+
+async function pruneBatch(ctx: AppContext, now: Date): Promise<number[]> {
   const before = (ms: number) => new Date(now.getTime() - ms).toISOString();
   const { rowCount } = await ctx.db.execute(sql`
     with unused as materialized (
@@ -211,5 +228,5 @@ export async function pruneUploads(ctx: AppContext, now: Date): Promise<number> 
     const gone = await tx.delete(d).where(and(inArray(d.id, held.map(({ id }) => id)), idle)).returning({ id: d.id });
     return gone.length;
   });
-  return (rowCount ?? 0) + (claimed ?? 0) + devices;
+  return [rowCount ?? 0, claimed ?? 0, devices];
 }

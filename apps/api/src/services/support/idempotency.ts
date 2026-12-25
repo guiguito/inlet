@@ -5,7 +5,7 @@ import type { Db } from '../../db/index.js';
 import { supportIdempotencyKeys, type SupportDatabaseRow } from '../../db/schema.js';
 import { payloadHash } from '../../lib/crypto.js';
 import { apiError } from '../../lib/errors.js';
-import { shareDatabase } from './timeline.js';
+import { inDatabase } from './timeline.js';
 
 /**
  * SU-074, SU-082: a request that may be sent again for 24 hours, as Email's (services/email/idempotency.ts).
@@ -45,7 +45,7 @@ function answerOf(there: Pick<typeof k.$inferSelect, keyof typeof kept>, request
  */
 export async function once(ctx: AppContext, database: SupportDatabaseRow, idempotencyKey: string | null, request: object, work: (tx: Db) => Promise<Opened>, first?: (tx: Db) => Promise<void>): Promise<Opened> {
   if (idempotencyKey === null) {
-    return ctx.db.transaction(async (tx) => {
+    return inDatabase(ctx, database.id, async (tx) => {
       await first?.(tx);
       return work(tx);
     });
@@ -54,9 +54,8 @@ export async function once(ctx: AppContext, database: SupportDatabaseRow, idempo
   const its = and(eq(k.supportDatabaseId, database.id), eq(k.key, key));
   await ctx.db.delete(k).where(and(its, sql`${k.expiresAt} <= now()`));
   const requestHash = payloadHash(request);
-  return ctx.db.transaction(async (tx) => {
+  return inDatabase(ctx, database.id, async (tx) => {
     await first?.(tx);
-    await shareDatabase(tx, database.id);
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`inlet.support.key ${database.id} ${key}`}, 0))`);
     const [there] = await tx.select(kept).from(k).where(its);
     if (there) return answerOf(there, requestHash);

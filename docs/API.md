@@ -3603,6 +3603,7 @@ The header is optional. It only ever refuses, and gives no right. It is not look
 | `signed_in_as_another` | 409 | `Inlet-As` names another member than the one who is signed in. |
 | `name_conflict` | 409 | Another tag has that name, or another saved reply that shortcut. |
 | `support_limit_reached` | 409 | One conversation, entry, tag, saved reply or block too many. The message names the limit. |
+| `support_busy` | 503 | The support database, or its project, is being deleted. Nothing was written. With `Retry-After`: send the same request again. Any request that writes may be answered so. |
 | `confirmation_mismatch` | 400 | A deletion without the exact name of the database, or the number of the conversation. |
 | `rate_limit_exceeded` | 429 | Too many requests by one person. `Retry-After` says when. |
 

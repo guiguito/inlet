@@ -91,7 +91,7 @@ export const EMAIL_LIMITS_NOTE =
 
 /** SU-142: the same of a support database. */
 export const SUPPORT_LIMITS_NOTE =
-  'In a support database, whole conversations go, with their images, which leave the storage within minutes. A user token issued before stays valid for its time, 24 hours at most: whoever sends it is a new person with an empty list, and you can end the tokens of the project. It does not reach what other people wrote about the person in their own conversations, nor tags, saved replies and what else the notes of other blocks say; nor messages already sent to Slack, past exports, or backups: after a restore, erase again.';
+  'In a support database, whole conversations go, with their images, which leave the storage within minutes. A user token issued before stays valid for its time, 24 hours at most: whoever sends it is a new person with an empty list, and you can end the tokens of the project. A message whose answer was lost comes back, as a new conversation, when the application sends it again after its conversation was erased or deleted. It does not reach what other people wrote about the person in their own conversations, nor tags, saved replies and what else the notes of other blocks say; nor messages already sent to Slack, past exports, or backups: after a restore, erase again.';
 
 /** SU-142: what is left of a block, which depends on what was asked for. */
 const BLOCK_NOTES: Record<ErasureKind, string> = {

@@ -23,7 +23,7 @@ import { absent, present } from '../../services/support/presence.js';
 import { discardProposal, propose, readProposal, sendProposal } from '../../services/support/proposals.js';
 import { findConversation, saveDraft, sendReply, startConversation, teamOwner, undoReply, writeNote } from '../../services/support/replies.js';
 import { blockSender, deleteConversation, listBlocks, markSpam, restoreConversation, unblock } from '../../services/support/triage.js';
-import { attachmentNotFound } from '../../services/support/timeline.js';
+import { attachmentNotFound, inDatabase } from '../../services/support/timeline.js';
 import { attachmentFor, uploadForTeam } from '../../services/support/uploads.js';
 import { idempotencyKey } from '../email/messages.js';
 import { databaseIdParam, errorResponseSchema, errorsFor } from '../schemas.js';
@@ -437,7 +437,7 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
       },
       async (request, reply) => {
         const { userId } = await memberAt(request, request.params);
-        await markReadByMember(ctx, userId, request.params.conversationId, request.body.position);
+        await markReadByMember(ctx, request.params.databaseId, userId, request.params.conversationId, request.body.position);
         return reply.code(204).send();
       },
     );
@@ -882,7 +882,7 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
         },
       },
       async (request, reply) => {
-        await saveDraft(ctx, ...(await draftOf(request, request.params)), request.body);
+        await saveDraft(ctx, request.params.databaseId, ...(await draftOf(request, request.params)), request.body);
         return reply.code(204).send();
       },
     );
@@ -899,7 +899,7 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
         },
       },
       async (request, reply) => {
-        await saveDraft(ctx, ...(await draftOf(request, request.params)), null);
+        await saveDraft(ctx, request.params.databaseId, ...(await draftOf(request, request.params)), null);
         return reply.code(204).send();
       },
     );
@@ -947,7 +947,7 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
         const text = exportConversations(ctx, access, { filter, format });
         // What fails before the first part is an answer.
         const first = await text.next();
-        await recordSupportActivity(ctx.db, { databaseId, kind: 'conversations_exported', principal, details: { format } });
+        await inDatabase(ctx, databaseId, (tx) => recordSupportActivity(tx, { databaseId, kind: 'conversations_exported', principal, details: { format } }));
         const whole = async function* () {
           if (!first.done) yield first.value;
           yield* text;
@@ -979,7 +979,7 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
         const access = await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'viewer');
         const { cursor, limit, ...filter } = request.body;
         const page = await exportConversationsPage(ctx, access, filter, { cursor, limit });
-        if (cursor === undefined) await recordSupportActivity(ctx.db, { databaseId: access.database.id, kind: 'conversations_exported', principal, details: { format: 'json' } });
+        if (cursor === undefined) await inDatabase(ctx, access.database.id, (tx) => recordSupportActivity(tx, { databaseId: access.database.id, kind: 'conversations_exported', principal, details: { format: 'json' } }));
         return reply.header('cache-control', 'no-store').send(page);
       },
     );
@@ -1001,7 +1001,7 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
         const principal = await requireManagementPrincipal(ctx, request);
         const access = await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'viewer');
         const person = await exportPerson(ctx, access, request.body);
-        await recordSupportActivity(ctx.db, { databaseId: access.database.id, kind: 'person_exported', principal });
+        await inDatabase(ctx, access.database.id, (tx) => recordSupportActivity(tx, { databaseId: access.database.id, kind: 'person_exported', principal }));
         return reply.header('cache-control', 'no-store').send(person);
       },
     );
