@@ -318,6 +318,16 @@ const bulkBodySchema = z.object({
 export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZod {
   return async (app) => {
     const tags = ['Support conversations'];
+    /**
+     * SU-085: a page that was opened by one member may still be there when another has signed in, in another tab of the
+     * browser. It says whose it is, in the request itself, so that nothing is read, saved or sent under the other's name.
+     */
+    app.addHook('onRequest', async (request) => {
+      const as = request.headers['inlet-as'];
+      if (as === undefined) return;
+      const principal = await requireManagementPrincipal(ctx, request);
+      if (principal.kind === 'user' && principal.userId !== as) throw apiError('signed_in_as_another', 'Somebody else is signed in now in this browser. Sign in again to go on.');
+    });
     const presentBlock = (row: SupportBlockRow) => ({
       id: row.id,
       kind: row.kind,
@@ -653,6 +663,7 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
           description:
             'SU-152. Creator or Admin, signed in: an API key is refused with `insufficient_scope`, whatever key replies say. As it is, or edited, under the member’s own name, by every rule of a reply; the timeline says which key prepared it. Taken back, its text is the member’s draft, and it is no proposal again.',
           params: conversationParams,
+          headers: idempotencyHeaders,
           body: sendProposalBodySchema,
           response: { 201: entryViewSchema, ...errorsFor(400, 401, 403, 404), 409: z.union([errorResponseSchema, conversationChangedSchema]) },
         },
@@ -661,7 +672,7 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
         const principal = await requireManagementPrincipal(ctx, request);
         const access = await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'creator');
         if (principal.kind !== 'user') throw apiError('insufficient_scope', 'A signed-in member sends what a key proposed. An API key cannot.');
-        return reply.code(201).send(await sendProposal(ctx, access, principal.userId, request.params.conversationId, request.body));
+        return reply.code(201).send(await sendProposal(ctx, access, principal.userId, request.params.conversationId, request.body, idempotencyKey(request.headers)));
       },
     );
 
@@ -793,6 +804,7 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
           description:
             'SU-082. Creator or Admin. It leaves ten seconds later, and its author can take it back until then. Refused with `conversation_changed`, and the entries since, when anything but an activity was written after `lastSeen`, by the sender too, so that a reply sent twice leaves once; with `recipient_unreachable` when nobody would receive it; and in a filtered conversation until it is brought back. An API key is refused with `key_replies_disabled` until an Admin lets keys reply, and then with `key_reply_limit` past one reply after each message the person wrote themselves, or a hundred an hour in all (SU-151).',
           params: conversationParams,
+          headers: idempotencyHeaders,
           body: replyBodySchema,
           response: { 201: entryViewSchema, ...errorsFor(400, 401, 403, 404), 409: z.union([errorResponseSchema, conversationChangedSchema]) },
         },
@@ -800,7 +812,7 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
       async (request, reply) => {
         const principal = await requireManagementPrincipal(ctx, request);
         const access = await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'creator');
-        return reply.code(201).send(await sendReply(ctx, access, principal, request.params.conversationId, request.body));
+        return reply.code(201).send(await sendReply(ctx, access, principal, request.params.conversationId, request.body, { idempotencyKey: idempotencyKey(request.headers) }));
       },
     );
 

@@ -20,6 +20,9 @@ export const ERROR_STATUS = {
   insufficient_scope: 403,
   forbidden: 403,
 
+  /** `Inlet-As` names somebody else than who is signed in: another tab of the browser signed out and in again. */
+  signed_in_as_another: 409,
+
   // --- Resources -----------------------------------------------------------
   project_not_found: 404,
   feedback_database_not_found: 404,

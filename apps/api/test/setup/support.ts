@@ -58,7 +58,7 @@ export async function setupSupport(h: Harness) {
 
 export type SupportSetup = Awaited<ReturnType<typeof setupSupport>>;
 
-export type Call = (method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, body?: object) => ReturnType<typeof withKey>;
+export type Call = (method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, body?: object, headers?: Record<string, string>) => ReturnType<typeof withKey>;
 export type Member = { id: string; call: Call; principal: Principal };
 
 /** Somebody of the team, invited to the database or to its whole project. `call` is of the routes of the database. */
@@ -69,7 +69,7 @@ export async function addMember(h: Harness, s: SupportSetup, name: string, role 
   await h.app.inject({ method: 'POST', url: `/v1/invitations/${invitation.token}/redeem`, payload: { email, password } });
   const cookie = await signIn(h.app, email, password);
   const [row] = (await h.ctx.db.execute<{ id: string }>(sql`select id from users where email = ${email}`)).rows;
-  const call: Call = (method, path, body) => h.app.inject({ method, url: `${s.base}${path}`, headers: { cookie }, ...(body ? { payload: body } : {}) });
+  const call: Call = (method, path, body, headers = {}) => h.app.inject({ method, url: `${s.base}${path}`, headers: { cookie, ...headers }, ...(body ? { payload: body } : {}) });
   return { id: row!.id, call, principal: { kind: 'user', userId: row!.id, email } };
 }
 

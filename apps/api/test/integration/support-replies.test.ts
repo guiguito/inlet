@@ -110,6 +110,51 @@ describe('replies, notes and drafts', () => {
       expect(refused.json().error.details.entries.map((entry: { kind: string; author: { kind: string } }) => [entry.kind, entry.author.kind])).toEqual([['note', 'key'], ['message', 'person']]);
     });
 
+    it('is sent once for an idempotency key, which answers the first result whatever was written since', async () => {
+      const body = { markdown: 'It is **fixed**', lastSeen: 1 };
+      const send = (key: string, over: object = {}, by = ana) => by.call('POST', `/conversations/${id}/replies`, { ...body, ...over }, { 'idempotency-key': key });
+      const answers = [...(await Promise.all([send('r1'), send('r1'), send('r1')])), await send('r1')];
+      expect(answers.map(({ statusCode }) => statusCode)).toEqual([201, 201, 201, 201]);
+      expect(new Set(answers.map(({ body: answer }) => answer)).size).toBe(1);
+      await write('Too late?');
+      await release();
+      // As it is by now: it has left.
+      expect((await send('r1')).json()).toMatchObject({ id: answers[0]!.json().id, status: 'sent' });
+      expect((await kinds()).filter((kind) => kind === 'reply')).toHaveLength(1);
+      // Another text, another outcome or another member is another request.
+      for (const again of [await send('r1', { markdown: 'Other' }), await send('r1', { then: 'solve' }), await send('r1', {}, ben)]) expect(errorCode(again)).toBe('idempotency_key_reused');
+      expect(errorCode(await send('r2'))).toBe('conversation_changed');
+      // A refusal leaves no trace of the key.
+      const seen = await lastSeen();
+      expect((await send('r2', { lastSeen: seen })).statusCode).toBe(201);
+      expect((await kinds()).filter((kind) => kind === 'reply')).toHaveLength(2);
+    });
+
+    it('is refused, as a draft is, when somebody else is signed in than the page was opened by', async () => {
+      const as = { 'inlet-as': ben.id };
+      expect(errorCode(await ana.call('POST', `/conversations/${id}/replies`, { markdown: 'Hi', lastSeen: 1 }, as))).toBe('signed_in_as_another');
+      expect(errorCode(await ana.call('PUT', `/conversations/${id}/draft`, { kind: 'reply', markdown: 'Hi' }, as))).toBe('signed_in_as_another');
+      expect(errorCode(await ana.call('GET', `/conversations/${id}`, undefined, as))).toBe('signed_in_as_another');
+      expect(await kinds()).toEqual(['message']);
+      expect(await h.ctx.db.$count(supportDrafts)).toBe(0);
+      expect((await ana.call('PUT', `/conversations/${id}/draft`, { kind: 'reply', markdown: 'Hi' }, { 'inlet-as': ana.id })).statusCode).toBe(204);
+    });
+
+    it('frees the key of a reply that is taken back, also when both meet', async () => {
+      const send = () => ana.call('POST', `/conversations/${id}/replies`, { markdown: 'Hi', lastSeen: 1 }, { 'idempotency-key': 'u1' });
+      const first = (await send()).json().id as string;
+      expect((await undo(ana, first)).statusCode).toBe(200);
+      const second = (await send()).json().id as string;
+      expect(second).not.toBe(first);
+      for (let round = 0; round < 6; round += 1) {
+        const there = (await entries()).find(({ kind }) => kind === 'reply')?.id ?? (await send()).json().id;
+        const [, again] = await Promise.all([undo(ana, there), send()]);
+        // The first answer, if it was asked before the undo, or a new reply after it: never two.
+        expect([201, 404]).toContain(again.statusCode);
+        expect((await kinds()).filter((kind) => kind === 'reply').length).toBeLessThanOrEqual(1);
+      }
+    });
+
     it('is sent once when its author presses twice, or tries again after a lost answer (section 10)', async () => {
       const answers = await Promise.all([reply(ana, { lastSeen: 1 }), reply(ana, { lastSeen: 1 })]);
       answers.push(await reply(ana, { lastSeen: 1 }));
@@ -204,7 +249,7 @@ describe('replies, notes and drafts', () => {
 
     it('keeps which key prepared it (SU-150)', async () => {
       const access = await requireSupportDatabase(h.ctx.db, ana.principal, s.databaseId, 'creator');
-      const view = await sendReply(h.ctx, access, ana.principal, id, { markdown: 'Hi', attachmentIds: [], then: 'wait', lastSeen: 1, assign: true }, 'cred_1');
+      const view = await sendReply(h.ctx, access, ana.principal, id, { markdown: 'Hi', attachmentIds: [], then: 'wait', lastSeen: 1, assign: true }, { preparedBy: 'cred_1' });
       expect(view).toMatchObject({ preparedByCredentialId: 'cred_1', author: { kind: 'user', id: ana.id } });
     });
   });

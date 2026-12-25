@@ -17,7 +17,7 @@ import { departureNow, mayBeAssigned } from './members.js';
 import { announceProposal } from './notices.js';
 import { userOwner } from './proof.js';
 import { appendActivity, appendDeparture, appendEntry, applyCause, createConversation, departuresOf, endOf, endSnooze, handActivities, keepUndo, lockConversation, releaseEntry, removeReply, updateConversation, type Actor } from './timeline.js';
-import { changing, conversationActor, deleteWhole } from './triage.js';
+import { changing, conversationActor, deleteWhole, readersOf } from './triage.js';
 import { earlier, inherits, situationColumns, situationOf, without } from './undo.js';
 import { memberKey } from './uploads.js';
 
@@ -220,19 +220,49 @@ async function writeReply(ctx: AppContext, tx: Db, database: SupportDatabaseRow,
  * Appendix B, steps 1 and 2. `preparedBy` is the key whose proposal it is (SU-150), and `take` takes that
  * proposal under the lock, or refuses. A key sends its own only where an Admin lets it (SU-151).
  *
+ * With an idempotency key, the first result is answered as it is by now, and nothing is sent again: an author whose
+ * answer was lost asks once more. Taking the reply back frees the key, as it does for one that opened a conversation.
+ *
  * One to a filtered conversation is refused: bringing it back is a decision of its own, which needs room
  * (SU-005) and makes it `new`, and taking the reply back would have to undo it.
  */
-export async function sendReply(ctx: AppContext, { database }: SupportDatabaseAccess, principal: Principal, conversationId: string, input: ReplyInput, preparedBy?: string, take?: (tx: Db, conversation: SupportConversationRow) => Promise<void>): Promise<EntryView> {
+export async function sendReply(
+  ctx: AppContext,
+  { database }: SupportDatabaseAccess,
+  principal: Principal,
+  conversationId: string,
+  input: ReplyInput,
+  { idempotencyKey = null, request = replyRequest(principal, conversationId, input), preparedBy, take }: { idempotencyKey?: string | null; request?: object; preparedBy?: string | undefined; take?: (tx: Db, conversation: SupportConversationRow) => Promise<void> } = {},
+): Promise<EntryView> {
   refuseKey(database, principal);
   const text = readyText(input);
-  return changing(ctx, database.id, conversationId, async (tx, conversation) => {
-    await requireSeen(tx, conversation, conversationId, input.lastSeen);
-    if (conversation.filteredReason) throw invalidField('conversationId', 'This conversation is in Filtered. Bring it back to the inbox, then reply.');
-    await requireReachable(tx, conversation.id);
-    await take?.(tx, conversation);
-    return viewOf(tx, await writeReply(ctx, tx, database, principal, conversation, { ...input, text }, preparedBy));
-  }, (tx) => requireReplier(tx, database, principal));
+  let id: string | null = null;
+  try {
+    const { entryId } = await once(ctx, database.id, idempotencyKey, request, async (tx) => {
+      const conversation = await lockConversation(tx, database.id, conversationId);
+      id = conversation.id;
+      await requireSeen(tx, conversation, conversationId, input.lastSeen);
+      if (conversation.filteredReason) throw invalidField('conversationId', 'This conversation is in Filtered. Bring it back to the inbox, then reply.');
+      await requireReachable(tx, conversation.id);
+      await take?.(tx, conversation);
+      const entry = await writeReply(ctx, tx, database, principal, conversation, { ...input, text }, preparedBy);
+      return { conversationId: id, number: conversation.number, entryId: entry.id, continues: null };
+    }, (tx) => requireReplier(tx, database, principal));
+    return await replyView(ctx.db, entryId);
+  } finally {
+    if (id !== null) personSees(await readersOf(ctx.db, database.id, [id]), id);
+  }
+}
+
+/** What one key stands for: this member, this conversation, these words. */
+const replyRequest = (principal: Principal, conversationId: string, input: ReplyInput) => ({ reply: conversationId, by: teamOwner(principal), ...input });
+
+/** A reply as it is by now, in whatever conversation a merge has put it (SU-017). */
+export async function replyView(db: Db, entryId: string): Promise<EntryView> {
+  const [entry] = await db.select({ conversationId: e.conversationId }).from(e).where(eq(e.id, entryId));
+  const [view] = entry ? await entryViews(db, entry.conversationId, eq(e.id, entryId), 1) : [];
+  if (!view) throw taken();
+  return view;
 }
 
 /**

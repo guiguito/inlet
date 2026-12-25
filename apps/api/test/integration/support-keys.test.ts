@@ -581,6 +581,21 @@ describe('keys, proposals and conversations the team opens', () => {
       expect(errorCode(await undo(third.entryId, ana.call, third.conversationId))).toBe('reply_already_sent');
     });
 
+    it('sends a proposal once for an idempotency key, though it is no proposal any more', async () => {
+      const { createdAt } = await ok(propose('Here it is'));
+      const body = { createdAt, lastSeen: (await row(id)).lastPosition };
+      const send = (over: object = {}) => ana.call('POST', `/conversations/${id}/proposal/send`, { ...body, ...over }, { 'idempotency-key': 'p1' });
+      const answers = [...(await Promise.all([send(), send()])), await send()];
+      expect(answers.map(({ statusCode }) => statusCode)).toEqual([201, 201, 201]);
+      expect(new Set(answers.map((answer) => answer.json().id)).size).toBe(1);
+      // Another one that waits by now is not touched.
+      await ok(propose('A second'));
+      expect((await send()).json().id).toBe(answers[0]!.json().id);
+      expect((await view(id)).proposal).toMatchObject({ markdown: 'A second' });
+      expect(errorCode(await send({ markdown: 'Edited' }))).toBe('idempotency_key_reused');
+      expect(await h.ctx.db.$count(supportEntries, eq(supportEntries.kind, 'reply'))).toBe(1);
+    });
+
     it('is opened once for an idempotency key, repeated or twice at once, until it is taken back', async () => {
       const open = async (key: string, over: object = {}) => {
         const cookie = { cookie: h.cookie, 'idempotency-key': key };

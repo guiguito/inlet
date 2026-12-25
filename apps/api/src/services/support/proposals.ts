@@ -5,8 +5,9 @@ import { projectCredentials, supportProposals, users } from '../../db/schema.js'
 import { apiError } from '../../lib/errors.js';
 import type { Principal, SupportDatabaseAccess } from '../access.js';
 import { actorOf } from '../config-databases.js';
+import { answered } from './idempotency.js';
 import { announceProposal } from './notices.js';
-import { ConversationChanged, plainText, sendReply, type EntryView, type ReplyInput } from './replies.js';
+import { ConversationChanged, plainText, replyView, sendReply, type EntryView, type ReplyInput } from './replies.js';
 import { lockConversation } from './timeline.js';
 
 /**
@@ -86,13 +87,22 @@ export async function discardProposal(ctx: AppContext, { database }: SupportData
  * `createdAt` is of the proposal they read. A key may replace it at any moment, and what nobody read must not
  * leave under a member's name: another one there by now is refused, as anything written since is.
  */
-export async function sendProposal(ctx: AppContext, access: SupportDatabaseAccess, userId: string, conversationId: string, input: Pick<ReplyInput, 'then' | 'lastSeen' | 'assign'> & { markdown?: string | undefined; createdAt: Date }): Promise<EntryView> {
+export async function sendProposal(ctx: AppContext, access: SupportDatabaseAccess, userId: string, conversationId: string, input: Pick<ReplyInput, 'then' | 'lastSeen' | 'assign'> & { markdown?: string | undefined; createdAt: Date }, idempotencyKey: string | null = null): Promise<EntryView> {
   const { createdAt, then, lastSeen, assign } = input;
+  const request = { proposal: conversationId, by: userId, then, lastSeen, assign, markdown: input.markdown ?? null, createdAt: createdAt.toISOString() };
   const [proposal] = await ctx.db.select().from(q).where(eq(q.conversationId, conversationId));
+  // Read after the proposal, which goes in the same commit: one that is gone because this key has sent it is found here.
+  const before = idempotencyKey === null ? null : await answered(ctx.db, access.database.id, idempotencyKey, request);
+  if (before) return replyView(ctx.db, before.entryId);
   if (!proposal) throw notFound();
   const reply = { markdown: input.markdown ?? proposal.markdown, attachmentIds: [], then, lastSeen, assign };
-  return sendReply(ctx, access, { kind: 'user', userId, email: '' }, conversationId, reply, proposal.credentialId ?? undefined, async (tx, { id }) => {
-    const taken = await tx.delete(q).where(and(eq(q.conversationId, id), eq(q.createdAt, createdAt))).returning({ id: q.conversationId });
-    if (taken.length === 0) throw new ConversationChanged({ conversationId: id, before: null, entries: [] }, 'This proposal was replaced since you read it. Read the new one, then send it.');
+  return sendReply(ctx, access, { kind: 'user', userId, email: '' }, conversationId, reply, {
+    idempotencyKey,
+    request,
+    preparedBy: proposal.credentialId ?? undefined,
+    take: async (tx, { id }) => {
+      const taken = await tx.delete(q).where(and(eq(q.conversationId, id), eq(q.createdAt, createdAt))).returning({ id: q.conversationId });
+      if (taken.length === 0) throw new ConversationChanged({ conversationId: id, before: null, entries: [] }, 'This proposal was replaced since you read it. Read the new one, then send it.');
+    },
   });
 }
