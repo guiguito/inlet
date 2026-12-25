@@ -4,11 +4,12 @@ import { newId, sanitizeText } from '@inlet/shared';
 import { languageSchema } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { emailDatabases, emailLists, emailSenders, type EmailDatabaseRow, type EmailListRow } from '../../db/schema.js';
+import { emailDatabases, emailLists, emailSenders, emailSendings, type EmailDatabaseRow, type EmailListRow } from '../../db/schema.js';
 import { apiError } from '../../lib/errors.js';
 import type { Principal } from '../access.js';
 import { recordEmailActivity } from './activity.js';
 import { contactTransaction } from './contacts-transaction.js';
+import { usingSendings } from './sendings.js';
 
 /** Lists (EM-030, EM-036, EM-037): what a contact can agree to receive, in the words of each language. */
 
@@ -145,16 +146,9 @@ export async function updateList(ctx: AppContext, database: EmailDatabaseRow, li
   });
 }
 
-/**
- * EM-037's one question: how many issues, campaigns and flows depend on this list. Release 11 gives
- * them a table and a state, and changes this function alone, as `emailSendingsInProgress`; until then
- * it reads the messages they staged.
- */
-export async function listUses(db: Db, databaseId: string, listId: string): Promise<number> {
-  const waiting = (state: string) => sql`select sending_id from email_messages where state = ${sql.raw(`'${state}'`)} and email_database_id = ${databaseId} and list_id = ${listId} and sending_kind in ('issue', 'campaign', 'flow')`;
-  const found = await db.execute<{ n: number }>(sql`select count(distinct sending_id)::int as n from (${waiting('pending')} union ${waiting('queued')} union ${waiting('sending')}) as uses`);
-  return found.rows[0]!.n;
-}
+/** EM-037's one question: how many issues and campaigns depend on this list, as theirs or as one they leave out. Release 12 adds its flows. */
+export const listUses = (db: Db, databaseId: string, listId: string): Promise<number> =>
+  db.$count(emailSendings, usingSendings(databaseId, sql`(list_id = ${listId} or version #> '{audience,exclude,lists}' ? ${listId})`));
 
 /**
  * EM-037: refused while something depends on it, and unless its exact name is repeated. Its

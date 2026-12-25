@@ -203,7 +203,7 @@ export function slugOf(title: string, fallback: string): string;
 **Interfaces, produces:**
 - `audienceSql(ctx, db, database, draft, now): Promise<SQL>`: a condition over `email_contacts`. Marketing: subscribers of the list. Service: everyone but those who hold only a `pending` subscription (EM-602). Then the segment, the tags, and `not` each exclusion; excluding a sending excludes its follow-ups. Something named that is gone throws `segment_invalid` or `not_found` with its path: never everyone (EM-603).
 - `countAudience(ctx, database, draft): Promise<{recipients; matched; leftOut: Record<Reason | 'frequency_cap' | 'held_out', number>; languages: {language; people; edition}[]; emptyValues: Record<string, number>}>`.
-- `drawAudience(tx, sending, now)`: one `insert … select` into `email_audience` with `refusalSql(…) is null`, ranked over `sha256(salt || ':place:' || contact_id)`, and `:holdout:`, `:test:`, `:variant:` for the other draws. A contact whose edition only one variant has is outside the test and holds that variant.
+- `drawAudience(ctx, tx, sending, now)`: one `insert … select` into `email_audience` with `refusalSql(…) is null`, ranked over `sha256(salt || ':place:' || contact_id)`, and `:holdout:`, `:test:`, `:variant:` for the other draws. A contact whose edition only one variant has is outside the test and holds that variant.
 - `stageMessages(ctx, sendingId, stopping): Promise<boolean>`: 1,000 places at a time, from `staged_place`; answers whether it is finished. Values are those the content version reads.
 - `createMessages(tx, rows)` in `states.ts`, the many-row form of `createMessage`, which now calls it.
 - `email_recipients` is written when a message of an issue or a campaign is accepted, with its list, and not on a test connection (EM-142, EM-202): an exclusion reads it.
@@ -211,9 +211,9 @@ export function slugOf(title: string, fallback: string): string;
 
 Two traps: `moveCounters` treats two messages as alike without comparing `wave`, so a message that gets its wave would stay counted under wave 0: add `wave` and `variant` to `same`. And `created_at` follows `hold_since` as in `queueMessage`.
 
-- [ ] **Red:** "narrows a list by a segment and tags, and leaves out lists, tags and an earlier campaign with its follow-ups"; "an exclusion holds after the messages of that campaign are deleted"; "a list, a segment or a sending that is gone refuses, and never means everyone"; "a service campaign reaches who is on no list, and not who only awaits confirmation"; "draws the same places for the same salt" (recomputed in the test with `node:crypto`); "a holdout of 10% of 1,000 is 100 people without a message"; "killed between two batches, staging goes on and makes one message for each person"; "a contact deleted while it is staged leaves no message and no gap that stops it"; "a wave given to a message moves its figures" (counters equal the messages afterwards); load: 100,000 recipients in under 30 seconds beside 200,000 contacts.
-- [ ] **Green**, **Whole**, **Record**
-- [ ] **Commit** `Who a sending is for: counted, drawn once, and staged so that nobody is forgotten or repeated`
+- [x] **Red:** "narrows a list by a segment and tags, and leaves out lists, tags and an earlier campaign with its follow-ups"; "an exclusion holds after the messages of that campaign are deleted"; "a list, a segment or a sending that is gone refuses, and never means everyone"; "a service campaign reaches who is on no list, and not who only awaits confirmation"; "draws the same places for the same salt" (recomputed in the test with `node:crypto`); "a holdout of 10% of 1,000 is 100 people without a message"; "killed between two batches, staging goes on and makes one message for each person"; "a contact deleted while it is staged leaves no message and no gap that stops it"; "a wave given to a message moves its figures" (counters equal the messages afterwards); load: 100,000 recipients in under 30 seconds beside 200,000 contacts.
+- [x] **Green**, **Whole**, **Record**
+- [x] **Commit** `Who a sending is for: counted, drawn once, and staged so that nobody is forgotten or repeated`
 
 ### Task 5: Campaigns, and the life of a sending
 
@@ -487,3 +487,17 @@ Each task appends what the next ones build on.
 - **A report** joins `email_links` by `variant` too: A and B have links of their own.
 - **`renderForWeb(template, listName?)`** answers as `renderTemplate` does. For the `blocks` format `html` is a whole document with the brand's layout, footer included (Task 11).
 - **`/e/w/`** needs nothing of a sending. `web_version_url` is filled for every message, a welcome message included.
+
+### From task 4
+
+- **`countAudience(ctx, database, draft)`** takes any draft that `sendingDraftSchema` reads, saved or not. `recipients` is the number to confirm. `languages` gives `preflight` its `readers`. It throws `not_found`, `segment_invalid` or `validation_failed` with the path in the draft: that is the `audience` check of pre-flight.
+- **Saving a draft**: store what `checkSegment` answers for `audience.rules`, which names lists by ID, and turn a list's key into its ID. The audience takes IDs only. A service campaign has `listId: null`.
+- **Freezing**: read the segments and the list `for key share` before they go in `segment_ids` and `list_id`. `segment_ids` holds the excluded ones too. A deletion holds them `for update` while it counts the uses.
+- **`drawAudience(ctx, tx, {id}, now)`** needs `version` and `content_version_id`, asks no `state`, and answers how many; asked again it answers the same. Its locks end with the sending's: call it in a transaction of its own, or before `moveSending`. 0 is an audience empty at its time.
+- **Back to draft**: delete the messages and the `email_audience` rows, and set `audience_size`, `salt` and `staged_at` to null and `staged_place` to 0. The next draw needs all of it.
+- **`stageMessages(ctx, id, stopping)`** works in `sending`, `paused` and `held`, in transactions of its own; true in any other state. It throws `validation_failed` when the stream left the test connection and the content still has the sample sender: hold the sending.
+- **`waveEnd(db, id, {after, upTo, people})`** answers the last place of a wave. `after` is `released_place`; `upTo` is `test_size` until there is a winner and `audience_size` afterwards or without a test. The people who remain are the rows not held out after `released_place`. Set `started_at` on every row of the places, held out or not. Release no further than `staged_place`, or wait for it.
+- **`wave` and `variant`** are in `MessagePatch`: write them with `changeMessages` and the figures follow. Until its release a message counts under wave 0. In `email_audience` and `email_messages`, `variant` is null for who waits for the winner: Task 7 fills both.
+- **`left_out`** has the reasons of `Refusal['reason']`, those that are not 0. `frequency_cap` of `countAudience` is 0 until Task 8, which also decides whether those over the cap are drawn. `counts_toward_cap` is set already.
+- **Any code that writes an acceptance** calls `holdRecipients(tx, ids)` before `lockMessages`.
+- **For tests**: `test/setup/sendings.ts` has `addPeople`, `startedSending`, `draw`, `stage`.

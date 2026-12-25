@@ -15,9 +15,10 @@ import { createMessage } from './states.js';
 import { addressHash, refusalsFor, type Refusal } from './suppressions.js';
 
 /**
- * EM-150, plan "One way in": the only function that puts a message in the queue, in the transaction of
+ * EM-150, plan "One way in": the only function that puts one message in the queue, in the transaction of
  * what caused it. It records whose call did, and applies what holds whatever the route: suppression
- * (EM-054), and the ceilings on what a key may reach (EM-079).
+ * (EM-054), and the ceilings on what a key may reach (EM-079). The messages of an issue or a campaign are
+ * made by `staging.ts`, from who was drawn.
  *
  * Release 11 adds EM-153's here, for the automatic messages a key's call causes: none exists before it.
  */
@@ -67,7 +68,28 @@ export class ContactGone extends ApiError {
   }
 }
 
-const PRIORITY = { transactional: 1, service: 2, marketing: 3 } as const;
+export const PRIORITY = { transactional: 1, service: 2, marketing: 3 } as const;
+
+/** The domain a message leaves from, and whether that is through the test connection, as things are now. */
+export async function leavesFrom(tx: Db, databaseId: string, { stream, senderAddress, connectionId }: Pick<NewMessage, 'stream' | 'senderAddress' | 'connectionId'>): Promise<{ senderDomain: string; onTestConnection: boolean }> {
+  const [connection] = connectionId
+    ? await tx.select({ provider: emailConnections.provider }).from(emailConnections).where(eq(emailConnections.id, connectionId))
+    : await tx
+        .select({ provider: emailConnections.provider })
+        .from(emailStreamAssignments)
+        .innerJoin(emailConnections, eq(emailConnections.id, emailStreamAssignments.connectionId))
+        .where(and(eq(emailStreamAssignments.emailDatabaseId, databaseId), eq(emailStreamAssignments.stream, stream)));
+  const senderDomain = senderAddress.split('@').at(-1)!.toLowerCase();
+  // EM-201, whoever froze it: a template published, or a message sent, before its stream had a connection of its own.
+  if (senderDomain === TEST_MAIL_DOMAIN && connection && !isSimulated(connection)) {
+    throw apiError('validation_failed', 'This would leave from the sample sender, which serves the test connection only. Publish the template again with a sender of yours, or send a new message.', [{ path: 'senderId', code: 'sample_sender', message: 'Use a sender on a domain of yours.' }]);
+  }
+  return { senderDomain, onTestConnection: connection ? isSimulated(connection) : false };
+}
+
+/** Section 11: before or after the restore is told by this time, and the clock of a restored machine may be behind that of the backup. */
+export const createdAtOf = (ctx: AppContext, database: EmailDatabaseRow, now: Date): Date =>
+  isHeld(ctx, database) && database.holdSince !== null && now <= database.holdSince ? new Date(database.holdSince.getTime() + 1) : now;
 
 /**
  * Answers the message and, when nothing may be sent to this address, why: it is then in the log as
@@ -90,18 +112,7 @@ export async function queueMessage(ctx: AppContext, tx: Db, database: EmailDatab
   const counts = message.sendingKind !== 'test' && message.sendingKind !== 'diagnostic';
   if (!refusal && counts && stream === 'transactional' && actor.credentialId) await countKeyReach(ctx, tx, database, actor.credentialId, addressHash(database, to), critical);
 
-  const [connection] = message.connectionId
-    ? await tx.select({ provider: emailConnections.provider }).from(emailConnections).where(eq(emailConnections.id, message.connectionId))
-    : await tx
-        .select({ provider: emailConnections.provider })
-        .from(emailStreamAssignments)
-        .innerJoin(emailConnections, eq(emailConnections.id, emailStreamAssignments.connectionId))
-        .where(and(eq(emailStreamAssignments.emailDatabaseId, database.id), eq(emailStreamAssignments.stream, stream)));
-  const senderDomain = message.senderAddress.split('@').at(-1)!.toLowerCase();
-  // EM-201, whoever froze it: a template published, or a message sent, before its stream had a connection of its own.
-  if (senderDomain === TEST_MAIL_DOMAIN && connection && !isSimulated(connection)) {
-    throw apiError('validation_failed', 'This would leave from the sample sender, which serves the test connection only. Publish the template again with a sender of yours, or send a new message.', [{ path: 'senderId', code: 'sample_sender', message: 'Use a sender on a domain of yours.' }]);
-  }
+  const { senderDomain, onTestConnection } = await leavesFrom(tx, database.id, message);
   // The name of the list is its own at the time, as the rest of the message is (EM-453).
   const [list] = listId ? await tx.select({ name: emailLists.name }).from(emailLists).where(eq(emailLists.id, listId)) : [];
 
@@ -143,12 +154,11 @@ export async function queueMessage(ctx: AppContext, tx: Db, database: EmailDatab
     scheduledAt: message.sendAt ?? null,
     notBefore: message.sendAt ?? now,
     connectionId: message.connectionId ?? null,
-    onTestConnection: connection ? isSimulated(connection) : false,
+    onTestConnection,
     state,
     stateReason: refusal?.reason ?? null,
     stateAt: now,
-    // Section 11: before or after the restore is told by this time, and the clock of a restored machine may be behind that of the backup.
-    createdAt: isHeld(ctx, database) && database.holdSince !== null && now <= database.holdSince ? new Date(database.holdSince.getTime() + 1) : now,
+    createdAt: createdAtOf(ctx, database, now),
   });
   return { id, state, refusal };
 }

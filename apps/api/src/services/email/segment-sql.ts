@@ -1,8 +1,8 @@
-import { and, eq, sql, type SQL } from 'drizzle-orm';
+import { and, eq, isNotNull, sql, type SQL } from 'drizzle-orm';
 import { instantOrDay, readSegment, tagKey, type SegmentDefinition, type SegmentProblem, type SegmentRule } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { emailAttributeKeys, emailContacts, emailLists, emailSegments, type EmailDatabaseRow } from '../../db/schema.js';
+import { emailAttributeKeys, emailContacts, emailLists, emailSegments, emailSendings, type EmailDatabaseRow } from '../../db/schema.js';
 import { daysInMonths, type OperatorLimits } from '../../env.js';
 import { apiError } from '../../lib/errors.js';
 import { effectiveEmailRetention } from './databases.js';
@@ -195,13 +195,12 @@ export function trackedRules(definition: SegmentDefinition, at: At): { path: str
 const segmentInvalid = (problems: SegmentProblem[]) =>
   apiError('segment_invalid', `This segment cannot be used: ${problems[0]!.message}`, problems.map(({ path, message: words }) => ({ path, code: 'segment_invalid', message: words })));
 
-/** Whether an issue, a campaign or a flow has this ID. Release 11 gives them a table and changes this function alone. */
+/**
+ * Whether an issue or a campaign of this database has this ID and has begun: "received none" of one that has not would
+ * hold for everyone. Release 12 adds its flows.
+ */
 async function sendingExists(db: Db, databaseId: string, sendingId: string): Promise<boolean> {
-  const found = await db.execute(sql`
-    select 1 where exists (select 1 from email_counters where email_database_id = ${databaseId} and sending_id = ${sendingId} and sending_kind in ${MARKETING})
-      or exists (select 1 from email_messages where sending_id = ${sendingId} and email_database_id = ${databaseId} and sending_kind in ${MARKETING})
-      or exists (select 1 from email_recipients r join email_contacts c on c.id = r.contact_id where r.sending_id = ${sendingId} and c.email_database_id = ${databaseId} and r.sending_kind in ${MARKETING})`);
-  return found.rows.length > 0;
+  return (await db.$count(emailSendings, and(eq(emailSendings.id, sendingId), eq(emailSendings.emailDatabaseId, databaseId), isNotNull(emailSendings.audienceSize)))) > 0;
 }
 
 /**
@@ -234,7 +233,7 @@ export async function checkSegment(db: Db, limits: OperatorLimits, database: Ema
       else problems.push({ path: `${path}.list`, message: `The list ${rule.list} does not exist in this email database.` });
     }
     if (rule.field !== 'engagement') continue;
-    if (rule.sending !== undefined && !(await sendingExists(db, database.id, rule.sending))) problems.push({ path: `${path}.sending`, message: `No issue, campaign or flow ${rule.sending} has been sent from this email database.` });
+    if (rule.sending !== undefined && !(await sendingExists(db, database.id, rule.sending))) problems.push({ path: `${path}.sending`, message: `No issue or campaign ${rule.sending} has been sent from this email database.` });
     if (rule.operator !== 'received' && rule.operator !== 'not_received' && rule.days! > kept) problems.push({ path: `${path}.days`, message: `Messages are kept ${kept} days here, and with them what people opened and clicked. Ask for at most ${kept} days.` });
   }
   if (problems.length > 0) throw segmentInvalid(problems);

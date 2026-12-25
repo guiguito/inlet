@@ -1529,6 +1529,7 @@ export const emailSendings = pgTable(
     /** Null until it is drawn. */
     audienceSize: integer('audience_size'),
     heldOut: integer('held_out').notNull().default(0),
+    /** The last place of the test, those held out among them included: 0 without one. A wave goes no further until there is a winner. */
     testSize: integer('test_size').notNull().default(0),
     /** How many were refused when it was drawn, by reason. */
     leftOut: jsonb('left_out').$type<Record<string, number>>().notNull().default({}),
@@ -1606,11 +1607,11 @@ export const emailAudience = pgTable(
     contactId: text('contact_id')
       .notNull()
       .references(() => emailContacts.id, { onDelete: 'cascade' }),
-    /** The order of leaving, from 1. */
+    /** The order of leaving, from 1. Those held out have one too: `waveEnd` turns a number of people into places. */
     place: integer('place').notNull(),
     heldOut: boolean('held_out').notNull().default(false),
     inTest: boolean('in_test').notNull().default(false),
-    /** `a` or `b`; null when there is one version. */
+    /** `a` or `b`; null when there is one version, for who waits for the winner, and for who is held out. */
     variant: text('variant'),
     /** The edition they read. */
     language: text('language'),

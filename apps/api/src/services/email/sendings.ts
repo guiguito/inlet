@@ -2,6 +2,9 @@ import { sql, type SQL } from 'drizzle-orm';
 import type { Db } from '../../db/index.js';
 import { apiError } from '../../lib/errors.js';
 
+/** Those that a list or a segment may not be taken from: scheduled, held, running or paused (EM-037, EM-068). */
+export const usingSendings = (databaseId: string, uses: SQL): SQL => sql`email_database_id = ${databaseId} and state in ('scheduled', 'held', 'sending', 'paused') and ${uses}`;
+
 /**
  * EM-005's one question: how many issues, campaigns and flows of these databases have messages
  * left to leave. Release 11 gives sendings a table and a state, and changes this function alone;

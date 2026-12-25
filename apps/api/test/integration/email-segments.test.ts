@@ -223,6 +223,8 @@ describe('email segments', () => {
     await db.insert(emailSubscriptions).values(people.flatMap((p) => Object.entries(p.subs).map(([listId, sub]) => ({ contactId: p.id, listId, state: sub.state as 'pending', since: new Date(sub.since), source: 'user' as const }))));
     await db.insert(emailRecipients).values(people.flatMap((p) => p.received.map((r) => ({ contactId: p.id, sendingId: r.sending, sendingKind: r.kind as 'issue', listId: r.list, receivedAt: new Date(r.at) }))));
     await db.execute(sql`insert into email_attribute_keys (email_database_id, key, observed_types) select ${id}, unnest(array['plan', 'seats', 'since', 'on']), array['string', 'number', 'boolean', 'instant'] union all values (${id}, 'size', array['number']), (${id}, 'renewal', array['instant'])`);
+    // What has been sent: a rule may name nothing else. Flows have a table of their own with Release 12.
+    await db.execute(sql`insert into email_sendings (id, email_database_id, kind, name, state, draft, audience_size) select unnest(${sql.param(SENDINGS)}::text[]), ${id}, 'campaign', 'Sent', 'sent', '{}', 250`);
     // One message a sending and person: the queue allows no second (9.1).
     for (const p of people) p.messages = [...new Map(p.messages.map((m) => [m.sending, m])).values()];
     const at = (time: number | null) => (time === null ? null : new Date(time));

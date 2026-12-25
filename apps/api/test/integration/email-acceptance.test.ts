@@ -364,7 +364,7 @@ describe('Release 10 acceptance', () => {
       throw new ProviderRefusal('That domain is not allowed.');
     };
     await cause('provider_refused', as('POST', '/domains', { connectionId: at.connectionId, domain: 'refused.example.com' }));
-    // What Release 11 stages, until it has a table of its own.
+    await h.ctx.db.execute(sql`insert into email_sendings (id, email_database_id, kind, name, state, draft, list_id) values ('cmp_1', ${id}, 'campaign', 'Spring', 'sending', '{}', ${at.listId})`);
     await stageBulk(h.ctx, id, 'mail.example.com', await marketingVersion(h.ctx, id, at.senderId!), 1);
     await cause('list_in_use', as('DELETE', `/lists/${at.listId}?confirm=Product%20updates`));
     await cause('email_sending_in_progress', as('DELETE', ''));

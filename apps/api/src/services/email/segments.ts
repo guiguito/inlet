@@ -2,21 +2,21 @@ import { and, asc, eq, sql, type SQL } from 'drizzle-orm';
 import { newId } from '@inlet/shared';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { emailContacts, emailSegments, type EmailDatabaseRow, type EmailSegmentRow } from '../../db/schema.js';
+import { emailContacts, emailSegments, emailSendings, type EmailDatabaseRow, type EmailSegmentRow } from '../../db/schema.js';
 import { apiError, ApiError } from '../../lib/errors.js';
 import { withTags } from './contacts-read.js';
 import { lockEmailDatabase } from './databases.js';
 import { boundedRead, checkSegment, segmentNotFound, segmentSql, trackedRules } from './segment-sql.js';
+import { usingSendings } from './sendings.js';
 
 /** Saved segments (EM-060, EM-068) and what one selects now (EM-067, EM-064). */
 
 type SegmentInput = { name: string; description?: string | undefined; definition: unknown };
 
-/**
- * EM-068's one question: how many scheduled or held sendings and flows use this segment. Nothing does
- * yet: Release 11 adds the count of its issues and campaigns here, Release 12 that of its flows.
- */
-export const segmentUseCounters: ((db: Db, databaseId: string, segmentId: string) => Promise<number>)[] = [];
+/** EM-068's one question: how many sendings and flows use this segment, by what they froze. Release 12 adds the count of its flows. */
+export const segmentUseCounters: ((db: Db, databaseId: string, segmentId: string) => Promise<number>)[] = [
+  (db, databaseId, segmentId) => db.$count(emailSendings, usingSendings(databaseId, sql`${segmentId} = any(segment_ids)`)),
+];
 
 async function find(db: Db, databaseId: string, segmentId: string, lock = false): Promise<EmailSegmentRow> {
   const query = db.select().from(emailSegments).where(and(eq(emailSegments.id, segmentId), eq(emailSegments.emailDatabaseId, databaseId)));

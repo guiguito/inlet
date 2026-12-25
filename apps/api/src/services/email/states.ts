@@ -1,7 +1,7 @@
 import { asc, getTableColumns, inArray, sql, type SQL } from 'drizzle-orm';
 import { sanitizeText } from '@inlet/shared';
 import type { Db } from '../../db/index.js';
-import { emailConfirmationsSent, emailMessageEvents, emailMessages, type EmailMessageRow } from '../../db/schema.js';
+import { emailConfirmationsSent, emailMessageEvents, emailMessages, emailRecipients, type EmailMessageRow } from '../../db/schema.js';
 import { moveCounters, REFUSED_BY_LIST, type Tally } from './counters.js';
 import type { Outcome, ProviderEvent } from './providers/contract.js';
 import { addressHash } from './suppressions.js';
@@ -58,7 +58,7 @@ export type MessagePatch = Partial<
     EmailMessageRow,
     | 'state' | 'stateReason' | 'diagnostic' | 'notBefore' | 'waitReason' | 'connectionId' | 'onTestConnection' | 'attempts' | 'firstAttemptAt' | 'lastAttemptAt' | 'leaseExpiresAt' | 'batchId' | 'batchPosition' | 'sendAlone' | 'repeatedAt'
     | 'providerMessageId' | 'trackedIndividually' | 'acceptedAt' | 'deliveredAt' | 'bouncedAt' | 'bounceClass' | 'complainedAt' | 'firstOpenedAt' | 'firstClickedAt' | 'lastOpenedAt' | 'lastClickedAt' | 'unsubscribedAt' | 'unsubscribeReason' | 'goalReachedAt' | 'language' | 'subject'
-    | 'address' | 'addressNormalized' | 'recipientDomain'
+    | 'address' | 'addressNormalized' | 'recipientDomain' | 'wave' | 'variant'
   >
 >;
 export type MessageChange = { before: MessageFacts; patch: MessagePatch };
@@ -125,8 +125,29 @@ export async function writeMessages(tx: Db, changes: readonly MessageChange[], a
   const said = written.filter(({ before, after }) => before.bounceClass === 'undetermined' && after.bouncedAt === null).map(({ before }) => before.id);
   if (said.length > 0) await tx.execute(sql`update email_message_events set type = 'informational', bounce_class = null, copied_to_event_store = false where message_id = any(${sql.param(said)}::text[]) and type = 'bounced' and bounce_class = 'undetermined'`);
   await tellOutcomes(tx, written);
+  await rememberRecipients(tx, written);
   await moveCounters(tx, written, also);
   return written.map(({ after }) => after);
+}
+
+/** What leaves a contact in `email_recipients`. */
+const LASTING = ['issue', 'campaign'] as const satisfies readonly MessageFacts['sendingKind'][];
+
+/** EM-142, EM-202: that a contact received an issue or a campaign, from its acceptance on. An exclusion reads it, whatever becomes of the message. */
+async function rememberRecipients(tx: Db, written: readonly { before: MessageFacts; after: MessageFacts }[]): Promise<void> {
+  const rows = written.flatMap(({ before, after }) =>
+    before.acceptedAt === null && after.acceptedAt !== null && !after.onTestConnection && after.contactId !== null && after.sendingId !== null && (LASTING as readonly string[]).includes(after.sendingKind)
+      ? [{ contactId: after.contactId, sendingId: after.sendingId, sendingKind: after.sendingKind, listId: after.listId, receivedAt: after.acceptedAt }]
+      : []);
+  if (rows.length > 0) await tx.insert(emailRecipients).values(rows).onConflictDoNothing();
+}
+
+/** Before `lockMessages`, for whoever may write an acceptance: `rememberRecipients` refers to the contacts, which are held before messages, or it and a deletion would wait for each other. */
+export async function holdRecipients(tx: Db, ids: readonly string[]): Promise<void> {
+  if (ids.length === 0) return;
+  await tx.execute(sql`
+    select 1 from email_contacts where id in (select contact_id from email_messages where id = any(${sql.param([...ids])}::text[]) and sending_kind in (${sql.join(LASTING.map((kind) => sql`${kind}`), sql`, `)}))
+    order by id for key share`);
 }
 
 /** Locks, decides and writes. `decide` answers what changes, or null for nothing. */
@@ -138,12 +159,16 @@ export async function changeMessages(tx: Db, ids: readonly string[], decide: (me
   }));
 }
 
-/** The one insert of a message (`queueMessage`), with what it counts for. The caller holds the database. */
-export async function createMessage(tx: Db, values: typeof emailMessages.$inferInsert): Promise<void> {
-  const [row] = await tx.insert(emailMessages).values(values).returning(FACTS);
-  await moveCounters(tx, [{ before: null, after: row! }]);
-  if (!row!.storeContent && LEFT.has(row!.state)) await removeContent(tx, [row!.id]);
+type NewRow = typeof emailMessages.$inferInsert;
+
+/** The one insert of messages (`queueMessage`, `staging.ts`), with what they count for. The caller holds the database. A thousand at most: a statement takes 65,535 parameters. */
+export async function createMessages(tx: Db, values: readonly NewRow[]): Promise<void> {
+  if (values.length === 0) return;
+  const rows = await tx.insert(emailMessages).values([...values]).returning(FACTS);
+  await moveCounters(tx, rows.map((after) => ({ before: null, after })));
+  await removeContent(tx, rows.filter((row) => !row.storeContent && LEFT.has(row.state)).map((row) => row.id));
 }
+export const createMessage = (tx: Db, values: NewRow): Promise<void> => createMessages(tx, [values]);
 
 /** EM-078, EM-141: what the messages said, their attachments and the subject. */
 export async function removeContent(tx: Db, ids: readonly string[]): Promise<void> {

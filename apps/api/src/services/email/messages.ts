@@ -97,8 +97,8 @@ export async function chooseSender(db: Db, databaseId: string, senderId: string 
   return sender;
 }
 
-/** The sender a template was published with, which its content holds by address: the default one may be another since. Null when it is gone. */
-async function senderAt(db: Db, databaseId: string, address: string): Promise<string | null> {
+/** The sender a template or a sending was frozen with, which its content holds by address: the default one may be another since. Null when it is gone. */
+export async function senderAt(db: Db, databaseId: string, address: string): Promise<string | null> {
   const [sender] = await db.select({ id: emailSenders.id }).from(emailSenders).where(and(eq(emailSenders.emailDatabaseId, databaseId), eq(emailSenders.fromAddress, address))).orderBy(emailSenders.createdAt).limit(1);
   return sender?.id ?? null;
 }
@@ -142,7 +142,7 @@ function unusedOf({ editions, declared }: Prepared, given: GivenValues): string[
 }
 
 /** What the content reads and no more (EM-222). The address and Inlet's links are added when it leaves. */
-export const keepRead = (template: CompiledTemplate, values: Record<string, TagValue>): TemplateValues =>
+export const keepRead = (template: Pick<CompiledTemplate, 'reads'>, values: Record<string, TagValue>): TemplateValues =>
   Object.fromEntries(template.reads.filter((name) => name !== 'email' && values[name] !== undefined && values[name] !== null).map((name) => [name, values[name]]));
 
 const ofType = (type: EmailTemplateContent['values'][number]['type'], value: string | number | boolean): boolean => (type === 'instant' ? typeof value === 'string' && isRfc3339(value) : typeof value === type);

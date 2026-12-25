@@ -151,6 +151,9 @@ describe('the retention of messages', () => {
     fake.answer = ({ messages }) => (messages[0]!.to.address === 'p3@example.com' ? every(messages, { outcome: 'rejected', diagnostic: 'no' }) : undefined);
     await deliver(h.ctx);
     const [row] = await messagesOf(h.ctx, id);
+    // The acceptance has written them. One is older, the other is missing: whichever wrote it first, it is there once.
+    expect(await count('email_recipients')).toBe(2);
+    await h.ctx.db.execute(sql`delete from email_recipients`);
     await h.ctx.db.execute(sql`insert into email_recipients (contact_id, sending_id, sending_kind, received_at) values (${row!.contactId}, 'cmp_1', 'campaign', '2025-01-01')`);
     await send();
     await deliver(h.ctx);

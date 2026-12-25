@@ -17,7 +17,7 @@ import type { Capabilities, OutgoingMessage, Outcome, ProviderClient, SendResult
 import { bulkObstacles, callSignal, capabilitiesOf, clientOf, CREDENTIAL_UNREADABLE, errorName, isSimulated } from './provider-clients.js';
 import { withoutLinkTokens } from './public-tokens.js';
 import { emailPublicUrl } from './public-url.js';
-import { addsOutcome, afterOutcome, anyDue, backToQueue, bound, cancelation, claimMessages, lockMessages, recordMessageEvents, stillClaimed, writeMessages, type ClaimFilter, type MessageChange, type MessageEvent, type MessageFacts } from './states.js';
+import { addsOutcome, afterOutcome, anyDue, backToQueue, bound, cancelation, claimMessages, holdRecipients, lockMessages, recordMessageEvents, stillClaimed, writeMessages, type ClaimFilter, type MessageChange, type MessageEvent, type MessageFacts } from './states.js';
 import { renewConfirmations } from './subscriptions-confirmation.js';
 import { refusalsFor } from './suppressions.js';
 import { countTowardWarmup, uncountFromWarmup, warmupFull, warmupRoom } from './warmup-gate.js';
@@ -692,9 +692,11 @@ export async function settle(ctx: AppContext, view: LaneView, answers: readonly 
   const written = await ctx.db
     .transaction(async (tx) => {
       await lockEmailDatabase(tx, database.id);
+      const answered = answers.flatMap(({ batch }) => batch.messages.map(({ reference }) => reference));
+      await holdRecipients(tx, answered);
       await settleConnection(tx, view, answers, pacer);
 
-      const held = new Map((await lockMessages(tx, answers.flatMap(({ batch }) => batch.messages.map(({ reference }) => reference)))).map((message) => [message.id, message]));
+      const held = new Map((await lockMessages(tx, answered)).map((message) => [message.id, message]));
       const changes: MessageChange[] = [];
       const events: MessageEvent[] = [];
       for (const { batch, result } of answers) {
