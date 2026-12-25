@@ -9,7 +9,8 @@
  *
  * `setup` writes the conversations straight into PostgreSQL: give it a deployment you can throw away. `crash` makes a database of
  * its own and needs LOAD_CONTAINER, the container of Inlet, which it kills with SIGKILL and starts again. It exits with 1 when a
- * check fails. `run` never does: a loaded machine misses budgets by itself, so read the load average beside them.
+ * check fails, and `run` when a request was refused. A budget that is missed ends nothing: a loaded machine misses it by itself, so
+ * read the load average beside it.
  *
  * Environment: LOAD_API (http://127.0.0.1:3000), LOAD_ADMIN_EMAIL, LOAD_ADMIN_PASSWORD, LOAD_DATABASE_URL (the same PostgreSQL),
  * LOAD_STATE (.dev/support-load.json), LOAD_OUT (.dev/support-load, the JSON reports), LOAD_CONVERSATIONS (200000, of 7.5 entries each),
@@ -243,15 +244,33 @@ async function run() {
   /** An application asks what is new, at the time it was due. */
   function poll(k, due) {
     const app = apps[k % apps.length];
+    // SU-040: once a minute the list too, each at a time of its own. Beside the 400 a second.
+    if ((Math.floor(k / apps.length) + (k % apps.length)) % 12 === 0) list(app);
     const query = app.cursor ? `?cursor=${encodeURIComponent(app.cursor)}` : '';
     call('GET', `${base}/client/conversations/${app.id}${query}`, undefined, app.headers).then(
       (answer) => {
         if (answer.status !== 200) return refuse('poll', answer.status);
         const body = answer.json();
         note(body.notModified ? 'nothing new' : 'something new', performance.now() - due);
-        if (!body.notModified) app.cursor = body.cursor;
+        if (body.notModified) return;
+        app.cursor = body.cursor;
+        const reply = app.known && body.entries.findLast(({ kind }) => kind === 'reply');
+        app.known = true;
+        // The person has it before their eyes: the page says so.
+        if (reply) call('POST', `${base}/client/conversations/${app.id}/read`, { position: reply.position }, app.headers).then((read) => (read.status === 204 ? note('marked as read', read.ms) : refuse('marking as read', read.status)), () => refuse('marking as read', 'no answer'));
       },
       () => refuse('poll', 'no answer'),
+    );
+  }
+  function list(app) {
+    call('GET', `${base}/client/conversations${app.listCursor ? `?cursor=${encodeURIComponent(app.listCursor)}` : ''}`, undefined, app.headers).then(
+      (answer) => {
+        if (answer.status !== 200) return refuse('list', answer.status);
+        const body = answer.json();
+        note(body.notModified ? 'list, nothing new' : 'list, something new', answer.ms);
+        if (!body.notModified) app.listCursor = body.cursor;
+      },
+      () => refuse('list', 'no answer'),
     );
   }
   async function phase(name, seconds, work) {
@@ -271,11 +290,14 @@ async function run() {
       const [at, worst] = [...windows].map(([second, reads]) => [second * 10, told(reads.map(([, ms]) => ms))]).sort((a, b) => b[1].p95 - a[1].p95)[0] ?? [];
       if (worst) figures[`client reads, on the server, the worst ten seconds (from ${at} s)`] = worst;
     }
-    const process = server?.seconds.length ? { cpuPercent: told(server.seconds.map((one) => one.cpuPercent)).p50, rssMb: told(server.seconds.map((one) => one.rssMb)).max, loopP99Ms: told(server.seconds.map((one) => one.loopP99Ms)).p50 } : null;
-    report.phases[name] = { seconds, load: [before, loadNow()], figures, refused, process, queries: queries?.slice(0, 60) };
-    console.log(`\n${name}, ${seconds} s. Load average ${before.join(' ')} before, ${loadNow().join(' ')} after.`, process ?? '');
+    const used = server?.seconds.length ? { cpuPercent: told(server.seconds.map((one) => one.cpuPercent)).p50, rssMb: told(server.seconds.map((one) => one.rssMb)).max, loopP99Ms: told(server.seconds.map((one) => one.loopP99Ms)).p50 } : null;
+    report.phases[name] = { seconds, load: [before, loadNow()], figures, refused, process: used, queries: queries?.slice(0, 60) };
+    console.log(`\n${name}, ${seconds} s. Load average ${before.join(' ')} before, ${loadNow().join(' ')} after.`, used ?? '');
     console.table(figures);
-    if (Object.keys(refused).length > 0) console.log('Refused:', refused);
+    if (Object.keys(refused).length > 0) {
+      console.log('Refused:', refused);
+      process.exitCode = 1;
+    }
     return queries;
   }
 
@@ -296,6 +318,7 @@ async function run() {
     const until = performance.now() + SECONDS * 1000;
     /** By the first line of the message: when it was sent, and the members who saw it. */
     const written = new Map();
+    const from = performance.now();
     let seen = 0;
 
     async function member(one) {
@@ -374,6 +397,7 @@ async function run() {
             return refuse('message', answer.status);
           }
           one.stored = true;
+          one.conversation = answer.json().conversation.id;
           note('message stored', performance.now() - due);
           note(`message stored / ${opening ? 'opening' : 'in a conversation'}`, performance.now() - due);
         },
@@ -412,9 +436,12 @@ async function run() {
 
     await Promise.all([drive(SECONDS, RATE, poll), ...members.map(member), drive(SECONDS - 6, WRITES, message), drive(SECONDS, 0.2, reply), drive(SECONDS, 0.5, search)]);
     const stored = [...written.values()].filter((one) => one.stored).length;
-    report.seen = { messages: stored, members: MEMBERS / 2, seen, missed: stored * (MEMBERS / 2) - seen };
+    const missed = [...written].filter(([, one]) => one.stored && one.by.size < MEMBERS / 2).map(([line, { at, by, conversation }]) => ({ 'sent at s': Math.round((at - from) / 1000), 'seen by': by.size, conversation, 'and others to it': [...written.values()].filter((other) => other.conversation === conversation).length - 1, message: line.slice(5, 41) }));
+    report.seen = { missedMessages: missed, messages: stored, members: MEMBERS / 2, seen, missed: stored * (MEMBERS / 2) - seen };
   });
-  console.log(`${report.seen.messages} messages, ${report.seen.members} members on All: ${report.seen.seen} seen, ${report.seen.missed} not (a later message took the line's place, or 50 came after it).`);
+  console.log(`${report.seen.messages} messages, ${report.seen.members} members on All: ${report.seen.seen} seen, ${report.seen.missed} not.`);
+  // One that another message to the same conversation followed at once loses its line in the list.
+  if (report.seen.missedMessages.length > 0) console.table(report.seen.missedMessages);
   write('run', report);
 }
 
@@ -453,15 +480,21 @@ async function crash() {
 
   let writing = true;
   let retries = 0;
+  /** What came back, by status, and what did not. A 500 is a fault of the server, whoever killed it. */
+  const answers = {};
+  const faults = [];
   /** As the SDK and the interface do: the very same request, until the server says what became of it. The SDK waits 5 to 10 seconds; here less, for more of them. */
   async function untilAnswered(method, url, body, headers) {
     let lostAt = 0;
     for (let tries = 0; ; tries += 1) {
       try {
         const answer = await call(method, url, body, headers);
+        answers[answer.status] = (answers[answer.status] ?? 0) + 1;
+        if (answer.status === 500) faults.push(`${method} ${url.slice(0, 90)}: ${answer.text.slice(0, 200)}`);
         if (answer.status < 500 && answer.status !== 429) return { ...answer, tries, lostAt };
       } catch {
-        // No answer: it may have been done.
+        // It may have been done.
+        answers['no answer'] = (answers['no answer'] ?? 0) + 1;
       }
       retries += 1;
       lostAt = Date.now();
@@ -541,7 +574,7 @@ async function crash() {
           const undone = await untilAnswered('POST', `${base}/conversations/${conversationId}/replies/${one.entryId}/undo`, undefined, headers);
           const code = undone.status < 300 ? null : undone.json().error.code;
           // Not found by a later try: an earlier one, whose answer was lost, took it back.
-          if (code === null || (code === 'not_found' && undone.tries > 0)) one.back = 'taken';
+          if (code === null || (code === 'not_found' && undone.tries > 0)) [one.back, one.byNotFound] = ['taken', code !== null];
           else if (code === 'reply_already_sent') one.back = 'left';
           else throw new Error(`taking back answered ${undone.status} ${undone.text}`);
         })(),
@@ -620,12 +653,14 @@ async function crash() {
   const left = replies.filter(({ entryId, back }) => entryId && back !== 'taken');
 
   console.log(`\n${kills} kills in ${Math.round((Date.now() - began) / 1000)} s, load average ${before.join(' ')} before, ${loadNow().join(' ')} after. ${retries} requests sent again.`);
-  console.log(`${sent.length} messages in ${conversations.size} conversations. ${replies.length} replies: ${left.length} left, ${taken.length} taken back, ${changed} refused because something was written meanwhile. ${sink ? `${announced.length} announcements.` : ''}`);
+  console.log(`${sent.length} messages in ${conversations.size} conversations. ${replies.length} replies: ${left.length} left, ${taken.length} taken back (${taken.filter(({ byNotFound }) => byNotFound).length} known by a later try that found nothing), ${changed} refused because something was written meanwhile. ${sink ? `${announced.length} announcements.` : ''}`);
   // What the kills were for: written, and the answer lost.
   const at = new Map(stored.map((row) => [row.id, row.created_at.getTime()]));
   const unheard = (list) => list.filter(({ entryId, lostAt }) => lostAt > (at.get(entryId) ?? Infinity)).length;
   const [{ again }] = await rows(`select count(*)::int as again from notification_deliveries where feedback_database_id = $1 and attempts > 1`, [id]);
   console.log(`Stored though no answer came, and asked again: ${unheard(sent)} messages, ${unheard(left)} replies. Announcements tried again after a kill: ${again}.`);
+  console.log('Answers:', answers);
+  check('answers of 500', faults);
   check('messages not stored exactly once', sent.filter(({ messageId, text }) => byMessage.get(messageId)?.length !== 1 || byText.get(text)?.length !== 1));
   check('messages stored that nobody sent', stored.filter(({ kind, client_message_id: key }) => kind === 'message' && !sent.some(({ messageId }) => messageId === key)));
   check('replies not stored exactly once', left.filter(({ text }) => byText.get(text)?.length !== 1));

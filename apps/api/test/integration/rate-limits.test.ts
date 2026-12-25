@@ -44,7 +44,10 @@ describe('security rate limits', () => {
     expect([await left('GET', '/v1/auth/me', one), await left('GET', '/v1/auth/me', one), await left('GET', '/v1/auth/me', two)]).toEqual([PLATFORM_CEILING - 1, PLATFORM_CEILING - 2, PLATFORM_CEILING - 1]);
     // A cookie Inlet did not sign is nobody's, so that making them up gives nothing.
     expect([await left('GET', '/v1/auth/me'), await left('GET', '/v1/auth/me', 'inlet_session=made.up'), await left('GET', '/v1/auth/me', 'inlet_session=an.other')]).toEqual([PLATFORM_CEILING - 1, PLATFORM_CEILING - 2, PLATFORM_CEILING - 3]);
-    // Nor is a session a way around a tighter limit, or each sign-in would allow ten more.
+    // What is no key counts as nothing, or whoever is signed in would have an allowance for each word they put there.
+    const claims = async (authorization: string) => Number((await h.app.inject({ url: '/v1/auth/me', remoteAddress: office, headers: { cookie: one, authorization } })).headers['x-ratelimit-remaining']);
+    expect([await claims('Basic one'), await claims('two')]).toEqual([PLATFORM_CEILING - 3, PLATFORM_CEILING - 4]);
+    // Nor is a session a way around the limit of signing in, or each would allow ten more.
     const attempts = await left('POST', '/v1/auth/sign-in');
     expect(await left('POST', '/v1/auth/sign-in', one)).toBe(attempts - 1);
   });

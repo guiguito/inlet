@@ -29,6 +29,7 @@ import type { AppContext } from './context.js';
 import { PLATFORM_CEILING } from './env.js';
 import { ApiError } from './lib/errors.js';
 import { readSessionCookie } from './lib/session.js';
+import { bearerToken } from './services/principal.js';
 import { authRoutes } from './routes/auth.js';
 import { clientRoutes } from './routes/client.js';
 import {
@@ -131,12 +132,14 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
       timeWindow: '1 minute',
       // A project credential identifies a server-to-server integrator better than an
       // IP does, and a session a member better than the address of their office, where
-      // everybody's inbox asks every four seconds (Customer Support 9.4). Only for the ceiling:
-      // a tighter limit, such as that of signing in, stays of the address, or each session
-      // would allow another ten attempts.
+      // everybody's inbox asks every four seconds (Customer Support 9.4). Nothing here is
+      // looked up: an invented key counts of its own until its route refuses it, so a route
+      // that refuses nobody counts by address (`perAddress` of lib/rate-limit.ts). A session is
+      // told by the signature of its cookie: one that has ended keeps its allowance, and
+      // reaches nothing. It counts for the ceiling alone, and for no tighter limit.
       keyGenerator: (request) => {
-        const auth = request.headers.authorization;
-        if (auth) return `key:${auth.slice(-16)}`;
+        const key = bearerToken(request);
+        if (key) return `key:${key.slice(-16)}`;
         const session = request.routeOptions.config.rateLimit === undefined ? readSessionCookie(request) : null;
         return session ? `session:${session.slice(-16)}` : `ip:${request.ip}`;
       },
