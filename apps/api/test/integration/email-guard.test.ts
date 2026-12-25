@@ -310,6 +310,30 @@ describe('the guard on a sending', () => {
       expect(fake.accepted).toHaveLength(10);
     });
 
+    it('failed messages sent again are waited for: the next wave does not pass them, resumed late or put off by the provider', async () => {
+      await people(10);
+      fake.answer = ({ messages }) => ({ outcomes: messages.map(() => ({ outcome: 'rejected', diagnostic: 'No' })) });
+      await h.ctx.db.execute(sql`update email_connections set capabilities = ${JSON.stringify({ ...fake.capabilities, batch: { ...fake.capabilities.batch, refusedWhole: false } })}::jsonb`);
+      const id = await started(10, { plan: { ...steps(50), everyMinutes: 30 } });
+      await c.ok('POST', `/sendings/${id}/pause`, {});
+      forward(HOUR);
+      await c.ok('POST', `/sendings/${id}/retry-failures`, { confirmRecipientCount: 5 });
+      await c.ok('POST', `/sendings/${id}/resume`, {});
+      const waves = async () => (await c.read(id)).waves.length;
+      await drainSendings(h.ctx);
+      expect(await waves()).toBe(1);
+      fake.answer = ({ messages }) => ({ outcomes: messages.map(() => ({ outcome: 'retry', diagnostic: 'Busy' })) });
+      await c.leave();
+      expect([await waves(), (await c.read(id)).state]).toEqual([1, 'sending']);
+      fake.answer = () => undefined;
+      await h.ctx.db.update(emailMessages).set({ notBefore: sql`now()` }).where(eq(emailMessages.state, 'queued'));
+      await c.leave();
+      expect([await waves(), fake.accepted.length]).toEqual([1, 5]);
+      await c.heard(id);
+      await c.leave();
+      expect([await waves(), fake.accepted.length]).toEqual([2, 10]);
+    });
+
     it('a wave whose people had all left the list lets the next one go', async () => {
       await people(10);
       const { id } = await c.write({ plan: { ...steps(50), everyMinutes: 30 } });

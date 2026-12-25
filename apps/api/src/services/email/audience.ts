@@ -51,7 +51,7 @@ async function ancestry(db: Db, databaseId: string, id: string): Promise<string[
 }
 
 /**
- * EM-218: those a sending left, by the message each has or has not of it. Never whom one that it follows reached; nor anybody drawn for another follow-up of
+ * EM-218: those a sending left, by the message each has or has not of it. Never whom one further up reached, unless its message says that they did not get it: once that has expired, they count as reached; nor anybody drawn for another follow-up of
  * the same first one, whatever became of their message: that is for a follow-up of that one. So two of one kind share nobody. `own` is the sending
  * asked about, which may be drawn already. When what it follows is gone nobody can be told apart, and it is refused.
  */
@@ -72,7 +72,8 @@ async function leftBySql(db: Db, databaseId: string, own: string, followsId: str
   }[what]();
   // Of the one it follows the message itself says it: whoever the provider took it for and gave up is among its recipients, and did not receive it.
   const reached = above.filter((id) => id !== followsId);
-  return sql`(${left} and not exists (select 1 from email_recipients r where r.contact_id = ${emailContacts.id} and r.sending_id = any(${sql.param(reached)}::text[])) and not ${drawn(others)})`;
+  return sql`(${left} and not exists (select 1 from email_recipients r where r.contact_id = ${emailContacts.id} and r.sending_id = any(${sql.param(reached)}::text[])
+    and not exists (select 1 from email_messages m where m.sending_id = r.sending_id and m.contact_id = r.contact_id and m.sending_kind in ('issue', 'campaign') and m.state in ('failed', 'canceled', 'skipped'))) and not ${drawn(others)})`;
 }
 
 /** These sendings, those that follow them, and so on (EM-218). */

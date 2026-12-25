@@ -64,24 +64,25 @@ export async function newsOf(db: Db, sending: Judged): Promise<News> {
   return { accepted: account.accepted, silent: account.accepted - account.heard, lastAt: account.lastAt };
 }
 
-/** Of those attempted since then too, what the provider refused, and what nobody knows of. */
-async function notAccepted(db: Db, { id, guardSince }: Judged): Promise<{ failed: number; unknown: number }> {
-  const { rows } = await db.execute<{ failed: number; unknown: number }>(sql`
-    select count(*) filter (where state = 'failed')::int as failed, count(*) filter (where state = 'unknown')::int as unknown from email_messages
+/** Of those attempted since then too, what the provider refused, and what nobody knows of; and whether one is still to be attempted, or again, those of quiet hours apart (`handedOver`). */
+async function notAccepted(db: Db, { id, guardSince }: Judged): Promise<{ failed: number; unknown: number; open: boolean }> {
+  const { rows } = await db.execute<{ failed: number; unknown: number; open: boolean }>(sql`
+    select exists (select 1 from email_messages where sending_id = ${id} and state in ('queued', 'sending') and sending_kind in ('issue', 'campaign') and wait_reason is distinct from 'quiet_hours') as open,
+      count(*) filter (where state = 'failed')::int as failed, count(*) filter (where state = 'unknown')::int as unknown from email_messages
     where sending_id = ${id} and state in ('failed', 'unknown')${guardSince === null ? sql`` : sql` and coalesce(last_attempt_at, state_at) >= ${guardSince.toISOString()}::timestamptz`}`);
   return rows[0]!;
 }
 
 /**
  * EM-262: whether a plan may go on by itself, once its last wave was handed over at `since`. A guard that hears nothing has not found nothing. `silent`: two
- * hours after the last message was accepted, too few were heard of. `refused`: none was accepted, and some should have been; where everybody
- * was skipped there is nothing to hear, and it goes on.
+ * hours after the last message was accepted, too few were heard of. `refused`: none was accepted, and some should have been; while
+ * one is still to be attempted, or sent again, it waits. Where everybody was skipped there is nothing to hear, and it goes on.
  */
 export async function mayContinue(db: Db, sending: Judged, since: Date, now = new Date()): Promise<{ verdict: 'yes' | 'wait' | 'silent' | 'refused'; accepted: number; silent: number; failed: number; unknown: number }> {
   const { lastAt, ...news } = await newsOf(db, sending);
   if (news.accepted === 0) {
-    const lost = await notAccepted(db, sending);
-    return { ...news, ...lost, verdict: lost.failed + lost.unknown > 0 ? 'refused' : 'yes' };
+    const { open, ...lost } = await notAccepted(db, sending);
+    return { ...news, ...lost, verdict: open ? 'wait' : lost.failed + lost.unknown > 0 ? 'refused' : 'yes' };
   }
   const heard = news.accepted - news.silent >= news.accepted * HEARD_SHARE;
   const from = Math.max(since.getTime(), sending.guardSince?.getTime() ?? 0, lastAt ?? 0);

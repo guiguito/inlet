@@ -21,7 +21,8 @@ export type MessageState = EmailMessageRow['state'];
 
 /**
  * EM-220's table. An event is proof that a message left, wherever its state had got to, so from
- * `queued` after an attempt, `sending`, `unknown` and `failed` it leads to what it proves. From `queued`
+ * `queued` after an attempt, `sending`, `unknown` and `failed` it leads to what it proves, and so it does from `skipped` and `canceled` when it had been
+ * attempted before: put off or refused once, and withdrawn before it went again. From `queued`
  * and `sending` a critical message refused before its second attempt goes back to `unknown`.
  */
 const NEXT: Record<MessageState, readonly MessageState[]> = {
@@ -35,8 +36,8 @@ const NEXT: Record<MessageState, readonly MessageState[]> = {
   failed: ['queued', 'delivered', 'bounced'],
   // `sending`: a batch repeated under its key passes through `queued` in one statement (EM-224).
   unknown: ['accepted', 'delivered', 'bounced', 'failed', 'queued', 'sending'],
-  skipped: [],
-  canceled: [],
+  skipped: ['accepted', 'delivered', 'bounced'],
+  canceled: ['accepted', 'delivered', 'bounced'],
 };
 
 // --- Reading and writing ----------------------------------------------------
@@ -326,7 +327,7 @@ const BOUNCE_RANK = { undetermined: 0, soft: 1, hard: 2 } as const;
  */
 export function afterEvent(message: MessageFacts, evidence: Evidence, now = new Date()): MessagePatch | null {
   const { state: current, attempts: tried } = message;
-  if (current === 'pending' || current === 'canceled' || current === 'skipped' || ((current === 'queued' || current === 'sending') && tried === 0)) return null;
+  if (current === 'pending' || (tried === 0 && ['queued', 'sending', 'canceled', 'skipped'].includes(current))) return null;
   const at = eventTime(message, evidence.at, now);
   const patch: MessagePatch = {};
   const become = (next: MessageState, reason: string | null = null) => {

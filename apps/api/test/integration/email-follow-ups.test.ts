@@ -237,6 +237,36 @@ describe('follow-ups and retries', () => {
       expect([sendable, recipients, checks.find(({ check }: { check: string }) => check === 'audience').status]).toEqual([false, null, 'failure']);
     });
 
+    it.each(['refused', 'stopped'] as const)('nobody is lost along a chain: given up by the first, %s in the second, reached by the third, once', async (what) => {
+      await people(4);
+      const id = await started(4);
+      const [x, y, ...others] = await messagesOf(h.ctx, c.id);
+      await provider.happens(provider.event('failed', x!.id), provider.event('failed', y!.id), ...others.map((one) => provider.event('delivered', one.id)));
+      const b = (await follow(id, 'not_received')).json().id;
+      await c.ok('PATCH', `/campaigns/${b}`, { revision: 0, plan: byHand(50) });
+      await send(b, 2);
+      await drainSendings(h.ctx);
+      const last = (await messagesOf(h.ctx, c.id)).find(({ sendingId, place }) => sendingId === b && place === 2)!;
+      await release(b, 1);
+      if (what === 'refused') {
+        refusing(last.address!);
+        await release(b, 1);
+        fake.answer = () => undefined;
+      } else await over(b);
+      const third = await followed(b, what === 'refused' ? 'not_received' : 'not_released');
+      const again = await followed(id, 'not_received');
+      expect([await reach(third), await reach(again)]).toEqual([1, 0]);
+      // Once what the first one did of them has expired, only that it was accepted is known, and they are left alone.
+      const first = (await messagesOf(h.ctx, c.id)).find(({ sendingId, address }) => sendingId === id && address === last.address)!;
+      await h.ctx.db.delete(emailMessages).where(eq(emailMessages.id, first.id));
+      expect(await reach(third)).toBe(0);
+      await h.ctx.db.insert(emailMessages).values(first);
+      await send(third, 1);
+      await c.leave();
+      expect(got().filter((address) => address === last.address)).toHaveLength(2);
+      expect(await reach(await followed(b, 'not_received'))).toBe(0);
+    });
+
     it('drawn and then held, it is updated: those it was drawn for are its own to draw again', async () => {
       const { id } = await leaves();
       const one = (await follow(id, 'not_released')).json().id;
@@ -420,6 +450,23 @@ describe('follow-ups and retries', () => {
       await c.ok('POST', `/sendings/${id}/resume`, {});
       await deliver(h.ctx);
       expect([got(), await stateCounts(h.ctx, c.id)]).toEqual([[], { delivered: 1, pending: 1 }]);
+    });
+
+    it('proved delivered after a stop canceled its second attempt, it was delivered, and no follow-up writes to them', async () => {
+      await people(2);
+      const id = await started(2, { plan: byHand(50) });
+      await release(id, 1);
+      const [one] = (await messagesOf(h.ctx, c.id)).filter(({ state }) => state === 'accepted');
+      await provider.happens(provider.event('failed', one!.id));
+      await c.ok('POST', `/sendings/${id}/pause`, {});
+      await retry(id, { confirmRecipientCount: 1 });
+      await over(id);
+      expect(await stateCounts(h.ctx, c.id)).toEqual({ canceled: 2 });
+      await provider.happens(provider.event('delivered', one!.id));
+      expect(await stateCounts(h.ctx, c.id)).toEqual({ canceled: 1, delivered: 1 });
+      expect([await reach(await followed(id, 'not_released')), await reach(await followed(id, 'not_received'))]).toEqual([1, 0]);
+      const { counted, truth } = await countersAndTruth(h.ctx, c.id);
+      expect(counted).toEqual(truth);
     });
 
     it('two people press it, and each message goes once more', async () => {
