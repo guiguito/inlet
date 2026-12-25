@@ -175,6 +175,8 @@ function Sidebar({ user, projectId, onSearch }: { user: CurrentUser; projectId: 
     mutationFn: () => api.signOut(),
     onSuccess: () => {
       queryClient.clear();
+      // What was being written to somebody is this member's, and the next one may sit at the same tab.
+      sessionStorage.clear();
       window.location.assign('/sign-in');
     },
   });

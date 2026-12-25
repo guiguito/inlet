@@ -15,6 +15,8 @@ const withGaps = (text: string): ReactNode[] =>
     ),
   );
 
+const wordsOf = (nodes: ReplyInline[]): string => nodes.map((node) => ('text' in node ? node.text : wordsOf(node.children))).join('');
+
 const inline = (nodes: ReplyInline[]): ReactNode[] =>
   nodes.map((node, index) => {
     switch (node.type) {
@@ -32,22 +34,28 @@ const inline = (nodes: ReplyInline[]): ReactNode[] =>
         return <em key={index}>{inline(node.children)}</em>;
       case 'link':
         return (
-          <a key={index} href={node.href} target="_blank" rel="noopener noreferrer" className="underline underline-offset-4">
-            {inline(node.children)}
-          </a>
+          <span key={index}>
+            <a href={node.href} target="_blank" rel="noopener noreferrer" className="underline underline-offset-4">
+              {inline(node.children)}
+            </a>
+            {wordsOf(node.children) === node.href ? null : <span className="break-all font-mono text-xs text-muted-foreground"> ({node.href})</span>}
+          </span>
         );
     }
   });
 
-/** A reply or a note as it is shown (SU-081): nodes, never HTML, so what anybody wrote stays text. */
+/**
+ * A reply or a note as it is shown (SU-081): nodes, never HTML, so what anybody wrote stays text. A link always says
+ * where it leads: a key may have written it, after reading what a stranger wrote.
+ */
 export function ReplyMarkdown({ markdown }: { markdown: string }) {
   return (
     <div className="space-y-3 whitespace-pre-wrap break-words text-sm leading-relaxed">
       {parseReply(markdown).map((block, index) => {
-        if (block.type === 'paragraph') return <p key={index}>{inline(block.children)}</p>;
+        if (block.type === 'paragraph') return <p key={index} dir="auto">{inline(block.children)}</p>;
         if (block.type === 'quote')
           return (
-            <blockquote key={index} className="border-l-2 pl-3 text-muted-foreground">
+            <blockquote key={index} dir="auto" className="border-s-2 ps-3 text-muted-foreground">
               {inline(block.children)}
             </blockquote>
           );
@@ -59,7 +67,7 @@ export function ReplyMarkdown({ markdown }: { markdown: string }) {
           );
         const List = block.ordered ? 'ol' : 'ul';
         return (
-          <List key={index} className={block.ordered ? 'list-decimal space-y-1 pl-5' : 'list-disc space-y-1 pl-5'}>
+          <List key={index} dir="auto" className={block.ordered ? 'list-decimal space-y-1 ps-5' : 'list-disc space-y-1 ps-5'}>
             {block.items.map((item, at) => (
               <li key={at}>{inline(item)}</li>
             ))}

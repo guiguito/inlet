@@ -111,7 +111,7 @@ Recorded in `docs/DECISIONS.md` section 38 by the task that carries them out. An
 | 17 | SDK: the core | 6, 7 | Built |
 | 18 | SDK: the runtimes | 17 | Built |
 | 19 | Interface: database, Settings, Channels | 2, 3, 12, 18 | Built |
-| 20 | Interface: the inbox | 11, 12, 13, 19 | |
+| 20 | Interface: the inbox | 11, 12, 13, 19 | Built |
 | 21 | Verification of stage A | all | |
 | **B** | **Context and links** | A | |
 | B1 | Context panel: other conversations, crash groups, submissions, profile, contact, received configuration (SU-100 to SU-103) | | |
@@ -841,9 +841,9 @@ Read `apps/web/DESIGN.md` first. The pattern is `pages/config-database.tsx`.
 
 What the PRD fixes and the eye must check: who receives the reply is said before anything is written ("Ana, in the app", "They will see this when they next open the app"); Send, Send and solve, and Note are three buttons; notes, messages and replies differ by side, label and colour; "User ID claimed, not verified" stands beside a claimed ID; an empty inbox leads to Channels; an inbox with nothing to answer says "Nothing waits for you."; merging and deleting say what cannot be undone. Keys: `j` and `k` next and previous, `r` reply, `n` note, `a` assign to me, `z` snooze, `e` solve, `/` search, `;` saved reply, `?` the list; none while a field has the focus. The view, filters and open conversation are in the address.
 
-- [ ] **Step 1: Write the failing tests,** in a real browser with a client writing through the API: journey 5.2 without the crash link, from the first message to Solved; a message that arrives is shown within 5 seconds without moving what the reader is typing; Send shows "Taking it back" for ten seconds, and taking it back puts the text in the box; two signed-in members see each other, and the second to send sees the new entry above their kept text; a draft survives a reload; a proposal is used, edited and discarded; a saved reply with a gap cannot be sent; twelve conversations are selected and tagged; `<img src=x onerror=…>` written by a person is shown as text; everything works by keyboard alone and at 390 pixels; new entries are in a polite live region.
-- [ ] **Step 2: Run it.** Expected: FAIL. **Step 3: Implement** with `refetchInterval: 4_000` while the page is visible. **Step 4: Run it.** Expected: PASS. Look at screenshots in both themes and both widths.
-- [ ] **Step 5: Commit** `The inbox`.
+- [x] **Step 1: Write the failing tests,** in a real browser with a client writing through the API: journey 5.2 without the crash link, from the first message to Solved; a message that arrives is shown within 5 seconds without moving what the reader is typing; Send shows "Taking it back" for ten seconds, and taking it back puts the text in the box; two signed-in members see each other, and the second to send sees the new entry above their kept text; a draft survives a reload; a proposal is used, edited and discarded; a saved reply with a gap cannot be sent; twelve conversations are selected and tagged; `<img src=x onerror=…>` written by a person is shown as text; everything works by keyboard alone and at 390 pixels; new entries are in a polite live region.
+- [x] **Step 2: Run it.** Expected: FAIL. **Step 3: Implement** with `refetchInterval: 4_000` while the page is visible. **Step 4: Run it.** Expected: PASS. Look at screenshots in both themes and both widths.
+- [x] **Step 5: Commit** `The inbox`.
 
 ### Task 21: Verification of stage A
 
@@ -982,11 +982,15 @@ What later stages stand on. Each task adds what it leaves: modules, functions, t
 - Another type listed only where it is used is a `ListingGate` in `app.ts`. Release 11 adds prompts of Email: those with `email` or `newsletter` in their name follow its gate, others need it to know them.
 - For Task 21: `docs/MCP.md` has the support tools; `docs/API.md` lacks `POST …/export`.
 - `details` of `conversation_changed` has `before`: not null when more was written than the 50 entries it holds. The interface shows it, and reads them before it sends (Task 20).
-- **The interface (Task 19, DECISIONS 38.19).** `components/support/inbox.tsx` is a reading minimum for Task 20 to replace. It keeps what the addresses of Slack and the tests stand on: `view`, `conversation` (an ID or a number), "Nothing waits for you.", the empty
-  inbox that leads to Channels, and `ExportMenu` (whole inbox, one person), which has no filter yet: `api.supportExportHref` takes the view.
+- **The interface (Task 19, DECISIONS 38.19).** Slack and the tests stand on the parameters `view` and `conversation` (an ID or a number) of the inbox, on "Nothing waits for you." and on the empty inbox that leads to Channels.
 - The inbox asks again every 4 seconds while the page is seen (`refetchInterval`), for the list and for the open conversation. Task 20 keeps that: Channels and the empty inbox promise a first message within seconds.
 - `ReplyMarkdown` shows a reply or a note, and marks the gaps of a saved reply. `support/parts.tsx` has the words of states and views, `TagDot`, `canEdit`, `useCursors`. `useAct`, `useEdits`, `Field`, `Pager`, `usePlace` and `ViewHeader` are `email/parts.tsx`'s, imported as they are.
-- `SupportConversationRow`, `SupportConversation` and `SupportEntry` of `api.ts` type only what is shown so far: Task 20 adds the rest of `conversationRowSchema` and `conversationViewSchema`.
 - What `conversation_changed` holds is in `error.holds`, not in `error.details`.
 - Whatever changes how many wait invalidates `['support-waiting', databaseId]`; a block, `['support-blocks', databaseId]`; a tag, `['support-tags', databaseId]`.
 - Settings, Blocked says "You block somebody from one of their conversations", which Task 20 makes true.
+- **The inbox (Task 20, DECISIONS 38.20).** `lib/support-inbox.ts` has its types and calls (`inboxApi`). `inbox.tsx` holds the address, the list and the selection; `conversation.tsx` the open one; `use-conversation.ts` the polled cache, to which earlier entries are joined, and `useStill`.
+- Whatever is drawn in the timeline has a `data-still`, or it is not kept in place; an entry has a `data-position`, or it is never seen. Whatever comes by itself above the timeline or around the box has a place kept for it.
+- Change the cache of the open conversation with `editConversation` only for what was just done: it drops the read under way. What is written and not sent goes through `drafts.ts`, whose functions all take the conversation it is of.
+- Stage B adds the rest of the context to `requester-panel.tsx`, and the crash group to `snooze-menu.tsx`. Stage C: who receives a reply and how is `isReachable` and one paragraph of `reply-box.tsx`; the channel in `filters-dialog.tsx`; an address and a domain in `blockOf` of `conversation-dialogs.tsx`. Stage D: Late in `conversation-list.tsx`.
+- `e2e/ui/support-helpers.ts` has `person` (somebody at their application), `memberPage` and `unreadable`, for Task 21.
+- No route answers `support_databases.held_deleted`, which Task 8 wanted shown with Filtered.

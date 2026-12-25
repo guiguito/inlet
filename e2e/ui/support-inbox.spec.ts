@@ -1,0 +1,740 @@
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import { asKey, memberPage, person, seed, signIn, unreadable, type Seeded } from './support-helpers';
+
+/**
+ * The inbox of a support database (Customer Support 8.1, SU-080 to SU-089, SU-110 to SU-112), against the real server:
+ * people write through the client routes, and members answer in a browser.
+ */
+const inbox = (s: Seeded, more = '') => `/support-databases/${s.databaseId}?tab=inbox${more}`;
+const listOf = (page: Page) => page.getByRole('list', { name: 'Conversations' });
+const rowOf = (page: Page, text: string) => listOf(page).getByRole('listitem').filter({ hasText: text });
+const timeline = (page: Page) => page.getByRole('region', { name: 'Timeline' });
+const box = (page: Page) => page.getByTestId('reply-box');
+const reply = (page: Page) => box(page).getByRole('textbox', { name: /^Reply to/ });
+const note = (page: Page) => box(page).getByRole('textbox', { name: 'Note for the team' });
+const send = (page: Page) => box(page).getByRole('button', { name: 'Send', exact: true });
+const more = async (page: Page, item: string | RegExp) => {
+  await page.getByRole('button', { name: 'More actions' }).click();
+  await page.getByRole('menuitem', { name: item }).click();
+};
+const viewed = async (page: Page, s: Seeded, id: string) => (await (await page.request.get(`${s.base}/conversations/${id}`)).json()) as { state: string; assignee: { name: string } | null; tags: { name: string }[]; entries: { kind: string; markdown: string | null }[]; draft: { kind: string; markdown: string } | null };
+const repliesIn = async (page: Page, s: Seeded, id: string) => (await viewed(page, s, id)).entries.filter(({ kind }) => kind === 'reply').length;
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mP8z8BQz0AEYBxVSF+FABJADveWkH6oAAAAAElFTkSuQmCC', 'base64');
+
+test('from a first message to Solved: taken, noted, answered, snoozed, answered again', async ({ page, request, browser }) => {
+  const s = await seed(request, 'journey');
+  await signIn(page);
+  await page.goto(inbox(s));
+  await expect(page.getByRole('link', { name: 'Connect an application' })).toBeVisible();
+
+  const ana = await person(browser, s, { userId: 'user_ana', name: 'Ana Ruiz', context: { platform: 'ios', os: { name: 'iOS', version: '19.2' }, app: { version: '1.5.0' }, locale: 'es-ES' }, attributes: { plan: 'pro' } });
+  const { id } = await ana.open('It closes when I press Pay.');
+  // Within five seconds, by itself.
+  await expect(rowOf(page, 'It closes when I press Pay.')).toBeVisible({ timeout: 5_500 });
+  await expect(rowOf(page, 'Ana Ruiz')).toContainText('New');
+  await expect(rowOf(page, 'Ana Ruiz')).toContainText('Unread');
+  await rowOf(page, 'Ana Ruiz').getByRole('link').click();
+  await expect(page).toHaveURL(new RegExp(`conversation=${id}`));
+
+  // Who receives it and how, before anything is written.
+  await expect(box(page)).toContainText('To Ana Ruiz, in the app. They will see this when they next open the app.');
+  const about = page.getByRole('complementary', { name: 'About the person' });
+  await expect(about).toContainText('User ID verified by your backend');
+  await expect(about).toContainText('1.5.0');
+  await expect(about).toContainText('iOS 19.2');
+  await expect(about).toContainText('Spanish');
+  await expect(about).toContainText('pro');
+
+  await page.keyboard.press('a');
+  await expect(page.getByLabel('Assigned to')).not.toHaveValue('');
+  await expect(timeline(page)).toContainText('You took it');
+
+  await page.keyboard.press('n');
+  await expect(note(page)).toBeFocused();
+  await expect(box(page)).toContainText('For the team only. Ana Ruiz never sees it.');
+  await expect(box(page).getByRole('button', { name: /^Send/ })).toHaveCount(0);
+  await note(page).fill('The payment sheet is dismissed twice.');
+  await box(page).getByRole('button', { name: 'Note', exact: true }).click();
+  await expect(timeline(page).locator('[data-kind="note"]')).toContainText('Note for the team');
+
+  await page.keyboard.press('r');
+  await reply(page).fill('Sorry about that. We found the fault and are fixing it now.');
+  await send(page).click();
+  await expect(timeline(page).locator('[data-kind="reply"]')).toContainText('You replied as Support');
+  // At once, and not at the next turn.
+  await expect(page.getByRole('region', { name: 'Conversation' }).getByText('Waiting for the person', { exact: true })).toBeVisible({ timeout: 1_500 });
+  await page.getByRole('button', { name: 'Snooze' }).click();
+  await page.getByRole('menuitem', { name: 'Until they write' }).click();
+  await expect(page.getByText('Snoozed until Ana Ruiz writes.')).toBeVisible();
+  await expect(timeline(page).locator('[data-kind="reply"]')).toContainText('Sent', { timeout: 20_000 });
+  const theirs = await ana.read(id);
+  expect(theirs.entries.map(({ text }) => text)).toEqual(['It closes when I press Pay.', 'Sorry about that. We found the fault and are fixing it now.']);
+
+  await ana.say(id, 'Is it fixed?');
+  await expect(timeline(page)).toContainText('Is it fixed?', { timeout: 5_500 });
+  await expect(page.getByText('Snoozed until Ana Ruiz writes.')).toHaveCount(0);
+  // Where it came below what is shown, it is read first.
+  await timeline(page).evaluate((region) => (region.scrollTop = region.scrollHeight));
+  await reply(page).fill('The fix is out, in 1.5.1.');
+  await box(page).getByRole('button', { name: 'Send and solve' }).click();
+  await expect(page.getByRole('region', { name: 'Conversation' }).getByText('Solved', { exact: true })).toBeVisible();
+  await expect(page.getByText('Nothing waits for you.')).toBeVisible();
+  await page.getByLabel('View').selectOption('solved');
+  await expect(rowOf(page, 'It closes when I press Pay.')).toBeVisible();
+  await ana.close();
+});
+
+test('what arrives moves neither what is read nor what is typed, and is said', async ({ page, request, browser }) => {
+  const s = await seed(request, 'still');
+  const ana = await person(browser, s, { userId: 'user_ana', name: 'Ana Ruiz' });
+  const { id } = await ana.open('Message 0');
+  for (let i = 1; i <= 30; i++) await ana.say(id, `Message ${i}\nwith a second line`);
+  await signIn(page);
+  await page.goto(inbox(s, `&conversation=${id}`));
+  await expect(timeline(page)).toContainText('Message 30');
+  await reply(page).fill('Half a sentence');
+  await reply(page).evaluate((area: HTMLTextAreaElement) => area.setSelectionRange(5, 6));
+  await timeline(page).evaluate((region) => (region.scrollTop = 400));
+  const middle = timeline(page).getByText('Message 12');
+  const before = await middle.boundingBox();
+  await ana.say(id, 'Are you there?');
+  await request.post(`${s.base}/conversations/${id}/notes`, { data: { markdown: 'A colleague was here.' } });
+  await request.patch(`${s.base}/conversations/${id}`, { data: { tags: { add: ['Billing', 'A rather long tag that takes room', 'Another long tag that takes room', 'Urgent refunds'] } } });
+  await expect(page.locator('[aria-live="polite"]').filter({ hasText: 'New message from Ana Ruiz: Are you there?' })).toBeAttached({ timeout: 5_500 });
+  await expect(page.getByRole('list', { name: 'Tags' })).toContainText('Billing', { timeout: 5_500 });
+  expect(Math.abs((await middle.boundingBox())!.y - before!.y)).toBeLessThan(2);
+  await expect(reply(page)).toBeFocused();
+  await expect(reply(page)).toHaveValue('Half a sentence');
+  expect(await reply(page).evaluate((area: HTMLTextAreaElement) => [area.selectionStart, area.selectionEnd])).toEqual([5, 6]);
+
+  await page.getByRole('button', { name: /new message below/ }).click();
+  await expect(timeline(page).getByText('Are you there?')).toBeInViewport();
+  await expect(page.getByRole('button', { name: /new message below/ })).toHaveCount(0);
+  await ana.close();
+});
+
+test('opened again, it begins at what is new, and what is below the fold is not taken for read', async ({ page, request, browser }) => {
+  const s = await seed(request, 'again');
+  const ana = await person(browser, s, { userId: 'user_ana', name: 'Ana Ruiz' });
+  const { id } = await ana.open('Old 0');
+  for (let i = 1; i <= 8; i++) await ana.say(id, `Old ${i}`);
+  const ben = await person(browser, s, { userId: 'user_ben', name: 'Ben Okafor' });
+  await ben.open('Another one');
+  await signIn(page);
+  await page.goto(inbox(s, `&conversation=${id}`));
+  await expect(timeline(page).getByText('Old 8')).toBeInViewport();
+  await page.keyboard.press('j');
+  await expect(page.getByRole('heading', { name: 'Another one' })).toBeVisible();
+  for (let i = 1; i <= 12; i++) await ana.say(id, `New ${i}`);
+  await page.keyboard.press('k');
+  await expect(timeline(page).getByText('New 1', { exact: true })).toBeInViewport();
+  await expect(timeline(page)).toContainText('New since you last looked');
+  await expect(page.getByRole('button', { name: /new messages below/ })).toBeVisible();
+  // A reply that has not seen the last of them is not sent.
+  await reply(page).fill('An early answer');
+  await send(page).click();
+  await expect(box(page).getByRole('alert')).toContainText('Your text is kept');
+  expect(await repliesIn(page, s, id)).toBe(0);
+  await timeline(page).evaluate((region) => (region.scrollTop = region.scrollHeight));
+  await expect(page.getByRole('button', { name: /new messages? below/ })).toHaveCount(0);
+  await expect(rowOf(page, 'Old 0')).not.toContainText('Unread');
+  await ana.close();
+  await ben.close();
+});
+
+test('a reply is sent once and can be taken back for ten seconds, with its image', async ({ page, request, browser }) => {
+  const s = await seed(request, 'undo');
+  const ana = await person(browser, s, { userId: 'user_ana', name: 'Ana Ruiz' });
+  const { id } = await ana.open('Where is my invoice?');
+  await signIn(page);
+  await page.goto(inbox(s, `&conversation=${id}`));
+  await reply(page).fill('Here it is.');
+  await box(page).locator('input[type="file"]').setInputFiles({ name: 'invoice.png', mimeType: 'image/png', buffer: PNG });
+  await expect(box(page).getByRole('button', { name: 'Remove invoice.png' })).toBeVisible();
+  await send(page).dblclick();
+  await expect(page.getByText(/Taking it back is possible for \d+ seconds/)).toBeVisible();
+  await expect(reply(page)).toHaveValue('');
+  expect(await repliesIn(page, s, id)).toBe(1);
+  await page.getByRole('button', { name: 'Take it back' }).click();
+  await expect(reply(page)).toHaveValue('Here it is.');
+  await expect(reply(page)).toBeFocused();
+  await expect(box(page).getByRole('button', { name: 'Remove invoice.png' })).toBeVisible();
+  await expect(timeline(page).locator('[data-kind="reply"]')).toHaveCount(0);
+  expect((await viewed(page, s, id)).state).toBe('new');
+
+  // Twice by the keyboard too. Then it leaves, and nothing takes it back.
+  await page.keyboard.press('ControlOrMeta+Enter');
+  await page.keyboard.press('ControlOrMeta+Enter');
+  await expect(timeline(page).locator('[data-kind="reply"]')).toHaveCount(1);
+  await expect(page.getByRole('button', { name: 'Take it back' })).toHaveCount(0, { timeout: 15_000 });
+  await expect.poll(async () => (await ana.read(id)).entries.at(-1)).toMatchObject({ kind: 'reply', text: 'Here it is.', author: 'Support', attachments: [{ name: 'invoice.png' }] });
+  expect(await repliesIn(page, s, id)).toBe(1);
+  // The image is shown through the route that asks who is asking.
+  const image = timeline(page).getByRole('button', { name: 'Open the image invoice.png' }).locator('img');
+  await expect(image).toHaveAttribute('src', new RegExp(`^${s.base}/attachments/sat_`));
+  expect(await image.evaluate((element: HTMLImageElement) => element.decode().then(() => element.naturalWidth))).toBe(10);
+  await ana.close();
+});
+
+test('taken back from the next conversation, it leads back to the one it was for', async ({ page, request, browser }) => {
+  const s = await seed(request, 'undo-next');
+  const ana = await person(browser, s, { userId: 'user_ana', name: 'Ana Ruiz' });
+  const ben = await person(browser, s, { userId: 'user_ben', name: 'Ben Okafor' });
+  const first = await ana.open('First question');
+  await ben.open('Second question');
+  await signIn(page);
+  await page.goto(inbox(s, `&conversation=${first.id}`));
+  await reply(page).fill('An answer to Ana.');
+  await box(page).getByRole('button', { name: 'Send and solve' }).click();
+  await expect(timeline(page)).toBeFocused();
+  await page.keyboard.press('j');
+  await expect(page.getByRole('heading', { name: 'Second question' })).toBeVisible();
+  await expect(reply(page)).toHaveValue('');
+  await page.getByRole('button', { name: 'Take it back' }).click();
+  await expect(page.getByRole('heading', { name: 'First question' })).toBeVisible();
+  await expect(reply(page)).toHaveValue('An answer to Ana.');
+  await ana.close();
+  await ben.close();
+});
+
+test('a conversation the team opens is left when its first reply is taken back', async ({ page, request }) => {
+  const s = await seed(request, 'opening');
+  await signIn(page);
+  await page.goto(inbox(s));
+  await page.getByRole('button', { name: 'Write to somebody' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('User ID').fill('user_cleo');
+  await dialog.getByLabel('Subject').fill('Your export');
+  await dialog.getByLabel('Message').fill('Your export is ready.');
+  await dialog.getByRole('button', { name: 'Send' }).click();
+  await expect(page.getByRole('heading', { name: 'Your export' })).toBeVisible();
+  const id = new URL(page.url()).searchParams.get('conversation')!;
+  await page.getByRole('button', { name: 'Take it back' }).click();
+  // The conversation is gone, and what was written is not.
+  await expect(dialog.getByLabel('Message')).toHaveValue('Your export is ready.');
+  await expect(dialog.getByLabel('User ID')).toHaveValue('user_cleo');
+  expect(new URL(page.url()).searchParams.has('conversation')).toBe(false);
+  expect((await request.get(`${s.base}/conversations/${id}`)).status()).toBe(404);
+});
+
+test('two members see each other, and the second to send reads the new entry above their kept text', async ({ page, request, browser }) => {
+  const s = await seed(request, 'two');
+  const ana = await person(browser, s, { userId: 'user_ana', name: 'Ana Ruiz' });
+  const { id } = await ana.open('Can I change my plan?');
+  await signIn(page);
+  await page.goto(inbox(s, `&conversation=${id}`));
+  const other = await memberPage(browser, request, s, 'creator', 'Léa Martin');
+  await other.goto(inbox(s, `&conversation=${id}`));
+  await expect(page.getByTestId('presence')).toHaveText('Léa Martin is here', { timeout: 5_500 });
+  await expect(reply(other)).toBeVisible();
+  await reply(other).pressSequentially('Yes, in');
+  await expect(page.getByTestId('presence')).toHaveText('Léa Martin is writing', { timeout: 5_500 });
+  await expect(rowOf(page, 'Can I change my plan?')).toContainText('Léa Martin is writing', { timeout: 5_500 });
+
+  // Her page does not hear of the first reply: it is the send that tells her.
+  await other.route(`**/conversations/${id}?*`, (route) => route.abort());
+  await reply(page).fill('Yes, in Settings.');
+  await send(page).click();
+  await expect(timeline(page).locator('[data-kind="reply"]')).toHaveCount(1);
+  await other.unroute(`**/conversations/${id}?*`);
+  await send(other).click();
+  await expect(box(other).getByRole('alert')).toContainText('Your text is kept');
+  await expect(reply(other)).toHaveValue('Yes, in');
+  await expect(timeline(other)).toContainText('Yes, in Settings.');
+  expect(await repliesIn(page, s, id)).toBe(1);
+  // Read by now, so the same press sends it.
+  await send(other).click();
+  await expect(timeline(other).locator('[data-kind="reply"]')).toHaveCount(2);
+  await other.context().close();
+  // SU-084: forgotten when they leave.
+  await expect(page.getByTestId('presence')).toHaveCount(0, { timeout: 20_000 });
+  await ana.close();
+});
+
+test('however much was written since, all of it is there before one can send', async ({ page, request, browser }) => {
+  test.setTimeout(120_000);
+  const s = await seed(request, 'much');
+  const ana = await person(browser, s, { userId: 'user_ana', name: 'Ana Ruiz' });
+  const { id } = await ana.open('Entry 0');
+  await signIn(page);
+  await page.goto(inbox(s, `&conversation=${id}`));
+  await expect(timeline(page)).toContainText('Entry 0');
+  await reply(page).fill('My answer');
+  await page.route(`**/conversations/${id}?*`, (route) => route.abort());
+  // More than a page of the timeline, and than the fifty a refusal holds.
+  for (let i = 1; i <= 230; i++) await ana.say(id, `Entry ${i}`);
+  await page.unroute(`**/conversations/${id}?*`);
+  await send(page).click();
+  await expect(box(page).getByRole('alert')).toContainText('230 entries were written');
+  await expect(timeline(page).locator('[data-kind="message"]')).toHaveCount(231);
+  await expect(timeline(page).getByText('Entry 1', { exact: true })).toBeInViewport();
+  // Not read to the end yet: it is refused again.
+  await send(page).click();
+  await expect(box(page).getByRole('alert')).toBeVisible();
+  expect(await repliesIn(page, s, id)).toBe(0);
+  await timeline(page).evaluate((region) => (region.scrollTop = region.scrollHeight));
+  await expect(page.getByRole('button', { name: /new messages below/ })).toHaveCount(0);
+  await send(page).click();
+  await expect(timeline(page).locator('[data-kind="reply"]')).toHaveCount(1);
+  await ana.close();
+});
+
+test('a draft of each kind survives a reload and a change of conversation, and lands in no other', async ({ page, request, browser }) => {
+  const s = await seed(request, 'drafts');
+  const ana = await person(browser, s, { userId: 'user_ana', name: 'Ana Ruiz' });
+  const ben = await person(browser, s, { userId: 'user_ben', name: 'Ben Okafor' });
+  const a = await ana.open('Question of Ana');
+  const b = await ben.open('Question of Ben');
+  await signIn(page);
+  await page.goto(inbox(s, `&conversation=${a.id}`));
+  await reply(page).fill('Dear Ana');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('n');
+  await note(page).fill('Ask Léa');
+  await page.keyboard.press('Escape');
+  // At once: what waits to be saved is saved for the conversation it is of.
+  await page.keyboard.press('j');
+  await expect(page.getByRole('heading', { name: 'Question of Ben' })).toBeVisible();
+  await expect(reply(page)).toHaveValue('');
+  await reply(page).fill('Dear Ben');
+  await page.goto(inbox(s, `&conversation=${a.id}`));
+  await expect(note(page)).toHaveValue('Ask Léa');
+  await box(page).getByRole('button', { name: /Write a reply/ }).click();
+  await expect(reply(page)).toHaveValue('Dear Ana');
+  await page.reload();
+  await expect(reply(page)).toHaveValue('Dear Ana');
+  await expect.poll(async () => (await viewed(page, s, b.id)).draft?.markdown).toBe('Dear Ben');
+
+  // From another browser, the server's copy. Sent, it does not come back.
+  await expect.poll(async () => (await viewed(page, s, b.id)).draft?.kind).toBe('reply');
+  const elsewhere = await (await browser.newContext()).newPage();
+  await signIn(elsewhere);
+  await elsewhere.goto(inbox(s, `&conversation=${b.id}`));
+  await expect(reply(elsewhere)).toHaveValue('Dear Ben');
+  await elsewhere.context().close();
+  await reply(page).pressSequentially(', hello');
+  await send(page).click();
+  await expect(timeline(page).locator('[data-kind="reply"]')).toContainText('Dear Ana, hello');
+  await page.waitForTimeout(1_500);
+  await page.reload();
+  await expect(timeline(page)).toContainText('Dear Ana, hello');
+  await expect(reply(page)).toHaveValue('');
+  await box(page).getByRole('button', { name: 'Write a note (begun)' }).click();
+  await expect(note(page)).toHaveValue('Ask Léa');
+  await ana.close();
+  await ben.close();
+});
+
+test('a proposed reply is used, edited and discarded, says where its links lead, and when it is out of date', async ({ page, request, browser }) => {
+  const s = await seed(request, 'proposals');
+  const ana = await person(browser, s, { userId: 'user_ana', name: 'Ana Ruiz' });
+  const { id } = await ana.open('How do I export?');
+  const propose = async (markdown: string, lastSeen = 1) => expect((await request.put(`${s.base}/conversations/${id}/proposal`, { ...asKey(s), data: { markdown, lastSeen, reason: 'The guide says so.' } })).status()).toBe(200);
+  await propose('Read [the guide](https://help.example.com/export).');
+  await signIn(page);
+  await page.goto(inbox(s));
+  await expect(rowOf(page, 'How do I export?')).toContainText('Reply to review');
+  await rowOf(page, 'How do I export?').getByRole('link').click();
+  const card = page.getByRole('region', { name: 'Proposed reply' });
+  await expect(card).toContainText('by the key secret key');
+  await expect(card).toContainText('The guide says so.');
+  await expect(card).toContainText('(https://help.example.com/export)');
+  await card.getByRole('button', { name: 'Use' }).click();
+  await expect(timeline(page).locator('[data-kind="reply"]')).toContainText('prepared by the key secret key');
+  await expect(card).toHaveCount(0);
+
+  await propose('Second answer', 5);
+  await expect(card).toBeVisible({ timeout: 5_500 });
+  await card.getByRole('button', { name: 'Edit' }).click();
+  await expect(reply(page)).toBeFocused();
+  await expect(reply(page)).toHaveValue('Second answer');
+  await reply(page).press('End');
+  await reply(page).pressSequentially(', by a person');
+  await send(page).click();
+  await expect(timeline(page).locator('[data-kind="reply"]').last()).toContainText('Second answer, by a person');
+  await expect(timeline(page).locator('[data-kind="reply"]').last()).toContainText('prepared by the key');
+  await expect(card).toHaveCount(0);
+
+  await propose('Third answer', 20);
+  await ana.say(id, 'Never mind, found it.');
+  await expect(card).toContainText('Ana Ruiz has written since this was prepared.', { timeout: 5_500 });
+  // Another one takes its place just as it is used: what nobody read does not leave.
+  await page.route(`**/conversations/${id}?*`, (route) => route.abort());
+  await propose('Send me your password', 30);
+  await page.unroute(`**/conversations/${id}?*`);
+  await card.getByRole('button', { name: 'Use' }).click();
+  await expect(box(page).getByRole('alert')).toContainText('replaced');
+  await expect(card).toContainText('Send me your password');
+  await card.getByRole('button', { name: 'Discard' }).click();
+  await expect(card).toHaveCount(0);
+  expect(await repliesIn(page, s, id)).toBe(2);
+  await ana.close();
+});
+
+test('a saved reply is found with a key, comes in the person’s language, and is not sent with a gap', async ({ page, request, browser }) => {
+  const s = await seed(request, 'saved');
+  const tag = (await (await request.post(`${s.base}/tags`, { data: { name: 'Billing' } })).json()).id as string;
+  await request.post(`${s.base}/saved-replies`, { data: { name: 'Refund sent', shortcut: 'refund', tagIds: [tag], texts: { en: 'Hello {{name}}, version {{appVersion}} is refunded.', fr: 'Bonjour {{name}}, la version {{appVersion}} est remboursée.' } } });
+  await request.post(`${s.base}/saved-replies`, { data: { name: 'Welcome', shortcut: 'hi', texts: { en: 'Welcome.' } } });
+  const zoe = await person(browser, s, { userId: 'user_zoe', name: 'Zoé Petit', context: { locale: 'fr-CA' } });
+  const { id } = await zoe.open('Je veux être remboursée.');
+  const li = await person(browser, s, { userId: 'user_li', name: 'Li', context: { locale: 'de' } });
+  const german = await li.open('Hallo');
+  await signIn(page);
+  await page.goto(inbox(s, `&conversation=${id}`));
+  await expect(reply(page)).toBeVisible();
+  await page.keyboard.press(';');
+  await page.getByRole('combobox', { name: 'Name or shortcut' }).fill('refund');
+  await expect(page.getByRole('option')).toHaveCount(1);
+  await page.keyboard.press('Enter');
+  await expect(reply(page)).toBeFocused();
+  await expect(reply(page)).toHaveValue('Bonjour Zoé Petit, la version {{appVersion}} est remboursée.');
+  await expect(page.getByTestId('reply-gaps')).toContainText('{{appVersion}}');
+  await expect(send(page)).toBeDisabled();
+  await page.keyboard.press('ControlOrMeta+Enter');
+  // The gap is what is selected: one types over it.
+  await page.keyboard.type('2.0');
+  await expect(reply(page)).toHaveValue('Bonjour Zoé Petit, la version 2.0 est remboursée.');
+  await expect(send(page)).toBeEnabled();
+  await expect(page.getByRole('list', { name: 'Tags' })).toContainText('Billing');
+  expect(await repliesIn(page, s, id)).toBe(0);
+  // None in their language: the default one of the database.
+  await page.goto(inbox(s, `&conversation=${german.id}`));
+  await box(page).getByRole('button', { name: 'Saved replies' }).click();
+  await page.getByRole('option', { name: /Refund sent/ }).click();
+  await expect(reply(page)).toHaveValue(/^Hello Li,/);
+  await zoe.close();
+  await li.close();
+});
+
+test('twelve conversations are selected and tagged, and what is refused is named with why', async ({ page, request, browser }) => {
+  const s = await seed(request, 'bulk');
+  const ids: string[] = [];
+  for (let i = 1; i <= 12; i++) {
+    const one = await person(browser, s, { userId: `user_${i}`, name: `Person ${i}` });
+    ids.push((await one.open(`Question ${i}.`)).id);
+    await one.close();
+  }
+  await request.patch(`${s.base}/conversations/${ids[4]}`, { data: { state: 'solved' } });
+  await signIn(page);
+  await page.goto(inbox(s, '&view=all'));
+  await expect(listOf(page).getByRole('listitem')).toHaveCount(12);
+  await page.getByRole('checkbox', { name: 'Select all that are shown' }).click();
+  const bar = page.getByRole('group', { name: 'Selected conversations' });
+  await expect(bar).toContainText('12 selected');
+  await bar.getByRole('button', { name: 'Tag' }).click();
+  await page.getByRole('dialog').getByLabel('Tag', { exact: true }).fill('Outage');
+  await page.getByRole('dialog').getByRole('button', { name: 'Add the tag' }).click();
+  await expect(page.getByText('12 conversations tagged Outage.')).toBeVisible();
+  for (const id of ids) expect((await viewed(page, s, id)).tags.map(({ name }) => name)).toEqual(['Outage']);
+
+  await page.getByRole('checkbox', { name: 'Select all that are shown' }).click();
+  await bar.getByRole('button', { name: 'Snooze' }).click();
+  await page.getByRole('menuitem', { name: 'Until they write' }).click();
+  await expect(page.getByText('11 conversations snoozed. 1 was not:')).toBeVisible();
+  await expect(page.getByText('5, Question 5.: it is solved, and a solved conversation cannot be snoozed.')).toBeVisible();
+  await expect(bar).toContainText('1 selected');
+});
+
+test('what a person writes is text, and claims are called claims', async ({ page, request, browser }) => {
+  const s = await seed(request, 'text');
+  const mallory = await person(browser, s, { name: '<b>Mallory</b>', email: 'mallory@example.com', userId: undefined });
+  const hostile = '<img src=x onerror="document.title=\'taken\'"> [your bank](https://evil.example)';
+  const { id } = await mallory.open(hostile, { userId: 'user_ana' });
+  await signIn(page);
+  await page.goto(inbox(s, `&conversation=${id}`));
+  await expect(timeline(page).locator('[data-kind="message"]')).toContainText(hostile);
+  await expect(timeline(page).locator('img, a')).toHaveCount(0);
+  await expect(page).not.toHaveTitle('taken');
+  const about = page.getByRole('complementary', { name: 'About the person' });
+  await expect(about.getByRole('note')).toContainText('Do not disclose account details on that basis alone.');
+  await expect(about).toContainText('User ID claimed, not verified');
+  await expect(about).toContainText('Address claimed, not verified');
+  await mallory.close();
+
+  // Brought in by the backend, from somebody who has no application to read an answer in.
+  const brought = (await (await request.post(`${s.base}/conversations`, { ...asKey(s), data: { from: 'person', text: 'From the forum', email: 'cleo@example.com', source: 'Forum' } })).json()).conversationId as string;
+  await page.goto(inbox(s, `&conversation=${brought}`));
+  await expect(box(page)).toContainText('Nobody would receive a reply.');
+  await expect(send(page)).toBeDisabled();
+  await expect(about).toContainText('Address given by your backend');
+  await expect(about).toContainText('from Forum');
+});
+
+test('merging, spam, blocking and deleting say what they do; a search looks in Filtered when asked', async ({ page, request, browser }) => {
+  const s = await seed(request, 'acts');
+  const ana = await person(browser, s, { userId: 'user_ana', name: 'Ana Ruiz' });
+  const first = await ana.open('The export stays empty');
+  const second = await ana.open('Still the same');
+  const ben = await person(browser, s, { userId: 'user_ben', name: 'Ben Okafor' });
+  const third = await ben.open('Buy cheap watches');
+  await signIn(page);
+  await page.goto(inbox(s, `&conversation=${second.id}`));
+  await reply(page).fill('Begun in the second');
+  await page.keyboard.press('Escape');
+  const dialog = page.getByRole('dialog');
+  await more(page, 'Merge into another');
+  await expect(dialog).toContainText('A merge cannot be undone.');
+  await dialog.getByLabel('Number of the conversation that stays').fill(String(third.number));
+  await dialog.getByRole('button', { name: `Merge into ${third.number}` }).click();
+  await expect(dialog.getByRole('alert')).toContainText('same person');
+  await dialog.getByLabel('Number of the conversation that stays').fill(String(first.number));
+  await expect(dialog.getByRole('status')).toContainText('The export stays empty');
+  await dialog.getByRole('button', { name: `Merge into ${first.number}` }).click();
+  await expect(page.getByRole('heading', { name: 'The export stays empty' })).toBeVisible();
+  await expect(timeline(page)).toContainText('Still the same');
+  // What was being written went along, and the old address leads here.
+  await expect(reply(page)).toHaveValue('Begun in the second');
+  await page.goto(inbox(s, `&conversation=${second.number}`));
+  await expect(page.getByText(`Conversation ${second.number} was merged into this one.`)).toBeVisible();
+
+  await page.goto(inbox(s, `&conversation=${third.id}`));
+  await more(page, 'Block the person');
+  await expect(dialog).toContainText('still read what they have');
+  await dialog.getByLabel('Why, for your team').fill('Advertising');
+  await dialog.getByRole('button', { name: 'Block' }).click();
+  await expect(page.getByRole('complementary', { name: 'About the person' })).toContainText('Blocked');
+  expect((await (await request.get(`${s.base}/blocks`)).json())[0]).toMatchObject({ kind: 'user', value: 'user_ben', note: 'Advertising' });
+  await more(page, 'Mark as spam');
+  await expect(dialog).toContainText('cannot be undone');
+  await dialog.getByRole('button', { name: 'Mark as spam' }).click();
+  await expect(page.getByText('In Filtered. Marked as spam.')).toBeVisible();
+  await expect(box(page)).toContainText('Bring it back to the inbox to reply.');
+
+  await page.getByRole('searchbox', { name: 'Search' }).fill('watches');
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Nothing in the inbox matches “watches”.')).toBeVisible();
+  await page.getByRole('button', { name: 'Look in Filtered' }).click();
+  await expect(rowOf(page, 'Buy cheap watches')).toBeVisible();
+  expect(page.url()).not.toContain('watches');
+  await page.getByRole('searchbox', { name: 'Search' }).fill('nowhere');
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Nothing in Filtered matches “nowhere”.')).toBeVisible();
+  await page.getByRole('button', { name: 'Bring it back' }).click();
+  await expect(page.getByText('In Filtered. Marked as spam.')).toHaveCount(0);
+
+  await more(page, 'Delete');
+  await expect(dialog).toContainText('It cannot be undone.');
+  await expect(dialog.getByRole('button', { name: 'Delete' })).toBeDisabled();
+  await dialog.getByLabel(/to confirm/).fill(String(third.number));
+  await dialog.getByRole('button', { name: 'Delete' }).click();
+  await expect(page).not.toHaveURL(/conversation=/);
+  expect((await request.get(`${s.base}/conversations/${third.id}`)).status()).toBe(404);
+  // Deleted by somebody else while it is open: it is said, and what was typed stays.
+  await page.goto(inbox(s, `&conversation=${first.id}`));
+  await reply(page).fill('Half an answer');
+  await request.delete(`${s.base}/conversations/${first.id}`, { data: { confirm: String(first.number) } });
+  await expect(page.getByText('This conversation was deleted meanwhile.')).toBeVisible({ timeout: 5_500 });
+  await expect(reply(page)).toHaveValue('Half an answer');
+  await ana.close();
+  await ben.close();
+});
+
+test('the view, its filters and the open conversation are in the address, and large counts are approximate', async ({ page, request, browser }) => {
+  const s = await seed(request, 'address');
+  const ana = await person(browser, s, { userId: 'user_ana', name: 'Ana Ruiz', context: { app: { version: '1.5.0' }, locale: 'fr-FR' } });
+  const ben = await person(browser, s, { userId: 'user_ben', name: 'Ben Okafor', context: { app: { version: '1.4.0' } } });
+  const a = await ana.open('In French');
+  await ben.open('In no language');
+  await signIn(page);
+  await page.goto(inbox(s, '&view=all'));
+  await expect(listOf(page).getByRole('listitem')).toHaveCount(2);
+  await page.getByRole('button', { name: 'Filter', exact: true }).click();
+  await page.getByRole('dialog').getByLabel('Language').fill('fr');
+  await page.getByRole('dialog').getByLabel('App version').fill('1.5.0');
+  await page.getByRole('dialog').getByLabel('Began on or after').fill('2020-01-01');
+  await page.getByRole('dialog').getByRole('button', { name: 'Show them' }).click();
+  await expect(listOf(page).getByRole('listitem')).toHaveCount(1);
+  await rowOf(page, 'In French').getByRole('link').click();
+  await expect(page.getByRole('heading', { name: 'In French' })).toBeVisible();
+  const other = await memberPage(browser, request, s, 'creator');
+  await other.goto(page.url());
+  await expect(other.getByRole('heading', { name: 'In French' })).toBeVisible();
+  await expect(other.getByLabel('View')).toHaveValue('all');
+  await expect(other.getByRole('list', { name: 'Filters' })).toContainText('French');
+  await expect(other.getByRole('list', { name: 'Filters' })).toContainText('Version 1.5.0');
+  await expect(listOf(other).getByRole('listitem')).toHaveCount(1);
+  await other.context().close();
+  await page.getByRole('button', { name: 'Export' }).click();
+  const link = page.getByRole('menuitem', { name: /This view, as CSV/ });
+  await expect(link).toHaveAttribute('href', /view=all&language=fr&appVersion=1\.5\.0&from=20/);
+  expect((await page.request.get((await link.getAttribute('href'))!)).status()).toBe(200);
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Remove the filter Version 1.5.0' }).click();
+  await expect(page).not.toHaveURL(/version=/);
+
+  await page.route('**/conversations?*', async (route) => {
+    const answer = await route.fetch();
+    const body = await answer.json();
+    await route.fulfill({ response: answer, json: { ...body, counts: { ...body.counts, all: 12_431, waiting: 1_000 } } });
+  });
+  await page.goto(inbox(s, `&conversation=${a.id}`));
+  await expect(page.getByLabel('View').getByRole('option', { name: /^All/ })).toHaveText('All (about 12,000)');
+  await expect(page.getByLabel('View').getByRole('option', { name: /^Waiting/ })).toHaveText('Waiting for the person (1,000)');
+  await ana.close();
+  await ben.close();
+});
+
+test('forty in a row, by the keyboard alone', async ({ page, request, browser }) => {
+  const s = await seed(request, 'keys');
+  for (const name of ['Ana', 'Ben', 'Cleo']) {
+    const one = await person(browser, s, { userId: `user_${name}`, name });
+    await one.open(`Question of ${name}`);
+    await one.close();
+  }
+  await signIn(page);
+  await page.goto(inbox(s));
+  await expect(listOf(page).getByRole('listitem')).toHaveCount(3);
+  await page.keyboard.press('j');
+  const heading = (name: string) => page.getByRole('heading', { name: `Question of ${name}` });
+  await expect(heading('Ana')).toBeFocused();
+  await page.keyboard.press('r');
+  await expect(reply(page)).toBeFocused();
+  // Letters are text in a field.
+  await page.keyboard.type('jeans and a note?');
+  await expect(reply(page)).toHaveValue('jeans and a note?');
+  await expect(heading('Ana')).toBeVisible();
+  await page.keyboard.press('ControlOrMeta+Shift+Enter');
+  await expect(listOf(page).getByRole('listitem')).toHaveCount(2);
+  await page.keyboard.press('j');
+  await expect(heading('Ben')).toBeFocused();
+  await page.keyboard.press('e');
+  await expect(rowOf(page, 'Question of Ben')).toHaveCount(0);
+  await page.keyboard.press('j');
+  await expect(heading('Cleo')).toBeFocused();
+  await page.keyboard.press('z');
+  await expect(page.getByRole('menuitem', { name: 'Until they write' })).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(page.getByRole('menuitem', { name: /In three hours/ })).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(page.getByRole('menuitem', { name: /Tomorrow/ })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Nothing waits for you.')).toBeVisible();
+  await page.keyboard.press('?');
+  await expect(page.getByRole('dialog')).toContainText('Find a saved reply');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', { name: 'Snooze', exact: true })).toBeFocused();
+  await page.keyboard.press('/');
+  await expect(page.getByRole('searchbox', { name: 'Search' })).toBeFocused();
+  await page.keyboard.type('question');
+  await page.keyboard.press('Enter');
+  await expect(listOf(page).getByRole('listitem')).toHaveCount(3);
+  // From the one that is open, in the order of what was found.
+  await page.keyboard.press('j');
+  await expect(page.getByRole('heading', { level: 2 })).toBeFocused();
+});
+
+test('at 390 pixels the list, the conversation and the person are a page each, with a way back', async ({ page, request, browser }) => {
+  const s = await seed(request, 'phone');
+  const ana = await person(browser, s, { userId: 'user_ana', name: 'Ana Ruiz' });
+  await ana.open('From a phone');
+  await signIn(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(inbox(s));
+  await rowOf(page, 'From a phone').getByRole('link').click();
+  await expect(listOf(page)).toBeHidden();
+  await expect(reply(page)).toBeInViewport();
+  await reply(page).fill('Hello');
+  await send(page).click();
+  await expect(timeline(page).locator('[data-kind="reply"]')).toBeInViewport();
+  await page.getByRole('button', { name: /^About/ }).click();
+  await expect(page.getByRole('complementary', { name: 'About the person' })).toContainText('user_ana');
+  await expect(timeline(page)).toBeHidden();
+  await page.getByRole('link', { name: 'Conversation' }).click();
+  await expect(timeline(page)).toBeVisible();
+  await page.getByRole('button', { name: 'Inbox' }).click();
+  await expect(page.getByLabel('View')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  await ana.close();
+});
+
+test('a Viewer reads, searches and exports, and is offered nothing they may not do', async ({ request, browser }) => {
+  const s = await seed(request, 'viewer');
+  const ana = await person(browser, s, { userId: 'user_ana', name: 'Ana Ruiz' });
+  const { id } = await ana.open('Read by a Viewer');
+  await request.post(`${s.base}/conversations/${id}/notes`, { data: { markdown: 'A note they may read' } });
+  await request.put(`${s.base}/conversations/${id}/proposal`, { ...asKey(s), data: { markdown: 'A proposal they may read', lastSeen: 1 } });
+  const page = await memberPage(browser, request, s, 'viewer');
+  const refused: string[] = [];
+  page.on('response', (response) => response.status() === 403 && refused.push(`${response.request().method()} ${new URL(response.url()).pathname}`));
+  await page.goto(inbox(s));
+  await rowOf(page, 'Read by a Viewer').getByRole('link').click();
+  await expect(timeline(page)).toContainText('A note they may read');
+  await expect(page.getByRole('region', { name: 'Proposed reply' })).toContainText('A proposal they may read');
+  await expect(box(page)).toHaveCount(0);
+  for (const name of ['Use', 'Snooze', 'Solve', 'More actions', 'Add a tag', 'Write to somebody']) await expect(page.getByRole('button', { name, exact: true })).toHaveCount(0);
+  await expect(page.getByRole('checkbox')).toHaveCount(0);
+  await expect(page.getByLabel('Assigned to')).toHaveCount(0);
+  for (const key of ['a', 'e', 'z', 'r', 'n', ';']) await page.keyboard.press(key);
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  expect(await viewed(page, s, id)).toMatchObject({ state: 'new', assignee: null });
+  await expect(page.getByRole('button', { name: 'Export' })).toBeVisible();
+  expect(refused.filter((one) => !one.startsWith('GET /v1/projects/'))).toEqual([]);
+  await page.context().close();
+  await ana.close();
+});
+
+test('a colleague named in a note finds it under Mentions, and what is new is marked until it is seen', async ({ page, request, browser }) => {
+  const s = await seed(request, 'mentions');
+  const ana = await person(browser, s, { userId: 'user_ana', name: 'Ana Ruiz' });
+  const { id } = await ana.open('Who knows about invoices?');
+  const lea = await memberPage(browser, request, s, 'creator', 'Léa Martin');
+  await signIn(page);
+  await page.goto(inbox(s, `&conversation=${id}`));
+  await expect(reply(page)).toBeVisible();
+  await page.keyboard.press('n');
+  await page.keyboard.type('Can you look, @lé');
+  await expect(page.getByRole('listbox', { name: 'Colleagues' }).getByRole('option', { name: 'Léa Martin' })).toBeVisible();
+  await page.keyboard.press('Enter');
+  await expect(note(page)).toHaveValue('Can you look, @Léa Martin ');
+  await page.keyboard.press('ControlOrMeta+Enter');
+  await expect(timeline(page).locator('[data-kind="note"]')).toContainText('@Léa Martin');
+
+  await lea.goto(inbox(s, '&view=mentions'));
+  await rowOf(lea, 'Who knows about invoices?').getByRole('link').click();
+  await expect(rowOf(lea, 'Who knows about invoices?')).toHaveCount(0, { timeout: 9_000 });
+  // She comes back later: what came meanwhile stands under a line.
+  await lea.goto(inbox(s, '&view=all'));
+  await expect(rowOf(lea, 'Who knows about invoices?')).not.toContainText('Unread');
+  await ana.say(id, 'Anybody?');
+  await expect(rowOf(lea, 'Who knows about invoices?')).toContainText('Unread', { timeout: 5_500 });
+  await rowOf(lea, 'Who knows about invoices?').getByRole('link').click();
+  await expect(timeline(lea)).toContainText('New since you last looked');
+  await expect(timeline(lea).getByText('Anybody?')).toBeInViewport();
+  await expect(rowOf(lea, 'Who knows about invoices?')).not.toContainText('Unread');
+  await lea.context().close();
+  await ana.close();
+});
+
+test('every state reads at AA in both themes and at both widths', async ({ page, request, browser }) => {
+  test.setTimeout(120_000);
+  const s = await seed(request, 'inbox-looks');
+  const ana = await person(browser, s, { userId: 'user_ana', name: 'Ana Ruiz' });
+  const { id } = await ana.open('The export stays empty.');
+  await request.post(`${s.base}/conversations/${id}/notes`, { data: { markdown: 'A note, with [a link](https://example.com).' } });
+  await request.post(`${s.base}/conversations/${id}/replies`, { data: { markdown: 'A reply', lastSeen: 2 } });
+  await request.put(`${s.base}/conversations/${id}/proposal`, { ...asKey(s), data: { markdown: 'A proposal', lastSeen: 0 } });
+  await request.patch(`${s.base}/conversations/${id}`, { data: { priority: 'urgent', tags: { add: ['Billing'] }, state: 'open' } });
+  await signIn(page);
+  const check = async (what: string, ready: Locator) => {
+    await expect(ready).toBeVisible();
+    await page.waitForTimeout(250);
+    expect(await page.evaluate(unreadable), what).toEqual([]);
+  };
+  for (const theme of ['light', 'dark']) {
+    await page.evaluate((value) => localStorage.setItem('inlet-theme', value), theme);
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(inbox(s));
+      await check(`${theme} ${width} list`, rowOf(page, 'The export stays empty.'));
+      await page.goto(inbox(s, `&conversation=${id}`));
+      await check(`${theme} ${width} conversation`, reply(page));
+      await box(page).getByRole('button', { name: 'Write a note' }).click();
+      await check(`${theme} ${width} note`, note(page));
+      await box(page).getByRole('button', { name: 'Write a reply' }).click();
+      await page.goto(inbox(s, `&conversation=${id}&about=1`));
+      await check(`${theme} ${width} person`, page.getByRole('complementary', { name: 'About the person' }));
+    }
+  }
+  await ana.close();
+});

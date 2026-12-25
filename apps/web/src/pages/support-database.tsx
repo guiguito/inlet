@@ -10,6 +10,7 @@ import { NotifyPanel } from '@/components/notify-panel';
 import { LazyPanel, SETTINGS_LAYOUT } from '@/components/page-parts';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
+import { cn } from '@/lib/utils';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import type { SupportPanelProps } from '@/components/support/parts';
 
@@ -50,6 +51,10 @@ export function SupportDatabasePage({ user }: { user: CurrentUser }) {
   // What Slack is told is a Creator's to read and to change (7.3).
   const panels = PANELS.filter(({ value }) => value !== 'notifications' || role !== 'viewer');
   const panel = panels.find(({ value }) => value === params.get('panel'))?.value ?? 'general';
+  // The inbox takes the height there is: the name stands above it already, in the switcher. And on a phone, a conversation
+  // is a page of its own, with its way back: the tabs would take room from it.
+  const inInbox = tab === 'inbox';
+  const alone = inInbox && params.has('conversation');
   const show = (nextTab: string, nextPanel?: string) => setParams({ tab: nextTab, ...(nextPanel ? { panel: nextPanel } : {}) });
   const database = useQuery({ queryKey: ['support-database', databaseId], queryFn: () => api.getSupportDatabase(databaseId) });
   const project = useQuery({ queryKey: ['project', database.data?.projectId], queryFn: () => api.getProject(database.data!.projectId), enabled: Boolean(database.data) });
@@ -74,7 +79,7 @@ export function SupportDatabasePage({ user }: { user: CurrentUser }) {
             </Button>
           </div>
         ) : null}
-        <Panel database={database.data!} role={role} members={members.data ?? []} />
+        <Panel database={database.data!} role={role} members={members.data ?? []} userId={user.id} />
       </LazyPanel>
     );
 
@@ -103,9 +108,13 @@ export function SupportDatabasePage({ user }: { user: CurrentUser }) {
         />
       ) : database.data ? (
         <>
-          <PageHeader module="support" title={database.data.name} className="mb-3" meta={<span className="font-mono text-xs">{database.data.id}</span>} />
+          {inInbox ? (
+            <h1 className="sr-only">{database.data.name}</h1>
+          ) : (
+            <PageHeader module="support" title={database.data.name} className="mb-3" meta={<span className="font-mono text-xs">{database.data.id}</span>} />
+          )}
           <Tabs value={tab} onValueChange={(next) => show(next)}>
-            <TabsList look="line" className={BLEED}>
+            <TabsList look="line" className={cn(BLEED, inInbox && '-mt-4', alone && 'max-md:hidden')}>
               {TABS.map(({ value, label }) => (
                 // The tab one is in leads back to its list from the conversation that is open.
                 <TabsTrigger key={value} value={value} onClick={() => value === tab && params.has('conversation') && show(value)}>
@@ -113,7 +122,7 @@ export function SupportDatabasePage({ user }: { user: CurrentUser }) {
                 </TabsTrigger>
               ))}
             </TabsList>
-            <TabsContent value="inbox">{withRole(InboxPanel)}</TabsContent>
+            <TabsContent value="inbox" className="mt-0">{withRole(InboxPanel)}</TabsContent>
             <TabsContent value="channels">{withRole(ChannelsPanel)}</TabsContent>
             <TabsContent value="settings">
               <Tabs orientation="vertical" className={SETTINGS_LAYOUT} value={panel} onValueChange={(next) => show('settings', next)}>

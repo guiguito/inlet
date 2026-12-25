@@ -27,7 +27,7 @@ import type {
   SupportNotificationKind,
   Typeface,
 } from '@inlet/shared';
-import type { SupportState, SupportView, TagColor } from '@inlet/shared/support-core';
+import type { TagColor } from '@inlet/shared/support-core';
 
 /**
  * The typed API client.
@@ -66,10 +66,12 @@ type RequestOptions = {
   signal?: AbortSignal;
   /** Hosted form requests omit credentials, so the page needs no cookie (FR-136). */
   credentials?: RequestCredentials;
+  /** It ends even when the page is left meanwhile. The browser refuses more than 64 KB of these. */
+  keepalive?: boolean;
 };
 
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { method = 'GET', body, headers = {}, signal, credentials = 'same-origin' } = options;
+  const { method = 'GET', body, headers = {}, signal, credentials = 'same-origin', keepalive = false } = options;
   // A file goes as it is; the browser names the type, with the boundary of its parts.
   const file = body instanceof FormData;
 
@@ -79,6 +81,7 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     headers: body === undefined || file ? headers : { 'content-type': 'application/json', ...headers },
     ...(body === undefined ? {} : { body: file ? body : JSON.stringify(body) }),
     ...(signal ? { signal } : {}),
+    ...(keepalive ? { keepalive } : {}),
   });
 
   if (response.status === 204) return undefined as T;
@@ -100,7 +103,7 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   return parsed as T;
 }
 
-const query = (params: Record<string, string | number | undefined>) =>
+export const query = (params: Record<string, string | number | undefined>) =>
   new URLSearchParams(Object.entries(params).flatMap(([name, value]) => (value === undefined ? [] : [[name, String(value)]]))).toString();
 
 function safeJson(text: string): unknown {
@@ -480,20 +483,6 @@ export type SupportSavedReplyInput = Pick<SupportSavedReply, 'name' | 'shortcut'
 export type SupportShownName = { shownName: string; chosen: boolean };
 /** `value` of an erased person is `erased:` and a hash (SU-142). */
 export type SupportBlock = { id: string; kind: 'device' | 'user'; value: string; note: string | null; createdByUserId: string | null; createdByCredentialId: string | null; createdAt: string };
-/** What the list needs so far. The API answers more: `conversationRowSchema` of its routes. */
-export type SupportConversationRow = { id: string; number: number; subject: string; state: SupportState; lastEntryAt: string; proposal: { stale: boolean } | null };
-export type SupportEntry = {
-  id: string;
-  position: number;
-  kind: 'message' | 'reply' | 'note' | 'activity';
-  createdAt: string;
-  author: { kind: 'person' | 'user' | 'key' | 'inlet'; id: string | null; name: string | null };
-  text: string | null;
-  markdown: string | null;
-  attachments: { id: string; name: string }[];
-};
-export type SupportConversation = SupportConversationRow & { entries: SupportEntry[]; before: number | null };
-export type SupportConversationList = { conversations: SupportConversationRow[]; counts: Record<SupportView, number>; nextCursor: string | null };
 export type SupportPerson = { kind: 'user' | 'installation' | 'address'; id: string };
 
 // --- Remote Config (Release 9) ---------------------------------------------------
@@ -902,10 +891,6 @@ export const api = {
   supportDeletionImpact: (databaseId: string) => request<SupportDeletionImpact>(`/v1/support-databases/${databaseId}/deletion-impact`),
   listSupportActivity: (databaseId: string, page: { cursor?: string | undefined; limit: number }) =>
     request<{ activity: SupportActivityEntry[]; nextCursor: string | null }>(`/v1/support-databases/${databaseId}/activity?${query(page)}`),
-  listSupportConversations: (databaseId: string, page: { view: SupportView; cursor?: string | undefined; limit: number }) =>
-    request<SupportConversationList>(`/v1/support-databases/${databaseId}/conversations?${query(page)}`),
-  getSupportConversation: (databaseId: string, conversationId: string) => request<SupportConversation>(`/v1/support-databases/${databaseId}/conversations/${encodeURIComponent(conversationId)}`),
-  supportExportHref: (databaseId: string, format: 'csv' | 'json', view: SupportView = 'all') => `/v1/support-databases/${databaseId}/export?${query({ view, format })}`,
   exportSupportPerson: (databaseId: string, person: SupportPerson) => request<{ conversations: unknown[]; claimed: unknown[] }>(`/v1/support-databases/${databaseId}/export/person`, { method: 'POST', body: person }),
   listSupportTags: async (databaseId: string) => (await request<{ tags: SupportTag[] }>(`/v1/support-databases/${databaseId}/tags`)).tags,
   /** Without an ID, a new one. */

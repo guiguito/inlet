@@ -4,10 +4,11 @@ import { toast } from 'sonner';
 import type { Role } from '@inlet/shared';
 import type { SupportState, SupportView, TagColor } from '@inlet/shared/support-core';
 import { api, type Member, type SupportDatabase, type SupportDatabasePatch } from '@/lib/api';
+import type { SupportRequester } from '@/lib/support-inbox';
 import { errorText, useAct } from '@/components/email/parts';
 
 /** What the panels of a support database share. */
-export type SupportPanelProps = { database: SupportDatabase; role: Role | undefined; members: Member[] };
+export type SupportPanelProps = { database: SupportDatabase; role: Role | undefined; members: Member[]; /** Whoever is reading. */ userId: string };
 
 /** Matrix 7.3: who changes what is not a setting. The API enforces it. */
 export const canEdit = (role: Role | undefined) => role === 'admin' || role === 'creator';
@@ -25,6 +26,27 @@ export const VIEW_WORDS: Record<SupportView, string> = {
   filtered: 'Filtered',
   all: 'All',
 };
+/** SU-063: why a conversation is in Filtered. */
+export const FILTERED_WORDS: Record<string, string> = { held: 'Held: too many at once', spam: 'Marked as spam', blocked: 'From a blocked sender' };
+/** SU-110: exact up to 1,000. Above, the server counts once a minute, and a figure to the unit would claim more than it knows. */
+export const countWords = (count: number) => (count > 1_000 ? `about ${Number(count.toPrecision(2)).toLocaleString()}` : count.toLocaleString());
+
+/** Whoever wrote, by the best that is known of them. What is claimed is marked where it is decided upon, in the panel and the reply box. */
+export const personName = ({ name, email, userId }: Pick<SupportRequester, 'name' | 'email' | 'userId'>) => name ?? email ?? userId ?? 'Somebody without a name';
+
+/** How long, in the fewest words: a wait is compared at a glance. */
+export function ageWords(since: string): string {
+  const minutes = Math.max(0, Math.floor((Date.now() - Date.parse(since)) / 60_000));
+  if (minutes < 60) return `${Math.max(1, minutes)} min`;
+  return minutes < 48 * 60 ? `${Math.floor(minutes / 60)} h` : `${Math.floor(minutes / 1_440).toLocaleString()} days`;
+}
+
+/** Whatever changes a conversation changes the list, its counts, and how many wait. */
+export function useRefreshInbox(databaseId: string) {
+  const queryClient = useQueryClient();
+  return () => Promise.all(['support-conversation', 'support-conversations', 'support-search', 'support-waiting', 'support-tags'].map((key) => queryClient.invalidateQueries({ queryKey: [key, databaseId] })));
+}
+
 /** SU-087: a colour repeats nothing the name does not say. The hues are those of the charts, which have both themes. */
 export const TAG_COLOR: Record<TagColor, { word: string; value: string }> = {
   gray: { word: 'Grey', value: 'var(--muted-foreground)' },

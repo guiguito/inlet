@@ -8639,3 +8639,22 @@ percentile, of 40 calls for a view or a conversation, of 10 when narrowed, and t
 - **The export of one person is a file made in the page**: the request has a body, because an address must not be in an address bar.
 - **The preview of a saved reply shows two people**, one who gave their name and one who gave nothing, with the function that fills it in the inbox.
 - **`ApiError.details` stays a list**, and what a refusal holds as an object, as `conversation_changed` does, is in `ApiError.holds`: nobody who reads a list meets an object.
+
+### 38.20 The interface: the inbox
+
+- **A reply and a note are two boxes, not three buttons under one text.** The box of a reply has Send and Send and solve; the box of a note has Note, another frame, another ground, an icon and "For the team only". With the three side by side,
+  a press beside the right one would tell a person what was meant for a colleague.
+- **`lastSeen` is what was under the reader's eyes**, not what the page holds: an entry counts once its last line was in view while the page was shown. A message that came below the fold is announced by a button and in a live region, and a
+  reply sent without going there meets `conversation_changed`, as if the page had not heard of it. The same position is what is marked as read.
+- **Nothing that arrives scrolls the page**, even for a reader at the end. The page measures where the visible entries stand before and after each drawing and corrects the difference (`useStill`), because browsers do this in part
+  and may follow a row that itself moved. What comes and goes (who is here, the ten seconds, a proposal) has a place that is kept for it, or lies at the end of the timeline.
+- **The ten seconds follow the member to the next conversation.** Whoever answers forty in a row is two further on when they see their mistake. Taking a reply back leads back to its conversation. One that had opened its conversation reopens
+  the dialog it was written in, with its text.
+- **Drafts are kept twice.** The server has one text for each member and conversation, of either kind. The tab keeps both kinds and their images in `sessionStorage`, by member and conversation, which signing out clears. The server's copy is
+  what another browser starts from. Before a send, the page waits for the save that is on its way and starts none.
+- **A proposal is shown at the end of the timeline**, just above the box, so that one that arrives pushes neither the text being typed nor what is being read. Use sends it as it is. Edit adds it after what was begun, and replaces nothing.
+- **A link in a reply or a note always shows its address**, and not in a proposal alone: a key may have written either after reading a stranger. What a person wrote has no link at all.
+- **What is searched for is not in the address**, unlike the view, its filters and the open conversation: it may be somebody's email address, as the `POST` of the search says.
+- **Counts above 1,000 are shown with two figures**, "about 12,000": the server counts them once a minute.
+- **The inbox has no page header.** The name of the database stands in the switcher above it, and stays a heading for whoever hears the page. The header took 76 pixels of height from the messages, which have about 290 at 1280 by 720.
+- **The channel is not among the filters**: there is one until stage C.

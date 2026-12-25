@@ -1,43 +1,61 @@
 import { useState } from 'react';
 import { DownloadIcon } from 'lucide-react';
 import { toast } from 'sonner';
+import type { SupportView } from '@inlet/shared/support-core';
 import { api, type SupportPerson } from '@/lib/api';
+import { inboxApi, type SupportFilter } from '@/lib/support-inbox';
 import { Choice, Field, MenuWords, errorText, useAct } from '@/components/email/parts';
 import { Problem } from '@/components/page-parts';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { RadioGroup } from '@/components/ui/radio-group';
 import { pluralize } from '@/lib/format';
 
-/** SU-141: whoever can read may export the whole inbox, or what is held about one person. */
-export function ExportMenu({ databaseId }: { databaseId: string }) {
+/** SU-141: whoever can read may export what a view and its filters select, the whole inbox, or what is held about one person. */
+export function ExportMenu({ databaseId, view, filter }: { databaseId: string; view: SupportView; filter: SupportFilter }) {
   const [asking, setAsking] = useState(false);
+  // Mine and Mentions are of whoever reads, and an export is of the database.
+  const narrowed = view !== 'mine' && view !== 'mentions' && (view !== 'all' || Object.keys(filter).length > 0);
   return (
     <>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="outline" size="sm">
+          <Button variant="ghost" size="icon-sm" aria-label="Export" title="Export">
             <DownloadIcon />
-            Export
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="max-w-72">
+          {narrowed ? (
+            <>
+              <DropdownMenuItem asChild>
+                <a href={inboxApi.exportHref(databaseId, 'csv', { view, ...filter })} download>
+                  <MenuWords label="This view, as CSV" hint="With its filters, on every page" />
+                </a>
+              </DropdownMenuItem>
+              <DropdownMenuItem asChild>
+                <a href={inboxApi.exportHref(databaseId, 'json', { view, ...filter })} download>
+                  <MenuWords label="This view, as JSON" hint="With every message and note" />
+                </a>
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+            </>
+          ) : null}
           <DropdownMenuItem asChild>
-            <a href={api.supportExportHref(databaseId, 'csv')} download>
+            <a href={inboxApi.exportHref(databaseId, 'csv')} download>
               <MenuWords label="All conversations, as CSV" hint="One row each" />
             </a>
           </DropdownMenuItem>
           <DropdownMenuItem asChild>
-            <a href={api.supportExportHref(databaseId, 'json')} download>
+            <a href={inboxApi.exportHref(databaseId, 'json')} download>
               <MenuWords label="All conversations, as JSON" hint="With every message and note" />
             </a>
           </DropdownMenuItem>
           <DropdownMenuItem onSelect={() => setAsking(true)}>
             <MenuWords label="One person…" hint="To answer somebody who asks what you hold about them" />
           </DropdownMenuItem>
-          <p className="px-2 py-1.5 text-xs text-muted-foreground">Images are named, and not in the file. What is in Filtered is left out.</p>
+          <p className="px-2 py-1.5 text-xs text-muted-foreground">Images are named, and not in the file. “All conversations” leaves out what is in Filtered.</p>
         </DropdownMenuContent>
       </DropdownMenu>
       {asking ? <PersonDialog databaseId={databaseId} onClose={() => setAsking(false)} /> : null}

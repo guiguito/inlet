@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { TrashIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { api, type SupportDatabase } from '@/lib/api';
+import { inboxApi } from '@/lib/support-inbox';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { Field, editsOf, errorText, useAct, useEdits } from '@/components/email/parts';
 import { Problem } from '@/components/page-parts';
@@ -252,7 +253,7 @@ function DeletePanel({ database }: { database: SupportDatabase }) {
     },
   });
   const exported = (format: 'csv' | 'json', words: string) => (
-    <a className="font-medium text-foreground underline underline-offset-4" href={api.supportExportHref(database.id, format)} download>
+    <a className="font-medium text-foreground underline underline-offset-4" href={inboxApi.exportHref(database.id, format)} download>
       {words}
     </a>
   );
