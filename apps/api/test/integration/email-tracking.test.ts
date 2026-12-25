@@ -62,7 +62,7 @@ describe('email tracking', () => {
   };
   const events = () => h.ctx.db.select().from(emailMessageEvents).where(sql`${emailMessageEvents.type} in ('opened', 'clicked')`).orderBy(emailMessageEvents.occurredAt);
   /** Long enough ago that a click is no longer "within ten seconds of delivery". */
-  const settled = () => h.ctx.db.execute(sql`update email_messages set accepted_at = accepted_at - interval '1 hour', created_at = created_at - interval '1 hour'`);
+  const settled = (by = '1 hour') => h.ctx.db.execute(sql`update email_messages set accepted_at = accepted_at - ${by}::interval, created_at = created_at - ${by}::interval`);
   const withdraw = async (address: string) => contactTransaction(h.ctx, async (tx) => {
     const [contact] = await tx.select().from(emailContacts).where(eq(emailContacts.addressNormalized, address)).for('update');
     return chooseTracking(tx, contact!, 'refused', { source: 'public_page', actor: { userId: null, credentialId: null } });
@@ -149,6 +149,8 @@ describe('email tracking', () => {
     const again = (await messagesOf(h.ctx, id)).find(({ id: one }) => one === own.id)!;
     expect(again.firstClickedAt).toEqual(own.firstClickedAt);
     expect(again.lastClickedAt!.getTime()).toBeGreaterThan(own.lastClickedAt!.getTime());
+    // Where they were when they were counted: an hour before may be the day before.
+    await settled('-1 hour');
     const { counted, truth } = await countersAndTruth(h.ctx, id);
     for (const name of Object.keys(counted)) if (/ (clicks|opens)$/.test(name)) delete counted[name];
     expect(counted).toEqual(truth);

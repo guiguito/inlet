@@ -5,6 +5,7 @@ import { analyticsDatabases, analyticsEventNames, analyticsPendingErasures, emai
 import { runAnalyticsErasures } from '../../src/services/analytics-erasure.js';
 import { analyticsIngestTimings, invalidateAnalyticsCatalog } from '../../src/services/analytics-ingest.js';
 import { querySlots } from '../../src/services/analytics-query.js';
+import { ApiError } from '../../src/lib/errors.js';
 import { AnalyticsCopy, copyToAnalytics, forgetCopiedClicks } from '../../src/services/email/analytics-link.js';
 import { chooseTracking } from '../../src/services/email/consent.js';
 import { contactTransaction } from '../../src/services/email/contacts-transaction.js';
@@ -535,7 +536,7 @@ describe('the linked analytics database', () => {
       expect([(await there()).length, await waiting(), await h.ctx.db.$count(emailAnalyticsCopies)]).toEqual([9, 0, 0]);
     });
 
-    it('a removal is begun for each analytics database, whatever another one is stuck on', async () => {
+    it.each([['a fault of its own', () => new Error('Code: 47. Unknown column')], ['no answer', () => new ApiError('analytics_unavailable', 'It does not answer.')]])('a removal is begun for each analytics database, whatever another one is stuck on: %s', async (_, failure) => {
       await people(1);
       await link();
       await send();
@@ -547,7 +548,7 @@ describe('the linked analytics database', () => {
       await h.ctx.db.execute(sql`insert into email_click_removals (email_database_id, analytics_database_key) values ('eml_x', ${broken.key})`);
       const real = h.ctx.eventStore!.query.bind(h.ctx.eventStore!);
       vi.spyOn(h.ctx.eventStore!, 'query').mockImplementation(async (text, params, ...more) => {
-        if (Object.values(params ?? {}).includes(broken.key)) throw new Error('Code: 47. Unknown column');
+        if (Object.values(params ?? {}).includes(broken.key)) throw failure();
         return real(text, params, ...more) as never;
       });
       await forgetCopiedClicks(h.ctx, later(1));
@@ -558,6 +559,9 @@ describe('the linked analytics database', () => {
       }
       expect(await named('email_clicked')).toEqual([]);
       expect(await h.ctx.db.select({ key: emailClickRemovals.analyticsDatabaseKey }).from(emailClickRemovals)).toEqual([{ key: broken.key }]);
+      // It answers again.
+      vi.restoreAllMocks();
+      await forgetCopiedClicks(h.ctx, later(1));
     }, 30_000);
 
     it('is said once by the pass that deletes clicks, and one analytics database that fails stops no other', async () => {

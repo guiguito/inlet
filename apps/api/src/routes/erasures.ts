@@ -32,7 +32,7 @@ const previewSchema = z.object({
         id: z.string(),
         name: z.string(),
         status: z.enum(['counted', 'unreachable']).describe('`unreachable`: an analytics database the event store could not be asked about; an erasure selecting it is recorded and applies once the store answers.'),
-        counts: counts.nullable().describe('What the erasure would delete: `reports` and `groupUsers` (the user ID’s group-user associations) in a crash database, `submissions` and `attachments` in a feedback database, `events` and `installations` in an analytics database, `draftRules` and `versionRules` (the rules naming the ID in the draft and across the versions) in a config database, and in an email database `contacts`, `messages` (kept in the counts, without the address, the content or the values), `suppressions`, `webhookDeliveries` and `importFiles`. Null when unreachable.'),
+        counts: counts.nullable().describe('What the erasure would delete: `reports` and `groupUsers` (the user ID’s group-user associations) in a crash database, `submissions` and `attachments` in a feedback database, `events` and `installations` in an analytics database, `draftRules` and `versionRules` (the rules naming the ID in the draft and across the versions) in a config database, and in an email database `contacts`, `messages` (kept in the counts, without the address, the content or the values), `suppressions`, `webhookDeliveries`, `importFiles` and `customEvents`. Null when unreachable.'),
         note: z.string().optional().describe('What to know before selecting it.'),
       }),
     )

@@ -310,15 +310,18 @@ export async function forgetCopiedClicks(ctx: AppContext, now = Date.now()): Pro
     where analytics_database_key in (select analytics_database_key from email_click_removals where installation_id is null or created_at <= ${new Date(now - REMOVED_AFTER_MS).toISOString()}::timestamptz)
       and analytics_database_key not in (select analytics_database_key from email_click_removals where begun_at is not null)`);
   const batch = await ctx.db.select().from(r).where(isNotNull(r.begunAt)).orderBy(r.id);
+  let silent = false;
   for (const [key, rows] of grouped(batch, (row) => String(row.analyticsDatabaseKey))) {
     try {
       if (await clicksGone(ctx, store, Number(key), rows, now)) for (let i = 0; i < rows.length; i += IN_ONE) await ctx.db.delete(r).where(inArray(r.id, rows.slice(i, i + IN_ONE).map(({ id }) => id)));
     } catch (error) {
-      if (error instanceof ApiError && error.code === 'analytics_unavailable') return sayAway(ctx);
-      ctx.log.error({ err: error, databaseKey: Number(key) }, 'copied clicks could not be deleted from an analytics database, it is tried again');
+      if (error instanceof ApiError && error.code === 'analytics_unavailable') {
+        silent = true;
+        sayAway(ctx);
+      } else ctx.log.error({ err: error, databaseKey: Number(key) }, 'copied clicks could not be deleted from an analytics database, it is tried again');
     }
   }
-  away.delete(ctx);
+  if (!silent) away.delete(ctx);
 }
 
 const away = new WeakSet<AppContext>();

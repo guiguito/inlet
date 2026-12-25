@@ -170,6 +170,41 @@ describe('the retention of messages', () => {
     expect(facts.rows[1]).toMatchObject({ sending_id: 'cmp_1', listed: true });
   });
 
+  it('a goal still open keeps its messages', async () => {
+    const version = await marketingVersion(h.ctx, id, senderId);
+    await stageBulk(h.ctx, id, 'mail.example.com', version, 2);
+    await deliver(h.ctx);
+    await age('14 months', (await messagesOf(h.ctx, id)).map((one) => one.id));
+    const goal = { source: 'custom', event: 'order_paid', windowHours: 2_160 };
+    await h.ctx.db.execute(sql`update email_sendings set state = 'sent', finished_at = now(), version = ${JSON.stringify({ goal })}::jsonb, goal_until = now() + interval '1 day'`);
+    await runEmailRetention(h.ctx);
+    expect(await count('email_messages')).toBe(2);
+    // Nor may the period be made shorter than it.
+    expect(errorCode(await call('PATCH', '', { retention: { messageMonths: 1, contentDays: 30 } }))).toBe('setting_out_of_bounds');
+    await h.ctx.db.execute(sql`update email_sendings set goal_figures = '{}'`);
+    await runEmailRetention(h.ctx);
+    expect(await count('email_messages')).toBe(0);
+    expect(await count('email_recipients')).toBe(2);
+  });
+
+  it('holds the contacts before their messages, as a deletion does, so that neither waits for the other', async () => {
+    await stageBulk(h.ctx, id, 'mail.example.com', await marketingVersion(h.ctx, id, senderId), 3);
+    await deliver(h.ctx);
+    const rows = await messagesOf(h.ctx, id);
+    await age('14 months', rows.map((one) => one.id));
+    await h.ctx.db.execute(sql`update email_sendings set state = 'sent', finished_at = now()`);
+    const deletion = await h.handle.pool.connect();
+    await deletion.query('begin');
+    await deletion.query('select 1 from email_contacts where id = $1 for update', [rows[1]!.contactId]);
+    const pass = runEmailRetention(h.ctx);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await deletion.query('select 1 from email_messages where contact_id = $1 for update nowait', [rows[1]!.contactId]);
+    await deletion.query('commit');
+    deletion.release();
+    await pass;
+    expect(await count('email_messages')).toBe(0);
+  });
+
   it('deletes events by the retention of each email database, and a month whole once all are past it', async () => {
     const project = await createProject(h, 'Other');
     const other = (await asAdmin(h, 'POST', `/v1/projects/${project}/email-databases`, { name: 'Lighthouse' })).json().id;

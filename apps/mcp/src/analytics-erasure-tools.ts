@@ -47,7 +47,7 @@ export function registerAnalyticsErasureTools(server: McpServer, client: InletCl
     {
       title: 'Preview the erasure of an installation ID, a user ID or an address',
       description: [
-        'FD-033, AN-183, RC-100. What erasing the ID would delete in each crash, feedback, analytics, config and email database of the project: `reports` and `groupUsers` (the user ID’s group-user associations) in a crash database, `submissions` and `attachments` in a feedback database, `events` and `installations` in an analytics database, whose `status` is `unreachable` when the event store could not be asked, and `draftRules` and `versionRules` (the rules naming the ID in the draft and across the versions) in a config database, and in an email database `contacts`, `messages` (which stay in the counts and name nobody), `suppressions`, `webhookDeliveries` and `importFiles`.',
+        'FD-033, AN-183, RC-100. What erasing the ID would delete in each crash, feedback, analytics, config and email database of the project: `reports` and `groupUsers` (the user ID’s group-user associations) in a crash database, `submissions` and `attachments` in a feedback database, `events` and `installations` in an analytics database, whose `status` is `unreachable` when the event store could not be asked, and `draftRules` and `versionRules` (the rules naming the ID in the draft and across the versions) in a config database, and in an email database `contacts`, `messages` (which stay in the counts and name nobody), `suppressions`, `webhookDeliveries`, `importFiles` and `customEvents`.',
         ERASURE_SEMANTICS,
         'Read-only. Call it before erase_identity, and pass the database IDs to erase in from its answer.',
       ].join(' '),

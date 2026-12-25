@@ -1,9 +1,9 @@
 import { domainToUnicode } from 'node:url';
 import { and, eq, inArray, isNotNull, sql, type SQL } from 'drizzle-orm';
-import { normalizeAddress, type NormalizedAddress, type SegmentRule } from '@inlet/shared/email';
+import { normalizeAddress, type NormalizedAddress, type SegmentDefinition, type SegmentRule, type SendingDraft } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { emailContacts, emailImports, emailSegments, emailSuppressions, type EmailContactRow, type EmailDatabaseRow, type EmailImportRow, type EmailTemplateContent } from '../../db/schema.js';
+import { emailContacts, emailCustomEvents, emailImports, emailSegments, emailSendings, emailSuppressions, type EmailContactRow, type EmailDatabaseRow, type EmailImportRow, type EmailTemplateContent } from '../../db/schema.js';
 import { enqueuePurge } from '../purge.js';
 import type { Principal } from '../access.js';
 import { recordEmailActivity } from './activity.js';
@@ -29,7 +29,7 @@ import { deliveriesAbout } from './webhook-events.js';
  */
 
 export type EmailErasureSubject = { kind: 'user'; id: string } | { kind: 'address'; address: NormalizedAddress };
-export type EmailErasureCounts = { contacts: number; messages: number; suppressions: number; webhookDeliveries: number; importFiles: number };
+export type EmailErasureCounts = { contacts: number; messages: number; suppressions: number; webhookDeliveries: number; importFiles: number; /** EM-631. */ customEvents: number };
 
 type Person = {
   contacts: EmailContactRow[];
@@ -148,7 +148,8 @@ export async function previewEmailErasure(ctx: AppContext, database: EmailDataba
   const { rows } = await ctx.db.execute<Omit<EmailErasureCounts, 'contacts' | 'importFiles'>>(sql`select
     (select count(*) from email_messages where ${messagesOf(database.id, person)})::int as messages,
     (select count(*) from email_suppressions where ${suppressionsOf(database.id, person)})::int as suppressions,
-    (select count(*) from email_webhook_deliveries where ${deliveriesOf(database.id, person)})::int as "webhookDeliveries"`);
+    (select count(*) from email_webhook_deliveries where ${deliveriesOf(database.id, person)})::int as "webhookDeliveries",
+    (select count(*) from email_custom_events where contact_id = any(${texts(contactIds(person))}))::int as "customEvents"`);
   const moved = subject.kind === 'address' && person.contacts.length > 0 && !person.contacts.some(({ addressNormalized }) => addressNormalized === subject.address.key);
   return {
     counts: { contacts: person.contacts.length, ...rows[0]!, importFiles: (await filesNaming(ctx, database, person, await filesOf(ctx.db, database.id))).length },
@@ -194,6 +195,10 @@ export async function eraseFromEmail(ctx: AppContext, tx: Db, principal: Princip
   const ids = contactIds(person);
   const keys = [...person.keys, ...person.formerKeys];
 
+  // What the queue holds before messages (`recordAttempt`) is written before them here too.
+  if (keys.length > 0) await forgetBeforeMessages(tx, databaseId, keys);
+  const customEvents = await tx.$count(emailCustomEvents, inArray(emailCustomEvents.contactId, ids));
+
   for (const key of keys) await tx.execute(sql`update email_messages set reply_to = null where lower(reply_to) = ${key} and reply_to is not null and email_database_id = ${databaseId}`);
   // Their messages of any time, and those on their way: an attempt that has begun finds no address, and its batch is not repeated (EM-224).
   const messages = await forgetRecipient(tx, messagesOf(databaseId, person));
@@ -227,24 +232,55 @@ export async function eraseFromEmail(ctx: AppContext, tx: Db, principal: Princip
       or exists (select 1 from unnest(${texts(person.userIds)}) as named (part) join email_messages m on m.id = k.message_id where m.address_removed and position(named.part in k.key) > 0))`);
   if (keys.length > 0) await forgetInTexts(tx, databaseId, keys);
   if (contacts.length > 0) await recordEmailActivity(tx, { databaseId, kind: 'contact_deleted', principal, details: { contacts: contacts.length, erased: true } });
-  return { contacts: contacts.length, messages, suppressions, webhookDeliveries, importFiles: files.length };
+  return { contacts: contacts.length, messages, suppressions, webhookDeliveries, importFiles: files.length, customEvents };
 }
 
 const GONE = '[erased]';
 
+type Forget = (table: string, column: string, json?: boolean, inFilename?: boolean) => Promise<unknown>;
+const forgetIn = (tx: Db, databaseId: string, keys: readonly string[]): Forget => (table, column, json = false, inFilename = false) => {
+  const [name, field] = [sql.identifier(table), sql.identifier(column)];
+  const text = json ? sql`${field}::text` : sql`${field}`;
+  const without = sql`regexp_replace(${text}, ${addressPattern(keys, inFilename)}, ${GONE}, 'gi')`;
+  return tx.execute(sql`update ${name} set ${field} = ${json ? sql`${without}::jsonb` : without} where email_database_id = ${databaseId} and ${namesSql(text, keys, inFilename)}`);
+};
+
+/** The issues and campaigns, then the connections: the queue holds both when it takes messages. */
+async function forgetBeforeMessages(tx: Db, databaseId: string, keys: readonly string[]): Promise<void> {
+  await forgetInSendings(tx, databaseId, keys);
+  await forgetIn(tx, databaseId, keys)('email_connections', 'state_reasons', true);
+  await forgetIn(tx, databaseId, keys)('email_connections', 'suppressions_problem');
+}
+
+/** EM-146: the name, the rules of the audience and the value a goal asks for, in what is written and in the version, which stay equal where they were. What they say to everybody is the team's, as of a template. */
+async function forgetInSendings(tx: Db, databaseId: string, keys: readonly string[]): Promise<void> {
+  const s = emailSendings;
+  const named = sql`concat_ws(' ', ${s.name}, ${sql.join([s.draft, s.version].flatMap((held) => ['name', 'audience', 'goal'].map((part) => sql`(${held} -> ${part}::text)::text`)), sql`, `)})`;
+  const found = await tx.select({ id: s.id, name: s.name, draft: s.draft, version: s.version }).from(s).where(and(eq(s.emailDatabaseId, databaseId), namesSql(named, keys))).orderBy(s.id).for('no key update');
+  if (found.length === 0) return;
+  const naming = new RegExp(addressPattern(keys), 'gi');
+  const others = await namedByOthers(tx, databaseId, keys);
+  const without = <T extends SendingDraft>(held: T): T => {
+    const { name, audience, goal } = held;
+    return {
+      ...held, name: name.replace(naming, GONE), audience: audience.rules ? { ...audience, rules: rulesWithout(audience.rules, keys, others) } : audience,
+      goal: typeof goal?.param?.value === 'string' ? { ...goal, param: { ...goal.param, value: goal.param.value.replace(naming, GONE) } } : goal,
+    };
+  };
+  for (const { id, name, draft, version } of found) await tx.update(s).set({ name: name.replace(naming, GONE), draft: without(draft), version: version && without(version) }).where(eq(s.id, id));
+}
+
+/** Whether the address of somebody else holds one of these, which "does not contain" left out as well. */
+const namedByOthers = async (tx: Db, databaseId: string, keys: readonly string[]): Promise<boolean> =>
+  (await tx.execute(sql`select 1 from email_contacts c where c.email_database_id = ${databaseId} and c.address_normalized <> all(${texts(keys)}) and exists (select 1 from unnest(${texts(keys)}) as named (part) where position(named.part in c.address_normalized) > 0) limit 1`)).rows.length > 0;
+const rulesWithout = (definition: SegmentDefinition, keys: readonly string[], others: boolean): SegmentDefinition => ({ ...definition, groups: definition.groups.map((group) => ({ ...group, rules: group.rules.map((rule) => ruleWithout(rule, keys, others)) })) });
+
 /** Where a person or a provider may have written the address in words, and the rules of segments that name it. */
 async function forgetInTexts(tx: Db, databaseId: string, keys: readonly string[]): Promise<void> {
-  const forget = (table: string, column: string, json = false, inFilename = false) => {
-    const [name, field] = [sql.identifier(table), sql.identifier(column)];
-    const text = json ? sql`${field}::text` : sql`${field}`;
-    const without = sql`regexp_replace(${text}, ${addressPattern(keys, inFilename)}, ${GONE}, 'gi')`;
-    return tx.execute(sql`update ${name} set ${field} = ${json ? sql`${without}::jsonb` : without} where email_database_id = ${databaseId} and ${namesSql(text, keys, inFilename)}`);
-  };
+  const forget = forgetIn(tx, databaseId, keys);
   await forget('email_suppressions', 'note');
   await forget('email_activity', 'details', true);
   await forget('email_incidents', 'figures', true);
-  await forget('email_connections', 'state_reasons', true);
-  await forget('email_connections', 'suppressions_problem');
   for (const column of ['reason', 'pause_reason', 'bulk_pause_reason']) await forget('email_domains', column);
   await forget('email_imports', 'filename', false, true);
   await forget('email_segments', 'name');
@@ -255,11 +291,9 @@ async function forgetInTexts(tx: Db, databaseId: string, keys: readonly string[]
 
   const segments = await tx.select().from(emailSegments).where(and(eq(emailSegments.emailDatabaseId, databaseId), namesSql(sql`${emailSegments.definition}::text`, keys))).orderBy(emailSegments.id).for('update');
   if (segments.length === 0) return;
-  // Of somebody else, longer and with this one in it, which "does not contain" left out as well.
-  const within = await tx.execute(sql`select 1 from email_contacts c where c.email_database_id = ${databaseId} and exists (select 1 from unnest(${texts(keys)}) as named (part) where position(named.part in c.address_normalized) > 0) limit 1`);
+  const others = await namedByOthers(tx, databaseId, keys);
   for (const { id, definition } of segments) {
-    const groups = definition.groups.map((group) => ({ ...group, rules: group.rules.map((rule) => ruleWithout(rule, keys, within.rows.length > 0)) }));
-    await tx.update(emailSegments).set({ definition: { ...definition, groups } }).where(eq(emailSegments.id, id));
+    await tx.update(emailSegments).set({ definition: rulesWithout(definition, keys, others) }).where(eq(emailSegments.id, id));
   }
 }
 

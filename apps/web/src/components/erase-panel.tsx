@@ -35,6 +35,7 @@ const UNITS: Record<string, [string, string?]> = {
   suppressions: ['suppression'],
   webhookDeliveries: ['webhook delivery', 'webhook deliveries'],
   importFiles: ['imported file'],
+  customEvents: ['custom event'],
 };
 const TYPE_LABELS = { crash: 'Crash', feedback: 'Feedback', analytics: 'Analytics', config: 'Config', email: 'Email' } as const;
 const KINDS: Record<ErasureKind, { name: string; field: string }> = { user: { name: 'User ID', field: 'ID' }, installation: { name: 'Installation ID', field: 'ID' }, address: { name: 'Email address', field: 'Address' } };
