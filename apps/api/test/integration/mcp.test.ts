@@ -391,9 +391,13 @@ describe('the support tools', () => {
     expect(await use('link_conversation', { conversationId, crashDatabaseId, groupId })).toMatchObject({ links: [{ groupId, readable: true, state: 'open' }] });
     await use('update_conversation', { conversationId, snooze: { crashGroupId: groupId } });
     expect(await tool('get_crash_group', { crashDatabaseId, groupId })).toMatchObject({ supportConversations: [{ supportDatabaseId: s.databaseId, linked: 1, waiting: 1 }] });
+    for (const waits of [undefined, true]) expect((await tool('list_conversations', { view: 'all', crashGroupId: groupId, waits })).conversations).toMatchObject([{ id: conversationId }]);
     const context = await use('get_conversation_context', { conversationId });
     expect(context).toMatchObject({ id: conversationId, requester: { userIdVerified: false }, unavailable: [], parts: { links: { items: [{ groupId }] }, crashes: { claimed: ['user'], items: [{ groupId, linked: true, by: [{ kind: 'user', proof: 'claimed' }] }] } } });
     expect(Object.keys(context.parts)).toEqual(['links', 'conversations', 'crashes', 'submissions', 'usage', 'email', 'config']);
+    await use('update_conversation', { conversationId, snooze: null });
+    expect((await tool('list_conversations', { view: 'all', crashGroupId: groupId, waits: true })).conversations).toEqual([]);
+    await use('update_conversation', { conversationId, snooze: { crashGroupId: groupId } });
     await use('unlink_conversation', { conversationId, groupId });
     expect(await tool('get_conversation', { conversationId })).toMatchObject({ snoozedGroup: null });
     expect(await tool('get_crash_group', { crashDatabaseId, groupId })).not.toHaveProperty('supportConversations');

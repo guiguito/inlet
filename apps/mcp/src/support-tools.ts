@@ -154,6 +154,8 @@ const filters = {
   appVersion: z.string().optional(),
   from: instant.describe('Created at this instant or after: RFC 3339, such as 2027-01-31T00:00:00Z.'),
   to: instant.describe('Created before this instant.'),
+  crashGroupId: idLike.optional().describe('Linked to this crash group, such as cgr_cd78jaf1txm6. Without `view: "all"`, those of the view alone.'),
+  waits: z.boolean().optional().describe('true, with `crashGroupId`: only those that wait for its resolution.'),
 };
 /** Mine and Mentions are a signed-in member's. */
 const views = z.enum(SUPPORT_VIEWS).exclude(['mine', 'mentions']).optional();
@@ -173,7 +175,7 @@ const sends = { readOnlyHint: false, destructiveHint: false, openWorldHint: true
 /** What cannot be undone (ruling R30). What can be is said in the description, and does not stop the daily work of an agent. */
 const destroys = { readOnlyHint: false, destructiveHint: true, openWorldHint: false };
 
-const query = (values: Record<string, string | number | undefined>): string => {
+const query = (values: Record<string, string | number | boolean | undefined>): string => {
   const text = new URLSearchParams(Object.entries(values).flatMap(([name, value]): [string, string][] => (value === undefined ? [] : [[name, String(value)]]))).toString();
   return text ? `?${text}` : '';
 };

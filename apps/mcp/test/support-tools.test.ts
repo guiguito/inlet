@@ -455,6 +455,7 @@ describe('the requests', () => {
   const conversationId = 'cnv_1';
   const cases: [string, Record<string, unknown>, Call][] = [
     ['list_conversations', { view: 'unassigned', tag: 'Billing', limit: 5 }, { method: 'GET', path: `${B}/conversations?view=unassigned&tag=Billing&limit=5` }],
+    ['list_conversations', { view: 'all', crashGroupId: 'cgr_1', waits: true }, { method: 'GET', path: `${B}/conversations?view=all&crashGroupId=cgr_1&waits=true&limit=20` }],
     ['search_conversations', { query: 'zoe@example.com', in: 'filtered' }, { method: 'POST', path: `${B}/conversations/search`, body: { query: 'zoe@example.com', in: 'filtered', limit: 20 } }],
     ['get_conversation', { conversationId, before: 201 }, { method: 'GET', path: `${C}?limit=30&before=201` }],
     ['list_support_activity', { cursor: '9' }, { method: 'GET', path: `${B}/activity?cursor=9` }],

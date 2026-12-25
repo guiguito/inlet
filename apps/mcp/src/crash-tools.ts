@@ -126,7 +126,7 @@ export function registerCrashTools(server: McpServer, client: InletClient): void
     {
       title: 'Read a crash group',
       description:
-        'Aggregates, state, breakdowns by release and operating system, and its daily timeline with release markers (CR-041, CR-049). The release and os filters narrow the breakdowns and the timeline. `supportConversations`, there only when some are linked to the group (link_conversation), counts them for each support database: `linked`, and `waiting` for its resolution. Null: they could not be counted, which is not none.',
+        'Aggregates, state, breakdowns by release and operating system, and its daily timeline with release markers (CR-041, CR-049). The release and os filters narrow the breakdowns and the timeline. `supportConversations`, there only when some are linked to the group (link_conversation), counts them for each support database: `linked`, and `waiting` for its resolution; list_conversations with `view: "all"` and `crashGroupId` lists them. Null: they could not be counted, which is not none.',
       inputSchema: { crashDatabaseId, groupId, days: z.number().int().min(1).max(90).default(30), release: filters.release, os: filters.os },
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
