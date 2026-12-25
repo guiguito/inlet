@@ -4,12 +4,14 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
+import { readMigrationFiles } from 'drizzle-orm/migrator';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Client } from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createDb, type DbHandle } from '../../src/db/index.js';
 import { runMigrations } from '../../src/db/migrate.js';
 import { TEST_DATABASE } from '../setup/config.js';
+import { fillRelease10 } from '../setup/email.js';
 
 /**
  * The one upgrade in place, from the version before Email (DECISIONS 37.20): an upgraded database is a fresh one with its data
@@ -17,8 +19,12 @@ import { TEST_DATABASE } from '../setup/config.js';
  */
 const SERVER = process.env.INLET_TEST_UPGRADE_URL ?? 'postgresql://inlet:inlet@127.0.0.1:5433';
 const BEFORE = fileURLToPath(new URL('../../upgrade/before-email.sql', import.meta.url));
+const DRIZZLE = fileURLToPath(new URL('../../drizzle', import.meta.url));
+/** Every one of them follows the upgrade, which stands for the first. */
+const MIGRATIONS = readMigrationFiles({ migrationsFolder: DRIZZLE }).length;
 const OLD = `${TEST_DATABASE}_before_email`;
 const FRESH = `${TEST_DATABASE}_fresh_email`;
+const LIVE = `${TEST_DATABASE}_release_10`;
 
 const quiet = { info: () => undefined, warn: () => undefined };
 const admin = new Client({ connectionString: `${SERVER}/postgres` });
@@ -53,7 +59,7 @@ async function catalog(of: DbHandle): Promise<string[]> {
 async function contents(of: DbHandle, tables: string[]): Promise<Record<string, unknown[]>> {
   const out: Record<string, unknown[]> = {};
   for (const table of tables) {
-    const { rows } = await of.pool.query<{ row: unknown }>(`select to_jsonb(t) - '{email_database_id,created_by_credential_id,email_incident_id,muted_kinds}'::text[] as row from "${table}" t order by t::text`);
+    const { rows } = await of.pool.query<{ row: unknown }>(`select to_jsonb(t) - '{email_database_id,created_by_credential_id,email_incident_id,email_activity_id,muted_kinds}'::text[] as row from "${table}" t order by t::text`);
     out[table] = rows.map((one) => one.row);
   }
   return out;
@@ -70,6 +76,15 @@ const ROWS = `
   insert into invitations (id, token_hash, project_id, role, created_by, expires_at) values ('inv_1', 'hash', 'prj_1', 'viewer', 'usr_1', now() + interval '1 day');
   insert into slack_notifications (feedback_database_id, enabled, webhook_url) values ('adb_1', true, 'https://hooks.slack.com/services/x');
   insert into notification_deliveries (kind, analytics_resolution, feedback_database_id) values ('analytics_data_health', true, 'adb_1');`;
+
+/** What creating an email database makes, as Release 10 writes it. */
+const MAIL = `
+  insert into projects (id, name) values ('prj_1', 'Harbour');
+  insert into email_databases (id, project_id, name, timezone, default_language, signing_secret, message_retention_months, content_retention_days, event_retention_days) values ('eml_1', 'prj_1', 'Harbour', 'Europe/Paris', 'en', 's', 13, 30, 90);
+  insert into email_lists (id, email_database_id, key, name) values ('lst_1', 'eml_1', 'news', 'News');
+  insert into email_connections (id, email_database_id, name, provider, state) values ('ecn_1', 'eml_1', 'Test', 'test', 'ready');
+  insert into email_senders (id, email_database_id, label, from_name, from_address, from_domain) values ('snd_1', 'eml_1', 'S', 'S', 's@test.inlet', 'test.inlet');
+  insert into email_stream_assignments (email_database_id, stream, connection_id, default_sender_id) values ('eml_1', 'marketing', 'ecn_1', 'snd_1');`;
 
 /** One of each kind that an upgrade could leave behind, made one after another. */
 const DIFFERENCES = [
@@ -111,7 +126,7 @@ beforeEach(async () => {
 });
 afterEach(() => old.pool.end());
 afterAll(async () => {
-  for (const name of [OLD, FRESH]) await admin.query(`drop database if exists ${name} with (force)`);
+  for (const name of [OLD, FRESH, LIVE]) await admin.query(`drop database if exists ${name} with (force)`);
   await admin.end();
   rmSync(folder, { recursive: true });
 });
@@ -138,7 +153,7 @@ describe('the upgrade to the version with Email', () => {
 
       await runMigrations(old.db, { ...quiet, info: (_, message) => said.push(message) });
       expect(said).toHaveLength(2);
-      expect(await recorded(old)).toHaveLength(2);
+      expect(await recorded(old)).toHaveLength(1 + MIGRATIONS);
     } finally {
       await fresh.pool.end();
     }
@@ -166,7 +181,7 @@ describe('the upgrade to the version with Email', () => {
     const second = createDb(`${SERVER}/${OLD}`);
     try {
       await Promise.all([runMigrations(old.db, quiet), runMigrations(second.db, quiet)]);
-      expect(await recorded(old)).toHaveLength(2);
+      expect(await recorded(old)).toHaveLength(1 + MIGRATIONS);
     } finally {
       await second.pool.end();
     }
@@ -182,7 +197,7 @@ describe('the upgrade to the version with Email', () => {
     await other.query('commit');
     other.release();
     await runMigrations(old.db, quiet);
-    expect(await recorded(old)).toHaveLength(2);
+    expect(await recorded(old)).toHaveLength(1 + MIGRATIONS);
   }, 20_000);
 
   it('changes nothing when its last steps fail', async () => {
@@ -201,5 +216,70 @@ describe('the upgrade to the version with Email', () => {
     const before = await catalog(old);
     await expect(runMigrations(old.db, quiet)).rejects.toThrow('CREATE TYPE');
     expect(await catalog(old)).toEqual(before);
+  });
+});
+
+/** DECISIONS 38.1: the live server has the first migration, and mail in it. The ones after it are applied at its next start. */
+describe('the upgrade from Release 10', () => {
+  const release10 = mkdtempSync(path.join(tmpdir(), 'inlet-release-10-'));
+  let live: DbHandle;
+
+  beforeAll(() => {
+    mkdirSync(path.join(release10, 'meta'));
+    cpSync(path.join(DRIZZLE, '0000_initial_schema.sql'), path.join(release10, '0000_initial_schema.sql'));
+    const journal = JSON.parse(readFileSync(path.join(DRIZZLE, 'meta', '_journal.json'), 'utf8')) as { entries: unknown[] };
+    writeFileSync(path.join(release10, 'meta', '_journal.json'), JSON.stringify({ ...journal, entries: journal.entries.slice(0, 1) }));
+  });
+  beforeEach(async () => {
+    live = await recreate(LIVE);
+    await migrate(live.db, { migrationsFolder: release10, migrationsTable: 'inlet_migrations' });
+    await live.pool.query(MAIL);
+    await fillRelease10(live.db, 'eml_1');
+  });
+  afterEach(() => live.pool.end());
+  afterAll(() => rmSync(release10, { recursive: true }));
+
+  /** Every row as text, by the columns its table has now. */
+  const rowsOf = async (columns: Record<string, string>) => {
+    const out: Record<string, string[]> = {};
+    for (const [table, names] of Object.entries(columns)) out[table] = (await live.pool.query<{ row: string }>(`select row(${names})::text as row from "${table}" order by 1`)).rows.map(({ row }) => row);
+    return out;
+  };
+
+  it('a database of Release 10 with mail in it keeps every row', async () => {
+    const columns = Object.fromEntries((await live.pool.query<{ name: string; columns: string }>("select table_name as name, string_agg(quote_ident(column_name), ',' order by ordinal_position) as columns from information_schema.columns where table_schema = 'public' group by 1")).rows.map((one) => [one.name, one.columns]));
+    const before = await rowsOf(columns);
+    expect(Object.entries(before).filter(([name, rows]) => name.startsWith('email_') && rows.length === 0).map(([name]) => name).toSorted()).toEqual(['email_database_memberships', 'email_database_removals', 'email_pending_erasures']);
+
+    await runMigrations(live.db, quiet);
+    expect(await recorded(live)).toHaveLength(MIGRATIONS);
+    expect(await rowsOf(columns)).toEqual(before);
+
+    const fresh = await recreate(FRESH);
+    try {
+      await runMigrations(fresh.db, quiet);
+      expect(await catalog(live)).toEqual(await catalog(fresh));
+    } finally {
+      await fresh.pool.end();
+    }
+  });
+
+  it('Release 10 still writes to the upgraded database', async () => {
+    await runMigrations(live.db, quiet);
+    // Its statements name the columns it knows, and no other: every new one has to do without.
+    await live.pool.query(MAIL.replaceAll('_1', '_2'));
+    await fillRelease10(live.db, 'eml_2', 'b');
+    for (const table of ['email_messages', 'email_lists', 'email_databases']) expect((await live.pool.query(`select 1 from ${table}`)).rowCount, table).toBe(2);
+    expect((await live.pool.query("select counts_toward_cap from email_messages where email_database_id = 'eml_2'")).rows).toEqual([{ counts_toward_cap: false }]);
+  });
+
+  it('is done by one of two that start at once', async () => {
+    const second = createDb(`${SERVER}/${LIVE}`);
+    try {
+      await Promise.all([runMigrations(live.db, quiet), runMigrations(second.db, quiet)]);
+      expect(await recorded(live)).toHaveLength(MIGRATIONS);
+    } finally {
+      await second.pool.end();
+    }
   });
 });

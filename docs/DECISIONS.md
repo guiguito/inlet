@@ -6549,7 +6549,10 @@ included, is reinstalled from scratch. This replaces the rule that migrations ar
 applies the baseline and a start cut short applies it again.
 
 **One exception, made in December 2026**: the running deployment is upgraded in place to Release 10, from exactly the
-baseline before it (37.20). The rule stays for everything else.
+baseline before it (37.20).
+
+**Over for PostgreSQL since December 25, 2026** (38.1): `0000_initial_schema.sql` is frozen, and every change of schema is a new
+migration that only adds. ClickHouse still has its one file, edited in place.
 
 Folding was checked, not assumed: the old chain and the new baseline were applied to scratch
 databases and their catalogs compared. PostgreSQL differed only by the two `environment`
@@ -6744,7 +6747,8 @@ written there meanwhile would make attaching fail. drizzle-kit cannot say `PARTI
 `npm run db:generate` regenerates the baseline whole and rewrites one statement, and fails if it does not
 find it. When the schema has not changed it puts the previous files back, because the migrator goes by the
 time in the journal and would run the same baseline again on a database that has it. Rejected: a second migration, which 35.2 rules out, and a hand-edited baseline, which the next
-generation would undo.
+generation would undo. (Since 38.1 the file is frozen as it is, partitioned, and the
+rewrite is gone: later migrations are what drizzle-kit writes.)
 
 **Counters are rows of one dimension**, with a column for each outcome: the total of a sending, and the same
 messages by language, recipient domain, sending domain, link or label. Rejected: a row for each combination,
@@ -8014,3 +8018,29 @@ Rejected:
 
 **Measured** on the bundled stack in Docker, from the image of 369f878 to this one on the same volumes, with an application sending all the while: 122 to 137 ms for the upgrade, 230 ms with a million announcements and a
 hundred thousand invitations already there. Requests were refused for one second, which is the exchange of the containers, and analytics batches for three, since ingest answers `503` for the first two seconds of any start; the SDK sends both again.
+
+## 38. Release 11: Newsletters and Campaigns
+
+### 38.1 Migrations that only add, and every table of sendings
+
+**A change of schema is a new migration** (agreed by the owner on December 25, 2026), which ends 35.2 for PostgreSQL. The live server holds real data and has the baseline of Release 10, so `0000_initial_schema.sql` is frozen, checked by its hash, and Release 11 is
+`0001_newsletters_and_campaigns.sql`, as `drizzle-kit generate` writes it. The rewrite that partitioned `email_message_events` is gone with its test: the frozen file has it. *Rejected*: another upgrade recognised by a hash (37.20), once for each release to come.
+
+**A migration drops, renames and retypes nothing, and makes no column required**, so that the version before still starts and writes: `upgrade-to-email.test.ts` fills a database as Release 10 does, upgrades it, compares every row, and writes to it again with the
+statements of Release 10. Going back is safe with no sending in progress only: Release 10 does not know that one is paused.
+
+**The migrator runs under a lock.** It reads what is applied before it begins, so two that started at once both applied `0001`, and one of them stopped with `already exists`. Nothing was pending after the upgrade of 37.20, which has its own lock, and so nobody saw it.
+The lock belongs to a transaction beside the migration's and not to a session, which a pooler may share.
+
+**A value added to an enum is not used in the same migration.** Every pending file is applied in one transaction, where PostgreSQL refuses it. The kinds of `inlet_delivery_kind` are therefore in no default, check or index; the states of a sending are, their type being new.
+
+What the tables leave to say:
+
+- **A newsletter's list cannot be deleted alone**: the reference has no action, so PostgreSQL refuses it even to code that forgets to ask, Release 10's included. Delete the newsletter first, then its list. A database goes with both.
+- **Custom events are the fifth large table**, without a foreign key, emptied by the removal worker. Nor to the contact: deleting a database would cascade through it by the contacts. What deletes a contact must therefore delete its events.
+- **`email_audience` cascades** from its sending and its contact, as `email_recipients` does: its rows are narrow, and a deleted contact may stay in no audience.
+- **Who edited a sending last** is the pair `updated_by_…`, as on templates, whose revisions a sending follows.
+- **The channel of a share is in its `placement`**: a column for it would be empty for every other count.
+- Beyond the indexes of the reads, whatever a cascade or a `set null` looks up leads one, `notification_deliveries.email_activity_id` included, since activity goes row by row.
+
+**The five new notification kinds are in the API and in MCP, and not yet on screen.** What a team chooses is kept, and nothing announces them before the reports and notices of this release are built; a switch that does nothing is not shown.

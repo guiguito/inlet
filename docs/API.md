@@ -748,6 +748,7 @@ and goes, such as a quota that frees a little every quarter of an hour, is told 
 | `email_transactional_guard` | Too many transactional messages bounced or were reported as spam in seven days. Nothing is stopped |
 | `email_key_ceiling` | An API key near the number of people it may write to in a day |
 | `email_webhook_disabled` | An outbound webhook that failed for three days |
+| `email_sending_finished`, `email_sending_paused`, `email_sending_held`, `email_sending_failed`, `email_automatic_held` | Nothing yet: the choice is kept for issues, campaigns and automatic messages |
 
 Its messages never carry an address, a contact, a subject or a user ID.
 

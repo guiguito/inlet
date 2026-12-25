@@ -130,12 +130,12 @@ One at a time, in this order: 1, 2, 3, 4, 5, 6, 8, 9, 7, 10, 11, 12, 13, 14, 15,
 
 Indexes: sendings by `(database, state)`, by `scheduled_at` where `scheduled`, by `next_wave_at` where `sending`; audience by `(sending, place)` and by contact; messages `(contact_id, first_attempt_at) where counts_toward_cap`, `(sending_id, wave) where state in ('queued','sending') and sending_kind in ('issue','campaign')`, `(contact_id, goal_reached_at) where goal_reached_at is not null`; events `(contact_id, occurred_at)`, `(database, recorded_at)`; message events `(recorded_at) where copied_to_analytics = false`.
 
-- [ ] **Red**
+- [x] **Red**
   - `unit/migrations.test.ts`: "the baseline of Release 10 is byte for byte what the live server applied" (sha256 of `0000` equals that of `git show 87c2e79:apps/api/drizzle/0000_initial_schema.sql`, written in the test); "a later migration only adds" (no `DROP`, `RENAME`, `ALTER COLUMN … TYPE` or `SET NOT NULL` in `0001` onwards).
   - `it/upgrade-to-email.test.ts`: "a database of Release 10 with mail in it keeps every row" (apply `0000`, `fillEmailDatabase`, then `runMigrations`: each old column equal); "Release 10 still writes to the upgraded database" (an insert that names only its columns succeeds in `email_messages`, `email_lists`, `email_databases`).
   - `it/email-schema.test.ts`: the plan of each index above; deleting a database leaves no row in any new table.
-- [ ] **Green**, **Whole**, **Record**
-- [ ] **Commit** `Release 11 (Email): migrations that add to the live schema, and every table of sendings`
+- [x] **Green**, **Whole**, **Record**
+- [x] **Commit** `Release 11 (Email): migrations that add to the live schema, and every table of sendings`
 
 ### Task 2: Shared logic
 
@@ -467,3 +467,14 @@ EM-067's retry when the event store does not answer needs a signal rule, and com
 ## Seams for later tasks
 
 Each task appends what the next ones build on.
+
+### From task 1
+
+- **A column that is missing**: change `schema-email.ts`. Until `0001` is on a server, delete it with `meta/0001_snapshot.json` and its line in `meta/_journal.json`, and run `npm run db:generate -- --name newsletters_and_campaigns`; the test databases are created again by themselves. Add only: `unit/migrations.test.ts` refuses the rest.
+- **A new table** has its row in `fillEmailDatabase` (never in `fillRelease10`, which is what Release 10 writes) and its name in `TABLES` of `harness.ts`.
+- **The JSON columns** of `email_sendings` and `email_newsletters` are typed as plain records. Give them the types of Task 2 (`$type<SendingDraft>()`); that needs no migration.
+- **`email_sendings`**: `kind = 'issue'` if and only if `newsletter_id` is set, a check of the table. `released_place`, `staged_place`, `held_out` and `test_size` start at 0; `audience_size` is null until the draw. `updated_by_…` is who edited the draft last.
+- **Deleting a contact must delete its `email_custom_events`** (Task 9): there is no foreign key. Deleting a sending, a newsletter or a database is done by cascade and the removal worker.
+- **Deleting a newsletter**: its row first, then its list (Task 11). The list alone is refused by PostgreSQL.
+- **A share's channel** goes in `email_page_counters.placement` (Task 14).
+- **Notification kinds**: Task 15 removes `NOT_ANNOUNCED_YET` from `notify-panel.tsx`, the line "Nothing yet" of `docs/API.md`, and renders what has an `email_activity_id`.

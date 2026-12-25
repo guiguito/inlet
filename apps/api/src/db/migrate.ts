@@ -8,12 +8,19 @@ import { loadEnv } from '../env.js';
 
 const migrationsFolder = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../drizzle');
 
+/** "inle" and "migr" as one number. The migrator reads what is applied before it begins, so two that start at once would both apply the rest. */
+const LOCK = 0x696e6c65_6d696772n;
+
 type Log = Record<'info' | 'warn', (about: object, message: string) => void>;
 const consoleLog: Log = { info: (_, message) => console.log(message), warn: (about, message) => console.warn(message, about) };
 
 export async function runMigrations(db: Db, log: Log = consoleLog): Promise<void> {
   await upgradeToEmail(db, migrationsFolder, log);
-  await migrate(db, { migrationsFolder, migrationsTable: 'inlet_migrations' });
+  // Held by a transaction of its own, which a pooler keeps on one connection, while the migrator works on another.
+  await db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(${LOCK.toString()}::bigint)`);
+    await migrate(db, { migrationsFolder, migrationsTable: 'inlet_migrations' });
+  });
   // What `createDb` sets for a connection, for every new one of this role in this database: behind a pooler, which
   // shares them, nothing else reaches them all. Any role may set its own defaults. Written once, and left alone after.
   // A provider that refuses it all the same keeps nothing from starting: without a pooler nothing is lost.

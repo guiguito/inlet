@@ -36,6 +36,14 @@ export type Harness = {
 
 const TABLES = [
   'notification_deliveries',
+  'email_page_counters',
+  'email_event_names',
+  'email_custom_events',
+  'email_audience',
+  'email_waves',
+  'email_sendings',
+  'email_newsletter_slugs',
+  'email_newsletters',
   'email_webhook_deliveries',
   'email_webhook_endpoints',
   'email_activity',

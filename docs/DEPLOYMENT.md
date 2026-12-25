@@ -914,9 +914,12 @@ migrations back for you.
 
 **From the version before Email, a deployment upgrades itself and keeps its data**: see [To the release with Email](#to-the-release-with-email).
 
-That is an exception. Until Inlet's first external installation, each store has one baseline migration, edited in
-place, so any other change of schema is not an upgrade: a deployment is reinstalled from scratch,
-which deletes its data. Read the release notes; when they say to reinstall, export what you
+From the release with Email on, the PostgreSQL schema only grows: a new version adds what it needs at its first start and
+keeps your data, and the version before still starts on the result. **Before going back to it, stop or finish every issue
+and campaign**: it does not know that one is paused, and would send what waits.
+
+The ClickHouse schema is still edited in place, and an older deployment than the version before Email has no upgrade. Read the
+release notes; when they say to reinstall, which deletes the data, export what you
 want to keep first (responses, crash reports, config templates), then:
 
 ```bash

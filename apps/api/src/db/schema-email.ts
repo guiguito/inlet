@@ -20,24 +20,25 @@ import {
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
 import type { BrandColors, CompiledTemplate, Content, SegmentDefinition, Sender, TemplateValues } from '@inlet/shared/email';
-import { projects, users } from './schema.js';
+import { analyticsDatabases, projects, users } from './schema.js';
 import type { Separator } from '../services/email/import-csv.js';
 import type { ImportCounts, ImportPlan } from '../services/email/import-map.js';
 import type { DomainInspection } from '../services/email/domain-inspection.js';
 import type { Capabilities, DnsRecord } from '../services/email/providers/contract.js';
-import { cornerRadiusEnum, deliveryStatusEnum, roleEnum, scanStatusEnum, typefaceEnum } from './schema-enums.js';
+import { cornerRadiusEnum, deliveryStatusEnum, embeddingEnum, roleEnum, scanStatusEnum, typefaceEnum } from './schema-enums.js';
 
 // ---------------------------------------------------------------------------
 // Email (Email PRD section 9.1, Email Delivery and Providers section 5, Email Content and
-// Newsletters section 5). Release 10. Every table of the release is here, so later pieces add
-// routes and workers, not tables (docs/plans/email-release-10.md). DECISIONS 37.2 has the reasons.
+// Newsletters section 5, Email Campaigns section 5). Releases 10 and 11: every table of a release
+// comes with its first piece, so later pieces add routes and workers, not tables. DECISIONS 37.2
+// and 38.1 have the reasons. A change here is a new migration that only adds: `npm run db:generate`.
 //
 // Conventions, which later pieces rely on:
 //
 // - *Cascades.* A deleted database takes its rows with it, and every column a cascade looks up
 //   leads an index. What belongs to one contact (tags, subscriptions, consent, recipients) hangs
-//   from the contact. The four tables that grow with mail (messages, their events, send batches,
-//   provider events) have no foreign key: at the reference workload a cascade through them takes
+//   from the contact. The five tables that grow with mail and with what a backend reports (messages,
+//   their events, send batches, provider events, custom events) have no foreign key: at the reference workload a cascade through them takes
 //   minutes, so the deleting transaction records the database in `email_database_removals` and
 //   the worker empties them in batches (services/email/removals.ts). Nothing reads them without
 //   their database's row, which is gone at once.
@@ -65,7 +66,7 @@ const databaseId = () =>
     .notNull()
     .references((): AnyPgColumn => emailDatabases.id, { onDelete: 'cascade' });
 
-/** The same for the four large tables, which the removal worker empties instead. */
+/** The same for the five large tables, which the removal worker empties instead. */
 const largeTableDatabaseId = () => text('email_database_id').notNull();
 
 /** Email PRD section 4, Stream. */
@@ -82,7 +83,7 @@ export const emailConsentStateEnum = pgEnum('inlet_email_consent_state', ['pendi
 export const emailSourceEnum = pgEnum('inlet_email_source', ['user', 'key', 'import', 'bulk', 'public_page', 'mail_client', 'complaint', 'bounce', 'provider']);
 /** EM-050, strongest first (EM-053): the enum's order is the order of strength. */
 export const emailSuppressionReasonEnum = pgEnum('inlet_email_suppression_reason', ['hard_bounce', 'complaint', 'manual', 'unsubscribed_all']);
-/** What produced a message (section 4, Sending). `issue`, `campaign`, `welcome` from Release 11, `flow` from Release 12. */
+/** What produced a message (section 4, Sending). Nothing makes a `flow` before Release 12. */
 export const emailSendingKindEnum = pgEnum('inlet_email_sending_kind', ['transactional', 'confirmation', 'welcome', 'issue', 'campaign', 'flow', 'test', 'diagnostic']);
 /** EM-091, EM-220. */
 export const emailMessageStateEnum = pgEnum('inlet_email_message_state', [
@@ -122,6 +123,8 @@ export const emailTemplatePurposeEnum = pgEnum('inlet_email_template_purpose', [
 export const emailHeaderAlignmentEnum = pgEnum('inlet_email_header_alignment', ['start', 'center']);
 export const emailImportKindEnum = pgEnum('inlet_email_import_kind', ['contacts', 'suppressions']);
 export const emailImportStateEnum = pgEnum('inlet_email_import_state', ['uploaded', 'running', 'finished', 'failed']);
+/** EM-217: the states of an issue or a campaign. */
+export const emailSendingStateEnum = pgEnum('inlet_email_sending_state', ['draft', 'scheduled', 'held', 'sending', 'paused', 'sent', 'stopped', 'failed']);
 export const emailWarmupStateEnum = pgEnum('inlet_email_warmup_state', ['running', 'paused', 'ended']);
 
 // --- The database -----------------------------------------------------------
@@ -184,11 +187,26 @@ export const emailDatabases = pgTable(
     holdLastActivityAt: time('hold_last_activity_at'),
     /** The PostgreSQL database, by its OID, in which the two labels were written: restored from a dump they are in another, and say nothing there. */
     holdLabelsIn: bigint('hold_labels_in', { mode: 'number' }),
+    /** EM-620: at most so many marketing messages to one person in so many days. Both null: no cap. */
+    capMessages: integer('cap_messages'),
+    capDays: integer('cap_days'),
+    /** EM-621: minutes after midnight, in the contact's timezone. Both null: no quiet hours. */
+    quietFrom: integer('quiet_from'),
+    quietTo: integer('quiet_to'),
+    /** EM-106. */
+    analyticsDatabaseId: text('analytics_database_id').references((): AnyPgColumn => analyticsDatabases.id, { onDelete: 'set null' }),
+    analyticsLinkedAt: time('analytics_linked_at'),
+    /** EM-631. */
+    customEventMonths: integer('custom_event_months').notNull().default(13),
     createdBy: text('created_by').references(() => users.id, { onDelete: 'set null' }),
     createdAt,
     updatedAt,
   },
-  (table) => [index('email_databases_project_idx').on(table.projectId), uniqueIndex('email_databases_key_idx').on(table.key)],
+  (table) => [
+    index('email_databases_project_idx').on(table.projectId),
+    uniqueIndex('email_databases_key_idx').on(table.key),
+    index('email_databases_analytics_idx').on(table.analyticsDatabaseId),
+  ],
 );
 
 /** Same shape as the other database memberships (Foundations 10.6, FD-007). */
@@ -339,6 +357,13 @@ export const emailLists = pgTable(
     /** The revision that was published last: another one now means changes that are not. */
     confirmationPublishedRevision: integer('confirmation_published_revision').notNull().default(0),
     confirmationPublishedAt: time('confirmation_published_at'),
+    /** EM-465: the welcome message, off until somebody switches it on. The five below are as those of the confirmation. */
+    welcomeOn: boolean('welcome_on').notNull().default(false),
+    welcomeDraft: jsonb('welcome_draft').$type<Content>(),
+    welcomeRevision: integer('welcome_revision').notNull().default(0),
+    welcomeVersionId: text('welcome_version_id'),
+    welcomePublishedRevision: integer('welcome_published_revision').notNull().default(0),
+    welcomePublishedAt: time('welcome_published_at'),
     createdAt,
     updatedAt,
   },
@@ -652,7 +677,7 @@ export const emailTemplates = pgTable(
     name: text('name').notNull(),
     description: text('description').notNull().default(''),
     purpose: emailTemplatePurposeEnum('purpose').notNull(),
-    /** Release 11: the newsletter it belongs to. */
+    /** EM-420: the newsletter it belongs to, when it belongs to one. */
     newsletterId: text('newsletter_id'),
     draft: jsonb('draft').$type<EmailTemplateContent>().notNull(),
     revision: integer('revision').notNull().default(0),
@@ -716,6 +741,10 @@ export const emailContentVersions = pgTable(
     valuesRead: text('values_read').array().notNull().default(sql`'{}'::text[]`),
     /** As it was, for the headers. */
     sender: jsonb('sender').$type<Sender>().notNull(),
+    /** EM-617: the name a variant is sent under, by variant, where it is not the sender's. */
+    senderNames: jsonb('sender_names').$type<Record<string, string>>(),
+    /** EM-606: what is added to its links, by parameter. Null: nothing. */
+    linkParams: jsonb('link_params').$type<Record<string, string>>(),
     trackClicks: emailTrackingModeEnum('track_clicks').notNull().default('off'),
     trackOpens: emailTrackingModeEnum('track_opens').notNull().default('off'),
     createdAt,
@@ -1056,6 +1085,8 @@ export const emailMessages = pgTable(
     /** EM-044: `too_many`, `not_relevant`, `never_signed_up`, `other`; what the reports count beside the unsubscribe. */
     unsubscribeReason: text('unsubscribe_reason').$type<'too_many' | 'not_relevant' | 'never_signed_up' | 'other'>(),
     goalReachedAt: time('goal_reached_at'),
+    /** EM-620: a campaign's always, an issue's when its newsletter chooses so. */
+    countsTowardCap: boolean('counts_toward_cap').notNull().default(false),
     createdAt,
   },
   (table) => [
@@ -1091,8 +1122,14 @@ export const emailMessages = pgTable(
     index('email_messages_bound_idx').on(table.connectionId, table.priority, table.notBefore, table.place).where(sql`${table.state} = 'queued' and ${table.connectionId} is not null`),
     // The leases that ended (EM-224).
     index('email_messages_lease_idx').on(table.leaseExpiresAt).where(sql`${table.state} = 'sending'`),
-    // The release of a wave (Release 11), and the automatic messages held for a person (EM-153).
+    // The release of a wave (EM-604), and the automatic messages held for a person (EM-153).
     index('email_messages_pending_idx').on(table.emailDatabaseId, table.sendingId, table.wave, table.place).where(sql`${table.state} = 'pending'`),
+    // Whether a wave is handed over (EM-612), and whether a sending has anything left to leave.
+    index('email_messages_wave_idx').on(table.sendingId, table.wave).where(sql`${table.state} in ('queued', 'sending') and ${table.sendingKind} in ('issue', 'campaign')`),
+    // EM-620, read at each attempt for each contact of a batch.
+    index('email_messages_cap_idx').on(table.contactId, table.firstAttemptAt).where(sql`${table.countsTowardCap}`),
+    // EM-064: who reached a goal.
+    index('email_messages_goal_idx').on(table.contactId, table.goalReachedAt).where(sql`${table.goalReachedAt} is not null`),
     // EM-141: content past its retention, from the last attempt, or from the end of a message that
     // was never attempted. Not what may still leave, however long it waits.
     index('email_messages_content_idx').on(table.emailDatabaseId, sql`coalesce(${table.lastAttemptAt}, ${table.stateAt})`).where(sql`${table.contentRemovedAt} is null and ${table.state} not in ('pending', 'queued', 'sending')`),
@@ -1184,8 +1221,8 @@ export const emailSendBatches = pgTable(
 );
 
 /**
- * EM-103, section 9.1: partitioned by month on `recorded_at`, by the rewrite of `db:generate`
- * (src/db/baseline.ts), with a default partition; `ensureEventPartitions` creates months ahead.
+ * EM-103, section 9.1: partitioned by month on `recorded_at`, with a default partition; `ensureEventPartitions`
+ * creates months ahead. drizzle-kit cannot say so: the first migration does, and is frozen (DECISIONS 38.1).
  * The time it was recorded and not the provider's, so that a row always falls in an existing month
  * and a late event is not dropped with an old one.
  *
@@ -1220,7 +1257,7 @@ export const emailMessageEvents = pgTable(
     providerEventId: text('provider_event_id'),
     /** EM-107, EM-108: false until the row is in the event store, whether or not one is configured. */
     copiedToEventStore: boolean('copied_to_event_store').notNull().default(false),
-    /** EM-106 (Release 11): null when no analytics database is linked, false while it is due. */
+    /** EM-106: null when no analytics database is linked, false while it is due. */
     copiedToAnalytics: boolean('copied_to_analytics'),
   },
   (table) => [
@@ -1228,6 +1265,7 @@ export const emailMessageEvents = pgTable(
     primaryKey({ columns: [table.emailDatabaseId, table.recordedAt, table.id] }),
     index('email_message_events_message_idx').on(table.messageId).where(sql`${table.messageId} is not null`),
     index('email_message_events_copy_idx').on(table.recordedAt).where(sql`not ${table.copiedToEventStore}`),
+    index('email_message_events_analytics_idx').on(table.recordedAt).where(sql`${table.copiedToAnalytics} = false`),
   ],
 );
 
@@ -1373,6 +1411,280 @@ export const emailConfirmationsSent = pgTable(
   (table) => [primaryKey({ columns: [table.emailDatabaseId, table.addressHash, table.sentAt] })],
 );
 
+// --- Newsletters and campaigns ----------------------------------------------
+
+/** EM-460 to EM-469. Its confirmation and its welcome message are its list's. */
+export const emailNewsletters = pgTable(
+  'email_newsletters',
+  {
+    id: text('id').primaryKey(),
+    emailDatabaseId: databaseId(),
+    /** Its own list, which goes with it: the reference refuses the deletion of the list alone, and lets a database's through, as those of `email_stream_assignments`. */
+    listId: text('list_id')
+      .notNull()
+      .references(() => emailLists.id),
+    name: text('name').notNull(),
+    /** Of `/n/{slug}`, unique in the deployment. */
+    slug: text('slug').notNull(),
+    description: text('description').notNull().default(''),
+    /** Null: the default sender of the marketing stream. */
+    senderId: text('sender_id').references(() => emailSenders.id, { onDelete: 'set null' }),
+    /** Null: its sender's. */
+    brandId: text('brand_id').references(() => emailBrands.id, { onDelete: 'set null' }),
+    timezone: text('timezone').notNull(),
+    defaultLanguage: text('default_language').notNull(),
+    languages: text('languages').array().notNull().default(sql`'{}'::text[]`),
+    /** The words of its pages, by canonical language tag. */
+    words: jsonb('words').$type<Record<string, Record<string, unknown>>>().notNull().default({}),
+    /** Each switch of EM-460, EM-468 and EM-469, by name. */
+    pages: jsonb('pages').$type<Record<string, unknown>>().notNull().default({}),
+    /** EM-461, as hosted forms have it (FR-135). */
+    embedding: embeddingEnum('embedding').notNull().default('anywhere'),
+    embedOrigins: text('embed_origins').array().notNull().default(sql`'{}'::text[]`),
+    /** EM-462, EM-463: what the form asks beside the address: the first name, the language, the consent to tracking and its words. */
+    asks: jsonb('asks').$type<Record<string, unknown>>().notNull().default({}),
+    /** EM-474: whether its issues count toward the cap and wait for the end of the night. */
+    frequencyCap: boolean('frequency_cap').notNull().default(false),
+    quietHours: boolean('quiet_hours').notNull().default(false),
+    revision: integer('revision').notNull().default(0),
+    createdAt,
+    updatedAt,
+  },
+  (table) => [
+    uniqueIndex('email_newsletters_list_idx').on(table.listId),
+    uniqueIndex('email_newsletters_slug_idx').on(table.slug),
+    index('email_newsletters_db_idx').on(table.emailDatabaseId),
+    index('email_newsletters_sender_idx').on(table.senderId),
+    index('email_newsletters_brand_idx').on(table.brandId),
+  ],
+);
+
+/** EM-460: an address a newsletter had, which redirects until another newsletter takes it. */
+export const emailNewsletterSlugs = pgTable(
+  'email_newsletter_slugs',
+  {
+    slug: text('slug').primaryKey(),
+    newsletterId: text('newsletter_id')
+      .notNull()
+      .references(() => emailNewsletters.id, { onDelete: 'cascade' }),
+    createdAt,
+  },
+  (table) => [index('email_newsletter_slugs_newsletter_idx').on(table.newsletterId)],
+);
+
+/**
+ * EM-217, EM-453, EM-470 to EM-478, EM-600 to EM-619: issues and campaigns, told apart by `kind`. What a person edits
+ * is `draft`; scheduling or sending copies it to `version` and freezes its content, and a worker reads the frozen side
+ * alone. `state` is changed under a condition on the state it leaves.
+ */
+export const emailSendings = pgTable(
+  'email_sendings',
+  {
+    id: text('id').primaryKey(),
+    emailDatabaseId: databaseId(),
+    /** `issue` or `campaign`. */
+    kind: emailSendingKindEnum('kind').notNull(),
+    state: emailSendingStateEnum('state').notNull().default('draft'),
+    /** The title of an issue. */
+    name: text('name').notNull(),
+    /** EM-606: the `utm_campaign` of a campaign. */
+    key: text('key'),
+    draft: jsonb('draft').$type<Record<string, unknown>>().notNull(),
+    revision: integer('revision').notNull().default(0),
+    // --- Frozen when it is scheduled or sent (EM-472) ---
+    version: jsonb('version').$type<Record<string, unknown>>(),
+    /** The revision of the draft it was copied from: another one now means changes that are not in it. */
+    versionRevision: integer('version_revision'),
+    contentVersionId: text('content_version_id'),
+    stream: emailStreamEnum('stream'),
+    listId: text('list_id'),
+    /** EM-068: every segment the audience or an exclusion names. */
+    segmentIds: text('segment_ids').array().notNull().default(sql`'{}'::text[]`),
+    // --- Of an issue ---
+    newsletterId: text('newsletter_id').references(() => emailNewsletters.id, { onDelete: 'cascade' }),
+    /** Unique in its newsletter. */
+    slug: text('slug'),
+    public: boolean('public').notNull().default(true),
+    /** What its page shows: as sent, or as corrected since. */
+    web: jsonb('web').$type<Record<string, unknown>>(),
+    webPublishedAt: time('web_published_at'),
+    webCorrectedAt: time('web_corrected_at'),
+    webRemovedAt: time('web_removed_at'),
+    // --- When (EM-151): the instant that was shown, and what a person typed to choose it ---
+    scheduledAt: time('scheduled_at'),
+    /** `2027-03-28T02:30`. */
+    scheduledLocal: text('scheduled_local'),
+    scheduledTimezone: text('scheduled_timezone'),
+    confirmedCount: integer('confirmed_count'),
+    /** Whose act makes it leave (EM-153): turning key sending off holds what a key started. */
+    startedByUserId: text('started_by_user_id'),
+    startedByCredentialId: text('started_by_credential_id'),
+    heldReason: text('held_reason'),
+    heldAt: time('held_at'),
+    pausedBy: text('paused_by').$type<'person' | 'guard'>(),
+    pausedFigures: jsonb('paused_figures').$type<Record<string, unknown>>(),
+    // --- The audience as drawn (EM-604) ---
+    /** What the draws hash with each contact (Email Campaigns A.1). */
+    salt: text('salt'),
+    /** Null until it is drawn. */
+    audienceSize: integer('audience_size'),
+    heldOut: integer('held_out').notNull().default(0),
+    testSize: integer('test_size').notNull().default(0),
+    /** How many were refused when it was drawn, by reason. */
+    leftOut: jsonb('left_out').$type<Record<string, number>>().notNull().default({}),
+    /** The last place that has its message: where a restart goes on. */
+    stagedPlace: integer('staged_place').notNull().default(0),
+    /** All of them have it. */
+    stagedAt: time('staged_at'),
+    // --- Waves (EM-610 to EM-616) ---
+    /** The last place released. */
+    releasedPlace: integer('released_place').notNull().default(0),
+    nextWaveAt: time('next_wave_at'),
+    // --- The test (EM-618, EM-619). `unclear`: the rule could not tell, and A was sent ---
+    winner: text('winner').$type<'a' | 'b'>(),
+    winnerBy: text('winner_by').$type<'person' | 'rule' | 'unclear'>(),
+    winnerAt: time('winner_at'),
+    /** EM-260: after a resume, the guard judges what was accepted since. */
+    guardSince: time('guard_since'),
+    // --- The goal (EM-624 to EM-627): when it stops being read, and its figures from then on ---
+    goalUntil: time('goal_until'),
+    goalFigures: jsonb('goal_figures').$type<Record<string, unknown>>(),
+    /** EM-218: the sending it follows, and whom of it. */
+    followsId: text('follows_id'),
+    followsWhat: text('follows_what').$type<'capped' | 'joined_since' | 'not_released' | 'not_received'>(),
+    startedAt: time('started_at'),
+    finishedAt: time('finished_at'),
+    archivedAt: time('archived_at'),
+    updatedByUserId: text('updated_by_user_id'),
+    updatedByCredentialId: text('updated_by_credential_id'),
+    createdAt,
+    updatedAt,
+  },
+  (table) => [
+    index('email_sendings_state_idx').on(table.emailDatabaseId, table.state),
+    uniqueIndex('email_sendings_slug_idx').on(table.newsletterId, table.slug),
+    index('email_sendings_scheduled_idx').on(table.scheduledAt).where(sql`${table.state} = 'scheduled'`),
+    index('email_sendings_wave_idx').on(table.nextWaveAt).where(sql`${table.state} = 'sending'`),
+    check('email_sendings_kind', sql`${table.kind} in ('issue', 'campaign') and (${table.kind} = 'issue') = (${table.newsletterId} is not null)`),
+    check('email_sendings_one_starter', sql`num_nonnulls(${table.startedByUserId}, ${table.startedByCredentialId}) <= 1`),
+    check('email_sendings_one_actor', sql`num_nonnulls(${table.updatedByUserId}, ${table.updatedByCredentialId}) <= 1`),
+  ],
+);
+
+/** EM-611 to EM-615: a wave from its release on. Its messages follow in batches, and `released_at` is when the last has left `pending`. */
+export const emailWaves = pgTable(
+  'email_waves',
+  {
+    sendingId: text('sending_id')
+      .notNull()
+      .references(() => emailSendings.id, { onDelete: 'cascade' }),
+    number: integer('number').notNull(),
+    /** The places it takes, both included. */
+    fromPlace: integer('from_place').notNull(),
+    toPlace: integer('to_place').notNull(),
+    people: integer('people').notNull(),
+    /** Both null: by itself. */
+    releasedByUserId: text('released_by_user_id'),
+    releasedByCredentialId: text('released_by_credential_id'),
+    createdAt,
+    releasedAt: time('released_at'),
+    handedOverAt: time('handed_over_at'),
+  },
+  (table) => [
+    primaryKey({ columns: [table.sendingId, table.number] }),
+    check('email_waves_one_actor', sql`num_nonnulls(${table.releasedByUserId}, ${table.releasedByCredentialId}) <= 1`),
+  ],
+);
+
+/** EM-604, EM-617, EM-626: everybody a sending was drawn for, once. Somebody held out has a row here and no message. */
+export const emailAudience = pgTable(
+  'email_audience',
+  {
+    sendingId: text('sending_id')
+      .notNull()
+      .references(() => emailSendings.id, { onDelete: 'cascade' }),
+    contactId: text('contact_id')
+      .notNull()
+      .references(() => emailContacts.id, { onDelete: 'cascade' }),
+    /** The order of leaving, from 1. */
+    place: integer('place').notNull(),
+    heldOut: boolean('held_out').notNull().default(false),
+    inTest: boolean('in_test').notNull().default(false),
+    /** `a` or `b`; null when there is one version. */
+    variant: text('variant'),
+    /** The edition they read. */
+    language: text('language'),
+    /** EM-626: the release of the wave their place falls in, held out or not. */
+    startedAt: time('started_at'),
+    goalReachedAt: time('goal_reached_at'),
+  },
+  (table) => [
+    primaryKey({ columns: [table.sendingId, table.contactId] }),
+    index('email_audience_place_idx').on(table.sendingId, table.place),
+    index('email_audience_contact_idx').on(table.contactId),
+  ],
+);
+
+/** EM-630, EM-631. A large table: so no foreign key to the contact either: what deletes a contact deletes them. */
+export const emailCustomEvents = pgTable(
+  'email_custom_events',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    emailDatabaseId: largeTableDatabaseId(),
+    /** The caller's, which makes a repetition of no effect, or one made for it. */
+    eventId: text('event_id').notNull(),
+    contactId: text('contact_id').notNull(),
+    name: text('name').notNull(),
+    params: jsonb('params').$type<Record<string, string | number | boolean>>().notNull().default({}),
+    occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull(),
+    recordedAt: timestamp('recorded_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('email_custom_events_event_idx').on(table.emailDatabaseId, table.eventId),
+    index('email_custom_events_contact_idx').on(table.contactId, table.occurredAt),
+    index('email_custom_events_recorded_idx').on(table.emailDatabaseId, table.recordedAt),
+  ],
+);
+
+/** EM-630, EM-631: the event names of a database (at most 500), as `email_attribute_keys`. */
+export const emailEventNames = pgTable(
+  'email_event_names',
+  {
+    emailDatabaseId: databaseId(),
+    name: text('name').notNull(),
+    /** By parameter, the types seen: `string`, `number`, `boolean`. */
+    params: jsonb('params').$type<Record<string, string[]>>().notNull().default({}),
+    firstUsedAt: timestamp('first_used_at', { withTimezone: true }).notNull().defaultNow(),
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.emailDatabaseId, table.name] })],
+);
+
+/** EM-480, EM-481: what happened on the public pages, counted and never by whom. */
+export const emailPageCounters = pgTable(
+  'email_page_counters',
+  {
+    newsletterId: text('newsletter_id')
+      .notNull()
+      .references(() => emailNewsletters.id, { onDelete: 'cascade' }),
+    /** Empty for a page of no issue. */
+    issueId: text('issue_id').notNull().default(''),
+    language: text('language').notNull(),
+    /** Where on the pages. Of a share, its channel too. */
+    placement: text('placement').notNull(),
+    /** The referring host, or `ref`. */
+    referrer: text('referrer').notNull().default(''),
+    day: date('day', { mode: 'string' }).notNull(),
+    views: integer('views').notNull().default(0),
+    presses: integer('presses').notNull().default(0),
+    buttonPresses: integer('button_presses').notNull().default(0),
+    shares: integer('shares').notNull().default(0),
+    signUps: integer('sign_ups').notNull().default(0),
+    confirmed: integer('confirmed').notNull().default(0),
+  },
+  (table) => [primaryKey({ name: 'email_page_counters_pk', columns: [table.newsletterId, table.issueId, table.language, table.placement, table.referrer, table.day] })],
+);
+
 // --- Activity and webhooks --------------------------------------------------
 
 /** EM-120: written by `recordEmailActivity` alone. Never an address. Kept for the life of the database. */
@@ -1489,6 +1801,11 @@ export type EmailMessageRow = typeof emailMessages.$inferSelect;
 export type EmailSendBatchRow = typeof emailSendBatches.$inferSelect;
 export type EmailMessageEventRow = typeof emailMessageEvents.$inferSelect;
 export type EmailProviderEventRow = typeof emailProviderEvents.$inferSelect;
+export type EmailNewsletterRow = typeof emailNewsletters.$inferSelect;
+export type EmailSendingRow = typeof emailSendings.$inferSelect;
+export type EmailWaveRow = typeof emailWaves.$inferSelect;
+export type EmailAudienceRow = typeof emailAudience.$inferSelect;
+export type EmailCustomEventRow = typeof emailCustomEvents.$inferSelect;
 export type EmailActivityRow = typeof emailActivity.$inferSelect;
 export type EmailWebhookEndpointRow = typeof emailWebhookEndpoints.$inferSelect;
 export type EmailWebhookDeliveryRow = typeof emailWebhookDeliveries.$inferSelect;

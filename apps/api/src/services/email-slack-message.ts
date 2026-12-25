@@ -29,6 +29,11 @@ export const EMAIL_SLACK_HEADINGS: Record<EmailNotificationKind, string> = {
   email_transactional_guard: 'Transactional mail',
   email_key_ceiling: 'API key near its daily limit',
   email_webhook_disabled: 'Outbound webhook',
+  email_sending_finished: 'Sent',
+  email_sending_paused: 'Sending paused',
+  email_sending_held: 'Sending held',
+  email_sending_failed: 'Sending failed',
+  email_automatic_held: 'Automatic messages waiting',
 };
 
 /** Escaping grows a text five times at most: with these, a message stays under the 3,000 characters of a section. */

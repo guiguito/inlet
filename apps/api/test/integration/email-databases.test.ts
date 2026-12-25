@@ -581,8 +581,8 @@ describe('email databases', () => {
       expect((await h.ctx.db.select().from(storagePurgeQueue)).map((row) => row.storageKey).sort()).toEqual([...storageKeys].sort());
       expect(await h.ctx.db.select().from(emailDatabaseRemovals)).toEqual([expect.objectContaining({ emailDatabaseId: id, databaseKey: key })]);
 
-      // The four large tables are the worker's, and the log of webhooks that of its own pass.
-      expect(await runEmailRemovals(h.ctx)).toBe(4);
+      // The five large tables are the worker's, and the log of webhooks that of its own pass.
+      expect(await runEmailRemovals(h.ctx)).toBe(5);
       expect(await forgetOldDeliveries(h.ctx)).toBe(1);
       expect(await emailRowCounts(h.ctx.db)).toEqual({ ...before, email_database_removals: 1 });
       // The record stays while the event store may hold a copy, and for a day without one.

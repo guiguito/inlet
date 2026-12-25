@@ -220,7 +220,7 @@ describe('email Slack notifications', () => {
     expect((await withKey(h.app, key, 'PATCH', url, { emailKinds: { email_connection_problem: false } })).json().emailKinds).toEqual({ ...all, email_connection_problem: false });
     // What is not named stays as it is.
     expect((await settings({ emailKinds: { email_key_ceiling: false }, messageTitle: 'Mail' })).json().emailKinds).toEqual({ ...all, email_connection_problem: false, email_key_ceiling: false });
-    expect((await settings({ emailKinds: { email_sending_finished: true } })).statusCode).toBe(400);
+    expect((await settings({ emailKinds: { email_nothing_of_ours: true } })).statusCode).toBe(400);
     await tx((t) => pauseByProvider(t, connection, reason('No'), null));
     expect(await h.ctx.db.$count(notificationDeliveries)).toBe(0);
     // The incident is there all the same, for the pages that show it.

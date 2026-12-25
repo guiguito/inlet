@@ -6,7 +6,25 @@ import type { Db } from '../../src/db/index.js';
  * erasure starts from a full one. `suffix` keeps two databases' IDs apart. The database itself,
  * its list, connection, sender and streams are what creating it made.
  */
-export async function fillEmailDatabase(db: Db, id: string, suffix = 'a'): Promise<{ contactId: string; messageId: string; storageKeys: string[] }> {
+export async function fillEmailDatabase(db: Db, id: string, suffix = 'a') {
+  const at = (prefix: string) => `${prefix}_${suffix}`;
+  const filled = await fillRelease10(db, id, suffix);
+  const statements = [
+    sql`insert into email_newsletters (id, email_database_id, list_id, name, slug, timezone, default_language) select ${at('nwl')}, ${id}, id, 'Harbour Notes', ${at('harbour-notes')}, 'Europe/Paris', 'en' from email_lists where email_database_id = ${id}`,
+    sql`insert into email_newsletter_slugs (slug, newsletter_id) values (${at('harbour')}, ${at('nwl')})`,
+    sql`insert into email_sendings (id, email_database_id, kind, name, draft, newsletter_id, slug) values (${at('iss')}, ${id}, 'issue', 'Winter tides', '{}', ${at('nwl')}, 'winter-tides')`,
+    sql`insert into email_waves (sending_id, number, from_place, to_place, people) values (${at('iss')}, 1, 1, 1, 1)`,
+    sql`insert into email_audience (sending_id, contact_id, place) values (${at('iss')}, ${filled.contactId}, 1)`,
+    sql`insert into email_custom_events (email_database_id, event_id, contact_id, name, occurred_at) values (${id}, 'order-1', ${filled.contactId}, 'order_placed', now())`,
+    sql`insert into email_event_names (email_database_id, name) values (${id}, 'order_placed')`,
+    sql`insert into email_page_counters (newsletter_id, language, placement, day, views) values (${at('nwl')}, 'en', 'page', current_date, 1)`,
+  ];
+  for (const statement of statements) await db.execute(statement);
+  return filled;
+}
+
+/** The same in the tables of Release 10, by the columns it knew, for a test of the upgrade from it. */
+export async function fillRelease10(db: Db, id: string, suffix = 'a'): Promise<{ contactId: string; messageId: string; storageKeys: string[] }> {
   const at = (prefix: string) => `${prefix}_${suffix}`;
   const [contactId, messageId, day] = [at('ctc'), at('msg'), sql`current_date`];
   const one = async (query: ReturnType<typeof sql>) => (await db.execute<{ id: string }>(query)).rows[0]!.id;
