@@ -9,8 +9,8 @@ import { runNotificationBatch } from '../../src/services/notifications.js';
 import type { SupportActivityKind } from '../../src/services/support/activity.js';
 import { announceProposal } from '../../src/services/support/notices.js';
 import { releaseDueReplies } from '../../src/services/support/replies.js';
-import { asAdmin, createDatabase, withKey } from '../setup/api.js';
-import { createHarness, type Harness } from '../setup/harness.js';
+import { asAdmin, createCredential, createDatabase, errorCode, withKey } from '../setup/api.js';
+import { createHarness, signIn, type Harness } from '../setup/harness.js';
 import { addMember, message, setupSupport, type Call, type Member, type Proof, type SupportSetup } from '../setup/support.js';
 
 /** What a support database announces in Slack (Customer Support SU-014, SU-041, SU-130 to SU-132, section 8.2), from what causes it to the channel. */
@@ -19,7 +19,7 @@ describe('support Slack notifications', () => {
   let s: SupportSetup;
   let ana: Member;
   let ben: Member;
-  let received: { text: string; blocks: { text: { text: string } }[] }[] = [];
+  let received: { path: string; text: string; blocks: { text: { text: string } }[] }[] = [];
   let server: http.Server;
   let origin: string;
   let defaults: Harness['ctx']['env']['limits'];
@@ -29,7 +29,7 @@ describe('support Slack notifications', () => {
       const chunks: Buffer[] = [];
       request.on('data', (chunk: Buffer) => chunks.push(chunk));
       request.on('end', () => {
-        received.push(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+        received.push({ path: request.url, ...JSON.parse(Buffer.concat(chunks).toString('utf8')) });
         response.end('ok');
       });
     });
@@ -490,6 +490,91 @@ describe('support Slack notifications', () => {
     expect(await queued()).toBe(before + 2);
     expect((await s.client('POST', '/conversations', message('No', { attachmentIds: ['cna_none'] }))).statusCode).toBe(404);
     expect(await queued()).toBe(before + 2);
+  });
+
+  /** docs/SUPPORT.md, "Who should hold a secret key": the six steps, against somebody who uses all that a leaked key gives. */
+  it('has nobody left in it, and tells nobody, once the steps after a leaked key were followed', async () => {
+    const P = `/v1/projects/${s.projectId}`;
+    type Ask = (method: 'GET' | 'POST' | 'PATCH' | 'DELETE', url: string, body?: object) => ReturnType<Call>;
+    const owner: Ask = (method, url, body) => asAdmin(h, method, url, body);
+    const { secret: servers, id: serversId } = await createCredential(h, s.projectId, 'secret', 'server');
+    const invite = async (key: string, scope: string) => (await ok(withKey(h.app, key, 'POST', `${scope}/invitations`, { role: 'admin' }))).token as string;
+    /** Signs up with a link, as who they like. */
+    const join = async (token: string, name: string): Promise<Ask> => {
+      const payload = { email: `${name}@attacker.test`, password: 'a-long-enough-password' };
+      expect((await h.app.inject({ method: 'POST', url: `/v1/invitations/${token}/redeem`, payload })).statusCode).toBe(200);
+      const cookie = await signIn(h.app, payload.email, payload.password);
+      return (method, url, body) => h.app.inject({ method, url, headers: { cookie }, ...(body && { payload: body }) });
+    };
+    const makeKey = async (by: Ask) => (await ok(by('POST', `${P}/credentials`, { type: 'secret', label: 'server' }))).secret as string;
+    const { conversation: { id } } = await s.openAs();
+    await announced();
+
+    // The attack: from the leaked key to an Admin, their own key, the value of the owner's, a token, Slack, and an invitation kept for later.
+    const mallory = await join(await invite(s.secretKey, P), 'mallory');
+    const keys = [s.secretKey, servers, await makeKey(mallory), (await ok(mallory('POST', `${P}/credentials/${serversId}/rotate`))).secret as string];
+    const token = await s.token('person-1');
+    const kept = await invite(keys[2]!, s.base);
+    await ok(mallory('PATCH', `${s.base}/slack-notifications`, { webhookUrl: `${origin}/services/T0/EVIL/x`, contentLevel: 'answers' }));
+    await ok(mallory('PATCH', s.base, { keyReplies: true, keyReplyName: 'Mallory' }));
+    const reads = async (key: string) => (await withKey(h.app, key, 'GET', `${s.base}/conversations/${id}`)).statusCode;
+    expect(await Promise.all(keys.map(reads))).toEqual([200, 401, 200, 200]);
+    const sessions = [mallory];
+
+    const known = new Set([...(await ok(owner('GET', `${P}/members`))), ...(await ok(owner('GET', `${s.base}/members`)))].filter(({ email }: { email: string }) => !email.endsWith('@attacker.test')).map(({ userId }: { userId: string }) => userId));
+    /** Steps 2 and 4. How many were new. */
+    const sweep = async () => {
+      let found = 0;
+      for (const scope of [P, s.base]) {
+        for (const member of (await ok(owner('GET', `${scope}/members`))) as { userId: string }[]) if (!known.has(member.userId)) (found += 1), await ok(owner('DELETE', `${scope}/members/${member.userId}`));
+        for (const one of (await ok(owner('GET', `${scope}/invitations`))) as { id: string; status: string }[]) if (one.status === 'pending') (found += 1), await ok(owner('POST', `${scope}/invitations/${one.id}/revoke`));
+      }
+      return found;
+    };
+    /** Step 3. */
+    const revokeAll = async () => {
+      for (const one of (await ok(owner('GET', `${P}/credentials`))) as { id: string; type: string; revokedAt: string | null }[]) if (one.type === 'secret' && !one.revokedAt) await ok(owner('POST', `${P}/credentials/${one.id}/revoke`));
+      return createCredential(h, s.projectId, 'secret', 'new');
+    };
+
+    // 1.
+    const leaked = ((await ok(owner('GET', `${P}/credentials`))) as { id: string; label: string }[]).find(({ label }) => label === 'secret')!;
+    await ok(owner('POST', `${P}/credentials/${leaked.id}/revoke`));
+    // 2, and the attacker invites themselves again with a key that is still good.
+    expect(await sweep()).toBe(2);
+    expect(await reads(keys[2]!)).toBe(200);
+    sessions.push(await join(await invite(keys[3]!, P), 'mallory2'));
+    // 3, and the Admin there still is makes another key, which invites once more.
+    await revokeAll();
+    keys.push(await makeKey(sessions[1]!));
+    sessions.push(await join(await invite(keys[4]!, s.base), 'mallory3'));
+    // 4, until nobody is new. One comes back the first time, before the keys are revoked.
+    expect(await sweep()).toBe(2);
+    sessions.push(await join(await invite(keys[4]!, P), 'mallory4'));
+    let current = await revokeAll();
+    let rounds = 0;
+    while ((await sweep()) > 0) (rounds += 1), (current = await revokeAll());
+    expect(rounds).toBe(1);
+    // 5.
+    await ok(owner('POST', `${P}/user-tokens/revoke`));
+
+    expect(await Promise.all(keys.map(reads))).toEqual(keys.map(() => 401));
+    for (const session of sessions) for (const url of [`${s.base}/conversations`, `${P}/credentials`]) expect((await session('GET', url)).statusCode).toBeGreaterThanOrEqual(403);
+    expect((await h.app.inject({ method: 'POST', url: `/v1/invitations/${kept}/redeem`, payload: { email: 'late@attacker.test', password: 'a-long-enough-password' } })).statusCode).toBe(400);
+    expect(errorCode(await s.client('GET', '/conversations', undefined, { token }))).toBe('user_token_invalid');
+    // The steps so far do not touch Slack: this is why there is a sixth.
+    await s.openAs({}, message('Still read by them'));
+    await announced();
+    expect(received).toMatchObject([{ path: '/services/T0/EVIL/x' }]);
+    expect(JSON.stringify(received)).toContain('Still read by them');
+    // 6.
+    expect(await ok(owner('GET', s.base))).toMatchObject({ keyReplies: true });
+    await ok(owner('PATCH', s.base, { keyReplies: false }));
+    await ok(settings({ webhookUrl: `${origin}/services/T0/B0/x`, contentLevel: 'link_only' }));
+    await s.openAs({}, message('Not theirs'));
+    await announced();
+    expect(received).toMatchObject([{ path: '/services/T0/B0/x' }]);
+    expect(await reads(current.secret)).toBe(200);
   });
 
   /** Going back is starting the older image (DECISIONS 38.1), which meets the rows that were sent. */

@@ -236,9 +236,17 @@ What to do about it:
 
 - Give a secret key only to a server you run, or to somebody you would make an Admin of the project. Never put one in an application, a web page or a shared document.
 - Give each server and each agent a key of its own, with a label that says whose it is. You can then revoke one without stopping the others.
-- **When a key may have leaked, do this in this order.** Revoke it. Remove the members and open invitations you do not recognise, then revoke every API key you did not create yourself: a member can make keys, and they outlive the member. Then end the user tokens.
-  Members and invitations are those of the project and of each of its databases. Keys and user tokens are under the project's API keys.
 - The **Activity** of a support database names each invitation to it, and each one a key made to its project, with who made it.
+
+**When a key may have leaked, do this in this order.**
+
+1. Revoke it.
+2. Remove the members and open invitations you do not recognise, in the project and in each of its databases.
+3. Revoke every secret key of the project, your own too, and give your servers new ones: an Admin of the project can make keys and change the value of yours, and the list does not say who did.
+4. Look at the members and invitations again: until step 3, a key could still invite. While somebody is new there, remove them and do steps 3 and 4 again, since they could make a key, and that key could invite.
+5. End the user tokens, under the project's API keys.
+6. Check where each database sends things: the Slack webhook, and the webhooks of email databases. Of a Slack webhook Inlet shows only the host and the last four characters: if you are not sure that it is yours, save yours again.
+   Check that key replies are as you left them.
 
 ## The personal data it holds
 

@@ -49,7 +49,10 @@ It also obtains [user tokens](#user-tokens), with which its holder reads the sup
 
 - Give one only to a server you run, or to somebody you would make an Admin of the project.
 - Give each server and each agent its own, labelled, so that one can be revoked alone.
-- When one may have leaked: revoke it. Remove the members and open invitations you do not recognise, then revoke every API key you did not create yourself: a member can make keys, and they outlive the member. Then end the user tokens.
+- When one may have leaked, do this in this order: (1) revoke it; (2) remove the members and open invitations you do not recognise, in the project and in each of its databases;
+  (3) revoke every secret key of the project, your own too, and give your servers new ones; (4) look at the members and invitations again, and while somebody is new there, remove them and do (3) and (4) again;
+  (5) end the user tokens; (6) check where each database sends things, the Slack webhook and the webhooks of email databases, and that key replies are as you left them.
+  [Who should hold a secret key](SUPPORT.md#who-should-hold-a-secret-key) says why.
 
 Send either as a bearer token:
 
