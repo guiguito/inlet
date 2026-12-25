@@ -304,14 +304,15 @@ describe('the linked analytics database', () => {
       const [ada] = (await people(2)) as [string, string];
       await link();
       await send();
-      const real = h.ctx.eventStore!.insert.bind(h.ctx.eventStore!);
+      // After who is written to was read, and before the time that the event store gives to what arrives.
+      const real = h.ctx.eventStore!.query.bind(h.ctx.eventStore!);
       let erased: Promise<unknown> | undefined;
-      vi.spyOn(h.ctx.eventStore!, 'insert').mockImplementation(async (table, rows, options) => {
-        if (table === 'events_ingest' && !erased) {
+      vi.spyOn(h.ctx.eventStore!, 'query').mockImplementation(async (text, ...rest) => {
+        if (text.includes('FROM installations') && !erased) {
           erased = asAdmin(h, 'POST', `/v1/projects/${c.projectId}/erasures`, { kind: 'user', id: 'u1', confirm: 'u1', databases: [c.id, usage.id] });
-          await new Promise((resolve) => setTimeout(resolve, 200));
+          await new Promise((resolve) => setTimeout(resolve, 500));
         }
-        return real(table, rows, options);
+        return real(text, ...rest) as never;
       });
       await copyToAnalytics(h.ctx, c.id);
       vi.restoreAllMocks();
@@ -382,15 +383,20 @@ describe('the linked analytics database', () => {
     });
 
     it('removing or changing the link deletes the copied clicks, and those of another email database stay', async () => {
-      await people(2);
+      await people(3);
       await link();
-      await send();
+      const id = await send();
       await click(1);
       await rest();
       await copy();
       await h.ctx.eventStore!.command(`INSERT INTO events_ingest SELECT * REPLACE ('eml_other' AS credential_id, generateUUIDv4() AS event_id), false AS is_replay, 'none' AS session_event FROM (SELECT * FROM events WHERE credential_id = {id:String})`, { id: c.id });
       await click(2);
-      await link((await analytics(c.projectId, 'Another')).id);
+      await provider.happens(provider.event('delivered', (await stagedOf(h.ctx, id)).find(({ address }) => address === 'p3@example.com')!.id));
+      const another = await analytics(c.projectId, 'Another');
+      await link(another.id);
+      // What waited was for the first.
+      await copy();
+      expect([await waiting(), await there(another.key)]).toEqual([2, []]);
       await removed(0);
       expect((await named('email_clicked')).map(({ credential_id: from }) => from)).toEqual(['eml_other']);
       expect(await waiting()).toBe(0);
