@@ -339,7 +339,7 @@ describe('the linked analytics database', () => {
       const reached = new Promise<void>((resolve) => (arrived = resolve));
       const gate = new Promise<void>((resolve) => (open = resolve));
       vi.spyOn(h.ctx.eventStore!, 'insert').mockImplementation(async (table, rows, options) => {
-        if (table === 'events_ingest') {
+        if (table === 'events_ingest' && rows[0]!.credential_id === c.id) {
           arrived();
           await gate;
         }
@@ -379,14 +379,14 @@ describe('the linked analytics database', () => {
     const users = async (name?: string) => [...new Set((await there()).filter((row) => name === undefined || row.name === name).map(({ user_id: user }) => user))].toSorted();
 
     it('a one-click POST, a withdrawal, a hard bounce and an erasure finish at once, and nothing of who left remains', async () => {
-      const [, bob] = (await people(5)) as string[];
+      const [, bob] = (await people(6)) as string[];
       await link();
       const id = await send();
       for (const n of [1, 2, 4]) await click(n);
       await rest();
       // Another is in the queue for everybody.
       const { id: next } = await c.write({ capExempt: true });
-      await c.ok('POST', `/sendings/${next}/send`, { confirmRecipientCount: 5 });
+      await c.ok('POST', `/sendings/${next}/send`, { confirmRecipientCount: 6 });
       await drainSendings(h.ctx);
       const store = hanging();
       const copying = copy();
@@ -396,19 +396,42 @@ describe('the linked analytics database', () => {
       await atOnce('the one-click POST', press(h.app, leave, { 'List-Unsubscribe': 'One-Click' }));
       await atOnce('the withdrawal', withdraw(bob!));
       await atOnce('the bounce', provider.happens(provider.event('bounced', await messageOf('p3@example.com'), { bounceClass: 'hard', diagnostic: '550 5.1.1 No such user' })));
+      await atOnce('the complaint', provider.happens(provider.event('complained', await messageOf('p6@example.com'))));
       await atOnce('the erasure', erase('u4'));
       await atOnce('the queue', deliver(h.ctx));
       const left = await stagedOf(h.ctx, next);
       expect(left.filter(({ state }) => state === 'accepted').map(({ address }) => address).toSorted()).toEqual(['p2@example.com', 'p5@example.com']);
-      expect(left.filter(({ state }) => state === 'skipped')).toHaveLength(3);
+      expect(left.filter(({ state }) => state === 'skipped')).toHaveLength(4);
       store.open();
       await copying;
       await copy();
       await erased();
       await removed();
-      expect(await users()).toEqual(['u1', 'u2', 'u3', 'u5']);
+      expect(await users()).toEqual(['u1', 'u2', 'u3', 'u5', 'u6']);
       expect(await users('email_clicked')).toEqual(['u1']);
       expect([await waiting(), await h.ctx.db.$count(emailAnalyticsCopies)]).toEqual([0, 0]);
+    }, 30_000);
+
+    it('what the erased user ID sends to the product afterwards stays, and only what the copy brought goes', async () => {
+      await people(2);
+      await link();
+      await send();
+      const store = hanging();
+      const copying = copy();
+      await store.reached;
+      await erase('u1');
+      await product('order_paid', 'u1');
+      store.open();
+      await copying;
+      expect(await h.ctx.db.$count(analyticsPendingErasures, isNull(analyticsPendingErasures.deletedAt))).toBe(2);
+      // To every read at once, as after any erasure.
+      const seen = await asAdmin(h, 'GET', `/v1/analytics-databases/${usage.id}/profiles/users/u1/events`);
+      expect(seen.json().events.map(({ name }: { name: string }) => name)).toEqual(['order_paid']);
+      await erased();
+      const of = async (user: string) => (await there()).filter((row) => row.user_id === user).map(({ name }) => name);
+      expect([await of('u1'), await of('u2')]).toEqual([['order_paid'], ['email_sent']]);
+      // What is derived from them as well.
+      await vi.waitFor(async () => expect(await h.ctx.eventStore!.query(`SELECT toString(uniqExact(event_name_id)) AS n FROM user_first WHERE database_key = {key:UInt32} AND user_id = 'u1' AND event_name_id != 0`, { key: usage.key })).toEqual([{ n: '1' }]), 10_000);
     }, 30_000);
 
     it('holds no connection of the pool while it asks', async () => {
@@ -511,6 +534,31 @@ describe('the linked analytics database', () => {
       for (let n = 0; n < 3; n += 1) await copy();
       expect([(await there()).length, await waiting(), await h.ctx.db.$count(emailAnalyticsCopies)]).toEqual([9, 0, 0]);
     });
+
+    it('a removal is begun for each analytics database, whatever another one is stuck on', async () => {
+      await people(1);
+      await link();
+      await send();
+      await click(1);
+      await rest();
+      await copy();
+      const broken = await analytics(c.projectId, 'Broken');
+      await h.ctx.db.execute(sql`insert into analytics_event_names (database_key, name) values (${broken.key}, 'email_clicked')`);
+      await h.ctx.db.execute(sql`insert into email_click_removals (email_database_id, analytics_database_key) values ('eml_x', ${broken.key})`);
+      const real = h.ctx.eventStore!.query.bind(h.ctx.eventStore!);
+      vi.spyOn(h.ctx.eventStore!, 'query').mockImplementation(async (text, params, ...more) => {
+        if (Object.values(params ?? {}).includes(broken.key)) throw new Error('Code: 47. Unknown column');
+        return real(text, params, ...more) as never;
+      });
+      await forgetCopiedClicks(h.ctx, later(1));
+      await link(null);
+      for (let n = 0; n < 30 && (await h.ctx.db.$count(emailClickRemovals)) > 1; n += 1) {
+        await forgetCopiedClicks(h.ctx, later(1));
+        await pause(100);
+      }
+      expect(await named('email_clicked')).toEqual([]);
+      expect(await h.ctx.db.select({ key: emailClickRemovals.analyticsDatabaseKey }).from(emailClickRemovals)).toEqual([{ key: broken.key }]);
+    }, 30_000);
 
     it('is said once by the pass that deletes clicks, and one analytics database that fails stops no other', async () => {
       await people(1);

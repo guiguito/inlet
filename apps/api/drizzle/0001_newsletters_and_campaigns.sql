@@ -194,6 +194,7 @@ CREATE TABLE "email_waves" (
 	CONSTRAINT "email_waves_one_actor" CHECK (num_nonnulls("email_waves"."released_by_user_id", "email_waves"."released_by_credential_id") <= 1)
 );
 --> statement-breakpoint
+ALTER TABLE "analytics_pending_erasures" ADD COLUMN "credential_id" text;--> statement-breakpoint
 ALTER TABLE "notification_deliveries" ADD COLUMN "email_activity_id" integer;--> statement-breakpoint
 ALTER TABLE "email_content_versions" ADD COLUMN "sender_names" jsonb;--> statement-breakpoint
 ALTER TABLE "email_content_versions" ADD COLUMN "link_params" jsonb;--> statement-breakpoint

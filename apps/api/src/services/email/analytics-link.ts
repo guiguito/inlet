@@ -125,7 +125,7 @@ async function takeBatch(ctx: AppContext, databaseId: string): Promise<{ batch: 
       // What was sent for somebody erased is not sent again, and may still arrive: erased now, and once more when it can no longer.
       const settled = new Date(Date.now() - SETTLED_MS);
       const gone = flying.filter(({ erased }) => erased);
-      tell = await eraseCame(tx, gone.filter(({ covered, askedAt }) => !covered || askedAt < settled));
+      tell = await eraseCame(tx, databaseId, gone.filter(({ covered, askedAt }) => !covered || askedAt < settled));
       await tx.execute(sql`update email_message_events e set copied_to_analytics = null from email_analytics_copies c where c.email_database_id = ${databaseId} and c.erased and e.email_database_id = c.email_database_id and e.recorded_at = c.recorded_at and e.id = c.event_id and e.copied_to_analytics = false`);
       await tx.update(c).set({ covered: true }).where(and(mine, eq(c.erased, true)));
       const again = link?.linkedAt ? (await tx.execute<Waiting & { user: string }>(sql`
@@ -159,15 +159,15 @@ async function mark(tx: Db, databaseId: string, events: readonly Pick<Waiting, '
 
 type Came = Pick<typeof emailAnalyticsCopies.$inferSelect, 'userId' | 'analyticsDatabaseKey'>;
 
-/** AN-184: what came, or may have come, after these user IDs were erased is erased as well. Answers what to do once this is committed. Nothing the ID sent since then is told apart from it: that is of the moments a batch takes. */
-async function eraseCame(tx: Db, came: readonly Came[]): Promise<() => void> {
+/** AN-184: what came, or may have come, after these user IDs were erased is erased as well. Answers what to do once this is committed. By the email database it carries, so that what the same ID sent to the product since then stays. */
+async function eraseCame(tx: Db, databaseId: string, came: readonly Came[]): Promise<() => void> {
   const after: (() => void)[] = [];
   for (const [key, rows] of grouped(came, (one) => String(one.analyticsDatabaseKey))) {
     const [target] = await tx.select({ key: analyticsDatabases.key, secret: analyticsDatabases.installationSecret }).from(analyticsDatabases).where(eq(analyticsDatabases.key, Number(key)));
     if (!target) continue;
     const userIds = [...new Set(rows.map(({ userId }) => userId))];
     const createdAt = new Date(rowsReceivedTime(Date.now()));
-    const pending = userIds.map((id) => ({ databaseKey: target.key, kind: 'user' as const, erasedId: id, installationIds: [serverInstallationId(target.secret, id)], createdAt, resolved: true }));
+    const pending = userIds.map((id) => ({ databaseKey: target.key, kind: 'user' as const, erasedId: id, installationIds: [serverInstallationId(target.secret, id)], credentialId: databaseId, createdAt, resolved: true }));
     await tx.insert(analyticsPendingErasures).values(pending);
     const installationIds = pending.flatMap((one) => one.installationIds);
     after.push(() => {
@@ -203,7 +203,7 @@ export async function copyToAnalytics(ctx: AppContext, databaseId: string): Prom
       const counts = [...grouped(refused, (code) => code)].map(([code, all]) => ({ emailDatabaseId: databaseId, code, events: all.length, lastAt: new Date() }));
       await tx.insert(emailAnalyticsRefusals).values(counts).onConflictDoUpdate({ target: [emailAnalyticsRefusals.emailDatabaseId, emailAnalyticsRefusals.code], set: { events: sql`${emailAnalyticsRefusals.events} + excluded.events`, lastAt: sql`excluded.last_at` } });
     }
-    return eraseCame(tx, over.filter(({ erased }) => erased));
+    return eraseCame(tx, databaseId, over.filter(({ erased }) => erased));
   });
   tellArrived();
   return { done: answered.length, full: batch.full, later: answered.length < events.length };
@@ -294,7 +294,7 @@ function clicksOf(p: SqlParams, rows: readonly Removal[]): string {
 }
 
 /**
- * The pass, one deletion a day for all the withdrawals of the day. Each step may be done again: the events first; once none is left, what was derived from them, which the clicks that stay
+ * The pass, one deletion a day in each analytics database for all the withdrawals of the day. One that is stuck holds back no other. Each step may be done again: the events first; once none is left, what was derived from them, which the clicks that stay
  * make anew. A database or an event name that is gone took its rows with it. One that finds nothing is over only when nothing can arrive any more: neither an insert that was given up nor a batch begun before it.
  */
 export async function forgetCopiedClicks(ctx: AppContext, now = Date.now()): Promise<void> {
@@ -304,11 +304,12 @@ export async function forgetCopiedClicks(ctx: AppContext, now = Date.now()): Pro
   const store = ctx.eventStore;
   if (!store?.readySinceStart || (await ctx.db.$count(r)) === 0) return;
   if (!(await store.reachable())) return sayAway(ctx);
-  let batch = await ctx.db.select().from(r).where(isNotNull(r.begunAt));
-  if (batch.length === 0) {
-    const [due] = await ctx.db.select({ id: r.id }).from(r).where(or(isNull(r.installationId), lte(r.createdAt, new Date(now - REMOVED_AFTER_MS)))).limit(1);
-    if (due) batch = await ctx.db.update(r).set({ begunAt: new Date(now) }).returning();
-  }
+  // Of the databases that have none under way, those where one is due: with everything that waits there.
+  await ctx.db.execute(sql`
+    update email_click_removals set begun_at = ${new Date(now).toISOString()}::timestamptz
+    where analytics_database_key in (select analytics_database_key from email_click_removals where installation_id is null or created_at <= ${new Date(now - REMOVED_AFTER_MS).toISOString()}::timestamptz)
+      and analytics_database_key not in (select analytics_database_key from email_click_removals where begun_at is not null)`);
+  const batch = await ctx.db.select().from(r).where(isNotNull(r.begunAt)).orderBy(r.id);
   for (const [key, rows] of grouped(batch, (row) => String(row.analyticsDatabaseKey))) {
     try {
       if (await clicksGone(ctx, store, Number(key), rows, now)) for (let i = 0; i < rows.length; i += IN_ONE) await ctx.db.delete(r).where(inArray(r.id, rows.slice(i, i + IN_ONE).map(({ id }) => id)));

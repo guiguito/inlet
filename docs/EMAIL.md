@@ -1303,7 +1303,7 @@ Each message of a contact with a user ID then makes background events of that us
 - **From then on.** What happened before the link is not copied.
 - **Clicks only of people who accept individual tracking**, a quarter of a minute later, once a machine is ruled out. Openings never. Tests, diagnostics and the test connection never.
 - **The six names are reserved while it is linked**: an SDK or a backend that sends one gets `invalid_event`. They count toward the event names of that database, and can be hidden, blocked or deleted there.
-- **Nothing waits for it.** While the event store is away or slow, mail, reports, unsubscribes and erasures go on, and the copy catches up. What was on its way for somebody who is erased or withdraws at that moment is deleted once it has arrived. An event older than that database accepts by then is dropped and counted under `refused`, as is one whose name is blocked or finds no room.
+- **Nothing waits for it.** While the event store is away or slow, mail, reports, unsubscribes and erasures go on, and the copy catches up. What was on its way for somebody erased at that moment is deleted once it has arrived; for somebody who withdraws from tracking, only clicks are, with the batch of the day. An event older than that database accepts by then is dropped and counted under `refused`, as is one whose name is blocked or finds no room.
 - **Whoever withdraws from tracking has their copied clicks deleted**, in one batch a day. So have those of a user ID you change or take off a contact. Changing or removing the link deletes them all.
 - **Erasing a person** by their user ID, with both databases chosen, takes everything. Deleting a contact stops the copy and leaves what is there, as events of your product.
 

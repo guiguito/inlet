@@ -1074,6 +1074,8 @@ export const analyticsPendingErasures = pgTable(
     kind: erasureKindEnum('kind').notNull(),
     erasedId: text('erased_id').notNull(),
     installationIds: uuid('installation_ids').array().notNull().default(sql`'{}'::uuid[]`),
+    /** Null: whatever sent them. Otherwise only the events that carry this credential: what an email database copied for somebody erased meanwhile (Email EM-106), and not what the same ID sent since. */
+    credentialId: text('credential_id'),
     /** The erasure's time, from ingest's received-time clock (AN-184: "received before"). */
     createdAt,
     /**
