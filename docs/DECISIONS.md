@@ -38,6 +38,7 @@ places where the PRD deliberately left the decision to technical design.
 26. [`inlet-sdk` 0.1.2: what the first external integration found](#26-inlet-sdk-012-what-the-first-external-integration-found)
 27. [Remote MCP](#27-remote-mcp)
 37. [Release 10: Email](#37-release-10-email)
+38. [Release 13: Customer Support](#38-release-13-customer-support)
 
 ---
 
@@ -6551,6 +6552,8 @@ applies the baseline and a start cut short applies it again.
 **One exception, made in December 2026**: the running deployment is upgraded in place to Release 10, from exactly the
 baseline before it (37.20). The rule stays for everything else.
 
+**Replaced for PostgreSQL by 38.1**, from Release 13. It still holds for ClickHouse.
+
 Folding was checked, not assumed: the old chain and the new baseline were applied to scratch
 databases and their catalogs compared. PostgreSQL differed only by the two `environment`
 columns and the crash rollup's key; ClickHouse only by the column and its tuple elements, and
@@ -8014,3 +8017,25 @@ Rejected:
 
 **Measured** on the bundled stack in Docker, from the image of 369f878 to this one on the same volumes, with an application sending all the while: 122 to 137 ms for the upgrade, 230 ms with a million announcements and a
 hundred thousand invitations already there. Requests were refused for one second, which is the exchange of the containers, and analytics batches for three, since ingest answers `503` for the first two seconds of any start; the SDK sends both again.
+
+## 38. Release 13: Customer Support
+
+### 38.1 PostgreSQL changes by added migrations
+
+37.20 left the next change of schema to find its own answer. The owner's server holds the Release 10 baseline and is
+never wiped, so from Release 13 a change is a file added to `apps/api/drizzle/`, by plain `drizzle-kit generate`:
+Release 13 adds `0001_support.sql`.
+
+- `0000_initial_schema.sql` is **frozen**. Deployed servers recorded its hash and date, and the upgrade from before
+  Email reads it. A test pins both.
+- A migration not yet deployed anywhere is deleted and generated again, so a release ships one file and not the
+  history of its making. Once deployed it is frozen. The test setup compares every recorded migration with every
+  file, and recreates its database when one differs.
+- **No down migration.** A change only adds, as in 37.20, so going back is starting the older image. The migrator
+  ignores a database that holds more than its files.
+- The migrator runs what is newer than the last one recorded, by the date in the journal: a test keeps them in order.
+- The rewrite that partitioned `email_message_events` at generation (`db/baseline.ts`) is deleted. It worked on a
+  whole baseline, which is no longer generated.
+
+This is for PostgreSQL. ClickHouse keeps one hand-written baseline, edited in place (35.2); Release 13 does not
+touch it.

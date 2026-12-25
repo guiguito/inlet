@@ -858,3 +858,7 @@ What the PRD fixes and the eye must check: who receives the reply is said before
 ## Seams
 
 What later stages stand on. Each task adds what it leaves: modules, functions, traps.
+
+- **Migrations (Task 1, DECISIONS 38.1).** `npm run db:generate -w @inlet/api -- --name support` writes `0001_support.sql`; while it is undeployed, later tasks delete it, its snapshot and its journal entry and generate it again. Never edit `0000`.
+- A column that `0001` adds to a table that existed before Email belongs in the list `contents()` of `upgrade-to-email.test.ts` leaves out, or that test fails.
+- `npm run test:integration -w @inlet/api -- <file>` runs the whole suite (the filters are OR). For one file: `npx vitest run <file>` in `apps/api`.

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
+import { readMigrationFiles } from 'drizzle-orm/migrator';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Client } from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -19,6 +20,9 @@ const SERVER = process.env.INLET_TEST_UPGRADE_URL ?? 'postgresql://inlet:inlet@1
 const BEFORE = fileURLToPath(new URL('../../upgrade/before-email.sql', import.meta.url));
 const OLD = `${TEST_DATABASE}_before_email`;
 const FRESH = `${TEST_DATABASE}_fresh_email`;
+
+/** The baseline before Email, then every migration there is: the upgrade records the first of them, the migrator the others. */
+const UPGRADED = 1 + readMigrationFiles({ migrationsFolder: fileURLToPath(new URL('../../drizzle', import.meta.url)) }).length;
 
 const quiet = { info: () => undefined, warn: () => undefined };
 const admin = new Client({ connectionString: `${SERVER}/postgres` });
@@ -138,7 +142,7 @@ describe('the upgrade to the version with Email', () => {
 
       await runMigrations(old.db, { ...quiet, info: (_, message) => said.push(message) });
       expect(said).toHaveLength(2);
-      expect(await recorded(old)).toHaveLength(2);
+      expect(await recorded(old)).toHaveLength(UPGRADED);
     } finally {
       await fresh.pool.end();
     }
@@ -166,7 +170,7 @@ describe('the upgrade to the version with Email', () => {
     const second = createDb(`${SERVER}/${OLD}`);
     try {
       await Promise.all([runMigrations(old.db, quiet), runMigrations(second.db, quiet)]);
-      expect(await recorded(old)).toHaveLength(2);
+      expect(await recorded(old)).toHaveLength(UPGRADED);
     } finally {
       await second.pool.end();
     }
@@ -182,7 +186,7 @@ describe('the upgrade to the version with Email', () => {
     await other.query('commit');
     other.release();
     await runMigrations(old.db, quiet);
-    expect(await recorded(old)).toHaveLength(2);
+    expect(await recorded(old)).toHaveLength(UPGRADED);
   }, 20_000);
 
   it('changes nothing when its last steps fail', async () => {

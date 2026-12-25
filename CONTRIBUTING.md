@@ -152,26 +152,27 @@ they point at [docs/PRD.md](docs/PRD.md). If you implement something the PRD cov
 cite it. If you implement something it does not cover, say so in the pull request so
 the PRD can catch up.
 
-**One baseline migration per store, edited in place.** Until Inlet's first external
-installation, PostgreSQL and ClickHouse each have exactly one migration that creates the
-whole schema, and every deployment is reinstalled from scratch when it changes: there is no
-upgrade path, backfill or compatibility shim to write. The one exception is the upgrade in place from the version before
-Email, `apps/api/src/db/upgrade-to-email.ts` ([DECISIONS.md](docs/DECISIONS.md) §37.20): if `upgrade-to-email.test.ts` fails
-after your change, a table that existed before Email changed, and the statement for it belongs in `CHANGED` there. For PostgreSQL, change
-`apps/api/src/db/schema.ts` (or `schema-email.ts`) and run `npm run db:generate`, which regenerates
-`apps/api/drizzle/` whole and partitions `email_message_events`, which drizzle-kit cannot express
-(`apps/api/src/db/baseline.ts`). The test suites recreate their own databases when the baseline
-changed; drop your development database yourself (below). The rule and its end are in
-[DECISIONS.md](docs/DECISIONS.md) §35.
+**PostgreSQL changes by adding a migration.** `apps/api/drizzle/0000_initial_schema.sql` is what
+deployed servers recorded: it is frozen, and never edited. Change `apps/api/src/db/schema.ts`
+(or a `schema-*.ts` it re-exports) and run `npm run db:generate -w @inlet/api -- --name <name>`,
+which adds the next file; read it, since a live server runs it over its data. A migration not yet
+deployed anywhere is deleted, with its snapshot and journal entry, and generated again; once
+deployed it is frozen too. There is no down migration, so a change only adds and the version
+before still runs on the result. drizzle-kit cannot express that `email_message_events` is
+partitioned: that is in the frozen file alone, so a later partitioned table is written into its
+migration by hand. The test suites recreate their own databases when the migrations changed; drop
+your development database yourself (below). The upgrade in place from the version before Email,
+`apps/api/src/db/upgrade-to-email.ts` ([DECISIONS.md](docs/DECISIONS.md) §37.20), still runs first.
+The rule is in §38.1.
 
-**The ClickHouse baseline is written by hand.** Drizzle manages PostgreSQL only. The event
+**The ClickHouse baseline is written by hand, and edited in place** (§35.2). Drizzle manages PostgreSQL only. The event
 store's schema is `apps/api/clickhouse/0001_events.sql`, applied at start and recorded in its
 `inlet_migrations` table. It holds several statements separated by `;`; each must be
 idempotent (`IF NOT EXISTS`), because a file interrupted part-way is applied again from the
 start. Every value in a query is a bound parameter (`{name:Type}`), never text pasted into the
 SQL.
 
-After a change to either baseline, drop the local databases and let the API and the test
+After a change to the ClickHouse baseline, or a regenerated PostgreSQL migration, drop the local databases and let the API and the test
 suites recreate them: the PostgreSQL databases `inlet`, `inlet_test*` and `inlet_e2e*` on port
 5433 (recreate an empty `inlet` for `npm run dev`), and the ClickHouse databases of the same
 names (`.dev/bin/clickhouse client --port 9124 --user inlet --password inlet --query "DROP
