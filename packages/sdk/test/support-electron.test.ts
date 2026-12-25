@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -12,7 +12,7 @@ import { sharedIdentity } from '../src/identity.js';
 import { createElectronRenderer, type RendererSupportMessage } from '../src/support/electron-renderer.js';
 import { installElectronMain, type ElectronSupportInitOptions, type ElectronSupportModule } from '../src/support/electron.js';
 import { init as initNode } from '../src/support/node.js';
-import { getClient } from '../src/support/index.js';
+import { getClient, type SupportClient } from '../src/support/index.js';
 import { DATABASE, FakeSupport, KEY, resetSupportSlots } from './support-helpers.js';
 
 /**
@@ -476,33 +476,91 @@ describe('Node (SU-165)', () => {
     }
   });
 
-  it('leaves a secret it cannot read where it is, goes on in memory and says so once', async () => {
-    if (process.platform === 'win32' || process.getuid?.() === 0) return;
-    const persistenceDir = tempDir();
-    const start = (said: string[] = []) => initNode({ ...options, persistenceDir, fetch: inlet.fetch, debug: (message) => said.push(message) });
-    start().openConversation({ text: 'before' });
-    await settle();
-    getClient()!.close();
-    resetSupportSlots();
-    const dir = join(persistenceDir, 'support');
-    const file = join(dir, readdirSync(dir)[0]!);
-    const kept = readFileSync(file, 'utf8');
-    chmodSync(file, 0o000);
-    const said: string[] = [];
-    const c = start(said).openConversation({ text: 'meanwhile' });
-    await settle();
-    c.send({ text: 'again' });
-    await settle();
-    expect(texts(c)).toEqual(['meanwhile', 'again']);
-    expect(said.filter((line) => /storage/i.test(line))).toHaveLength(1);
-    chmodSync(file, 0o600);
-    expect(readFileSync(file, 'utf8')).toBe(kept);
-    getClient()!.close();
-    resetSupportSlots();
-    const back = start();
-    void back.refresh();
-    await settle();
-    expect(back.getSnapshot().conversations.map((one) => one.subject)).toEqual(['before']);
+  /** Ruling R36, as in a store that is asynchronous: `support-secret.test.ts` has the whole of it. */
+  describe('a secret that cannot be read', () => {
+    /** A run that wrote, and the next, whose file cannot be read. `inlet.token` of whoever is signed in, if there are to be tokens. */
+    async function locked(more: Partial<Parameters<typeof initNode>[0]> = {}) {
+      const persistenceDir = tempDir();
+      const said: string[] = [];
+      const start = () => initNode({ ...options, persistenceDir, fetch: inlet.fetch, debug: (message) => said.push(message), ...more });
+      start().openConversation({ text: 'before' });
+      await settle();
+      getClient()!.close();
+      resetSupportSlots();
+      const dir = join(persistenceDir, 'support');
+      const file = join(dir, readdirSync(dir)[0]!);
+      const kept = readFileSync(file, 'utf8');
+      chmodSync(file, 0o000);
+      const next = async () => {
+        getClient()!.close();
+        resetSupportSlots();
+        const client = start();
+        void client.refresh();
+        await settle();
+        return subjects(client);
+      };
+      const client = start();
+      await settle(500);
+      return { client, said, file, kept, next, unlock: () => chmodSync(file, 0o600) };
+    }
+    const subjects = (client: SupportClient) => client.getSnapshot().conversations.map((one) => one.subject);
+    const can = process.platform !== 'win32' && process.getuid?.() !== 0;
+
+    it.runIf(can)('is waited for, and after 30 seconds left where it is, while the run goes on in memory and says so once', async () => {
+      const { client, said, file, kept, next, unlock } = await locked();
+      const c = client.openConversation({ text: 'meanwhile' });
+      await settle();
+      expect(c.getSnapshot().entries.map(({ status }) => status)).toEqual(['sending']);
+      await settle(30_000);
+      c.send({ text: 'again' });
+      await settle();
+      expect(texts(c)).toEqual(['meanwhile', 'again']);
+      expect(c.getSnapshot().entries.map(({ status }) => status)).toEqual(['sent', 'sent']);
+      expect(said.filter((line) => /secret of this device cannot be read/.test(line))).toHaveLength(1);
+      unlock();
+      client.setUserId('A');
+      await settle();
+      expect(readFileSync(file, 'utf8')).toBe(kept);
+      expect(await next()).toEqual(['before']);
+    });
+
+    it.runIf(can)('is of the first who signed in meanwhile, and not of the next', async () => {
+      const { client, file, next } = await locked();
+      client.setUserId('A');
+      client.setUserId('B');
+      void client.refresh();
+      await settle(10_000);
+      expect(subjects(client)).toEqual([]);
+      expect(existsSync(file)).toBe(false);
+      expect(await next()).toEqual([]);
+    });
+
+    it.runIf(can)('stays when somebody with a token claims the one in memory', async () => {
+      const { client, unlock, file, kept } = await locked({ getUserToken: async () => inlet.token('A') });
+      client.openConversation({ text: 'meanwhile' });
+      await settle(31_000);
+      client.setUserId('A');
+      void client.refresh();
+      await settle();
+      expect(inlet.devices[1]!.claimedBy).toBe('A');
+      unlock();
+      expect(readFileSync(file, 'utf8')).toBe(kept);
+    });
+
+    it.runIf(can)('is deleted by forget, also when its directory cannot be written for a while', async () => {
+      const { client, unlock, file, next } = await locked();
+      const dir = join(file, '..');
+      unlock();
+      await settle(6_000);
+      chmodSync(dir, 0o500);
+      void client.forget();
+      await settle();
+      expect(existsSync(file)).toBe(true);
+      chmodSync(dir, 0o700);
+      await settle(6_000);
+      expect(existsSync(file)).toBe(false);
+      expect(await next()).toEqual([]);
+    });
   });
 
   it('a message that another process holds is left to it, and one that a dead process left is sent', async () => {

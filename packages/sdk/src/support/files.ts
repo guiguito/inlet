@@ -3,6 +3,8 @@ import { uptime } from 'node:os';
 import { join } from 'node:path';
 import type { SupportAdapter } from './client.js';
 import { over } from './message-store.js';
+import { secretIn } from './secret.js';
+import type { SupportInitOptions } from './types.js';
 
 const LOCK_RETRY_MS = 50;
 
@@ -17,9 +19,10 @@ const startedAt = () => Math.round(Date.now() / 1000 - uptime());
  * application gives, whose own rights are left as they are. Two processes of an application may share it.
  *
  * Whatever fails is thrown to the client, which goes on in memory and says so. A file that is there and cannot be read is
- * one of them: taken for none, the secret in it would be replaced, and its conversations lost.
+ * one of them: taken for none, the secret in it would be replaced, and its conversations lost (`secret.ts`).
  */
-export function filesIn(parent: string, timeoutMs = 20_000): Required<Pick<SupportAdapter, 'exclusive' | 'tab' | 'lifecycle'>> & ReturnType<typeof over> {
+export function filesIn(parent: string, options: Pick<SupportInitOptions, 'baseUrl' | 'databaseId' | 'debug' | 'timeoutMs'>): Required<Pick<SupportAdapter, 'exclusive' | 'tab'>> & Pick<ReturnType<typeof over>, 'store'> & ReturnType<typeof secretIn> {
+  const { timeoutMs = 20_000 } = options;
   const dir = join(parent, 'support');
   const lock = join(dir, 'device.lock');
   const pathOf = (name: string) => join(dir, `${encodeURIComponent(name)}.json`);
@@ -31,7 +34,8 @@ export function filesIn(parent: string, timeoutMs = 20_000): Required<Pick<Suppo
     try {
       return work();
     } catch (error) {
-      if ((error as { code?: string }).code === 'ENOENT') return null;
+      // Or its directory is none: nothing can be in it.
+      if (['ENOENT', 'ENOTDIR'].includes((error as { code?: string }).code!)) return null;
       throw error;
     }
   };
@@ -52,19 +56,24 @@ export function filesIn(parent: string, timeoutMs = 20_000): Required<Pick<Suppo
     }
   };
 
+  const { store, storage } = over({
+    keys: () => (ifThere(() => readdirSync(dir)) ?? []).flatMap((file) => (file.endsWith('.json') ? [decodeURIComponent(file.slice(0, -5))] : [])),
+    getItem: (name) => read(pathOf(name)),
+    // By renaming, so that whoever reads meanwhile, or after a crash, finds the one before whole.
+    setItem: (name, value) => {
+      make();
+      const staged = `${pathOf(name)}.${process.pid}.tmp`;
+      writeFileSync(staged, value, { mode: 0o600 });
+      renameSync(staged, pathOf(name));
+    },
+    removeItem: (name) => rmSync(pathOf(name), { force: true }),
+  });
+  // Two processes share it: read again each time.
+  const secret = secretIn({ get: (name) => storage.read(name), set: (name, value) => storage.write(name, value || null), shared: true }, options);
+
   return {
-    ...over({
-      keys: () => (ifThere(() => readdirSync(dir)) ?? []).flatMap((file) => (file.endsWith('.json') ? [decodeURIComponent(file.slice(0, -5))] : [])),
-      getItem: (name) => read(pathOf(name)),
-      // By renaming, so that whoever reads meanwhile, or after a crash, finds the one before whole.
-      setItem: (name, value) => {
-        make();
-        const staged = `${pathOf(name)}.${process.pid}.tmp`;
-        writeFileSync(staged, value, { mode: 0o600 });
-        renameSync(staged, pathOf(name));
-      },
-      removeItem: (name) => rmSync(pathOf(name), { force: true }),
-    }),
+    store,
+    ...secret,
     // Living: a process with that number, since this start of the machine. ponytail: another one that was given the same number
     // holds the message back until it ends, or for seven days; a file each process keeps fresh, if that is ever seen.
     tab: {
@@ -79,9 +88,13 @@ export function filesIn(parent: string, timeoutMs = 20_000): Required<Pick<Suppo
         }
       },
     },
-    lifecycle: () => {
+    lifecycle: (client) => {
       here.add(id);
-      return () => void here.delete(id);
+      const stop = secret.lifecycle(client);
+      return () => {
+        here.delete(id);
+        stop();
+      };
     },
     /** ponytail: a file made only if there is none. Two that find the same dead holder at the same instant may both pass; a real lock needs a native module. */
     exclusive: async (work) => {

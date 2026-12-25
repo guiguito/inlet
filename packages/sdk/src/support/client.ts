@@ -45,6 +45,10 @@ export type SupportAdapter = {
   storage?: IdentityStorage;
   /** Resolves once `storage` can be read. */
   storageReady?: Promise<void>;
+  /** For a `storage` that may not be readable for a while: resolves when it is known whether there is a secret, when nothing waits for it any more, or when somebody else is there. */
+  known?: () => Promise<void> | undefined;
+  /** Who is there now, null for a sign-out, also one said again: also before the client has begun, for a secret that is not known yet. */
+  said?: (owner: string | null) => void;
   context?: EventContext;
   /** Whether the application starts in the foreground. Default true. */
   foreground?: boolean;
@@ -98,6 +102,8 @@ const jitter = (ms: number) => ms * (0.9 + Math.random() * 0.2);
 const backoff = (failures: number) => Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** (failures - 1)) * (0.5 + Math.random() / 2);
 const seconds = (value: unknown, fallback: number) => (typeof value === 'number' && value >= 1 ? value : fallback);
 
+type Deployment = Pick<SupportInitOptions, 'baseUrl' | 'databaseId'>;
+
 const isConversation = (value: unknown): value is ClientConversation => typeof (value as ClientConversation | null)?.id === 'string' && typeof (value as ClientConversation).state === 'string';
 const isEntry = (value: unknown): value is ClientEntry => typeof (value as ClientEntry | null)?.id === 'string' && typeof (value as ClientEntry).position === 'number';
 /** An answer that is not one, as from a network that answers for the server: asked again. */
@@ -115,9 +121,9 @@ export function readToken(token: unknown): { userId: string; expiresAt: number }
   }
 }
 
-const keysOf = ({ baseUrl, databaseId }: SupportInitOptions) => storageKeys(hashOf(`${String(baseUrl).replace(/\/$/, '')} ${databaseId}`).slice(0, 16));
+const keysOf = ({ baseUrl, databaseId }: Deployment) => storageKeys(hashOf(`${String(baseUrl).replace(/\/$/, '')} ${databaseId}`).slice(0, 16));
 /** Where the device's secret is, for a store that is read into memory first. */
-export const participantKey = (options: SupportInitOptions): string => keysOf(options).participant;
+export const participantKey = (options: Deployment): string => keysOf(options).participant;
 /** Where what waits is. */
 export const queueKey = (options: SupportInitOptions): string => keysOf(options).queue;
 
@@ -591,6 +597,7 @@ export class SupportClient {
   #recorded(owner: string | null): void {
     if (this.#booted) this.#follow(owner);
     else this.#early.push(owner);
+    this.#adapter.said?.(owner);
   }
 
   /** SU-165: the first who signs in binds the secret, and a sign-out deletes a bound one. Only once the storage can be read. */
@@ -685,7 +692,7 @@ export class SupportClient {
       // It is of somebody who is signed in in another tab, and nobody is here, or they have another already.
       if (other && other.owner !== null && other.secret !== device!.secret && (device!.owner ?? other.owner) === other.owner) {
         this.#unstored = device;
-        return this.#debug('The secret of somebody signed in stays: this one is in memory.');
+        return this.#debug('Another secret stays where it is: this one is in memory.');
       }
       this.#storage.write(participant, value);
       if ((this.#storage.read(participant) || null) === value) return;
@@ -737,7 +744,7 @@ export class SupportClient {
         } catch (error) {
           throw new Failure('token-unavailable', error, null);
         }
-        if (turn !== this.#turn) throw LEFT;
+        this.#still(turn);
         if (value === null || value === undefined) {
           this.#token = { value: null, until: Date.now() + NOBODY_MS };
           return null;
@@ -781,12 +788,18 @@ export class SupportClient {
     throw new Failure('capability-missing', { capabilities: listed }, this.#healthAfter - Date.now(), undefined, known);
   }
 
+  /** Asked again after each wait: also where a function that asked it has just returned, since somebody else may come in between. */
+  #still(turn: number): void {
+    if (turn !== this.#turn) throw LEFT;
+  }
+
   /** What stands for the person: checked, and of this turn. */
   async #authorize(turn: number): Promise<{ token: string | null; device: Device | null }> {
     await this.#healthy();
-    if (turn !== this.#turn) throw LEFT;
+    this.#still(turn);
     const token = await this.#tokenOf(turn);
-    if (turn !== this.#turn) throw LEFT;
+    if (!token) await this.#adapter.known?.();
+    this.#still(turn);
     return { token, device: this.#device() };
   }
 
@@ -797,6 +810,7 @@ export class SupportClient {
   async #call(turn: number, method: string, path: string, body?: () => FormData | string): Promise<unknown> {
     for (let again = false; ; again = true) {
       const { token, device } = await this.#authorize(turn);
+      this.#still(turn);
       try {
         // Nothing between here and the request may wait, or it could leave as somebody else's.
         const answer = await this.#exchange(method, path, body?.(), token, device);
@@ -805,7 +819,7 @@ export class SupportClient {
         if (turn === this.#turn && this.#status === 'waiting-for-token') this.#setStatus(this.#loaded ? 'ready' : 'loading');
         return answer;
       } catch (error) {
-        if (turn !== this.#turn) throw LEFT;
+        this.#still(turn);
         const { code, detail } = error as Failure;
         if (code === 'participant_invalid' && device) {
           this.#dropDevice(device.secret);
@@ -1327,7 +1341,7 @@ export class SupportClient {
         return this.#call(turn, 'GET', at);
       };
       const answer = await (this.#adapter.ask ? this.#adapter.ask(`${this.#person.owner} ${this.#tag()} ${at}`, turned ? Math.max(writes, Date.now() - 0.9 * this.#interval(key)) : Infinity, go) : go());
-      if (turn !== this.#turn) throw LEFT;
+      this.#still(turn);
       if (typeof answer !== 'object' || answer === null) throw malformed();
       const { polls } = answer as { polls?: Partial<Polls> };
       this.#polls = { shownSeconds: seconds(polls?.shownSeconds, CLIENT_LIMITS.pollShownSeconds), foregroundSeconds: seconds(polls?.foregroundSeconds, CLIENT_LIMITS.pollForegroundSeconds) };
@@ -1337,6 +1351,7 @@ export class SupportClient {
 
   async #readList(turn: number, turned: boolean): Promise<void> {
     const answer = await this.#get<ClientList & { notModified?: true }>(turn, LIST, turned);
+    this.#still(turn);
     if (answer.notModified && this.#loaded) return this.#setStatus('ready');
     if (!answer.notModified) {
       if (!Array.isArray(answer.conversations) || !answer.conversations.every(isConversation) || typeof answer.cursor !== 'string') throw malformed();
@@ -1357,6 +1372,7 @@ export class SupportClient {
     let key = asked;
     for (let page = 0; page < PAGES_MAX; page += 1) {
       const answer = await this.#get<ClientRead & { notModified?: true }>(turn, key, turned);
+      this.#still(turn);
       if (answer.notModified) return;
       const { conversation, entries, cursor } = answer;
       if (!isConversation(conversation) || !Array.isArray(entries) || !entries.every(isEntry) || typeof cursor !== 'string') throw malformed();

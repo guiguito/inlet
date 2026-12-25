@@ -177,7 +177,8 @@ describe('React Native', () => {
     const store = new AsyncStorageFake();
     store.fails = true;
     const c = rn(store).openConversation({ text: 'Hello' });
-    await settle();
+    // The secret may be there: it is waited for (ruling R36).
+    await settle(31_000);
     c.send({ text: 'Again' });
     await settle();
     expect(inlet.devices).toHaveLength(1);

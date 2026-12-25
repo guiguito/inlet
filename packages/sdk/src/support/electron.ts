@@ -89,7 +89,7 @@ export async function installElectronMain(
   const { persistenceDir, app: appOptions, ...rest } = options;
   const debug = rest.debug ?? (() => {});
   const id = appOptions?.id ?? app.getName();
-  const { store, ...kept } = filesIn(persistenceDir ?? join(app.getPath('userData'), 'inlet'), rest.timeoutMs);
+  const { store, ...kept } = filesIn(persistenceDir ?? join(app.getPath('userData'), 'inlet'), rest);
   const client = initWith(
     { ...rest, store, app: { version: appOptions?.version ?? app.getVersion(), ...(appOptions?.build ? { build: appOptions.build } : {}), ...(id ? { id } : {}) } },
     { ...kept, context: electronMainContext(debug) },

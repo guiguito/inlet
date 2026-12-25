@@ -1,5 +1,5 @@
 import { CLIENT_SLOT, SupportClient, type SupportAdapter } from './client.js';
-import { secretIn } from './secret.js';
+import { secretInStore } from './secret.js';
 import type { SupportInitOptions } from './types.js';
 
 /**
@@ -29,7 +29,7 @@ export function initWith(options: SupportInitOptions, adapter: SupportAdapter): 
 /** The core: memory, or `options.store` for what waits and for the device's secret. */
 export function init(options: SupportInitOptions): SupportClient {
   if (!options?.store) return initWith(options, {});
-  return initWith(options, secretIn(options.store, options));
+  return initWith(options, secretInStore(options.store, options));
 }
 
 /** The application's client. Null before `init`. */

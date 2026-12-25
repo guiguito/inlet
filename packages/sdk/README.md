@@ -950,7 +950,7 @@ keeps sending. An event the server answered, accepted or refused, is never sent 
 first, and keeps nothing running after it, so a command-line tool can end with
 `await analytics.close()` and exit at once.
 
-**Size.** `inlet-sdk/analytics/browser` is 15.6 KB minified and gzipped, the event rules
+**Size.** `inlet-sdk/analytics/browser` is 15.5 KB minified and gzipped, the event rules
 included. The build fails past 20 KB.
 
 ## Analytics options
@@ -1396,8 +1396,11 @@ function onSignedOut() {
 - A change of person drops the snapshot at once. Messages of the person before wait, unseen, for their return,
   for seven days.
 - `forget()` deletes the secret of the device and every message that waits. **A conversation written without a
-  token can then be continued by email only.** Where the storage cannot be read at that moment, `debug` says that it is not forgotten
+  token can then be continued by email only.** Where the storage cannot be read or written at that moment, `debug` says that it is not forgotten
   yet, and it is tried again until it is, for as long as the page or process lives; nothing of it is sent meanwhile.
+- On React Native, Node, Electron and with a `store` of your own, a secret that cannot be read at launch is waited for: what is written without a
+  token stays `sending`, for 30 seconds at most. Then that run goes on in memory, and the next one has the earlier conversations again.
+  `forget()`, `setUserId(null)` or a second person signing in meanwhile deletes the secret, so that nobody reads what is another's.
 
 ## Showing it
 
@@ -1515,7 +1518,7 @@ await client.flush(10_000); // before a command-line tool ends
 ```
 
 The files can be read by their user alone (mode 0600, in a directory of mode 0700), and two processes of an
-application may share them. One that cannot be read is left as it is, and that run goes on in memory. This entry is for one person's device. **A backend is not one**: to write in its
+application may share them. One that cannot be read is tried again for 30 seconds; then it is left as it is, and that run goes on in memory. This entry is for one person's device. **A backend is not one**: to write in its
 users' names it uses a secret key and the [API](../../docs/API.md).
 
 ### Electron

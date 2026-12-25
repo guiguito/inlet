@@ -1056,6 +1056,31 @@ describe('found by the review of Task 17', () => {
     return go;
   };
 
+  it('shows nothing of a person whose answer comes in the instant that somebody else signs in', async () => {
+    for (let ticks = 0; ticks < 40; ticks += 1) {
+      getClient()?.close();
+      resetSupportSlots();
+      inlet = new FakeSupport();
+      const client = init(signedIn());
+      client.setUserId('A');
+      const c = client.openConversation({ text: 'of A' });
+      await settle();
+      const { id } = c.getSnapshot().conversation!;
+      // The next asks for all of it.
+      client.setUserId(null);
+      client.setUserId('A');
+      const go = hold('GET', new RegExp(`^/conversations/${id}`));
+      client.conversation(id).subscribe(() => {});
+      await settle();
+      go();
+      for (let tick = 0; tick < ticks; tick += 1) await Promise.resolve();
+      client.setUserId('B');
+      await settle();
+      expect(client.getSnapshot().conversations, `after ${ticks} ticks`).toEqual([]);
+      expect(texts(client.conversation(id)), `after ${ticks} ticks`).toEqual([]);
+    }
+  });
+
   it.each(['with tokens', 'without'])('shows a conversation whose opening was answered after its person signed in, %s (I1)', async (how) => {
     const client = init(how === 'without' ? options() : signedIn());
     client.openConversation({ text: 'before' });

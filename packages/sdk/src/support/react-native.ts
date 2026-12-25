@@ -4,7 +4,7 @@ import { reactNativeContext, type ReactNativePlatform } from '../context.js';
 import { ReactNativeStore, type ReactNativeStorage } from '../store-react-native.js';
 import { queueKey, type SupportClient } from './client.js';
 import { initWith } from './index.js';
-import { secretIn } from './secret.js';
+import { secretInStore } from './secret.js';
 import type { SupportInitOptions } from './types.js';
 
 export * from './index.js';
@@ -47,7 +47,7 @@ export function init(options: ReactNativeSupportInitOptions): SupportClient {
     itemId: (item) => `${(item as { messageId: string }).messageId}:${sha256Hex(new TextEncoder().encode(JSON.stringify(item))).slice(0, 8)}`,
     ...(rest.debug ? { debug: rest.debug } : {}),
   });
-  const secret = secretIn(prefixed, rest);
+  const secret = secretInStore(prefixed, rest);
 
   return initWith(
     { ...rest, store: prefixed },
@@ -57,14 +57,14 @@ export function init(options: ReactNativeSupportInitOptions): SupportClient {
       foreground: AppState.currentState !== 'background',
       ...(random ? { random } : {}),
       lifecycle: (client) => {
-        const stop = secret.lifecycle?.(client);
+        const stop = secret.lifecycle(client);
         // `inactive` is a call, or the application switcher over it: still there.
         const subscription = AppState.addEventListener('change', (state) => {
           if (state === 'background') client.background();
           else if (state === 'active') client.foreground();
         });
         return () => {
-          stop?.();
+          stop();
           subscription.remove();
         };
       },

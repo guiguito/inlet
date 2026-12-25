@@ -8591,7 +8591,7 @@ percentile, of 40 calls for a view or a conversation, of 10 when narrowed, and t
   there are tokens, they are claimed one after the other, and a message refused with one goes again with its own.
 - **Subscribing asks at once unless that was asked for within its interval**, and the next question counts from the last answer, or from when none came, not from the subscription. React subscribes
   again at each render when it is given a new function.
-- **A file that cannot be read is not taken for none.** The client goes on in memory and leaves it, so that a permission that is put right gives the conversations back.
+- **A secret that cannot be read is not taken for none**, in a file as in a store (ruling R36, below).
 - **The constants of SHA-256 stay listed** (ruling R34). Computing them from cube roots would save 460 bytes, but the language lets each engine approximate
   `Math.cbrt`, and crash fingerprints and the bucketing of Remote Config stand on that table.
 - **No tab is in charge of asking.** Whoever asks tells the others the answer over a `BroadcastChannel`, and a tab that lives on such answers
@@ -8609,8 +8609,17 @@ percentile, of 40 calls for a view or a conversation, of 10 when narrowed, and t
 - **React Native keeps a message under its ID and a hash of its content**, because `ReactNativeStore` writes an item once, and a message that waits changes.
 - **A store that cannot be read is not an empty one.** Nothing is written over it: what waits stays in memory and is tried again after five seconds, and at each change. What `forget`
   is to take away is what was written until then; it is neither shown nor sent, and `debug` says that it is still there, until the store was read and emptied.
-- **The same for a secret in an asynchronous store** (ruling R35; React Native, or a `store` given to the bare entry), which is read once at launch. `identityStorageOver` now says which keys it
-  could not read, and changes nothing for who does not ask. The secret is read again every five seconds. Until then what is written makes a device in memory; once it is read, whoever
-  signed in or out meanwhile counts for it, and it is used in that run if nothing was written, and otherwise from the next.
+- **A secret that cannot be read yet is waited for, and touched by its deletion alone** (ruling R36, in place of R35; `support/secret.ts`: React Native, a `store` given to the bare entry, Node and Electron).
+  Until it was read, what is written without a user token waits as `sending`, and with one only the claim waits; it is read again every five seconds. After 30 the run goes on with a device in memory
+  and does not use the stored secret again: two at once is what lost conversations and handed them to the wrong person. `forget`, a sign-out (also `setUserId(null)` when nobody was set) or a second
+  person delete it unread. After one person alone it stays, and the next launch binds it. While the very first read is under way a sign-out is only remembered: an application that says
+  `setUserId(null)` at each launch must not delete what nobody signed in had written.
+- **What the store should hold is written until it does**, a deletion and a binding alike, every five seconds. A process that ends before the store took it leaves the old secret there: nothing can be recorded in a store that refuses it.
+- **Reads and writes of the secret are one at a time within a process**, those of a closed client before those of the next. This is why a deletion still owed at `close` may be tried once more: the next client reads
+  after it. A binding still owed then is a deletion too: never handed over. One read or write that never answers holds back all that follow, and the next client goes on in memory.
+- **One case the rules leave open**: a person signs in during a run that never reads the secret, does not sign out, and another person is the first to sign in at the next launch. That one gets what nobody signed in had written.
+  An application that says every sign-out, as SU-164 asks, does not meet it. Closing it needs a note of the first person beside the secret, in the store that just failed.
+- **Files share the code, and are read each time**, because two processes may share them; a later failed read then uses what was last read. In a browser `localStorage` answers or refuses at once and for the whole page, so its entry does not have this code.
+- **Who is there is asked again after each wait** in the client, also where the function that waited had asked: between its return and its caller somebody else may sign in, and saw the list of the one before.
 - **The browser entry is 15.9 KB, under a limit of 16** (ruling R34, after the 15 of R31). 12 is out of reach without losing a function: by share of the minified code, the client is about 11.3 KB, the shared
   identity with its SHA-256 and UUIDs about 2.6, the context and the health probe about 0.8, and the storage, locks and channel about 1.1.

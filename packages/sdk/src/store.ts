@@ -41,11 +41,8 @@ export class MemoryStore implements QueueStore {
  * the process dies is on disk before it goes. Any other store is read once into memory,
  * `ready` resolving when it is, and written through asynchronously — the React Native shape.
  * `QueueStore` has no delete; an empty value is an absent one to every reader.
- *
- * A key whose read failed at launch starts empty, and is in `unread` for whoever must not take it for an absent one; `again`
- * reads those once more, and takes from `unread` the ones that it could.
  */
-export function identityStorageOver(store: QueueStore, keys: readonly string[]): { storage: { read(key: string): string | null; write(key: string, value: string | null): void }; ready: Promise<void> | null; unread: Set<string>; again: () => Promise<void> } {
+export function identityStorageOver(store: QueueStore, keys: readonly string[]): { storage: { read(key: string): string | null; write(key: string, value: string | null): void }; ready: Promise<void> | null } {
   if (store.getSync && store.setSync) {
     const getSync = store.getSync.bind(store);
     const setSync = store.setSync.bind(store);
@@ -66,12 +63,9 @@ export function identityStorageOver(store: QueueStore, keys: readonly string[]):
         },
       },
       ready: null,
-      unread: new Set(),
-      again: async () => {},
     };
   }
   const cache = new Map<string, string>();
-  const unread = new Set<string>();
   const ready = Promise.all(
     keys.map(async (key) => {
       try {
@@ -79,21 +73,9 @@ export function identityStorageOver(store: QueueStore, keys: readonly string[]):
         if (value) cache.set(key, value);
       } catch {
         // Unreadable: that key starts empty.
-        unread.add(key);
       }
     }),
   ).then(() => undefined);
-  const again = async () => {
-    for (const key of [...unread]) {
-      try {
-        const value = await store.get(key);
-        // Unless it was given up meanwhile.
-        if (unread.delete(key) && value) cache.set(key, value);
-      } catch {
-        // Still unreadable.
-      }
-    }
-  };
   return {
     storage: {
       read: (key) => cache.get(key) ?? null,
@@ -105,7 +87,5 @@ export function identityStorageOver(store: QueueStore, keys: readonly string[]):
       },
     },
     ready,
-    unread,
-    again,
   };
 }

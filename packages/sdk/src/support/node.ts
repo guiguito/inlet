@@ -30,7 +30,7 @@ export function init(options: NodeSupportInitOptions): SupportClient {
     rest.debug?.('The operating system version or the locale could not be read; it is left out.', error);
   }
   if (!persistenceDir && !rest.store) rest.debug?.('Without persistenceDir everything is kept in memory: the next run cannot read what this one wrote.');
-  const { store, ...kept } = persistenceDir ? filesIn(persistenceDir, rest.timeoutMs) : {};
+  const { store, ...kept } = persistenceDir ? filesIn(persistenceDir, rest) : {};
   return initWith(
     { ...(store ? { store } : {}), ...rest },
     {
