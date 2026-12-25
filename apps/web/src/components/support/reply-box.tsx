@@ -155,7 +155,8 @@ export function ReplyBox({
     const held = await catchUp(queryClient, database.id, asked, from).catch(() => undefined);
     const since = held?.id === conversation.id ? held.entries.filter((entry) => entry.position > from && entry.kind !== 'activity') : [];
     if (since.length > 0) setProblem(`Not sent: ${since.length === 1 ? 'something was' : `${since.length} entries were`} written since you last looked. Your text is kept. Read ${since.length === 1 ? 'it' : 'them'} to the end, then send again or change your reply.`);
-    onShow(since[0]?.id ?? null, false);
+    // Not back over what they have read while the answer was on its way.
+    onShow(since.find((entry) => entry.position > lastSeen.current)?.id ?? null, false);
   };
   // Whoever sent it may have been away meanwhile: what became of it waits here (`sending.ts`).
   useEffect(() => watchSending(place), []);

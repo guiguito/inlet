@@ -139,9 +139,22 @@ export function Conversation({
   if (hadGap.current && !gap) reveal.current = entries.find((entry) => entry.position > seen && isNewTo(userId, entry))?.id ?? null;
   hadGap.current = gap;
   useEffect(() => {
-    // Without an answer it is asked again once there is one.
-    if (gap && !error) void catchUp(queryClient, database.id, asked, seen).catch(() => {});
-  }, [gap, error]);
+    if (!gap) return;
+    let timer: number | undefined;
+    let over = false;
+    // Until all of it is there: nothing counts as read before.
+    const ask = () =>
+      void catchUp(queryClient, database.id, asked, lastSeen.current)
+        .catch(() => {})
+        .finally(() => {
+          if (!over) timer = window.setTimeout(ask, EVERY_MS);
+        });
+    ask();
+    return () => {
+      over = true;
+      window.clearTimeout(timer);
+    };
+  }, [gap, asked]);
 
   // The heading takes the focus: letters work from there, and whoever hears the page hears where they are.
   const toBox = useRef(wanted.current === id);

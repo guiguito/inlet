@@ -310,6 +310,59 @@ test('more than a page came since the last look: none of it is taken for read be
   await ana.close();
 });
 
+test('what came between is asked for again when a request for it fails, and can then be read to the end', async ({ page, request, browser }) => {
+  test.setTimeout(120_000);
+  const s = await seed(request, 'gap-again');
+  const ana = await person(browser, s, { userId: 'user_ana', name: 'Ana Ruiz' });
+  const { id } = await ana.open('Entry 0');
+  const readTo = async () => ((await (await page.request.get(`${s.base}/conversations/${id}`)).json()) as { readTo: number | null }).readTo;
+  await signIn(page);
+  await page.goto(inbox(s, `&conversation=${id}`));
+  await expect.poll(readTo).toBe(1);
+  await page.route(`**/conversations/${id}?*`, (route) => route.abort());
+  for (let i = 1; i <= 230; i++) await ana.say(id, `Entry ${i}`);
+  await page.unroute(`**/conversations/${id}?*`);
+  let failed = 0;
+  await page.route(`**/conversations/${id}?before=*`, (route) => ((failed += 1) === 1 ? route.abort() : route.continue()));
+  await expect(timeline(page).locator('[data-kind="message"]')).toHaveCount(231, { timeout: 20_000 });
+  expect(failed).toBeGreaterThan(1);
+  await expect(timeline(page).getByText('Entry 1', { exact: true })).toBeInViewport();
+  await timeline(page).evaluate((region) => (region.scrollTop = region.scrollHeight));
+  await expect.poll(readTo).toBe(231);
+  await expect(page.getByRole('button', { name: /new messages below/ })).toHaveCount(0);
+  await ana.close();
+});
+
+test('a refusal that comes late does not take the reader back over what they have read meanwhile', async ({ page, request, browser }) => {
+  const s = await seed(request, 'late-refusal');
+  const ana = await person(browser, s, { userId: 'user_ana', name: 'Ana Ruiz' });
+  const { id } = await ana.open('Entry 0');
+  await signIn(page);
+  await page.goto(inbox(s, `&conversation=${id}`));
+  await expect(timeline(page)).toContainText('Entry 0');
+  await reply(page).fill('My answer');
+  await page.route(`**/conversations/${id}?*`, (route) => route.abort());
+  for (let i = 1; i <= 20; i++) await ana.say(id, `Entry ${i}`);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route('**/replies', async (route) => {
+    const response = await route.fetch();
+    await held;
+    await route.fulfill({ response });
+  });
+  await send(page).click();
+  await page.unroute(`**/conversations/${id}?*`);
+  await expect(timeline(page).locator('[data-kind="message"]')).toHaveCount(21);
+  await timeline(page).evaluate((region) => (region.scrollTop = region.scrollHeight));
+  await expect(page.getByRole('button', { name: /new messages below/ })).toHaveCount(0);
+  release();
+  await expect(box(page).getByRole('alert')).toContainText('20 entries were written');
+  await expect(timeline(page).getByText('Entry 20', { exact: true })).toBeInViewport();
+  await page.waitForTimeout(500);
+  await expect(timeline(page).getByText('Entry 20', { exact: true })).toBeInViewport();
+  await ana.close();
+});
+
 test('in a conversation that was deleted meanwhile, the box says so', async ({ page, request, browser }) => {
   const s = await seed(request, 'gone');
   const ana = await person(browser, s, { userId: 'user_ana', name: 'Ana Ruiz' });
