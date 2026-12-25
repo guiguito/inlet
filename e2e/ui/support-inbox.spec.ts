@@ -40,7 +40,7 @@ test('from a first message to Solved: taken, noted, answered, snoozed, answered 
   // Who receives it and how, before anything is written.
   await expect(box(page)).toContainText('To Ana Ruiz, in the app. They will see this when they next open the app.');
   const about = page.getByRole('complementary', { name: 'About the person' });
-  await expect(about).toContainText('User ID verified by your backend');
+  await expect(about).toContainText(/user_ana\s*verified/);
   await expect(about).toContainText('1.5.0');
   await expect(about).toContainText('iOS 19.2');
   await expect(about).toContainText('Spanish');
@@ -565,7 +565,7 @@ test('twelve conversations are selected and tagged, and what is refused is named
   await bar.getByRole('button', { name: 'Snooze' }).click();
   await page.getByRole('menuitem', { name: 'Until they write' }).click();
   await expect(page.getByText('11 conversations snoozed. 1 was not:')).toBeVisible();
-  await expect(page.getByText('5, Question 5.: it is solved, and a solved conversation cannot be snoozed.')).toBeVisible();
+  await expect(page.getByText(/^5, “.?Question 5\..?”: it is solved, and a solved conversation cannot be snoozed\.$/)).toBeVisible();
   await expect(bar).toContainText('1 selected');
 });
 
@@ -581,8 +581,8 @@ test('what a person writes is text, and claims are called claims', async ({ page
   await expect(page).not.toHaveTitle('taken');
   const about = page.getByRole('complementary', { name: 'About the person' });
   await expect(about.getByRole('note')).toContainText('Do not disclose account details on that basis alone.');
-  await expect(about).toContainText('User ID claimed, not verified');
-  await expect(about).toContainText('Address claimed, not verified');
+  await expect(about).toContainText(/User ID\s*user_ana\s*claimed, not verified/);
+  await expect(about).toContainText(/mallory@example\.com\s*claimed, not verified/);
   await mallory.close();
 
   // Brought in by the backend, from somebody who has no application to read an answer in.
@@ -590,7 +590,7 @@ test('what a person writes is text, and claims are called claims', async ({ page
   await page.goto(inbox(s, `&conversation=${brought}`));
   await expect(box(page)).toContainText('Nobody would receive a reply.');
   await expect(send(page)).toBeDisabled();
-  await expect(about).toContainText('Address given by your backend');
+  await expect(about).toContainText(/cleo@example\.com\s*given by your backend/);
   await expect(about).toContainText('from Forum');
 });
 

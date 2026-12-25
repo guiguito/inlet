@@ -12,7 +12,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input';
 import { formatDateTime, toLocalInput } from '@/lib/format';
 import { moveBox, settle, type Place } from './drafts';
-import { personName, useRefreshInbox } from './parts';
+import { personName, quoted, useRefreshInbox } from './parts';
 import type { Snooze } from './snooze-menu';
 
 /** What takes more than a press: each says what it does, to whom, and what cannot be undone (SU-017, SU-018, SU-063, SU-064). */
@@ -161,7 +161,7 @@ function MergeDialog({ databaseId, conversation, userId, onClose, onMerged }: Pr
         ) : target ? (
           <p className="break-words rounded-md border bg-card px-3 py-2">
             <span className="font-medium" dir="auto">
-              {target.subject || 'No subject'}
+              {target.subject ? quoted(target.subject) : 'No subject'}
             </span>
             <span className="block text-muted-foreground">
               {personName(target.requester)}, {formatDateTime(target.createdAt)}

@@ -125,7 +125,7 @@ and rounded at the data end.
   thing, `side` for the panels of Settings. Never nest two of the same look.
 - **PageHeader** is the only page title. With `module` it shows the type's icon. The support inbox has none: it takes the height of the window, and the switcher above it says the name.
 - **A conversation** tells its three kinds apart by side, label and colour: a message on the left on a card, a reply on the right on the accent's tint, a note across in a dashed frame with its icon. What arrives moves nothing: it is announced, and reached by a button.
-- **The panel beside a conversation** begins with who it is, then crashes, then the rest. Its parts are drawn from the top as they answer, so nothing is pushed down. One that is late or failed keeps a line of one height with its button; one with nothing has no heading. A warning about claims stands under the heading, before the data.
+- **The panel beside a conversation** begins with who it is, then crashes, then the rest. Its parts are drawn from the top as they answer, so nothing is pushed down. One that is late or failed keeps a line of one height with its button; one with nothing has no heading. The box about claims stands once, at its head; a part has one line before its data, and the box only for what the head does not name.
 - **CodeBlock** always has its copy button; **RuntimeSnippets** shows one runtime at a time.
 - **EmptyState** says what would be here and offers the one next step.
 - **A block of a message** has one frame, and its texts have none until the pointer or the cursor is on them (`QUIET`). A table of short fields names its columns once, at its head.

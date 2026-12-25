@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient, type QueryClient, type QueryKey } from '@tanstack/react-query';
-import type { CrashGroup } from '@/lib/api';
+import { ApiError, type CrashGroup } from '@/lib/api';
 import { inboxApi, isSessionError, type CrashLink, type SupportConversation } from '@/lib/support-inbox';
 import { Failed, Field, errorText, useAct } from '@/components/email/parts';
 import { Problem } from '@/components/page-parts';
@@ -12,17 +12,28 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { formatRelative, pluralize } from '@/lib/format';
 import { groupTitle } from '@/pages/crash-database';
 import { aboutCrash } from './entry-words';
-import { useRefreshInbox } from './parts';
+import { crashWords, useRefreshInbox } from './parts';
 
 /** The crash groups a conversation is linked to (Customer Support SU-072): what they are, and linking by hand. */
 
 export const linksKey = (databaseId: string, conversationId: string) => ['support-links', databaseId, conversationId];
-/** What stands for a group, whatever the reader may know of it. */
-export const crashWord = (link: CrashLink) => (link.readable ? link.title : link.deleted ? 'A crash group that was deleted' : 'A crash group you cannot open');
+/** A linked group within a sentence, whatever the reader may know of it. */
+export const crashWord = (link: CrashLink) => (link.readable ? crashWords(link.title) : link.deleted ? 'a crash group that was deleted' : 'a crash group you cannot open');
 
-/** Read when the conversation is opened, and again when an entry says that they changed: never by the poll. */
+/** Whoever goes through the list with a key passes conversations: what Inlet knows beside one is asked once they stay on it. */
+export const STAY_MS = 250;
+export function useStayed(): boolean {
+  const [stayed, setStayed] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setStayed(true), STAY_MS);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return stayed;
+}
+
+/** Read once the reader stays on the conversation, and again when an entry says that they changed: never by the poll. */
 export const useCrashLinks = (databaseId: string, conversationId: string) =>
-  useQuery({ queryKey: linksKey(databaseId, conversationId), queryFn: async ({ signal }) => (await inboxApi.links(databaseId, conversationId, signal)).links, staleTime: Infinity, gcTime: 0 });
+  useQuery({ queryKey: linksKey(databaseId, conversationId), queryFn: async ({ signal }) => (await inboxApi.links(databaseId, conversationId, signal)).links, staleTime: Infinity, gcTime: 0, enabled: useStayed() });
 /** Asks again, and answers whether that failed. One that hangs is given up first: to ask would only join it. */
 export async function askAgain(queryClient: QueryClient, queryKey: QueryKey, refetch: () => Promise<{ isError: boolean }>): Promise<boolean> {
   await queryClient.cancelQueries({ queryKey, exact: true });
@@ -59,7 +70,9 @@ export function useLinking(databaseId: string, conversationId: string, onDone?: 
   });
 }
 
-/** None for who can read no crash database of the project, or may not list them: linking is then not offered. */
+/** Whether linking by hand is offered: to who can read a crash database, and when it could not be asked, which the dialog says. */
+export const mayLink = ({ data, error }: { data: unknown[] | undefined; error: unknown }) => (data ? data.length > 0 : error !== null && !(error instanceof ApiError && (error.status === 403 || error.status === 404)) && !isSessionError(error));
+/** None for who can read no crash database of the project. Refused to who has no role on it. */
 export const useCrashDatabases = (databaseId: string, conversationId: string, projectId: string, enabled: boolean) =>
   useQuery({ queryKey: ['support-crash-databases', databaseId], queryFn: ({ signal }) => inboxApi.crashDatabases(databaseId, conversationId, projectId, signal), enabled, staleTime: 60_000 });
 
@@ -67,7 +80,8 @@ const SHOWN = 20;
 
 export function LinkDialog({ databaseId, projectId, conversation, onClose }: { databaseId: string; projectId: string; conversation: SupportConversation; onClose: () => void }) {
   const { id } = conversation;
-  const databases = useCrashDatabases(databaseId, id, projectId, true).data ?? [];
+  const known = useCrashDatabases(databaseId, id, projectId, true);
+  const databases = known.data ?? [];
   const [chosen, setChosen] = useState<string | null>(null);
   const crashDatabaseId = chosen ?? databases[0]?.id;
   const [typed, setTyped] = useState('');
@@ -143,7 +157,15 @@ export function LinkDialog({ databaseId, projectId, conversation, onClose }: { d
         <Problem>{link.error ? errorText(link.error) : null}</Problem>
         {/* As high while it is asked as once it is there: the buttons do not move under the pointer. */}
         <div className="h-72 overflow-y-auto rounded-md border bg-card">
-          {groups.data ? (
+          {known.data?.length === 0 ? (
+            <p className="px-3 py-10 text-center text-sm">You can read no crash database in this project.</p>
+          ) : known.error && !known.data ? (
+            isSessionError(known.error) ? null : (
+              <div className="p-3">
+                <Failed error={known.error} retry={known.refetch} />
+              </div>
+            )
+          ) : groups.data ? (
             groups.data.groups.length > 0 ? (
               <>
                 <ul aria-label="Crash groups" className="divide-y">

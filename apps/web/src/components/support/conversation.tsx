@@ -12,8 +12,8 @@ import { formatDateTime } from '@/lib/format';
 import { ConversationDialog, blockOf, type Asking } from './conversation-dialogs';
 import { moveBox } from './drafts';
 import { backWords } from './entry-words';
-import { LinkDialog, crashWord, useCrashDatabases, useCrashLinks, useFreshLinks } from './link-dialog';
-import { FILTERED_WORDS, STATE_WORDS, ageWords, isClaimed, personName, useRefreshInbox } from './parts';
+import { LinkDialog, crashWord, useCrashDatabases, mayLink, useCrashLinks, useFreshLinks, useStayed } from './link-dialog';
+import { FILTERED_WORDS, STATE_WORDS, ageWords, capital, isClaimed, personName, useRefreshInbox } from './parts';
 import { Proposal } from './proposal';
 import { ReplyBox } from './reply-box';
 import { useShortcuts } from './shortcuts';
@@ -208,7 +208,7 @@ export function Conversation({
 
   const links = useCrashLinks(database.id, id);
   useFreshLinks(database.id, conversation);
-  const crashDatabases = useCrashDatabases(database.id, id, database.projectId, editable);
+  const crashDatabases = useCrashDatabases(database.id, id, database.projectId, useStayed() && editable);
   const linkTo = (groupId: string | null) => links.data?.find((link) => link.groupId === groupId);
   const crashOf = (groupId: string) => {
     const link = linkTo(groupId);
@@ -340,7 +340,7 @@ export function Conversation({
                 {inbox && state !== 'open' && !solved ? <DropdownMenuItem onSelect={() => move.mutate({ state: 'open' })}>Mark as open</DropdownMenuItem> : null}
                 <DropdownMenuItem onSelect={() => rank.mutate({ priority: conversation.priority === 'urgent' ? 'normal' : 'urgent' })}>{conversation.priority === 'urgent' ? 'Mark as not urgent' : 'Mark as urgent'}</DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => setAsking('subject')}>Change the subject…</DropdownMenuItem>
-                {crashDatabases.data?.length ? <DropdownMenuItem onSelect={() => setAsking('link')}>Link a crash…</DropdownMenuItem> : null}
+                {mayLink(crashDatabases) ? <DropdownMenuItem onSelect={() => setAsking('link')}>Link a crash…</DropdownMenuItem> : null}
                 {inbox ? <DropdownMenuItem onSelect={() => setAsking('merge')}>Merge into another…</DropdownMenuItem> : null}
                 <DropdownMenuSeparator />
                 {filteredReason ? <DropdownMenuItem onSelect={() => restore.mutate()}>Bring back to the inbox</DropdownMenuItem> : <DropdownMenuItem onSelect={() => setAsking('spam')}>Mark as spam…</DropdownMenuItem>}
@@ -367,8 +367,8 @@ export function Conversation({
             ) : null}
             {conversation.snoozedGroup ? (
               // A line of its own, whose height is kept until the name is there.
-              <span dir="auto" className="h-5 w-full truncate text-left text-muted-foreground" title={awaited && crashWord(awaited)}>
-                {awaited ? crashWord(awaited) : null}
+              <span dir="auto" className="h-5 w-full truncate text-left text-muted-foreground" title={awaited && capital(crashWord(awaited))}>
+                {awaited ? capital(crashWord(awaited)) : null}
               </span>
             ) : null}
           </Notice>

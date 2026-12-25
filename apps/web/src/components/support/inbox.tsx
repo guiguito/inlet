@@ -20,7 +20,7 @@ import { ExportMenu } from './export-menu';
 import { FiltersDialog, asQuery, filterWords, useFilters } from './filters-dialog';
 import { crashWord } from './link-dialog';
 import { forgetStarted, resumeOpenings, useOpening } from './openings';
-import { VIEW_WORDS, canEdit, countWords, type SupportPanelProps } from './parts';
+import { VIEW_WORDS, canEdit, countWords, quoted, type SupportPanelProps } from './parts';
 import { RequesterPanel } from './requester-panel';
 import { resumeSending } from './sending';
 import { SessionNotice } from './session-notice';
@@ -109,7 +109,7 @@ export default function InboxPanel({ database, role, members, userId }: SupportP
     enabled: linkedRow !== undefined,
     staleTime: 60_000,
   }).data;
-  const words = filterWords(filters, nameOf, (id) => tags.data?.find((tag) => tag.id === id)?.name ?? id, crash ? (crash.readable ? crash.title : crashWord(crash).replace(/^A/, 'a')) : null);
+  const words = filterWords(filters, nameOf, (id) => tags.data?.find((tag) => tag.id === id)?.name ?? id, crash ? crashWord(crash) : null);
 
   const anchor = useRef<string | null>(null);
   const onSelect = (row: SupportConversationRow, on: boolean, range: boolean) => {
@@ -359,7 +359,7 @@ export default function InboxPanel({ database, role, members, userId }: SupportP
                   {outcome.refused.map(({ id, row, why }) => (
                     <li key={id} className="break-words">
                       <span className="font-medium" dir="auto">
-                        {row ? `${row.number}, ${row.subject || 'no subject'}` : id}
+                        {row ? `${row.number}, ${row.subject ? quoted(row.subject) : 'no subject'}` : id}
                       </span>
                       : {why}.
                     </li>

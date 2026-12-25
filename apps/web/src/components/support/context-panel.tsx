@@ -1,9 +1,9 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Link } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { TriangleAlertIcon } from 'lucide-react';
 import { profileHref } from '@/lib/analytics-profiles';
-import { inboxApi, isSessionError, type ContextParts, type CrashLink, type FoundBy, type PartName, type SupportConversation } from '@/lib/support-inbox';
+import { inboxApi, isSessionError, useSessionState, type ContextParts, type CrashLink, type FoundBy, type PartName, type SupportConversation } from '@/lib/support-inbox';
 import { stateWords } from '@/components/email/message-words';
 import { errorText, usePlace } from '@/components/email/parts';
 import { Problem } from '@/components/page-parts';
@@ -11,8 +11,9 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { formatDateTime, formatRelative, pluralize } from '@/lib/format';
-import { askAgain, crashWord, useLinking } from './link-dialog';
-import { CLAIMED, STATE_WORDS } from './parts';
+import { cn } from '@/lib/utils';
+import { askAgain, crashWord, useLinking, useStayed } from './link-dialog';
+import { CLAIMED, STATE_WORDS, capital, crashWords, quoted } from './parts';
 
 /**
  * What else Inlet knows of the person (Customer Support SU-072, SU-100 to SU-103): each part of it, and how it stands in the
@@ -21,44 +22,34 @@ import { CLAIMED, STATE_WORDS } from './parts';
 
 // --- Reading a part -------------------------------------------------------------------------------
 
+/** Whose panel it is: with another of these, what was found is of somebody else, and the panel begins anew. */
+export const identityOf = ({ requester }: SupportConversation) => JSON.stringify([requester.userId, requester.userIdVerified, requester.email, requester.emailCertainty, requester.deviceId, requester.installationId]);
+
 /**
- * One part, asked when the conversation is opened, and again when its person turns out to be somebody else than was known: what
- * was found for the one never stands beside the other. Leaving the conversation gives the request up.
+ * One part, asked once the reader stays on the conversation, and again with another session or country of the same person:
+ * what is there stays until the answer comes, and also when none does. Leaving the conversation gives the request up.
  */
-export function usePart<Name extends PartName>(databaseId: string, { id, requester }: SupportConversation, part: Name, country?: string) {
+export function usePart<Name extends PartName>(databaseId: string, conversation: SupportConversation, part: Name, country?: string) {
   const queryClient = useQueryClient();
-  const who = JSON.stringify([requester.userId, requester.userIdVerified, requester.email, requester.emailCertainty, requester.deviceId, requester.installationId]);
-  const queryKey = ['support-context', databaseId, id, part, who, requester.sessionId, country ?? null];
-  const query = useQuery({
-    queryKey,
-    queryFn: ({ signal }) => inboxApi.context(databaseId, id, part, country, signal),
-    // Another session or country of the same person: what is there stays until the answer comes.
-    placeholderData: (held, before) => (before?.queryKey[4] === who ? held : undefined),
-    staleTime: Infinity,
-    gcTime: 0,
-  });
-  return {
-    data: query.data,
-    error: query.error,
-    isFetching: query.isFetching,
-    again: () => askAgain(queryClient, queryKey, query.refetch),
-  };
+  const queryKey = ['support-context', databaseId, conversation.id, part, identityOf(conversation), conversation.requester.sessionId, country ?? null];
+  const query = useQuery({ queryKey, queryFn: ({ signal }) => inboxApi.context(databaseId, conversation.id, part, country, signal), staleTime: Infinity, gcTime: 0, enabled: useStayed() });
+  // Of this person alone: the panel is keyed by `identityOf`.
+  const held = useRef<ContextParts[Name]>(undefined);
+  if (query.data) held.current = query.data as ContextParts[Name];
+  return { data: held.current, error: query.error, isFetching: query.isFetching, again: () => askAgain(queryClient, queryKey, query.refetch) };
 }
 export type Read<Data> = { data: Data | undefined; error: unknown; isFetching: boolean; again: () => Promise<boolean> };
 
 // --- How a part stands in the panel ---------------------------------------------------------------
 
-export function Section({ title, hint, takesFocus = false, children }: { title: string; hint?: string; takesFocus?: boolean; children: ReactNode }) {
+const HEADING = 'text-[13px] font-semibold outline-hidden focus-visible:outline-hidden';
+
+export function Section({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
   const id = useId();
-  const heading = useRef<HTMLHeadingElement>(null);
-  // It takes the place of the button that asked for it.
-  useEffect(() => {
-    if (takesFocus && (document.activeElement === document.body || document.activeElement === null)) heading.current?.focus({ preventScroll: true });
-  }, []);
   return (
-    <section aria-labelledby={id} className="space-y-2 border-t px-4 py-4 first:border-t-0">
+    <section aria-labelledby={id} data-part={title} className="space-y-2 border-t px-4 py-4 first:border-t-0">
       <div>
-        <h3 ref={heading} id={id} tabIndex={-1} className="text-[13px] font-semibold outline-hidden focus-visible:outline-hidden">
+        <h3 id={id} tabIndex={-1} className={HEADING}>
           {title}
         </h3>
         {hint ? <p className="text-xs text-muted-foreground">{hint}</p> : null}
@@ -69,25 +60,66 @@ export function Section({ title, hint, takesFocus = false, children }: { title: 
 }
 
 /**
+ * The keyboard stays in the panel. When what had the focus is taken off the page (a link that was removed, a line that became
+ * its part, a panel that begins anew), the focus goes to the heading of its part, or of the first one.
+ */
+export function useFocusKept(box: RefObject<HTMLElement | null>): void {
+  useEffect(() => {
+    const root = box.current;
+    if (!root) return;
+    let last: { element: Element; part: string | undefined } | null = null;
+    const note = ({ target }: FocusEvent) => (last = { element: target as Element, part: (target as Element).closest<HTMLElement>('[data-part]')?.dataset.part });
+    const observer = new MutationObserver(() => {
+      if (!last || last.element.isConnected || (document.activeElement !== document.body && document.activeElement !== null)) return;
+      const { part } = last;
+      const headings = [...root.querySelectorAll<HTMLElement>('[data-part] h3')];
+      (headings.find((heading) => heading.closest<HTMLElement>('[data-part]')!.dataset.part === part) ?? headings[0])?.focus({ preventScroll: true });
+    });
+    root.addEventListener('focusin', note);
+    observer.observe(root, { childList: true, subtree: true });
+    return () => {
+      root.removeEventListener('focusin', note);
+      observer.disconnect();
+    };
+  }, []);
+}
+
+/**
  * A part among the others. One with nothing is not there. One that failed, or that came after the others were drawn (`late`),
  * has a line of one height in its place, and opens when it is asked to: nothing moves under a pointer by itself.
  */
 export function Slot<Data>({ title, read, late, opened, onOpen, has, children }: { title: string; read: Read<Data>; late: boolean; opened: boolean; onOpen: () => void; has: (data: Data) => boolean; children: (data: Data) => ReactNode }) {
   const hadLine = useRef(false);
+  const session = useSessionState();
   const { data, error, isFetching } = read;
   const something = data !== undefined && has(data);
   if (data !== undefined && (opened || !late)) {
-    if (something) return <Section title={title} takesFocus={hadLine.current}>{children(data)}</Section>;
+    if (something)
+      return (
+        <Section title={title}>
+          {children(data)}
+          {error && session === 'here' ? (
+            <div role="alert" className="flex items-center justify-between gap-2 rounded-md border bg-rail px-2.5 py-1.5 text-xs">
+              <span>The last time this was asked, it could not be read. What is shown is from before.</span>
+              <Button variant="outline" size="sm" className="h-7 px-2" aria-label={`Try again: ${title}`} onClick={() => void read.again()}>
+                Try again
+              </Button>
+            </div>
+          ) : null}
+        </Section>
+      );
     if (!hadLine.current) return null;
   }
-  // Said once, over the page.
-  if (data === undefined && isSessionError(error)) return null;
+  // Said once, over the page. The panel asks again when the session is back.
+  if (data === undefined && isSessionError(error) && session !== 'here') return null;
   hadLine.current = true;
   const [words, action] = data !== undefined ? (something ? ['Found after the rest.', 'Show'] : ['Nothing found.', null]) : error ? ['This could not be read.', 'Try again'] : opened && isFetching ? ['Asked again. No answer yet.', 'Try again'] : ['No answer yet.', 'Try again'];
   return (
-    <section aria-label={title} className="flex min-h-18 items-center justify-between gap-2 border-t px-4 py-3">
+    <section aria-label={title} data-part={title} className="flex min-h-18 items-center justify-between gap-2 border-t px-4 py-3">
       <div className="min-w-0">
-        <h3 className="text-[13px] font-semibold">{title}</h3>
+        <h3 tabIndex={-1} className={HEADING}>
+          {title}
+        </h3>
         <p aria-live="polite" className="text-xs text-muted-foreground">
           {words}
         </p>
@@ -111,12 +143,29 @@ export function Slot<Data>({ title, read, late, opened, onOpen, has, children }:
 
 const CLAIMS: Record<FoundBy['kind'], string> = { user: 'a user ID', installation: 'an installation ID', session: 'a session ID', address: 'an address', device: 'a device' };
 const list = new Intl.ListFormat('en');
-/** SU-103, in its words, before anything it is about. */
-function Warning({ claimed }: { claimed: FoundBy['kind'][] }) {
-  return claimed.length === 0 ? null : (
-    <p role="note" className="flex gap-2 rounded-md border border-warning/60 bg-warning/10 px-3 py-2 text-[13px]">
+/** The box of SU-103: what is only claimed, and what not to do for it. */
+export function Caution({ className, children }: { className?: string; children: ReactNode }) {
+  return (
+    <p role="note" className={cn('flex gap-2 rounded-md border border-warning/60 bg-warning/10 px-3 py-2 text-[13px]', className)}>
       <TriangleAlertIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-      <span>Found by {list.format(claimed.map((kind) => CLAIMS[kind]))} this person claims. Do not disclose account details on that basis alone.</span>
+      <span>{children} Do not disclose account details on that basis alone.</span>
+    </p>
+  );
+}
+/** What of a conversation its own head warns of. */
+export const claimedOf = ({ requester }: SupportConversation): FoundBy['kind'][] => [...(requester.userId !== null && !requester.userIdVerified ? (['user'] as const) : []), ...(requester.emailCertainty === 'claimed' ? (['address'] as const) : [])];
+/** The kinds named at the head of the panel, so that a part repeats its box only for another one (ruling B-R11). */
+export const Named = createContext<FoundBy['kind'][]>([]);
+/** SU-103: what a part was found by, before anything it is about. */
+function Warning({ claimed }: { claimed: FoundBy['kind'][] }) {
+  const named = useContext(Named);
+  if (claimed.length === 0) return null;
+  const words = `Found by ${list.format(claimed.map((kind) => CLAIMS[kind]))} this person claims.`;
+  if (claimed.some((kind) => !named.includes(kind))) return <Caution>{words}</Caution>;
+  return (
+    <p role="note" className="flex gap-1.5 text-[13px]">
+      <TriangleAlertIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+      <span>{words}</span>
     </p>
   );
 }
@@ -185,7 +234,7 @@ const crashState = (state: 'open' | 'resolved' | 'ignored', resolvedIn: string |
 const crashHref = (crash: { crashDatabaseId: string; groupId: string }) => `/crash-databases/${crash.crashDatabaseId}/groups/${crash.groupId}`;
 
 /** Linked or not, one button, so that the keyboard stays on it. */
-function LinkRow({ databaseId, conversation, editable, group, linked, title }: Linkable & { group: { crashDatabaseId: string | null; groupId: string }; linked: boolean; title: string }) {
+function LinkRow({ databaseId, conversation, editable, group, linked, words }: Linkable & { group: { crashDatabaseId: string | null; groupId: string }; linked: boolean; words: string }) {
   const act = useLinking(databaseId, conversation.id);
   return (
     <>
@@ -193,7 +242,7 @@ function LinkRow({ databaseId, conversation, editable, group, linked, title }: L
       <div className="flex min-h-8 flex-wrap items-center gap-2">
         {linked ? <Badge>Linked</Badge> : null}
         {editable ? (
-          <Button variant="outline" size="sm" className="h-7 px-2.5" aria-disabled={act.isPending} aria-label={linked ? `Remove the link to ${title}` : `Link ${title}`} onClick={() => act.mutate(linked ? { crashDatabaseId: null, groupId: group.groupId } : group)}>
+          <Button variant="outline" size="sm" className="h-7 px-2.5" aria-disabled={act.isPending} aria-label={linked ? `Remove the link to ${words}` : `Link ${words}`} onClick={() => act.mutate(linked ? { crashDatabaseId: null, groupId: group.groupId } : group)}>
             {linked ? 'Remove the link' : 'Link'}
           </Button>
         ) : null}
@@ -225,7 +274,7 @@ export function Crashes({ part, links, ...rest }: Linkable & { part: ContextPart
               </p>
               <By>{crash.crashDatabaseName}</By>
               <Found by={crash.by} />
-              <LinkRow {...rest} group={crash} linked={isLinked(crash)} title={crash.title} />
+              <LinkRow {...rest} group={crash} linked={isLinked(crash)} words={crashWords(crash.title)} />
             </>
           );
         }}
@@ -249,9 +298,9 @@ export function LinkedCrashes({ links, ...rest }: Linkable & { links: CrashLink[
               <By>{link.crashDatabaseName}</By>
             </>
           ) : (
-            <p className="text-[13px]">{crashWord(link)}</p>
+            <p className="text-[13px]">{capital(crashWord(link))}</p>
           )}
-          <LinkRow {...rest} group={{ crashDatabaseId: null, groupId: link.groupId }} linked title={link.readable ? link.title : crashWord(link).replace(/^A/, 'a')} />
+          <LinkRow {...rest} group={{ crashDatabaseId: null, groupId: link.groupId }} linked words={crashWord(link)} />
         </>
       )}
     </Some>
@@ -392,7 +441,7 @@ export function EmailOf({ part }: { part: ContextParts['email'] }) {
                 {(message) => (
                   <>
                     <p dir="auto" className="line-clamp-2 break-words text-left text-xs">
-                      {message.subject ?? 'Its content was deleted'}
+                      {message.subject === null ? 'Its content was deleted' : quoted(message.subject)}
                     </p>
                     <p className={`numeric ${SMALL}`} title={formatDateTime(message.at)}>
                       {stateWords(message.state)}, {formatRelative(message.at)}

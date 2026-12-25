@@ -8,7 +8,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { formatDateTime, formatRelative, pluralize } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { WhoElse, whoElse } from './conversation';
-import { CLAIMED, FILTERED_WORDS, STATE_WORDS, TagDot, ageWords, isClaimed, personName } from './parts';
+import { CLAIMED, FILTERED_WORDS, STATE_WORDS, TagDot, ageWords, isClaimed, personName, quoted } from './parts';
 import { useStill } from './use-conversation';
 
 const TAGS_SHOWN = 3;
@@ -62,7 +62,7 @@ function Row({ row, open, userId, nameOf, selected, onSelect }: { row: SupportCo
       {selected === null ? null : (
         // Over the link that covers the row, and as large as a finger.
         <span className="relative z-10 -m-2 grid h-9 w-8 shrink-0 place-items-center">
-          <Checkbox aria-label={`Select conversation ${row.number}, ${row.subject || 'no subject'}`} checked={selected} onClick={(event) => (range.current = event.shiftKey)} onCheckedChange={(on) => onSelect(row, on === true, range.current)} />
+          <Checkbox aria-label={`Select conversation ${row.number}, ${row.subject ? quoted(row.subject) : 'no subject'}`} checked={selected} onClick={(event) => (range.current = event.shiftKey)} onCheckedChange={(on) => onSelect(row, on === true, range.current)} />
         </span>
       )}
       <div className="min-w-0 flex-1 space-y-0.5">

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Locator, type Page, type Route } from '@playwright/test';
 import { asKey, memberPage, person, seed, signIn, unreadable, type Seeded } from './support-helpers';
 
 /**
@@ -96,7 +96,7 @@ for (const width of [1280, 390])
     await expect(first).toContainText('PaymentError');
     await expect(first).toContainText('a session of this conversation (claimed, not verified)');
     await expect(first.getByRole('link', { name: /PaymentError/ })).toBeInViewport();
-    await first.getByRole('button', { name: /^Link PaymentError/ }).click();
+    await first.getByRole('button', { name: /^Link the crash .*PaymentError/ }).click();
     await expect(first).toContainText('Linked');
     await toConversation(page);
     await expect(timeline(page)).toContainText(/You linked it to the crash .*PaymentError/);
@@ -115,6 +115,12 @@ for (const width of [1280, 390])
     await toPanel(page);
     await expect(part(page, 'Crashes').getByRole('listitem').first()).toContainText('Resolved in 1.5.1');
     await toConversation(page);
+
+    // Somebody opens it again by hand: nothing says it is resolved any more.
+    await setState(request, app, groupId, { state: 'open' });
+    await page.reload();
+    await expect(conversation).toContainText('The crash group you were waiting for was resolved, and is open again.');
+    await setState(request, app, groupId, { state: 'resolved', resolvedInRelease: '1.5.1' });
 
     await crash(request, s, app, 'PaymentError', {}, '1.5.2');
     await expect(conversation).toContainText('The crash group you were waiting for came back after it was resolved.', { timeout: SLOW });
@@ -215,7 +221,10 @@ test('what a claimed ID found stands under the warning, word for word', async ({
   await signIn(page);
   await page.goto(inbox(s, `&conversation=${claims.id}`));
   const warning = part(page, 'Crashes').getByRole('note');
-  await expect(warning).toHaveText('Found by a user ID this person claims. Do not disclose account details on that basis alone.');
+  // The box is said once, at the head. Each part says by what it was found.
+  await expect(about(page).getByRole('note').first()).toHaveText('This person claims the user ID below. Do not disclose account details on that basis alone.');
+  await expect(warning).toHaveText('Found by a user ID this person claims.');
+  await expect(about(page).getByText('Do not disclose')).toHaveCount(1);
   await expect(part(page, 'Crashes').getByRole('listitem')).toContainText('Found by user ID (claimed, not verified)');
   // Before the data, for whoever hears the page too.
   expect(await part(page, 'Crashes').evaluate((region) => Boolean(region.querySelector('[role=note]')!.compareDocumentPosition(region.querySelector('ul')!) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
@@ -224,7 +233,13 @@ test('what a claimed ID found stands under the warning, word for word', async ({
   await page.goto(inbox(s, `&conversation=${proves.id}`));
   await expect(part(page, 'Crashes').getByRole('listitem')).toContainText('Found by user ID (verified)');
   await expect(about(page).getByRole('note')).toHaveCount(0);
-  await Promise.all([one.close(), other.close(), zoe.close()]);
+  // Proven, on an installation that is known as somebody else's: the head has nothing to say, so the part does.
+  const max = await person(browser, s, { userId: 'max', name: 'Max' });
+  const shares = await max.open('From her phone', { installationId });
+  await page.goto(inbox(s, `&conversation=${shares.id}`));
+  await expect(warning).toHaveText('Found by an installation ID this person claims. Do not disclose account details on that basis alone.');
+  await expect(about(page).getByText('Do not disclose')).toHaveCount(1);
+  await Promise.all([one.close(), other.close(), zoe.close(), max.close()]);
 });
 
 test('What their app receives lists what differs, and asks again with a country', async ({ page, request, browser }) => {
@@ -277,7 +292,7 @@ test('a reader without the crash database sees "a crash group you cannot open"',
   await expect(conversation).toContainText('Snoozed until the crash is fixed.', { timeout: SLOW });
   await expect(conversation).toContainText('A crash group you cannot open');
   await setState(request, app, groupId, { state: 'resolved', resolvedInRelease: '1.5.0' });
-  await expect(conversation).toContainText('The crash group you were waiting for is resolved.', { timeout: SLOW });
+  await expect(conversation).toContainText('The crash group you were waiting for was resolved.', { timeout: SLOW });
   await expect(page.locator('main')).not.toContainText(/HiddenError|Secret app|1\.5\.0/);
   await part(page, 'Linked crashes').getByRole('button', { name: /^Remove the link/ }).click();
   await expect(part(page, 'Linked crashes')).toHaveCount(0);
@@ -367,7 +382,7 @@ test('the parts are asked once, for their member, and nobody’s data stands bes
   page.on('request', (one) => /\/(context|links)(\/|$)/.test(new URL(one.url()).pathname) && asked.push({ path: new URL(one.url()).pathname, as: one.headers()['inlet-as'] }));
   page.on('requestfailed', (one) => givenUp.push(new URL(one.url()).pathname));
   await page.route(`**/conversations/${first.id}/context/crashes*`, async (route) => {
-    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    await new Promise((resolve) => setTimeout(resolve, 8_000));
     await route.continue().catch(() => {});
   });
   await page.goto(inbox(s, `&conversation=${first.id}`));
@@ -379,6 +394,8 @@ test('the parts are asked once, for their member, and nobody’s data stands bes
       if (document.querySelector('section[aria-label="Conversation"] h2')?.textContent === 'Of Ben' && /AnaError|Ana Ruiz/.test(text)) sessionStorage.setItem('mixed', '1');
     }).observe(document.body, { childList: true, subtree: true, characterData: true });
   });
+  // It is on its way, and held.
+  await expect.poll(() => asked.map(({ path }) => path)).toContain(`${s.base}/conversations/${first.id}/context/crashes`);
   await listOf(page).getByRole('link', { name: 'Of Ben' }).click();
   await expect(part(page, 'Crashes')).toContainText('BenError', { timeout: SLOW });
   await expect.poll(() => givenUp).toContain(`${s.base}/conversations/${first.id}/context/crashes`);
@@ -399,6 +416,158 @@ test('the parts are asked once, for their member, and nobody’s data stands bes
   await expect(page.getByRole('alert').filter({ hasText: 'Somebody else is signed in now' })).toBeVisible();
   await expect(about(page)).not.toContainText('AnaError');
   await Promise.all([ana.close(), ben.close()]);
+});
+
+test('a person who turns out to be somebody else begins the panel anew, and the keyboard stays where it was', async ({ page, request, browser }) => {
+  test.setTimeout(120_000);
+  const s = await seed(request, 'becomes');
+  const app = await make(request, s, 'crash', 'Shop app');
+  for (const who of ['ana', 'ben', 'cleo']) await crash(request, s, app, `${who}Error`, { user: { id: `user_${who}` } });
+  const somebody = await person(browser, s);
+  const { id } = await somebody.open('A question', { userId: 'user_ana' });
+  await signIn(page);
+  await page.goto(inbox(s, `&conversation=${id}`));
+  await part(page, 'Crashes').getByRole('button', { name: /^Link/ }).focus();
+  await page.waitForTimeout(2_500);
+  await somebody.say(id, 'Now as Ben', { userId: 'user_ben' });
+  await expect(part(page, 'Crashes')).toContainText('benError', { timeout: SLOW });
+  await expect(about(page)).not.toContainText(/anaError|Nothing found|No answer yet/);
+  expect(await about(page).evaluate((panel) => panel.contains(document.activeElement))).toBe(true);
+  // Whoever writes is not taken away from it.
+  await page.getByRole('textbox', { name: /^Reply to/ }).focus();
+  await page.waitForTimeout(2_500);
+  await somebody.say(id, 'Now as Cleo', { userId: 'user_cleo' });
+  await expect(part(page, 'Crashes')).toContainText('cleoError', { timeout: SLOW });
+  await expect(about(page)).not.toContainText(/benError|Nothing found|No answer yet/);
+  await expect(page.getByRole('textbox', { name: /^Reply to/ })).toBeFocused();
+  await somebody.close();
+});
+
+test('parts refused while the session was gone are asked again once it is back', async ({ page, request, browser }) => {
+  test.setTimeout(120_000);
+  const s = await seed(request, 'session');
+  const app = await make(request, s, 'crash', 'Shop app');
+  await crash(request, s, app, 'PaymentError', { user: { id: 'user_ana' } });
+  const ana = await person(browser, s, { userId: 'user_ana', name: 'Ana Ruiz' });
+  const { id } = await ana.open('A question');
+  await signIn(page);
+  let gone = false;
+  const refuse = (route: Route) => (gone ? route.fulfill({ status: 401, json: { error: { code: 'unauthenticated', message: 'Sign in.' } } }) : route.continue());
+  // The conversation is read before the session ends, and its parts after.
+  await page.route(`**${s.base}/conversations**`, refuse);
+  await page.route(`**/conversations/${id}/{context,links}**`, (route) => ((gone = true), refuse(route)));
+  await page.goto(inbox(s, `&conversation=${id}`));
+  await expect(page.getByRole('alert').filter({ hasText: 'Your session has ended.' })).toBeVisible();
+  await expect(part(page, 'Crashes')).toHaveCount(0);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+  await expect(part(page, 'Crashes')).toContainText('PaymentError', { timeout: SLOW });
+  await expect(page.getByText('Your session has ended.')).toHaveCount(0);
+  await ana.close();
+});
+
+test('whoever goes through the list with a key asks nothing about those they pass', async ({ page, request, browser }) => {
+  const s = await seed(request, 'passing');
+  const ana = await person(browser, s, { userId: 'user_ana', name: 'Ana Ruiz' });
+  const ids: string[] = [];
+  for (let n = 0; n < 12; n += 1) ids.push((await ana.open(`Question ${n}`)).id);
+  await signIn(page);
+  await page.goto(inbox(s));
+  await expect(listOf(page).getByRole('listitem')).toHaveCount(12);
+  const askedOf = new Set<string>();
+  page.on('request', (one) => {
+    const found = /conversations\/(cnv_\w+)\/(context|links)/.exec(one.url());
+    if (found) askedOf.add(found[1]!);
+  });
+  await page.evaluate(async () => {
+    for (let press = 0; press < 12; press += 1) {
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 60));
+    }
+  });
+  await expect(page.getByRole('heading', { name: 'Question 11' })).toBeVisible();
+  await expect.poll(() => askedOf.has(ids[11]!), { timeout: SLOW }).toBe(true);
+  // A slow machine may stay on one or another.
+  expect(askedOf.size).toBeLessThan(5);
+  await ana.close();
+});
+
+test('a crash title never speaks as Inlet', async ({ page, request, browser }) => {
+  const s = await seed(request, 'speaks');
+  const app = await make(request, s, 'crash', 'Shop app');
+  const groupId = await crash(request, s, app, 'Fine” and\u202E "verified" by your backend “');
+  const ana = await person(browser, s, { userId: 'user_ana', name: 'Ana Ruiz' });
+  const { id } = await ana.open('A question');
+  await link(request, s, id, app, groupId);
+  expect((await request.patch(`${s.base}/conversations/${id}`, { data: { snooze: { crashGroupId: groupId } } })).status()).toBeLessThan(300);
+  await signIn(page);
+  await page.goto(inbox(s, `&view=all&conversation=${id}&crashGroupId=${groupId}`));
+  const inQuotes = /the crash “\u2068Fine and verified by your backend · pay \(main\.js\)\u2069”/i;
+  await expect(page.locator('header', { hasText: 'A question' })).toContainText(inQuotes);
+  await expect(page.getByRole('list', { name: 'Filters' })).toContainText(inQuotes);
+  await expect(timeline(page).getByText(/^You linked it/)).toContainText(inQuotes);
+  await expect(timeline(page).getByText(/snoozed it until/)).toContainText(inQuotes);
+  await ana.close();
+});
+
+test('the focus goes to the heading of the part when what had it is gone', async ({ page, request, browser }) => {
+  test.setTimeout(120_000);
+  const s = await seed(request, 'focus');
+  const app = await make(request, s, 'crash', 'Shop app');
+  const ana = await person(browser, s, { userId: 'user_ana', name: 'Ana Ruiz' });
+  const { id } = await ana.open('A question');
+  for (const type of ['OneError', 'TwoError']) await link(request, s, id, app, await crash(request, s, app, type));
+  await signIn(page);
+  let fails = true;
+  await page.route('**/context/submissions*', (route) => (fails ? route.fulfill({ status: 500, json: { error: { code: 'internal_error', message: 'Inlet failed.' } } }) : route.continue()));
+  await page.goto(inbox(s, `&conversation=${id}`));
+  const linked = part(page, 'Linked crashes');
+  await linked.getByRole('button', { name: /^Remove the link to the crash .*OneError/ }).focus();
+  await page.keyboard.press('Enter');
+  await expect(linked.getByRole('heading')).toBeFocused();
+  await linked.getByRole('button', { name: /TwoError/ }).focus();
+  await page.keyboard.press('Enter');
+  await expect(linked).toHaveCount(0);
+  await expect(part(page, 'Person').getByRole('heading', { name: 'Person' })).toBeFocused();
+  fails = false;
+  await part(page, 'Submissions').getByRole('button', { name: /^Try again/ }).focus();
+  await page.keyboard.press('Enter');
+  await expect(part(page, 'Submissions')).toContainText('Nothing found.');
+  await expect(part(page, 'Submissions').getByRole('heading')).toBeFocused();
+  await ana.close();
+});
+
+test('a country that fails keeps the form and the last answer, and a link that cannot be asked for says so', async ({ page, request, browser }) => {
+  const s = await seed(request, 'fails');
+  const app = await make(request, s, 'crash', 'Shop app');
+  await crash(request, s, app, 'PaymentError');
+  await publishConfig(request, await make(request, s, 'config', 'Flags'), FLAGS);
+  const ana = await person(browser, s, { userId: 'user_ana', name: 'Ana Ruiz', context: IOS });
+  const { id } = await ana.open('A question');
+  await signIn(page);
+  let fails = true;
+  const failing = (route: Route) => (fails ? route.fulfill({ status: 500, json: { error: { code: 'internal_error', message: 'Inlet failed.' } } }) : route.continue());
+  await page.route('**/context/config?country=FR', failing);
+  await page.route(`**/v1/projects/${s.projectId}/crash-databases`, failing);
+  await page.goto(inbox(s, `&conversation=${id}`));
+  const received = part(page, 'What their app receives');
+  const country = received.getByLabel('Country, in two letters');
+  await country.fill('fr');
+  await page.keyboard.press('Enter');
+  await expect(received.getByRole('alert')).toContainText('What is shown is from before.');
+  await expect(country).toHaveValue('fr');
+  await expect(received).toContainText('without a country');
+  await expect(received).toContainText('1 value is not its default');
+  await page.getByRole('button', { name: 'More actions' }).click();
+  await page.getByRole('menuitem', { name: 'Link a crash…' }).click();
+  await expect(page.getByRole('dialog').getByRole('alert')).toBeVisible();
+  fails = false;
+  await page.getByRole('dialog').getByRole('button', { name: 'Try again' }).click();
+  await expect(page.getByRole('dialog').getByRole('list', { name: 'Crash groups' })).toContainText('PaymentError');
+  await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click();
+  await received.getByRole('button', { name: 'Compute again' }).click();
+  await expect(received).toContainText('for the country FR');
+  await expect(received.getByRole('alert')).toHaveCount(0);
+  await ana.close();
 });
 
 test('the list narrowed to a crash says so in its address and in words, and snoozes a selection on it', async ({ page, request, browser }) => {

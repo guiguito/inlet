@@ -1,6 +1,6 @@
 import type { CrashLink, SupportConversation, SupportEntry } from '@/lib/support-inbox';
 import { formatDateTime } from '@/lib/format';
-import { FILTERED_WORDS, STATE_WORDS } from './parts';
+import { FILTERED_WORDS, STATE_WORDS, capital, crashWords, quoted } from './parts';
 
 /** Who an entry is by, for the team: a key and Inlet are named as such, never as somebody. */
 export function authorOf({ author }: Pick<SupportEntry, 'author'>, userId: string, personName: string): string {
@@ -10,8 +10,6 @@ export function authorOf({ author }: Pick<SupportEntry, 'author'>, userId: strin
   return author.name ?? personName;
 }
 
-/** The crash named within a sentence, in its own direction, and cut where it would hide the rest of it. */
-const crashWords = (title: string | null) => (title === null ? 'a crash group' : `the crash “\u2068${title.length > 80 ? `${title.slice(0, 79)}…` : title}\u2069”`);
 /** SU-015: why a conversation that waited for a crash group is back. */
 const BACK: Record<string, string> = { group_resolved: 'was resolved', group_ignored: 'is now ignored', group_deleted: 'was deleted' };
 
@@ -45,7 +43,7 @@ export function activityWords(entry: SupportEntry, userId: string, personName: s
     case 'priority_changed':
       return details.to === 'urgent' ? `${who} marked it as urgent` : `${who} marked it as not urgent`;
     case 'subject_changed':
-      return `${who} changed the subject from “${text(details.from)}”`;
+      return `${who} changed the subject from ${quoted(text(details.from))}`;
     case 'tag_added':
       return `${who} added the tag ${text(details.name)}`;
     case 'tag_removed':
@@ -60,10 +58,8 @@ export function activityWords(entry: SupportEntry, userId: string, personName: s
       return `${who} linked it to ${crashWords(crashOf(text(details.groupId)))}`;
     case 'crash_unlinked':
       return `${who} removed the link to ${crashWords(crashOf(text(details.groupId)))}`;
-    case 'group_regressed': {
-      const crash = crashWords(crashOf(text(details.groupId)));
-      return `${crash[0]!.toUpperCase()}${crash.slice(1)} came back after it was resolved`;
-    }
+    case 'group_regressed':
+      return `${capital(crashWords(crashOf(text(details.groupId))))} came back after it was resolved`;
     case 'filtered':
       return `Moved to Filtered. ${FILTERED_WORDS[text(details.reason)] ?? ''}`;
     case 'restored':
@@ -79,15 +75,17 @@ export function activityWords(entry: SupportEntry, userId: string, personName: s
 export const aboutCrash = ({ activity }: SupportEntry) => activity !== null && typeof activity.details.groupId === 'string';
 
 /**
- * SU-015, journey 5.2: why a conversation that waited for a crash is back, until somebody has answered. The release is
- * what the link holds, so it is told to who can read the crash group, and only while the group is still resolved.
+ * SU-015, journey 5.2: why a conversation that waited for a crash is back, until somebody has answered. That it is resolved
+ * now, and in which release, is what the link says, to who can read the crash group. To others, that it was.
  */
 export function backWords({ entries, state, ...snooze }: SupportConversation, links: CrashLink[] | undefined): { words: string; release: string | null } | null {
   if (state === 'solved' || snooze.snoozedUntil || snooze.snoozedUntilReply || snooze.snoozedGroup) return null;
   const last = entries.findLast(({ kind, activity }) => kind === 'reply' || activity?.kind === 'group_regressed' || activity?.kind === 'snooze_ended')?.activity;
   if (last?.kind === 'group_regressed') return { words: 'came back after it was resolved', release: null };
   const reason = text(last?.details.reason);
-  if (reason !== 'group_resolved') return BACK[reason] ? { words: BACK[reason], release: null } : null;
+  if (!BACK[reason]) return null;
   const link = links?.find(({ groupId }) => groupId === last!.details.groupId);
-  return { words: 'is resolved', release: link?.readable && link.state === 'resolved' ? link.resolvedIn : null };
+  if (reason !== 'group_resolved' || !link?.readable) return { words: BACK[reason], release: null };
+  if (link.state !== 'resolved') return { words: `was resolved, and is ${link.state === 'open' ? 'open again' : 'now ignored'}`, release: null };
+  return { words: 'is resolved', release: link.resolvedIn };
 }

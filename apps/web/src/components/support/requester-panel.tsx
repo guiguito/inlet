@@ -1,10 +1,10 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeftIcon, RefreshCwIcon, TriangleAlertIcon } from 'lucide-react';
+import { ArrowLeftIcon, RefreshCwIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '@/lib/api';
-import type { SupportContext, SupportConversation } from '@/lib/support-inbox';
+import { isSessionError, useSessionState, type SupportContext, type SupportConversation } from '@/lib/support-inbox';
 import { usePlace } from '@/components/email/parts';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -12,15 +12,27 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { formatDateTime, languageName } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { blockOf } from './conversation-dialogs';
-import { Crashes, EmailOf, LinkedCrashes, OtherConversations, Received, Section, Slot, Submissions, UsageOf, emailShown, usageShown, usePart, type Read } from './context-panel';
-import { askAgain, linksKey, useCrashLinks } from './link-dialog';
-import { personName } from './parts';
+import { Caution, Crashes, EmailOf, LinkedCrashes, Named, OtherConversations, Received, Section, Slot, Submissions, UsageOf, claimedOf, emailShown, identityOf, useFocusKept, usageShown, usePart, type Read } from './context-panel';
+import { STAY_MS, askAgain, linksKey, useCrashLinks } from './link-dialog';
+import { CLAIMED, personName } from './parts';
 
 const Line = ({ label, children }: { label: string; children: ReactNode }) => (
   <div className="min-w-0">
     <dt className="text-xs text-muted-foreground">{label}</dt>
     <dd className="break-words text-left text-[13px]" dir="auto">
       {children}
+    </dd>
+  </div>
+);
+
+const SURE = { verified: 'verified', vouched: 'given by your backend', claimed: CLAIMED } as const;
+/** SU-103: an ID or an address, and how sure it is, on one line. */
+const Known = ({ label, hidden = false, sure, children }: { label: string; hidden?: boolean; sure: keyof typeof SURE | null; children: ReactNode }) => (
+  <div>
+    <dt className={hidden ? 'sr-only' : 'me-1 inline text-muted-foreground'}>{label}</dt>
+    <dd className="inline">
+      <bdi>{children}</bdi>
+      {sure ? <span className={cn('ms-1.5', sure === 'claimed' && 'font-semibold')}>{SURE[sure]}</span> : null}
     </dd>
   </div>
 );
@@ -33,21 +45,33 @@ const SOURCES = { app: 'The app', team: 'Your team wrote first', backend: 'Added
 /** How long the panel waits for its slowest part before it draws those after it. The API gives each a second. */
 const PATIENCE_MS = 1_500;
 
+type Props = { databaseId: string; conversation: SupportConversation; editable: boolean };
+/** The panel of one conversation. Once its person is known as somebody else, it begins anew, and the keyboard stays in it. */
+export function RequesterPanel(props: Props) {
+  const box = useRef<HTMLDivElement>(null);
+  useFocusKept(box);
+  return (
+    <div ref={box}>
+      <PersonPanel key={identityOf(props.conversation)} {...props} />
+    </div>
+  );
+}
+
 /**
  * SU-100 to SU-103: who writes, how sure that is, from what, and what else Inlet knows of them.
  *
- * Who it is comes first, with its warning, and never waits. Then what was found, crashes before all else. The parts are
- * asked at once and each comes alone, but they are drawn from the top: one is drawn when those above it have answered, so that
- * nothing is pushed down. After `PATIENCE_MS` all are, and one that is late keeps a line in its place (`Slot`).
+ * Who it is comes first, with its warning, and never waits. Then what was found, crashes before all else. The parts are asked
+ * together, once the reader stays, and drawn from the top: each when those above it have answered, so that nothing is pushed
+ * down. After `PATIENCE_MS` all are, and one that is late keeps a line in its place (`Slot`).
  */
-export function RequesterPanel({ databaseId, conversation, editable }: { databaseId: string; conversation: SupportConversation; editable: boolean }) {
+function PersonPanel({ databaseId, conversation, editable }: Props) {
   const { to } = usePlace();
   const queryClient = useQueryClient();
   const { requester, firstContext, latestContext, attributes, language, source, sourceLabel, continues } = conversation;
   const blocks = useQuery({ queryKey: ['support-blocks', databaseId], queryFn: () => api.listSupportBlocks(databaseId) });
   const target = blockOf(requester);
   const block = target && blocks.data?.find(({ kind, value }) => kind === target.kind && value === target.value);
-  const claimed = [requester.userId !== null && !requester.userIdVerified ? 'user ID' : null, requester.emailCertainty === 'claimed' ? 'address' : null].filter(Boolean).join(' and ');
+  const claimed = claimedOf(conversation);
   const app = [
     { label: 'Version', first: appOf(firstContext), latest: appOf(latestContext) },
     { label: 'Platform', first: firstContext?.platform ?? null, latest: latestContext?.platform ?? null },
@@ -75,9 +99,14 @@ export function RequesterPanel({ databaseId, conversation, editable }: { databas
   const [late, setLate] = useState<Set<Name> | null>(null);
   const [opened, setOpened] = useState(new Set<Name>());
   useEffect(() => {
-    const timer = window.setTimeout(() => setLate(new Set((Object.keys(reads) as Name[]).filter((name) => !settled.current.has(name)))), PATIENCE_MS);
+    const timer = window.setTimeout(() => setLate(new Set((Object.keys(reads) as Name[]).filter((name) => !settled.current.has(name)))), STAY_MS + PATIENCE_MS);
     return () => window.clearTimeout(timer);
   }, []);
+  // Refused while nobody, or somebody else, was signed in: asked again once this member is back.
+  const session = useSessionState();
+  useEffect(() => {
+    if (session === 'here') for (const read of Object.values(reads)) if (isSessionError(read.error)) void read.again();
+  }, [session]);
   const slot = (name: Name) => ({ late: late?.has(name) ?? false, opened: opened.has(name), onOpen: () => setOpened((all) => new Set(all).add(name)) });
   const crashesShown = crashes.data && (!late?.has('crashes') || opened.has('crashes')) ? crashes.data.items : [];
   const linkable = { databaseId, conversation, editable };
@@ -151,7 +180,7 @@ export function RequesterPanel({ databaseId, conversation, editable }: { databas
       waits: 'config',
       draw: (
         <Slot title="What their app receives" read={config} {...slot('config')} has={({ databases }) => databases.length > 0}>
-          {(part) => <Received part={part} busy={config.isFetching} onCountry={setCountry} />}
+          {(part) => <Received part={part} busy={config.isFetching} onCountry={(next) => (next === country ? void config.again() : setCountry(next))} />}
         </Slot>
       ),
     },
@@ -195,7 +224,7 @@ export function RequesterPanel({ databaseId, conversation, editable }: { databas
   };
 
   return (
-    <>
+    <Named value={claimed}>
       <div className="px-3 pt-2 @min-[60rem]/inbox:hidden">
         <Button variant="ghost" size="sm" asChild>
           <Link to={to({ about: null })}>
@@ -204,12 +233,7 @@ export function RequesterPanel({ databaseId, conversation, editable }: { databas
           </Link>
         </Button>
       </div>
-      {claimed ? (
-        <p role="note" className="mx-4 mt-4 flex gap-2 rounded-md border border-warning/60 bg-warning/10 px-3 py-2 text-[13px]">
-          <TriangleAlertIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-          <span>This person claims the {claimed} below. Do not disclose account details on that basis alone.</span>
-        </p>
-      ) : null}
+      {claimed.length > 0 ? <Caution className="mx-4 mt-4">This person claims the {claimed.map((kind) => (kind === 'user' ? 'user ID' : 'address')).join(' and ')} below.</Caution> : null}
       <div className="relative">
         <Section title="Person">
           <Button variant="ghost" size="icon-sm" className="absolute right-3 top-2" aria-label="Look again" title="Look again for what Inlet knows of them" onClick={() => void lookAgain()}>
@@ -219,20 +243,15 @@ export function RequesterPanel({ databaseId, conversation, editable }: { databas
             {personName(requester)}
           </p>
           {block ? <Badge variant="destructive">Blocked</Badge> : null}
-          <dl className="space-y-2.5">
-            {requester.userId !== null ? (
-              <Line label="User ID">
-                <span className="break-all font-mono text-[12.5px]">{requester.userId}</span>
-                <span className="block text-xs">{requester.userIdVerified ? 'User ID verified by your backend' : <strong className="font-semibold">User ID claimed, not verified</strong>}</span>
-              </Line>
-            ) : (
-              <Line label="User ID">Not signed in</Line>
-            )}
+          {/* A line each, for whom the panel is wide enough: what was found stands higher. */}
+          <dl className="space-y-1 text-xs">
+            <Known label="User ID" sure={requester.userId === null ? null : requester.userIdVerified ? 'verified' : 'claimed'}>
+              {requester.userId === null ? 'Not signed in' : <span className="break-all font-mono">{requester.userId}</span>}
+            </Known>
             {requester.email !== null ? (
-              <Line label="Address">
+              <Known label="Address" hidden sure={requester.emailCertainty === 'vouched' ? 'vouched' : 'claimed'}>
                 <span className="break-all">{requester.email}</span>
-                <span className="block text-xs">{requester.emailCertainty === 'vouched' ? 'Address given by your backend' : <strong className="font-semibold">Address claimed, not verified</strong>}</span>
-              </Line>
+              </Known>
             ) : null}
           </dl>
         </Section>
@@ -246,6 +265,6 @@ export function RequesterPanel({ databaseId, conversation, editable }: { databas
           </div>
         )}
       </div>
-    </>
+    </Named>
   );
 }

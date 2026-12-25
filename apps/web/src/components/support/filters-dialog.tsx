@@ -57,7 +57,7 @@ export function filterWords(filters: Filters, nameOf: (id: string) => string, ta
       case 'to':
         return `Until ${value}`;
       case 'crashGroupId':
-        return crash === null ? 'Linked to a crash group' : `Linked to \u2068${crash}\u2069`;
+        return crash === null ? 'Linked to a crash group' : `Linked to ${crash}`;
       case 'waits':
         return 'Waits for that crash to be fixed';
     }

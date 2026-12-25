@@ -1,5 +1,6 @@
 import { ClockIcon } from 'lucide-react';
 import { MenuWords } from '@/components/email/parts';
+import { capital, crashWords } from './parts';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 
@@ -43,7 +44,7 @@ export function SnoozeMenu({ crashes = [], snoozed = false, disabled = false, op
               Until the crash is fixed
               {crashes.length > 1 ? (
                 <span dir="auto" className="line-clamp-2 break-words text-left text-xs text-muted-foreground">
-                  {title}
+                  {capital(crashWords(title))}
                 </span>
               ) : null}
             </span>
