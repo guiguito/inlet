@@ -32,6 +32,8 @@ export type Item = {
   /** Written without a token at hand: the hash of the device's secret it was written under (SU-163), empty when there was none yet. */
   device?: string;
   at: number;
+  /** The ID of the last entry it was written after; empty when there was none, absent when that was not known. A message that failed stands there. */
+  after?: string;
   /** Final, and in memory only: the server answered. */
   reason?: SupportErrorReason;
   /** Its images expired and were uploaded once more. */
@@ -58,6 +60,7 @@ export class Outbox {
 
   /** What an earlier run left is not to come back. */
   #cleared = false;
+  #closed = false;
   readonly #store: QueueStore;
   readonly #key: string;
 
@@ -67,6 +70,7 @@ export class Outbox {
   }
 
   add(item: Item): void {
+    if (this.#closed) return;
     this.#known.add(item.messageId);
     this.items.push(item);
     this.save();
@@ -77,13 +81,18 @@ export class Outbox {
     this.save();
   }
 
-  /** What an earlier run left, before what was written since. `owner`: who takes over what nobody signed in had written. */
-  async load(owner: string | null, now: number): Promise<void> {
+  /**
+   * What an earlier run left, before what was written since. `owner`: who takes over what nobody signed in had
+   * written, asked once the store has answered. Whoever signs in while it is read is the first, and the next is not (SU-163).
+   */
+  async load(owner: () => string | null, now: number): Promise<void> {
     this.saved = this.saved.then(async () => {
       const stored = await this.#stored();
+      if (this.#closed) return;
+      const first = owner();
       const restored = stored.filter((item) => !this.#cleared && !this.#known.has(item.messageId) && now - item.at < OUTBOX_MAX_AGE_MS);
       for (const item of stored) this.#known.add(item.messageId);
-      for (const item of restored) item.owner ??= owner;
+      for (const item of restored) item.owner ??= first;
       this.items = [...restored, ...this.items];
     });
     await this.saved;
@@ -93,12 +102,23 @@ export class Outbox {
   clear(): void {
     this.#cleared = true;
     this.items = [];
-    this.saved = this.saved.then(() => this.#write([]));
+    if (!this.#closed) this.saved = this.saved.then(() => this.#write([]));
   }
 
-  save(): void {
+  /** Finishes what was asked for, and holds and stores nothing more. */
+  close(): void {
+    this.saved = this.saved.then(() => {
+      this.items = [];
+    });
+    this.#closed = true;
+  }
+
+  /** `owner`: who has just signed in, and takes over what another tab stored of nobody. */
+  save(owner: string | null = null): void {
+    if (this.#closed) return;
     this.saved = this.saved.then(async () => {
       const others = (await this.#stored()).filter((item) => !this.#known.has(item.messageId));
+      for (const item of others) item.owner ??= owner;
       // What was refused has its answer. The latest 20: those of somebody who left never keep the next from writing.
       const mine = this.items.filter((item) => item.reason === undefined);
       if (others.length + mine.length > 0 || this.#known.size > 0) await this.#write([...others, ...mine].slice(-OUTBOX_MAX));

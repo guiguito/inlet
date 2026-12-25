@@ -75,6 +75,11 @@ export class SupportConversation {
     this.#client.removeImage(this, id);
   }
 
+  /** Takes a failed message away. To send it again, send its text again. One that is still being sent stays. */
+  discard(messageId: string): void {
+    this.#client.discard(this, messageId);
+  }
+
   markRead(): void {
     this.#client.markRead(this);
   }

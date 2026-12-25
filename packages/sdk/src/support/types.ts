@@ -57,8 +57,8 @@ export type SupportInitOptions = {
   fetch?: typeof fetch;
   /** Per request, in milliseconds; an image has six times as long. Default 20,000. */
   timeoutMs?: number;
-  /** Writes what happens to the console, never a text, a token or a secret. */
-  debug?: boolean;
+  /** Receives what happens, never a text, a token or a secret. Silent by default. */
+  debug?: (message: string, detail?: unknown) => void;
   /** SU-168: every failure after `init`, with a reason. */
   onError?: (reason: SupportErrorReason, detail?: unknown) => void;
 };

@@ -1,3 +1,5 @@
+import { ANALYTICS_LIMITS as A, ANALYTICS_PLATFORMS, canonicalLocale, CONFIG_ATTRIBUTE_KEY_PATTERN, identityUuidSchema } from '@inlet/shared';
+import { emailAddressSchema } from '@inlet/shared/email';
 import type { ClientConversation, ClientEntry } from '@inlet/shared/support-core';
 import { resetSharedIdentity } from '../src/identity.js';
 import { json } from './analytics-helpers.js';
@@ -6,7 +8,7 @@ import { json } from './analytics-helpers.js';
  * An Inlet in memory for the support tests: the client routes of Customer Support 7.1 as
  * `apps/api/src/routes/support/client.ts` and `services/support/client.ts` answer them, with what a
  * client can meet there: a first message repeated without a proof, claims, an ended secret, merges,
- * closed conversations, held ones, blocks and refused fields.
+ * closed conversations, held ones, blocks, each person's limits, and what its schemas refuse.
  */
 
 export const DATABASE = 'sup_9rdayr4rstbv';
@@ -15,17 +17,49 @@ export const KEY = 'ipk_test';
 type Device = { id: string; secret: string; used: boolean; claimedBy: string | null };
 type Conversation = { id: string; number: number; subject: string; owner: string; state: ClientConversation['state']; closed: boolean; held: boolean; continues: string | null; epoch: number; read: number; entries: ClientEntry[]; mergedInto: string | null; claimedUserId: string | null };
 type Stored = { owner: string; messageId: string; hash: string; conversationId: string; entry: ClientEntry; continues: string | null };
-type Upload = { id: string; owner: string; name: string; used: boolean };
+type Upload = { id: string; owner: string; name: string; used: boolean; at: number };
 export type Asked = { method: string; path: string; headers: Record<string, string>; body: any };
 
 class Refusal extends Error {
-  constructor(readonly status: number, readonly code: string, readonly headers: Record<string, string> = {}) {
-    super(code);
+  constructor(readonly status: number, readonly code: string, readonly headers: Record<string, string> = {}, message = code) {
+    super(message);
   }
 }
 
-const OPENING = ['subject', 'email', 'name'];
-const BODY = ['messageId', 'text', 'context', 'attributes', 'userId', 'sessionId', 'installationId', 'attachmentIds'];
+type Check = (value: any) => boolean;
+const text = (max: number): Check => (value) => typeof value === 'string' && value.length <= max;
+const uuid: Check = (value) => identityUuidSchema.safeParse(value).success;
+/** `z.strictObject` of optional fields, where null is absent. */
+const strict = (fields: Record<string, Check>, at = ''): Check => (value) => {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  for (const key of Object.keys(value)) if (!(key in fields)) throw new Refusal(400, 'unknown_field', {}, at + key);
+  return Object.entries(fields).every(([key, check]) => value[key] === null || value[key] === undefined || check(value[key]));
+};
+/** `messageBodySchema` and `openingBodySchema` of the API. */
+const BODY: Record<string, Check> = {
+  messageId: uuid,
+  text: (value) => text(10_000)(value) && value.trim() !== '',
+  context: strict(
+    {
+      platform: (value) => ANALYTICS_PLATFORMS.includes(value),
+      os: strict({ name: text(A.osNameMaxLength), version: text(A.osVersionMaxLength) }, 'context.os.'),
+      app: strict({ version: text(A.appVersionMaxLength), build: text(A.appBuildMaxLength), id: text(A.appIdMaxLength) }, 'context.app.'),
+      runtime: strict({ name: text(A.runtimeNameMaxLength), version: text(A.runtimeVersionMaxLength) }, 'context.runtime.'),
+      locale: (value) => text(A.localeMaxLength)(value) && canonicalLocale(value) !== null,
+      sdk: strict({ name: text(A.sdkNameMaxLength), version: text(A.sdkVersionMaxLength) }, 'context.sdk.'),
+    },
+    'context.',
+  ),
+  attributes: (value) =>
+    typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length <= 20 && Object.entries(value).every(([key, one]) => CONFIG_ATTRIBUTE_KEY_PATTERN.test(key) && (text(256)(one) || Number.isFinite(one) || typeof one === 'boolean')),
+  userId: text(A.userIdMaxLength),
+  sessionId: uuid,
+  installationId: uuid,
+  attachmentIds: (value) => Array.isArray(value) && value.length <= 5 && value.every(text(64)),
+};
+const OPENING: Record<string, Check> = { ...BODY, subject: text(200), email: (value) => text(254)(value) && emailAddressSchema.safeParse(value).success, name: text(100) };
+const HOUR = 3_600_000;
+type Kind = 'open' | 'message' | 'upload' | 'read';
 
 export class FakeSupport {
   caps = ['feedback', 'support'];
@@ -38,6 +72,9 @@ export class FakeSupport {
   /** Refuses images from people without a token, as beyond 300 an hour. */
   imagesRefused = false;
   blocked = new Set<string>();
+  /** SU-041, for each person: how many, and in how long. */
+  limits: Record<Kind, [max: number, ms: number]> = { open: [5, HOUR], message: [30, 300_000], upload: [20, HOUR], read: [60, 60_000] };
+  private readonly spent = new Map<string, number[]>();
   readonly requests: Asked[] = [];
   readonly devices: Device[] = [];
   readonly conversations: Conversation[] = [];
@@ -106,7 +143,7 @@ export class FakeSupport {
       }
       return answer === null ? new Response(null, { status: 204 }) : json(asked.method === 'GET' ? 200 : 201, answer);
     } catch (error) {
-      if (error instanceof Refusal) return json(error.status, { error: { code: error.code, message: error.code } }, error.headers);
+      if (error instanceof Refusal) return json(error.status, { error: { code: error.code, message: error.message } }, error.headers);
       throw error;
     }
   };
@@ -116,10 +153,13 @@ export class FakeSupport {
     const [, area, id, action] = asked.path.split('?')[0]!.split('/');
     const cursor = url.searchParams.get('cursor');
     if (area === 'uploads') return this.upload(asked, owner, id);
+    if (owner && (asked.method === 'GET' || action === 'read')) this.spend(owner, 'read');
+    if (cursor !== null && cursor.length > 100) throw new Refusal(400, 'validation_failed');
     if (area !== 'conversations') throw new Refusal(404, 'not_found');
     if (!id) return asked.method === 'GET' ? this.list(owner, cursor) : this.open(owner, asked.body);
     if (asked.method === 'GET') return this.read(owner, id, cursor);
     if (action === 'messages') return this.send(owner, id, asked.body);
+    if (!strict({ position: (value) => Number.isInteger(value) && value >= 0 })(asked.body) || asked.body.position === undefined) throw new Refusal(400, 'validation_failed');
     const c = this.own(owner, id);
     if (c.id === id) c.read = Math.max(c.read, asked.body.position);
     return null;
@@ -150,6 +190,16 @@ export class FakeSupport {
     const from = `d:${device.id}`;
     for (const thing of [...this.conversations, ...this.stored, ...this.uploads]) if (thing.owner === from) thing.owner = to;
     if (this.blocked.delete(from)) this.blocked.add(to);
+    for (const kind of Object.keys(this.limits)) {
+      this.spent.set(`${kind} ${to}`, [...(this.spent.get(`${kind} ${to}`) ?? []), ...(this.spent.get(`${kind} ${from}`) ?? [])].sort((a, b) => a - b));
+    }
+  }
+  private spend(owner: string, kind: Kind): void {
+    const [max, ms] = this.limits[kind];
+    const key = `${kind} ${owner}`;
+    const recent = (this.spent.get(key) ?? []).filter((at) => at > Date.now() - ms);
+    if (recent.length >= max) throw new Refusal(429, 'rate_limit_exceeded', { 'retry-after': String(Math.ceil((recent[0]! + ms - Date.now()) / 1000)) });
+    this.spent.set(key, [...recent, Date.now()]);
   }
   private device(): Device {
     const device = { id: this.id('dev'), secret: `isp_${this.id('secret')}`, used: false, claimedBy: null };
@@ -157,10 +207,9 @@ export class FakeSupport {
     return device;
   }
 
-  private check(body: any, allowed: string[]): string {
-    for (const key of Object.keys(body)) if (!allowed.includes(key)) throw new Refusal(400, 'unknown_field');
-    if (typeof body.text !== 'string' || body.text.trim() === '' || body.text.length > 10_000) throw new Refusal(400, 'validation_failed');
-    return JSON.stringify([allowed.includes('subject'), body.text, body.subject ?? null, body.email ?? null, body.name ?? null, [...(body.attachmentIds ?? [])].sort()]);
+  private check(body: any, fields: Record<string, Check>): string {
+    if (!strict(fields)(body) || !body.messageId || !body.text) throw new Refusal(400, 'validation_failed');
+    return JSON.stringify([fields === OPENING, body.text, body.subject ?? null, body.email ?? null, body.name ?? null, [...(body.attachmentIds ?? [])].sort()]);
   }
   private repeated(owner: string, messageId: string, hash: string): Stored | undefined {
     const first = this.stored.find((s) => s.owner === owner && s.messageId === messageId);
@@ -169,7 +218,7 @@ export class FakeSupport {
   }
 
   private open(proven: string | null, body: any): unknown {
-    const hash = this.check(body, [...BODY, ...OPENING]);
+    const hash = this.check(body, OPENING);
     let owner = proven;
     let participantSecret: string | null = null;
     let first = owner ? this.repeated(owner, body.messageId, hash) : undefined;
@@ -196,13 +245,14 @@ export class FakeSupport {
     return { conversation: this.view(c.id), entry, participantSecret };
   }
   private begin(owner: string, body: any, continues: string | null): Conversation {
+    this.spend(owner, 'open');
     const c: Conversation = { id: this.id('cnv'), number: this.conversations.length + 1, subject: body.subject ?? body.text.split('\n')[0].slice(0, 80), owner, state: 'open', closed: false, held: this.holding && owner.startsWith('d:'), continues, epoch: 0, read: 0, entries: [], mergedInto: null, claimedUserId: body.userId ?? null };
     this.conversations.push(c);
     return c;
   }
   private write(owner: string, c: Conversation, body: any, hash: string, continues: string | null): ClientEntry {
     const images = ((body.attachmentIds ?? []) as string[]).map((id) => {
-      const upload = this.uploads.find((u) => u.id === id && u.owner === owner && !u.used);
+      const upload = this.uploads.find((u) => u.id === id && u.owner === owner && !u.used && Date.now() - u.at < HOUR);
       if (!upload) throw new Refusal(404, 'attachment_not_found');
       return upload;
     });
@@ -222,6 +272,7 @@ export class FakeSupport {
     let c = this.own(owner, id);
     const continues = c.closed ? c.id : null;
     if (c.closed) c = this.begin(owner, body, c.id);
+    else this.spend(owner, 'message');
     const entry = this.write(owner, c, body, hash, continues);
     return { conversation: this.view(c.id), entry, continues };
   }
@@ -233,11 +284,13 @@ export class FakeSupport {
       this.uploads = this.uploads.filter((u) => u !== found);
       return null;
     }
+    if (proven && this.blocked.has(proven)) throw new Refusal(403, 'support_blocked');
     if (this.imagesRefused && !proven?.startsWith('u:')) throw new Refusal(429, 'rate_limit_exceeded', { 'retry-after': '600' });
+    if (proven) this.spend(proven, 'upload');
     const file = asked.body.file as File;
     if (file.name.endsWith('.txt')) throw new Refusal(415, 'unsupported_media_type');
     const device = proven ? null : this.device();
-    const upload = { id: this.id('sat'), owner: proven ?? `d:${device!.id}`, name: file.name, used: false };
+    const upload = { id: this.id('sat'), owner: proven ?? `d:${device!.id}`, name: file.name, used: false, at: Date.now() };
     this.uploads.push(upload);
     return { attachment: { id: upload.id, name: upload.name, width: 1, height: 1 }, participantSecret: device?.secret ?? null };
   }
@@ -279,7 +332,10 @@ export class FakeSupport {
 /** A store that outlives a client, as a disk does. */
 export class DiskStore {
   readonly map = new Map<string, string>();
+  /** How long a read takes. */
+  constructor(private readonly ms = 0) {}
   async get(key: string): Promise<string | null> {
+    if (this.ms > 0) await new Promise((resolve) => setTimeout(resolve, this.ms));
     return this.map.get(key) ?? null;
   }
   async set(key: string, value: string): Promise<void> {

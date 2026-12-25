@@ -220,6 +220,7 @@ describe('messages', () => {
   it('keeps the subject, the address and the name to the opening, and sends attributes when they change', async () => {
     const client = init(options({ attributes: { plan: 'free' }, locale: 'fr_FR', userId: 'A' }));
     const c = client.openConversation({ text: 'one', subject: 'S', email: 'a@example.com', name: 'Ada' });
+    await settle();
     c.send({ text: 'two' });
     client.setAttributes({ plan: 'pro', beta: true });
     c.send({ text: 'three' });
@@ -262,7 +263,6 @@ describe('messages', () => {
   it('takes a refusal as final, says why, and goes on with the next', async () => {
     const client = init(options());
     const bad = client.openConversation({ text: 'x', email: 'nobody' });
-    inlet.respond = ({ body }) => (body?.email ? json(400, { error: { code: 'validation_failed' } }) : undefined);
     const good = client.openConversation({ text: 'y' });
     const empty = client.openConversation({ text: '  ' });
     await settle(600_000);
@@ -667,6 +667,21 @@ describe('who is asking', () => {
     expect(inlet.messagesOf('Zoé')).toEqual(['mine']);
   });
 
+  it('uses no token where none can be read, and one the adapter reads', async () => {
+    const native = atob;
+    vi.stubGlobal('atob', undefined);
+    const client = init(signedIn({ userId: 'A' }));
+    client.openConversation({ text: 'one' });
+    await settle();
+    expect(inlet.requests.filter((r) => r.path !== '/health')).toEqual([]);
+    expect(new Set(reasons())).toEqual(new Set(['token-unavailable']));
+    client.close();
+    initWith(signedIn({ userId: 'A' }), { atob: native });
+    await settle();
+    expect(inlet.messagesOf('A')).toEqual(['one']);
+    vi.unstubAllGlobals();
+  });
+
   it('acts as a device when getUserToken says that nobody is signed in, and waits where tokens are required', async () => {
     let token: string | null = null;
     const client = init(options({ userId: 'A', getUserToken: async () => token }));
@@ -840,7 +855,9 @@ describe('whatever happens on a shared device', () => {
       const pick = <T>(of: T[]) => of[Math.floor(next() * of.length)]!;
       resetSupportSlots();
       inlet = new FakeSupport();
-      store = new DiskStore();
+      // Not what these stories are about: their waits are hours.
+      inlet.limits.open = inlet.limits.message = [1_000, 1];
+      store = new DiskStore(pick([0, 50]));
       vi.spyOn(Math, 'random').mockImplementation(next);
       // The network takes its time, so that people come and go while something is on its way.
       const slow: typeof fetch = async (input, init) => {
@@ -857,6 +874,12 @@ describe('whatever happens on a shared device', () => {
       // SU-033: what nobody signed in had written is of the next who signs in.
       const mayBe = (text: string, user: string | null) => text.startsWith(`${user ?? '-'}:`) || text.startsWith('-:');
       const look = () => {
+        // What is mine is still shown: while it waits, and once it is there.
+        const shown = new Set(client.getSnapshot().conversations.map(({ id }) => id));
+        for (const c of open) {
+          const { conversation, entries } = c.getSnapshot();
+          if (entries.length > 0 && conversation && !shown.has(conversation.id)) throw new Error(`seed ${seed}: ${conversation.id} is not listed`);
+        }
         for (const c of [...open, ...client.getSnapshot().conversations.map(({ id }) => client.conversation(id))]) {
           for (const text of texts(c)) if (!mayBe(text, who)) throw new Error(`seed ${seed}: ${who} saw "${text}"`);
         }
@@ -892,10 +915,23 @@ describe('whatever happens on a shared device', () => {
       }
       inlet.offline = false;
       inlet.loseAnswers = 0;
+      client.subscribe(look);
       for (const person of [null, 'A', 'B', 'A', 'B']) {
         client.setUserId((who = person));
+        for (const c of open) c.subscribe(look);
         await settle(400_000);
         look();
+        const owned = inlet.conversations.filter((c) => !c.mergedInto && c.owner === `u:${person}`);
+        if (how === 'with tokens' && person) {
+          expect(client.getSnapshot().conversations.map(({ id }) => id).sort(), `seed ${seed}`).toEqual(owned.map(({ id }) => id).sort());
+          // Whoever shows a conversation of this person sees all of it.
+          for (const c of open) {
+            const { conversation, status } = c.getSnapshot();
+            const real = owned.find(({ id }) => id === conversation?.id);
+            if (real) expect([status, texts(c)], `seed ${seed}`).toEqual(['ready', real.entries.map((e) => e.text)]);
+            else if (status === 'loading') throw new Error(`seed ${seed}: loading for good`);
+          }
+        }
       }
       for (const c of inlet.conversations) {
         const people = new Set(c.entries.map((e) => e.text.split(':')[0]).filter((name) => name !== '-'));
@@ -909,7 +945,280 @@ describe('whatever happens on a shared device', () => {
       if (how === 'with tokens') expect(proven.length, `seed ${seed}`).toBe(new Set(proven).size);
       client.close();
     }
-  }, 60_000);
+  }, 60_000 + SEEDS * 60);
+});
+
+describe('found by the review of Task 17', () => {
+  /** Keeps the first request like this on its way until it is let go. */
+  const hold = (method: string, path: string | RegExp, answer?: () => Response) => {
+    let go = () => {};
+    const gone = new Promise<void>((resolve) => (go = resolve));
+    let once = true;
+    inlet.respond = async (asked) => {
+      if (!once || asked.method !== method || !(typeof path === 'string' ? asked.path === path : path.test(asked.path))) return undefined;
+      once = false;
+      await gone;
+      return answer?.();
+    };
+    return go;
+  };
+
+  it.each(['with tokens', 'without'])('shows a conversation whose opening was answered after its person signed in, %s (I1)', async (how) => {
+    const client = init(how === 'without' ? options() : signedIn());
+    client.openConversation({ text: 'before' });
+    await settle();
+    const go = hold('POST', '/conversations');
+    const c = client.openConversation({ text: 'mine' });
+    c.subscribe(() => {});
+    await settle();
+    client.setUserId('A');
+    await settle();
+    go();
+    await settle(20_000);
+    expect(texts(c)).toEqual(['mine']);
+    expect(c.getSnapshot()).toMatchObject({ status: 'ready', conversation: { subject: 'mine' } });
+    expect(client.getSnapshot().conversations.map((x) => x.subject).sort()).toEqual(['before', 'mine']);
+  });
+
+  it.each([0, 10, 25, 49, 50, 51, 99, 100, 101, 149, 150])('gives what nobody had queued to the first who signs in, %i ms after a launch with a slow store (I2)', async (ms) => {
+    inlet.offline = true;
+    store = new DiskStore(50);
+    init(options()).openConversation({ text: 'from nobody' });
+    await settle();
+    const client = restart(signedIn());
+    await settle(ms);
+    client.setUserId('A');
+    await settle(ms);
+    client.setUserId('B');
+    inlet.offline = false;
+    client.subscribe(() => {});
+    await settle(60_000);
+    expect(inlet.messagesOf('B')).toEqual([]);
+    expect(client.getSnapshot().conversations).toEqual([]);
+    client.setUserId('A');
+    await settle(60_000);
+    expect(inlet.messagesOf('A')).toEqual(['from nobody']);
+  });
+
+  it('gives it to the first also when another tab had queued it (I2)', async () => {
+    const here = new SupportClient(signedIn());
+    const other = new SupportClient(options());
+    await settle();
+    inlet.offline = true;
+    other.openConversation({ text: 'from nobody' });
+    await settle();
+    other.close();
+    here.setUserId('A');
+    await settle();
+    here.close();
+    resetSupportSlots();
+    const client = init(signedIn({ userId: 'B' }));
+    inlet.offline = false;
+    await settle();
+    expect(client.getSnapshot().conversations).toEqual([]);
+    expect(inlet.messagesOf('B')).toEqual([]);
+  });
+
+  it('fails a message whose image was refused while it was sent (I3)', async () => {
+    const client = init(options());
+    const c = client.openConversation({ text: 'one' });
+    await settle();
+    let go = hold('POST', '/uploads', () => json(415, { error: { code: 'unsupported_media_type' } }));
+    c.addImage(png('a.png'));
+    await settle(500);
+    c.send({ text: 'look' });
+    go();
+    await settle();
+    expect(c.getSnapshot().entries.at(-1)).toMatchObject({ text: 'look', status: 'failed', reason: 'refused', images: [{ name: 'a.png', state: 'failed' }] });
+    expect(inlet.conversations[0]!.entries).toHaveLength(1);
+
+    // And one that was taken is known after a restart.
+    go = hold('POST', '/uploads');
+    c.addImage(png('b.png'));
+    await settle(500);
+    c.send({ text: 'again' });
+    await settle(500);
+    inlet.respond = ({ path }) => (path.endsWith('/messages') ? json(503, {}) : undefined);
+    go();
+    await settle(500);
+    inlet.respond = null;
+    restart();
+    await settle();
+    expect(inlet.conversations[0]!.entries.at(-1)).toMatchObject({ text: 'again', attachments: [{ name: 'b.png' }] });
+  });
+
+  it.each([
+    ['answers later', async (m: OutgoingMessage) => m],
+    ['fails later', async () => Promise.reject(new Error('mine'))],
+    ['drops the text', ({ text: _text, ...rest }: OutgoingMessage) => rest],
+    ['returns nothing', () => undefined],
+  ])('shows a message as failed when beforeSend %s (I4)', async (_name, beforeSend) => {
+    const unhandled = vi.fn();
+    process.on('unhandledRejection', unhandled);
+    const client = init(options({ beforeSend: beforeSend as never }));
+    const c = client.openConversation({ text: 'one' });
+    expect(client.getSnapshot().conversations).toMatchObject([{ subject: 'one' }]);
+    expect(c.getSnapshot().entries).toMatchObject([{ text: 'one', status: 'failed', reason: 'refused' }]);
+    await settle();
+    expect(inlet.stored).toEqual([]);
+    vi.useRealTimers();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    process.off('unhandledRejection', unhandled);
+    expect(unhandled).not.toHaveBeenCalled();
+  });
+
+  it('goes on with the messages of other conversations while openings wait (I5)', async () => {
+    const client = init(options());
+    const first = client.openConversation({ text: '1' });
+    for (let n = 2; n <= 5; n += 1) client.openConversation({ text: String(n) });
+    await settle();
+    // The sixth in an hour.
+    const sixth = client.openConversation({ text: '6' });
+    sixth.send({ text: '6b' });
+    await settle();
+    expect(reasons()).toEqual(['rate-limited']);
+    first.send({ text: '1b' });
+    first.send({ text: '1c' });
+    await settle();
+    expect(texts(first)).toEqual(['1', '1b', '1c']);
+    expect(statuses(first)).toEqual(['sent', 'sent', 'sent']);
+    expect(statuses(sixth)).toEqual(['sending', 'sending']);
+    expect(inlet.asked('POST', '/conversations')).toHaveLength(6);
+    await settle(4_000_000);
+    expect(inlet.conversations.at(-1)!.entries.map((e) => e.text)).toEqual(['6', '6b']);
+    expect(statuses(sixth)).toEqual(['sent', 'sent']);
+  });
+
+  it('tells `debug` what happens, never a text, a token or a secret (I6)', async () => {
+    const debug = vi.fn();
+    const client = init(signedIn({ debug, userId: 'A' }));
+    inlet.offline = true;
+    client.openConversation({ text: 'private words' });
+    await settle();
+    inlet.offline = false;
+    client.setAttributes({ 'not a key': 1 });
+    await settle(60_000);
+    expect(debug).toHaveBeenCalledWith(expect.any(String), expect.anything());
+    expect(JSON.stringify(debug.mock.calls)).not.toMatch(/private words|iut_|isp_/);
+  });
+
+  it('marks nobody with the failure of whoever a listener signs out (M1)', async () => {
+    let client: SupportClient | undefined;
+    const onError = () => client!.setUserId('B');
+    client = init(signedIn({ userId: 'A', onError }));
+    inlet.respond = ({ method }) => (method === 'POST' ? json(429, {}, { 'retry-after': '3000' }) : undefined);
+    client.openConversation({ text: 'from A' });
+    await settle();
+    inlet.respond = null;
+    client.openConversation({ text: 'from B' });
+    await settle();
+    expect(inlet.messagesOf('B')).toEqual(['from B']);
+
+    inlet.respond = ({ method }) => (method === 'GET' ? json(403, {}) : undefined);
+    resetSupportSlots();
+    client.close();
+    client = init(signedIn({ userId: 'A', onError: () => ((inlet.respond = null), client!.setUserId('B')) }));
+    client.subscribe(() => {});
+    await settle();
+    expect(client.getSnapshot()).toMatchObject({ status: 'ready', conversations: [{ subject: 'from B' }] });
+  });
+
+  it('asks through the adapter under another key once the device is another (M2)', async () => {
+    const keys: string[] = [];
+    const client = initWith(options(), { ask: (key, go) => (keys.push(key), go()) });
+    client.openConversation({ text: 'one' });
+    await settle();
+    await client.forget();
+    client.openConversation({ text: 'two' });
+    await settle();
+    const first = keys.filter((key) => key.endsWith(' /conversations'));
+    expect(new Set(first).size).toBe(2);
+    expect(keys.join()).not.toContain('isp_');
+  });
+
+  it('keeps what was written just before it closed, and writes nothing afterwards (M3)', async () => {
+    inlet.offline = true;
+    const client = init(options());
+    await settle();
+    client.openConversation({ text: 'last words', images: [png()] });
+    client.close();
+    await settle();
+    expect(store.dump()).toContain('last words');
+    const before = store.dump();
+    client.openConversation({ text: 'after' });
+    client.setUserId('A');
+    client.conversation('cnv_1').send({ text: 'after' });
+    await client.flush();
+    await settle();
+    expect(store.dump()).toBe(before);
+    expect(client.getSnapshot().conversations).toEqual([]);
+  });
+
+  it('waits with an image of a person who is signed in, and never sends without it (M4)', async () => {
+    const client = init(signedIn({ userId: 'A' }));
+    inlet.limits.upload = [1, 60_000];
+    const c = client.openConversation({ text: 'look', images: [png('a.png'), png('b.png')] });
+    await settle(10_000);
+    expect(statuses(c)).toEqual(['sending']);
+    client.openConversation({ text: 'meanwhile' });
+    await settle();
+    expect(inlet.messagesOf('A')).toEqual(['meanwhile']);
+    await settle(70_000);
+    expect(inlet.conversations.find((x) => x.subject === 'look')!.entries[0]!.attachments).toHaveLength(2);
+  });
+
+  it('sends the attributes to each conversation, until one took them (M5)', async () => {
+    const client = init(options());
+    const [a, b] = [client.openConversation({ text: 'a' }), client.openConversation({ text: 'b' })];
+    await settle();
+    client.setAttributes({ plan: 'pro' });
+    inlet.respond = ({ path }) => (path.endsWith('/messages') ? json(400, {}) : undefined);
+    a.send({ text: 'refused' });
+    await settle();
+    inlet.respond = null;
+    for (const c of [a, a, b]) {
+      c.send({ text: 'x' });
+      await settle();
+    }
+    expect(inlet.asked('POST', /messages$/).map((r) => r.body.attributes)).toEqual([{ plan: 'pro' }, { plan: 'pro' }, undefined, { plan: 'pro' }]);
+  });
+
+  it('leaves a failed message where it was written (M6), until it is discarded (M8, ruling R32)', async () => {
+    const client = init(options());
+    const c = client.openConversation({ text: 'one' });
+    c.send({ text: ' ' });
+    c.send({ text: 'two' });
+    expect(texts(c)).toEqual(['one', ' ', 'two']);
+    await settle();
+    expect(texts(c)).toEqual(['one', ' ', 'two']);
+    inlet.reply(c.getSnapshot().conversation!.id, 'reply');
+    c.subscribe(() => {});
+    await settle(6_000);
+    expect(texts(c)).toEqual(['one', ' ', 'two', 'reply']);
+
+    inlet.offline = true;
+    c.send({ text: 'waiting' });
+    const [, failed, , , waiting] = c.getSnapshot().entries as { messageId: string }[];
+    c.discard(waiting!.messageId);
+    c.discard('none');
+    c.discard(failed!.messageId);
+    expect(texts(c)).toEqual(['one', 'two', 'reply', 'waiting']);
+  });
+
+  it('discards for good a message whose images were lost (M8)', async () => {
+    inlet.offline = true;
+    init(options()).openConversation({ text: 'look', images: [png()] });
+    await settle();
+    let client = restart();
+    await settle();
+    const c = client.conversation(client.getSnapshot().conversations[0]!.id);
+    c.discard((c.getSnapshot().entries[0] as { messageId: string }).messageId);
+    expect(client.getSnapshot().conversations).toEqual([]);
+    await settle();
+    client = restart();
+    await settle();
+    expect(client.getSnapshot().conversations).toEqual([]);
+  });
 });
 
 describe('images', () => {

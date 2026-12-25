@@ -50,11 +50,13 @@ export type SupportAdapter = {
   lifecycle?: (client: SupportClient) => () => void;
   /** Fills a buffer with random bytes, for runtimes without `crypto.getRandomValues`. */
   random?: (bytes: Uint8Array) => void;
+  /** `atob`, for runtimes without one, such as React Native before 0.74. Without either, no token can be compared, and none is used. */
+  atob?: (base64: string) => string;
   /** Runs `work`, which makes a device participant, while no other tab does. It must run it, once, also when it can lock nothing. */
   exclusive?: <T>(work: () => Promise<T>) => Promise<T>;
   /**
    * Runs `go`, one request that reads, or answers with what another tab got for the same `key`: it names the
-   * person, the path and the cursor, so that an equal key means an equal answer. What it answers with is a
+   * person, the device, the path and the cursor, so that an equal key means an equal answer. What it answers with is a
    * person's words: it must be in memory only.
    */
   ask?: (key: string, go: () => Promise<unknown>) => Promise<unknown>;
@@ -62,7 +64,7 @@ export type SupportAdapter = {
 
 /** The secret of the device participant, and the hash of the user ID it is bound to, or null for none (SU-165). */
 type Device = { secret: string; owner: string | null };
-type Held = { conversation: ClientConversation | null; entries: ClientEntry[]; cursor?: string; loaded: boolean; missing?: boolean; readTo?: number };
+type Held = { conversation: ClientConversation | null; entries: ClientEntry[]; cursor?: string; loaded: boolean; missing?: boolean; readTo?: number; /** The last it took: section 9.1, "when they change". */ attributes?: string };
 type Written = { conversation: ClientConversation; entry: ClientEntry; participantSecret?: unknown; continues?: string | null };
 
 /** `wait`: tried again, after that many milliseconds or the backoff when it is null. Undefined: final. */
@@ -78,6 +80,7 @@ class Failure extends Error {
     super(reason);
   }
 }
+type Route = 'conversations' | 'messages' | 'uploads';
 /** Tokens that serve nothing were given twice: none is asked for until something happens. */
 const REFUSED = { value: null, until: 0 };
 /** The person changed while something was on its way: it is nobody's any more. */
@@ -95,20 +98,10 @@ const isEntry = (value: unknown): value is ClientEntry => typeof (value as Clien
 const malformed = () => new Failure('network', 'The answer is not one of Inlet.', null);
 
 /** The user ID and the end of a token (FD-036), read and not verified: only to compare the ID with the one that is set. */
-export function readToken(token: unknown): { userId: string; expiresAt: number } | null {
+export function readToken(token: unknown, decode?: (base64: string) => string): { userId: string; expiresAt: number } | null {
   try {
-    // By hand: neither `atob` nor `TextDecoder` is everywhere.
-    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
-    let bits = 0;
-    let held = 0;
-    let utf8 = '';
-    for (const char of /^iut_([\w-]+)\./.exec(token as string)![1]!) {
-      held = (held << 6) | alphabet.indexOf(char);
-      bits += 6;
-      if (bits < 8) continue;
-      bits -= 8;
-      utf8 += `%${((held >> bits) & 255).toString(16).padStart(2, '0')}`;
-    }
+    const base64 = /^iut_([\w-]+)\./.exec(token as string)![1]!.replace(/-/g, '+').replace(/_/g, '/');
+    const utf8 = Array.from((decode ?? atob)(base64), (char) => `%${char.charCodeAt(0).toString(16).padStart(2, '0')}`).join('');
     const claims = JSON.parse(decodeURIComponent(utf8)) as unknown[];
     return typeof claims[1] === 'string' && typeof claims[4] === 'number' ? { userId: claims[1], expiresAt: claims[4] * 1000 } : null;
   } catch {
@@ -179,8 +172,6 @@ export class SupportClient {
   #canWrite = true;
   #status: SupportSnapshot['status'] = 'idle';
   #attributes: Record<string, ConfigAttributeValue> = {};
-  /** The attributes the last message took along: section 9.1, "when they change". */
-  #attributesSent = '{}';
   /** `value` null: nobody is signed in. */
   #token: { value: string | null; until: number } | null = null;
   #askingToken: Promise<string | null> | null = null;
@@ -208,8 +199,8 @@ export class SupportClient {
   #wake = false;
   #sendFailures = 0;
   #sendAfter = 0;
-  /** A 429, which nothing shortens. */
-  #sendPausedUntil = 0;
+  /** Until when a 429 pauses each route (FD-012), which nothing shortens. */
+  readonly #pauses = new Map<Route, number>();
   #sendTimer: ReturnType<typeof setTimeout> | null = null;
 
   #capable: boolean | null = null;
@@ -243,10 +234,10 @@ export class SupportClient {
     try {
       await this.#adapter.storageReady;
     } catch (error) {
-      this.#debug('The storage could not be read.', error);
+      this.#debug('Storage unreadable.', error);
     }
     // What nobody signed in had written is of the first who did since.
-    await this.#outbox.load(this.#early.find((owner) => owner !== null) ?? null, Date.now());
+    await this.#outbox.load(() => this.#early.find((owner) => owner !== null) ?? null, Date.now());
     if (this.#forgetAtBoot) this.#saveDevice(null);
     else for (const owner of this.#early) this.#follow(owner);
     this.#booted = true;
@@ -255,7 +246,7 @@ export class SupportClient {
       const cleanup = this.#adapter.lifecycle?.(this);
       if (cleanup) this.#cleanups.push(cleanup);
     } catch (error) {
-      this.#debug('The lifecycle of the runtime could not be followed.', error);
+      this.#debug('No lifecycle.', error);
     }
     this.#active ||= this.#next() !== undefined;
     this.#changed();
@@ -345,6 +336,7 @@ export class SupportClient {
     // It hears of no change of person any more, so it shows and holds nobody's.
     this.#person = { owner: CLOSED };
     this.#reset();
+    this.#outbox.close();
     this.version += 1;
     if (this.#sendTimer) clearTimeout(this.#sendTimer);
     for (const cleanup of this.#cleanups.splice(0)) cleanup();
@@ -385,19 +377,31 @@ export class SupportClient {
     const held = this.#held.get(key);
     const entries = held?.entries ?? [];
     const sent = new Set(entries.map((entry) => entry.messageId));
+    const shown: ConversationSnapshot['entries'] = entries.map((entry) => ({ ...entry, status: 'sent' }));
+    let at = 0;
+    for (const item of this.#mine()) {
+      // Or a read found it already, while its own answer was lost.
+      if (item.conversation !== key || sent.has(item.messageId)) continue;
+      // One that failed stands where it was written, and never before one written earlier. The others come last.
+      const after = item.after === '' ? 0 : entries.findIndex(({ id }) => id === item.after) + 1 || Infinity;
+      at = Math.max(at, this.#failureOf(item) ? after : Infinity);
+      // `shown` grows by those put in: what is at `at` moves on by one each time.
+      shown.splice(at, 0, this.#pending(item));
+      at += 1;
+    }
     return {
-      conversation: held?.conversation ?? this.#conversations.find(({ id }) => id === key) ?? null,
-      entries: [
-        ...entries.map((entry) => ({ ...entry, status: 'sent' as const })),
-        // One that a read found already, while its own answer was lost.
-        ...this.#mine().filter((item) => item.conversation === key && !sent.has(item.messageId)).map((item) => this.#pending(item)),
-      ],
+      conversation: this.#known(key) ?? null,
+      entries: shown,
       images: [
         ...this.#composing.filter((one) => one.by === by).map(({ image }) => ({ id: image.id, state: this.#stateOf(image) })),
         ...this.#leftOut.filter((one) => one.key === key).map(({ id }) => ({ id, state: 'failed' as const })),
       ],
       status: this.#statusOf(by, key, held),
     };
+  }
+
+  #known(key: string): ClientConversation | undefined {
+    return this.#held.get(key)?.conversation ?? this.#conversations.find(({ id }) => id === key);
   }
 
   #statusOf(by: SupportConversation, key: string, held: Held | undefined): SupportSnapshot['status'] {
@@ -465,6 +469,15 @@ export class SupportClient {
   }
 
   /** @internal */
+  discard(by: SupportConversation, messageId: string): void {
+    const item = this.#isHere(by) && this.#mine().find((one) => one.messageId === messageId && this.#failureOf(one));
+    if (!item) return;
+    for (const { id } of item.images) this.#files.delete(id);
+    this.#outbox.remove(item);
+    this.#changed();
+  }
+
+  /** @internal */
   markRead(by: SupportConversation): void {
     const { key } = by;
     const held = this.#isHere(by) ? this.#held.get(key) : undefined;
@@ -496,9 +509,10 @@ export class SupportClient {
       this.#attributes = {};
       this.#mergeAttributes(this.#options.attributes);
     }
-    this.#outbox.save();
+    this.#outbox.save(owner);
     this.#recorded(owner);
-    this.#active = this.#listeners.size > 0 || this.#shownKeys().length > 0;
+    // One that waits to be opened is shown too, and what they wrote is to be read once it is there.
+    this.#active = this.#listeners.size > 0 || [...this.#shown].some((by) => this.#isHere(by)) || this.#next() !== undefined;
     this.#reset();
     this.#changed();
     this.#resume();
@@ -526,7 +540,6 @@ export class SupportClient {
     this.#held = new Map();
     this.#canWrite = true;
     this.#status = 'idle';
-    this.#attributesSent = '{}';
     this.#token = null;
     this.#askingToken = null;
     this.#leftOut = [];
@@ -537,7 +550,8 @@ export class SupportClient {
     for (const id of [...this.#files.keys()]) if (!kept.has(id)) this.#files.delete(id);
     this.#clearTimers();
     this.#asks.clear();
-    this.#readFailures = this.#sendFailures = this.#readAfter = this.#sendAfter = this.#sendPausedUntil = 0;
+    this.#readFailures = this.#sendFailures = this.#readAfter = this.#sendAfter = 0;
+    this.#pauses.clear();
     this.#stopped = false;
   }
 
@@ -592,7 +606,7 @@ export class SupportClient {
       // Below.
     }
     this.#unstored = device;
-    this.#debug('The storage is unavailable or full.');
+    this.#debug('Storage unavailable or full.');
   }
 
   /** SU-168, SU-033: a secret that ended, unless another took its place. */
@@ -632,7 +646,7 @@ export class SupportClient {
           this.#token = { value: null, until: Date.now() + NOBODY_MS };
           return null;
         }
-        const claims = readToken(value);
+        const claims = readToken(value, this.#adapter.atob);
         if (claims?.userId === user) {
           // A minute before its end. One that ends sooner by this clock is a clock that is wrong: used until it is refused.
           const until = claims.expiresAt - 60_000;
@@ -777,9 +791,24 @@ export class SupportClient {
     return this.#outbox.items.filter((item) => item.owner === this.#person.owner);
   }
 
-  /** The next to leave. */
+  /** The next to leave. What waits for its route holds back the rest of its conversation, and nobody else's. */
   #next(): Item | undefined {
-    return this.#mine().find((item) => this.#failureOf(item) === undefined);
+    const waiting = new Set<string>();
+    return this.#mine().find((item) => {
+      if (this.#failureOf(item) || waiting.has(item.conversation)) return false;
+      if (!this.#isPaused(this.#routeOf(item))) return true;
+      waiting.add(item.conversation);
+      return false;
+    });
+  }
+
+  /** Where it goes first. A message to a conversation that is closed counts as an opening (SU-013). None: an image being added. */
+  #routeOf(item?: Item): Route {
+    if (!item || item.images.some((image) => this.#stateOf(image) === 'uploading')) return 'uploads';
+    return isOpened(item.conversation) && this.#known(item.conversation)?.writable !== false ? 'messages' : 'conversations';
+  }
+  #isPaused(route: Route): boolean {
+    return (this.#pauses.get(route) ?? 0) > Date.now();
   }
 
   /** Images are in memory only: after a restart, or once their person left, those not uploaded are gone. */
@@ -810,9 +839,10 @@ export class SupportClient {
   /** `opening`: from `openConversation`, with images of its own. */
   #write(by: SupportConversation, said: OutgoingMessage, opening = false): void {
     const { key } = by;
-    const attributes = JSON.stringify(this.#attributes);
-    const item: Item = { messageId: this.#newId(), owner: this.#person.owner, conversation: key, body: { text: String(said.text ?? '') }, images: [], at: Date.now() };
+    const held = this.#held.get(key);
+    const item: Item = { messageId: this.#newId(), owner: this.#person.owner, conversation: key, body: { text: String(said.text ?? '') }, images: [], at: Date.now(), after: held?.entries.at(-1)?.id ?? (isOpened(key) ? undefined : '') };
     const taken = this.#composing.filter((one) => one.by === by);
+    let refusal: Failure | undefined;
     try {
       if (this.#closed) throw new Error('The client is closed.');
       const { app, locale } = this.#options;
@@ -827,7 +857,7 @@ export class SupportClient {
           app: { version: short(app.version)!, build: short(app.build), id: short(app.id) },
           sdk: { name: SDK_NAME, version: SDK_VERSION },
         },
-        ...(attributes !== this.#attributesSent || (opening && attributes !== '{}') ? { attributes: this.#attributes } : {}),
+        ...(JSON.stringify(this.#attributes) !== (held?.attributes ?? '{}') && { attributes: this.#attributes }),
         ...this.#identityFields(),
       };
       const { beforeSend } = this.#options;
@@ -835,34 +865,36 @@ export class SupportClient {
       const copy = (value: OutgoingMessage) => JSON.parse(JSON.stringify(value)) as OutgoingMessage;
       const returned = beforeSend ? beforeSend(copy(message)) : message;
       if (returned === null) {
+        for (const { image } of taken) this.#files.delete(image.id);
         this.#composing = this.#composing.filter((one) => !taken.includes(one));
         this.#changed();
         return;
       }
+      // One that is asynchronous returns no message, and must not fail by itself later.
+      void Promise.resolve(returned).catch(() => {});
       const body = copy(returned);
-      item.body = Object.fromEntries(FIELDS.filter((field) => body[field] !== undefined && body[field] !== null).map((field) => [field, body[field]])) as OutgoingMessage;
-      const { text } = item.body;
+      const checked = Object.fromEntries(FIELDS.filter((field) => body[field] !== undefined && body[field] !== null).map((field) => [field, body[field]])) as OutgoingMessage;
+      const { text } = checked;
       // What the server would refuse is said now, also to somebody who is offline.
       if (typeof text !== 'string' || !text.trim() || text.length > SUPPORT_LIMITS.textMax) throw new Error('The text is empty or too long.');
       if (taken.filter(({ image }) => opening || !image.left).length > SUPPORT_LIMITS.imagesPerMessage) throw new Error('Too many images.');
       if (this.#mine().filter((other) => this.#failureOf(other) === undefined).length >= OUTBOX_MAX) throw new Error('Too many messages wait to be sent.');
+      item.body = checked;
     } catch (error) {
       item.reason = 'refused';
-      this.#report(new Failure('refused', error));
+      refusal = new Failure('refused', error);
     }
     // One added by hand was shown as failed before they sent. One given with an opening was not: that message fails.
     item.images = taken.map(({ image }) => image).filter((image) => opening || !image.left);
     if (item.reason === undefined && item.images.some((image) => image.left)) item.reason = 'refused';
     this.#composing = this.#composing.filter((one) => !taken.includes(one));
     this.#leftOut = this.#leftOut.filter((one) => one.key !== key);
-    if (item.reason === undefined) {
-      this.#attributesSent = attributes;
-      if (!this.#token?.value) item.device = this.#tag();
-    }
+    if (item.reason === undefined && !this.#token?.value) item.device = this.#tag();
     this.#outbox.add(item);
     this.#active = true;
     this.#changed();
     this.#sendNow();
+    if (refusal) this.#report(refusal);
   }
 
   /** SU-166, FD-016: the rule of the crash and feedback modules. */
@@ -887,7 +919,7 @@ export class SupportClient {
   #sendNow(): void {
     this.#stopped = false;
     if (this.#token === REFUSED) this.#token = null;
-    this.#sendAfter = this.#sendPausedUntil;
+    this.#sendAfter = 0;
     this.#kick();
   }
 
@@ -908,11 +940,14 @@ export class SupportClient {
       const turn = this.#turn;
       const item = this.#next();
       // One thing at a time: an image being added uploads between two messages.
-      const image = item ? undefined : this.#composing.find((one) => this.#stateOf(one.image) === 'uploading')?.image;
-      if (this.#closed || (!item && !image)) return;
-      if (Date.now() < this.#sendAfter) {
+      const image = item || this.#isPaused('uploads') ? undefined : this.#composing.find((one) => this.#stateOf(one.image) === 'uploading')?.image;
+      if (this.#closed) return;
+      const now = Date.now();
+      // What waits for the network, or for a route.
+      const until = this.#sendAfter > now ? this.#sendAfter : !item && !image ? Math.min(...[...this.#pauses.values()].filter((at) => at > now)) : 0;
+      if (until) {
         if (this.#sendTimer) clearTimeout(this.#sendTimer);
-        this.#sendTimer = unref(setTimeout(() => this.#kick(), Math.min(this.#sendAfter - Date.now(), 2 ** 31 - 1)));
+        if (until < Infinity) this.#sendTimer = unref(setTimeout(() => this.#kick(), Math.min(until - now, 2 ** 31 - 1)));
         return;
       }
       try {
@@ -922,12 +957,11 @@ export class SupportClient {
       } catch (error) {
         if (turn !== this.#turn) continue;
         const failure = error instanceof Failure ? error : new Failure('network', error, null);
-        this.#report(failure);
+        if (failure.reason === 'rate-limited') this.#pauses.set(this.#routeOf(item), Date.now() + Math.ceil(failure.wait!));
+        else if (failure.wait !== 0) this.#sendAfter = Date.now() + Math.ceil(failure.wait ?? backoff((this.#sendFailures += 1)));
+        // Last: whoever hears of it may sign out, and nothing of this is the next person's.
         this.#failed(failure);
-        if (failure.wait === 0) continue;
-        this.#sendFailures += 1;
-        this.#sendAfter = Date.now() + Math.ceil(failure.wait ?? backoff(this.#sendFailures));
-        if (failure.reason === 'rate-limited') this.#sendPausedUntil = this.#sendAfter;
+        this.#report(failure);
       }
     }
   }
@@ -935,7 +969,7 @@ export class SupportClient {
   /** One attempt at a message. Returns when it was answered, whatever the answer; throws when it is to be tried again. */
   async #deliver(turn: number, item: Item): Promise<void> {
     try {
-      for (const image of item.images) if (this.#stateOf(image) === 'uploading') await this.#upload(turn, image, item);
+      for (const image of item.images) if (this.#stateOf(image) === 'uploading') await this.#upload(turn, image);
       if (item.reason !== undefined) return;
       const { token, device } = await this.#authorize(turn);
       // Whoever it was written as cannot prove it any more: their secret went when they left.
@@ -987,6 +1021,14 @@ export class SupportClient {
       if (participantSecret) return;
       this.#outbox.remove(item);
       this.#move(item.conversation, conversation.id);
+      // Signed in meanwhile, or back again: it is theirs, and what they read since did not have it.
+      if (item.owner === this.#person.owner) {
+        this.#active = true;
+        this.#writes += 1;
+        this.#changed();
+        this.#resume();
+        void this.#ask(LIST);
+      }
       return;
     }
     this.#writes += 1;
@@ -1000,6 +1042,10 @@ export class SupportClient {
     for (const other of this.#mine()) if (other.conversation === conversation.id && other.device === '') other.device = this.#tag();
     const held = this.#heldOf(conversation.id);
     held.entries = joined(held.entries, [entry]);
+    if (item.body.attributes) held.attributes = JSON.stringify(item.body.attributes);
+    // What was written after it stands after it, should it fail.
+    const items = this.#outbox.items;
+    for (const other of items.slice(items.indexOf(item))) if (other.conversation === conversation.id) other.after = entry.id;
     // The first of a conversation is all there is to it.
     held.loaded ||= entry.position === 1;
     this.#put(conversation, true);
@@ -1020,8 +1066,9 @@ export class SupportClient {
     for (const key of this.#shownKeys()) if (!this.#timers.has(key)) this.#schedule(key);
   }
 
-  /** `item`: the message that waits for it. None: an image being added. */
-  async #upload(turn: number, image: ItemImage, item?: Item): Promise<void> {
+  async #upload(turn: number, image: ItemImage): Promise<void> {
+    /** The message that holds it now: it may have been sent while the image was on its way. None: it is being added. */
+    const holder = () => this.#outbox.items.find((item) => item.images.includes(image));
     const { file } = this.#files.get(image.id)!;
     try {
       const answer = await this.#proven(turn, async () => {
@@ -1039,18 +1086,16 @@ export class SupportClient {
       image.attachmentId = answer;
     } catch (error) {
       if (turn !== this.#turn || !(error instanceof Failure)) throw error;
-      // SU-041: the text can still be sent, and `delivered` says that the image could not.
-      if (error.reason === 'rate-limited') {
-        image.left = true;
-        if (!item) this.#report(error);
-      } else if (error.wait === undefined) {
-        // Not an image, or too large. A message does not leave without what it was to show.
-        image.left = true;
-        if (item) this.#refuse(item, error);
-        else this.#report(error);
-      } else throw error;
+      const limited = error.reason === 'rate-limited';
+      // A person with a token has their own limit alone, and it ends. Without one the text can still be sent (SU-041), and
+      // `delivered` says that the image could not. Not an image, or too large: a message does not leave without what it was to show.
+      if (limited ? this.#token?.value : error.wait !== undefined) throw error;
+      image.left = true;
+      const item = holder();
+      if (item && !limited) this.#refuse(item, error);
+      else if (!item) this.#report(error);
     }
-    if (item) this.#outbox.save();
+    if (holder()) this.#outbox.save();
     this.#changed();
   }
 
@@ -1126,20 +1171,20 @@ export class SupportClient {
     } catch (error) {
       if (turn !== this.#turn) return;
       const failure = error instanceof Failure ? error : new Failure('network', error, null);
-      this.#report(failure);
       if (key !== LIST && failure.code === 'conversation_not_found') {
         this.#gone(key);
         this.#heldOf(key).missing = true;
         this.#changed();
-        return;
+      } else {
+        this.#readFailures += 1;
+        this.#stopped = failure.wait === undefined;
+        if (failure.wait) this.#readAfter = Date.now() + Math.ceil(failure.wait);
+        if (failure.wait === 0) this.#resume();
+        // Last, as in `drain`: whoever hears of it may sign out.
+        if (failure.wait === undefined) this.#setStatus('unavailable');
+        else this.#failed(failure);
       }
-      this.#failed(failure);
-      this.#readFailures += 1;
-      if (failure.wait === undefined) {
-        this.#stopped = true;
-        this.#setStatus('unavailable');
-      } else if (failure.wait === 0) this.#resume();
-      else if (failure.wait !== null) this.#readAfter = Date.now() + Math.ceil(failure.wait);
+      this.#report(failure);
     }
   }
 
@@ -1149,7 +1194,7 @@ export class SupportClient {
       const writes = this.#writes;
       const at = path();
       const go = () => this.#call(turn, 'GET', at);
-      const answer = await (this.#adapter.ask ? this.#adapter.ask(`${this.#person.owner ?? ''} ${at}`, go) : go());
+      const answer = await (this.#adapter.ask ? this.#adapter.ask(`${this.#person.owner} ${this.#tag()} ${at}`, go) : go());
       if (turn !== this.#turn) throw LEFT;
       if (typeof answer !== 'object' || answer === null) throw malformed();
       const { polls } = answer as { polls?: Partial<Polls> };
@@ -1260,7 +1305,7 @@ export class SupportClient {
       const fits = typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value)) || (typeof value === 'string' && value.length <= ATTRIBUTES.valueMax);
       if (value === null || value === undefined) delete next[key];
       // One that the server refuses would take the message with it.
-      else if (!fits || !ATTRIBUTES.key.test(key) || (!(key in next) && Object.keys(next).length >= ATTRIBUTES.max)) this.#debug('An attribute was dropped: its name, its value or their number is out of bounds.', key);
+      else if (!fits || !ATTRIBUTES.key.test(key) || (!(key in next) && Object.keys(next).length >= ATTRIBUTES.max)) this.#debug('Attribute dropped: out of bounds.', key);
       else next[key] = value;
     }
     this.#attributes = next;
@@ -1289,7 +1334,7 @@ export class SupportClient {
 
   #report(failure: Failure): void {
     if (failure.quiet) return;
-    this.#debug(`${failure.reason}.`, failure.detail);
+    this.#debug(failure.reason, failure.detail);
     try {
       this.#options.onError?.(failure.reason, failure.detail);
     } catch {
@@ -1298,8 +1343,11 @@ export class SupportClient {
   }
 
   #debug(message: string, detail?: unknown): void {
-    // eslint-disable-next-line no-console
-    if (this.#options.debug) console.debug(`inlet-sdk/support: ${message}`, detail ?? '');
+    try {
+      this.#options.debug?.(message, detail);
+    } catch {
+      // Theirs too.
+    }
   }
 }
 

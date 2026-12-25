@@ -8541,6 +8541,13 @@ percentile, of 40 calls for a view or a conversation, of 10 when narrowed, and t
   else would show it. That ID keeps working once the server has given another.
 - **When the secret went** (SU-168, or a sign-out), what waited for its conversations opens one, one for each of them. A message
   answered `conversation_not_found` does the same when another device wrote it, and otherwise fails.
+- **What nobody signed in had queued is given to the first who signs in, asked once the store has answered.** Asked before, it missed
+  whoever signed in while the store was read, and went to the next one. A sign-in also claims what another tab stored of nobody.
+- **A 429 pauses its route** (FD-012): openings, messages or images. A message whose route waits holds back the rest of its conversation
+  and no other. One to a conversation that is closed counts as an opening, as on the server.
+- **A failed message stands where it was written**, after the entry that was last then, by its ID, since a merge renumbers positions.
+  `discard` takes it away (ruling R32). Sending it again is sending its text again, with a new ID.
+- **An image of a person with a token waits out a 429**, which is their own limit and ends. Without a token it may be everybody's (SU-041).
 - **An image refused because too many people write, or left out of a held conversation**, is `rate-limited` in `onError` with its name, and
   `failed` among the images of the conversation until it is removed or another message is sent. One that is not an image
   fails its message.
@@ -8553,5 +8560,7 @@ percentile, of 40 calls for a view or a conversation, of 10 when narrowed, and t
 - **`#` members and not `private`**: every bundler shortens them, and only them, which is worth half a kilobyte. The bounds of
   attributes are written out, and `support-core` marks its table as pure, for the same reason. `@inlet/shared/text` is a subpath, so that
   the identity does not bring the tables of crash reports.
-- **The limit of 12 KB is not met.** The core is 12.7 KB, and a browser entry with its storage, context and locks about 13.7. The shared
-  identity with its UUIDs and SHA-256 is about 2.6 of it, and cannot be left out: the object it makes serves every other module.
+- **`atob` reads a token**, and React Native before 0.74 has none: its adapter gives one, so that no other bundle carries it. Where
+  there is none a token cannot be compared with the user ID, and is not used.
+- **The limit of 12 KB is not met.** The core is 13.1 KB, and a browser entry with its storage, context and locks about 14.0, under the
+  15 of ruling R31. The shared identity with its UUIDs and SHA-256 is about 2.6 of it, and cannot be left out: the object it makes serves every other module.
