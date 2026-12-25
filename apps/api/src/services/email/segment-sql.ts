@@ -122,14 +122,17 @@ const MARKETING = sql`('issue', 'campaign', 'flow')`;
 const narrowed = (table: SQL, { list, sending }: Engagement): SQL =>
   sql`${list === undefined ? sql`` : sql` and ${table}.list_id = ${list}`}${sending === undefined ? sql`` : sql` and ${table}.sending_id = ${sending}`}`;
 
-/** From the recipients, which retention leaves (EM-142). A sending without a list is a service campaign or flow, not marketing. */
+/**
+ * From the recipients, which retention leaves (EM-142). A sending without a list is a service campaign or flow, not marketing:
+ * it counts where a rule names it, or "received none" of it would hold for those who did.
+ */
 const received = (rule: Engagement, at: At): SQL => sql`exists (
   select 1 from email_recipients r
-  where r.contact_id = ${emailContacts.id} and r.sending_kind in ${MARKETING} and r.list_id is not null${narrowed(sql`r`, rule)}${rule.days === undefined ? sql`` : sql` and r.received_at >= ${ago(rule.days, at)}::timestamptz`})`;
+  where r.contact_id = ${emailContacts.id} and r.sending_kind in ${MARKETING}${rule.sending === undefined ? sql` and r.list_id is not null` : sql``}${narrowed(sql`r`, rule)}${rule.days === undefined ? sql`` : sql` and r.received_at >= ${ago(rule.days, at)}::timestamptz`})`;
 
 const message = (rule: Engagement, at: At, more: SQL): SQL => sql`exists (
   select 1 from email_messages m
-  where m.contact_id = ${emailContacts.id} and m.email_database_id = ${at.databaseId} and m.stream = 'marketing' and m.sending_kind in ${MARKETING} and not m.on_test_connection${narrowed(sql`m`, rule)} and ${more})`;
+  where m.contact_id = ${emailContacts.id} and m.email_database_id = ${at.databaseId}${rule.sending === undefined ? sql` and m.stream = 'marketing'` : sql``} and m.sending_kind in ${MARKETING} and not m.on_test_connection${narrowed(sql`m`, rule)} and ${more})`;
 
 /**
  * Whether an opening or a click of this contact can be known: they accept individual tracking, and in
@@ -196,11 +199,11 @@ const segmentInvalid = (problems: SegmentProblem[]) =>
   apiError('segment_invalid', `This segment cannot be used: ${problems[0]!.message}`, problems.map(({ path, message: words }) => ({ path, code: 'segment_invalid', message: words })));
 
 /**
- * Whether an issue or a campaign of this database has this ID and has begun: "received none" of one that has not would
+ * The issue or campaign of this database that has this ID, once it has begun: "received none" of one that has not would
  * hold for everyone. Release 12 adds its flows.
  */
-async function sendingExists(db: Db, databaseId: string, sendingId: string): Promise<boolean> {
-  return (await db.$count(emailSendings, and(eq(emailSendings.id, sendingId), eq(emailSendings.emailDatabaseId, databaseId), isNotNull(emailSendings.audienceSize)))) > 0;
+async function begunSending(db: Db, databaseId: string, sendingId: string): Promise<{ listId: string | null } | undefined> {
+  return (await db.select({ listId: emailSendings.listId }).from(emailSendings).where(and(eq(emailSendings.id, sendingId), eq(emailSendings.emailDatabaseId, databaseId), isNotNull(emailSendings.audienceSize))))[0];
 }
 
 /**
@@ -233,7 +236,12 @@ export async function checkSegment(db: Db, limits: OperatorLimits, database: Ema
       else problems.push({ path: `${path}.list`, message: `The list ${rule.list} does not exist in this email database.` });
     }
     if (rule.field !== 'engagement') continue;
-    if (rule.sending !== undefined && !(await sendingExists(db, database.id, rule.sending))) problems.push({ path: `${path}.sending`, message: `No issue or campaign ${rule.sending} has been sent from this email database.` });
+    if (rule.sending !== undefined) {
+      const sending = await begunSending(db, database.id, rule.sending);
+      if (!sending) problems.push({ path: `${path}.sending`, message: `No issue or campaign ${rule.sending} has been sent from this email database.` });
+      // Nobody received it under another list, so its negation would hold for everyone.
+      else if (rule.list !== undefined && sending.listId !== rule.list) problems.push({ path: `${path}.list`, message: `${rule.sending} was not sent to this list. Name the sending alone.` });
+    }
     if (rule.operator !== 'received' && rule.operator !== 'not_received' && rule.days! > kept) problems.push({ path: `${path}.days`, message: `Messages are kept ${kept} days here, and with them what people opened and clicked. Ask for at most ${kept} days.` });
   }
   if (problems.length > 0) throw segmentInvalid(problems);

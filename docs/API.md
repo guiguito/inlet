@@ -3408,7 +3408,7 @@ the MCP tool ask for the exact name.
 | `rate_limit_exceeded` | 429 | Too many messages, or different addresses today, for this key. `Retry-After` says when. |
 | `payload_too_large` | 413 | Attachments of more than 10 MB together. |
 | `malware_detected` | 400 | An attachment that the malware scanner refuses. |
-| `list_in_use` | 409 | Deleting a list that a scheduled, held, running or paused sending is for, or leaves out. |
+| `list_in_use` | 409 | Deleting a list that a scheduled, held, running or paused sending is for, leaves out, or names in a rule or a segment of its audience. |
 | `segment_invalid` | 400 | A segment with an unknown field, operator or value, an empty key, no rule, or something this database does not have. `details` gives each path. |
 | `segment_in_use` | 409 | Deleting a segment that a scheduled, held, running or paused sending uses. |
 | `key_sending_disabled` | 403 | A secret key asks for what sends to many people, while key sending is off. The message gives the page where a person does it. |

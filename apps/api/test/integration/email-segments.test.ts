@@ -76,11 +76,11 @@ function onSet(held: string[], operator: string, given: any): boolean {
 }
 function onEngagement(person: Person, rule: any): boolean {
   const since = rule.days === undefined ? -Infinity : NOW - rule.days * DAY;
-  const inScope = (one: { sending: string; list: string | null; kind: string }) => ['issue', 'campaign', 'flow'].includes(one.kind) && one.list !== null && (rule.list === undefined || one.list === rule.list) && (rule.sending === undefined || one.sending === rule.sending);
+  const inScope = (one: { sending: string; list: string | null; kind: string }) => ['issue', 'campaign', 'flow'].includes(one.kind) && (rule.sending !== undefined || one.list !== null) && (rule.list === undefined || one.list === rule.list) && (rule.sending === undefined || one.sending === rule.sending);
   const got = person.received.some((one) => inScope(one) && one.at >= since);
   if (rule.operator === 'received') return got;
   if (rule.operator === 'not_received') return !got;
-  const messages = person.messages.filter((one) => inScope(one) && one.stream === 'marketing' && !one.test);
+  const messages = person.messages.filter((one) => inScope(one) && (rule.sending !== undefined || one.stream === 'marketing') && !one.test);
   if (rule.operator === 'reached_goal') return messages.some((one) => one.goal !== null && one.goal >= since);
   if (person.tracking !== 'granted') return false;
   const known = messages.filter((one) => one.tracked);
@@ -180,7 +180,7 @@ function rule(lists: string[]): Record<string, unknown> {
     case 'subscribedAt': return { field, list: pick(lists), ...time() };
     case 'attribute': return { field, key: pick(KEYS), ...pick([() => set(VALUES.filter((value) => value !== '')), presence, () => parts(['p', 'RO', '2026', 'Z', 'e', '%']), time, () => ({ operator: pick(['greater', 'greater_or_equal', 'less', 'less_or_equal']), value: pick([3, 0, 3.5, -2, 1e21]) })])() };
     case 'engagement': {
-      const scope = { ...(chance(0.3) ? { list: pick(lists) } : {}), ...(chance(0.3) ? { sending: pick(SENDINGS) } : {}) };
+      const scope = pick([() => ({}), () => ({ list: pick(lists) }), () => ({ sending: pick(SENDINGS) })])();
       if (chance(0.3)) return { field, operator: pick(['received', 'not_received']), ...(chance(0.5) ? { days: pick(WINDOWS) } : {}), ...scope };
       return { field, operator: pick(['clicked', 'not_clicked', 'opened', 'not_opened', 'reached_goal']), days: pick(WINDOWS), ...scope };
     }
@@ -311,6 +311,20 @@ describe('email segments', () => {
     expect(problemsOf(await call('POST', '/segments', { name: 'S', definition: input }))).toEqual(paths);
     expect(problemsOf(await call('POST', '/segments/preview', { definition: input }))).toEqual(paths);
     expect((await call('GET', '/segments')).json().segments).toEqual([]);
+  });
+
+  it('a rule that names a service campaign tells who received it from who did not', async () => {
+    const received = people.filter((p) => p.received.some((one) => one.sending === 'cmp_service')).map((p) => p.id);
+    expect(received.length).toBeGreaterThan(10);
+    const asked = async (operator: string) => (await selected(one({ field: 'engagement', operator, sending: 'cmp_service' }))).ids;
+    expect(await asked('received')).toEqual(received);
+    expect(await asked('not_received')).toEqual(people.map((p) => p.id).filter((id) => !received.includes(id)));
+    // Of no sending by name, it is not marketing (EM-064).
+    const service = people.filter((p) => p.received.length > 0 && p.received.every((one) => one.sending === 'cmp_service')).map((p) => p.id);
+    expect(service.length).toBeGreaterThan(0);
+    expect((await selected(one({ field: 'engagement', operator: 'not_received' }))).ids).toEqual(expect.arrayContaining(service));
+    // Under a list it was not sent to, "received none" would hold for everyone.
+    expect(problemsOf(await call('POST', '/segments/preview', { definition: one({ field: 'engagement', operator: 'not_received', sending: 'cmp_service', list: lists[0]!.id }) }))).toEqual(['groups.0.rules.0.list']);
   });
 
   it('compares a name as contacts store one, whatever was pasted with it', async () => {

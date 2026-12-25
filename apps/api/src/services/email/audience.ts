@@ -182,6 +182,14 @@ export async function countAudience(ctx: AppContext, database: EmailDatabaseRow,
 
 type Sending = typeof emailSendings.$inferSelect;
 
+/** Somebody updated, unscheduled or stopped a sending while its audience was drawn. Nothing of the draw is kept: read the sending again. */
+export class SendingChanged extends ApiError {
+  constructor() {
+    super('sending_state_conflict', 'This sending was changed while its audience was drawn. Nothing was drawn. Look at it again.');
+  }
+}
+const FROZEN = ['state', 'versionRevision', 'contentVersionId', 'audienceSize'] as const satisfies readonly (keyof Sending)[];
+
 /**
  * For each language contacts have, '' for those without one: the edition they read, and the version of a test they may
  * get of it. `ab` is either; `a` or `b` the only one that has their language (EM-617); '' that there is one version.
@@ -197,12 +205,14 @@ function editionsOf(version: Pick<EmailContentVersionRow, 'compiled' | 'defaultL
 
 /**
  * Writes everybody a sending is for into `email_audience`, once, and answers how many. Asked again, or after a crash,
- * it answers what was drawn. The caller has frozen `version` and `content_version_id`. It takes its locks in the order
+ * it answers what was drawn. The caller has frozen `version` and `content_version_id`; when a change of them, or of
+ * the state, is committed meanwhile it throws `SendingChanged`, and the caller's transaction is to be rolled back. It takes its locks in the order
  * of `contacts-transaction.ts`, the sending last, so call it before `state` is changed in the same transaction, or in
  * one of its own.
  *
  * Everybody eligible has a rank by each of four hashes of the salt and their ID. The lowest by `holdout` are held out;
- * of the others the lowest by `test` are the test, and of those the lowest by `variant` get A. Then `place`, from 1:
+ * of the others who can take part the lowest by `test` are the test, and of those the lowest by `variant` get A. A test that
+ * rounds to nobody is none: everybody gets A, or the only version their language has, and `test_size` is 0. Then `place`, from 1:
  * the test, then everyone else, each in the order of the hash `place`.
  *
  * Those held out keep the place they would have had, so `place` counts them too: a wave of n people who receive
@@ -214,7 +224,8 @@ export async function drawAudience(ctx: AppContext, tx: Db, sending: Pick<Sendin
   await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${sending.id}, 0))`);
   const [row] = await tx.select({ sending: emailSendings, database: emailDatabases }).from(emailSendings).innerJoin(emailDatabases, eq(emailDatabases.id, emailSendings.emailDatabaseId)).where(eq(emailSendings.id, sending.id)).for('key share', { of: emailDatabases });
   if (!row) throw apiError('not_found', 'That sending does not exist.');
-  const { database, sending: { audienceSize, version, contentVersionId, salt: given } } = row;
+  const { database, sending: read } = row;
+  const { audienceSize, version, contentVersionId, salt: given } = read;
   if (audienceSize !== null) return audienceSize;
   const [content] = contentVersionId === null ? [] : await tx.select({ compiled: emailContentVersions.compiled, defaultLanguage: emailContentVersions.defaultLanguage }).from(emailContentVersions).where(eq(emailContentVersions.id, contentVersionId));
   if (version === null || !content) throw new Error(`The sending ${sending.id} is drawn before its version is frozen.`);
@@ -239,11 +250,11 @@ export async function drawAudience(ctx: AppContext, tx: Db, sending: Pick<Sendin
     ), grouped as (
       select *, holdout_rank <= ${share(sql`people`, version.holdoutPercent)} as held_out from eligible
     ), counted as (
-      select *, count(*) filter (where not held_out) over () as treated, count(*) filter (where not held_out and variants = 'ab') over () as testable,
+      select *, count(*) filter (where not held_out and variants = 'ab') over () as testable,
         count(*) filter (where not held_out and variants = 'ab') over (order by ${hash('test')} rows unbounded preceding) as test_rank
       from grouped
     ), sized as (
-      select *, least(testable, ${share(sql`treated`, version.test?.sharePercent ?? 0)}) as test from counted
+      select *, ${share(sql`testable`, version.test?.sharePercent ?? 0)} as test from counted
     ), tested as (
       -- Somebody held out is of the test when the next of the others would be.
       select *, variants = 'ab' and test > 0 and (case when held_out then test_rank < test or test = testable else test_rank <= test end) as in_test from sized
@@ -252,7 +263,7 @@ export async function drawAudience(ctx: AppContext, tx: Db, sending: Pick<Sendin
     ), kept as (
       insert into email_audience (sending_id, contact_id, place, held_out, in_test, variant, language)
       select ${sending.id}, id, row_number() over (order by in_test desc, ${hash('place')}), held_out, in_test,
-        case when held_out or variants = '' then null when in_test then case when variant_rank <= ${share(sql`test`, version.test?.splitPercent ?? 0)} then 'a' else 'b' end when variants <> 'ab' then variants end,
+        case when held_out or variants = '' then null when in_test then case when variant_rank <= ${share(sql`test`, version.test?.splitPercent ?? 0)} then 'a' else 'b' end when variants <> 'ab' then variants when test = 0 then 'a' end,
         edition
       from split returning held_out, in_test
     )
@@ -264,13 +275,16 @@ export async function drawAudience(ctx: AppContext, tx: Db, sending: Pick<Sendin
     const { reason } = readRefusal(refusal)!;
     leftOut[reason] = (leftOut[reason] ?? 0) + people;
   }
+  // After the contacts, in the order of locks, so only now can it be held.
+  const [held] = await tx.select().from(emailSendings).where(eq(emailSendings.id, sending.id)).for('no key update');
+  if (!held || FROZEN.some((field) => held[field] !== read[field])) throw new SendingChanged();
   await tx.update(emailSendings).set({ salt, audienceSize: drawn!.size, heldOut: drawn!.held_out, testSize: drawn!.test_size, leftOut, stagedPlace: 0, stagedAt: null }).where(eq(emailSendings.id, sending.id));
   return drawn!.size;
 }
 
 /**
  * EM-614: the last place of a wave of `people` who receive something, after the place `after` and no further than
- * `upTo`: `test_size` while a test has no winner, else `audience_size`. A wave is then the places from `after + 1` to
+ * `upTo`: `test_size` while a test has no winner, else `audience_size`, as when `test_size` is 0 and there is no test. A wave is then the places from `after + 1` to
  * it. Those held out just behind its last person start with it (EM-626), so nobody is left behind the last wave. Of who
  * is still there: a contact deleted since makes no wave smaller.
  */

@@ -28,7 +28,8 @@ type Person = {
 
 /**
  * Makes the messages that are missing. True when none is left to make, whatever the reason: they are all there, or
- * the sending has ended or is gone. False when `stopping` said so before. The audience has been drawn.
+ * the sending has ended, is gone, or has nobody drawn yet, as one held at its time. `staged_at` says which. False when
+ * `stopping` said so before.
  */
 export async function stageMessages(ctx: AppContext, sendingId: string, stopping: () => boolean = () => false): Promise<boolean> {
   try {
@@ -44,9 +45,9 @@ export async function stageMessages(ctx: AppContext, sendingId: string, stopping
 const stageBatch = (ctx: AppContext, sendingId: string): Promise<boolean> =>
   ctx.db.transaction(async (tx) => {
     const [seen] = await tx.select().from(emailSendings).where(eq(emailSendings.id, sendingId));
-    if (!seen || !STAGED_IN.has(seen.state) || seen.stagedAt !== null) return true;
+    if (!seen || !STAGED_IN.has(seen.state) || seen.audienceSize === null || seen.stagedAt !== null) return true;
     const { emailDatabaseId: databaseId, audienceSize, version, contentVersionId, stream, listId, stagedPlace } = seen;
-    if (audienceSize === null || version === null || contentVersionId === null || (stream !== 'marketing' && stream !== 'service')) throw new Error(`The sending ${sendingId} is staged before it is drawn.`);
+    if (version === null || contentVersionId === null || (stream !== 'marketing' && stream !== 'service')) throw new Error(`The sending ${sendingId} is staged without what was frozen.`);
     await lockEmailDatabase(tx, databaseId);
     const [content] = await tx.select({ reads: emailContentVersions.valuesRead, sender: emailContentVersions.sender }).from(emailContentVersions).where(eq(emailContentVersions.id, contentVersionId));
     if (!content) throw new Error(`The content of the sending ${sendingId} is gone.`);

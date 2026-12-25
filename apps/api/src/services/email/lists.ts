@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, ne, or, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, ne, or, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import { newId, sanitizeText } from '@inlet/shared';
 import { languageSchema } from '@inlet/shared/email';
@@ -146,9 +146,11 @@ export async function updateList(ctx: AppContext, database: EmailDatabaseRow, li
   });
 }
 
-/** EM-037's one question: how many issues and campaigns depend on this list, as theirs or as one they leave out. Release 12 adds its flows. */
+/** EM-037's one question: how many issues and campaigns depend on this list: as theirs, as one they leave out, or in a rule or a segment of their audience. Release 12 adds its flows. */
 export const listUses = (db: Db, databaseId: string, listId: string): Promise<number> =>
-  db.$count(emailSendings, usingSendings(databaseId, sql`(list_id = ${listId} or version #> '{audience,exclude,lists}' ? ${listId})`));
+  db.$count(emailSendings, usingSendings(databaseId, sql`(list_id = ${listId} or version #> '{audience,exclude,lists}' ? ${listId} or ${namesList(sql`version #> '{audience,rules}'`, listId)}
+    or exists (select 1 from email_segments g where g.id = any(segment_ids) and ${namesList(sql`g.definition`, listId)}))`));
+const namesList = (definition: SQL, listId: string): SQL => sql`coalesce(jsonb_path_exists(${definition}, '$.groups[*].rules[*] ? (@.list == $list)', jsonb_build_object('list', ${listId}::text)), false)`;
 
 /**
  * EM-037: refused while something depends on it, and unless its exact name is repeated. Its

@@ -94,6 +94,9 @@ describe('groups (EM-618, EM-626)', () => {
     expect(groupSizes(1_000, { holdoutPercent: 10, sharePercent: 20, splitPercent: 50 })).toEqual({ heldOut: 100, test: 180, a: 90, b: 90 });
     expect(groupSizes(3, { holdoutPercent: 10, sharePercent: 10, splitPercent: 50 })).toEqual({ heldOut: 0, test: 0, a: 0, b: 0 });
     expect(groupSizes(0, { holdoutPercent: 50, sharePercent: 100, splitPercent: 90 })).toEqual({ heldOut: 0, test: 0, a: 0, b: 0 });
+    // EM-617, EM-618: a share of those who can take part, whatever the number of the others.
+    expect(groupSizes(1_000, { holdoutPercent: 10, sharePercent: 20, splitPercent: 50, canTakePart: 450 })).toEqual({ heldOut: 100, test: 90, a: 45, b: 45 });
+    expect(groupSizes(1_000, { holdoutPercent: 10, sharePercent: 100, splitPercent: 50, canTakePart: 0 })).toEqual({ heldOut: 100, test: 0, a: 0, b: 0 });
   });
 
   it('never hold more than the people', () => {

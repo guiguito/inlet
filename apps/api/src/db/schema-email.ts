@@ -1529,7 +1529,7 @@ export const emailSendings = pgTable(
     /** Null until it is drawn. */
     audienceSize: integer('audience_size'),
     heldOut: integer('held_out').notNull().default(0),
-    /** The last place of the test, those held out among them included: 0 without one. A wave goes no further until there is a winner. */
+    /** The last place of the test, those held out among them included: 0 without one, or when it rounds to nobody. A wave goes no further until there is a winner. */
     testSize: integer('test_size').notNull().default(0),
     /** How many were refused when it was drawn, by reason. */
     leftOut: jsonb('left_out').$type<Record<string, number>>().notNull().default({}),

@@ -135,11 +135,12 @@ export function planSteps(plan: Plan, people: number, volumes?: readonly number[
 
 /**
  * EM-618, EM-626: how many are held out, take part in the test, and get each version. The test is a share of those
- * not held out. Exact counts by rounding, so a group may round to nobody.
+ * who can take part: of the people not held out, `canTakePart` are those whose language both versions have (EM-617),
+ * all of them when it is left out. Exact counts by rounding, so a group may round to nobody.
  */
-export function groupSizes(people: number, { holdoutPercent, sharePercent, splitPercent }: { holdoutPercent: number; sharePercent: number; splitPercent: number }): { heldOut: number; test: number; a: number; b: number } {
+export function groupSizes(people: number, { holdoutPercent, sharePercent, splitPercent, canTakePart }: { holdoutPercent: number; sharePercent: number; splitPercent: number; canTakePart?: number }): { heldOut: number; test: number; a: number; b: number } {
   const heldOut = Math.round((people * holdoutPercent) / 100);
-  const test = Math.round(((people - heldOut) * sharePercent) / 100);
+  const test = Math.round(((canTakePart ?? people - heldOut) * sharePercent) / 100);
   const a = Math.round((test * splitPercent) / 100);
   return { heldOut, test, a, b: test - a };
 }
@@ -153,7 +154,7 @@ export const audienceGrew = (confirmed: number, now: number): boolean => now - c
 const line = z.string().overwrite((value) => sanitizeText(value).replace(/[\u0000-\u001F\u007F\u2028\u2029]+/g, ' ').trim()).max(500);
 
 const testShape = {
-  /** EM-618: the share of the audience that takes part. */
+  /** EM-618: the share, of those who can take part, who do. */
   sharePercent: z.int().min(1).max(100).default(20),
   /** Of those, the share that gets A. */
   splitPercent: z.int().min(10).max(90).default(50),

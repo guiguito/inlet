@@ -4,7 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { groupSizes, planSteps, WAVE_PLANS } from '@inlet/shared/email';
 import type { AppContext } from '../../src/context.js';
 import { emailContacts, emailLists, emailMessages, emailSendings } from '../../src/db/schema.js';
-import { audienceSql, countAudience, drawAudience, waveEnd } from '../../src/services/email/audience.js';
+import { audienceSql, countAudience, drawAudience, SendingChanged, waveEnd } from '../../src/services/email/audience.js';
 import { figuresOf } from '../../src/services/email/counters.js';
 import { deleteContact } from '../../src/services/email/contacts.js';
 import { stageMessages } from '../../src/services/email/staging.js';
@@ -263,19 +263,20 @@ describe('the audience of a sending', () => {
       const test = sharePercent === 0 ? null : { what: 'subject' as const, b: { subjects: { en: 'Other news' } }, sharePercent, splitPercent };
       const draft = { listId: news, content: { ...CONTENT, fr: edition('Nouvelles', 'Bonjour') }, holdoutPercent, test };
       const salt = 'a salt\\of its own';
-      const sizes = groupSizes(all.length, { holdoutPercent, sharePercent, splitPercent });
+      const { heldOut } = groupSizes(all.length, { holdoutPercent, sharePercent, splitPercent });
 
-      const held = new Set(by(salt, 'holdout', all).slice(0, sizes.heldOut));
+      const held = new Set(by(salt, 'holdout', all).slice(0, heldOut));
       const testable = by(salt, 'test', english).filter((one) => !held.has(one));
+      const sizes = groupSizes(all.length, { holdoutPercent, sharePercent, splitPercent, canTakePart: testable.length });
       const tested = testable.slice(0, sizes.test);
-      const a = new Set(by(salt, 'variant', tested).slice(0, Math.round((tested.length * splitPercent) / 100)));
+      const a = new Set(by(salt, 'variant', tested).slice(0, sizes.a));
       // Somebody held out is of the test when the next of the others is, or when it takes them all.
       const order = by(salt, 'test', english);
       const inTest = new Set(tested.length === 0 ? [] : order.filter((one, i) => tested.includes(one) || (held.has(one) && (tested.length === testable.length || tested.includes(order.slice(i).find((next) => !held.has(next)) ?? '')))));
       const places = [...by(salt, 'place', all.filter((one) => inTest.has(one))), ...by(salt, 'place', all.filter((one) => !inTest.has(one)))];
       const expected = places.map((contactId, i) => ({
         contactId, place: i + 1, heldOut: held.has(contactId), inTest: inTest.has(contactId), language: french.includes(contactId) ? 'fr' : 'en',
-        variant: held.has(contactId) || test === null ? null : french.includes(contactId) ? 'a' : inTest.has(contactId) ? (a.has(contactId) ? 'a' : 'b') : null,
+        variant: held.has(contactId) || test === null ? null : french.includes(contactId) || sizes.test === 0 ? 'a' : inTest.has(contactId) ? (a.has(contactId) ? 'a' : 'b') : null,
       }));
 
       const [first, second] = [await startedSending(h.ctx, id, draft, { salt }), await startedSending(h.ctx, id, draft, { salt })];
@@ -303,6 +304,37 @@ describe('the audience of a sending', () => {
         throw new Error('stopped');
       })).rejects.toThrow('stopped');
       expect([await audienceOf(h.ctx, third), (await sendingRow(h.ctx, third)).audienceSize]).toEqual([[], null]);
+    });
+
+    it.each([
+      ['updated', { versionRevision: 1 }],
+      ['given another content', { contentVersionId: 'ecv_other' }],
+      ['unscheduled', { state: 'draft' as const }],
+    ])('keeps nothing of a draw during which the sending was %s', async (_, change) => {
+      const [first] = await addPeople(h.ctx, id, 5, { lists: [news] });
+      const sending = await startedSending(h.ctx, id, { listId: news });
+      let drawing: Promise<unknown> = Promise.resolve();
+      await h.ctx.db.transaction(async (tx) => {
+        // The draw has read the sending, and waits for a contact that somebody writes.
+        await tx.execute(sql`select 1 from email_contacts where id = ${first} for update`);
+        drawing = draw(h.ctx, sending).then((size) => size, (error: unknown) => error);
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        await h.ctx.db.update(emailSendings).set(change).where(eq(emailSendings.id, sending));
+      });
+      expect(await drawing).toBeInstanceOf(SendingChanged);
+      expect(await audienceOf(h.ctx, sending)).toEqual([]);
+      expect(await sendingRow(h.ctx, sending)).toMatchObject({ ...change, audienceSize: null, salt: null });
+    });
+
+    it('a test that rounds to nobody is no test: both people get A, or the only version of their language', async () => {
+      await addPeople(h.ctx, id, 1, { prefix: 'en', lists: [news], language: 'en' });
+      await addPeople(h.ctx, id, 1, { prefix: 'fr', lists: [news], language: 'fr' });
+      const test = { what: 'content' as const, b: { content: { en: edition('Other', 'Other'), fr: edition('Autres', 'Autres') } }, sharePercent: 20 };
+      const sending = await startedSending(h.ctx, id, { listId: news, test });
+      expect(await stage(h.ctx, sending)).toBe(true);
+      expect((await stagedOf(h.ctx, sending)).map((one) => [one.language, one.variant]).sort()).toEqual([['en', 'a'], ['fr', 'b']]);
+      expect((await audienceOf(h.ctx, sending)).some((one) => one.inTest)).toBe(false);
+      expect((await sendingRow(h.ctx, sending)).testSize).toBe(0);
     });
 
     it('a holdout of 10% of 1,000 is 100 people without a message', async () => {
@@ -377,8 +409,8 @@ describe('the audience of a sending', () => {
       expect(hers.values).toEqual({ first_name: 'Ada', 'attr.plan': 'pro', tag: ['VIP'], list: expect.arrayContaining(['news', 'beta']), list_name: 'Nouvelles' });
       const others = messages.filter((one) => one !== hers);
       expect(others[0]!.values).toEqual({ tag: [], list: ['news'], list_name: 'News' });
-      // The test of half of five is three, of the four who read English; the fourth waits for the winner, without a version.
-      expect(others.map((one) => one.variant)).toEqual([expect.stringMatching(/^[ab]$/), expect.stringMatching(/^[ab]$/), expect.stringMatching(/^[ab]$/), null]);
+      // The test is half of the four who read English. She and the two others leave after it, and those two wait for the winner, without a version.
+      expect(others.map((one) => one.variant)).toEqual([expect.stringMatching(/^[ab]$/), expect.stringMatching(/^[ab]$/), null, null]);
       expect(messages.map((one) => one.place)).toEqual([1, 2, 3, 4, 5]);
     });
 
@@ -424,6 +456,10 @@ describe('the audience of a sending', () => {
       expect(await stageMessages(h.ctx, sending)).toBe(true);
       expect(await stagedOf(h.ctx, sending)).toHaveLength(1_500);
       expect(await stageMessages(h.ctx, 'cmp_gone')).toBe(true);
+      // Held at its time, before anybody was drawn.
+      const held = await startedSending(h.ctx, id, { listId: news }, { state: 'held' });
+      expect(await stageMessages(h.ctx, held)).toBe(true);
+      expect((await sendingRow(h.ctx, held)).stagedAt).toBeNull();
     });
 
     it('a contact deleted while it is staged leaves no message and no gap that stops it', async () => {
@@ -521,6 +557,26 @@ describe('the audience of a sending', () => {
     }
     expect((await call('DELETE', `/segments/${idle}`)).statusCode).toBe(200);
     await h.ctx.db.update(emailSendings).set({ state: 'sent' }).where(eq(emailSendings.id, sending));
+    expect((await call('GET', `/lists/${beta}`)).json().usedBy).toBe(0);
     for (const path of [`/segments/${used}`, `/lists/${news}?confirm=News`, `/lists/${beta}?confirm=Beta`]) expect((await call('DELETE', path)).statusCode).toBe(200);
+  });
+
+  it('nor is a list that only a rule or a segment of a sending names (EM-037)', async () => {
+    const [byRule, bySegment, byExclusion, unused] = [await createList('Rule'), await createList('Segment'), await createList('Exclusion'), await createList('Unused')];
+    const inList = (list: string) => ({ field: 'list' as const, list, operator: 'equals' as const, value: 'subscribed' as const });
+    const [narrowing, excluding] = [await segment(inList(bySegment)), await segment({ field: 'subscribedAt', list: byExclusion, operator: 'within_last', days: 30 })];
+    await segment(inList(unused));
+    const rules = { match: 'all' as const, groups: [{ match: 'any' as const, rules: [{ field: 'userId' as const, operator: 'exists' as const }, inList(byRule)] }] };
+    await startedSending(h.ctx, id, { listId: news, audience: { rules, exclude: { segments: [excluding] } } }, { segmentIds: [excluding] });
+    await startedSending(h.ctx, id, { listId: news, audience: { segmentId: narrowing } }, { segmentIds: [narrowing] });
+    const remove = async (list: string, name: string) => call('DELETE', `/lists/${list}?confirm=${name}`);
+    const all = [[byRule, 'Rule'], [bySegment, 'Segment'], [byExclusion, 'Exclusion']] as const;
+    for (const state of ['scheduled', 'held', 'sending', 'paused'] as const) {
+      await h.ctx.db.update(emailSendings).set({ state });
+      for (const [list, name] of all) expect(errorCode(await remove(list, name)), `${name}, ${state}`).toBe('list_in_use');
+    }
+    expect((await remove(unused, 'Unused')).statusCode).toBe(200);
+    await h.ctx.db.update(emailSendings).set({ state: 'stopped' });
+    for (const [list, name] of all) expect((await remove(list, name)).statusCode, name).toBe(200);
   });
 });

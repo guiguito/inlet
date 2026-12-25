@@ -156,7 +156,7 @@ export const sendingDraftSchema; export type SendingDraft;
 export const WAVE_PLANS;      // the four of EM-611; the fifth follows the warm-up
 export function firstTenth(people: number): Plan | null;              // EM-262: null at 2,000 or fewer
 export function planSteps(plan: Plan, people: number): number[];      // people in each wave; sums to `people`; no zero
-export function groupSizes(people: number, o: {holdoutPercent, sharePercent, splitPercent}): {heldOut; test; a; b};
+export function groupSizes(people: number, o: {holdoutPercent, sharePercent, splitPercent, canTakePart?}): {heldOut; test; a; b};
 export function audienceGrew(confirmed: number, now: number): boolean; // EM-151
 export function withLinkParams(address: string, params): string;       // textual: never re-encodes, keeps #fragment and merge tags
 // statistics.ts
@@ -493,11 +493,12 @@ Each task appends what the next ones build on.
 - **`countAudience(ctx, database, draft)`** takes any draft that `sendingDraftSchema` reads, saved or not. `recipients` is the number to confirm. `languages` gives `preflight` its `readers`. It throws `not_found`, `segment_invalid` or `validation_failed` with the path in the draft: that is the `audience` check of pre-flight.
 - **Saving a draft**: store what `checkSegment` answers for `audience.rules`, which names lists by ID, and turn a list's key into its ID. The audience takes IDs only. A service campaign has `listId: null`.
 - **Freezing**: read the segments and the list `for key share` before they go in `segment_ids` and `list_id`. `segment_ids` holds the excluded ones too. A deletion holds them `for update` while it counts the uses.
-- **`drawAudience(ctx, tx, {id}, now)`** needs `version` and `content_version_id`, asks no `state`, and answers how many; asked again it answers the same. Its locks end with the sending's: call it in a transaction of its own, or before `moveSending`. 0 is an audience empty at its time.
+- **`drawAudience(ctx, tx, {id}, now)`** needs `version` and `content_version_id`, asks no `state`, and answers how many; asked again it answers the same. Its locks end with the sending's: call it in a transaction of its own, or before `moveSending`. 0 is an audience empty at its time. It throws `SendingChanged` (`sending_state_conflict`) when the sending was changed while it was drawn: roll back, and look at it again.
 - **Back to draft**: delete the messages and the `email_audience` rows, and set `audience_size`, `salt` and `staged_at` to null and `staged_place` to 0. The next draw needs all of it.
-- **`stageMessages(ctx, id, stopping)`** works in `sending`, `paused` and `held`, in transactions of its own; true in any other state. It throws `validation_failed` when the stream left the test connection and the content still has the sample sender: hold the sending.
-- **`waveEnd(db, id, {after, upTo, people})`** answers the last place of a wave. `after` is `released_place`; `upTo` is `test_size` until there is a winner and `audience_size` afterwards or without a test. The people who remain are the rows not held out after `released_place`. Set `started_at` on every row of the places, held out or not. Release no further than `staged_place`, or wait for it.
+- **`stageMessages(ctx, id, stopping)`** works in `sending`, `paused` and `held`, in transactions of its own; true in any other state, and when nobody is drawn yet: `staged_at` says whether all of it is there. It throws `validation_failed` when the stream left the test connection and the content still has the sample sender: hold the sending.
+- **`waveEnd(db, id, {after, upTo, people})`** answers the last place of a wave. `after` is `released_place`; `upTo` is `test_size` until there is a winner, and `audience_size` afterwards, without a test, or when `test_size` is 0: a test that rounded to nobody has no winner to wait for (Task 7 too). The people who remain are the rows not held out after `released_place`. Set `started_at` on every row of the places, held out or not. Release no further than `staged_place`, or wait for it.
 - **`wave` and `variant`** are in `MessagePatch`: write them with `changeMessages` and the figures follow. Until its release a message counts under wave 0. In `email_audience` and `email_messages`, `variant` is null for who waits for the winner: Task 7 fills both.
+- **The size of a test** needs `canTakePart`, the people not held out whose language both versions have, or `groupSizes` takes them all: an estimate before the draw, for the interface and pre-flight.
 - **`left_out`** has the reasons of `Refusal['reason']`, those that are not 0. `frequency_cap` of `countAudience` is 0 until Task 8, which also decides whether those over the cap are drawn. `counts_toward_cap` is set already.
 - **Any code that writes an acceptance** calls `holdRecipients(tx, ids)` before `lockMessages`.
 - **For tests**: `test/setup/sendings.ts` has `addPeople`, `startedSending`, `draw`, `stage`.
