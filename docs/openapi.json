@@ -46257,11 +46257,18 @@
                         "refused"
                       ],
                       "additionalProperties": false
+                    },
+                    "automaticMessagesHeld": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991,
+                      "description": "How many of the messages this call caused by itself, such as a welcome, wait for a person: with key sending off, a key causes them for so many people an hour and a day. `GET …/held` lists them."
                     }
                   },
                   "required": [
                     "results",
-                    "counts"
+                    "counts",
+                    "automaticMessagesHeld"
                   ],
                   "additionalProperties": false
                 }
@@ -54423,6 +54430,12 @@
                       },
                       "description": "Of this batch, the first 100."
                     },
+                    "automaticMessagesHeld": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991,
+                      "description": "How many of the messages this call caused by itself, such as a welcome, wait for a person: with key sending off, a key causes them for so many people an hour and a day. `GET …/held` lists them."
+                    },
                     "nextCursor": {
                       "type": [
                         "string",
@@ -54438,6 +54451,7 @@
                     "unchanged",
                     "refused",
                     "refusals",
+                    "automaticMessagesHeld",
                     "nextCursor"
                   ],
                   "additionalProperties": false
@@ -54514,7 +54528,7 @@
         "tags": [
           "Email messages"
         ],
-        "description": "EM-153. Viewer or above. With key sending off, what a key causes by itself, such as the welcome of a customer it subscribes, leaves for `keyLimits.automaticPerHour` people an hour and `automaticPerDay` a day. The rest waits here for a person, the oldest first, and is dropped after seven days.",
+        "description": "EM-153. Viewer or above. With key sending off, what a key causes by itself, such as the welcome of a customer it subscribes, leaves for `keyLimits.automaticPerHour` people an hour and `automaticPerDay` a day. The rest waits here, the oldest first, until a person releases or drops it.",
         "parameters": [
           {
             "schema": {
@@ -54624,11 +54638,6 @@
                           "heldAt": {
                             "type": "string",
                             "format": "date-time"
-                          },
-                          "dropsAt": {
-                            "description": "When it is dropped if nobody releases it.",
-                            "type": "string",
-                            "format": "date-time"
                           }
                         },
                         "required": [
@@ -54640,8 +54649,7 @@
                           "listName",
                           "causedBy",
                           "createdAt",
-                          "heldAt",
-                          "dropsAt"
+                          "heldAt"
                         ],
                         "additionalProperties": false
                       }
@@ -54656,7 +54664,7 @@
                       "type": "integer",
                       "minimum": -9007199254740991,
                       "maximum": 9007199254740991,
-                      "description": "Of these, how many would receive one now: not who has left since. The number that releasing them asks for."
+                      "description": "Of these, how many would receive one now: not who has left since, nor who has no question to answer any more. The number that releasing them asks for."
                     },
                     "nextCursor": {
                       "type": [
@@ -54791,7 +54799,7 @@
                       "type": "integer",
                       "minimum": -9007199254740991,
                       "maximum": 9007199254740991,
-                      "description": "Messages to people who may not receive them any more."
+                      "description": "Messages to people who may not receive them any more, or who no longer have what a confirmation asks to answer."
                     }
                   },
                   "required": [
@@ -87502,6 +87510,13 @@
                                         "enum": [
                                           true
                                         ]
+                                      },
+                                      "eventsMissing": {
+                                        "description": "It was held for want of news of its messages: confirming it goes past that.",
+                                        "type": "boolean",
+                                        "enum": [
+                                          true
+                                        ]
                                       }
                                     },
                                     "additionalProperties": false,
@@ -91233,6 +91248,13 @@
                                   "enum": [
                                     true
                                   ]
+                                },
+                                "eventsMissing": {
+                                  "description": "It was held for want of news of its messages: confirming it goes past that.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
                                 }
                               },
                               "additionalProperties": false,
@@ -93048,6 +93070,13 @@
                                 },
                                 "guard": {
                                   "description": "The guard had paused it: confirming it goes past that.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
+                                },
+                                "eventsMissing": {
+                                  "description": "It was held for want of news of its messages: confirming it goes past that.",
                                   "type": "boolean",
                                   "enum": [
                                     true
@@ -97817,6 +97846,13 @@
                                   "enum": [
                                     true
                                   ]
+                                },
+                                "eventsMissing": {
+                                  "description": "It was held for want of news of its messages: confirming it goes past that.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
                                 }
                               },
                               "additionalProperties": false,
@@ -102194,6 +102230,13 @@
                                   "enum": [
                                     true
                                   ]
+                                },
+                                "eventsMissing": {
+                                  "description": "It was held for want of news of its messages: confirming it goes past that.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
                                 }
                               },
                               "additionalProperties": false,
@@ -103991,6 +104034,13 @@
                                 },
                                 "guard": {
                                   "description": "The guard had paused it: confirming it goes past that.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
+                                },
+                                "eventsMissing": {
+                                  "description": "It was held for want of news of its messages: confirming it goes past that.",
                                   "type": "boolean",
                                   "enum": [
                                     true
@@ -106298,6 +106348,13 @@
                                   "enum": [
                                     true
                                   ]
+                                },
+                                "eventsMissing": {
+                                  "description": "It was held for want of news of its messages: confirming it goes past that.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
                                 }
                               },
                               "additionalProperties": false,
@@ -108154,6 +108211,13 @@
                                   "enum": [
                                     true
                                   ]
+                                },
+                                "eventsMissing": {
+                                  "description": "It was held for want of news of its messages: confirming it goes past that.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
                                 }
                               },
                               "additionalProperties": false,
@@ -109964,6 +110028,13 @@
                                 },
                                 "guard": {
                                   "description": "The guard had paused it: confirming it goes past that.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
+                                },
+                                "eventsMissing": {
+                                  "description": "It was held for want of news of its messages: confirming it goes past that.",
                                   "type": "boolean",
                                   "enum": [
                                     true
@@ -111812,6 +111883,13 @@
                                   "enum": [
                                     true
                                   ]
+                                },
+                                "eventsMissing": {
+                                  "description": "It was held for want of news of its messages: confirming it goes past that.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
                                 }
                               },
                               "additionalProperties": false,
@@ -113652,6 +113730,13 @@
                                 },
                                 "guard": {
                                   "description": "The guard had paused it: confirming it goes past that.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
+                                },
+                                "eventsMissing": {
+                                  "description": "It was held for want of news of its messages: confirming it goes past that.",
                                   "type": "boolean",
                                   "enum": [
                                     true
@@ -115514,6 +115599,13 @@
                                   "enum": [
                                     true
                                   ]
+                                },
+                                "eventsMissing": {
+                                  "description": "It was held for want of news of its messages: confirming it goes past that.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
                                 }
                               },
                               "additionalProperties": false,
@@ -117356,6 +117448,13 @@
                                   "enum": [
                                     true
                                   ]
+                                },
+                                "eventsMissing": {
+                                  "description": "It was held for want of news of its messages: confirming it goes past that.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
                                 }
                               },
                               "additionalProperties": false,
@@ -119168,6 +119267,13 @@
                                 },
                                 "guard": {
                                   "description": "The guard had paused it: confirming it goes past that.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
+                                },
+                                "eventsMissing": {
+                                  "description": "It was held for want of news of its messages: confirming it goes past that.",
                                   "type": "boolean",
                                   "enum": [
                                     true
@@ -121009,6 +121115,13 @@
                                 },
                                 "guard": {
                                   "description": "The guard had paused it: confirming it goes past that.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
+                                },
+                                "eventsMissing": {
+                                  "description": "It was held for want of news of its messages: confirming it goes past that.",
                                   "type": "boolean",
                                   "enum": [
                                     true
@@ -122895,6 +123008,13 @@
                                   "enum": [
                                     true
                                   ]
+                                },
+                                "eventsMissing": {
+                                  "description": "It was held for want of news of its messages: confirming it goes past that.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
                                 }
                               },
                               "additionalProperties": false,
@@ -124731,6 +124851,13 @@
                                   "enum": [
                                     true
                                   ]
+                                },
+                                "eventsMissing": {
+                                  "description": "It was held for want of news of its messages: confirming it goes past that.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
                                 }
                               },
                               "additionalProperties": false,
@@ -126563,6 +126690,13 @@
                                   "enum": [
                                     true
                                   ]
+                                },
+                                "eventsMissing": {
+                                  "description": "It was held for want of news of its messages: confirming it goes past that.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
                                 }
                               },
                               "additionalProperties": false,
@@ -128375,6 +128509,13 @@
                                 },
                                 "guard": {
                                   "description": "The guard had paused it: confirming it goes past that.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
+                                },
+                                "eventsMissing": {
+                                  "description": "It was held for want of news of its messages: confirming it goes past that.",
                                   "type": "boolean",
                                   "enum": [
                                     true
@@ -132773,6 +132914,13 @@
                                         "enum": [
                                           true
                                         ]
+                                      },
+                                      "eventsMissing": {
+                                        "description": "It was held for want of news of its messages: confirming it goes past that.",
+                                        "type": "boolean",
+                                        "enum": [
+                                          true
+                                        ]
                                       }
                                     },
                                     "additionalProperties": false,
@@ -136515,6 +136663,13 @@
                                   "enum": [
                                     true
                                   ]
+                                },
+                                "eventsMissing": {
+                                  "description": "It was held for want of news of its messages: confirming it goes past that.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
                                 }
                               },
                               "additionalProperties": false,
@@ -138340,6 +138495,13 @@
                                 },
                                 "guard": {
                                   "description": "The guard had paused it: confirming it goes past that.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
+                                },
+                                "eventsMissing": {
+                                  "description": "It was held for want of news of its messages: confirming it goes past that.",
                                   "type": "boolean",
                                   "enum": [
                                     true
@@ -143061,6 +143223,13 @@
                                   "enum": [
                                     true
                                   ]
+                                },
+                                "eventsMissing": {
+                                  "description": "It was held for want of news of its messages: confirming it goes past that.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
                                 }
                               },
                               "additionalProperties": false,
@@ -144996,6 +145165,13 @@
                                   "enum": [
                                     true
                                   ]
+                                },
+                                "eventsMissing": {
+                                  "description": "It was held for want of news of its messages: confirming it goes past that.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
                                 }
                               },
                               "additionalProperties": false,
@@ -146798,6 +146974,13 @@
                                 },
                                 "guard": {
                                   "description": "The guard had paused it: confirming it goes past that.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
+                                },
+                                "eventsMissing": {
+                                  "description": "It was held for want of news of its messages: confirming it goes past that.",
                                   "type": "boolean",
                                   "enum": [
                                     true
@@ -148749,6 +148932,13 @@
                                 },
                                 "guard": {
                                   "description": "The guard had paused it: confirming it goes past that.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
+                                },
+                                "eventsMissing": {
+                                  "description": "It was held for want of news of its messages: confirming it goes past that.",
                                   "type": "boolean",
                                   "enum": [
                                     true

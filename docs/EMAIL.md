@@ -498,11 +498,13 @@ curl -s -X POST "$API/held/release" -H "Cookie: $SESSION" -H "$JSON" -d '{"all":
 curl -s -X POST "$API/held/drop" -H "Cookie: $SESSION" -H "$JSON" -d '{"messageIds": ["msg_…"], "confirmRecipientCount": 1}'
 ```
 
-Only a signed-in Creator or Admin releases or drops them, with the exact number: `recipients` to release, `people` to drop. Whoever left the list meanwhile receives nothing. **After seven days**
-they are dropped, and the activity says so. A welcome that was dropped is not made again.
+Only a signed-in Creator or Admin releases or drops them, with the exact number: `recipients` to release, `people` to drop. Whoever left the list meanwhile receives nothing,
+nor does somebody asked to come back who has come back since. **They wait until one of you decides**, however long that takes: a confirmation that waited leaves with a link that is good for seven days. A welcome that
+was dropped is not made again. Somebody whose question was dropped can be asked again. A question that waits stops nobody from asking for themselves: when they use a form, theirs leaves and the other is canceled.
 
 **Turning key sending off** also holds, at once, every issue and campaign that a key scheduled, released or resumed and that has messages left, those already released included, and the welcome messages a key
-asked for that have not left. A person confirms each campaign, with the number: one whose time has not come goes back to waiting for it. What a person updated, moved or confirmed is theirs, and goes on.
+asked for that have not left. A person confirms each campaign, with the number: one whose time has not come goes back to waiting for it. What a person updated, moved or confirmed is theirs, and goes on. A key that
+gave a person's campaign another plan, an end to its pause, or sent its failed messages again, made it leave last, so it is held as well. One that only paused it did not.
 
 ## What your readers can do
 

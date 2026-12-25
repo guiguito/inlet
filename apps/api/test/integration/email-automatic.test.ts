@@ -2,16 +2,23 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { desc, eq, sql } from 'drizzle-orm';
 import { emailActivity, emailIncidents, emailMessages, emailSendings, notificationDeliveries } from '../../src/db/schema.js';
 import { buildEmailSlackMessage } from '../../src/services/email-slack-message.js';
-import { dropOldHeld } from '../../src/services/email/automatic.js';
+import { closeHeldNotices } from '../../src/services/email/automatic.js';
 import { runImports } from '../../src/services/email/imports.js';
+import { atTheEnd, contactTransaction } from '../../src/services/email/contacts-transaction.js';
+import { contactUpsertSchema, upsertContacts, writeContact } from '../../src/services/email/contacts.js';
+import type { Proof } from '../../src/services/email/consent.js';
+import { bulkEdit, bulkSchema } from '../../src/services/email/bulk.js';
 import { forgetReach } from '../../src/services/email/key-ceilings.js';
 import { forgetSendRates } from '../../src/services/email/messages.js';
+import { runEmailRetention } from '../../src/services/email/retention.js';
+import { forgetSecretContent } from '../../src/services/email/secret-content.js';
+import { forgetUnconfirmed } from '../../src/services/email/subscriptions-confirmation.js';
 import { createCredential, errorCode, withKey } from '../setup/api.js';
 import { campaigns, type Campaigns } from '../setup/campaigns.js';
 import { TEST_ENCRYPTION_KEYS } from '../setup/config.js';
 import { installFakeProvider, type FakeProvider } from '../setup/fake-provider.js';
 import { createHarness, type Harness } from '../setup/harness.js';
-import { countersAndTruth, deliver } from '../setup/mail.js';
+import { countersAndTruth, databaseRow, deliver } from '../setup/mail.js';
 import { press } from '../setup/public.js';
 
 /** What a key may cause while key sending is off (Email EM-150, EM-153, EM-032; Delivery EM-217). */
@@ -90,7 +97,7 @@ describe('automatic messages a key causes', () => {
     expect(messages[0].waitingFor).toEqual({ reason: 'person', until: null });
     const list = await c.ok('GET', '/held');
     expect(list).toMatchObject({ people: 4, recipients: 4, nextCursor: null });
-    expect(list.messages[0]).toMatchObject({ kind: 'welcome', listId: c.listId, causedBy: { kind: 'key' }, to: expect.stringContaining('customer'), dropsAt: expect.any(String) });
+    expect(list.messages[0]).toMatchObject({ kind: 'welcome', listId: c.listId, causedBy: { kind: 'key' }, to: expect.stringContaining('customer') });
     const [first, second, third, last] = list.messages as Json[];
 
     // Neither route is a key's.
@@ -173,21 +180,194 @@ describe('automatic messages a key causes', () => {
     expect((await press(h.app, link, { act: 'confirm' })).statusCode).toBe(200);
   });
 
-  it('what nobody released in seven days is dropped, and said', async () => {
+  const ago = (interval: string) => h.ctx.db.execute(sql`update email_messages set created_at = created_at - ${interval}::interval, state_at = state_at - ${interval}::interval, first_attempt_at = first_attempt_at - ${interval}::interval`);
+  const linkOfLast = () => /https:\/\/[^\s"]+(\/e\/c\/[\w-]+)/.exec(fake.accepted.at(-1)!.text)![1]!;
+  const NOBODY: Proof = { source: 'public_page', actor: { userId: null, credentialId: null }, placement: 'form' };
+  /** What the subscribe form does. */
+  const form = async (address: string) => {
+    const database = await databaseRow(h.ctx, c.id);
+    await contactTransaction(h.ctx, (tx) => writeContact(tx, h.ctx, database, contactUpsertSchema.parse({ address, subscriptions: [{ list: c.listId, askAgain: true }] }), { proof: NOBODY, many: false }));
+  };
+  const askAgain = (address: string, by: typeof c.byKey = c.byKey) => by('POST', `/lists/${c.listId}/subscriptions`, { address, askAgain: true });
+  const confirmations = async (address: string) => (await h.ctx.db.select().from(emailMessages).where(sql`sending_kind = 'confirmation' and address = ${address}`).orderBy(emailMessages.createdAt)).map(({ state, stateReason }) => [state, stateReason]);
+  /** `n` people who left, all but the first asked by a key beyond its limit. */
+  const gone = async (n: number) => {
+    await limits(1, 5);
+    await readers(n);
+    for (const address of addresses('reader', n)) await c.ok('POST', `/lists/${c.listId}/subscriptions`, { address, state: 'unsubscribed' });
+    for (const address of addresses('reader', n)) expect((await askAgain(address)).statusCode).toBe(200);
+    await deliver(h.ctx);
+    fake.accepted.length = 0;
+  };
+
+  it('a question a key asked and that waits does not silence the person themselves, and gives way to theirs (EM-035)', async () => {
+    await gone(2);
+    const address = 'reader1@example.com';
+    expect(await confirmations(address)).toEqual([['pending', null]]);
+    // Asked again by the key, there is still one, and the call says that it waits.
+    expect((await askAgain(address)).json().automaticMessagesHeld).toBe(1);
+    expect(await confirmations(address)).toEqual([['pending', null]]);
+    await form(address);
+    expect(await confirmations(address)).toEqual([['canceled', 'asked_again'], ['queued', null]]);
+    await deliver(h.ctx);
+    expect((await press(h.app, linkOfLast(), { act: 'confirm' })).statusCode).toBe(200);
+    await closeHeldNotices(h.ctx);
+    expect((await h.ctx.db.select().from(emailIncidents))[0]!.closedAt).not.toBeNull();
+  });
+
+  it('the 30 days of EM-032 begin when it is released: after a drop the team can ask', async () => {
+    await gone(3);
+    const { messages } = await c.ok('GET', '/held');
+    const of = (address: string) => (messages as Json[]).find(({ to }) => to === address)!.id as string;
+    await c.ok('POST', '/held/drop', { messageIds: [of('reader1@example.com')], confirmRecipientCount: 1 });
+    expect((await askAgain('reader1@example.com', c.ask)).statusCode).toBe(200);
+    expect(await confirmations('reader1@example.com')).toEqual([['canceled', 'dropped'], ['queued', null]]);
+    await c.ok('POST', '/held/release', { messageIds: [of('reader2@example.com')], confirmRecipientCount: 1 });
+    await deliver(h.ctx);
+    await ago('2 hours');
+    expect(errorCode(await askAgain('reader2@example.com', c.ask))).toBe('contact_unsubscribed');
+  });
+
+  it('a question nobody waits for any more is not released, nor counted', async () => {
+    await gone(5);
+    // One is taken off, one came back by their preferences, and the list of another is deleted.
+    const other = (await c.ok('POST', '/lists', { name: 'Other' })).id as string;
+    await c.ok('POST', '/contacts', { address: 'lost@example.com', subscriptions: [{ list: other, consent: 'x' }] });
+    await c.ok('POST', `/lists/${other}/subscriptions`, { address: 'lost@example.com', state: 'unsubscribed' });
+    expect((await c.byKey('POST', `/lists/${other}/subscriptions`, { address: 'lost@example.com', askAgain: true })).json().automaticMessagesHeld).toBe(1);
+    await c.ok('DELETE', `/lists/${other}?confirm=Other`);
+    await h.ctx.db.execute(sql`update email_subscriptions set state = 'subscribed' where contact_id = (select id from email_contacts where address = 'reader1@example.com')`);
+    await h.ctx.db.execute(sql`delete from email_subscriptions where contact_id = (select id from email_contacts where address = 'reader2@example.com')`);
+    await c.ok('DELETE', `/contacts/${(await c.ok('POST', '/contacts/find', { address: 'reader3@example.com' })).id}`);
+    expect(await c.ok('GET', '/held')).toMatchObject({ people: 4, recipients: 1 });
+    expect(await c.ok('POST', '/held/release', { all: true, confirmRecipientCount: 1 })).toEqual({ released: 1, skipped: 3 });
+    await deliver(h.ctx);
+    expect(fake.accepted.map(({ to }) => to.address)).toEqual(['reader4@example.com']);
+    expect(await confirmations('lost@example.com')).toEqual([['canceled', 'not_waiting']]);
+  });
+
+  it('waits for a person as long as it takes, whatever cleans up, and its link then works for seven days (EM-035, EM-153)', async () => {
     await singleOptIn();
     await limits(1, 5);
     for (const address of addresses('customer', 3)) await signs(address);
-    await h.ctx.db.execute(sql`update email_messages set state_at = now() - interval '7 days 1 minute' where address = 'customer1@example.com'`);
-    await dropOldHeld(h.ctx);
-    expect((await welcomes()).map(({ state, stateReason }) => [state, stateReason])).toEqual([['queued', null], ['canceled', 'held_too_long'], ['pending', null]]);
-    const [entry] = await h.ctx.db.select().from(emailActivity).where(eq(emailActivity.kind, 'automatic_dropped'));
-    expect(entry).toMatchObject({ actorUserId: null, details: { messages: 1, days: 7 } });
+    // Left everything and never on this list: what waits for them is a `pending` subscription.
+    const other = (await c.ok('POST', '/lists', { name: 'Other' })).id as string;
+    await c.ok('POST', '/contacts', { address: 'lost@example.com' });
+    await c.ok('POST', '/suppressions', { address: 'lost@example.com', reason: 'unsubscribed_all' });
+    expect((await c.byKey('POST', `/lists/${other}/subscriptions`, { address: 'lost@example.com', askAgain: true })).json()).toMatchObject({ state: 'pending', automaticMessagesHeld: 1 });
+    await ago('3 years');
+    await h.ctx.db.execute(sql`update email_subscriptions set since = since - interval '3 years'`);
+    await h.ctx.db.execute(sql`update email_confirmations set expires_at = expires_at - interval '3 years'`);
+    const clean = async () => {
+      await runEmailRetention(h.ctx);
+      await forgetSecretContent(h.ctx);
+      await forgetUnconfirmed(h.ctx);
+      await closeHeldNotices(h.ctx);
+    };
+    await clean();
+    expect(await c.ok('GET', '/held')).toMatchObject({ people: 3, recipients: 3 });
     expect((await h.ctx.db.select().from(emailIncidents))[0]!.closedAt).toBeNull();
-    // Its contact deleted, the last one is gone, and with it the notice.
+    // Deleted or erased, somebody's goes with them.
     const { messages } = await c.ok('GET', '/held');
-    await c.ok('DELETE', `/contacts/${messages[0].contactId}`);
-    await dropOldHeld(h.ctx);
+    const [first] = (messages as Json[]).filter(({ kind }) => kind === 'welcome');
+    await c.ok('DELETE', `/contacts/${first!.contactId}`);
+    expect(await c.ok('GET', '/held')).toMatchObject({ people: 2 });
+    await deliver(h.ctx);
+    fake.accepted.length = 0;
+    await c.ok('POST', '/held/release', { messageIds: [(messages as Json[]).find(({ kind }) => kind === 'confirmation')!.id], confirmRecipientCount: 1 });
+    await clean();
+    await deliver(h.ctx);
+    await clean();
+    expect((await press(h.app, linkOfLast(), { act: 'confirm' })).statusCode).toBe(200);
+    expect((await c.ok('POST', '/contacts/find', { address: 'lost@example.com' })).subscriptions).toMatchObject([{ listId: other, state: 'subscribed' }]);
+    // Its contact deleted, the last one is gone, and with it the notice.
+    await c.ok('DELETE', `/contacts/${(await c.ok('GET', '/held')).messages[0].contactId}`);
+    await closeHeldNotices(h.ctx);
     expect((await h.ctx.db.select().from(emailIncidents))[0]!.closedAt).not.toBeNull();
+  });
+
+  it('what a key makes leave of a sending a person began is held too: another plan, the end of a pause, failures sent again', async () => {
+    await readers(10);
+    await c.ok('PATCH', '', { keySending: true });
+    const plan = { steps: [{ people: 4, release: 'by_itself' }, { rest: true }], release: 'by_hand' };
+    const acts: Record<string, (id: string) => Promise<{ statusCode: number; body: string }>> = {
+      plan: async (id) => c.byKey('PATCH', `/campaigns/${id}`, { revision: (await c.read(id)).revision, plan: { ...plan, release: 'by_itself', everyMinutes: 600 } }),
+      'pause with an end': (id) => c.byKey('POST', `/sendings/${id}/pause`, { until: '2031-01-01T00:00:00Z' }),
+      'end of a pause': async (id) => {
+        await c.act(id, 'pause');
+        return c.byKey('PATCH', `/campaigns/${id}`, { revision: (await c.read(id)).revision, pausedUntil: '2031-01-01T00:00:00Z' });
+      },
+      failures: async (id) => {
+        await h.ctx.db.execute(sql`update email_messages set state = 'failed', state_reason = 'rejected', accepted_at = null where sending_id = ${id} and state = 'accepted'`);
+        return c.byKey('POST', `/sendings/${id}/retry-failures`, { confirmRecipientCount: 4 });
+      },
+      'a pause alone': (id) => c.byKey('POST', `/sendings/${id}/pause`, {}),
+      'the guard alone': async (id) => c.byKey('PATCH', `/campaigns/${id}`, { revision: (await c.read(id)).revision, guard: { bouncePercent: 1, complaintPercent: 0.05 } }),
+      nothing: async () => c.byKey('GET', ''),
+    };
+    const ids: Record<string, string> = {};
+    for (const [name, work] of Object.entries(acts)) {
+      const { id } = await c.write({ name, plan });
+      ids[name] = id;
+      expect((await c.act(id, 'send', { confirmRecipientCount: 10 })).statusCode).toBe(200);
+      await c.leave();
+      const answer = await work(id);
+      expect(answer.statusCode, `${name} ${answer.body}`).toBe(200);
+    }
+    await c.ok('PATCH', '', { keySending: false });
+    const states = Object.fromEntries(await Promise.all(Object.entries(ids).map(async ([name, id]) => [name, (await row(id)).heldReason ?? (await row(id)).state])));
+    expect(states).toEqual({ plan: 'key_sending_off', 'pause with an end': 'key_sending_off', 'end of a pause': 'key_sending_off', failures: 'key_sending_off', 'a pause alone': 'paused', 'the guard alone': 'sending', nothing: 'sending' });
+  });
+
+  it('a call that a key made as the switch was turned holds its message, and those that are let go wait for no other', async () => {
+    await singleOptIn();
+    await c.ok('PATCH', '', { keySending: true });
+    const database = await databaseRow(h.ctx, c.id);
+    const [{ id: credentialId } = { id: '' }] = (await h.ctx.db.execute<{ id: string }>(sql`select id from project_credentials where type = 'secret' limit 1`)).rows;
+    let open = () => {};
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    /** A call that has written its message and has not committed. */
+    const late = (address: string, list = c.listId) => {
+      let written = () => {};
+      const reached = new Promise<void>((resolve) => (written = resolve));
+      const done = contactTransaction(h.ctx, async (tx) => {
+        await writeContact(tx, h.ctx, database, contactUpsertSchema.parse({ address, subscriptions: [{ list }] }), { proof: { source: 'key', actor: { userId: null, credentialId } }, many: false });
+        atTheEnd(tx, async () => {
+          written();
+          await gate;
+        });
+      });
+      return { reached, done };
+    };
+    const boats = (await c.ok('POST', '/lists', { name: 'Boats', doubleOptIn: false })).id as string;
+    await c.ok('PATCH', `/lists/${boats}`, { welcomeOn: true });
+    // Of two lists, since those of one share its counters.
+    const calls = [late('ada@example.com'), late('bob@example.com', boats)];
+    // Neither waits for the other.
+    await Promise.all(calls.map(({ reached }) => reached));
+    let switched = false;
+    const off = c.ok('PATCH', '', { keySending: false }).then(() => (switched = true));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const early = switched;
+    open();
+    await Promise.all([off, ...calls.map(({ done }) => done)]);
+    expect(early).toBe(false);
+    expect((await welcomes()).map(({ state }) => state)).toEqual(['pending', 'pending']);
+  });
+
+  it('a batch and a bulk action that go on once it is off say how many of their messages wait', async () => {
+    await c.ok('PATCH', '', { keySending: true });
+    const batch = { contacts: addresses('key', 2).map((address) => ({ address, subscriptions: [{ list: c.listId, consent: 'x' }] })), sendWelcome: true, confirmRecipientCount: 2 };
+    // Turned off once its number was accepted.
+    const off = await databaseRow(h.ctx, c.id);
+    await c.ok('PATCH', '', { keySending: false });
+    const [{ id: credentialId } = { id: '' }] = (await h.ctx.db.execute<{ id: string }>(sql`select id from project_credentials where type = 'secret' limit 1`)).rows;
+    const principal = { kind: 'credential', credential: { id: credentialId, projectId: c.projectId, type: 'secret' } } as never;
+    expect(await upsertContacts(h.ctx, off, principal, batch.contacts, batch)).toMatchObject({ counts: { created: 2 }, automaticMessagesHeld: 2 });
+    await c.ok('POST', '/contacts/batch', { contacts: addresses('late', 2).map((address) => ({ address })) });
+    const bulk = bulkSchema.parse({ filter: { search: 'late' }, action: { do: 'subscribe', list: c.listId, consent: 'x' }, sendWelcome: true, confirmContactCount: 2, confirmRecipientCount: 2 });
+    expect(await bulkEdit(h.ctx, off, principal, bulk)).toMatchObject({ changed: 2, automaticMessagesHeld: 2 });
+    expect((await c.ok('POST', '/contacts/batch', { contacts: [{ address: 'mine@example.com' }] })).automaticMessagesHeld).toBe(0);
   });
 
   it('turning key sending off holds what a key started, the wave on its way included, and nothing a person did', async () => {
@@ -229,10 +409,12 @@ describe('automatic messages a key causes', () => {
     expect((await c.ok('GET', `/campaigns/${running}`)).held).toMatchObject({ reason: 'key_sending_off' });
 
     // Only a person ends it, even once key sending is on again.
+    expect(errorCode(await c.byKey('DELETE', `/sendings/${scheduled}/schedule`))).toBe('insufficient_scope');
     for (const act of ['confirm', 'release', 'resume']) expect(errorCode(await c.byKey('POST', `/sendings/${running}/${act}`, act === 'release' ? { people: 1, wave: 2 } : { confirmRecipientCount: 10 })), act).toBe('key_sending_disabled');
     await c.ok('PATCH', '', { keySending: true });
     expect(errorCode(await c.byKey('POST', `/sendings/${running}/confirm`, { confirmRecipientCount: 10 }))).toBe('insufficient_scope');
     expect(errorCode(await c.byKey('PUT', `/sendings/${scheduled}/schedule`, monday))).toBe('insufficient_scope');
+    expect(errorCode(await c.byKey('DELETE', `/sendings/${scheduled}/schedule`))).toBe('insufficient_scope');
     await c.ok('POST', `/sendings/${running}/confirm`, { confirmRecipientCount: 10 });
     await c.leave();
     expect(fake.accepted).toHaveLength(4);
@@ -253,11 +435,15 @@ describe('automatic messages a key causes', () => {
       expect((await c.byKey('POST', `/sendings/${id}/send`, { confirmRecipientCount: 10 })).statusCode).toBe(200);
       return id as string;
     };
-    const [waiting, guarded] = [await start('waiting'), await start('guarded')];
+    const [waiting, guarded, silent] = [await start('waiting'), await start('guarded'), await start('silent')];
     await c.leave();
     await c.ok('POST', `/sendings/${waiting}/hold`);
     await h.ctx.db.execute(sql`update email_sendings set state = 'paused', paused_by = 'guard', paused_figures = '{}' where id = ${guarded}`);
+    await h.ctx.db.execute(sql`update email_sendings set state = 'held', held_reason = 'events_missing', held_at = now(), held_details = '{"accepted": 4, "silent": 4}', guard_since = null where id = ${silent}`);
     await c.ok('PATCH', '', { keySending: false });
+    expect((await row(silent)).heldDetails).toEqual({ accepted: 4, silent: 4, eventsMissing: true });
+    await c.ok('POST', `/sendings/${silent}/confirm`, { confirmRecipientCount: 6 });
+    expect((await row(silent)).guardSince).not.toBeNull();
     expect((await row(waiting)).heldDetails).toEqual({ waveHeld: true });
     expect((await row(guarded)).heldDetails).toEqual({ guard: true });
     await c.ok('POST', `/sendings/${waiting}/confirm`, { confirmRecipientCount: 6 });

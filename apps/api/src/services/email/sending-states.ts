@@ -4,6 +4,8 @@ import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
 import { emailAudience, emailLists, emailNewsletters, emailSegments, emailSendings, emailWaves, type EmailDatabaseRow, type EmailNewsletterRow } from '../../db/schema.js';
 import { apiError } from '../../lib/errors.js';
+import type { Principal } from '../access.js';
+import { actorOf } from '../config-databases.js';
 import { recordEmailActivity } from './activity.js';
 import { audienceSql } from './audience.js';
 import { freezeContent, readIn, variantsOf, type FreezeInput } from './content.js';
@@ -145,6 +147,12 @@ export async function freezeSending(ctx: AppContext, tx: Db, database: EmailData
 
 /** EM-606: what `utm_campaign` is when nobody chose it. */
 export const campaignOf = ({ id, key, slug }: Pick<SendingRow, 'id' | 'key' | 'slug'>): string => key ?? slug ?? id;
+
+/** Whose act makes messages of it leave, now or later: the last one's (EM-153). Not who only pauses, holds or stops it. */
+export const startedBy = (principal: Principal): Pick<SendingRow, 'startedByUserId' | 'startedByCredentialId'> => {
+  const { userId, credentialId } = actorOf(principal);
+  return { startedByUserId: userId, startedByCredentialId: credentialId };
+};
 
 // --- Holding and going back --------------------------------------------------------
 

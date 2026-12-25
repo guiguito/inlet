@@ -5,14 +5,13 @@ import type { Db } from '../../db/index.js';
 import { emailDatabases, emailNewsletters, type EmailDatabaseRow } from '../../db/schema.js';
 import { apiError } from '../../lib/errors.js';
 import type { Principal } from '../access.js';
-import { actorOf } from '../config-databases.js';
 import { recordEmailActivity, type EmailActivityKind } from './activity.js';
 import { stillThere } from './audience.js';
 import { cappedSql } from './cap.js';
 import { lockEmailDatabase } from './databases.js';
 import { releasedMore } from './delivery.js';
 import { preflightSending, type SendingPreflight } from './preflight.js';
-import { backToDraft, clearDraw, findSending, freezeSending, goesOnHeld, listNames, moveSending, stateConflict, versionOf, withNewsletter, wordOf, type SendingRow } from './sending-states.js';
+import { backToDraft, clearDraw, findSending, freezeSending, goesOnHeld, listNames, moveSending, startedBy, stateConflict, versionOf, withNewsletter, wordOf, type SendingRow } from './sending-states.js';
 import { assertMaySend, assertMaySendToMany, assertRecipientCount, SENDINGS_PAGE } from './sending-to-many.js';
 import { nudgeSendings } from './sending-runner.js';
 import { assertLater, keepChanges, same, staleRevision } from './sendings.js';
@@ -51,7 +50,7 @@ async function act(ctx: AppContext, database: EmailDatabaseRow, principal: Princ
   const seen = await findSending(ctx.db, database.id, id);
   const what = `${verb} this ${wordOf(seen)}`;
   if (sends) await assertMaySend(ctx, database, principal, seen, what, sends.promotesNothing);
-  if (sends) assertPersonEnds(principal, seen, what);
+  if (activity !== 'sending_stopped') assertPersonEnds(principal, seen, what);
   if (!from.includes(seen.state)) throw stateConflict(seen, passive);
   // What an issue takes from its newsletter, and the name of a list, are no part of the revision.
   const takes = async (db: Db, sending: SendingRow) => {
@@ -66,7 +65,7 @@ async function act(ctx: AppContext, database: EmailDatabaseRow, principal: Princ
     // An Admin may have turned key sending off meanwhile.
     if (sends) assertMaySendToMany(ctx, now!, principal, what, SENDINGS_PAGE);
     const sending = await findSending(tx, database.id, id, true);
-    if (sends) assertPersonEnds(principal, sending, what);
+    if (activity !== 'sending_stopped') assertPersonEnds(principal, sending, what);
     if (!from.includes(sending.state)) throw stateConflict(sending, passive);
     // What was checked and counted is what is sent.
     if (confirms && sending.revision !== seen.revision) throw staleRevision(sending, seen.revision);
@@ -100,7 +99,7 @@ async function confirmed(ctx: AppContext, database: EmailDatabaseRow, sending: S
 const heldEarly = ({ state, scheduledAt, audienceSize }: SendingRow): boolean => state === 'held' && audienceSize === null && scheduledAt !== null && scheduledAt.getTime() > Date.now();
 const leavesAt = (sending: SendingRow): Date | null => (sending.state === 'scheduled' || heldEarly(sending) ? sending.scheduledAt : null);
 
-/** EM-153: what was held because key sending was turned off goes on when a person says so, even once it is on again. */
+/** EM-153: what was held because key sending was turned off goes on when a person says so, even once it is on again. A draft made of it could be sent, so that is an end as well; stopping it is not. */
 function assertPersonEnds(principal: Principal, sending: SendingRow, what: string): void {
   if (principal.kind === 'credential' && sending.state === 'held' && sending.heldReason === 'key_sending_off') throw apiError('insufficient_scope', `A key cannot ${what}: it was held because key sending was turned off, and only a signed-in person lets it go on.`);
 }
@@ -126,12 +125,6 @@ export async function stillToReceive(db: Db, database: EmailDatabaseRow, sending
     where a.sending_id = ${sending.id} and not a.held_out and not a.capped and ${stillThere(sql`a.contact_id`)} and (a.place > ${sending.stagedPlace} or m.state in ('pending', 'queued')) and not ${over}`);
   return rows[0]!.n;
 }
-
-/** Whose act makes it leave (EM-153). */
-const startedBy = (principal: Principal) => {
-  const { userId, credentialId } = actorOf(principal);
-  return { startedByUserId: userId, startedByCredentialId: credentialId };
-};
 
 /** EM-471: at once. The runner draws who it is for, and holds it if they have grown since the number was confirmed. */
 export const sendNow = (ctx: AppContext, database: EmailDatabaseRow, principal: Principal, id: string, input: Confirmed): Promise<SendingRow> =>
@@ -181,7 +174,7 @@ export const confirmHeld = (ctx: AppContext, database: EmailDatabaseRow, princip
     const details = { reason: sending.heldReason, recipients };
     if (heldEarly(sending)) return { row: await moveSending(tx, id, ['held'], { state: 'scheduled', confirmedCount: recipients, ...startedBy(principal) }), details };
     const row = await moveSending(tx, id, ['held'], {
-      ...(await keepChanges(tx, sending)), state: 'sending', startedAt: sending.startedAt ?? new Date(), ...(sending.audienceSize === null ? { confirmedCount: recipients } : {}), ...(sending.heldReason === 'events_missing' || sending.heldDetails?.guard ? { guardSince: new Date() } : {}), ...startedBy(principal),
+      ...(await keepChanges(tx, sending)), state: 'sending', startedAt: sending.startedAt ?? new Date(), ...(sending.audienceSize === null ? { confirmedCount: recipients } : {}), ...(sending.heldReason === 'events_missing' || sending.heldDetails?.eventsMissing || sending.heldDetails?.guard ? { guardSince: new Date() } : {}), ...startedBy(principal),
     });
     return { row: row && sending.heldDetails?.waveHeld ? await moveSending(tx, id, ['sending'], WAVE_HELD()) : row, details };
   }).then(goesOn(ctx));
@@ -190,7 +183,7 @@ export const confirmHeld = (ctx: AppContext, database: EmailDatabaseRow, princip
 export async function pause(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, id: string, { until, promotesNothing }: { until?: Date | undefined; promotesNothing?: boolean | undefined } = {}): Promise<SendingRow> {
   assertLater(until);
   return act(ctx, database, principal, id, { what: ['pause', 'be paused'], from: ['sending'], ...(until ? { sends: { promotesNothing } } : {}), activity: 'sending_paused' }, async (tx) => ({
-    row: await moveSending(tx, id, ['sending'], { state: 'paused', pausedBy: 'person', pausedUntil: until ?? null }),
+    row: await moveSending(tx, id, ['sending'], { state: 'paused', pausedBy: 'person', pausedUntil: until ?? null, ...(until ? startedBy(principal) : {}) }),
     details: { by: 'person', until: until?.toISOString() ?? null },
   }));
 }

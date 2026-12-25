@@ -131,8 +131,8 @@ function sentence({ kind, details: d }: ActivityEntry, subject?: string): string
     case 'confirmation_published': return `The confirmation message of ${name} was published.`;
     case 'welcome_published': return `The welcome message of ${name} was published.`;
     case 'welcome_switched': return `The welcome message of ${name} was switched ${d.on ? 'on' : 'off'}.`;
-    case 'automatic_released': return `${pluralize(n(d.messages), 'automatic message')} that waited ${n(d.messages) === 1 ? 'was' : 'were'} sent${n(d.skipped) > 0 ? `, and ${n(d.skipped).toLocaleString()} not, to people who left since` : ''}.`;
-    case 'automatic_dropped': return `${pluralize(n(d.messages), 'automatic message')} ${n(d.messages) === 1 ? 'was' : 'were'} dropped${d.days ? `, after waiting ${pluralize(n(d.days), 'day')}` : ''}.`;
+    case 'automatic_released': return `${pluralize(n(d.messages), 'automatic message')} that waited ${n(d.messages) === 1 ? 'was' : 'were'} sent${n(d.skipped) > 0 ? `, and ${n(d.skipped).toLocaleString()} not, to people it no longer concerned` : ''}.`;
+    case 'automatic_dropped': return `${pluralize(n(d.messages), 'automatic message')} ${n(d.messages) === 1 ? 'was' : 'were'} dropped.`;
     case 'connection_added': return `The connection ${name} was added.`;
     case 'connection_changed': return `${connection} was changed: ${list(d.changed)}.`;
     case 'connection_deleted': return `The connection ${name} was deleted.`;

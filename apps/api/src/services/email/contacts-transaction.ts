@@ -103,6 +103,16 @@ export const atTheEnd = (tx: Db, act: () => Promise<void>): void => void workOf(
 /** To be read once it has committed. A transaction that runs again has another. */
 export const noteOf = (tx: Db): Note => workOf(tx).note;
 
+/** `contactTransaction`, with what its note says once it has committed. */
+export async function noted<T>(ctx: AppContext, work: (tx: Db) => Promise<T>): Promise<{ answer: T } & Note> {
+  let note!: Note;
+  const answer = await contactTransaction(ctx, (tx) => {
+    note = noteOf(tx);
+    return work(tx);
+  });
+  return { answer, ...note };
+}
+
 /** Once this transaction has committed, and never for one that ran again or failed. */
 export const afterCommit = (tx: Db, act: () => void): void => void workOf(tx).after.push(act);
 

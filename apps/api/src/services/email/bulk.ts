@@ -11,7 +11,7 @@ import { actorOf } from '../config-databases.js';
 import { recordEmailActivity } from './activity.js';
 import { requestProof } from './consent.js';
 import { contactFilterSchema, contactsMatching } from './contacts-read.js';
-import { contactsWritten, contactTransaction } from './contacts-transaction.js';
+import { contactsWritten, noted } from './contacts-transaction.js';
 import { changeContact, contactsRemoved, removeContact, type WrittenBy } from './contacts.js';
 import { wouldBeWelcomedSql } from './list-welcome.js';
 import { findList } from './lists.js';
@@ -83,6 +83,8 @@ export type BulkAnswer = {
   unchanged: number;
   refused: number;
   refusals: { contactId: string; code: string; message: string }[];
+  /** EM-153, of this batch: a key asked, and key sending was turned off since. */
+  automaticMessagesHeld: number;
   nextCursor: string | null;
 };
 
@@ -135,7 +137,7 @@ export async function bulkEdit(ctx: AppContext, database: EmailDatabaseRow, prin
     const [key, hash, listId] = [sql`${emailContacts.addressNormalized}`, sql`${emailContacts.addressHash}`, target!];
     const receives = confirm ? wouldBeAskedSql(database.id, { key, hash, listId }) : welcome ? wouldBeWelcomedSql(database.id, { hash, listId, agreed: sql`true`, alone: sql`false` }) : null;
     const recipients = receives && (await boundedRead(ctx, async (tx) => tx.$count(emailContacts, and(await matching(tx), receives))));
-    const none = { contacts, recipients, started: false, changed: 0, unchanged: 0, refused: 0, refusals: [], nextCursor: null };
+    const none = { contacts, recipients, started: false, changed: 0, unchanged: 0, refused: 0, refusals: [], automaticMessagesHeld: 0, nextCursor: null };
     if (confirmed === undefined) return none;
     if (confirmed !== contacts) {
       throw apiError('recipient_count_mismatch', `This now concerns ${contacts.toLocaleString('en-US')} contacts, not ${confirmed.toLocaleString('en-US')}. Nothing was changed. Check, then send \`confirmContactCount: ${contacts}\`.`, [{ path: 'confirmContactCount', code: 'recipient_count_mismatch', message: String(contacts) }]);
@@ -154,7 +156,7 @@ export async function bulkEdit(ctx: AppContext, database: EmailDatabaseRow, prin
   const [kept] = await ctx.db.select({ details: emailActivity.details }).from(emailActivity).where(ofRun);
   const { finished, ...final } = figuresSchema.parse(kept?.details);
   // An answer that was lost, asked for again: whoever matches by now was not in the number.
-  if (finished) return { contacts, recipients, started: true, ...final, refusals: [], nextCursor: null };
+  if (finished) return { contacts, recipients, started: true, ...final, refusals: [], automaticMessagesHeld: 0, nextCursor: null };
   const rows = await boundedRead(ctx, async (tx) =>
     tx
       .select({ id: emailContacts.id, at: sql<string>`${emailContacts.createdAt}::text` })
@@ -166,7 +168,7 @@ export async function bulkEdit(ctx: AppContext, database: EmailDatabaseRow, prin
   );
   const proof = { ...requestProof(principal), source: 'bulk' as const };
   const refusals: BulkAnswer['refusals'] = [];
-  let [dealt, changed, refused, more, broken] = [0, 0, 0, false, true];
+  let [dealt, changed, refused, automaticMessagesHeld, more, broken] = [0, 0, 0, 0, false, true];
   /** The number changed is added to what the entry has, so that it is true whatever was asked twice or broke off. */
   const record = async () => {
     const total = sql`(${emailActivity.details} ->> 'changed')::int + ${changed}`;
@@ -183,7 +185,8 @@ export async function bulkEdit(ctx: AppContext, database: EmailDatabaseRow, prin
       // As many as were confirmed have been changed already, by batches asked for twice.
       if (more || final.changed + changed >= contacts) break;
       try {
-        const outcome = await contactTransaction(ctx, (tx) => applyTo(tx, database, id, action, target, { proof, many: true, confirm, welcome }));
+        const { answer: outcome, automaticMessagesHeld: held } = await noted(ctx, (tx) => applyTo(tx, database, id, action, target, { proof, many: true, confirm, welcome }));
+        automaticMessagesHeld += held;
         if (outcome === 'removed') contactsRemoved(database.id, 1);
         if (outcome !== 'unchanged') changed += 1;
       } catch (error) {
@@ -200,7 +203,7 @@ export async function bulkEdit(ctx: AppContext, database: EmailDatabaseRow, prin
   const last = rows[dealt - 1];
   const { finished: _, ...figures } = await record();
   await contactsWritten(ctx, changed);
-  return { contacts, recipients, started: true, ...figures, refusals, nextCursor: more && last ? cursorOf({ run: entry, began: run.began, at: last.at, id: last.id, done: done + dealt, refused: refusedBefore + refused }) : null };
+  return { contacts, recipients, started: true, ...figures, refusals, automaticMessagesHeld, nextCursor: more && last ? cursorOf({ run: entry, began: run.began, at: last.at, id: last.id, done: done + dealt, refused: refusedBefore + refused }) : null };
 }
 
 async function applyTo(tx: Db, database: EmailDatabaseRow, contactId: string, action: Action, listId: string | null, by: WrittenBy): Promise<'changed' | 'unchanged' | 'removed'> {

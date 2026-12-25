@@ -15,7 +15,7 @@ import { goalOf } from './goals.js';
 import { assertPage, freeSlug, issuePagesOf, type IssuePage } from './issue-pages.js';
 import { sumCounters } from './reports.js';
 import { guardLimitsOf } from './reputation.js';
-import { clearDraw, findSending, freezingOfSending, hasLeft, listNames, moveSending, stateConflict, withNewsletter, wordOf, writtenOf, type SendingRow } from './sending-states.js';
+import { clearDraw, findSending, freezingOfSending, hasLeft, listNames, moveSending, startedBy, stateConflict, withNewsletter, wordOf, writtenOf, type SendingRow } from './sending-states.js';
 import { guardOf, newsOf, strictest } from './sending-guard.js';
 import { assertMaySend } from './sending-to-many.js';
 import { checkSegment } from './segment-sql.js';
@@ -198,7 +198,8 @@ export const staleRevision = (row: Pick<SendingRow, 'kind' | 'revision'>, revisi
 export async function saveSending(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, id: string, revision: number, change: SendingChange): Promise<SendingRow> {
   const actor = actorOf(principal);
   return ctx.db.transaction(async (tx) => {
-    await lockEmailDatabase(tx, database.id, change.slug === undefined ? 'key share' : 'no key update');
+    // Against the switch of key sending, for what makes messages leave.
+    await lockEmailDatabase(tx, database.id, change.slug === undefined && change.plan === undefined && !change.pausedUntil ? 'key share' : 'no key update');
     const row = await findSending(tx, database.id, id, true);
     const given = Object.entries(change).filter(([, value]) => value !== undefined).map(([field]) => field);
     const started = hasStarted(row);
@@ -220,6 +221,7 @@ export async function saveSending(ctx: AppContext, database: EmailDatabaseRow, p
     if (unchanged) return row;
     if (draft.capExempt && !row.draft.capExempt) await assertMayExempt(tx, database, principal);
     if (started) await assertMayAdjust(ctx, tx, database, principal, row, { ...change, draft });
+    const leaves = started && (!same(draft.plan, row.draft.plan) || Boolean(pausedUntil));
     const next = row.revision + 1;
     const version = row.version && { ...row.version, public: draft.public, ...(started ? { plan: draft.plan, guard: draft.guard } : {}) };
     const saved = await moveSending(tx, id, [row.state], {
@@ -228,6 +230,7 @@ export async function saveSending(ctx: AppContext, database: EmailDatabaseRow, p
       // What the runner reads is the version.
       ...(version && started ? { version, versionRevision: next, ...(change.plan === undefined ? {} : { nextWaveAt: await nextWaveAt(tx, { ...row, version }) }) } : {}),
       ...(pausedUntil === undefined ? {} : { pausedUntil }),
+      ...(leaves ? startedBy(principal) : {}),
     });
     return saved!;
   });

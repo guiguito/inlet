@@ -6,7 +6,7 @@ import { emailContentVersions, emailDatabases, emailLists, type EmailDatabaseRow
 import { ApiError, apiError } from '../../lib/errors.js';
 import type { Principal } from '../access.js';
 import { recordEmailActivity, type EmailActivityKind } from './activity.js';
-import { checkEmailContent, compileForFreezing, freezeContent, stampContent, type FreezeInput } from './content.js';
+import { checkEmailContent, compileContext, compileForFreezing, freezeContent, stampContent, type FreezeInput } from './content.js';
 import { lockEmailDatabase } from './databases.js';
 import { assertSigned, inletWelcome, NO_POSTAL_ADDRESS, welcomeFreezing } from './list-welcome.js';
 import { findList } from './lists.js';
@@ -88,11 +88,12 @@ export async function publishListMessage(ctx: AppContext, database: EmailDatabas
     const [now] = await tx.select().from(emailDatabases).where(eq(emailDatabases.id, database.id));
     assertMaySendToMany(ctx, now!, principal, `publish ${at.named}`, `?tab=people&panel=lists&open=${list.id}`);
     const draft = list[at.draft];
-    const input = at.freezing(list, draft ?? at.own(database.defaultLanguage));
-    const { sender } = await compileForFreezing(ctx, tx, database, input);
-    if (which === 'welcome') assertSigned(sender);
     // Inlet's words are frozen as each message is made.
-    const versionId = draft === null ? null : await freezeContent(ctx, tx, database, input);
+    const versionId = draft === null ? null : await freezeContent(ctx, tx, database, at.freezing(list, draft));
+    if (which === 'welcome') {
+      const [frozen] = versionId === null ? [await compileContext(ctx, tx, database, {}, at.freezing(list, {}))] : await tx.select({ sender: emailContentVersions.sender }).from(emailContentVersions).where(eq(emailContentVersions.id, versionId));
+      assertSigned(frozen!.sender);
+    }
     const [published] = await tx.update(emailLists).set({ [at.versionId]: versionId, [at.publishedRevision]: revision, [at.publishedAt]: new Date(), updatedAt: new Date() } as Written).where(eq(emailLists.id, list.id)).returning();
     await recordEmailActivity(tx, { databaseId: database.id, kind: at.published, principal, subjectId: list.id, details: { name: list.name, ownWords: draft !== null } });
     return published!;

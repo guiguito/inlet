@@ -9,7 +9,7 @@ import { recordEmailActivity } from './activity.js';
 import { lockEmailDatabase } from './databases.js';
 import { releasedMore } from './delivery.js';
 import { RESTORED } from './hold.js';
-import { findSending, hasLeft, stateConflict, versionOf, wordOf, type SendingRow } from './sending-states.js';
+import { findSending, hasLeft, moveSending, startedBy, stateConflict, versionOf, wordOf, type SendingRow } from './sending-states.js';
 import { assertMaySend, assertMaySendToMany, assertRecipientCount, SENDINGS_PAGE } from './sending-to-many.js';
 import { nudgeSendings } from './sending-runner.js';
 import { copyOf } from './sendings.js';
@@ -121,11 +121,12 @@ export async function retryFailures(ctx: AppContext, database: EmailDatabaseRow,
   for (let from = 0; from < chosen.length; from += BATCH) {
     const batch = new Map(chosen.slice(from, from + BATCH).map((one) => [one.id, one]));
     const goesOn = await ctx.db.transaction(async (tx) => {
-      await lockEmailDatabase(tx, database.id);
+      // Against the switch of key sending.
+      await lockEmailDatabase(tx, database.id, 'no key update');
       const [now] = await tx.select().from(emailDatabases).where(eq(emailDatabases.id, database.id));
       assertMaySendToMany(ctx, now!, principal, what, SENDINGS_PAGE);
-      // Shared, as the queue holds it: its end comes after, and waits for these, or came before.
-      const [sending] = await tx.select().from(emailSendings).where(eq(emailSendings.id, id)).for('share');
+      // Its end comes after, and waits for these, or came before.
+      const [sending] = await tx.select().from(emailSendings).where(eq(emailSendings.id, id)).for('no key update');
       if (!sending || !RETRIED_IN.includes(sending.state)) {
         if (from === 0) throw conflict(sending ?? seen);
         return null;
@@ -134,6 +135,7 @@ export async function retryFailures(ctx: AppContext, database: EmailDatabaseRow,
       // Read as PostgreSQL has it, to the microsecond.
       const { rows: same } = await tx.execute<{ id: string }>(sql`select m.id from email_messages m join jsonb_to_recordset(${JSON.stringify([...batch.values()])}::jsonb) r (id text, state text, at timestamptz) on r.id = m.id and r.state = m.state::text and r.at = m.state_at order by m.id for update of m`);
       const written = await changeMessages(tx, same.map((one) => one.id), (message) => (message.contentRemovedAt !== null || message.addressRemoved ? null : again(message, at)));
+      if (written.length > 0) await moveSending(tx, id, [sending.state], startedBy(principal));
       const doubts = written.filter(({ repeatedAt }) => repeatedAt?.getTime() === at.getTime()).length;
       // One entry, of what went: a crash between two batches leaves it true.
       const details = { recipients: queued + written.length, unknown: doubtfulQueued + doubts };

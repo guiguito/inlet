@@ -152,6 +152,7 @@ export function emailContactRoutes(ctx: AppContext): FastifyPluginAsyncZod {
                 }),
               ),
               counts: z.object({ created: z.int(), updated: z.int(), unchanged: z.int(), refused: z.int() }),
+              automaticMessagesHeld,
             }),
             ...errorsFor(400, 401, 403, 404, 409, 413, 429),
           },

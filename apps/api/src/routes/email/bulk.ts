@@ -5,6 +5,7 @@ import { requireEmailDatabase } from '../../services/access.js';
 import { bulkEdit, bulkSchema } from '../../services/email/bulk.js';
 import { requireManagementPrincipal } from '../../services/principal.js';
 import { databaseIdParam, errorsFor } from '../schemas.js';
+import { automaticMessagesHeld } from './contacts.js';
 
 /** One change to many contacts (Email PRD EM-022, EM-024, 7.1). */
 export function emailBulkRoutes(ctx: AppContext): FastifyPluginAsyncZod {
@@ -28,6 +29,7 @@ export function emailBulkRoutes(ctx: AppContext): FastifyPluginAsyncZod {
               unchanged: z.int(),
               refused: z.int(),
               refusals: z.array(z.object({ contactId: z.string(), code: z.string(), message: z.string() })).describe('Of this batch, the first 100.'),
+              automaticMessagesHeld,
               nextCursor: z.string().nullable(),
             }),
             ...errorsFor(400, 401, 403, 404, 409, 503),

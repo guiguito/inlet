@@ -26,7 +26,7 @@ import type { Principal } from '../access.js';
 import { recordEmailActivity } from './activity.js';
 import { forgetAudience } from './audience.js';
 import { chooseTracking, requestProof, type Proof } from './consent.js';
-import { announce, contactsWritten, contactTransaction, countDay, lockAddress, noteOf } from './contacts-transaction.js';
+import { announce, contactsWritten, contactTransaction, countDay, lockAddress, noted } from './contacts-transaction.js';
 import { markWelcomed, wouldBeWelcomed } from './list-welcome.js';
 import { findList } from './lists.js';
 import { assertAsked, wouldBeAsked, type AskedOfMany } from './sending-to-many.js';
@@ -101,12 +101,8 @@ export type WrittenContact = { outcome: ContactOutcome; contactId: string; subsc
 /** EM-153: what a call about one contact answers, with how many of the messages it caused wait for a person. */
 type Told<T> = T & { automaticMessagesHeld: number };
 async function forOne<T extends object>(ctx: AppContext, work: (tx: Db) => Promise<T>): Promise<Told<T>> {
-  let note: { automaticMessagesHeld: number } | undefined;
-  const answer = await contactTransaction(ctx, (tx) => {
-    note = noteOf(tx);
-    return work(tx);
-  });
-  return { ...answer, automaticMessagesHeld: note!.automaticMessagesHeld };
+  const { answer, automaticMessagesHeld } = await noted(ctx, work);
+  return { ...answer, automaticMessagesHeld };
 }
 
 // --- Which contact ----------------------------------------------------------
@@ -416,8 +412,9 @@ export type BatchAsks = AskedOfMany & { confirmRecipientCount?: number | undefin
  * EM-016, EM-024: each contact succeeds or fails alone, in the order given, so the last word on an
  * address wins. By itself it sends nothing, starts nothing and changes no address.
  */
-export async function upsertContacts(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, contacts: readonly unknown[], { sendConfirmations: confirm = false, sendWelcome: welcome = false, confirmRecipientCount }: BatchAsks = {}): Promise<{ results: BatchItem[]; counts: Record<ContactOutcome | 'refused', number> }> {
+export async function upsertContacts(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, contacts: readonly unknown[], { sendConfirmations: confirm = false, sendWelcome: welcome = false, confirmRecipientCount }: BatchAsks = {}): Promise<{ results: BatchItem[]; counts: Record<ContactOutcome | 'refused', number>; automaticMessagesHeld: number }> {
   const results: BatchItem[] = [];
+  let automaticMessagesHeld = 0;
   const counts = { created: 0, updated: 0, unchanged: 0, refused: 0 };
   const proof = requestProof(principal);
   const read = contacts.map((raw) => contactUpsertSchema.safeParse(raw));
@@ -433,7 +430,9 @@ export async function upsertContacts(ctx: AppContext, database: EmailDatabaseRow
       if (!parsed.success) {
         throw apiError('validation_failed', 'This contact is not valid.', parsed.error.issues.map((issue) => ({ path: issue.path.join('.'), code: issue.code, message: issue.message })));
       }
-      results.push({ index, ...(await contactTransaction(ctx, (tx) => writeContact(tx, ctx, database, parsed.data, { proof, many: true, confirm, welcome }))) });
+      const { answer, automaticMessagesHeld: held } = await noted(ctx, (tx) => writeContact(tx, ctx, database, parsed.data, { proof, many: true, confirm, welcome }));
+      automaticMessagesHeld += held;
+      results.push({ index, ...answer });
     } catch (error) {
       if (!(error instanceof ApiError)) throw error;
       results.push({ index, outcome: 'refused', error: error.toBody().error });
@@ -444,7 +443,7 @@ export async function upsertContacts(ctx: AppContext, database: EmailDatabaseRow
     await contactTransaction(ctx, (tx) => recordEmailActivity(tx, { databaseId: database.id, kind: 'contacts_batch', principal, details: { ...counts, ...(confirm || welcome ? { [confirm ? 'confirmations' : 'welcomes']: confirmRecipientCount } : {}) } }));
     await contactsWritten(ctx, counts.created + counts.updated);
   }
-  return { results, counts };
+  return { results, counts, automaticMessagesHeld };
 }
 
 /** Who of a batch asks to join a list, by address. `agreed`: where they did is stated. */

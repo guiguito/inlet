@@ -3,7 +3,7 @@ import { AnalyticsCopy, forgetCopiedClicks } from './analytics-link.js';
 import { checkDueConnections } from './connections.js';
 import { startDelivery } from './delivery.js';
 import { checkDueDomains } from './domains.js';
-import { dropOldHeld } from './automatic.js';
+import { closeHeldNotices } from './automatic.js';
 import { forgetOldKeys } from './idempotency.js';
 import { checkDueLinkDomains } from './link-domain.js';
 import { forgetOldReach } from './key-ceilings.js';
@@ -54,7 +54,7 @@ const passes: Pass[] = [
   { name: 'old provider events', intervalMs: HOUR, run: forgetOldEvents },
   { name: 'idempotency keys', intervalMs: HOUR, run: (ctx) => forgetOldKeys(ctx.db) },
   { name: 'reach of keys', intervalMs: HOUR, run: (ctx) => forgetOldReach(ctx.db) },
-  { name: 'automatic messages nobody released', intervalMs: HOUR, run: dropOldHeld },
+  { name: 'notices of automatic messages that wait', intervalMs: 60_000, run: closeHeldNotices },
   { name: 'key ceilings', intervalMs: 60_000, run: (ctx) => closeKeyCeilings(ctx.db) },
   { name: 'guard on the transactional stream', intervalMs: 30_000, run: watchTransactional },
   { name: 'days of warm-up plans', intervalMs: 60_000, run: rollWarmups },

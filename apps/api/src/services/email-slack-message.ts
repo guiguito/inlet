@@ -89,7 +89,7 @@ function words({ kind, figures }: EmailSlackMessageInput['incident'], keyLabel: 
     }
     case 'automatic_held':
       return {
-        opened: `automatic messages that API keys caused wait for a person. ${figures.perHour ? `With key sending off, keys may cause them for ${count(figures.perHour)} people an hour and ${count(figures.perDay)} a day.` : 'Key sending was turned off before they left.'} Send them or drop them. After seven days they are dropped.`,
+        opened: `automatic messages that API keys caused wait for a person. ${figures.perHour ? `With key sending off, keys may cause them for ${count(figures.perHour)} people an hour and ${count(figures.perDay)} a day.` : 'Key sending was turned off before they left.'} Send them or drop them.`,
         over: 'no automatic message waits any more.',
         at: 'tab=settings&panel=keys',
       };

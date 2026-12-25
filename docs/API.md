@@ -3083,7 +3083,8 @@ times a day; beyond that the answer is the same and nothing is sent. A key's con
 
 **`automaticMessagesHeld`**, in the answer about one contact, is how many of the messages that the call caused by itself wait for a person. With key sending off, the calls of all
 keys together cause them for `keyLimits.automaticPerHour` people in an hour and `automaticPerDay` in 24, each counted once: the welcome of whoever joins without a confirmation, and
-`askAgain`. The contact is subscribed all the same. What a signed-in user does, and what follows once a person has confirmed, never waits. [`docs/EMAIL.md`](EMAIL.md#what-a-key-may-cause) says what to do with them.
+`askAgain`. The contact is subscribed all the same. What a signed-in user does, and what follows once a person has confirmed, never waits.
+The answers of `/contacts/batch` and `/contacts/bulk` have it too: above 0 when key sending was turned off while a key's run went on. [`docs/EMAIL.md`](EMAIL.md#what-a-key-may-cause) says what to do with them.
 
 A batch holds at most 24 MB, which the proxy settings of [DEPLOYMENT.md](DEPLOYMENT.md) let
 through: check yours if a large one is refused with an answer that is not Inlet's.
@@ -3481,7 +3482,7 @@ database, or one to the project made by a key); `contacts_batch`
 many contacts it was confirmed for, its figures, and `finished`, false while its cursor has not been followed to the end), with
 the list as subject; `import_finished` and `import_failed`, with the import as subject and its figures;
 `confirmation_published`, with the list as subject (`details.ownWords` is false when it went back to Inlet's words), and `welcome_published` alike; `welcome_switched` (`details.on`); `automatic_released`
-(`details.messages`, and `skipped`, of people who left meanwhile) and `automatic_dropped` (`details.messages`, and `days` when Inlet itself dropped them); `connection_added`, `connection_changed`,
+(`details.messages`, and `skipped`, of people it no longer concerned) and `automatic_dropped` (`details.messages`); `connection_added`, `connection_changed`,
 `connection_deleted`, `connection_paused` and `connection_resumed`, with the connection as subject; `stream_assigned`;
 `domain_added`, `domain_changed`, `domain_deleted`, `domain_paused` and `domain_resumed` (the last two by Inlet itself too), with the domain as subject; `link_domain_changed`
 (`details.before` and `.after`); `provider_suppressions_read`, with the connection as subject and the counts, when something was new;
