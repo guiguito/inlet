@@ -3,7 +3,7 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { ROLES } from '@inlet/shared';
 import type { AppContext } from '../context.js';
 import { apiError } from '../lib/errors.js';
-import { requireAnalyticsDatabase, requireConfigDatabase, requireCrashDatabase, requireDatabase, requireEmailDatabase, requireProject } from '../services/access.js';
+import { requireAnalyticsDatabase, requireConfigDatabase, requireCrashDatabase, requireDatabase, requireEmailDatabase, requireProject, requireSupportDatabase } from '../services/access.js';
 import { requireManagementPrincipal } from '../services/principal.js';
 import {
   clearAnalyticsDatabaseRole,
@@ -15,6 +15,9 @@ import {
   listEmailDatabaseMembers,
   setConfigDatabaseRole,
   setEmailDatabaseRole,
+  clearSupportDatabaseRole,
+  listSupportDatabaseMembers,
+  setSupportDatabaseRole,
   clearCrashDatabaseRole,
   clearDatabaseRole,
   listCrashDatabaseMembers,
@@ -775,6 +778,119 @@ export function memberRoutes(ctx: AppContext): FastifyPluginAsyncZod {
         const principal = await requireManagementPrincipal(ctx, request);
         await requireEmailDatabase(ctx.db, principal, request.params.databaseId, 'admin');
         return revokeInvitation(ctx, request.params.invitationId, { kind: 'emailDatabase', emailDatabaseId: request.params.databaseId });
+      },
+    );
+
+    // --- Support databases: the seventh scope (Foundations 10.6) ----------------
+
+    app.get(
+      '/support-databases/:databaseId/members',
+      {
+        schema: {
+          tags: ['Access'],
+          summary: 'List who can reach one support database',
+          params: databaseIdParam,
+          response: { 200: z.array(memberSchema), ...errorsFor(401, 403, 404) },
+        },
+      },
+      async (request) => {
+        const principal = await requireManagementPrincipal(ctx, request);
+        await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'viewer');
+        return listSupportDatabaseMembers(ctx, request.params.databaseId);
+      },
+    );
+
+    app.put(
+      '/support-databases/:databaseId/members/:userId',
+      {
+        schema: {
+          tags: ['Access'],
+          summary: 'Assign a role on one support database',
+          params: databaseIdParam.extend({ userId: z.string().min(1) }),
+          body: setRoleBodySchema,
+          response: { 200: memberSchema, ...errorsFor(400, 401, 403, 404) },
+        },
+      },
+      async (request) => {
+        const principal = await requireManagementPrincipal(ctx, request);
+        await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'admin');
+        return setSupportDatabaseRole(ctx, request.params.databaseId, request.params.userId, request.body.role);
+      },
+    );
+
+    app.delete(
+      '/support-databases/:databaseId/members/:userId',
+      {
+        schema: {
+          tags: ['Access'],
+          summary: 'Clear a support-database assignment',
+          params: databaseIdParam.extend({ userId: z.string().min(1) }),
+          response: { 200: okSchema, ...errorsFor(401, 403, 404) },
+        },
+      },
+      async (request) => {
+        const principal = await requireManagementPrincipal(ctx, request);
+        await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'admin');
+        await clearSupportDatabaseRole(ctx, request.params.databaseId, request.params.userId);
+        return { ok: true as const };
+      },
+    );
+
+    app.get(
+      '/support-databases/:databaseId/invitations',
+      {
+        schema: {
+          tags: ['Access'],
+          summary: 'List a support database’s invitations',
+          params: databaseIdParam,
+          response: { 200: z.array(invitationSchema), ...errorsFor(401, 403, 404) },
+        },
+      },
+      async (request) => {
+        const principal = await requireManagementPrincipal(ctx, request);
+        await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'admin');
+        return listInvitations(ctx, { kind: 'supportDatabase', supportDatabaseId: request.params.databaseId });
+      },
+    );
+
+    app.post(
+      '/support-databases/:databaseId/invitations',
+      {
+        schema: {
+          tags: ['Access'],
+          summary: 'Invite someone to one support database',
+          params: databaseIdParam,
+          body: createInvitationBodySchema,
+          response: { 201: invitationWithLinkSchema, ...errorsFor(400, 401, 403, 404) },
+        },
+      },
+      async (request, reply) => {
+        const principal = await requireManagementPrincipal(ctx, request);
+        await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'admin');
+        const created = await createInvitation(
+          ctx,
+          { kind: 'supportDatabase', supportDatabaseId: request.params.databaseId },
+          request.body.role,
+          principal,
+        );
+        return reply.code(201).send({ ...created.invitation, token: created.token, url: invitationUrl(ctx, created.token) });
+      },
+    );
+
+    app.post(
+      '/support-databases/:databaseId/invitations/:invitationId/revoke',
+      {
+        schema: {
+          tags: ['Access'],
+          summary: 'Revoke an unredeemed support-database invitation',
+          params: databaseIdParam.extend({ invitationId: z.string().min(1) }),
+          response: { 200: invitationSchema, ...errorsFor(401, 403, 404, 409) },
+        },
+      },
+      async (request) => {
+        const principal = await requireManagementPrincipal(ctx, request);
+        await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'admin');
+        return revokeInvitation(ctx, request.params.invitationId, { kind: 'supportDatabase', supportDatabaseId: request.params.databaseId });
       },
     );
 

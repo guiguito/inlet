@@ -13,7 +13,12 @@ const consoleLog: Log = { info: (_, message) => console.log(message), warn: (abo
 
 export async function runMigrations(db: Db, log: Log = consoleLog): Promise<void> {
   await upgradeToEmail(db, migrationsFolder, log);
-  await migrate(db, { migrationsFolder, migrationsTable: 'inlet_migrations' });
+  // Two that start at once: the migrator reads what is applied before its transaction, so the second would apply it again.
+  // The lock is held on a connection of its own, and ends with it.
+  await db.transaction(async (lock) => {
+    await lock.execute(sql`select pg_advisory_xact_lock(hashtext('inlet.migrations'))`);
+    await migrate(db, { migrationsFolder, migrationsTable: 'inlet_migrations' });
+  });
   // What `createDb` sets for a connection, for every new one of this role in this database: behind a pooler, which
   // shares them, nothing else reaches them all. Any role may set its own defaults. Written once, and left alone after.
   // A provider that refuses it all the same keeps nothing from starting: without a pooler nothing is lost.

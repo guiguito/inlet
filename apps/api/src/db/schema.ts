@@ -25,11 +25,14 @@ import {
   type StoredAnswers,
 } from '@inlet/shared';
 import { emailDatabases, emailIncidents } from './schema-email.js';
+import { supportDatabases } from './schema-support.js';
 import { cornerRadiusEnum, deliveryStatusEnum, roleEnum, scanStatusEnum, typefaceEnum } from './schema-enums.js';
 
 export * from './schema-enums.js';
 /** Email (Release 10): every table of it. */
 export * from './schema-email.js';
+/** Customer Support (Release 13): every table of it. */
+export * from './schema-support.js';
 
 /**
  * The Inlet schema (PRD section 10).
@@ -505,8 +508,10 @@ export const invitations = pgTable(
     analyticsDatabaseId: text('analytics_database_id').references(() => analyticsDatabases.id, { onDelete: 'cascade' }),
     /** Foundations 10.6: the fifth scope (Release 9). */
     configDatabaseId: text('config_database_id').references(() => configDatabases.id, { onDelete: 'cascade' }),
-    /** Foundations 10.6: the sixth scope (Release 10). Exactly one of the six scope columns is set. */
+    /** Foundations 10.6: the sixth scope (Release 10). */
     emailDatabaseId: text('email_database_id').references(() => emailDatabases.id, { onDelete: 'cascade' }),
+    /** Foundations 10.6: the seventh scope (Release 13). Exactly one of the seven scope columns is set. */
+    supportDatabaseId: text('support_database_id').references(() => supportDatabases.id, { onDelete: 'cascade' }),
     role: roleEnum('role').notNull(),
     createdBy: text('created_by').references(() => users.id, { onDelete: 'set null' }),
     /** Foundations 10.2: the key that created it, when a key did. No foreign key: it outlives the key. */
@@ -604,7 +609,7 @@ export const notificationDeliveries = pgTable(
     resolution: boolean('analytics_resolution').notNull().default(false),
     /** RC-080, FD-006: the source of a `config_*` delivery; it goes with its activity. */
     configActivityId: integer('config_activity_id').references(() => configActivity.id, { onDelete: 'cascade' }),
-    /** The database whose Slack settings render and receive the message; `fdb_`, `cdb_`, `adb_`, `cfg_` or `eml_`. */
+    /** The database whose Slack settings render and receive the message; `fdb_`, `cdb_`, `adb_`, `cfg_`, `eml_` or `sup_`. */
     feedbackDatabaseId: text('feedback_database_id').notNull(),
     status: deliveryStatusEnum('status').notNull().default('pending'),
     attempts: integer('attempts').notNull().default(0),

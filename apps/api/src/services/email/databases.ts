@@ -86,7 +86,7 @@ export function emailKeyLimitMaximums(limits: OperatorLimits): EmailKeyLimits {
   return Object.fromEntries(KEY_LIMITS.map(({ name, max }) => [name, limits[max]])) as EmailKeyLimits;
 }
 
-const invalidField = (path: string, message: string) => apiError('validation_failed', message, [{ path, code: 'invalid', message }]);
+export const invalidField = (path: string, message: string) => apiError('validation_failed', message, [{ path, code: 'invalid', message }]);
 
 /** Stored as `@inlet/shared/email` writes them; a zone or a language that does not exist is refused. */
 function readTimezone(input: string): string {
@@ -97,7 +97,7 @@ function readTimezone(input: string): string {
   }
   return timezone;
 }
-function readLanguage(input: string): string {
+export function readLanguage(input: string): string {
   const language = canonicalLanguage(input);
   if (language === null) throw invalidField('defaultLanguage', `${input} is not a language. Use a code such as en, fr or pt-BR.`);
   return language;
@@ -180,7 +180,7 @@ export function changesEmailSettings(patch: EmailDatabasePatch): boolean {
   return Object.entries(patch).some(([field, value]) => field !== 'name' && value !== undefined);
 }
 
-const personOnly = (what: string) => apiError('insufficient_scope', `Only a signed-in Admin can ${what}. An API key cannot.`);
+export const personOnly = (what: string) => apiError('insufficient_scope', `Only a signed-in Admin can ${what}. An API key cannot.`);
 
 const outOfBounds = (path: string, message: string) => apiError('setting_out_of_bounds', message, [{ path, code: 'setting_out_of_bounds', message }]);
 

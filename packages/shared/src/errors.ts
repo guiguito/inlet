@@ -195,6 +195,37 @@ export const ERROR_STATUS = {
   /** EM-007: names the limit reached. */
   email_limit_reached: 409,
 
+  // --- Customer Support (Release 13, Customer Support PRD section 7.4) -------
+  support_database_not_found: 404,
+  /** The client routes answer this for an unknown database and a foreign one alike. */
+  support_database_inaccessible: 403,
+  /** No such conversation, or none the caller may read: a client is never told that one exists. */
+  conversation_not_found: 404,
+  /** SU-034. */
+  user_token_required: 401,
+  /** FD-036: an altered or expired token, or one of another project. */
+  user_token_invalid: 401,
+  /** An unknown or ended participant secret. */
+  participant_invalid: 401,
+  /** SU-064. */
+  support_blocked: 403,
+  /** SU-037. */
+  message_id_reused: 409,
+  /** SU-082: with the entries since. */
+  conversation_changed: 409,
+  /** SU-017. */
+  merge_refused: 409,
+  /** A reply that nobody can receive. */
+  recipient_unreachable: 409,
+  /** SU-082: taking back a reply after its ten seconds. */
+  reply_already_sent: 409,
+  /** SU-151: the message names the tool that proposes. */
+  key_replies_disabled: 403,
+  /** SU-151. */
+  key_reply_limit: 409,
+  /** SU-005: names the limit reached. */
+  support_limit_reached: 409,
+
   // --- Notifications -------------------------------------------------------
   /**
    * Slack refused a message. The Slack error string travels in the message and the

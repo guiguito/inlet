@@ -15,6 +15,8 @@ import {
   projectCredentials,
   projectMemberships,
   projects,
+  supportDatabaseMemberships,
+  supportDatabases,
   type AnalyticsDatabaseRow,
   type ConfigDatabaseRow,
   type CrashDatabaseRow,
@@ -22,6 +24,7 @@ import {
   type FeedbackDatabaseRow,
   type ProjectCredentialRow,
   type ProjectRow,
+  type SupportDatabaseRow,
 } from '../db/schema.js';
 import { apiError, errors } from '../lib/errors.js';
 import { sha256 } from '../lib/crypto.js';
@@ -508,6 +511,82 @@ export async function listAccessibleEmailDatabaseIds(db: Db, principal: Principa
     .select({ id: emailDatabaseMemberships.emailDatabaseId })
     .from(emailDatabaseMemberships)
     .where(eq(emailDatabaseMemberships.userId, principal.userId));
+  return [...new Set([...viaProject, ...viaDatabase].map((row) => row.id))];
+}
+
+// --- Support databases (Release 13): the seventh scope (Foundations 10.6) ---------------
+//
+// The same questions again, asked of the support tables.
+
+export type SupportDatabaseAccess = { database: SupportDatabaseRow; project: ProjectRow; role: Role };
+
+const supportDatabaseNotFound = () => apiError('support_database_not_found', 'That support database does not exist.');
+
+/** FD-007: project Admin wins, then the support-database assignment, then the project role. */
+export async function supportDatabaseRoleOf(db: Db, principal: Principal, database: SupportDatabaseRow): Promise<Role | null> {
+  const projectRole = await projectRoleOf(db, principal, database.projectId);
+  if (principal.kind === 'credential') return projectRole;
+  if (projectRole === 'admin') return 'admin';
+
+  const rows = await db
+    .select({ role: supportDatabaseMemberships.role })
+    .from(supportDatabaseMemberships)
+    .where(and(eq(supportDatabaseMemberships.supportDatabaseId, database.id), eq(supportDatabaseMemberships.userId, principal.userId)))
+    .limit(1);
+  return effectiveRole(projectRole, rows[0]?.role ?? null);
+}
+
+/** The role column of Customer Support 7.3; what a key may not do whatever its role is the caller's to check. */
+export async function requireSupportDatabase(db: Db, principal: Principal, databaseId: string, required: Role): Promise<SupportDatabaseAccess> {
+  const [found] = await db
+    .select({ database: supportDatabases, project: projects })
+    .from(supportDatabases)
+    .innerJoin(projects, eq(projects.id, supportDatabases.projectId))
+    .where(eq(supportDatabases.id, databaseId))
+    .limit(1);
+  if (!found) throw supportDatabaseNotFound();
+
+  const role = await supportDatabaseRoleOf(db, principal, found.database);
+  if (role === null) throw supportDatabaseNotFound();
+  if (!roleAtLeast(role, required)) {
+    throw errors.forbidden(`This action needs the ${required} role on this support database.`);
+  }
+  return { database: found.database, project: found.project, role };
+}
+
+/**
+ * Customer Support 7.1, 7.4: the client routes take any project credential for a support database
+ * of that credential's project, and answer an unknown or foreign one alike. Who the person is
+ * takes a proof of its own (SU-030).
+ */
+export async function requireClientSupportDatabase(db: Db, credential: ProjectCredentialRow, databaseId: string): Promise<SupportDatabaseRow> {
+  const [database] = await db
+    .select()
+    .from(supportDatabases)
+    .where(and(eq(supportDatabases.id, databaseId), eq(supportDatabases.projectId, credential.projectId)))
+    .limit(1);
+  if (!database) {
+    throw apiError('support_database_inaccessible', 'That support database does not belong to this API key’s project.');
+  }
+  return database;
+}
+
+/** Support databases the principal can at least view, for listing endpoints. */
+export async function listAccessibleSupportDatabaseIds(db: Db, principal: Principal): Promise<string[]> {
+  if (principal.kind === 'credential') {
+    if (principal.credential.type !== 'secret') return [];
+    const rows = await db.select({ id: supportDatabases.id }).from(supportDatabases).where(eq(supportDatabases.projectId, principal.credential.projectId));
+    return rows.map((row) => row.id);
+  }
+  const viaProject = await db
+    .select({ id: supportDatabases.id })
+    .from(supportDatabases)
+    .innerJoin(projectMemberships, eq(projectMemberships.projectId, supportDatabases.projectId))
+    .where(eq(projectMemberships.userId, principal.userId));
+  const viaDatabase = await db
+    .select({ id: supportDatabaseMemberships.supportDatabaseId })
+    .from(supportDatabaseMemberships)
+    .where(eq(supportDatabaseMemberships.userId, principal.userId));
   return [...new Set([...viaProject, ...viaDatabase].map((row) => row.id))];
 }
 

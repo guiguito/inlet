@@ -1,0 +1,131 @@
+import { eq, sql } from 'drizzle-orm';
+import { newId } from '@inlet/shared';
+import type { AppContext } from '../../context.js';
+import { supportDatabases, type SupportDatabaseRow } from '../../db/schema.js';
+import type { OperatorLimits } from '../../env.js';
+import { randomToken } from '../../lib/crypto.js';
+import { apiError, errors } from '../../lib/errors.js';
+import type { Principal } from '../access.js';
+import { actorOf } from '../config-databases.js';
+import { invalidField, personOnly, readLanguage } from '../email/databases.js';
+import { deleteNotificationRows } from '../projects.js';
+import { recordSupportActivity } from './activity.js';
+
+/**
+ * Support databases (SU-001 to SU-005): creation, the settings a read reports and a change checks,
+ * deletion and its impact. PostgreSQL only, and nothing needed from the operator (SU-002).
+ */
+
+const notFound = () => apiError('support_database_not_found', 'That support database does not exist.');
+
+/** SU-019. */
+const AUTO_SOLVE_DAYS = { min: 1, max: 90 };
+
+export const supportRetentionBounds = (limits: OperatorLimits) => ({ min: limits.supportRetentionMonthsMin, max: limits.supportRetentionMonthsMax });
+
+/**
+ * SU-140, FD-032: the retention in force, in months, at the operator's current bounds; null keeps
+ * without limit. Narrowing the bounds rewrites nobody's row.
+ */
+export function effectiveSupportRetention(row: Pick<SupportDatabaseRow, 'retentionMonths'>, limits: OperatorLimits): number | null {
+  const { min, max } = supportRetentionBounds(limits);
+  return row.retentionMonths === null ? null : Math.min(max, Math.max(min, row.retentionMonths));
+}
+
+/** SU-001. The project row is key-share locked, as for the other types, so a creation racing its project's deletion answers 404. */
+export async function createSupportDatabase(
+  ctx: AppContext,
+  input: { projectId: string; name: string; publicName?: string | undefined; defaultLanguage?: string | undefined; principal: Principal },
+): Promise<SupportDatabaseRow> {
+  const defaultLanguage = readLanguage(input.defaultLanguage ?? 'en');
+  return ctx.db.transaction(async (tx) => {
+    const project = await tx.execute(sql`select id from projects where id = ${input.projectId} for key share`);
+    if (project.rows.length === 0) throw errors.projectNotFound();
+    const [database] = await tx
+      .insert(supportDatabases)
+      .values({
+        id: newId('supportDatabase'),
+        projectId: input.projectId,
+        name: input.name,
+        publicName: input.publicName ?? input.name,
+        defaultLanguage,
+        secret: randomToken(),
+        createdBy: actorOf(input.principal).userId,
+      })
+      .returning();
+    return database!;
+  });
+}
+
+export type SupportDatabasePatch = {
+  [K in 'name' | 'publicName' | 'defaultLanguage' | 'userTokensRequired' | 'autoSolveDays' | 'keyReplies' | 'keyReplyName' | 'retentionMonths']?: SupportDatabaseRow[K] | undefined;
+};
+
+/** What needs an Admin of the database or the project (SU-003); a name alone takes a Creator (Foundations 9.6). */
+export function changesSupportSettings(patch: SupportDatabasePatch): boolean {
+  return Object.entries(patch).some(([field, value]) => field !== 'name' && value !== undefined);
+}
+
+/** Recorded by name alone: the activity holds no text (SU-134). */
+const TEXTS = ['publicName', 'keyReplyName'] as const;
+const VALUES = ['defaultLanguage', 'userTokensRequired', 'autoSolveDays', 'retentionMonths'] as const;
+
+/**
+ * SU-003 with the rows of 7.3: the caller has checked the role, this checks what a key may not do
+ * and the bounds. What a request repeats without changing is no change: a key that sends back the
+ * settings it read is refused nothing, and the activity says nothing.
+ */
+export async function updateSupportDatabase(ctx: AppContext, databaseId: string, principal: Principal, patch: SupportDatabasePatch): Promise<SupportDatabaseRow> {
+  const limits = ctx.env.limits;
+  const byKey = principal.kind === 'credential';
+  return ctx.db.transaction(async (tx) => {
+    const [row] = await tx.select().from(supportDatabases).where(eq(supportDatabases.id, databaseId)).for('no key update').limit(1);
+    if (!row) throw notFound();
+    const current = { ...row, retentionMonths: effectiveSupportRetention(row, limits) };
+    const asked = { ...patch, ...(patch.defaultLanguage === undefined ? {} : { defaultLanguage: readLanguage(patch.defaultLanguage) }) };
+    const set = Object.fromEntries(Object.entries(asked).filter(([field, value]) => value !== undefined && value !== current[field as keyof SupportDatabasePatch])) as SupportDatabasePatch;
+    if (Object.keys(set).length === 0) return row;
+
+    if (byKey) {
+      if (set.publicName !== undefined) throw personOnly('change the public name');
+      if (set.keyReplyName !== undefined) throw personOnly('change the name shown on key replies');
+      if (set.keyReplies) throw personOnly('let keys reply to people');
+    }
+    const bounds = supportRetentionBounds(limits);
+    if (typeof set.retentionMonths === 'number' && (set.retentionMonths < bounds.min || set.retentionMonths > bounds.max)) {
+      throw invalidField('retentionMonths', `Conversations are kept from ${bounds.min} to ${bounds.max} months on this deployment, or without limit (null).`);
+    }
+    if (typeof set.autoSolveDays === 'number' && (set.autoSolveDays < AUTO_SOLVE_DAYS.min || set.autoSolveDays > AUTO_SOLVE_DAYS.max)) {
+      throw invalidField('autoSolveDays', `A waiting conversation is solved by itself after ${AUTO_SOLVE_DAYS.min} to ${AUTO_SOLVE_DAYS.max} days, or never (null).`);
+    }
+
+    const values = VALUES.filter((field) => set[field] !== undefined);
+    const changed = [...TEXTS.filter((field) => set[field] !== undefined), ...values];
+    if (changed.length > 0) {
+      const of = (from: SupportDatabasePatch) => Object.fromEntries(values.map((field) => [field, from[field]]));
+      await recordSupportActivity(tx, { databaseId, kind: 'settings_changed', principal, details: { changed, before: of(current), after: of(set) } });
+    }
+    if (set.keyReplies !== undefined) await recordSupportActivity(tx, { databaseId, kind: 'key_replies_changed', principal, details: { keyReplies: set.keyReplies } });
+
+    const [updated] = await tx.update(supportDatabases).set({ ...set, updatedAt: new Date() }).where(eq(supportDatabases.id, databaseId)).returning();
+    return updated!;
+  });
+}
+
+export const SUPPORT_DELETION_NOTICE =
+  'Deleting removes the conversations with their entries, attachments and participants, the tags, saved replies and blocks, the memberships, invitations and notification settings. People can no longer read their conversations in the application. The export contains no attachment: download those you need first.';
+
+/** SU-004, FD-008. Nothing writes conversations or attachments yet: each figure is counted once its table exists. */
+export function supportDeletionImpact() {
+  return { conversations: 0, waitingForTeam: 0, attachments: 0, notice: SUPPORT_DELETION_NOTICE };
+}
+
+/** SU-004: the row takes everything with it by cascade but the notification rows. */
+export async function deleteSupportDatabase(ctx: AppContext, database: SupportDatabaseRow, confirm: string): Promise<void> {
+  if (confirm.trim() !== database.name) throw apiError('confirmation_mismatch', 'Repeat the exact name of the support database as `confirm` to delete it.');
+  await ctx.db.transaction(async (tx) => {
+    await deleteNotificationRows(tx, sql`select ${database.id}`);
+    const deleted = await tx.delete(supportDatabases).where(eq(supportDatabases.id, database.id)).returning({ id: supportDatabases.id });
+    if (!deleted[0]) throw notFound();
+  });
+}

@@ -6739,15 +6739,16 @@ in order. `email-schema.test.ts` keeps the hot reads on their index. The log's f
 stream have partial indexes of the values that can be rare: looking for a failed message where none failed
 would otherwise read every message.
 
-**`email_message_events` is partitioned on the time Inlet recorded the event**, not the provider's. A late or
-badly dated event then falls in the current month, and is not dropped with an old one. A month is created as
-a table, filled with what the default partition caught, and attached: `CREATE TABLE … PARTITION OF` fails
+**`email_message_events` is partitioned on the time Inlet recorded the event**, not the provider's. A late
+or badly dated event then falls in the current month, and is not dropped with an old one. A month is created
+as a table, filled with what the default partition caught, and attached: `CREATE TABLE … PARTITION OF` fails
 when the default partition holds a row of that month. That partition is locked first, or an event being
 written there meanwhile would make attaching fail. drizzle-kit cannot say `PARTITION BY`, so
-`npm run db:generate` regenerates the baseline whole and rewrites one statement, and fails if it does not
-find it. When the schema has not changed it puts the previous files back, because the migrator goes by the
-time in the journal and would run the same baseline again on a database that has it. Rejected: a second migration, which 35.2 rules out, and a hand-edited baseline, which the next
-generation would undo.
+`npm run db:generate` regenerated the baseline whole and rewrote one statement, and failed if it did not find it
+(replaced by 38.1). When the schema had not changed it put the previous files back, because the migrator
+goes by the time in the journal and would have run the same baseline again on a database that has it.
+Rejected: a second migration, which 35.2 rules out, and a hand-edited baseline, which the next generation
+would undo.
 
 **Counters are rows of one dimension**, with a column for each outcome: the total of a sending, and the same
 messages by language, recipient domain, sending domain, link or label. Rejected: a row for each combination,
@@ -8034,8 +8035,25 @@ Release 13 adds `0001_support.sql`.
 - **No down migration.** A change only adds, as in 37.20, so going back is starting the older image. The migrator
   ignores a database that holds more than its files.
 - The migrator runs what is newer than the last one recorded, by the date in the journal: a test keeps them in order.
+- **One start at a time migrates**, under an advisory lock. The migrator reads what is applied before it opens its
+  transaction, so of two that start at once the second applied the same file again and failed.
 - The rewrite that partitioned `email_message_events` at generation (`db/baseline.ts`) is deleted. It worked on a
   whole baseline, which is no longer generated.
 
 This is for PostgreSQL. ClickHouse keeps one hand-written baseline, edited in place (35.2); Release 13 does not
 touch it.
+
+### 38.2 The support database
+
+- **Its deletion asks for the exact name over HTTP too**, in the body, and answers `confirmation_mismatch` otherwise,
+  as Customer Support 7.4 lists. The other types leave that to the interface and MCP; they are not changed.
+- **A setting out of its bounds is `validation_failed`**, naming the field, and not `setting_out_of_bounds`, which 7.4
+  does not list.
+- **What a request repeats is no change**, as for Email: a key that sends back the public name it read is refused
+  nothing.
+- **The activity names a changed text and does not quote it** (SU-134): the public name and the name on key replies
+  are listed under `changed`, and the other settings also have their value before and after.
+- **Creation takes a public name and a language.** They cannot be left to a later change: a Creator may create, and
+  only an Admin may change them. A key may give the public name then, since `name` would become it anyway.
+- **The secret is a column in clear**, as Email's signing secret, and not one of FD-035's: losing the operator's key
+  must break nothing that was already sent to people.

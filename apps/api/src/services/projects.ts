@@ -142,6 +142,7 @@ export async function deleteProject(
       union all select id from analytics_databases where project_id = ${projectId}
       union all select id from config_databases where project_id = ${projectId}
       union all select id from email_databases where project_id = ${projectId}
+      union all select id from support_databases where project_id = ${projectId}
     `);
     // UX Analytics AN-004, FD-005: the project's analytics databases leave rows in the event
     // store and the key-scoped tables, which the removal worker deletes from these records.
@@ -297,7 +298,7 @@ export async function deleteFeedbackDatabase(
 
 /**
  * Slack settings and queued deliveries are keyed on a database ID of any type
- * (`fdb_`, `cdb_`, `adb_`, `cfg_` or `eml_`) and so carry no foreign key since Release 6; they are removed here,
+ * (`fdb_`, `cdb_`, `adb_`, `cfg_`, `eml_` or `sup_`) and so carry no foreign key since Release 6; they are removed here,
  * in the deleting transaction, instead of by cascade. `databaseIds` is a subquery
  * yielding the IDs about to disappear.
  */

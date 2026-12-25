@@ -47,6 +47,16 @@ export const ID_PREFIXES = {
   emailIncident: 'inc',
   webhookEndpoint: 'whk',
   webhookDelivery: 'whd',
+  // --- Customer Support (Release 13, Customer Support PRD section 9.3) ---
+  supportDatabase: 'sup',
+  conversation: 'cnv',
+  conversationEntry: 'ent',
+  conversationParticipant: 'prt',
+  supportDevice: 'dev',
+  supportAttachment: 'sat',
+  supportTag: 'tag',
+  savedReply: 'srp',
+  supportBlock: 'blk',
 } as const;
 
 export type IdKind = keyof typeof ID_PREFIXES;

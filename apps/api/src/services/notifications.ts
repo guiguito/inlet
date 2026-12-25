@@ -752,9 +752,11 @@ export async function sendTestMessage(
 
   // Foundations §23: an analytics database announces data-health incidents only, so its test
   // is one of those, with example figures, rather than the feedback sample; a config
-  // database's is a sample publish, an email database's says what it will announce.
+  // database's is a sample publish, an email or a support database's says what it will announce.
   const message = databaseId.startsWith('eml_')
-    ? emailTestMessage(ctx, databaseId, databaseName, settings)
+    ? plainTestMessage(ctx, `email-databases/${databaseId}`, databaseName, settings, 'messages arrive here when a mail connection, a domain or a webhook needs attention, or a key nears its daily limit. Never for one message or one contact.')
+    : databaseId.startsWith('sup_')
+    ? plainTestMessage(ctx, `support-databases/${databaseId}`, databaseName, settings, 'messages about its conversations arrive here.')
     : databaseId.startsWith('cfg_')
     ? configTestMessage(ctx, databaseId, databaseName, settings)
     : databaseId.startsWith('adb_')
@@ -812,12 +814,12 @@ function configTestMessage(ctx: AppContext, databaseId: string, databaseName: st
   });
 }
 
-/** Email EM-121, EM-122: what the real messages will be about, with no address and no figure. */
-function emailTestMessage(ctx: AppContext, databaseId: string, databaseName: string, settings: SlackNotificationRow): SlackMessage {
+/** Email EM-121, EM-122, and support databases: what the real messages will be about, with no address and no figure. */
+function plainTestMessage(ctx: AppContext, path: string, databaseName: string, settings: SlackNotificationRow, about: string): SlackMessage {
   const name = escapeSlackText(databaseName);
   const heading = settings.messageTitle?.trim() || `Test message from Inlet · ${name}`;
-  const url = `${ctx.env.INLET_PUBLIC_URL.replace(/\/$/, '')}/email-databases/${databaseId}`;
-  const text = `*${heading}*\n${name}: messages arrive here when a mail connection, a domain or a webhook needs attention, or a key nears its daily limit. Never for one message or one contact.\n<${url}|Open in Inlet>`;
+  const url = `${ctx.env.INLET_PUBLIC_URL.replace(/\/$/, '')}/${path}`;
+  const text = `*${heading}*\n${name}: ${about}\n<${url}|Open in Inlet>`;
   return {
     text: heading,
     blocks: [{ type: 'section', text: { type: 'mrkdwn', text } }],

@@ -197,3 +197,19 @@ describe('the email operator limits', () => {
     expect(parseOperatorLimits({ INLET_EMAIL_CONTENT_DAYS_DEFAULT: '30', INLET_EMAIL_MESSAGE_MONTHS_DEFAULT: '1' }).emailContentDaysDefault).toBe(30);
   });
 });
+
+describe('support operator limits (FD-032, SU-005, SU-140)', () => {
+  it('has the documented defaults, and refuses a value outside its hard limits or bounds that cross', () => {
+    expect(parseOperatorLimits({})).toMatchObject({
+      supportConversationsMax: 1_000_000,
+      supportEntriesMax: 2_000,
+      supportTagsMax: 200,
+      supportSavedRepliesMax: 500,
+      supportBlocksMax: 1_000,
+      supportRetentionMonthsMin: 1,
+      supportRetentionMonthsMax: 120,
+    });
+    expect(() => parseOperatorLimits({ INLET_SUPPORT_TAGS_MAX: '9' })).toThrow(/INLET_SUPPORT_TAGS_MAX: must be an integer from 10 to 2000/);
+    expect(() => parseOperatorLimits({ INLET_SUPPORT_RETENTION_MONTHS_MIN: '12', INLET_SUPPORT_RETENTION_MONTHS_MAX: '6' })).toThrow(/INLET_SUPPORT_RETENTION_MONTHS_\*: MIN ≤ MAX/);
+  });
+});

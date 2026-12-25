@@ -70,11 +70,12 @@ import { emailProviderEventRoutes } from './routes/email/provider-events.js';
 import { emailWebhookRoutes } from './routes/email/webhooks.js';
 import { emailReportRoutes } from './routes/email/reports.js';
 import { emailDeliverabilityRoutes } from './routes/email/deliverability.js';
+import { supportDatabaseRoutes } from './routes/support/databases.js';
 import { publicEmailRoutes } from './public-email/routes.js';
 import { linkDomainAnswerRoute, onlyLinksOnLinkDomains } from './public-email/link-domain.js';
 import { LINK_PATHS } from './services/email/link-domain.js';
 import { erasureRoutes } from './routes/erasures.js';
-import { requireAnalyticsDatabase, requireConfigDatabase, requireCrashDatabase, requireEmailDatabase } from './services/access.js';
+import { requireAnalyticsDatabase, requireConfigDatabase, requireCrashDatabase, requireEmailDatabase, requireSupportDatabase } from './services/access.js';
 import { heldDatabases } from './services/email/hold.js';
 import { mcpRoutes } from './routes/mcp.js';
 import { projectRoutes } from './routes/projects.js';
@@ -250,6 +251,16 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
           return { name: database.name };
         }),
         { prefix: '/email-databases' },
+      );
+      // Customer Support, Release 13: support databases (SU-001 to SU-005).
+      await v1.register(supportDatabaseRoutes(ctx));
+      // And a sixth time for support databases (Customer Support 6.10).
+      await v1.register(
+        slackNotificationRoutes(ctx, async (principal, databaseId) => {
+          const { database } = await requireSupportDatabase(ctx.db, principal, databaseId, 'creator');
+          return { name: database.name };
+        }),
+        { prefix: '/support-databases' },
       );
     },
     { prefix: '/v1' },
