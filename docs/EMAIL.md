@@ -888,7 +888,7 @@ curl -s -X POST "$API/sendings/cmp_…/release" -H "$AUTH" -H "$JSON" -d '{"perc
 - **You may release it now, or hold it** (`/hold`), which stops nothing that was released. A wave you release waits for no news: look at `guard` and `news` first.
 - **Edit the plan at any time**: wave 3 takes step 3 of the plan as it is when it leaves.
 
-### The guard
+### The guard on a campaign
 
 It watches each campaign, and pauses it when at least 10 messages and more than 2% of those accepted bounced for good, or at least 5 and more than 0.1% of those delivered were reported as spam. The limits are those of the email database, or the campaign's own `guard`, which may only be
 stricter. `paused.figures` says which was passed, by how much, and names up to three domains and three imports whose own share passes the limit.

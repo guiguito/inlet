@@ -138,7 +138,7 @@ describe('sendings against a model', () => {
     };
     const byPerson: [number, (id: string) => Promise<unknown>][] = [
       [3, (id) => confirming(id, (n) => c.act(id, 'send', { confirmRecipientCount: n }))],
-      [3, (id) => confirming(id, (n) => c.ask('PUT', `/sendings/${id}/schedule`, { ...soon(), confirmRecipientCount: n }))],
+      [6, (id) => confirming(id, (n) => c.ask('PUT', `/sendings/${id}/schedule`, { ...soon(), confirmRecipientCount: n }))],
       [1, (id) => told(c.ask('DELETE', `/sendings/${id}/schedule`))],
       [1, (id) => confirming(id, (n) => c.act(id, 'update-scheduled', { confirmRecipientCount: n }))],
       [3, (id) => confirming(id, (n) => c.act(id, 'confirm', { confirmRecipientCount: n }))],
@@ -206,14 +206,14 @@ describe('sendings against a model', () => {
         const bad = pick([0, 0.1, 0.9]);
         await provider.happens(...rows.map(({ id }) => (taken.some((one) => one.id === id) ? (chance(bad) ? provider.event('bounced', id, { bounceClass: 'hard' }) : chance(bad / 2) ? provider.event('complained', id) : provider.event('delivered', id)) : provider.event('informational', id))));
       }],
-      [1, () => join(pick([1, 15]))],
+      [2, () => join(pick([1, 15]))],
       [1, async () => {
         const [someone] = await h.ctx.db.select({ id: emailContacts.id }).from(emailContacts).orderBy(sql`md5(id || ${String(below(1_000))})`).limit(1);
         if (chance(0.5)) await c.ask('DELETE', `/contacts/${someone!.id}`);
         else await c.ask('POST', `/lists/${c.listId}/subscriptions`, { contactId: someone!.id, state: 'unsubscribed' });
       }],
     ];
-    for (let step = 0; step < 30; step += 1) await weighted(acts)();
+    for (let step = 0; step < 50; step += 1) await weighted(acts)();
 
     // --- Nobody holds anything any more, and the provider is well ---
     const states = async () => h.ctx.db.select().from(emailSendings).orderBy(emailSendings.id);

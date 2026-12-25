@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { newId } from '@inlet/shared';
 import { emailActivity, emailConsentRecords, emailMessages, emailRecipients, emailSendBatches, emailSendings } from '../../src/db/schema.js';
+import { retryFailures } from '../../src/services/email/follow-ups.js';
 import { runEmailRetention } from '../../src/services/email/retention.js';
 import { drainSendings } from '../../src/services/email/sending-runner.js';
 import { stageMessages } from '../../src/services/email/staging.js';
@@ -11,8 +12,9 @@ import { campaigns, type Campaigns } from '../setup/campaigns.js';
 import { TEST_ENCRYPTION_KEYS } from '../setup/config.js';
 import { BATCHES_WITH_KEYS, every, installFakeProvider, type FakeProvider } from '../setup/fake-provider.js';
 import { createHarness, type Harness } from '../setup/harness.js';
+import { interrupted } from '../setup/interrupted.js';
 import { fakeEvents } from '../setup/mail-events.js';
-import { countersAndTruth, deliver, messagesOf, stateCounts } from '../setup/mail.js';
+import { countersAndTruth, databaseRow, deliver, messagesOf, stateCounts } from '../setup/mail.js';
 import { addPeople, sendingRow } from '../setup/sendings.js';
 
 /** What a sending left, reached by another (EM-218), and what failed, sent again in place (EM-226): nobody twice, unless a person said so. */
@@ -367,6 +369,25 @@ describe('follow-ups and retries', () => {
       await c.leave();
       expect(got()).toHaveLength(6);
       expect(new Set(got()).size).toBe(6);
+    });
+
+    it('sent again and unknown again since another person read it, it does not go a third time for them', async () => {
+      await people(2);
+      fake.answer = (call) => {
+        fake.accept(call);
+        return every(call.messages, { outcome: 'unknown', diagnostic: 'Lost' });
+      };
+      const id = await started(2, { plan: byHand(50) });
+      await release(id, 1);
+      const twice = { mayReceiveTwice: true, confirmRecipientCount: 1 };
+      const other = interrupted(h.ctx, 1, async () => {
+        expect((await retry(id, twice)).json().retried.queued).toBe(1);
+        await deliver(h.ctx);
+      });
+      const principal = { kind: 'user', userId: (await h.ctx.db.execute<{ id: string }>(sql`select id from users limit 1`)).rows[0]!.id } as never;
+      const { retried } = await retryFailures(other.ctx, await databaseRow(h.ctx, c.id), principal, id, { unknown: true, confirmRecipientCount: 1 });
+      await c.leave();
+      expect([retried.queued, got().length]).toEqual([0, 2]);
     });
 
     it('has a day of attempts of its own, and whoever left the list meanwhile is skipped', async () => {

@@ -294,7 +294,6 @@ export class SendingRunner {
     await this.ctx.db.transaction(async (tx) => {
       await lockEmailDatabase(tx, sending.emailDatabaseId);
       const now = await findSending(tx, sending.emailDatabaseId, sending.id, true);
-      if (now.state !== 'sending' || now.releasedPlace !== sending.releasedPlace) return;
       const due = await this.due(tx, now, true);
       if (due === null) return;
       if ('silent' in due) await holdSending(tx, now, 'events_missing', due.silent);

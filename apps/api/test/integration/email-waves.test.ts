@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { and, eq, sql } from 'drizzle-orm';
-import { emailActivity, emailMessages, emailSendings, emailWarmups, emailWaves } from '../../src/db/schema.js';
+import { emailActivity, emailDatabases, emailMessages, emailSendings, emailWarmups, emailWaves } from '../../src/db/schema.js';
+import { release } from '../../src/services/email/sending-acts.js';
 import { drainSendings } from '../../src/services/email/sending-runner.js';
 import { handedOver } from '../../src/services/email/waves.js';
 import { rollWarmups } from '../../src/services/email/warmups.js';
@@ -279,6 +280,17 @@ describe('waves', () => {
       await c.leave();
       expect(await wavesOf(id)).toEqual([5]);
       once(5);
+    });
+
+    it('somebody releases between what another read and their release: theirs is refused, with no number of the wave given', async () => {
+      await people(20);
+      const id = await started(20, { plan: byHand });
+      const principal = { kind: 'user', userId: (await h.ctx.db.execute<{ id: string }>(sql`select id from users limit 1`)).rows[0]!.id } as never;
+      const other = interrupted(h.ctx, 1, () => c.ok('POST', `/sendings/${id}/release`, { people: 5, confirmRecipientCount: 5 }));
+      const [database] = await h.ctx.db.select().from(emailDatabases).where(eq(emailDatabases.id, c.id));
+      await expect(release(other.ctx, database!, principal, id, { people: 5, confirmRecipientCount: 5 })).rejects.toMatchObject({ code: 'sending_state_conflict' });
+      await c.leave();
+      expect(await wavesOf(id)).toEqual([5]);
     });
 
     it('a person releases before any transaction of a runner that does the same: one wave, whoever is first', async () => {
