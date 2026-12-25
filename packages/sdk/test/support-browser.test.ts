@@ -41,7 +41,11 @@ class Origin {
   full = false;
   constructor(readonly lag = 0) {}
 
-  /** `page`: where the changes of the other tabs are told, as the `storage` event. */
+  private readonly mapOf = new Map<Storage, Map<string, string>>();
+  /** Where the changes of the other tabs are told, as the `storage` event. */
+  tell(storage: Storage, page: Page) {
+    this.views.set(this.mapOf.get(storage)!, page);
+  }
   storage(page?: Page): Storage {
     const mine = new Map(this.disk);
     this.views.set(mine, page);
@@ -59,7 +63,7 @@ class Origin {
         this.lag ? setTimeout(tell, this.lag) : tell();
       }
     };
-    return {
+    const storage = {
       get length() {
         return mine.size;
       },
@@ -73,6 +77,8 @@ class Origin {
       removeItem: (key: string) => void (mine.has(key) && write(key, (map) => map.delete(key))),
       clear: () => write(null, (map) => map.clear()),
     };
+    this.mapOf.set(storage, mine);
+    return storage;
   }
   channel = (name: string) => {
     const self = {
@@ -138,6 +144,43 @@ function open(origin: Origin, more: Partial<SupportInitOptions> = {}, deps: Part
   tabs.push(client);
   return Object.assign(client, { page });
 }
+/** A tab that can be stopped, as a phone does with the page that was just left: it answers nobody, and hears of no answer. */
+function suspendable(origin: Origin, more: Partial<SupportInitOptions> = {}, deps: Partial<Deps> = {}) {
+  let awake: Promise<void> | null = null;
+  let wake = () => {};
+  const channel = (name: string) => {
+    const real = origin.channel(name);
+    return { postMessage: real.postMessage, close: real.close, set onmessage(hear: (event: { data: unknown }) => void) { real.onmessage = (event) => void (awake || hear(event)); } };
+  };
+  const stops: typeof fetch = async (...request) => {
+    await awake;
+    try {
+      return await slow(...request);
+    } finally {
+      await awake;
+    }
+  };
+  // How often it looks in the store.
+  let reads = 0;
+  const local = origin.storage();
+  const { getItem } = local;
+  local.getItem = (key) => ((reads += 1), getItem(key));
+  const client = open(origin, { fetch: stops, ...more }, { channel, localStorage: local, ...deps });
+  origin.tell(local, client.page);
+  return Object.assign(client, {
+    reads: () => reads,
+    suspend: () => {
+      awake ??= new Promise((resolve) => (wake = resolve));
+    },
+    wake: () => {
+      awake = null;
+      wake();
+      client.page.fire('visibilitychange');
+    },
+    isSuspended: () => awake !== null,
+  });
+}
+
 const subjects = (client: SupportClient) => client.getSnapshot().conversations.map((c) => c.subject).toSorted();
 const reads = (id: string) => inlet.asked('GET', `/conversations/${id}`).length;
 
@@ -182,7 +225,8 @@ describe('several tabs that write', () => {
     open(origin);
     await settle();
     expect(inlet.conversations.map((c) => c.entries.map((e) => e.text)).toSorted()).toEqual([['a1', 'a2', 'a3'], ['b1', 'b2']]);
-    expect([...origin.disk.keys()].filter((key) => key.includes('queue'))).toEqual([]);
+    expect([...origin.disk].filter(([key, value]) => key.includes('queue') && !JSON.parse(value).left)).toEqual([]);
+    expect(JSON.stringify([...origin.disk])).not.toContain('"text":"a');
   });
 
   it('a tab does not store again what another has sent meanwhile', () => {
@@ -207,6 +251,27 @@ describe('several tabs that write', () => {
     expect(JSON.stringify([...origin.disk])).toContain('secret words');
     await tabA.forget();
     expect(JSON.stringify([...origin.disk])).not.toContain('secret words');
+  });
+
+  it('a store that cannot be read for a moment is not taken for an empty one', async () => {
+    const origin = new Origin();
+    const local = origin.storage();
+    const { getItem } = local;
+    inlet.offline = true;
+    const client = open(origin, {}, { localStorage: local });
+    client.openConversation({ text: 'Hello' });
+    await settle();
+    local.getItem = () => {
+      throw new DOMException('no', 'InvalidStateError');
+    };
+    client.page.fire('visibilitychange');
+    await settle();
+    local.getItem = getItem;
+    inlet.offline = false;
+    client.page.fire('online');
+    await settle();
+    expect(subjects(client)).toEqual(['Hello']);
+    expect(inlet.conversations).toHaveLength(1);
   });
 
   it('goes on without the lock when none can be had, and does the work once', async () => {
@@ -235,7 +300,8 @@ describe('several tabs that write', () => {
 });
 
 describe('several tabs, and a message that waits', () => {
-  const waiting = (origin: Origin) => [...origin.disk].filter(([key]) => key.includes('queue'));
+  /** Without what only says which conversation a key became. */
+  const waiting = (origin: Origin) => [...origin.disk].filter(([key, value]) => key.includes('queue') && !JSON.parse(value).left);
   const shot = () => new File([new Uint8Array([1])], 'a.png', { type: 'image/png' });
   /** Requests on this path take that long. */
   const slowly = (path: string, ms: number) => {
@@ -318,6 +384,183 @@ describe('several tabs, and a message that waits', () => {
     await done(later.refresh());
     await settle(5_000);
     expect(subjects(later)).toEqual(['Hello']);
+  });
+
+  const arrived = () => inlet.conversations.map((c) => c.entries.map((entry) => [entry.text, entry.attachments.length]));
+
+  it('an image that waits offline in a tab that is suspended is not lost to the tab that opens', async () => {
+    const origin = new Origin();
+    const a = suspendable(origin);
+    await settle();
+    inlet.offline = true;
+    a.openConversation({ text: 'Look', images: [shot()] });
+    await settle();
+    a.suspend();
+    const c = open(origin);
+    await settle();
+    expect(failed(c)).toMatchObject([{ text: 'Look', reason: 'images-lost' }]);
+    c.page.fire('visibilitychange');
+    await settle();
+    expect(failed(c)).toHaveLength(1);
+    inlet.offline = false;
+    a.wake();
+    await settle(5_000);
+    expect(arrived()).toEqual([[['Look', 1]]]);
+    expect(failed(c)).toEqual([]);
+    expect(waiting(origin)).toEqual([]);
+  });
+
+  it('and is not shown as failed any more once its tab answers again, offline still', async () => {
+    const origin = new Origin();
+    const a = suspendable(origin);
+    await settle();
+    inlet.offline = true;
+    a.openConversation({ text: 'Look', images: [shot()] });
+    await settle();
+    a.suspend();
+    const c = open(origin);
+    await settle();
+    expect(failed(c)).toHaveLength(1);
+    a.wake();
+    c.page.fire('visibilitychange');
+    await settle();
+    expect(failed(c)).toEqual([]);
+    expect(a.getSnapshot().conversations).toHaveLength(1);
+  });
+
+  it('what another tab has now is waited for in peace, and taken back when that tab is gone and somebody writes', async () => {
+    const origin = new Origin();
+    inlet.offline = true;
+    const a = suspendable(origin);
+    const shown = a.openConversation({ text: 'Hello' });
+    await settle();
+    a.suspend();
+    const c = suspendable(origin);
+    await settle();
+    a.wake();
+    await settle();
+    c.suspend();
+    inlet.offline = false;
+    await settle(20_000);
+    const before = a.reads();
+    await settle(20_000);
+    expect(a.reads() - before).toBeLessThan(100);
+    expect(arrived()).toEqual([]);
+    c.close();
+    shown.send({ text: 'More' });
+    await settle(20_000);
+    expect(arrived()).toEqual([[['Hello', 0], ['More', 0]]]);
+  });
+
+  it('nor one whose upload was under way', async () => {
+    const origin = new Origin();
+    slowly('/uploads', 5_000);
+    const a = suspendable(origin);
+    a.openConversation({ text: 'Look', images: [shot()] });
+    await settle(500);
+    a.suspend();
+    const c = open(origin);
+    await settle(2_000);
+    expect(failed(c)).toHaveLength(1);
+    a.wake();
+    await settle(5_000);
+    expect(arrived()).toEqual([[['Look', 1]]]);
+    expect(failed(c)).toEqual([]);
+  });
+
+  it('one whose tab never comes back stays failed in each tab, until it is discarded in one or seven days have passed', async () => {
+    const origin = new Origin();
+    inlet.offline = true;
+    for (const text of ['one', 'two']) {
+      const a = open(origin);
+      a.openConversation({ text, images: [shot()] });
+      await settle();
+      a.close();
+    }
+    const [c, d] = [open(origin), open(origin)];
+    await settle();
+    for (const client of [c, d]) expect(failed(client).map(({ text }) => text).toSorted()).toEqual(['one', 'two']);
+    const one = c.getSnapshot().conversations.find(({ subject }) => subject === 'one')!;
+    const conversation = c.conversation(one.id);
+    conversation.discard((conversation.getSnapshot().entries[0] as { messageId: string }).messageId);
+    await settle();
+    for (const client of [c, d]) expect(failed(client).map(({ text }) => text)).toEqual(['two']);
+    vi.setSystemTime(Date.now() + 8 * 86_400_000);
+    const later = open(origin);
+    await settle();
+    expect(failed(later)).toEqual([]);
+    expect(waiting(origin)).toEqual([]);
+  });
+
+  it('a conversation that is shown follows its message when another tab sends it', async () => {
+    for (const sentFirst of [true, false]) {
+      inlet = new FakeSupport();
+      const origin = new Origin();
+      inlet.offline = true;
+      const a = suspendable(origin);
+      const shown = a.openConversation({ text: 'Hello' });
+      shown.subscribe(() => {});
+      await settle();
+      a.suspend();
+      const c = open(origin);
+      await settle();
+      if (sentFirst) {
+        inlet.offline = false;
+        c.page.fire('online');
+        await settle(3_000);
+      }
+      a.wake();
+      await settle();
+      expect(shown.getSnapshot().entries.map(({ text }) => text), String(sentFirst)).toEqual(['Hello']);
+      shown.send({ text: 'More' });
+      await settle();
+      inlet.offline = false;
+      for (const { page } of [c, a]) page.fire('online');
+      await settle(10_000);
+      expect(arrived(), String(sentFirst)).toEqual([[['Hello', 0], ['More', 0]]]);
+      expect(shown.getSnapshot().entries.map(({ text, status }) => [text, status])).toEqual([['Hello', 'sent'], ['More', 'sent']]);
+      for (const tab of tabs.splice(0)) tab.close();
+    }
+  });
+
+  it('what is written elsewhere under a message whose image waits opens the one conversation', async () => {
+    const origin = new Origin();
+    const a = suspendable(origin);
+    await settle();
+    inlet.offline = true;
+    const shown = a.openConversation({ text: 'Look', images: [shot()] });
+    shown.subscribe(() => {});
+    await settle();
+    a.suspend();
+    const c = open(origin);
+    await settle();
+    inlet.offline = false;
+    c.conversation(c.getSnapshot().conversations[0]!.id).send({ text: 'Do you see it?' });
+    await settle(3_000);
+    a.wake();
+    await settle(5_000);
+    expect(arrived()).toEqual([[['Do you see it?', 0], ['Look', 1]]]);
+    expect(shown.getSnapshot().entries).toHaveLength(2);
+  });
+
+  it('a client closed while it asks whether another tab lives fails nowhere (SU-168)', async () => {
+    const origin = new Origin();
+    inlet.offline = true;
+    const a = open(origin);
+    a.openConversation({ text: 'Hello' });
+    await settle();
+    const rejections: unknown[] = [];
+    const hear = (reason: unknown) => rejections.push(reason);
+    process.on('unhandledRejection', hear);
+    try {
+      open(origin).close();
+      await settle();
+      vi.useRealTimers();
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(rejections).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', hear);
+    }
   });
 
   it('one of a tab that does not answer is taken over, and that tab leaves it when it comes back', async () => {
@@ -411,15 +654,28 @@ describe('random stories of several tabs', () => {
       inlet.limits.open = inlet.limits.message = inlet.limits.read = [10_000, 1_000];
       const origin = new Origin(pick([0, 5]));
       const withLocks = roll() < 0.5;
-      const go = () => open(origin, {}, withLocks ? {} : { locks: null });
+      const go = () => suspendable(origin, {}, withLocks ? {} : { locks: null });
       let here = [go()];
       const wrote: string[] = [];
+      /** Each beside one that was shown in its conversation. */
+      const together: [string, string][] = [];
+      const withImage = new Map<string, SupportClient>();
+      /** The tab that has their image was closed: they may have left before. */
+      const lost = new Set<string>();
       const write = (client: SupportClient) => {
         const text = `m${wrote.length}`;
         const mine = client.getSnapshot().conversations;
+        const images = roll() < 0.3 ? [new File([new Uint8Array([1])], `${text}.png`, { type: 'image/png' })] : [];
         wrote.push(text);
-        if (mine.length > 0 && roll() < 0.6) client.conversation(pick(mine).id).send({ text });
-        else client.openConversation({ text });
+        if (images.length > 0) withImage.set(text, client);
+        if (mine.length > 0 && roll() < 0.6) {
+          const c = client.conversation(pick(mine).id);
+          const shown = c.getSnapshot().entries[0];
+          // When the first waits with its image in one tab, another opens the conversation with the next, and both may at the same moment.
+          if (shown && (shown.status === 'sent' || shown.images.length === 0)) together.push([shown.text, text]);
+          for (const image of images) c.addImage(image);
+          c.send({ text });
+        } else client.openConversation({ text, images });
       };
       // Without locks, two that begin together are the exception that the README names.
       write(here[0]!);
@@ -431,25 +687,35 @@ describe('random stories of several tabs', () => {
         else if (act < 0.6 && here.length > 1) {
           const gone = pick(here);
           here = here.filter((one) => one !== gone);
+          for (const [text, by] of withImage) if (by === gone) lost.add(text);
           gone.close();
+          // A page that is closed keeps no lock and no request, whatever it was doing.
+          gone.wake();
         } else if (act < 0.7) inlet.offline = !inlet.offline;
         else if (act < 0.8) inlet.loseAnswers += 1;
         else if (act < 0.9) pick(here).page.show(roll() < 0.5);
+        else if (act < 0.95) pick(here).suspend();
+        else pick(here).wake();
         await settle(pick([0, 1, 40, 400, 3_000]));
       }
       inlet.offline = false;
       inlet.loseAnswers = 0;
-      for (const { page } of here) page.show(true);
+      for (const client of here) {
+        client.wake();
+        client.page.show(true);
+      }
       await minutes(12);
       for (const { page } of here) page.fire('online');
       await minutes(2);
-      const arrived = inlet.conversations.flatMap((c) => c.entries.map((entry) => entry.text));
-      expect(arrived.toSorted(), `seed ${seed}`).toEqual(wrote.toSorted());
-      expect([...origin.disk.keys()].filter((key) => key.includes('queue')), `seed ${seed}`).toEqual([]);
+      const arrived = new Map(inlet.conversations.flatMap((c) => c.entries.map((entry) => [entry.text, c.id] as const)));
+      expect(inlet.conversations.flatMap((c) => c.entries), `seed ${seed}: once`).toHaveLength(arrived.size);
+      expect(wrote.filter((text) => !arrived.has(text) && !lost.has(text)), `seed ${seed}: lost`).toEqual([]);
+      for (const [one, two] of together) if (arrived.has(one) && arrived.has(two)) expect([one, two, arrived.get(two)], `seed ${seed}`).toEqual([one, two, arrived.get(one)]);
+      expect([...origin.disk].filter(([key, value]) => key.includes('queue') && !JSON.parse(value).left && !lost.has(JSON.parse(value).body.text)), `seed ${seed}`).toEqual([]);
       // All of them can be read, also where a lost answer had the server make a second device.
       for (const client of here) {
         await done(client.refresh());
-        expect(client.getSnapshot().conversations, `seed ${seed}`).toHaveLength(inlet.conversations.length);
+        expect(client.getSnapshot().conversations.filter(({ number }) => number > 0), `seed ${seed}`).toHaveLength(inlet.conversations.length);
       }
       for (const tab of tabs.splice(0)) tab.close();
     }
@@ -605,6 +871,40 @@ describe('several tabs that read', () => {
     }
     expect(tried).toBeLessThanOrEqual(2);
     before = inlet.requests.length;
+  });
+
+  it('pauses after a read that took all its time, whether it failed or not', async () => {
+    const { id, all } = await showing(1);
+    all[0]!.client.close();
+    for (const answers of [false, true]) {
+      const times: [from: number, to: number][] = [];
+      const hanging: typeof fetch = async (input, request) => {
+        if (request?.method !== 'GET' || !String(input).includes(id)) return inlet.fetch(input, request);
+        const at = Date.now();
+        try {
+          await new Promise<void>((resolve, reject) => {
+            if (answers) setTimeout(resolve, 15_000);
+            request.signal!.addEventListener('abort', () => reject(new Error('aborted')));
+          });
+          return await inlet.fetch(input, request);
+        } finally {
+          times.push([at, Date.now()]);
+        }
+      };
+      const client = open(new Origin(), { fetch: hanging, userId: 'ann', getUserToken: async () => inlet.token('ann') });
+      inlet.conversations[0]!.owner = 'u:ann';
+      const c = client.conversation(id);
+      c.subscribe(() => {});
+      for (let at = 0; at < 600; at += 1) {
+        // Drawn again meanwhile.
+        c.subscribe(() => {})();
+        await settle(500);
+      }
+      const pauses = times.slice(1).map(([from], index) => from - times[index]![1]);
+      expect(pauses.length).toBeGreaterThan(5);
+      expect(Math.min(...pauses), String(answers)).toBeGreaterThanOrEqual(4_400);
+      client.close();
+    }
   });
 
   it('a page shown while an asynchronous store is read asks', async () => {

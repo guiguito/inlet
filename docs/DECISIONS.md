@@ -8574,14 +8574,21 @@ percentile, of 40 calls for a view or a conversation, of 10 when narrowed, and t
 - **Each message that waits has a name of its own in the store**, for tabs and for processes alike (`message-store.ts`): two that write at the same
   instant touch different names, so neither takes the other's away, without a lock. That says nothing of who sends it.
 - **A message that waits is of one tab**, the one it names in the store (`by`), for as long as that tab lives and its person is there. No other shows it or
-  sends it. Before a tab sends or stores, it reads the store: one of its messages that is gone was forgotten elsewhere, and one that names another tab
-  was taken over; both leave its memory. What the store never took, because it is full, is not taken for gone.
+  sends it. Before a tab sends or stores, it reads the store: one of its messages that is gone was sent or forgotten elsewhere, and
+  leaves its memory. One that names another tab was taken over: it stays shown, is not sent, and what is written after it in that conversation waits for it. What the store never took, because it is full, is not taken for gone.
+- **A message with an image that is not uploaded is never taken over**: only its tab has the image, and a phone that suspends the page just left is enough to
+  keep it from answering. Others show it as failed, under that tab's name in the store. It goes when that tab comes back, when it is discarded in any tab, or
+  after seven days. In the meantime another tab may write in that conversation, which opens it, and the tab that comes back goes on there; if both open it at
+  the same moment there are two conversations, and nothing is lost.
+- **Whoever opens a conversation taken from another tab leaves a line in the store**: which key it had, and which conversation it became. A view that was open
+  under the key follows it. The line holds IDs and no text, and goes after seven days or with `forget`.
+- **The messages of one conversation are not split between tabs**: one is not taken while somebody who lives holds an earlier one.
 - **Whether a tab lives is asked over the channel**, and one that says nothing for a second does not. A lock held for the life of a page would tell at once, and may
   keep the page out of the browser's back and forward cache. A process lives if its number does, since the same start of the machine. Taking over happens at launch, on the return
   to the foreground, when online again and at a change of person. A frozen tab that comes back finds that its message is another's.
 - **A tab where nobody is signed in never replaces a secret that is bound** (ruling R33), nor does one of the same person: it keeps its own in memory for the page. When both are the same person's and
   there are tokens, they are claimed one after the other, and a message refused with one goes again with its own.
-- **Subscribing asks at once unless that was asked for within its interval**, and the next question counts from the last one, not from the subscription. React subscribes
+- **Subscribing asks at once unless that was asked for within its interval**, and the next question counts from the last answer, or from when none came, not from the subscription. React subscribes
   again at each render when it is given a new function.
 - **A file that cannot be read is not taken for none.** The client goes on in memory and leaves it, so that a permission that is put right gives the conversations back.
 - **The constants of SHA-256 stay listed** (ruling R34). Computing them from cube roots would save 460 bytes, but the language lets each engine approximate
@@ -8599,5 +8606,5 @@ percentile, of 40 calls for a view or a conversation, of 10 when narrowed, and t
   change. A renderer signs nobody in: `setUserId`, `setAttributes` and `forget` are main's, unlike the config module's, since they decide whose conversations are read (SU-169).
 - **What a window sends is cut one past its limit**, so that the client refuses it and shows it as refused. An image is at most 25 MB there; the server has its own limit.
 - **React Native keeps a message under its ID and a hash of its content**, because `ReactNativeStore` writes an item once, and a message that waits changes.
-- **The browser entry is 15.2 KB, under a limit of 16** (ruling R34, after the 15 of R31). 12 is out of reach without losing a function: by share of the minified code, the client is about 10.6 KB, the shared
+- **The browser entry is 15.7 KB, under a limit of 16** (ruling R34, after the 15 of R31). 12 is out of reach without losing a function: by share of the minified code, the client is about 11.1 KB, the shared
   identity with its SHA-256 and UUIDs about 2.6, the context and the health probe about 0.8, and the storage, locks and channel about 1.1.

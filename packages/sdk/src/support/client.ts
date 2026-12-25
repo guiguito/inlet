@@ -201,7 +201,7 @@ export class SupportClient {
   readonly #timers = new Map<string, ReturnType<typeof setTimeout>>();
   /** What another tab asks for: this one's turn comes half an interval later, so that the other goes on, and this one when it stops. */
   readonly #yields = new Set<string>();
-  /** When each was last asked for, or subscribed to. */
+  /** When each was last asked for, answered or subscribed to. */
   readonly #readAt = new Map<string, number>();
   #readFailures = 0;
   #readAfter = 0;
@@ -233,9 +233,16 @@ export class SupportClient {
     this.#outbox = new Outbox(options.store ?? new MemoryStore(), this.#keys.queue, adapter.tab, {
       owner: () => this.#person.owner,
       unstored: (why) => this.#unstorable(why),
-      dropped: (items) => {
-        for (const item of items) this.#forgetFiles(item);
+      changed: (dropped) => {
+        for (const item of dropped) this.#forgetFiles(item);
         this.#changed();
+        this.#kick();
+      },
+      opened: (key, conversation) => {
+        this.#move(key, conversation);
+        this.#active = true;
+        this.#changed();
+        this.#resume();
       },
     });
     this.#mergeAttributes(options.attributes);
@@ -380,6 +387,11 @@ export class SupportClient {
     this.#foregrounded = true;
     this.#resume();
     this.#takeOver();
+  }
+
+  /** Another tab changed what waits. */
+  stored(): void {
+    void this.#outbox.look();
   }
 
   /** What a tab that is gone left, or one where this person is not any more. */
@@ -876,7 +888,7 @@ export class SupportClient {
     const waiting = new Set<string>();
     return this.#mine().find((item) => {
       if (this.#failureOf(item) || waiting.has(item.conversation)) return false;
-      if (!this.#isPaused(this.#routeOf(item))) return true;
+      if (!this.#outbox.isOthers(item) && !this.#isPaused(this.#routeOf(item))) return true;
       waiting.add(item.conversation);
       return false;
     });
@@ -974,6 +986,8 @@ export class SupportClient {
     if (item.reason === undefined && !this.#token?.value) item.device = this.#tag();
     if (item.reason !== undefined) this.#final(item);
     this.#outbox.add(item);
+    // It waits for one that another tab has, which may be gone since.
+    if (this.#outbox.items.some((other) => this.#outbox.isOthers(other))) this.#takeOver();
     this.#active = true;
     this.#changed();
     this.#sendNow();
@@ -1070,7 +1084,7 @@ export class SupportClient {
       const answer = await this.#proven(turn, async () => {
         // It may have waited for another tab to make the device.
         await this.#outbox.look();
-        if (!this.#outbox.items.includes(item)) return null;
+        if (!this.#outbox.holds(item)) return null;
         const answered = (await this.#call(turn, 'POST', opening ? pathOf(LIST) : `${pathOf(item.conversation)}/messages`, () => body)) as Written | null;
         if (!isConversation(answered?.conversation) || !isEntry(answered.entry)) throw malformed();
         this.#keepSecret(turn, answered);
@@ -1253,6 +1267,8 @@ export class SupportClient {
     const asked = this.#read(key, turned).finally(() => {
       if (this.#asks.get(key) !== asked) return;
       this.#asks.delete(key);
+      // The next wait counts from the answer, or from when none came.
+      this.#readAt.set(key, Date.now());
       this.#schedule(key);
     });
     this.#asks.set(key, asked);
@@ -1399,12 +1415,7 @@ export class SupportClient {
   #move(from: string, to: string): void {
     if (from === to) return;
     this.moves.push([from, to]);
-    for (const item of this.#outbox.items) {
-      if (item.conversation !== from) continue;
-      item.conversation = to;
-      if (!isOpened(to)) item.device = '';
-    }
-    this.#outbox.save();
+    this.#outbox.move(from, to);
   }
 
   #wrote(): void {

@@ -2,7 +2,7 @@ import type { LockManagerLike } from '../analytics/client.js';
 import { browserContext } from '../context.js';
 import { uuidV4 } from '@inlet/shared/text';
 import { timeoutSignal } from '../health.js';
-import { participantKey, type SupportClient } from './client.js';
+import { participantKey, queueKey, type SupportClient } from './client.js';
 import { initWith } from './index.js';
 import { over, type SharedPlace } from './message-store.js';
 import type { SupportInitOptions } from './types.js';
@@ -74,7 +74,12 @@ export function init(
           clearTimeout(timer);
           resolve(true);
         });
-        channel?.postMessage({ ask: id });
+        try {
+          channel?.postMessage({ ask: id });
+        } catch {
+          // This one was closed meanwhile.
+          resolve(false);
+        }
       }),
   };
 
@@ -128,6 +133,7 @@ export function init(
       // Another tab made the device, or forgot it.
       const onStorage = ({ key }: { key?: string | null }) => {
         if (key === `inlet-sdk:${participantKey(options)}`) onChange();
+        else if (key?.startsWith(`inlet-sdk:${queueKey(options)}`)) client.stored();
       };
       for (const type of ['visibilitychange', 'online']) page.addEventListener?.(type, onChange);
       page.addEventListener?.('storage', onStorage);

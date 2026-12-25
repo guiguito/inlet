@@ -1480,7 +1480,7 @@ export function useConversation(id: string) {
 | `inlet-sdk/support/react-native` | React Native 0.74 or later | The AsyncStorage-compatible store you give it |
 | `inlet-sdk/support` | Any other runtime with `fetch` | Memory, or the `store` you give it |
 
-**The browser entry is 15.2 KB minified and gzipped**, and the build fails past 16 KB. The module asks for
+**The browser entry is 15.7 KB minified and gzipped**, and the build fails past 16 KB. The module asks for
 nothing until the person writes, or until you subscribe or call `refresh` for somebody who has written or
 is signed in. It then asks every 5 seconds for a conversation that is shown and every 60 for the list, and not
 at all in the background.
@@ -1491,6 +1491,9 @@ at all in the background.
   it closes, is hidden or crashes. A tab that was hidden catches up when it is shown.
 - **A message that waits is sent by the tab it was written in.** When that tab is closed or does not answer, another takes the
   message over: when it opens, when it is shown, or when it is online again. Until then no other tab shows it. What one tab forgets, no other sends.
+- **A message whose image is not uploaded yet stays with its tab**, the only one that has the image. While that tab does not answer, others show the message
+  as `failed` with the reason `images-lost`. It leaves when that tab comes back. If it never does, `discard` takes the message away from every tab, and it is
+  dropped after seven days.
 - Two tabs that write at the same moment lose nothing, with these exceptions:
   - Where there are no Web Locks, as on a page over plain HTTP, two tabs whose **very first** messages leave at the same moment
     each get a secret, and one replaces the other. Your team has both conversations, and the person can read only one of them.

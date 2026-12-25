@@ -17,7 +17,7 @@ and weigh as in 0.5.0. The module does nothing until `inlet-sdk/support` is init
 - **Call `setUserId` at every sign-in, and `setUserId(null)` at every sign-out.** With `getUserToken`, which
   asks your backend for a user token, a person finds their conversations on every device; without it, on the
   device they wrote from.
-- **Browser**: 15.2 KB minified and gzipped, and the build fails past 16 KB. The secret of the device and the messages
+- **Browser**: 15.7 KB minified and gzipped, and the build fails past 16 KB. The secret of the device and the messages
   that wait are in `localStorage`; one tab asks for all the tabs of an origin.
 - **Node**, for a command-line tool or a desktop application: files under `<persistenceDir>/support` that their
   user alone can read.

@@ -36,6 +36,12 @@ export type Item = {
   after?: string;
   /** The tab or process that sends it, while it lives. None: whoever finds it. */
   by?: string;
+  /** Another tab had it before, and may still show it. */
+  taken?: true;
+  /** The key of our own that its conversation had, before it was opened. */
+  opened?: string;
+  /** Not a message: it left, and tells whoever shows `opened` which conversation that became. It holds no text. */
+  left?: true;
   /** Final, and in memory only: the server answered. */
   reason?: SupportErrorReason;
   /** Its images expired and were uploaded once more. */
@@ -66,14 +72,23 @@ type Hooks = {
   owner: () => string | null;
   /** Something is not in the store: why. */
   unstored: (why?: string) => void;
-  /** These are not this client's to send any more. */
-  dropped: (items: Item[]) => void;
+  /** These were sent or forgotten elsewhere, or somebody else sends them now. */
+  changed: (dropped: Item[]) => void;
+  /** Another tab opened this conversation. */
+  opened: (key: string, conversation: string) => void;
 };
 
 /**
  * **Several tabs over one store.** A message is of the tab that `by` names, for as long as it lives and its person is there: no
- * other shows it or sends it. The store decides: what a tab had stored and finds gone was forgotten elsewhere, and what
- * it finds under another name was taken over while it did not answer. Either leaves its memory, before it stores and before it sends.
+ * other sends it. The store decides, and is read before anything is stored or sent.
+ *
+ * - One that is gone from it was sent or forgotten elsewhere, and leaves the memory of every tab.
+ * - One that is found under another name was taken over while this tab did not answer. It is still shown here, as **another's**:
+ *   not sent, not stored, and what is written after it waits for it.
+ * - One with an image that was not uploaded is never taken over, since only its tab has the image. Where that tab does not answer it is
+ *   shown as another's that failed; it leaves when that tab comes back, when somebody discards it, or after seven days.
+ *
+ * Whoever opens a conversation says so in the store, for the tab that shows it under the key it had before.
  */
 export class Outbox {
   items: Item[] = [];
@@ -83,6 +98,10 @@ export class Outbox {
   readonly #known = new Set<string>();
   /** What the store held when it was last read, with several tabs. */
   #seen = new Set<string>();
+  /** Keys of our own whose conversation was opened, here or elsewhere. */
+  readonly #opened = new Map<string, string>();
+  /** What this client says of those it opened (`left`). */
+  #said: Item[] = [];
 
   /** What an earlier run left is not to come back. */
   #cleared = false;
@@ -106,15 +125,41 @@ export class Outbox {
     this.save();
   }
 
+  /** Sent, or discarded: also out of the store when it is another's. */
   remove(item: Item): void {
+    this.#known.add(item.messageId);
     this.items = this.items.filter((other) => other !== item);
+    if (item.opened && (item.taken || this.isOthers(item)) && !this.#said.some(({ opened }) => opened === item.opened))
+      this.#said.push({ messageId: item.messageId, owner: item.owner, conversation: item.conversation, body: { text: '' }, images: [], at: Date.now(), opened: item.opened, left: true });
+    this.save();
+  }
+
+  /** Another tab sends it, or would if it came back. */
+  isOthers({ by }: Item): boolean {
+    return this.#tab !== undefined && by !== undefined && by !== this.#tab.id;
+  }
+
+  /** Whether it is here, to be sent. */
+  holds(item: Item): boolean {
+    return this.items.includes(item) && !this.isOthers(item);
+  }
+
+  /** `from` became `to`, for what waits here and in the store. */
+  move(from: string, to: string): void {
+    if (this.#tab && !isOpened(from) && isOpened(to)) this.#opened.set(from, to);
+    for (const item of this.items) {
+      if (item.conversation !== from) continue;
+      item.conversation = to;
+      if (this.#opened.has(from)) item.opened = from;
+      if (!isOpened(to)) item.device = '';
+    }
     this.save();
   }
 
   /**
    * What an earlier run or a tab that is gone left, before what was written since. `owner`: who takes over what nobody signed in had
    * written, asked once the store has answered. Whoever signs in while it is read is the first, and the next is not (SU-163).
-   * Answers whether there was any.
+   * Answers whether anything changed.
    */
   async load(owner: () => string | null, now: number): Promise<boolean> {
     await this.saved;
@@ -122,26 +167,51 @@ export class Outbox {
     const gone = new Set<string | undefined>([undefined, this.#tab?.id]);
     const others = this.#tab ? new Set((await this.#read())?.map(({ by }) => by)) : [];
     await Promise.all([...others].map(async (by) => gone.has(by) || (await this.#tab!.lives(by!)) || gone.add(by)));
-    let restored: Item[] = [];
+    let changed = false;
     this.saved = this.saved.then(async () => {
-      const stored = (await this.#read()) ?? [];
-      if (this.#closed) return;
+      const stored = await this.#read();
+      if (this.#closed || !stored) return;
       this.#sync(stored);
       const first = owner();
-      restored = stored.filter((item) => !this.#cleared && gone.has(item.by) && !this.items.some(({ messageId }) => messageId === item.messageId) && now - item.at < OUTBOX_MAX_AGE_MS);
-      for (const item of stored) if (gone.has(item.by)) this.#known.add(item.messageId);
-      for (const item of restored) item.owner ??= first;
-      this.items = [...restored, ...this.items];
+      const restored: Item[] = [];
+      /** Conversations in which somebody else has one written earlier: those after it wait for it, wherever they are. */
+      const behind = new Set<string>();
+      for (const item of stored) {
+        const { messageId, by } = item;
+        const here = this.items.find((other) => other.messageId === messageId);
+        if (here && !this.isOthers(here)) continue;
+        const old = now - item.at >= OUTBOX_MAX_AGE_MS;
+        const isLeft = gone.has(by) && !behind.has(item.conversation);
+        if (!isLeft && !item.left) behind.add(item.conversation);
+        const isStuck = this.isOthers(item) && item.images.some((image) => !image.attachmentId && !image.left);
+        if (old && isLeft) this.#known.add(messageId);
+        else if (item.left || this.#cleared) continue;
+        else if (isLeft) {
+          if (!isStuck) {
+            this.#known.add(messageId);
+            if (by && by !== this.#tab?.id) item.taken = true;
+            delete item.by;
+          }
+          item.owner ??= first;
+          restored.push(item);
+          // It is sent by a tab that lives: shown where it was written alone.
+        } else if (here && !isStuck) restored.push(here);
+      }
+      const others = this.items.filter((item) => this.isOthers(item));
+      changed = restored.length + others.length > 0;
+      // As they were written, whichever tab had them meanwhile.
+      this.items = [...restored, ...this.items.filter((item) => !others.includes(item))].sort((a, b) => a.at - b.at);
       await this.#put(stored, null);
     });
     await this.saved;
-    return restored.length > 0;
+    return changed;
   }
 
   /** Also once closed: what is forgotten must not leave at the next launch. */
   clear(): void {
     this.#cleared = true;
     this.items = [];
+    this.#said = [];
     // Read first: a store of several tabs takes away what it was last seen to hold.
     this.saved = this.saved.then(async () => {
       await this.#read();
@@ -178,30 +248,45 @@ export class Outbox {
 
   async #put(stored: Item[] | null, owner: string | null): Promise<void> {
     const others = (stored ?? []).filter((item) => !this.#known.has(item.messageId));
-    for (const item of others) item.owner ??= owner;
+    for (const item of others) {
+      item.owner ??= owner;
+      const to = this.#opened.get(item.conversation);
+      if (to) Object.assign(item, { opened: item.conversation, conversation: to });
+    }
     // What was refused has its answer. The latest 20: those of somebody who left never keep the next from writing.
-    const mine = this.items.filter((item) => item.reason === undefined);
+    const mine = this.items.filter((item) => item.reason === undefined && !this.isOthers(item));
     if (mine.length > OUTBOX_MAX) this.#hooks.unstored('Only the latest 20 messages are stored.');
     // One of somebody who is not here is free for the tab where they are.
     for (const item of mine) item.by = item.owner === this.#hooks.owner() ? this.#tab?.id : undefined;
-    if (others.length + mine.length > 0 || this.#known.size > 0) await this.#write([...others, ...mine.slice(-OUTBOX_MAX)]);
+    if (others.length + mine.length > 0 || this.#known.size > 0) await this.#write([...others, ...this.#said, ...mine.slice(-OUTBOX_MAX)]);
     // What it really took: one that never was there is not one that is gone.
     if (this.#tab) this.#seen = new Set((await this.#read())?.map(({ messageId }) => messageId));
   }
 
   #sync(stored: Item[] | null): void {
     if (!this.#tab || !stored) return;
-    const now = new Map(stored.map((item) => [item.messageId, item]));
-    const dropped = this.items.filter(({ messageId }) => {
-      const by = now.get(messageId)?.by;
-      if (by === undefined || by === this.#tab!.id) return !now.has(messageId) && this.#seen.has(messageId);
-      // It stays in the store, as another's.
-      return this.#known.delete(messageId);
-    });
+    let changed = false;
+    const now = new Map<string, Item>();
+    for (const item of stored) {
+      if (!item.left) now.set(item.messageId, item);
+      if (!item.opened || this.#opened.has(item.opened)) continue;
+      this.#opened.set(item.opened, item.conversation);
+      this.#hooks.opened(item.opened, item.conversation);
+    }
+    const dropped: Item[] = [];
+    for (const item of this.items) {
+      const there = now.get(item.messageId);
+      if (!there) {
+        if (this.#seen.has(item.messageId)) dropped.push(item);
+      } else if (there.by !== item.by && this.isOthers(there)) {
+        item.by = there.by;
+        // It stays in the store as that one has it.
+        changed = this.#known.delete(item.messageId) || changed;
+      }
+    }
     this.#seen = new Set(now.keys());
-    if (dropped.length === 0) return;
     this.items = this.items.filter((item) => !dropped.includes(item));
-    this.#hooks.dropped(dropped);
+    if (changed || dropped.length > 0) this.#hooks.changed(dropped);
   }
 
   /** Null when it could not be read, which says nothing of what is there. */
