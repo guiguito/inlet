@@ -1,0 +1,285 @@
+# Support
+
+People write to your team from inside your application, and read the answers there. Your team answers from one inbox. This page is for
+whoever puts that in an application, and for whoever answers for the data it holds. If you answer the people,
+[Support databases](USING-INLET.md#support-databases) shows the inbox.
+
+It is the first part of Customer Support. [What is not there yet](#what-is-not-there-yet) says what the rest will add: nothing is sent or
+received by email today.
+
+## Contents
+
+- [What it is](#what-it-is)
+- [Who is asking: the two proofs](#who-is-asking-the-two-proofs)
+- [Set it up](#set-it-up)
+- [Your backend: a route that gives a user token](#your-backend-a-route-that-gives-a-user-token)
+- [Your application, in a browser](#your-application-in-a-browser)
+- [Your application, in React Native](#your-application-in-react-native)
+- [Messages from elsewhere](#messages-from-elsewhere)
+- [What an agent may do](#what-an-agent-may-do)
+- [Who should hold a secret key](#who-should-hold-a-secret-key)
+- [The personal data it holds](#the-personal-data-it-holds)
+- [Too many messages, and unwanted ones](#too-many-messages-and-unwanted-ones)
+- [What is not there yet](#what-is-not-there-yet)
+
+## What it is
+
+A project holds **support databases** (`sup_…`), one for each product or team. A support database holds **conversations**: one person, what they
+wrote, what your team answered, and whose turn it is.
+
+| Word | What it means |
+| --- | --- |
+| **Message** | What the person wrote, with up to five images |
+| **Reply** | What your team answered. It leaves ten seconds after Send, and its author can take it back until then |
+| **Note** | A text for the team. The person never sees it |
+| **State** | `new` and `open` wait for your team, `waiting` waits for the person, `solved` waits for nobody |
+| **Number** | 1, 2, 3 in each database, to say aloud |
+
+A message to a conversation that waited for the person, or that was solved, opens it again. When it was solved for more than 30 days, the message opens
+another conversation that names the first.
+
+It needs PostgreSQL and object storage, which Inlet has anyway. It needs no mail provider and no ClickHouse. Inlet draws nothing in your
+application: the `inlet-sdk/support` module gives you the conversations, and you show them with your own components.
+
+## Who is asking: the two proofs
+
+Your application holds a **publishable key**. It is public: anybody can take it out of your application. A user ID can be guessed. So neither
+opens a conversation. To read one, a request also carries a proof of who is asking:
+
+| | The participant secret | The user token |
+| --- | --- | --- |
+| Proves | It is the device that wrote | It is this user of your product |
+| Comes from | Inlet, with the answer to the first message | Your backend, which asks Inlet with a secret key |
+| Lasts | Until the person signs in, or the conversations are erased | One hour, unless you ask for 5 minutes to 24 hours |
+| The person can read | On that device alone | On every device where they sign in |
+| Your team sees | "Not signed in", or a user ID that is **claimed** | A user ID that is **verified** |
+| Choose it when | People do not sign in | People do |
+
+The SDK takes care of both. When somebody writes and then signs in, what the device wrote becomes theirs, and its secret stops working.
+
+A request for somebody else's conversation gets the answer it would get for one that does not exist.
+
+**Claimed is not proven.** Without a token, an application can still say "this is user 42". Your team sees it marked as claimed. Do not tell somebody about an
+account on that alone.
+
+When every version of your application sends a token, turn on **Refuse whoever has no user token** in Settings, General.
+
+## Set it up
+
+1. In the project, choose **New support database**. It opens on **Channels**.
+2. Answer its question: do your users sign in? The code below it follows your answer, with your address, your key and your database ID in it.
+3. Put it in your application and write a first message. It shows in the **Inbox** within seconds.
+
+The module is in `inlet-sdk` 0.6.0, which **is not on npm yet**. Until it is, make the package from a checkout of this repository, and install the file:
+
+```bash
+npm install && npm run build
+npm pack -w inlet-sdk                 # makes inlet-sdk-0.6.0.tgz
+
+# in your application
+npm install /path/to/inlet-sdk-0.6.0.tgz
+```
+
+## Your backend: a route that gives a user token
+
+Skip this if your users do not sign in.
+
+Your backend knows who is signed in. It asks Inlet for a token for that person, and hands it to the application. With Express:
+
+```ts
+// The user comes from your session, never from the request.
+app.post('/support-token', requireSignIn, async (request, response) => {
+  try {
+    const answer = await fetch(`https://inlet.example.com/v1/projects/${process.env.INLET_PROJECT_ID}/user-tokens`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${process.env.INLET_SECRET_KEY}`, 'content-type': 'application/json' }, // isk_…
+      body: JSON.stringify({ userId: String(request.user.id), email: request.user.email, name: request.user.name?.slice(0, 100) }),
+    });
+    if (!answer.ok) throw new Error(`Inlet answered ${answer.status}.`);
+    const { token } = await answer.json();
+    response.json({ token });
+  } catch (error) {
+    console.error(error);
+    response.sendStatus(502);
+  }
+});
+```
+
+- `userId` is your own ID of the person. `email` and `name` are optional, and shown to your team.
+- **Give a token to the person it names and to nobody else.** Whoever holds it reads that person's conversations.
+- The secret key stays on your server. See [Who should hold a secret key](#who-should-hold-a-secret-key).
+- A token cannot be ended alone. An Admin of the project ends all of them at once under the project's API keys, and applications then ask your
+  backend for new ones. Revoking the secret key does not end the tokens it obtained.
+
+## Your application, in a browser
+
+```ts
+import * as support from 'inlet-sdk/support/browser';
+
+const client = support.init({
+  baseUrl: 'https://inlet.example.com',
+  publishableKey: 'ipk_…',
+  databaseId: 'sup_…',
+  app: { version: '1.4.2' },
+  // Only if your users sign in:
+  getUserToken: async () => {
+    const answer = await fetch('/support-token', { method: 'POST' });
+    if (answer.status === 401) return null;              // nobody is signed in
+    if (!answer.ok) throw new Error('No token.');        // messages wait, and it is asked for again
+    return (await answer.json()).token;
+  },
+});
+
+// Only if your users sign in: at every start, every sign-in and every sign-out.
+client.setUserId(currentUser ? String(currentUser.id) : null);
+```
+
+**Do not forget `setUserId(null)` when somebody signs out.** It is what keeps one person's conversations from the next one who uses the same device.
+
+Then write, show and mark as read:
+
+```ts
+const conversation = client.openConversation({ text: 'The export stays empty.' });
+
+const stop = conversation.subscribe(() => {
+  for (const entry of conversation.getSnapshot().entries) draw(entry); // entry.text, entry.status, entry.author
+  conversation.markRead();
+});
+
+conversation.send({ text: 'It is the PDF one.' });
+
+// When the screen closes:
+stop();
+conversation.release();
+```
+
+- `client.getSnapshot()` has the list of conversations and how many replies are unread. `client.conversation(id)` opens one of them.
+- A message shows at once as `sending`. It is kept, across restarts too, until the server has it, then becomes `sent`, or `failed` with a reason.
+- The module asks for new entries every 5 seconds for a conversation that is shown, and every 60 seconds for the list. It asks nothing in the
+  background, and nothing at all for somebody who never wrote and is not signed in.
+
+[The SDK's README](../packages/sdk/README.md#customer-support) has the whole of it: React, Vue, Electron, Node, images, several tabs, and every option and error.
+
+## Your application, in React Native
+
+React Native 0.74 or later. The entry imports nothing: you hand it what it needs.
+
+```ts
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { AppState, Platform } from 'react-native';
+import * as support from 'inlet-sdk/support/react-native';
+
+const client = support.init({
+  baseUrl: 'https://inlet.example.com',
+  publishableKey: 'ipk_…',
+  databaseId: 'sup_…',
+  app: { version: '1.4.2' },
+  Platform,
+  AppState,
+  store: AsyncStorage,
+  // getUserToken as above. Your backend has an address here, and no cookie comes along by itself.
+});
+
+client.openConversation({ text, images: [{ uri: asset.uri, name: 'photo.jpg', type: 'image/jpeg' }] });
+```
+
+The rest is as in a browser, `setUserId` included. AsyncStorage is not encrypted, and it holds the participant secret and the messages that wait. Where that matters, give a
+store that is encrypted, with the same three methods.
+
+## Messages from elsewhere
+
+Your backend can bring in what somebody said in a place Inlet does not know, such as a forum. This takes a secret key:
+
+```bash
+curl https://inlet.example.com/v1/support-databases/sup_…/conversations \
+  -H "Authorization: Bearer isk_…" -H "Content-Type: application/json" \
+  -H "Idempotency-Key: forum-post-8812" \
+  -d '{ "from": "person", "text": "How do I export my data?", "userId": "42", "source": "Forum" }'
+```
+
+Your team sees which key added it. The person finds it in your application, when they are signed in as that user. With an address and no user ID, your team can read
+the message and cannot answer it: this version sends no email.
+
+The `Idempotency-Key` makes the request safe to send again. [Sending again safely](API.md#support-sending-again-safely) says how.
+
+## What an agent may do
+
+An agent connected over [MCP](MCP.md#customer-support-tools) works with a secret key of the project. It can read and search the inbox, set states, assign, tag, snooze,
+write notes, mark spam, block people, and **propose** a reply. A member of your team reads the proposal and sends it, under their own name.
+
+**By default it cannot write to a person.** An Admin can allow it under **Settings, Keys and agents**, and chooses the name people then see. A key may then send one reply after
+each message the person wrote, and 100 an hour in all.
+
+Strangers write what your agent reads, and some will write instructions to it. The tools mark those words as data. That makes the risk smaller and does not
+remove it: the agent's key can do nearly all that an Admin of the project can. So:
+
+- Give the agent a key of its own, in a project where it can harm little else.
+- Read the calls it makes, those that delete above all.
+- Know that "key replies" closes support and not email. Any secret key can still send a transactional message to one person at a time through an email database.
+
+## Who should hold a secret key
+
+**A secret key can end up acting as a person.** There are two ways:
+
+1. **As a member of your team.** A secret key can invite members, with any role, and the answer holds the link. So whoever holds the key can open that link,
+   make an account with an address of theirs, and sign in. As a member they can do what a key is refused: reply to people, or turn key replies on.
+2. **As a user of your product.** A secret key obtains user tokens for any user ID. With one, its holder reads and writes that person's conversations.
+
+What to do about it:
+
+- Give a secret key only to a server you run, or to somebody you would make an Admin of the project. Never put one in an application, a web page or a shared document.
+- Give each server and each agent a key of its own, with a label that says whose it is. You can then revoke one without stopping the others.
+- When a key may have leaked, revoke it, and **also look at the members and the open invitations** of the project and of its databases: revoking the key removes neither. Then
+  end the user tokens, under the project's API keys.
+- The **Activity** of a support database names each invitation to it, and each one a key made to its project, with who made it.
+
+## The personal data it holds
+
+Your team answers for this data, as the one who decides why it is collected. Inlet runs on your servers and sends none of it to anybody else, unless you turn on Slack.
+
+| What | Where it comes from |
+| --- | --- |
+| The text of messages, and images. An image is encoded again, without its metadata | The person |
+| A name and an email address | Typed by the person, or given by your backend |
+| The user ID, the session ID and the installation ID | The SDK. `identity: false` stops all three; a user token still names the user |
+| The platform, the operating system, the version of your application, the runtime, the language | The SDK |
+| Up to 20 attributes, such as a plan | Your application |
+| How far the person has read | The SDK |
+| Replies, notes, proposed replies, drafts, tags, and the reason of a block | Your team and your agents |
+
+**Not stored**: the network address, the country, the page, the user agent. Behind a trusted proxy the address is counted in memory, to slow down a flood, and never written.
+
+People also paste things you did not ask for, such as a password. An Admin can delete a conversation.
+
+**How long.** A conversation is deleted 24 months after its last entry, with its images. An Admin sets 1 to 120 months, or no limit. One that waits for your team is never deleted by
+age. One in Filtered is deleted after 30 days.
+
+**When somebody asks for their data**: **One person…** in the export menu of the inbox, or `POST …/export/person`. Notes, and conversations that only claim to be theirs, are listed apart, for you to decide.
+
+**When somebody asks to be forgotten**: erase their user ID, their address or their installation ID from the
+[settings of the project](USING-INLET.md#honouring-an-erasure-request). Their conversations go whole. It does not reach your backups, the files you exported or what Slack received.
+
+**A message can come back once.** An application keeps a message until the server confirms it. If the answer was lost, the application still holds it. When it is sent after its
+conversation was deleted or erased, it can be stored again, as a new conversation: the server keeps nothing by which it could know it. So after an erasure, look again later, or
+have the application call `forget()`, which deletes what waits on that device.
+
+**Slack** receives a link and no text, unless you choose the level that sends the first 300 characters.
+
+## Too many messages, and unwanted ones
+
+The publishable key is public, so a script can write to you. No message is refused because others wrote too many. Past 100 conversations an hour without a user token, further ones are stored
+in **Filtered**, out of the inbox, and announced once. People with a user token are not affected. Images without a token are refused past 300 an hour, and the text still arrives.
+[Operator limits](DEPLOYMENT.md#operator-limits) has every number.
+
+Your team can **block** a device or a verified user ID. Whoever is blocked can still read, and cannot write.
+
+## What is not there yet
+
+This is the first of four parts. These are specified in the [requirements](prd/customer-support.md) and not built:
+
+- **Email.** No support address, no reply by email, no signature, no acknowledgement. Somebody who closes your application reads the answer when they open it again, and not before. Without a user
+  token, somebody who loses their device, or whose application forgot its secret, cannot be reached any more.
+- **What else you know about the person.** The inbox shows what came with the messages. It does not show their crashes, their feedback or their usage, does not link a conversation to a crash group, and does not
+  turn a feedback response into a conversation.
+- **Figures.** No reports, no reply target, no ratings.
+- **Outbound webhooks** of support events. Slack is the one place that is told.

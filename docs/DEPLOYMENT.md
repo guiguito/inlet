@@ -5,7 +5,7 @@ build step to run on the server, no queue broker, and no separate worker process
 Analytics, which is optional, adds one more service: ClickHouse, the event store
 (see [Analytics](#analytics)). Remote config needs nothing beyond PostgreSQL; its fetch
 route is answered from the API's memory (see [The config fetch](#the-config-fetch)). Email needs an
-account at Amazon SES or Resend, added in the interface, only to deliver.
+account at Amazon SES or Resend, added in the interface, only to deliver. Support needs nothing beyond PostgreSQL and object storage.
 
 - [What you need](#what-you-need)
 - [The fastest path: Docker Compose](#the-fastest-path-docker-compose)
@@ -243,7 +243,7 @@ bounces and unsubscribes is a few megabytes.
 ### Operator limits
 
 The limits of the collection routes, the bounds of crash retention, the analytics
-limits and storage settings, the Remote Config refresh interval and fetch limits, and the limits of Email are platform defaults that people using Inlet cannot change.
+limits and storage settings, the Remote Config refresh interval and fetch limits, and the limits of Email and of support are platform defaults that people using Inlet cannot change.
 You, the operator, can, through the variables below (Foundations FD-032). A value outside the hard limits stops the server at
 startup with a message naming the variable, as does a set of retention bounds whose
 minimum, default and maximum are out of order. Leave a variable unset to keep its default. With the
@@ -474,7 +474,12 @@ The per-key and per-installation limits, counted in events, apply either way. Th
 proxy is also what makes Inlet believe a country header (below).
 
 The config fetch has a ceiling of its own, `INLET_LIMIT_CONFIG_PER_ADDRESS_PER_MINUTE`, under
-the same rule ([The config fetch](#the-config-fetch)).
+the same rule ([The config fetch](#the-config-fetch)). So have the client routes of support, with
+`INLET_LIMIT_SUPPORT_PER_ADDRESS_PER_MINUTE`, and the conversations one address opens in an hour.
+
+**Support needs two request headers to pass**, `Inlet-User-Token` and `Inlet-Participant`. Each lets whoever holds it read a
+person's conversations, so **keep them out of the proxy's logs**, as Inlet keeps them out of its own. Do not cache anything
+under `/v1/support-databases/`: one address answers each person differently, and Inlet says `no-store`.
 
 **Email needs the proxy to pass `/m/`** besides the interface and `/v1`: the images of messages are served
 there, to anyone who has their address. Put no sign-in in front of it, and leave its `Cache-Control` as it
@@ -502,7 +507,7 @@ IP filter or bot check in front of it, and do not rewrite the body: Inlet checks
 The provider must be able to reach that address from the internet.
 
 **Do not add CORS headers at the proxy.** Inlet sets them itself, on crash ingest, analytics
-ingest and the config fetch (`POST` only), the four feedback collection routes and `/v1/health`, so that the
+ingest and the config fetch (`POST` only), the four feedback collection routes, the client routes of support and `/v1/health`, so that the
 browser SDK can report from an integrator's own site.
 An `add_header 'Access-Control-Allow-Origin' '*'` on top of Inlet's produces two identical
 headers, which browsers reject as invalid, and it would open every other route as well. A
@@ -1065,8 +1070,8 @@ different.
 
 | | Holds | Lose it and |
 | --- | --- | --- |
-| PostgreSQL | Accounts, projects, forms and every version, responses, crash reports, config drafts, versions and reach counts, contacts with their consent, email templates and messages, API key hashes, settings | Everything is gone |
-| Object storage | Screenshot files, hosted form logos and the images of email messages | Responses survive with broken screenshot links, and messages already sent lose their images |
+| PostgreSQL | Accounts, projects, forms and every version, responses, crash reports, config drafts, versions and reach counts, contacts with their consent, email templates and messages, support conversations, API key hashes, settings | Everything is gone |
+| Object storage | Screenshot files, hosted form logos, the images of email messages and of support conversations | Responses and conversations survive with broken images, and messages already sent lose theirs |
 | ClickHouse, with analytics | Analytics events and the installation records derived from them | Charts, funnels and cohorts start again from empty; everything else is untouched. See [Analytics → Backups](#backups) |
 | `INLET_SESSION_SECRET` | Nothing, but it signs sessions | Everyone is signed out |
 | `INLET_ENCRYPTION_KEY` | Nothing, but it opens the credentials stored in PostgreSQL | Mail provider keys and webhook secrets are entered again. See [Encryption of stored credentials](#encryption-of-stored-credentials) |
@@ -1185,7 +1190,7 @@ GET /v1/health
 
 Returns 200 when the process is up and can reach PostgreSQL. Use it as your container
 health check and your load balancer probe. Its `capabilities` list always includes `config`,
-which the SDK's config module checks before its first fetch, and `email`, and includes `analytics`
+which the SDK's config module checks before its first fetch, `support`, which its support module checks, and `email`, and includes `analytics`
 once the analytics event store has answered and been migrated since Inlet started, and
 keeps it through a later ClickHouse outage, which never fails the probe. While `INLET_EMAIL_HOLD` is set, `heldEmailDatabases`
 says how many email databases still wait to be released after a restore, and send nothing: alert when it stays above 0.
@@ -1218,6 +1223,11 @@ closing the database pool. A call to a provider lasts 10 seconds at most, so giv
 of 10 seconds to stop: the Compose file sets `stop_grace_period: 30s`. If it is killed before, no message is lost: those whose answer was not
 written are `unknown` until the provider's events or a repeat under the same key settle them.
 
+One releases support replies, every second, once their ten seconds are over, ends snoozes, and deletes what is past its time: images nobody sent, filtered conversations after 30 days,
+and each hour the conversations past their retention. A reply that was due while Inlet was stopped leaves when it starts.
+
+The answers of the support client routes and their limits are kept in memory, for one process: with a second API container, a person could wait up to ten minutes for a reply.
+
 The rate toward each mail provider is paced in memory too: run one API container, or the rate is exceeded and the provider
 answers "slow down", which delays messages without losing them.
 
@@ -1246,7 +1256,9 @@ Before you point real people at it:
 - [ ] Your respondents are told not to put sensitive personal data in screenshots
 
 Secret server keys carry project Admin authority. They are shown once and stored only
-as a hash. Treat them like passwords, and revoke rather than rotate in place.
+as a hash. Treat them like passwords, and revoke rather than rotate in place. Whoever holds one can invite an address they
+control, and so act as a member: after a leak, look at the members and the open invitations too, since revoking a key
+removes neither. [Who should hold a secret key](SUPPORT.md#who-should-hold-a-secret-key) says more.
 
 ## Troubleshooting
 

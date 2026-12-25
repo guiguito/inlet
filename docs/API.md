@@ -21,6 +21,7 @@ Everything is under `/v1`. Requests and responses are JSON unless stated otherwi
 - [Analytics databases](#analytics-databases)
 - [Config databases](#config-databases)
 - [Email databases](#email-databases)
+- [Support databases](#support-databases)
 - [Erasing an installation or user ID](#erasing-an-installation-or-user-id)
 - [Errors](#errors)
 - [Limits](#limits)
@@ -35,11 +36,20 @@ Three ways in, for three different callers.
 sends data in and reads resolved config values, nothing else: the four calls of the feedback
 flow (read the published form, open a submission intent, upload screenshots under that
 intent, and finalize it), crash reports, analytics ingest and the config fetch. It cannot
-read a single collected response.
+read a single collected response. In a [support database](#support-databases) it reads one person's own
+conversations, and only beside a proof of who that person is.
 
 **A secret server key** (`isk_…`) carries project Admin authority inside its own
 project: read and export submissions, manage forms, delete data. Keep it on a server.
 It is shown once, when you create it, and stored only as a hash.
+
+**A secret key can end up acting as a person.** It can invite a member, with any role, and the answer holds the link: whoever holds
+the key can invite an address they control, sign in, and then do what a key is refused, such as replying to people in a support database or letting keys send email to many.
+It also obtains [user tokens](#user-tokens), with which its holder reads the support conversations of any user of your product. So:
+
+- Give one only to a server you run, or to somebody you would make an Admin of the project.
+- Give each server and each agent its own, labelled, so that one can be revoked alone.
+- When one may have leaked, revoke it, then look at the project's members and open invitations: revoking a key removes neither. End the user tokens too.
 
 Send either as a bearer token:
 
@@ -64,7 +74,7 @@ Revocation destroys the value and refuses every later request.
 Every request combines a credential with a database ID that belongs to that credential's
 project. A key pointed at another project's database gets `feedback_database_inaccessible`
 (or `crash_database_inaccessible`, `analytics_database_inaccessible`,
-`config_database_inaccessible` for the other types). An email database takes no publishable
+`config_database_inaccessible`, `support_database_inaccessible` for the other types). An email database takes no publishable
 key at all.
 
 ## The client feedback flow
@@ -3425,6 +3435,174 @@ the MCP tool ask for the exact name.
 | `name_conflict` | 409 | Another template has this key. |
 | `not_found` | 404 | No such template, version, brand, file, sender or contact in this email database. |
 
+## Support databases
+
+A support database (`sup_…`) holds the conversations people open in your application, and what your team answers.
+[SUPPORT.md](SUPPORT.md) says what it is for, how to put it in an application, and what is not built yet: nothing here sends or
+receives email. Every field of every route is in [`openapi.json`](openapi.json).
+
+There are two families of routes. The **client routes**, under `/client`, are what an application calls for one person. All the others are the team's: they take a
+secret server key or a signed-in member, and refuse a publishable key with `403 insufficient_scope`.
+
+### User tokens
+
+Your backend proves to Inlet who is using your application:
+
+```
+POST /v1/projects/prj_5waxfxyby3st/user-tokens
+Authorization: Bearer isk_…
+
+{ "userId": "42", "email": "ada@example.com", "name": "Ada", "ttlSeconds": 3600 }
+```
+
+```json
+{ "token": "iut_…", "expiresAt": "2026-12-25T11:00:00.000Z" }
+```
+
+`email`, `name` and `ttlSeconds` (300 to 86,400, one hour when left out) are optional. A secret key alone obtains one, and never a signed-in member. The token is not stored. `POST
+/v1/projects/{projectId}/user-tokens/revoke`, by a signed-in Admin of the project, ends all of the project's tokens at once and answers `204`. Revoking the key that obtained a token does not end it.
+
+### The client routes
+
+Send the publishable key as the bearer token, and the proof of who is asking in a header:
+
+| Header | What it holds |
+| --- | --- |
+| `Inlet-User-Token` | A user token, `iut_…` |
+| `Inlet-Participant` | The secret of the device, `isp_…`, which the first request without a proof returned once |
+
+Both together hand the conversations of the device to the user, and the secret stops working. With neither, a request can open a conversation or upload an image, and reads nothing.
+
+```
+POST   /v1/support-databases/{id}/client/conversations                      open one: {messageId, text, …}
+GET    /v1/support-databases/{id}/client/conversations                      one's own, the latest 200, ?cursor=
+GET    /v1/support-databases/{id}/client/conversations/{conversationId}     its entries, ?cursor=
+POST   …/client/conversations/{conversationId}/messages                     {messageId, text, attachmentIds?, …}
+POST   …/client/conversations/{conversationId}/read                         {position}
+POST   /v1/support-databases/{id}/client/uploads                            an image, multipart, in a part named file
+DELETE /v1/support-databases/{id}/client/uploads/{attachmentId}             one that was not sent
+GET    /v1/support-databases/{id}/client/attachments/{attachmentId}         an image of one's own conversation
+```
+
+```
+POST /v1/support-databases/sup_4kq2m8vx7ncd/client/conversations
+Authorization: Bearer ipk_…
+
+{ "messageId": "0b9f4c1e-5a53-4a0e-8f0c-6f1f0c3b8a11", "text": "The export stays empty." }
+```
+
+The answer, `201`, holds `conversation`, `entry` and `participantSecret`. The secret is `null` when a proof was sent. Keep it: nothing else reads the answer.
+
+- **`messageId`** is a UUID the client makes for each message. After a lost answer, send the same message with the same ID: it is stored once and answered as the first time. The same ID with another
+  content is `409 message_id_reused`.
+- **A message sent again after its conversation was deleted or erased** can be stored again, as a new conversation, because nothing is kept of the first. A client that never had the answer cannot tell.
+- **`text`** holds 1 to 10,000 characters. `subject`, `email` and `name` are taken when a conversation is opened, and are unknown fields afterwards. `context`, `attributes`, `userId`, `sessionId` and
+  `installationId` are optional. A `userId` in the body is **claimed**: it is shown to the team as such, and opens nothing. An unknown field is `400 unknown_field`, which names it.
+- **`attachmentIds`** names up to 5 images uploaded within the hour by the same person.
+- **`cursor`**: send back the one of the last answer. When nothing is new, the answer is `{ "notModified": true, "polls": … }`. When `restart` is true, the entries begin at the first one and replace what you hold.
+  `more` says to ask again at once.
+- **`polls`** says how often to ask: every 5 seconds for a conversation that is shown, every 60 for the list.
+- **The state** a person is told is `open`, `answered` or `solved`. `writable` is false for a conversation solved for more than 30 days: a message sent to it opens another, which the
+  answer returns with `continues`.
+- **An image missing from `entry.attachments`** was left out, because too many people without a user token were writing.
+- No answer holds a note, a tag, an assignee, an activity or a proposed reply. Each is sent with `Cache-Control: no-store`.
+
+### The team's routes
+
+```
+GET|POST          /v1/projects/{projectId}/support-databases                  {name, publicName?, defaultLanguage?}
+GET|PATCH|DELETE  /v1/support-databases/{id}                                  a deletion takes {confirm: the exact name}
+GET               /v1/support-databases/{id}/activity                         ?cursor=&limit=
+GET               /v1/support-databases/{id}/deletion-impact
+GET|POST          /v1/support-databases/{id}/conversations                    list a view; open one
+POST              …/conversations/search                                      {query, in?: inbox | filtered}
+POST              …/conversations/bulk                                        {ids: up to 200, change}
+GET|PATCH|DELETE  …/conversations/{conversationId}                            by ID or, to read, by number
+POST              …/conversations/{conversationId}/messages                   on the person's behalf, a secret key only
+POST              …/conversations/{conversationId}/replies                    {markdown, lastSeen, then?, …}
+POST              …/conversations/{conversationId}/replies/{entryId}/undo     within its ten seconds
+POST              …/conversations/{conversationId}/notes                      {markdown, mentions?, …}
+GET|PUT|DELETE    …/conversations/{conversationId}/proposal                   a reply for a member to send
+POST              …/conversations/{conversationId}/proposal/send              {createdAt, lastSeen, …}, a member only
+PUT|DELETE        …/conversations/{conversationId}/draft                      one's own, a member only
+POST              …/conversations/{conversationId}/merge                      {into}, a member only
+POST              …/conversations/{conversationId}/spam, …/restore            to Filtered, and back
+POST              …/conversations/{conversationId}/read                       {position}, a member only
+POST|DELETE       …/conversations/{conversationId}/presence                   a member only
+POST              /v1/support-databases/{id}/uploads                          an image for a reply or a note
+GET               /v1/support-databases/{id}/attachments/{attachmentId}
+GET|POST          /v1/support-databases/{id}/blocks, DELETE …/blocks/{blockId}
+GET|POST          /v1/support-databases/{id}/tags, PATCH|DELETE …/tags/{tagId}
+GET|POST          /v1/support-databases/{id}/saved-replies, PATCH|DELETE …/saved-replies/{savedReplyId}
+GET|PATCH         /v1/support-databases/{id}/members/me                       the name people see, a member only
+GET               /v1/support-databases/{id}/export                           ?format=json|csv, a file
+POST              /v1/support-databases/{id}/export                           the JSON a page at a time
+POST              /v1/support-databases/{id}/export/person                    {kind: user | installation | address, id}
+```
+
+Members, invitations and Slack settings are those of the other databases, under `/v1/support-databases/{id}`. The kinds of announcement are in `supportKinds`. `contentLevel` begins at
+`link_only`; `answers` adds the first 300 characters of what the person wrote, and `answers_with_email` is refused.
+
+**The list** takes `view`: `to_answer` when left out, `unassigned`, `waiting`, `snoozed`, `solved`, `filtered`, `all`, and for a member `mine` and `mentions`. It can be narrowed by `tag`, `assigneeId`, `priority`, `state`,
+`language`, `appVersion`, `from` and `to`. `counts` are of the whole views.
+
+**A reply** is Markdown: paragraphs, bold, italic, lists, quotes, links and code. `lastSeen` is the `position` of the last entry its author saw. When something was written since, the answer is
+`409 conversation_changed` and nothing was sent: `details` is an object with the `entries` since, at most 50, and `before`, which is not null when there are more to read. `then` says what the conversation becomes: `wait`, `solve` or `open`. The
+reply leaves ten seconds later. Until then `undo` takes it back, and the conversation is as it was; afterwards it answers `409 reply_already_sent`. A person who has neither a device nor a verified user ID
+cannot receive one: `409 recipient_unreachable`.
+
+**A secret key cannot write to a person** unless an Admin turned on `keyReplies`. Until then its reply, its opening `from: "team"` and its change of a subject are `403 key_replies_disabled`: it proposes instead.
+Once it may, it sends one reply after each message the person wrote, and 100 an hour for all the keys of the database (`409 key_reply_limit`). A key can turn `keyReplies` off, and never on.
+
+**Opening a conversation** takes `from`. With `"team"`, a member writes first to a `userId`, with `subject` and `markdown`. With `"person"`, your backend brings in what somebody said elsewhere, with `text` and a `userId`, an `email` or both: the user
+ID is taken as verified. This one and `/messages` are for a secret key alone, and are the only ways a key writes in a person's name while key replies are off. The team sees which key it was.
+
+### Support: sending again safely
+
+Four requests take an `Idempotency-Key` header, of 1 to 256 characters: opening a conversation, adding a message on a person's behalf, a reply, and `proposal/send`.
+
+| You send | Within 24 hours, you get |
+| --- | --- |
+| The same request, with the same key | The first result. Nothing more is written |
+| Another request, with the same key | `409 idempotency_key_reused`. Nothing is written |
+| The same key, after the reply was taken back, or after the conversation was deleted or erased | `409 already_taken_back`. Nothing is sent again. To send it after all, use a new key |
+
+The keys belong to one support database, whoever sends them. The client routes do not take this header: `messageId` does its work there.
+
+### Support: saying who is asking
+
+A page that one member opened can still be there when another has signed in, in another tab of the same browser. The routes of conversations, blocks, images and exports therefore read an
+`Inlet-As` header, which holds a member's user ID. When the session is another member's, the answer is `409 signed_in_as_another`, and nothing was read or done.
+
+The header is optional. It only ever refuses, and gives no right. It is not looked at when the request carries an API key. The client routes do not read it.
+
+### Support errors
+
+| Code | Status | When |
+| --- | --- | --- |
+| `support_database_not_found`, `support_database_inaccessible` | 404, 403 | No such support database, or none you can reach. The client routes answer the second for both. |
+| `conversation_not_found` | 404 | No such conversation. On the client routes, also one of somebody else. |
+| `attachment_not_found` | 404 | No such image, one that was used already, or one of somebody else. |
+| `user_token_required` | 401 | The database refuses whoever has no user token. |
+| `user_token_invalid` | 401 | The token was altered, has expired, or is of another project. Ask your backend for a new one. |
+| `participant_invalid` | 401 | The secret of the device is not known, or not any more: its person signed in, or was erased. |
+| `support_blocked` | 403 | The person is blocked. They still read what they have. |
+| `message_id_reused` | 409 | The `messageId` was used for another message. |
+| `unknown_field` | 400 | A client route got a field it does not take. `details` names it. |
+| `conversation_changed` | 409 | Something was written after `lastSeen`, the conversation was merged, or the proposal was replaced. |
+| `reply_already_sent` | 409 | Taking back a reply that has left. |
+| `recipient_unreachable` | 409 | Nobody would receive the reply. |
+| `merge_refused` | 409 | The two conversations are not proven to be of one person. |
+| `key_replies_disabled` | 403 | A key asks for what a person would read, while key replies are off. |
+| `key_reply_limit` | 409 | A second reply by a key without a new message from the person, or more than 100 an hour. |
+| `idempotency_key_reused` | 409 | The `Idempotency-Key` was used within 24 hours with another request. |
+| `already_taken_back` | 409 | What this `Idempotency-Key` sent was taken back or deleted since. Nothing is sent again. |
+| `signed_in_as_another` | 409 | `Inlet-As` names another member than the one who is signed in. |
+| `name_conflict` | 409 | Another tag has that name, or another saved reply that shortcut. |
+| `support_limit_reached` | 409 | One conversation, entry, tag, saved reply or block too many. The message names the limit. |
+| `confirmation_mismatch` | 400 | A deletion without the exact name of the database, or the number of the conversation. |
+| `rate_limit_exceeded` | 429 | Too many requests by one person. `Retry-After` says when. |
+
 ## Erasing an installation or user ID
 
 To honour a person's request to delete their data, a project Admin — or a database Admin, for
@@ -3542,7 +3720,7 @@ The codes you are most likely to handle:
 | Code | Status | Meaning |
 | --- | --- | --- |
 | `invalid_api_key` | 401 | The key is unknown, or has been rotated or revoked: revoking erases a key's value, so a revoked key is answered as unknown. (`revoked_api_key` is declared but not answered.) |
-| `insufficient_scope` | 403 | A publishable key was used outside what it may do: the feedback flow, crash reports, analytics ingest and the config fetch. |
+| `insufficient_scope` | 403 | A publishable key was used outside what it may do: the feedback flow, crash reports, analytics ingest, the config fetch and the client routes of support. |
 | `feedback_database_inaccessible` | 403 | Valid key, but the database belongs to another project. |
 | `form_not_published` | 409 | Nothing to render, and no new intents. |
 | `form_version_mismatch` | 409 | The `formVersion` you sent is not the pinned one. |
@@ -3581,6 +3759,7 @@ The codes you are most likely to handle:
 | `malformed_json` | 400 | The body is not JSON, or an analytics batch is not `{sentAt, events}`. |
 | `config_database_not_found`, `config_database_inaccessible` | 404, 403 | No such config database, or the fetch named one of another project. The other config codes are in [Config errors](#config-errors). |
 | `email_database_not_found` | 404 | No such email database, or none you can reach. The other email codes are in [Email errors](#email-errors). |
+| `support_database_not_found`, `support_database_inaccessible` | 404, 403 | No such support database, or none you can reach. The other support codes are in [Support errors](#support-errors). |
 | `stale_draft_revision` | 409 | A form or config publish against a draft revision that is no longer the latest: read the draft again. |
 
 ## Limits
@@ -3609,6 +3788,11 @@ The codes you are most likely to handle:
 | Time a webhook has to answer | 8 seconds |
 | Webhook attempts | 9, over about 24 hours |
 | Webhook deliveries kept | 30 days |
+| Support message | 10,000 characters, 5 images |
+| Support reply or note | 20,000 characters, 10 images of 10 MB together |
+| Time to take a support reply back | 10 seconds |
+| Support conversations listed to a person | The latest 200 |
+| Support conversations changed at once | 200 |
 | Config template | 500 parameters, 100 conditions, 10 rules a condition, 5 splits of at most 5 variants, 2 MiB as stored |
 | Config fetch body | 16 KiB |
 | Config versions per database | 10,000 |
@@ -3620,7 +3804,7 @@ submission-intent creation, uploads and finalization are all throttled. The publ
 form routes carry their own limits, applied per requesting address and per slug. A
 throttled request returns `429 rate_limit_exceeded`. The deployment operator may move the
 limits of the collection routes, the crash retention bounds, the analytics limits and
-storage settings, the config refresh interval's bounds and fetch limits, and the limits of Email, within hard limits (see
+storage settings, the config refresh interval's bounds and fetch limits, and the limits of Email and of support, within hard limits (see
 "Operator limits" in [DEPLOYMENT.md](DEPLOYMENT.md)).
 
 ## MCP over HTTP
@@ -3737,4 +3921,17 @@ cross-origin request are all refused.
 | Turn key sending on, raise a key limit | No | No | Database or project Admin |
 | Turn key sending off, lower a key limit | No | Yes | Database or project Admin |
 | Read an email database's deletion impact, delete it | No | Yes | Database or project Admin |
+| Open, read and write one's own support conversations | Yes, with a participant secret or a user token | Yes, with the same | Not applicable |
+| Obtain a user token | No | Yes | Not supported |
+| End every user token of a project | No | No | Project Admin |
+| List and read support databases, conversations, tags, saved replies, blocks and activity; search, export | No | Yes | Viewer or above |
+| Create, rename a support database | No | Yes | Creator or Admin |
+| Change a support database's language, automatic solving, retention, whether user tokens are required | No | Yes | Database or project Admin |
+| Change the public name or the name on key replies; turn key replies on | No | No | Database or project Admin |
+| Turn key replies off | No | Yes | Database or project Admin |
+| Assign, tag, snooze, set the state of a support conversation; write a note; propose a reply; block; mark spam | No | Yes | Creator or Admin |
+| Reply, open a conversation as the team, change a subject | No | Only with key replies on | Creator or Admin |
+| Send a proposed reply; merge | No | No | Creator or Admin |
+| Open a conversation, or add a message, on a person's behalf | No | Yes | Not supported |
+| Delete a support conversation; read a support database's deletion impact, delete it | No | Yes | Database or project Admin |
 | Connect an MCP client to `/v1/mcp` | No | Yes | No |

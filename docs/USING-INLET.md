@@ -1,7 +1,7 @@
 # Using Inlet
 
 For the person collecting the feedback, triaging crashes, reading analytics, changing
-remote config and writing email. If you are deploying it, read [DEPLOYMENT.md](DEPLOYMENT.md) first. If you are
+remote config, writing email and answering people. If you are deploying it, read [DEPLOYMENT.md](DEPLOYMENT.md) first. If you are
 integrating it into an application, [API.md](API.md) is the reference, and
 [the SDK README](../packages/sdk/README.md) covers `inlet-sdk`.
 
@@ -17,6 +17,7 @@ integrating it into an application, [API.md](API.md) is the reference, and
 - [Config databases](#config-databases), starting with
   [Your first config in ten minutes](#your-first-config-in-ten-minutes)
 - [Email databases](#email-databases): the people your product writes to
+- [Support databases](#support-databases): the people who write to you
 - [Honouring an erasure request](#honouring-an-erasure-request)
 - [Sharing access](#sharing-access)
 - [Exporting and deleting](#exporting-and-deleting)
@@ -42,6 +43,8 @@ an application is used from the events it sends; see [Analytics databases](#anal
 And it can hold **email databases**, one per product or brand: the people it writes to, the
 lists they agreed to be on, and the mail sent to them. A new
 database starts on a test connection that delivers nothing. See [Email databases](#email-databases).
+And it can hold **support databases**, one per product or team: the conversations people open in your
+application, and the inbox your team answers from. See [Support databases](#support-databases).
 And it can hold **config databases**, its apps' remote configuration: **parameters**, each a
 value with a default, and **conditions** that decide who gets another value (a version range,
 a platform, a list of user IDs, 10% of installations). You edit a draft, review it and
@@ -61,7 +64,7 @@ database you can open, by name or by ID. On a phone, or once you hide the sideba
 at the top of a database page does the same for the current project.
 
 The accent color follows the type of the open database: ochre for feedback, coral for crash
-reports, blue for analytics, violet for remote config, magenta for email.
+reports, blue for analytics, violet for remote config, magenta for email, moss green for support.
 
 ## Your first form in five minutes
 
@@ -1442,6 +1445,48 @@ already, so none of it is sent by itself. [DEPLOYMENT.md](DEPLOYMENT.md) says ho
 | Add domains and senders, plan a warm-up, check or pause a connection, send a diagnostic message | | Yes | Yes |
 | Connect a provider, replace a credential, resume a connection, choose the streams, webhooks, tracking, retention | | | Yes |
 
+## Support databases
+
+A support database holds the conversations people open in your application. Create one from the project page with **New support
+database**: it opens on **Channels**, which has the code for whoever builds your application. The first message shows in the **Inbox** within
+seconds. [SUPPORT.md](SUPPORT.md) is the page for whoever writes that code, and lists what is not built yet: there is no email, no figures, and no link to crashes or feedback.
+
+### Answering
+
+1. **To answer** holds what waits for your team, the longest wait first. The other views are on the same list, each with its count.
+2. Open a conversation. The panel beside it shows what is known of the person. Where it says **claimed, not verified**, somebody only typed that ID, that name or that address: do not tell
+   them about an account on that alone.
+3. Write in the **Reply** box, which goes to the person, or in the **Note** box, which only your team sees.
+4. **Send** makes the conversation wait for the person. **Send and solve** closes it. Either way you have ten seconds to take the reply back. If the person writes again, it returns to To answer.
+
+If a colleague or the person wrote while you were typing, your reply is not sent. You see what is new, above your text, and decide.
+
+| To | Do |
+| --- | --- |
+| Set it aside | **Snooze** it until a time, or until they write |
+| Give it to somebody | Choose them in **Assigned to**. Replying to one that nobody has assigns it to you |
+| Write the same answer often | **Settings, Replies**: a saved reply has a shortcut and a text for each language |
+| Choose the name people see | **Settings, Replies**. It is "Support" until you do |
+| Find one | Search for words, a number, a name, a whole address or a user ID. Search does not look in **Filtered** unless you ask |
+| Get rid of spam | Mark it as spam. It goes to Filtered, and is deleted 30 days after |
+| Stop somebody | **Block** them from one of their conversations. They can still read, and cannot write |
+| Join two conversations of one person | Merge them. It cannot be undone, and is refused for two different people |
+
+People do not receive your answer by email. They read it when they open your application.
+
+### A proposed reply
+
+An agent can prepare a reply. It shows above the box with **Use**, **Edit** and **Discard**. What you send leaves under your name. Read it first, and where its links lead: the agent has read what strangers wrote.
+Agents cannot write to people by themselves unless an Admin allows it in **Settings, Keys and agents**.
+
+### Who may do what
+
+| | Viewer | Creator | Admin |
+| --- | --- | --- | --- |
+| Read, search and export | Yes | Yes | Yes |
+| Reply, write notes, assign, tag, snooze, merge, block, mark spam; write tags and saved replies | | Yes | Yes |
+| Delete a conversation; change what people see, retention, user tokens, key replies; delete the database | | | Yes |
+
 ## Honouring an erasure request
 
 When someone asks you to delete their data, erase their user ID, their email address, or the installation ID of their
@@ -1524,8 +1569,8 @@ you send yourself — there is no public sign-up.
 | Role | Can |
 | --- | --- |
 | **Admin** | Everything in their scope, including access and deletion |
-| **Creator** | Build and publish forms, configs and email templates, send messages, read responses, configure collection |
-| **Viewer** | Read responses, configs, contacts and history, and export. Change nothing |
+| **Creator** | Build and publish forms, configs and email templates, send messages, answer people, read responses, configure collection |
+| **Viewer** | Read responses, configs, contacts, conversations and history, and export. Change nothing |
 
 Grant at the project level for someone working across it, or at a single database for
 someone who should only see one form or one config. A database-level grant can widen or
@@ -1570,4 +1615,6 @@ marked as such, so an agent can explore without changing anything, and the destr
 ones require confirmation. Full list in [MCP.md](MCP.md).
 
 A secret server key carries project Admin authority. Give an agent one for the project
-you want it working in, not one for everything.
+you want it working in, not one for everything. Whoever holds one can also invite an address of their own
+as a member, and then act as a person: give it to nobody you would not make an Admin, and when one may have
+leaked, revoke it and look at the members and the open invitations too.

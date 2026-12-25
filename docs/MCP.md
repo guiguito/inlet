@@ -10,7 +10,8 @@ config ([Remote Config tools](#remote-config-tools)); set up email databases
 support ones are listed only for a project that has a database of that type.
 
 It authenticates with a **secret server key**, so it acts with project Admin authority
-inside exactly one project and cannot reach outside it. Per-user MCP is not part of
+inside exactly one project and cannot reach outside it. Treat it as a password, and give it to nobody you
+would not make an Admin of that project. Per-user MCP is not part of
 this release.
 
 The same tools are reachable two ways: over **HTTP**, from your deployment, which needs
@@ -450,7 +451,8 @@ conditions it announces.
 
 Release 13 adds a sixth database type. A **support database** (`sup_…`) holds the conversations people
 open in an application, and the inbox in which the team answers them. The tools read the inbox,
-sort it and propose replies.
+sort it and propose replies. [SUPPORT.md](SUPPORT.md) says what a support database is, and what is not built yet:
+there is no tool for email, for the context of a person, for figures or for webhooks.
 
 **The list depends on the project** (SU-154), as for Email: until it has a support database, only
 `create_support_database` and `list_support_databases` are listed, and no prompt. After creating
@@ -471,7 +473,9 @@ an hour in all (`key_reply_limit`).
 
 The mark lowers a risk and does not remove it: a key has the authority of a project Admin, and an
 agent that obeys a message can do more than reply. Give the agent that reads support a project's key
-used for nothing else, and review the calls it makes, those that destroy above all. Key replies do
+used for nothing else, and review the calls it makes, those that destroy above all. A key that can call
+`invite_member` can also end up acting as a person: whoever holds it can invite an address they control and sign
+in as a member, who may reply. [Who should hold a secret key](SUPPORT.md#who-should-hold-a-secret-key) says what to do about it. Key replies do
 not close Email: any secret key may send a transactional message to one person at a time.
 
 ### Reading
