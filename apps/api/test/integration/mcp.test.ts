@@ -314,6 +314,7 @@ describe('the support tools', () => {
     'GET /conversations/{conversationId}/links': 'Its tool comes with this stage.',
     'POST /conversations/{conversationId}/links': 'Its tool comes with this stage.',
     'DELETE /conversations/{conversationId}/links/{groupId}': 'Its tool comes with this stage.',
+    'GET /conversations/{conversationId}/context/{part}': 'Its tool comes with this stage.',
   };
   /** What the matrix refuses to a key (7.3), with a body that reaches the refusal. */
   const REFUSED: Record<string, object | undefined> = {

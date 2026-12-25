@@ -63,7 +63,7 @@ const columns = {
   replies: sql<number>`(select count(*)::int from support_entries m where m.conversation_id = ${c.id} and m.kind = 'reply')`,
 };
 const participantColumns = {
-  name: p.name, email: p.email, emailCertainty: p.emailCertainty, userId: p.userId, userIdVerified: p.userIdVerified, deviceId: p.deviceId, installationId: p.installationId, sessionId: p.sessionId, createdAt: p.createdAt,
+  name: p.name, email: p.email, emailCertainty: p.emailCertainty, userId: p.userId, userIdVerified: p.userIdVerified, deviceId: p.deviceId, installationId: p.installationId, sessionId: p.sessionId, sessionIds: p.sessionIds, createdAt: p.createdAt,
 };
 
 /** Whole rows with their people. In one state of the database, or a merge between the two queries would take the people away. */

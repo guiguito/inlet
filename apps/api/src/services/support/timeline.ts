@@ -61,7 +61,7 @@ export type NewConversation = Pick<ConversationInsert, 'source' | 'subject'> &
   Partial<Pick<ConversationInsert, 'state' | 'assigneeId' | 'priority' | 'language' | 'sourceLabel' | 'filteredReason' | 'continues' | 'appVersion' | 'attributes'>> & {
     /** Section 9.2: the first context, and the latest until another comes. */
     context?: Record<string, unknown> | null;
-    requester: Partial<Pick<ParticipantInsert, 'deviceId' | 'userId' | 'userIdVerified' | 'email' | 'emailCertainty' | 'name' | 'installationId' | 'sessionId'>>;
+    requester: Partial<Pick<ParticipantInsert, 'deviceId' | 'userId' | 'userIdVerified' | 'email' | 'emailCertainty' | 'name' | 'installationId' | 'sessionId' | 'sessionIds'>>;
     /** `limits.supportConversationsMax`. */
     limit: number;
   };

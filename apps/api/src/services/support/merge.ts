@@ -5,7 +5,7 @@ import { supportConversations, supportConversationTags, supportCrashLinks, suppo
 import { apiError } from '../../lib/errors.js';
 import type { Principal, SupportDatabaseAccess } from '../access.js';
 import { invalidField } from '../email/databases.js';
-import { leavingOf } from './client.js';
+import { leavingOf, SESSIONS_KEPT } from './client.js';
 import { personSees } from './live.js';
 import { appendActivity, applyCause, endOf, endSnooze, endWait, forgetSnooze, joinEntries, lockForMerge, updateConversation } from './timeline.js';
 import { conversationActor, readersOf } from './triage.js';
@@ -100,7 +100,10 @@ export async function mergeConversation(ctx: AppContext, { database }: SupportDa
 
       const p = supportParticipants;
       await tx.update(p).set({ conversationId: into.id, isRequester: false }).where(eq(p.conversationId, from.id));
-      await tx.update(p).set({ readClientPosition: read }).where(eq(p.id, kept.id));
+      // SU-101: a crash of either is the person's. The target's last session stays the first, then come those of whoever wrote last.
+      const others = latest(from.lastPersonAt, into.lastPersonAt) === from.lastPersonAt ? [...gone.sessionIds, ...kept.sessionIds] : [...kept.sessionIds, ...gone.sessionIds];
+      const sessionIds = [...new Set([...kept.sessionIds.slice(0, 1), ...others])].slice(0, SESSIONS_KEPT);
+      await tx.update(p).set({ readClientPosition: read, sessionIds }).where(eq(p.id, kept.id));
       const t = supportConversationTags;
       // Of the tags that are there: one being deleted at this moment is waited for, and left out.
       await tx.execute(sql`

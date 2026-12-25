@@ -204,6 +204,7 @@ const personConversationSchema = personHeldSchema.extend({
         deviceId: z.string().nullable(),
         installationId: z.string().nullable(),
         sessionId: z.string().nullable(),
+        sessionIds: z.array(z.string()).describe('The latest ten, that one included.'),
         createdAt: z.date(),
       }),
     )
