@@ -156,7 +156,7 @@ it. In every other case Inlet reads neither the `AWS_*` variables nor `~/.aws`, 
 | `INLET_EMAIL_LINK_DOMAINS` | — | Comma-separated host names, such as `links.example.com,news.example.org`, that an Admin of an email database may choose for its links, pages and images in place of `INLET_PUBLIC_URL`. |
 
 They are host names alone, without `https://`, a port or a path. The host of `INLET_PUBLIC_URL` is refused at startup, since nobody could sign in there. For each one, point its DNS at the proxy,
-give the proxy a certificate for it, and bring `/e/` and `/m/` to Inlet with the `Host` header as it came:
+give the proxy a certificate for it, and bring `/e/`, `/m/` and `/n/` to Inlet with the `Host` header as it came:
 
 ```nginx
 server {
@@ -164,7 +164,7 @@ server {
     server_name links.example.com;
     # ssl_certificate and ssl_certificate_key for links.example.com
 
-    location ~ ^/(e|m)/ {
+    location ~ ^/(e|m|n)/ {
         access_log off;
         proxy_pass http://127.0.0.1:3000;
         proxy_set_header Host $host;
@@ -175,11 +175,13 @@ server {
 }
 ```
 
-Inlet answers `/e/` and `/m/` on these hosts and nothing else, also when the proxy brings it more: no interface, no API, no hosted form. It knows them by the `Host`
+Inlet answers `/e/`, `/m/` and `/n/` on these hosts and nothing else, also when the proxy brings it more: no interface, no API, no hosted form. It knows them by the `Host`
 header, and does not use a link domain whose proxy hides it. The check asks `https://<host>/e/host/…` from this server, which must be able to reach its own proxy.
 It is made when an Admin chooses the host and then daily. When the host stops answering as this deployment, the links of new messages lead to `INLET_PUBLIC_URL` until it is back, so
-**let readers open `/e/` and `/m/` there too**, even when the interface is kept to a private network. Otherwise links go on leading to the link domain, and work again once you have repaired it.
+**let readers open `/e/`, `/m/` and `/n/` there too**, even when the interface is kept to a private network. Otherwise links go on leading to the link domain, and work again once you have repaired it.
 **Keep a host you no longer use answering**: links in messages already sent go on leading there. A host taken off the list is no longer used for new messages.
+
+**If you listed a link domain before Release 11**, add `/n/` to its proxy: the pages of newsletters are there. The check asks for an address under `/e/`, so it does not notice that `/n/` is missing.
 
 Inlet also looks up the DNS of sending domains, with the resolver of the container.
 
@@ -479,6 +481,21 @@ location /e/ {
 ```
 
 Tracked links in messages already sent go through this path, so they stop while Inlet is down.
+
+**And `/n/`**, the pages of newsletters: anybody may open them, and any site may post its subscribe form there. Put no sign-in and no cache in front of them, let `POST` through, and
+add no `X-Frame-Options` or `Content-Security-Policy` of the proxy's own: Inlet sends those that let the embed stand in the sites you chose. The location of the interface above passes
+them already; with a location for each path:
+
+```nginx
+location /n/ {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
+
+Name the proxy in `INLET_TRUSTED_PROXIES`: subscribe forms are then limited for each visitor's address, and otherwise only for each newsletter as a whole.
 
 A mail provider that reports deliveries and bounces by webhook posts them to `/v1/email-provider-events/`. Put no sign-in,
 IP filter or bot check in front of it, and do not rewrite the body: Inlet checks the provider's signature over the exact bytes.
@@ -1048,7 +1065,7 @@ your proxy in place of the visitor's, no country was derived, and the ceilings p
 as one. Now the recorded addresses are those of the visitors. Check that the number is exact, since one too many
 lets a visitor write their own address: `1` for a single proxy, `2` for a CDN in front of it. `false`, `true` and lists of addresses do what they did.
 
-**The proxy must let `/e/` and `/m/` through**, `POST` included, and requests of 52 MB: see [Behind a reverse proxy](#behind-a-reverse-proxy).
+**The proxy must let `/e/`, `/m/` and `/n/` through**, `POST` included, and requests of 52 MB: see [Behind a reverse proxy](#behind-a-reverse-proxy).
 
 ## Backups and what is where
 

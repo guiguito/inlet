@@ -32,8 +32,8 @@ form.subscribe>*+*{margin-top:1.25rem}
 .empty{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .issues{list-style:none;margin:.5rem 0 0;padding:0}
 .issues li{padding:.625rem 0}
-.issues b{display:block;font-weight:600}
-.issues time{font-size:.875rem}`;
+.issues b{font-weight:600}
+.issues time{display:block;font-size:.875rem}`;
 const FRAMED_CSS = `
 body{background:var(--surface)}
 .page{max-width:none;padding:0}

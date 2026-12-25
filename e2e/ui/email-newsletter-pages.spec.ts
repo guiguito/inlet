@@ -1,7 +1,9 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { expect, test, type APIRequestContext, type Frame, type Page } from '@playwright/test';
+import { Client } from 'pg';
 import { wordsFor } from '@inlet/shared/email';
+import { confirmSecret } from '../../apps/api/src/services/email/public-tokens.js';
 import { E2E } from '../env';
 
 /**
@@ -56,7 +58,7 @@ async function accessible(page: Page | Frame, name: string): Promise<void> {
 }
 
 type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
-type Made = { api: APIRequestContext; at: (path: string) => string; newsletter: Json; change: (more: Json) => Promise<void>; slug: string };
+type Made = { databaseId: string; api: APIRequestContext; at: (path: string) => string; newsletter: Json; change: (more: Json) => Promise<void>; slug: string };
 
 async function newsletter(playwright: { request: { newContext: (options: { baseURL: string }) => Promise<APIRequestContext> } }): Promise<Made> {
   const api = await playwright.request.newContext({ baseURL: E2E.baseUrl });
@@ -80,12 +82,16 @@ async function newsletter(playwright: { request: { newContext: (options: { baseU
     expect((await api.post(at(`/issues/${issue.id}/publish-web`), { data: { revision: issue.revision } })).status()).toBe(200);
   }
   await api.post(at('/contacts'), { data: { address: 'reader@example.com', subscriptions: [{ list: made.listId, consent: 'At the counter' }] } });
-  return { api, at, newsletter: made, change, slug };
+  return { databaseId, api, at, newsletter: made, change, slug };
 }
 
 for (const theme of ['light', 'dark'] as const) {
   test(`a visitor subscribes on the page and in the embed, in three languages, without a script, in the ${theme} theme`, async ({ page, playwright }) => {
-    const { api, at, slug } = await newsletter(playwright);
+    const { databaseId, api, at, slug } = await newsletter(playwright);
+    const sql = new Client({ connectionString: `postgresql://inlet:inlet@127.0.0.1:5433/${E2E.database}` });
+    await sql.connect();
+    const signingSecret = (await sql.query('select signing_secret from email_databases where id = $1', [databaseId])).rows[0].signing_secret as string;
+    await sql.end();
     await page.emulateMedia({ colorScheme: theme });
     for (const language of LANGUAGES) {
       const { subscribePage: w, preferencesPage: p } = wordsFor(language).words;
@@ -110,12 +116,20 @@ for (const theme of ['light', 'dark'] as const) {
         await expect(page.getByLabel(w.firstName)).toHaveValue('Zoé');
         await shot('invalid');
 
+        await expect(page.getByRole('checkbox')).not.toBeChecked();
+        await page.getByRole('checkbox').check();
         await page.getByLabel(w.email).fill(address);
         await page.keyboard.press('Enter');
         await expect(page.getByRole('heading', { level: 1 })).toHaveText(p.checkInbox);
         await shot('sent');
         const found = await (await api.post(at('/contacts/find'), { data: { address } })).json();
         expect(found.contact ?? found).toMatchObject({ firstName: 'Zoé', language, subscriptions: [{ state: 'pending' }] });
+
+        // The page of the confirmation says what else is agreed to.
+        const [{ id: messageId }] = (await (await api.post(at('/messages/search'), { data: { address } })).json()).messages;
+        await page.goto(`/e/c/${confirmSecret({ id: databaseId, signingSecret }, messageId)}`);
+        await expect(page.getByText(wordsFor(language).words.confirmationPage.alsoAgreed)).toBeVisible();
+        await shot('confirm');
       }
     }
     expect(await page.context().cookies()).toEqual([]);

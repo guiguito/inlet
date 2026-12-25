@@ -73383,7 +73383,8 @@
                               "campaign",
                               "flow",
                               "test",
-                              "diagnostic"
+                              "diagnostic",
+                              "already_subscribed"
                             ]
                           },
                           "sendingId": {
@@ -73908,7 +73909,8 @@
                         "campaign",
                         "flow",
                         "test",
-                        "diagnostic"
+                        "diagnostic",
+                        "already_subscribed"
                       ]
                     },
                     "sendingId": {

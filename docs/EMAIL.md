@@ -913,6 +913,44 @@ curl -s -X PUT "$API/sendings/iss_…/schedule" -H "$AUTH" -H "$JSON" -d '{"loca
 
 **Another address** for the newsletter redirects the former one, until another newsletter of the deployment takes it.
 
+### The subscribe page and the embed
+
+People join at `/n/{slug}`. The page shows the brand, your headline and description, the form, the latest six public issues, and, when you switch it on (`pages.readerCount`), the number of readers. To put the form in a page of yours, use a frame:
+
+```html
+<iframe id="harbour-notes" src="https://inlet.example.com/n/harbour-notes/embed?language=en"
+        title="Subscribe to Harbour Notes" width="100%" height="480" style="border:0" loading="lazy"></iframe>
+<script>
+  window.addEventListener('message', function (event) {
+    var frame = document.getElementById('harbour-notes');
+    if (!frame || event.source !== frame.contentWindow) return;
+    var data = event.data;
+    if (!data || data.source !== 'inlet' || data.type !== 'height') return;
+    frame.style.height = data.height + 'px';
+  });
+</script>
+```
+
+or a plain form, in your own look, which Inlet answers with a page:
+
+```html
+<form method="post" action="https://inlet.example.com/n/harbour-notes/subscribe?language=en">
+  <label>Email address <input type="email" name="email" required></label>
+  <label>First name <input name="first_name"></label>
+  <button>Subscribe</button>
+</form>
+```
+
+- **`embedding` says who may frame it**: `anywhere`, `nowhere`, or `listed` with `embedOrigins`. A plain form works from any site.
+- **`?language=` chooses the language** among those of the newsletter; without it, that of the browser. `words` holds your own words by language; what you leave out is said in Inlet's.
+- **`asks` says what the form asks** beside the address: `firstName`, `language` (when the newsletter has several), `trackingConsent`. A name and a language are written on a new contact only, since a form does not prove who filled it.
+- **The answer is the same for everybody.** Whoever is new or had left receives a confirmation, whoever is subscribed already a message that says so, at most once a day, and a suppressed address nothing. The page tells none of it.
+- **The box for tracking starts empty.** With a confirmation, the page of the confirmation repeats its words, and the person agrees to them by confirming. A plain form of yours cannot carry this box: use the page or the embed.
+- **`asks` and the words can change while somebody reads.** A box ticked beside words you have changed since is not counted.
+- Neither needs a script or sets a cookie. The only script of the embed tells its height.
+
+The page, the embed and the form answer 404 while `pages.subscribe` is off, and while the list of the newsletter is private.
+
 **Deleting a newsletter** takes an Admin and its exact name. Its pages answer 404 at once, and its list, its issues and their reports go with it. It is refused while an issue, or a campaign to its list, is scheduled or under way. `deletion-impact` says all of it before.
 
 ## Campaigns
@@ -1305,7 +1343,7 @@ Links, unsubscribe pages and images lead to the address of your Inlet. With a li
    answers there. `problem` says what is wrong, and `POST …/link-domain/check` asks again.
 
 It is used from the first check that succeeds, for messages that leave from then on. **Links already sent keep the host they were sent with**, so an
-old link domain must go on answering for as long as people may open those messages. On a link domain only `/e/` and `/m/` answer; the interface and the API do not.
+old link domain must go on answering for as long as people may open those messages. On a link domain only `/e/`, `/m/` and `/n/` answer; the interface and the API do not.
 
 **Inlet looks at it again every day.** When it no longer finds itself there, twice in a row, it opens an incident, tells your Slack channel, and lets the links of new messages lead to
 the address of your Inlet (`INLET_PUBLIC_URL`). It looks again after a minute, then two, four and so on up to every hour, and uses the link domain again as soon as it is back. A message

@@ -3309,6 +3309,18 @@ GET    /e/l/{token}      302 to the address of a tracked link
 GET    /e/o/{token}      the transparent image that counts an opening
 ```
 
+The pages of newsletters are for anybody ([`docs/EMAIL.md`](EMAIL.md#the-subscribe-page-and-the-embed)):
+
+```
+GET    /n/{slug}             the subscribe page            ?language=
+GET    /n/{slug}/embed       the same form for a frame     ?language=
+POST   /n/{slug}/subscribe   a plain HTML form, from any site: email, first_name?, language?, tracking? → a page
+```
+
+They are `404` when there is no such newsletter, its subscribe page is off or its list is private. A former slug redirects with `302`, and a form posted to it is taken. An address that is not one is `400`, with the form
+as it was filled. `POST` is `429` with `Retry-After` past `INLET_LIMIT_EMAIL_SUBSCRIBE_PER_ADDRESS_PER_MINUTE` for a client address where the proxy is named, else past 1,000 a minute for one newsletter. Whatever the address is to you, the answer is the same `200`, the same
+page and the same delay. The messages it causes are of the kinds `confirmation` and `already_subscribed`, the second on the service stream.
+
 A token that Inlet did not write is `404`, and `429` past `INLET_LIMIT_EMAIL_FAILURES_PER_MINUTE` a minute from one address. A
 valid unsubscribe, tracked link or image is never refused for its rate, nor is leaving from the preference centre, everything or one list. The other pages, and what else is pressed on them, are limited for each client address
 where `INLET_TRUSTED_PROXIES` names the proxy. What the links of one message give back (an undo, a list joined, an agreement to tracking) is limited to
