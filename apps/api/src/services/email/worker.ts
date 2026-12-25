@@ -1,5 +1,5 @@
 import type { AppContext } from '../../context.js';
-import { AnalyticsCopy, removeCopiedClicks } from './analytics-link.js';
+import { AnalyticsCopy, forgetCopiedClicks } from './analytics-link.js';
 import { checkDueConnections } from './connections.js';
 import { startDelivery } from './delivery.js';
 import { checkDueDomains } from './domains.js';
@@ -58,7 +58,7 @@ const passes: Pass[] = [
   { name: 'days of warm-up plans', intervalMs: 60_000, run: rollWarmups },
   { name: 'goals on product events', intervalMs: 60_000, run: refreshProductGoals },
   { name: 'goals whose time is over', intervalMs: 5 * 60_000, run: freezeGoals },
-  { name: 'copied clicks to delete', intervalMs: 5 * 60_000, run: (ctx) => removeCopiedClicks(ctx) },
+  { name: 'copied clicks to delete', intervalMs: 5 * 60_000, run: (ctx) => forgetCopiedClicks(ctx) },
   { name: 'log of outbound webhooks', intervalMs: 60_000, run: forgetOldDeliveries },
 ];
 

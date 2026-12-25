@@ -20,7 +20,7 @@ import { grouped } from './suppressions.js';
  *
  * - `recordMessageEvents` marks what is to be copied as it is written. Linking therefore copies from then on.
  * - `AnalyticsCopy` sends it through the ingest path, whose answer for each event is awaited before it is marked. The event keeps its ID, so a copy repeated is a duplicate there.
- * - Each event carries the ID of the email database where others carry their API key, which is how its clicks are found again (`removeCopiedClicks`).
+ * - Each event carries the ID of the email database where others carry their API key, which is how its clicks are found again (`forgetCopiedClicks`).
  */
 
 /** What is copied. A click only when it is of a message, which means tracked individually; never an opening. */
@@ -228,7 +228,7 @@ function clicksOf(p: SqlParams, rows: readonly Removal[]): string {
  * The pass, one deletion a day for all the withdrawals of the day. Each step may be done again: the events first; once none is left, what was derived from them, which the clicks that stay
  * make anew. A database or an event name that is gone took its rows with it.
  */
-export async function removeCopiedClicks(ctx: AppContext, now = Date.now()): Promise<void> {
+export async function forgetCopiedClicks(ctx: AppContext, now = Date.now()): Promise<void> {
   const r = emailClickRemovals;
   // What nobody will copy: of a link that is gone.
   await ctx.db.execute(sql`update email_message_events e set copied_to_analytics = null from email_databases d where d.id = e.email_database_id and e.copied_to_analytics = false and (d.analytics_database_id is null or e.recorded_at < d.analytics_linked_at)`);

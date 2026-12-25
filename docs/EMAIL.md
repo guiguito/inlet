@@ -976,7 +976,9 @@ curl -s "$API/campaigns/cmp_…" -H "$AUTH"
 - **An event counts by its own time**, whenever it is reported, up to a day after the last window ends (`until`). Then the figures are kept as they are (`final`).
 - **Until then the messages are kept**, and a retention shorter than the window is refused.
 - **A follow-up** has a goal and figures of its own, and holds nobody back.
-- A goal on an event of an analytics database can be written and not sent yet.
+- **A goal may be what people do in your product**: `{"source": "analytics", "event": "order_paid"}`, an event of the [linked analytics database](#in-the-funnels-of-your-product). It is found by the user ID of the contact and read every hour, so `refreshedAt` says how old the figures are. Whoever had no user ID when their wave
+  left is in neither side of the share or of the comparison, and `withoutUserId` counts them: an account opened afterwards may be the effect of the message. Its parameter is compared as that of a custom event, but for its type, which analytics does not keep: `"50"` is the number 50 when the goal gives a number.
+  While the event store is away the goal stays open past its time, a rule by goal waits, and `note` says so. Without a link such a campaign is refused; when the link goes, the figures stay as they are, for good.
 
 ### Whoever it left
 
@@ -1284,6 +1286,26 @@ nothing that was counted before.
 the large mailbox providers, and the first 200 labels of the email database; the rest is counted together under an empty name.
 
 **The test connection is apart.** Its messages are in no figure above. `?test=true` reads them, and `messagesOnTheOtherSide` says that there are some.
+
+### In the funnels of your product
+
+Link the email database to an analytics database of the same project, and what happens to messages joins what people do in the product:
+
+```bash
+curl -s -X PUT "$API/analytics-link" -H "$JSON" -b "$SESSION" -d '{"analyticsDatabaseId": "adb_…"}'   # signed in, as an Admin of both; null takes it away
+curl -s "$API/analytics-link" -H "$AUTH"
+# {"linked": {"analyticsDatabaseId": "adb_…", "name": "Usage", "since": "…", "waiting": {"events": 0, "since": null}, "refused": [{"code": "event_too_old", "events": 12, "lastAt": "…"}]}}
+```
+
+Each message of a contact with a user ID then makes background events of that user: `email_sent`, `email_delivered`, `email_clicked`, `email_bounced`, `email_complained` and `email_unsubscribed`, of the category `email`, with the parameters `sending`, `sendingKind`, `step`, `variant` and `list`. A funnel by user goes from `email_clicked` to
+`order_paid`; a cohort can begin with an email. They count in no active figure, as any background event.
+
+- **From then on.** What happened before the link is not copied.
+- **Clicks only of people who accept individual tracking**, a quarter of a minute later, once a machine is ruled out. Openings never. Tests, diagnostics and the test connection never.
+- **The six names are reserved while it is linked**: an SDK or a backend that sends one gets `invalid_event`. They count toward the event names of that database, and can be hidden, blocked or deleted there.
+- **Nothing waits for it.** While the event store is away, mail and reports go on and the copy catches up. An event older than that database accepts by then is dropped and counted under `refused`, as is one whose name is blocked or finds no room.
+- **Whoever withdraws from tracking has their copied clicks deleted**, in one batch a day. So have those of a user ID you change or take off a contact. Changing or removing the link deletes them all.
+- **Erasing a person** by their user ID, with both databases chosen, takes everything. Deleting a contact stops the copy and leaves what is there, as events of your product.
 
 ### With the event store
 

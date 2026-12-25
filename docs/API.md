@@ -1257,7 +1257,7 @@ not. `accepted` counts the events stored by this request, `duplicates` those alr
 | Rejected with | When |
 | --- | --- |
 | `unknown_field` | The event carries a field the envelope does not name, nested ones included (`app.channel`). |
-| `invalid_event` | A field is missing, of the wrong type or out of its bounds; `field` is its path. |
+| `invalid_event` | A field is missing, of the wrong type or out of its bounds; `field` is its path. Also `email_sent`, `email_delivered`, `email_clicked`, `email_bounced`, `email_complained` and `email_unsubscribed` where an [email database is linked](EMAIL.md#in-the-funnels-of-your-product), which alone writes them. |
 | `event_too_large` | Over 8 KiB serialized as UTF-8, after truncation. |
 | `missing_identity` | Neither `installationId` nor `userId`, once placeholder user IDs are dropped. |
 | `event_too_old` | Its effective time is before the acceptance floor: older than the lateness window (30 days by default), or in a week retention has already dropped. |
@@ -2974,6 +2974,8 @@ PATCH  /v1/email-databases/{id}                      any of the settings below
 GET    /v1/email-databases/{id}/activity             ?cursor=&limit= → {activity, nextCursor}
 GET    /v1/email-databases/{id}/hold                 after a restore: whether it is held, and what waits
 POST   /v1/email-databases/{id}/hold/release         {label}, a signed-in Admin only
+GET    /v1/email-databases/{id}/analytics-link       the linked analytics database, how far the copy is, what was refused
+PUT    /v1/email-databases/{id}/analytics-link       {analyticsDatabaseId | null}, a signed-in Admin of both only
 GET    /v1/email-databases/{id}/deletion-impact
 DELETE /v1/email-databases/{id}
 GET|PUT|DELETE /v1/email-databases/{id}/members[/{userId}]

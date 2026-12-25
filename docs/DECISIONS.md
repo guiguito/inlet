@@ -8181,3 +8181,21 @@ On the development machine at a load of 5, 100,000 recipients beside 204,000 con
 - **`not_performed` with `times`** holds for those who did it fewer times, none included.
 - **Nothing is said when a goal names an event never reported**: it is often set before the backend sends the first one.
 
+### 38.10 The linked analytics database, and goals on product events
+
+- **An event is marked as it is written**, `false` while the database is linked, so linking copies from then on. EM-108 copies what PostgreSQL still holds when the *event store* is enabled; EM-106 says nothing of a new link, and a funnel that begins in the past would lack whoever's events had expired.
+- **The copy goes through the ingest, five hundred events at a time, and marks what it answered.** The event keeps its ID, and its time is the email event's, so a repetition is a duplicate. `event_name_rate` alone is not for good: that email database is tried again five minutes later, and the others go on. Refusals are counted by code in a table (`email_analytics_refusals`),
+  since a counter on the row of the email database would have the copy and a deletion of that database wait for each other.
+- **The contacts are held `for key share` until the answer is written.** An erasure during a copy waits for it, and then finds in the analytics database what was on its way. *Rejected*: looking afterwards whether somebody was erased, which a crash between the two leaves undone. Accepting messages takes the same lock and does not wait; a page where somebody
+  unsubscribes at that moment waits as long as one insert. A store that hangs is found out before anybody is held, and a contact somebody else holds has its turn later (`skip locked`).
+- **The event carries the ID of the email database as its credential.** Its clicks are then found again without another parameter in people's funnels, beside those of a second email database linked to the same one.
+- **Clicks are deleted by the time of the click, not of its arrival**: one that was on its way at the withdrawal arrives after it. What is stored of the person to delete is their server installation in that database, and no user ID, neither in PostgreSQL nor in the text of ClickHouse's mutations. The first click that cohorts read is deleted and derived again from what stays.
+- **"Once a day" begins when the oldest withdrawal is twenty hours old**, so that none is older than a day. A link that is taken away does not wait. The files forget the rows when they are next merged: AN-049 does not ask for the bound of an erasure.
+- **A user ID that changes takes its clicks along.** Under the old ID no later withdrawal would find them.
+- **An unsubscribe that is undone stays in the analytics database.** It happened; only clicks are promised to leave.
+- **Who takes part in a goal on a product event is decided when their wave leaves**, for both groups: `email_audience.known_by_user_id`. *Rejected*: by the user ID they have at each reading. A message that makes people open an account would give them an ID, and count them in one group only.
+- **Each hour everybody is asked again**, since an SDK sends late, and an earlier event wins. Ten thousand people a query, in one slot of the analytics queries under a name of its own: never the slot kept for people, and given back between two. Somebody who waits goes first.
+- **The value of a parameter is judged by `reachesGoal`**, not in ClickHouse: the query answers the first event for each value. Analytics keeps values as text, so it is read as the goal writes its own: a number for a number.
+- **A goal is over once it was read a day after its last window.** Until then it stays open, whatever the date.
+- **A link is the one a sending began with if it is older than the sending.** Taken away and made again it is another, since nobody knows what was missed, and the goal ends with the figures it has.
+

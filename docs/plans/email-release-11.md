@@ -124,6 +124,7 @@ One at a time, in this order: 1, 2, 3, 4, 5, 6, 8, 9, 7, 10, 11, 12, 13, 14, 15,
 | `email_event_names` | database and `name` (primary key), `params jsonb` (types seen), first and last use |
 | `email_page_counters` | newsletter, `issue_id` (empty for none), `language`, `placement`, `referrer`, `day` (primary key), `views`, `presses`, `button_presses`, `shares`, `sign_ups`, `confirmed` |
 | `email_databases` | `cap_messages`, `cap_days` (null: off), `quiet_from`, `quiet_to` (minutes, null: off), `analytics_database_id` (set null), `analytics_linked_at`, `custom_event_months` (13) |
+| `email_analytics_refusals`, `email_click_removals` | Task 10: what the linked database refused, by code; the clicks to delete there |
 | `email_lists` | the five `welcome_*` columns, as the `confirmation_*` ones, and `welcome_on` |
 | `email_messages` | `counts_toward_cap boolean not null default false` |
 | `email_content_versions` | `sender_names jsonb` (by variant), `link_params jsonb` |
@@ -306,9 +307,9 @@ When its time comes: held if pre-flight fails or the audience grew (`audienceGre
 
 **Interfaces, produces:** `linkAnalytics(ctx, database, principal, analyticsDatabaseId | null)`: an Admin of both, same project; changing or removing it deletes the copied clicks. `recordMessageEvents` writes `copied_to_analytics` false while linked and null otherwise. `copyToAnalytics(ctx)`: a pass modelled on `EventStoreCopy`, 500 at a time, through `ingestAnalyticsBatch` with `source: 'email'`, the event's own ID, platform `server`, category `email` and the params of EM-106; `event_too_old` is counted and marked. `IngestInput.source?: 'email'`: without it the six names are refused with `invalid_event` in a linked database; with it no credential's rate limit applies. `forgetCopiedClicks`: one deletion a day for all withdrawals. `refreshProductGoals(ctx)`: hourly, for open goals of source `analytics`, user IDs 10,000 at a time, `min(time)` for each; people without a user ID are out of both sides and counted. `goal_until` past and the store silent: the goal stays open and says so.
 
-- [ ] **Red:** "a click becomes one background event of the same user, once, however often it is copied"; "a funnel goes from `email_clicked` to a product event of the same user ID"; "with the store stopped sending goes on, and the copy catches up"; "`email_sent` from an SDK is refused in a linked database and accepted in another"; "opens are not copied"; "a withdrawal deletes the clicks of that user within a day"; "an Admin of one of the two cannot link"; "a goal on a product event is found by user ID, and people without one are counted apart".
-- [ ] **Green**, **Whole**, **Record**
-- [ ] **Commit** `Email in the funnels of the product: a linked analytics database, and goals on what people did there`
+- [x] **Red:** "a click becomes one background event of the same user, once, however often it is copied"; "a funnel goes from `email_clicked` to a product event of the same user ID"; "with the store stopped sending goes on, and the copy catches up"; "`email_sent` from an SDK is refused in a linked database and accepted in another"; "opens are not copied"; "a withdrawal deletes the clicks of that user within a day"; "an Admin of one of the two cannot link"; "a goal on a product event is found by user ID, and people without one are counted apart".
+- [x] **Green**, **Whole**, **Record**
+- [x] **Commit** `Email in the funnels of the product: a linked analytics database, and goals on what people did there`
 
 ### Task 11: Newsletters and issues
 
@@ -580,3 +581,14 @@ Each task appends what the next ones build on.
 - **Task 17**: `POST /campaigns/{id}/audience` with `compare: {from, to}` answers `{needed, receiving, heldOut, enough}`, and `peopleNeeded` of the shared package the same without a request. `clear: false` reads "Not enough people to tell"; null, the counts alone. A goal on an event never reported is saved without a word: offer the names of `/event-names`, and say it.
 - **Task 19**: the segment editor lists no `event` field yet, and shows such a rule as one written through the API. `FIELDS.event` has its words, `ruleOf` and `formOf` need the name and the times. The timeline shows custom events. `customEventMonths` is in `retention` and `retentionBounds`.
 - **Tests**: `addPeople` takes `id`, for a draw that is the same each time with a `salt`. `agrees` in `email-goals.test.ts` recomputes both readings from the events alone. A clock faked with `Date` stands still: move it a second before an event that must come after an acceptance.
+
+### From task 10
+
+- **`linkAnalytics`, `readAnalyticsLink`** (`analytics-link.ts`), `GET` and `PUT …/analytics-link`. **Task 16**: a tool that reads it; a key never changes it, so no tool does. **Task 19**: the panel shows `waiting` when `since` is older than a minute, `refused` by code, and says before a change that the copied clicks go and that open goals on that database end. Choosing needs an Admin of both.
+- **`recordMessageEvents` marks what is to be copied.** Release 12: a step of a flow needs nothing, `step` is a parameter already.
+- **`queueClickRemoval(tx, databaseId, userId | null)`** for whatever makes copied clicks unfindable or unwanted. The pass is `forgetCopiedClicks`.
+- **`ingestAnalyticsBatch` with `source: 'email'`** has no rate limit and may use the reserved names (`EMAIL_EVENT_NAMES`). EM-632 (Release 12) listens in the ingest, after the batch is stored.
+- **`runAnalyticsQueryAs(ctx, caller, …)`** is a query of a worker: a name of its own, and never the slot kept for people.
+- **`goal.refreshedAt` and `goal.note`** of a sending, and `test.note`: show them as they are (Tasks 15 and 17). `goalReadSince(sending, at)` is the question before anything is decided on a goal. The editor offers names from the catalog of the linked database, and `source: 'analytics'` only while there is a link: sending is refused otherwise (`analytics_not_linked`, path `goal`).
+- **`peopleNeeded` and `/audience` count everybody**, those without a user ID included: for a goal on a product event the dialog should say so (Task 17).
+- **Task 15**: `known_by_user_id` is set in `queueWave`; a restore that puts messages back leaves it. The preview of an erasure needs nothing: analytics counts its own events. `email_click_removals` holds no user ID.

@@ -5,7 +5,7 @@ import { analyticsDatabases, analyticsEventNames, emailClickRemovals, emailConta
 import { runAnalyticsErasures } from '../../src/services/analytics-erasure.js';
 import { analyticsIngestTimings, invalidateAnalyticsCatalog } from '../../src/services/analytics-ingest.js';
 import { querySlots } from '../../src/services/analytics-query.js';
-import { AnalyticsCopy, copyToAnalytics, removeCopiedClicks } from '../../src/services/email/analytics-link.js';
+import { AnalyticsCopy, copyToAnalytics, forgetCopiedClicks } from '../../src/services/email/analytics-link.js';
 import { chooseTracking } from '../../src/services/email/consent.js';
 import { contactTransaction } from '../../src/services/email/contacts-transaction.js';
 import { freezeGoals } from '../../src/services/email/goals.js';
@@ -109,7 +109,7 @@ describe('the linked analytics database', () => {
   /** Passes of the worker until every click that must go is gone. */
   const removed = async (hours = 21) => {
     for (let n = 0; n < 60 && (await h.ctx.db.$count(emailClickRemovals)) > 0; n += 1) {
-      await removeCopiedClicks(h.ctx, later(hours));
+      await forgetCopiedClicks(h.ctx, later(hours));
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
     expect(await h.ctx.db.$count(emailClickRemovals)).toBe(0);
@@ -350,7 +350,7 @@ describe('the linked analytics database', () => {
       // On its way when they withdraw.
       expect([(await named('email_clicked')).length, await firsts()]).toEqual([2, 2]);
       await withdraw(ada);
-      await removeCopiedClicks(h.ctx, later(19));
+      await forgetCopiedClicks(h.ctx, later(19));
       expect((await named('email_clicked')).length).toBe(2);
       await removed();
       expect((await named('email_clicked')).map(({ user_id: user }) => user)).toEqual(['u2']);
