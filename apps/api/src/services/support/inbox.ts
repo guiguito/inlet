@@ -376,7 +376,10 @@ export function readConversation(ctx: AppContext, { database }: SupportDatabaseA
  * (SU-085). Under the ID of a conversation that was merged, the position is of a numbering that is no more,
  * and marks nothing.
  */
-export async function markReadByMember(ctx: AppContext, databaseId: string, userId: string, conversationId: string, position: number): Promise<void> {
+export async function markReadByMember(ctx: AppContext, databaseId: string, userId: string, idOrNumber: string, position: number): Promise<void> {
+  // Its own ID, and not that of the one it was merged into.
+  const conversationId = /^\d{1,9}$/.test(idOrNumber) ? (await named(ctx.db, databaseId, idOrNumber))?.id : idOrNumber;
+  if (conversationId === undefined) return;
   await inDatabase(ctx, databaseId, async (tx) => {
     // The conversation first, as `saveDraft` does: a marker would ask for it through its foreign key, while a merge holds it and waits for the marker.
     const [row] = await tx.select({ last: c.lastPosition }).from(c).where(and(eq(c.id, conversationId), isNull(c.mergedInto))).for('key share');

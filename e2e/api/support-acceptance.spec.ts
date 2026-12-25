@@ -678,6 +678,8 @@ test.describe('Keys', () => {
     const tag = await ok(team('POST', '/tags', { name: 'x' }));
     const saved = await ok(team('POST', '/saved-replies', { name: 'x', shortcut: 'x', texts: { en: 'x' } }));
     const block = await ok(team('POST', '/blocks', { kind: 'user', value: 'nobody' }));
+    const crashDatabaseId = (await (await request.post(`/v1/projects/${s.projectId}/crash-databases`, { data: { name: 'App' } })).json()).id as string;
+    const { groupId } = await ok(ask('POST', `${E2E.baseUrl}/v1/crash-databases/${crashDatabaseId}/reports`, s.secret, { eventId: randomUUID(), timestamp: new Date().toISOString(), sdk: { name: 'inlet-sdk', version: '0.6.0' }, kind: 'exception', release: { version: '1.4.0' }, exception: { type: 'PayError', message: 'boom', handled: false, frames: [] } }));
     const at = { conversationId: id };
     /** Every support tool that is not annotated as reading, with what it is given; `false` where it must fail. */
     const tools: Record<string, [Record<string, unknown>, boolean?]> = {
@@ -685,6 +687,8 @@ test.describe('Keys', () => {
       update_support_database: [{ autoSolveDays: 30 }],
       update_conversation: [{ ...at, subject: 'BY-KEY' }, false],
       update_conversations: [{ conversationIds: [id], change: { state: 'waiting', tags: { add: ['BY-KEY'] } } }],
+      link_conversation: [{ ...at, crashDatabaseId, groupId }],
+      unlink_conversation: [{ ...at, groupId }],
       filter_conversation: [{ conversationId: spare.id, action: 'spam' }],
       add_conversation_note: [{ ...at, markdown: 'BY-KEY' }],
       propose_reply: [{ ...at, ...said }],

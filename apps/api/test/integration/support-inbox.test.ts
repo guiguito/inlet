@@ -353,6 +353,19 @@ describe('reading the inbox', () => {
       expect(errorCode(await ana.call('POST', '/conversations/cnv_none/read', { position: 1 }))).toBe('conversation_not_found');
     });
 
+    it('is marked by the number of the conversation as by its ID, and one that was merged marks nothing of the other', async () => {
+      const a = await open('Alpha');
+      const b = await open('Bravo', {}, a.proof);
+      await markRead('1', 1);
+      expect((await read(a.id)).readTo).toBe(1);
+      await ok(ana.call('POST', `/conversations/${a.id}/merge`, { into: b.id }), 204);
+      const before = (await read(b.id, ben.call)).readTo;
+      for (const merged of [a.id, '1']) await markRead(merged, 2, ben.call);
+      expect((await read(b.id, ben.call)).readTo).toBe(before);
+      await markRead('2', 2, ben.call);
+      expect((await read(b.id, ben.call)).readTo).toBe(2);
+    });
+
     it('stays so through a merge: what they had seen of both is not new, and what they had not is', async () => {
       const a = await open('Alpha');
       const b = await open('Bravo', {}, a.proof);

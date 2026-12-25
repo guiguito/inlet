@@ -259,7 +259,8 @@ export const supportParticipants = pgTable(
     // SU-111: a name by its beginning, whatever its case.
     index('support_participants_name_idx').on(table.supportDatabaseId, sql`lower(${table.name}) text_pattern_ops`),
     index('support_participants_installation_idx').on(table.supportDatabaseId, table.installationId),
-    index('support_participants_sessions_idx').using('gin', table.sessionIds),
+    // Without `fastupdate`, new entries wait in a list that every lookup reads whole until a vacuum: 20,000 of them took 16 s.
+    index('support_participants_sessions_idx').using('gin', table.sessionIds).with({ fastupdate: false }),
     check('support_participants_email_certainty', sql`(${table.email} is null) = (${table.emailCertainty} is null)`),
   ],
 );

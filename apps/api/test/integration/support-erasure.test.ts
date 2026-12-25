@@ -252,7 +252,8 @@ describe('erasing a person from support databases', () => {
     }
   });
 
-  // A list of sessions compared with every participant took a minute for 20,000 reports.
+  // A list of sessions compared with every participant took a minute for 20,000 reports. Analyzed and not vacuumed:
+  // entries that wait to be put in the index are read whole for each session, as many blocks as rows are few.
   it('previews a person with 5,000 sessions among 50,000 conversations by reading theirs alone', { timeout: 120_000 }, async () => {
     const crashes = await crashDatabase();
     await open({}, { userId: 'bystander', sessionId: randomUUID(), installationId: randomUUID(), email: 'bob@example.com' });
@@ -262,7 +263,7 @@ describe('erasing a person from support databases', () => {
     // Every thousandth has one of their sessions.
     await h.ctx.db.execute(sql.raw(`insert into support_participants (id, support_database_id, conversation_id, is_requester, user_id, email, email_certainty, installation_id, session_ids)
       select 'prt_x' || i, x.support_database_id, 'cnv_x' || i, true, 'u' || i, 'u' || i || '@example.com', 'claimed', gen_random_uuid()::text, array[case when i % 1000 = 0 then md5((i / 1000)::text)::uuid else gen_random_uuid() end::text] from support_participants x, generate_series(1, 50000) i`));
-    for (const table of ['crash_reports', 'support_conversations', 'support_participants']) await h.ctx.db.execute(sql.raw(`vacuum analyze ${table}`));
+    for (const table of ['crash_reports', 'support_conversations', 'support_participants']) await h.ctx.db.execute(sql.raw(`analyze ${table}`));
 
     const asked = vi.spyOn(Client.prototype, 'query');
     const { databases } = await preview('user', USER);
@@ -274,7 +275,9 @@ describe('erasing a person from support databases', () => {
     const read = (node: Node): number => (node['Relation Name']?.startsWith('support_') ? (node['Actual Rows'] + (node['Rows Removed by Filter'] ?? 0) + (node['Rows Removed by Index Recheck'] ?? 0)) * node['Actual Loops'] : 0) + (node.Plans ?? []).reduce((sum, one) => sum + read(one), 0);
     expect(queries.length).toBeGreaterThan(1);
     for (const { text, values } of queries) {
-      const { rows } = await h.handle.pool.query(`explain (analyze, format json) ${text}`, values);
+      const { rows } = await h.handle.pool.query(`explain (analyze, buffers, format json) ${text}`, values);
+      const { 'Shared Hit Blocks': hit, 'Shared Read Blocks': fromDisk } = rows[0]['QUERY PLAN'][0].Plan;
+      expect(hit + fromDisk, text).toBeLessThanOrEqual(50_000);
       expect(read(rows[0]['QUERY PLAN'][0].Plan), text).toBeLessThanOrEqual(1_000);
     }
   });

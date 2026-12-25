@@ -27,13 +27,14 @@ const p = supportParticipants;
 
 /**
  * The participants that carry one of the sessions. Each session by itself, in the index of all sessions: PostgreSQL takes fourteen
- * together for a good part of the table, and compares all of it with every one.
+ * together for a good part of the table, and compares all of it with every one. The database is compared as a text that no index has:
+ * without statistics, as after a restore, PostgreSQL would read the whole database for each session.
  */
 export async function participantsWith(db: Db, databaseIds: string[], sessionIds: string[]): Promise<string[]> {
   if (sessionIds.length === 0) return [];
   const { rows } = await db.execute<{ id: string }>(sql`
     select distinct o.id from unnest(${sql.param(sessionIds)}::text[]) s(id)
-     cross join lateral (select q.id from support_participants q where q.session_ids @> array[s.id] and q.support_database_id = any(${sql.param(databaseIds)}::text[]) offset 0) o`);
+     cross join lateral (select q.id from support_participants q where q.session_ids @> array[s.id] and q.support_database_id || '' = any(${sql.param(databaseIds)}::text[]) offset 0) o`);
   return rows.map(({ id }) => id);
 }
 

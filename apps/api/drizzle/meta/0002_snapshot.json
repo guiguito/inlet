@@ -14861,7 +14861,9 @@
           "isUnique": false,
           "concurrently": false,
           "method": "gin",
-          "with": {}
+          "with": {
+            "fastupdate": false
+          }
         }
       },
       "foreignKeys": {
