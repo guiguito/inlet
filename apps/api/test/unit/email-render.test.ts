@@ -1,7 +1,7 @@
 import { parse, type DefaultTreeAdapterTypes as Tree } from 'parse5';
 import { describe, expect, it } from 'vitest';
 import { contrastRatio } from '@inlet/shared';
-import { alreadySubscribedEdition, compileContent, editionSchema, markdownToBlocks, renderForWeb, renderTemplate, RENDERER_VERSION, type Block, type TemplateValues } from '@inlet/shared/email';
+import { alreadySubscribedEdition, compileContent, editionSchema, markdownToBlocks, renderArticle, renderForWeb, renderTemplate, RENDERER_VERSION, type Block, type TemplateValues } from '@inlet/shared/email';
 import { brand, compile, context, edition, LINKS, problems, render, sender, text } from './email-fixtures.js';
 
 /** Every element of a message as a browser sees it. */
@@ -503,6 +503,23 @@ describe('EM-469: a message as a page', () => {
     expect(`${html}${text}`).not.toMatch(/[\uFDD0\uFDD1]/);
   });
 
+  it('keeps a picture that stands in a link of one recipient, without the link', () => {
+    const { html } = web(edition({ format: 'html', html: '<p><a href="{{web_version_url}}">See <b>it</b> <img src="https://a.example/hero.png" alt="The \'quay\'"> here</a> after</p>' }));
+    expect(html!.replace(/ {2,}/g, ' ')).toBe('<p><img src="https://a.example/hero.png" alt="The \'quay\'"> after</p>');
+    const block = web(edition({ blocks: markdownToBlocks('[CTA: Leave -> {{unsubscribe_url}}]').blocks.concat({ type: 'image', src: 'https://a.example/b.png', alt: 'Boats', href: '{{web_version_url}}' }) }));
+    expect(elements(block.html!).filter((one) => one.tagName === 'img').map((one) => attr(one, 'src'))).toEqual(['https://a.example/b.png']);
+    expect(hrefs(block.html!).filter(Boolean)).toEqual([]);
+    expect(block.text).toContain('Boats');
+  });
+
+  it('takes no anchor for one that stands inside an attribute, a style, a title or a comment', () => {
+    const kept = [
+      '<img alt="<a x" src="https://a.example/1.png">', '<p title="</a>">one</p>', '<!-- <a href="https://a.example"> </a> -->', '<b title=\'a > "</a>"\'>two</b>',
+    ];
+    const { html } = web(edition({ format: 'html', html: `<title><a></title><style>a{content:"</a>"}</style>${kept.join('')}<a title="</a>" href="{{unsubscribe_url}}">gone <i title="</a>">too</i></a>${kept.join('')}` }));
+    expect(html!.replace(/ {2,}/g, ' ')).toBe(`<title>&lt;a></title><style>a{content:"</a>"}</style>${kept.join('')}${kept.join('')}`);
+  });
+
   it('in the text format, without the lines of the footer that are for its reader', () => {
     const { html, text } = web(edition({ format: 'text', text: 'Hello {{first_name | "you"}}' }), 'Weekly');
     expect(html).toBeNull();
@@ -514,5 +531,53 @@ describe('EM-469: a message as a page', () => {
     const before = performance.now();
     expect(renderForWeb(template, 'Weekly').ok).toBe(true);
     expect(performance.now() - before).toBeLessThan(1_000);
+  });
+});
+
+describe('EM-468, EM-469: an issue as an article', () => {
+  const article = (value: Parameters<typeof compile>[0]) => {
+    const compiled = compileContent(edition(value), context({ kind: 'marketing' }));
+    if (!compiled.ok) throw new Error(JSON.stringify(compiled.problems));
+    return renderArticle(compiled, 'Weekly');
+  };
+
+  it('is the body alone: no layout, no footer, no second title, and nothing of one reader', () => {
+    const { blocks } = markdownToBlocks('# Tides\n\nHello {{first_name | "you"}}. {% if tag == "vip" %}For VIP{% else %}For all{% endif %}\n\n[CTA: Leave -> {{unsubscribe_url}}]\n\n[CTA: Read -> https://a.example/{{first_name}}]');
+    const { subject, description, html, text } = article({ subject: '{{first_name}} news', preheader: 'The {{company}} sea', blocks });
+    expect([subject, description]).toEqual(['news', 'The  sea']);
+    expect(html).toMatch(/^<h2 style="[^"]+">Tides<\/h2>\n<p/);
+    expect(html).toContain('href="https://a.example/"');
+    for (const part of [html, text]) {
+      expect(part).toContain('Hello you. For all');
+      expect(part).not.toMatch(/Leave|VIP|Harbour Notes|Quay Street|<!|\{|[\uFDD0\uFDD1]/);
+    }
+  });
+
+  it('of a document of the team’s own keeps the words, the pictures and the links, and nothing that would lay out the page', () => {
+    const { html } = article({ format: 'html', html: `<!doctype html><html><head><title>T</title><style>body{display:none}</style></head><body style="background:#000">
+<div style="display:none">Preheader</div><!--[if mso]><p>Outlook</p><![endif]--><table class="x" id="reader"><tr><td style="position:fixed" width="600"><h1>Tides &amp; &lt;boats&gt;</h1><p>One<p dir="rtl">Two</td></tr></table>
+<img src="https://a.example/p.gif" width="1" height="1" alt=""><img src="https://a.example/&quot;q.png" alt="A &quot;b&quot;" width="300"></section><a href="{{unsubscribe_url}}" href="javascript:alert(1)">Leave</a><a href="https://a.example/?a=1&amp;b=2" class="b">Go</a>` });
+    expect(html.replace(/\n/g, '')).toBe('<table><tr><td><h2>Tides &amp; &lt;boats&gt;</h2><p>One</p><p dir="rtl">Two</p></td></tr></table><img src="https://a.example/&quot;q.png" alt="A &quot;b&quot;" width="300"><a href="https://a.example/?a=1&amp;b=2">Go</a>');
+  });
+
+  it('has a middle between two blocks, never under a heading, when it is long enough', () => {
+    const paragraph = 'word '.repeat(60).trim();
+    expect(article({ blocks: [{ type: 'text', text: 'Short.' }, { type: 'text', text: 'Too.' }] }).middle).toBeNull();
+    const { html, middle } = article({ blocks: [{ type: 'text', text: paragraph }, { type: 'text', text: paragraph }, { type: 'heading', level: 2, text: 'Then' }, { type: 'text', text: paragraph }, { type: 'text', text: paragraph }] });
+    expect(html.slice(middle!)).toMatch(/^\s*<h2/);
+  });
+
+  it('of plain text is its paragraphs, escaped', () => {
+    expect(article({ format: 'text', text: 'Hello {{first_name | "you"}} <b>\n\nBye & bye' }).html).toBe('<p class="text">Hello you &lt;b&gt;</p>\n<p class="text">Bye &amp; bye</p>');
+  });
+
+  it('takes time proportional to its length, however deep or broken', () => {
+    for (const one of ['<div>', '<b>', '</p>', '<div></p>', '<a href="{{unsubscribe_url}}">', '<p>']) {
+      const compiled = compileContent(edition({ format: 'html', html: one.repeat(Math.min(100_000, Math.floor(500_000 / one.length))) }), context({ kind: 'marketing' }));
+      if (!compiled.ok) throw new Error('refused');
+      const before = performance.now();
+      renderArticle(compiled);
+      expect(performance.now() - before, one).toBeLessThan(1_500);
+    }
   });
 });

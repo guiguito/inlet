@@ -17,7 +17,7 @@ export {
 } from './tags.js';
 export type { Part } from './parts.js';
 export { escapeHtml, type TemplateLink } from './links.js';
-export { compileContent, type CompileContext, type CompileResult, type ImageUse } from './compile.js';
+export { articleStyle, compileContent, type CompileContext, type CompiledContent, type CompileResult, type ImageUse } from './compile.js';
 export * from './render.js';
 export * from './check.js';
 export * from './words.js';

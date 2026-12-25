@@ -30,6 +30,8 @@ export interface CompiledContent {
   template: CompiledTemplate;
   /** The text a reader sees of the body alone, derived from it and without the footer: for the checks. */
   body: Part[];
+  /** Its HTML alone, without the layout and the footer: for the reader and the feed (EM-468). Null in the `text` format. */
+  article: Part[] | null;
   images: ImageUse;
 }
 export type CompileResult = ({ ok: true } & CompiledContent) | { ok: false; problems: ContentProblem[] };
@@ -106,12 +108,14 @@ function build(edition: Edition, context: CompileContext, report: LinkBook['repo
   };
 
   let html: Part[] | null = null;
+  let article: Part[] | null = null;
   let text: Part[];
   let seen: Part[];
   if (edition.format === 'blocks') {
     const body = compileBlocks(edition.blocks, 'blocks', block);
     const foot = footer(context, palette);
     seen = body.text;
+    article = body.html;
     html = layout(edition, context, body.html, foot.html, plain);
     text = join(edition.plainText === undefined ? body.text : join(compilePlainText(edition.plainText, 'plainText', plain), '\n\n'), foot.text);
   } else if (edition.format === 'text') {
@@ -119,7 +123,7 @@ function build(edition: Edition, context: CompileContext, report: LinkBook['repo
     text = join(seen, '\n\n', footer(context, palette).text);
   } else {
     const compiled = compileHtml(edition.html, 'html', inline, 'document');
-    html = compiled.html;
+    article = html = compiled.html;
     seen = compiled.text;
     use.count = compiled.images;
     use.withoutAlt = compiled.withoutAlt;
@@ -148,6 +152,7 @@ function build(edition: Edition, context: CompileContext, report: LinkBook['repo
       withoutFallback: [...covered].filter(([ref, has]) => !has && !Object.hasOwn(constants, ref) && !given(ref)).map(([ref]) => ref).sort(),
     },
     body: seen,
+    article,
     images: use,
   };
 }
@@ -375,6 +380,9 @@ function darkStyles(palette: Palette): string {
   const outlook = rules.map(([name, rule]) => `[data-ogs${rule.startsWith('background') ? 'b' : 'c'}] .${name}{${rule}!important}`).join('');
   return `@media (prefers-color-scheme:dark){${dark}}${outlook}`;
 }
+
+/** What an article made of blocks needs of its page: the colours of a dark screen, and columns one under the other on a phone. */
+export const articleStyle = (brand: Brand): string => `${darkStyles(brandPalette(brand.dark))}@media (max-width:480px){.i-co{max-width:100%!important}}`;
 
 function layout(edition: Edition, context: CompileContext, body: Part[], foot: Part[], plain: Pick<InlineContext, 'tags' | 'book'>): Part[] {
   const { brand, language } = context;

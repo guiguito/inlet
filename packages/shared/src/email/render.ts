@@ -1,6 +1,8 @@
 import { escapeHtml, encodeComponent, safeAddress, type TemplateLink } from './links.js';
+import type { CompiledContent } from './compile.js';
 import { FOOTER_LINE, FOOTER_START, testRefs, type Escape, type Part } from './parts.js';
 import { evaluateTest, isLinkTag, valueText, type ContentProblem, type MessageKind, type TagValue, type Test } from './tags.js';
+import { articleOf, OWN_LINK, withoutOwnLinks, type ArticleHtml } from './web.js';
 
 /**
  * Raised when the same content and values would give other bytes than before. A batch records it
@@ -61,8 +63,7 @@ function escapeValue(text: string, as: Escape): string {
 /** A line break is what would begin another header, whether a value held it or the content. */
 const headerText = (text: string): string => text.replace(/[\u0000-\u001F\u007F-\u009F\u2028\u2029]+/g, ' ').trim();
 
-/** Where a link of one recipient's stood, and before the name of the list: noncharacters, taken away before anything is shown. */
-const OWN_LINK = '\uFDD0';
+/** Before the name of the list: a noncharacter, as `OWN_LINK` is. */
 const LIST_NAME = '\uFDD1';
 const LINES = new RegExp(`${FOOTER_LINE}[^]*?</p>\\n`, 'g');
 
@@ -76,13 +77,12 @@ export const renderTemplate = (template: CompiledTemplate, values: TemplateValue
 /**
  * EM-469: the message as a page for anybody. What is about the reader shows its fallback or nothing; a branch of a
  * condition about the reader is never taken, a negated one included, so its `else` is; a link meant for one recipient goes with
- * its label, and with it the lines of Inlet's footer that say why the message came and how to leave.
+ * its label, but for the pictures in it, and with it the lines of Inlet's footer that say why the message came and how to leave.
  */
 export function renderForWeb(template: CompiledTemplate, listName?: string): RenderResult {
   const result = renderFor('web', template, { list_name: listName }, {});
   if (!result.ok) return result;
   const { subject, preheader, html, text } = result.message;
-  const shown = (one: string): string => one.replace(/[\uFDD0\uFDD1]/g, '');
   const forOne = (line: string): boolean => /[\uFDD0\uFDD1]/.test(line);
   const footer = template.format === 'blocks' && html !== null ? html.lastIndexOf(FOOTER_START) : -1;
   const page = footer === -1 ? html : html!.slice(0, footer) + html!.slice(footer).replace(LINES, (line) => (forOne(line) ? '' : line));
@@ -96,24 +96,25 @@ export function renderForWeb(template: CompiledTemplate, listName?: string): Ren
   };
 }
 
-/** Takes out each `<a>` whose address was a recipient's own, whole. One that never closes loses its address alone. */
-function withoutOwnLinks(html: string): string {
-  const [first, ...others] = html.split(OWN_LINK);
-  let out = '';
-  let before = first!;
-  for (const after of others) {
-    const open = [...before.matchAll(/<a(?=[\s/]|$)/gi)].at(-1)?.index;
-    const close = /<\/a\s*>/i.exec(after);
-    // Another element may hold an address, an `<area>` say, after a link that has ended.
-    if (open === undefined || !close || /<\/a/i.test(before.slice(open))) {
-      out += `${before} `;
-      before = after;
-    } else {
-      out += before.slice(0, open);
-      before = after.slice(close.index + close[0].length);
-    }
-  }
-  return out + before;
+const shown = (one: string): string => one.replace(/[\uFDD0\uFDD1]/g, '');
+
+export interface Article extends ArticleHtml {
+  subject: string;
+  /** What an inbox shows after the subject: the first words of the page for a search engine. May be empty. */
+  description: string;
+}
+
+/**
+ * EM-468, EM-469: what `renderForWeb` shows of a message, without the layout and the footer, to stand in the reader and in the feed. Null when it cannot be rendered.
+ */
+export function renderArticle({ template, article, body }: Pick<CompiledContent, 'template' | 'article' | 'body'>, listName?: string): Article | null {
+  const result = renderFor('web', { ...template, html: article, text: body }, { list_name: listName }, {});
+  if (!result.ok) return null;
+  const text = shown(result.message.text).trim();
+  const words = result.message.html === null
+    ? { html: text.split(/\n{2,}/).map((one) => `<p class="text">${escapeHtml(one)}</p>`).join('\n'), middle: null, text }
+    : articleOf(shown(withoutOwnLinks(result.message.html)), template.format === 'blocks');
+  return { subject: shown(result.message.subject), description: shown(result.message.preheader), ...words };
 }
 
 function renderFor(reader: 'recipient' | 'web', template: CompiledTemplate, values: TemplateValues, options: RenderOptions): RenderResult {
@@ -155,7 +156,7 @@ function renderFor(reader: 'recipient' | 'web', template: CompiledTemplate, valu
         const text = valueText(get(part.value)) || (part.fallback ?? '');
         if (!web && text === '' && isLinkTag(part.value)) refuse('address_missing', part.value, `${part.value} has no address.`);
         out += bounded(part.value, escapeValue(text, part.as));
-      } else if (web && 'address' in part && isLinkTag(part.address)) out += OWN_LINK;
+      } else if (web && 'address' in part && isLinkTag(part.address)) out += part.in === 'html' ? ` ${OWN_LINK} ` : OWN_LINK;
       else if ('address' in part) {
         const safe = address(part.address, part.fallback);
         // Without its address a link is its text. The space keeps the attributes around it apart.
