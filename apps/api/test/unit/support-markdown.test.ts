@@ -126,12 +126,13 @@ describe('the Markdown of a reply (SU-081)', () => {
   });
 
   it.each(['*', '**', '***', '_', '`', '[', ']', '(', '>', '- ', '\\', '\n', ' ', '*_', '**a', 'a*', '_a ', '`*', '[*', '[]', '[](', '[a](', '[a](((', '](', '**[_', '```\n', '```a\n', '````a\n```\n', '1. a\n', '- a\n\n'])(
-    'reads 20,000 characters of %j in under 200 ms',
+    // About 30 ms on a laptop, and ten times that on a slow CI machine that counts coverage. What this guards against grows with the square of the text.
+    'reads 20,000 characters of %j without its time running away',
     (unit) => {
       const source = unit.repeat(Math.ceil(20_000 / unit.length)).slice(0, 20_000);
       const start = performance.now();
       replyText(source);
-      expect(performance.now() - start).toBeLessThan(200);
+      expect(performance.now() - start).toBeLessThan(1_000);
     },
   );
 });
