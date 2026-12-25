@@ -176,7 +176,7 @@ export function CrashGroupPage({ user }: { user: CurrentUser }) {
             ))}
           </dl>
 
-          <CrashGroupSupport groupId={groupId} support={g.support} busy={group.isFetching} refetch={group.refetch} />
+          <CrashGroupSupport groupId={groupId} isOpen={g.state === 'open'} support={g.support} busy={group.isFetching} refetch={group.refetch} />
 
           <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_24rem]">
           <Card>

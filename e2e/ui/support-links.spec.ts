@@ -11,6 +11,13 @@ const SLOW = 45_000;
 const card = (page: Page) => page.getByRole('region', { name: 'Support conversations' });
 const row = (page: Page, subject: string) => card(page).getByRole('listitem').filter({ hasText: subject });
 
+/** Whether it came before the events of a profile or after them. */
+const opened = async (page: Page) => {
+  const show = card(page).getByRole('button', { name: 'Show', exact: true });
+  await expect(show.or(card(page).getByRole('listitem').first())).toBeVisible({ timeout: SLOW });
+  if (await show.isVisible()) await show.click();
+};
+
 const A = '0123456789abcdefghjkmnpqrstvwxyz';
 const id = (prefix: string) => `${prefix}_${Array.from({ length: 12 }, () => A[Math.floor(Math.random() * A.length)]).join('')}`;
 const ok = async (answer: { status(): number; text(): Promise<string>; json(): Promise<any> }) => {
@@ -98,6 +105,7 @@ test('five pages lead to the conversations that carry their IDs, and say how sur
   for (const [address, own] of visits(at)) {
     await visit(page, address);
     await expect(own(page)).toBeVisible({ timeout: SLOW });
+    await opened(page);
     await expect(card(page).getByRole('listitem'), address).toHaveCount(2, { timeout: SLOW });
     await expect(row(page, 'I cannot pay')).toContainText(`Conversation ${proven.number}`);
     await expect(row(page, 'I cannot pay')).toContainText(`Assigned to ${me.displayName}`);
@@ -164,7 +172,14 @@ test('a crash group says how many conversations are linked and how many wait, an
   await expect(page.getByRole('heading', { name: 'Recent reports' })).toBeVisible();
   known = true;
   await support.getByRole('button', { name: 'Try again' }).click();
-  await expect(support).toContainText('3 conversations', { timeout: SLOW });
+  await expect(support).toContainText('3 conversations, 2 wait for this', { timeout: SLOW });
+
+  // Nothing waits for a crash that is resolved: the worker brings them back some seconds later.
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+  await page.getByRole('button', { name: 'Resolve', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: /^Resolve/ }).click();
+  await expect(page.getByText('Resolved.', { exact: true })).toBeVisible({ timeout: SLOW });
+  await expect(support).toHaveText(/3 conversations, in Mobile support/, { timeout: SLOW });
 });
 
 test('who can read no support database is shown nothing of it, on any page', async ({ page, request, browser }) => {
@@ -230,6 +245,67 @@ test('support that fails or hangs holds no page, is never told as none, and can 
   await expect(card(page)).toContainText('Support did not answer', { timeout: SLOW });
 });
 
+test('under another session, or none, nothing of support is said', async ({ page, request, browser }) => {
+  test.setTimeout(180_000);
+  const s = await seed(request, 'sessions');
+  const at = await places(page, request, s);
+  await conversations(browser, request, s, at);
+  await memberPage(browser, request, s, 'admin', 'Max Weber').then((other) => other.context().close());
+  const members = (await ok(await request.get(`${s.base}/members`))) as { displayName: string; email: string }[];
+  const become = {
+    signed_in_as_another: () => page.request.post('/v1/auth/sign-in', { data: { email: members.find(({ displayName }) => displayName === 'Max Weber')!.email, password: 'a-long-enough-password' } }),
+    unauthenticated: () => page.request.post('/v1/auth/sign-out'),
+  };
+  for (const [code, change] of Object.entries(become)) {
+    await page.context().clearCookies();
+    await signIn(page);
+    await page.route('**/support-conversations/find', (route) => route.fulfill({ status: 503, json: { error: { code: 'support_busy', message: 'Support did not answer within a second.' } } }));
+    await visit(page, at.submission);
+    await expect(card(page)).toContainText('Support did not answer', { timeout: SLOW });
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+    await ok(await change());
+    const answer = page.waitForResponse('**/support-conversations/find');
+    await card(page).getByRole('button', { name: 'Try again' }).click();
+    expect((await (await answer).json()).error.code).toBe(code);
+    await expect(card(page)).toHaveCount(0);
+    await expect(page.getByText('Paying did nothing, twice.')).toBeVisible();
+  }
+});
+
+test('an answer that comes after the events of a profile takes one line, and opens when it is asked to', async ({ page, request, browser }) => {
+  test.setTimeout(120_000);
+  const s = await seed(request, 'late');
+  const at = await places(page, request, s);
+  await conversations(browser, request, s, at);
+  await signIn(page);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route('**/support-conversations/find', async (route) => {
+    await held;
+    const answer = await route.fetch();
+    const { items } = (await answer.json()) as { items: { subject: string }[] };
+    // Of characters that nobody sees.
+    items[0]!.subject = '\u200B\u3164\u2800 ';
+    await route.fulfill({ response: answer, json: { items } });
+  });
+  await visit(page, at.installation);
+  const events = page.getByTestId('profile-events');
+  await expect(events).toContainText('cart_viewed', { timeout: SLOW });
+  const before = (await events.boundingBox())!.y;
+  release();
+  await expect(card(page)).toContainText('Found after the rest.', { timeout: SLOW });
+  await expect(card(page).getByRole('listitem')).toHaveCount(0);
+  expect((await events.boundingBox())!.y - before).toBeLessThan(110);
+  for (const width of process.env.INLET_SHOTS ? [390, 1280] : []) {
+    await page.setViewportSize({ width, height: 900 });
+    await card(page).screenshot({ path: `${process.env.INLET_SHOTS}/late-${width}.png` });
+  }
+  await card(page).getByRole('button', { name: 'Show' }).click();
+  await expect(card(page).getByRole('listitem')).toHaveCount(2);
+  await expect(card(page).getByRole('link', { name: 'No subject' })).toBeVisible();
+  await expect(card(page).getByRole('heading', { name: 'Support conversations' })).toBeFocused();
+});
+
 test('the five places read at AA in both themes and at both widths, whatever strangers wrote', async ({ page, request, browser }) => {
   test.setTimeout(300_000);
   const s = await seed(request, 'places-looks');
@@ -246,6 +322,7 @@ test('the five places read at AA in both themes and at both widths, whatever str
       for (const [name, address] of Object.entries(named)) {
         await page.setViewportSize({ width, height: 900 });
         await visit(page, address);
+        await opened(page);
         await expect(card(page).getByRole('listitem')).toHaveCount(name === 'contact-by-address' ? 1 : 2, { timeout: SLOW });
         if (name !== 'contact-by-address') await expect(row(page, '<b>لا أستطيع الدفع</b>')).toBeVisible();
         await page.waitForTimeout(250);
@@ -254,7 +331,7 @@ test('the five places read at AA in both themes and at both widths, whatever str
         expect(texts, `${name} ${theme} ${width}`).toEqual([0, 0]);
         // Nor is the table it stands in made wider than the screen by what somebody wrote.
         const box = (await card(page).boundingBox())!;
-        if (width === 1280) expect(box.x + box.width, name).toBeLessThanOrEqual(width);
+        expect(box.x + box.width, `${name} ${theme} ${width}`).toBeLessThanOrEqual(width);
         expect((await page.evaluate(unreadable)).filter((line) => /Conversation \d|Found by|support|wait for|Unassigned/i.test(line)), `${name} ${theme} ${width}`).toEqual([]);
         const shots = process.env.INLET_SHOTS;
         if (shots) {

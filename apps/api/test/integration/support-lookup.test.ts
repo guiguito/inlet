@@ -205,6 +205,27 @@ describe('the conversations that carry an ID', () => {
     expect(await find({ userIds: ['zoe'] })).toHaveLength(1);
   });
 
+  it('answers nothing to who reads no support database there, also while support hangs and others wait for it', async () => {
+    await open({ userId: 'zoe' });
+    const other = await createProject(h, 'Without support');
+    await h.ctx.db.execute(sql`delete from support_database_memberships where user_id = ${ben.id}`);
+    const client = await h.handle.pool.connect();
+    try {
+      await client.query('begin');
+      await client.query('lock table support_participants in access exclusive mode');
+      let told = false;
+      const waiting = Promise.all(Array.from({ length: 15 }, () => ask({ userIds: ['zoe'] }))).finally(() => (told = true));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      // No right to the one there is, and a project that has none.
+      for (const answer of await Promise.all([askAs(ben, { userIds: ['zoe'] }), askAs(ana, { userIds: ['zoe'] }, other), asAdmin(h, 'POST', at(other), { userIds: ['zoe'] })])) expect([answer.statusCode, answer.json()]).toEqual([200, { items: [] }]);
+      expect(told).toBe(false);
+      for (const answer of await waiting) expect(errorCode(answer)).toBe('support_busy');
+    } finally {
+      await client.query('rollback');
+      client.release();
+    }
+  });
+
   describe('of a crash group', () => {
     let crashDatabaseId: string;
     let groupId: string;

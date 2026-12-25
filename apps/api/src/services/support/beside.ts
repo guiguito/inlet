@@ -9,16 +9,19 @@ import { ApiError } from '../../lib/errors.js';
  * connection, and the queries. Past that it is not known, which is never said as none.
  */
 const BESIDE_MS = 1_000;
-/** For the whole server: however many such pages are open while support hangs, it holds two connections, and reports have the rest. */
+/** For the whole server: however many such pages are open while support hangs, each kind of place holds two connections, and reports have the rest. */
 const AT_ONCE = 2;
-let taken = 0;
-const queue: (() => void)[] = [];
+type Places = { taken: number; queue: (() => void)[] };
+const places: Places = { taken: 0, queue: [] };
+/** Of those who ask what they may read, apart: who may read nothing never waits for the conversations of others. */
+const placesOfRights: Places = { taken: 0, queue: [] };
 
 /** A place among the two, waited for without a connection. Whoever `over` ends leaves the queue. */
-async function takePlace(over: AbortSignal): Promise<void> {
+async function takePlace(among: Places, over: AbortSignal): Promise<void> {
+  const { queue } = among;
   over.throwIfAborted();
-  if (taken < AT_ONCE) {
-    taken += 1;
+  if (among.taken < AT_ONCE) {
+    among.taken += 1;
     return;
   }
   await new Promise<void>((resolve, reject) => {
@@ -35,21 +38,21 @@ async function takePlace(over: AbortSignal): Promise<void> {
   });
 }
 /** To the next in the queue, or free. */
-function leavePlace(): void {
-  const next = queue.shift();
+function leavePlace(among: Places): void {
+  const next = among.queue.shift();
   if (next) next();
-  else taken -= 1;
+  else among.taken -= 1;
 }
 
 /** Runs its queries in one of the two places. Between two of them, call `goOn`: nobody waits for an answer that is late. */
 export type InPlace = <T>(work: (tx: Db, goOn: () => void) => Promise<T>) => Promise<T>;
 
-/** `support_busy` when it is late. */
-export async function besideAPage<T>(ctx: AppContext, work: (inPlace: InPlace) => Promise<T>): Promise<T> {
+/** `support_busy` when it is late. `forRights` is for the look at what the reader may read, and for nothing else. */
+export async function besideAPage<T>(ctx: AppContext, work: (inPlace: InPlace, forRights: InPlace) => Promise<T>): Promise<T> {
   const over = AbortSignal.timeout(BESIDE_MS);
   const late = new Promise<never>((_, reject) => over.addEventListener('abort', () => reject(over.reason as Error)));
-  const inPlace: InPlace = async (queries) => {
-    await takePlace(over);
+  const among = (kind: Places): InPlace => async (queries) => {
+    await takePlace(kind, over);
     try {
       return await ctx.db.transaction(async (tx) => {
         // The connection came too late.
@@ -59,11 +62,11 @@ export async function besideAPage<T>(ctx: AppContext, work: (inPlace: InPlace) =
         return queries(tx, () => over.throwIfAborted());
       });
     } finally {
-      leavePlace();
+      leavePlace(kind);
     }
   };
   try {
-    return await Promise.race([work(inPlace), late]);
+    return await Promise.race([work(among(places), among(placesOfRights)), late]);
   } catch (error) {
     if (!over.aborted) throw error;
     throw new ApiError('support_busy', 'Support did not answer within a second. What it holds here is not known: try again in a moment.', undefined, { retryAfterSeconds: 5 });

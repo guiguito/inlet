@@ -43,17 +43,21 @@ export async function participantsWith(db: Db, databaseIds: string[], sessionIds
  * conversation, who are the same person (SU-017). A merged conversation has none, and is found where it went.
  *
  * Nothing to read is an empty list, whatever the reason, that the project does not exist included: a page of another capability
- * cannot know beforehand whether its reader has a support database there. `support_busy` when it is not known within a second.
+ * cannot know beforehand whether its reader has a support database there. That is looked at first, and waits for no conversation.
+ * `support_busy` when it is not known within a second.
  */
 export const findConversations = (ctx: AppContext, principal: Principal, projectId: string, asked: AskedIds): Promise<FoundConversation[]> =>
-  besideAPage(ctx, (inPlace) => inPlace((tx, goOn) => conversationsOf(tx, goOn, principal, projectId, asked)));
+  besideAPage(ctx, async (inPlace, forRights) => {
+    const databases = await forRights(async (tx) =>
+      tx
+        .select({ id: supportDatabases.id, name: supportDatabases.name })
+        .from(supportDatabases)
+        .where(and(eq(supportDatabases.projectId, projectId), inArray(supportDatabases.id, await listAccessibleSupportDatabaseIds(tx, principal)))),
+    );
+    return databases.length === 0 ? [] : inPlace((tx, goOn) => conversationsOf(tx, goOn, databases, asked));
+  });
 
-async function conversationsOf(tx: Db, goOn: () => void, principal: Principal, projectId: string, { userIds, installationIds, sessionIds, addresses }: AskedIds): Promise<FoundConversation[]> {
-  const databases = await tx
-    .select({ id: supportDatabases.id, name: supportDatabases.name })
-    .from(supportDatabases)
-    .where(and(eq(supportDatabases.projectId, projectId), inArray(supportDatabases.id, await listAccessibleSupportDatabaseIds(tx, principal))));
-  if (databases.length === 0) return [];
+async function conversationsOf(tx: Db, goOn: () => void, databases: { id: string; name: string }[], { userIds, installationIds, sessionIds, addresses }: AskedIds): Promise<FoundConversation[]> {
   const databaseIds = databases.map(({ id }) => id);
 
   const user = inArray(p.userId, userIds);
