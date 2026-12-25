@@ -333,11 +333,12 @@ describe('email content', () => {
     let turn = 0;
 
     /** Sends one message for each, and answers them as they left. */
-    async function send(version: string, people: { variant?: string; language?: string }[]) {
+    async function send(version: string, people: { variant?: string; language?: string }[], agreed = false) {
       turn += 1;
       fake.accepted.length = 0;
       const { domain } = connected;
       const { listId } = await stageBulk(h.ctx, id, domain, version, people.length, { prefix: `t${turn}x`, sendingId: `cmp_${turn}`, state: 'pending' });
+      if (agreed) await h.ctx.db.execute(sql`update email_contacts set tracking_choice = 'granted'`);
       const rows = (await messagesOf(h.ctx, id)).filter((row) => row.sendingId === `cmp_${turn}`);
       for (const [index, row] of rows.entries()) await h.ctx.db.update(emailMessages).set({ variant: people[index]!.variant ?? null, language: people[index]!.language ?? 'en', state: 'queued' }).where(eq(emailMessages.id, row.id));
       await deliver(h.ctx);
@@ -402,6 +403,14 @@ describe('email content', () => {
       await settings('off');
       expect(await tracked({ clicks: 'total', opens: 'total' })).toEqual([false, false]);
       expect(await tracked({ clicks: 'individual', opens: 'individual' })).toEqual([false, false]);
+      // Somebody who agreed to be tracked one by one, in a sending that counts in total: the address names no message.
+      await settings('individual');
+      const named = async (strictest: FreezeInput['strictest']) => {
+        const { messages: [message] } = await send(await freeze({ content, strictest }), [{}], true);
+        return [/\/e\/[lo]\/lnk_/.test(message!.html!), /\/e\/[lo]\/[\w.-]*msg_/.test(message!.html!)];
+      };
+      expect(await named({ clicks: 'total', opens: 'total' })).toEqual([true, false]);
+      expect(await named(undefined)).toEqual([true, true]);
     });
 
     it('adds the parameters of the sending to what a tracked link leads to, and freezes them (EM-606)', async () => {

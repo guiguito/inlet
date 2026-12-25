@@ -128,7 +128,7 @@ One at a time, in this order: 1, 2, 3, 4, 5, 6, 8, 9, 7, 10, 11, 12, 13, 14, 15,
 | `email_messages` | `counts_toward_cap boolean not null default false` |
 | `email_content_versions` | `sender_names jsonb` (by variant), `link_params jsonb` |
 
-Indexes: sendings by `(database, state)`, by `scheduled_at` where `scheduled`, by `next_wave_at` where `sending`; audience by `(sending, place)` and by contact; messages `(contact_id, first_attempt_at) where counts_toward_cap`, `(sending_id, wave) where state in ('queued','sending') and sending_kind in ('issue','campaign')`, `(contact_id, goal_reached_at) where goal_reached_at is not null`; events `(contact_id, occurred_at)`, `(database, recorded_at)`; message events `(recorded_at) where copied_to_analytics = false`.
+Indexes: sendings by `(database, state)`, by database where not over (Task 5; it took the place of `scheduled_at` and `next_wave_at`); audience by `(sending, place)` and by contact; messages `(contact_id, first_attempt_at) where counts_toward_cap`, `(sending_id, wave) where state in ('queued','sending') and sending_kind in ('issue','campaign')`, `(contact_id, goal_reached_at) where goal_reached_at is not null`; events `(contact_id, occurred_at)`, `(database, recorded_at)`; message events `(recorded_at) where copied_to_analytics = false`.
 
 - [x] **Red**
   - `unit/migrations.test.ts`: "the baseline of Release 10 is byte for byte what the live server applied" (sha256 of `0000` equals that of `git show 87c2e79:apps/api/drizzle/0000_initial_schema.sql`, written in the test); "a later migration only adds" (no `DROP`, `RENAME`, `ALTER COLUMN … TYPE` or `SET NOT NULL` in `0001` onwards).
@@ -223,6 +223,7 @@ Two traps: `moveCounters` treats two messages as alike without comparing `wave`,
 - `moveSending(tx, id, from: SendingState[], patch): Promise<Row | null>`: the only writer of `state`; null when it had left those states, which a route answers as `sending_state_conflict` naming the present one.
 - `freezeSending(ctx, tx, database, sending)`: `draft` to `version`, its content version, `version_revision`.
 - Acts, each `(ctx, database, principal, id, input)`: `sendNow`, `schedule({local, timezone})`, `unschedule`, `updateScheduled`, `confirmHeld({confirmRecipientCount, hadLeft?})`, `pause`, `resume`, `stop`. Those that send take `confirmRecipientCount`, run pre-flight, and call `assertMaySend(ctx, database, principal, sending, what)`: `assertMaySendToMany`, and for a service campaign a signed-in Admin with `promotesNothing: true`.
+- `assertMaySend` is in `sending-to-many.ts`, and takes `promotesNothing` last.
 - `SendingRunner(ctx).tick()`: starts what is due, stages, releases, watches, ends; each step a conditional change, safe to repeat. A pass every second, and `nudgeSendings(ctx)` after an act. `drainSendings(ctx)` for tests.
 - `releaseWave(tx, sending, people, by)`: here one wave of everybody; Task 6 cuts it by a plan. It inserts the `email_waves` row, conditional on `released_place`; the runner then moves its places `pending` to `queued` 500 at a time and sets `started_at` of its audience rows. A crash resumes from the row without `released_at`.
 - `duplicateSending`, `deleteSending` (in `draft`, `scheduled`, `held` or `failed` before any message left; a started one by an Admin once it is over) and `archiveSending` (EM-605), for both kinds.
@@ -232,7 +233,7 @@ Two traps: `moveCounters` treats two messages as alike without comparing `wave`,
 
 When its time comes: held if pre-flight fails or the audience grew (`audienceGrew`), `held` never lost: `confirm` sends it at once. Held seven days with nothing left returns to draft. A sending ends `sent`, `stopped` or `failed` by EM-217 when nothing is `pending`, `queued` or `sending`. `emailSendingsInProgress` counts `sending`, and `held` with messages still leaving. A sending's edits while scheduled become a copy when the scheduled version leaves (EM-472).
 
-- [ ] **Red**
+- [x] **Red**
   - "scheduled for noon, moved to 14:00, then unscheduled: nothing leaves at any of these times"; "moved earlier, it leaves at the earlier time"; "a sent one is not sent again" (`409 sending_state_conflict`).
   - "two people press Send: one sends, the other is told"; "a wrong number is refused with the right one", also after the segment was edited between the two (`recipient_count_mismatch`).
   - "grown by more than a tenth at its time, it is held until somebody confirms the new number"; "a pre-flight that fails at its time holds it, and says which check"; "an audience that is empty at its time holds it".
@@ -242,8 +243,8 @@ When its time comes: held if pre-flight fails or the audience grew (`audienceGre
   - "with key sending off a key cannot send, schedule, move, update, resume or confirm"; "a service campaign is refused to a Creator, and to a key even with key sending on".
   - The model test plays random acts, clocks and restarts against `NEXT_SENDING_STATE` (`INLET_MODEL_SEQUENCES`): nobody receives two messages, and every sending that nobody holds ends.
   - The kill test stages a real campaign through the route.
-- [ ] **Green**, **Whole**, **Record**
-- [ ] **Commit** `Campaigns: written, scheduled, sent, held, paused and stopped, each change once`
+- [x] **Green**, **Whole**, **Record**
+- [x] **Commit** `Campaigns: written, scheduled, sent, held, paused and stopped, each change once`
 
 ### Task 6: Waves, the guard, follow-ups and retries
 
@@ -502,3 +503,19 @@ Each task appends what the next ones build on.
 - **`left_out`** has the reasons of `Refusal['reason']`, those that are not 0. `frequency_cap` of `countAudience` is 0 until Task 8, which also decides whether those over the cap are drawn. `counts_toward_cap` is set already.
 - **Any code that writes an acceptance** calls `holdRecipients(tx, ids)` before `lockMessages`.
 - **For tests**: `test/setup/sendings.ts` has `addPeople`, `startedSending`, `draw`, `stage`.
+
+### From task 5
+
+- **`moveSending(tx, id, from, patch, where?)`** writes every state, and `null` is a conflict: `stateConflict(row, 'be paused')`. Without `state` in the patch it is a conditional change of the other columns. Leaving `held` or `paused` clears their columns, so the figures of a pause go to the activity first (Task 6).
+- **An act** (Task 6: `/release`, `/hold`, `/retry-failures`; Task 7: `/choose-variant`; Task 11: those of issues) goes through `act` in `sending-acts.ts`: `sends` asks whether the caller may, `confirms` runs pre-flight and compares the number of the draft or the version.
+- **`assertReleasable`** (`waves.ts`) refuses what is not followed yet. Task 6 takes its plan away, Task 7 its test, Task 9 its goal, and the test "what is not there yet is refused by its name" goes with the last.
+- **`releaseWave(tx, sending, people, by)`** takes the sending as it was read: its `released_place` is the condition. Task 6 calls it with the size of the step, Task 7 gives `upTo` in it. The runner releases in `release`, after `staged_at` is set, and `queueWave` moves the messages. `handed_over_at` and `next_wave_at` are nobody's yet.
+- **The runner** (`sending-runner.ts`): a new step goes in `step`, answers true when there may be more to do at once, and must find nothing the second time, or `drainSendings` never ends. What must be looked at while `paused` or `held` goes in `dueSendingsSql` too. Between two waves a sending is `sending`, and `end` answers false: Task 6 puts "the next one waits" before it.
+- **A new reason to hold** stops what was released, unless it is in `GOES_ON` of `sending-states.ts`. `holdSending(tx, row, reason, details, where?)` is Inlet's own hold, with its activity. Task 15 announces from there.
+- **`started_by_credential_id`** is of the last act that made it leave: send, schedule, move, update, confirm, resume. Task 12 holds by it.
+- **`confirmHeld`** knows nothing of `hadLeft`: Task 15 adds it with the hold that asks for it. `preflightOf(…, versionCounted(row))` gives the number, of who is still to receive it once people are drawn.
+- **`clearDraw`** undoes a draw, its waves and its messages, and refuses when one may have left. `backToDraft` and `NOT_DRAWN` have every column a later task adds about the draw.
+- **Issues (Task 11)**: `createCampaign` alone is a campaign's. `copyOf` gives an issue no `slug`, and `keepChanges` calls it for an issue whose scheduled version leaves: give the copy one there. `campaignOf` answers the slug for `utm_campaign` when there is no key. `listSendings` takes the kind.
+- **Any message of kind `issue` or `campaign` needs its row in `email_sendings`**, or it is canceled at the attempt. `stageBulk` writes one, whose waves are all released.
+- **`waitingFor`** gained `sending` (paused or held) and `wave` (not released).
+- **Tests**: `test/setup/campaigns.ts` (`campaigns(h)`: `write`, `act`, `leave`, `byKey`) and `interrupted.ts` (`interrupted`: somebody acts before the nth transaction; `mortal`: the process dies at it). A clock faked with `toFake: ['Date']` works for the runner; staged messages carry PostgreSQL's time, so they leave.

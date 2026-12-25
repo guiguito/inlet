@@ -1,0 +1,223 @@
+import type { FastifyRequest } from 'fastify';
+import { z } from 'zod';
+import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
+import { isRfc3339 } from '@inlet/shared';
+import { CONTENT_CHECKS, HELD_REASONS, languageSchema, localTimeSchema, sendingPatchSchema, SENDING_STATES, testSchema } from '@inlet/shared/email';
+import type { AppContext } from '../../context.js';
+import { requireEmailDatabase } from '../../services/access.js';
+import { readMarkdown } from '../../services/email/content.js';
+import { DELIVERY_CHECKS } from '../../services/email/preflight.js';
+import { confirmHeld, pause, preflightOf, resume, schedule, sendNow, stop, unschedule, updateScheduled, versionCounted } from '../../services/email/sending-acts.js';
+import { findSending, type SendingRow } from '../../services/email/sending-states.js';
+import { readSending } from '../../services/email/sendings.js';
+import { PROMOTES_NOTHING } from '../../services/email/sending-to-many.js';
+import { sendTest, TEST_RECIPIENTS_MAX, testOfSending } from '../../services/email/test-messages.js';
+import { requireManagementPrincipal } from '../../services/principal.js';
+import { databaseIdParam, errorsFor } from '../schemas.js';
+import { bodyAsSchema, contentBodySchema, contentSchemaOut, presentContent } from './content.js';
+
+/** What is done with an issue or a campaign (Email Content and Newsletters 4), and how both are answered. */
+
+const actor = z.object({ kind: z.enum(['user', 'key']), id: z.string() }).nullable();
+export const sendingStateSchema = z.enum(SENDING_STATES);
+
+const summaryShape = {
+  id: z.string().describe('Prefixed cmp_ for a campaign, iss_ for an issue.'),
+  kind: z.enum(['issue', 'campaign']),
+  state: sendingStateSchema.describe('EM-217.'),
+  name: z.string(),
+  key: z.string().nullable().describe('What `utm_campaign` is by default. Made of the first name, and kept.'),
+  revision: z.int().describe('EM-405: send it back with a save.'),
+  changesNotInVersion: z.boolean().describe('EM-472: what is written differs from the version that is scheduled or held.'),
+  schedule: z.object({ at: z.date(), local: z.string(), timezone: z.string(), resolved: z.enum(['exact', 'skipped', 'repeated']).describe('A time that a clock change skips is the first valid one after it; one it repeats is the first of the two.') }).nullable(),
+  held: z.object({ reason: z.enum(HELD_REASONS).nullable(), at: z.date().nullable(), details: z.object({ checks: z.array(z.object({ check: z.string(), message: z.string() })).optional(), confirmed: z.int().optional(), recipients: z.int().optional() }).describe('The checks that failed, or the number that was confirmed and the one there is.') }).nullable(),
+  paused: z.object({ by: z.enum(['person', 'guard']).nullable(), until: z.date().nullable().describe('When it resumes by itself.') }).nullable(),
+  confirmedCount: z.int().nullable(),
+  startedBy: actor.describe('Whose act makes it leave.'),
+  audience: z.object({ size: z.int(), heldOut: z.int(), testSize: z.int(), leftOut: z.record(z.string(), z.int()), released: z.int().describe('The last place released.') }).nullable().describe('Who was drawn, once it has started.'),
+  followsId: z.string().nullable(),
+  startedAt: z.date().nullable(),
+  finishedAt: z.date().nullable(),
+  archivedAt: z.date().nullable(),
+  updatedBy: actor,
+  createdAt: z.date(),
+  updatedAt: z.date(),
+};
+export const sendingSummarySchema = z.object(summaryShape);
+export const sendingSchema = z.object({
+  ...summaryShape,
+  draft: z.looseObject({ name: z.string(), content: contentSchemaOut, stream: z.enum(['marketing', 'service']), listId: z.string().nullable(), senderId: z.string().nullable(), brandId: z.string().nullable() }).describe('What is written, in the shape that a save takes.'),
+  updateAvailable: z.boolean().describe('EM-453: the brand, the sender or the layout changed since it was scheduled. It leaves as it was until it is updated.'),
+  waves: z.array(z.object({ number: z.int(), people: z.int(), releasedBy: actor.describe('Null: by itself.'), releasedAt: z.date(), handedOverAt: z.date().nullable() })),
+});
+
+/** What a save takes, with bodies in Markdown too (EM-400). */
+const testInput = z.preprocess((value, context) => {
+  const { what, b } = (typeof value === 'object' && value !== null ? value : {}) as { what?: unknown; b?: { content?: unknown } };
+  return what === 'content' && typeof b === 'object' && b !== null ? { ...(value as object), b: { ...b, ...(b.content === undefined ? {} : { content: readMarkdown(b.content, context) }) } } : value;
+}, testSchema.nullable());
+export const sendingFieldsSchema = sendingPatchSchema.extend({ content: contentBodySchema.optional().describe('Every language: what is left out is removed.'), test: testInput.optional().describe('EM-617: `{what: "subject" | "sender_name" | "content", b, sharePercent, splitPercent, choose}`, or null.') });
+
+const instant = z.string().max(64).refine(isRfc3339, 'Give an RFC 3339 time with its offset, such as 2027-01-31T09:00:00Z.').transform((value) => new Date(value));
+export const pausedUntilSchema = instant.nullable().describe('EM-604: when a pause that a person made ends by itself; null for not by itself.');
+
+const promotesNothing = z.boolean().optional().describe(`EM-602: true for a service campaign, whose Admin states: "${PROMOTES_NOTHING}"`);
+const confirmedFields = {
+  confirmRecipientCount: z.int().min(0).optional().describe('EM-151: the exact number of people it is meant for now, as pre-flight gives it.'),
+  promotesNothing,
+  revision: z.int().min(0).optional().describe('The revision you read. Given, it is refused with `stale_revision` when somebody saved since.'),
+};
+
+const CHECKS = [...DELIVERY_CHECKS, ...CONTENT_CHECKS, 'audience'] as const;
+const count = z.record(z.string(), z.int());
+export const audienceCountSchema = z.object({
+  recipients: z.int().describe('EM-151: who would receive it now, without those held out. The number to confirm.'),
+  matched: z.int(),
+  leftOut: count.describe('By reason, the others.'),
+  languages: z.array(z.object({ language: z.string(), people: z.int(), edition: z.string().describe('What they read.') })),
+  emptyValues: count.describe('By merge tag without a fallback, those who have nothing for it.'),
+});
+const preflightSchema = z.object({
+  sendable: z.boolean(),
+  checks: z.array(z.object({
+    check: z.enum(CHECKS), status: z.enum(['pass', 'warning', 'failure']),
+    findings: z.array(z.object({ status: z.enum(['warning', 'failure']), language: z.string().optional(), variant: z.literal('b').optional(), path: z.string().optional(), line: z.int().optional(), column: z.int().optional(), message: z.string() })),
+  })),
+  recipients: z.int().nullable().describe('EM-151: the number to confirm. Of a version whose people are drawn already, those who are still to receive it. Null when it cannot be counted: the check `audience` says why.'),
+  audience: audienceCountSchema.nullable().describe('Null too for a version whose people are drawn already.'),
+});
+
+/** EM-400: with each body of blocks as its Markdown, when asked. */
+export async function presentSending(ctx: AppContext, database: Parameters<typeof readSending>[1], row: SendingRow, as: 'blocks' | 'markdown' = 'blocks') {
+  const read = await readSending(ctx, database, row);
+  if (as === 'blocks') return read;
+  const { content, test } = read.draft;
+  return { ...read, draft: { ...read.draft, content: presentContent(content, as), test: test?.what === 'content' ? { ...test, b: { content: presentContent(test.b.content, as) } } : test } } as typeof read;
+}
+
+export function emailSendingRoutes(ctx: AppContext): FastifyPluginAsyncZod {
+  return async (app) => {
+    const base = '/email-databases/:databaseId/sendings/:sendingId';
+    const tags = ['Email issues and campaigns'];
+    const params = databaseIdParam.extend({ sendingId: z.string().min(1).max(64).describe('Of an issue or a campaign.') });
+    const access = async (request: FastifyRequest<{ Params: z.infer<typeof params> }>, role: 'viewer' | 'creator' = 'creator') => {
+      const principal = await requireManagementPrincipal(ctx, request);
+      return { principal, ...(await requireEmailDatabase(ctx.db, principal, request.params.databaseId, role)) };
+    };
+    const answers = { 200: sendingSchema, ...errorsFor(400, 401, 403, 404, 409, 503) };
+    const TO_MANY = 'Creator or Admin; a key only while key sending is on (`key_sending_disabled`), and a service campaign by a signed-in Admin alone, with `promotesNothing: true`. `recipient_count_mismatch` gives the present number, and `preflight_failed` the checks that failed.';
+
+    app.post(
+      `${base}/preflight`,
+      {
+        schema: {
+          tags, summary: 'Check an issue or a campaign, and count who it is for',
+          description: 'EM-440. Viewer or above. Every edition and both versions of a test, the connection, the domain, the sender and the audience. A failure stops it from being sent; a warning does not.',
+          params, body: z.object({ of: z.enum(['draft', 'version']).default('draft').describe('What is written, or the version that is scheduled or held.') }), response: { 200: preflightSchema, ...errorsFor(400, 401, 403, 404) },
+        },
+      },
+      async (request) => {
+        const { database } = await access(request, 'viewer');
+        const sending = await findSending(ctx.db, database.id, request.params.sendingId);
+        return preflightOf(ctx, database, sending, request.body.of === 'version' ? versionCounted(sending) : 'draft');
+      },
+    );
+
+    app.post(
+      `${base}/test`,
+      {
+        schema: {
+          tags, summary: 'Send a test of what is written',
+          description: `EM-442, EM-152. Creator or Admin. One message to each address, ${TEST_RECIPIENTS_MAX} at most, with \`[Test]\` before its subject and links that change nothing. A key writes to members of the project only. It counts in no report.`,
+          params,
+          body: z.object({ to: z.array(z.string().max(1_000)).min(1).max(TEST_RECIPIENTS_MAX), language: languageSchema.optional(), variant: z.enum(['a', 'b']).optional().describe('EM-617: of a test of two versions. Left out: a.'), contactId: z.string().max(64).optional().describe('Fill the tags with the fields of this contact.') }),
+          response: { 202: z.object({ messages: z.array(z.object({ id: z.string(), to: z.string(), state: z.enum(['queued', 'skipped']) })) }), ...errorsFor(400, 401, 403, 404, 409) },
+        },
+      },
+      async (request, reply) => {
+        const { principal, database } = await access(request);
+        const { to, language, variant, contactId } = request.body;
+        const sending = await findSending(ctx.db, database.id, request.params.sendingId);
+        return reply.code(202).send({ messages: await sendTest(ctx, database, principal, { ...testOfSending(sending, variant), to, language, contactId }) });
+      },
+    );
+
+    app.post(
+      `${base}/send`,
+      { schema: { tags, summary: 'Send at once', description: `EM-471, EM-151. ${TO_MANY} Only a draft: \`sending_state_conflict\` otherwise.`, params, body: z.object(confirmedFields), response: answers } },
+      async (request) => {
+        const { principal, database } = await access(request);
+        return presentSending(ctx, database, await sendNow(ctx, database, principal, request.params.sendingId, request.body));
+      },
+    );
+
+    app.put(
+      `${base}/schedule`,
+      {
+        schema: {
+          tags, summary: 'Schedule, or move to another time',
+          description: `EM-151, EM-471. ${TO_MANY} \`local\` is what the clocks of \`timezone\` show; \`schedule.at\` is the instant it leaves at. A draft is fixed as it is written now. One already scheduled, or held before anything left, is moved with the version it has. When more than a tenth, or ten people, have joined by then, it is held until somebody confirms the new number.`,
+          params, body: z.object({ local: localTimeSchema, timezone: z.string().min(1).max(100), ...confirmedFields }), response: answers,
+        },
+      },
+      async (request) => {
+        const { principal, database } = await access(request);
+        return presentSending(ctx, database, await schedule(ctx, database, principal, request.params.sendingId, request.body));
+      },
+    );
+
+    app.delete(
+      `${base}/schedule`,
+      { schema: { tags, summary: 'Back to a draft', description: 'EM-217, EM-472. Creator or Admin. One that is scheduled, held or failed, while none of its messages has left. What was written since it was scheduled is kept.', params, response: answers } },
+      async (request) => {
+        const { principal, database } = await access(request);
+        return presentSending(ctx, database, await unschedule(ctx, database, principal, request.params.sendingId));
+      },
+    );
+
+    app.post(
+      `${base}/update-scheduled`,
+      { schema: { tags, summary: 'Send what is written now in place of the scheduled version', description: `EM-472, EM-453. ${TO_MANY} With the brand and the sender of now; its time stays. One that is held stays held, to be confirmed.`, params, body: z.object(confirmedFields), response: answers } },
+      async (request) => {
+        const { principal, database } = await access(request);
+        return presentSending(ctx, database, await updateScheduled(ctx, database, principal, request.params.sendingId, request.body));
+      },
+    );
+
+    app.post(
+      `${base}/confirm`,
+      { schema: { tags, summary: 'Let a held one go on', description: `EM-151, EM-217. ${TO_MANY} Held at its time, it leaves at once. The number is that of its version: ask pre-flight with \`of: "version"\`.`, params, body: z.object(confirmedFields), response: answers } },
+      async (request) => {
+        const { principal, database } = await access(request);
+        return presentSending(ctx, database, await confirmHeld(ctx, database, principal, request.params.sendingId, request.body));
+      },
+    );
+
+    app.post(
+      `${base}/pause`,
+      { schema: { tags, summary: 'Pause', description: 'EM-229, EM-604. Creator or Admin. No message is attempted from then on. With `until` it resumes by itself, which only who may resume it can ask for.', params, body: z.object({ until: instant.optional(), promotesNothing }), response: answers } },
+      async (request) => {
+        const { principal, database } = await access(request);
+        return presentSending(ctx, database, await pause(ctx, database, principal, request.params.sendingId, request.body));
+      },
+    );
+
+    app.post(
+      `${base}/resume`,
+      { schema: { tags, summary: 'Resume', description: 'EM-229. Creator or Admin; a key only while key sending is on, and a service campaign by a signed-in Admin alone, with `promotesNothing: true`. It goes on where it stopped.', params, body: z.object({ promotesNothing }), response: answers } },
+      async (request) => {
+        const { principal, database } = await access(request);
+        return presentSending(ctx, database, await resume(ctx, database, principal, request.params.sendingId, request.body));
+      },
+    );
+
+    app.post(
+      `${base}/stop`,
+      { schema: { tags, summary: 'Stop for good', description: 'EM-229, EM-616. Creator or Admin. What has not left is canceled, within seconds, and it is never started again.', params, response: answers } },
+      async (request) => {
+        const { principal, database } = await access(request);
+        return presentSending(ctx, database, await stop(ctx, database, principal, request.params.sendingId));
+      },
+    );
+  };
+}

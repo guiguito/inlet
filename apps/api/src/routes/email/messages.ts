@@ -104,7 +104,7 @@ const messageShape = {
   state,
   reason: z.string().nullable().describe('Why it was skipped (`suppressed`, `not_subscribed`, `marketing_paused`, `contact_deleted`), canceled or failed.'),
   stateAt: z.date(),
-  waitingFor: z.object({ reason: z.enum(['hold', 'schedule', 'retry', 'warmup', 'connection', 'domain', 'quota', 'turn', 'person']), until: time }).nullable().describe('What a message that has not left waits for.'),
+  waitingFor: z.object({ reason: z.enum(['hold', 'schedule', 'retry', 'warmup', 'connection', 'domain', 'quota', 'turn', 'person', 'sending', 'wave']), until: time }).nullable().describe('What a message that has not left waits for. `sending`: its issue or campaign is paused or held. `wave`: its wave is not released.'),
   scheduledAt: time,
   diagnostic: z.string().nullable().describe('The provider’s last words. Written outside your team.'),
   attempts: z.int(),

@@ -3130,7 +3130,7 @@ POST   …/content/convert      {markdown} or {blocks} → {blocks, markdown, pr
 GET    …/content/reference    the blocks, the tags with your attributes, the conditions, the lists
 
 GET    …/templates            {templates, starters}
-POST   …/templates            {name, purpose, key?, content?, values?, tracking?} or {starter} or {name, fromMessageId}
+POST   …/templates            {name, purpose, key?, content?, values?, tracking?} or {starter} or {name, fromMessageId} or {name, fromSendingId}
                               `fromMessageId`: a transactional message sent with `content`; 409 sending_state_conflict when its content is not kept
 GET    …/templates/{idOrKey}
 PATCH  …/templates/{idOrKey}  {revision, …what changes}
@@ -3175,6 +3175,46 @@ whose answer was lost can be repeated. Publishing or restoring what is published
 mail companies fetch images for all their users from a few addresses. It serves `image/png`, `image/jpeg` or
 `image/gif`, `immutable` for a year, with `nosniff` and a policy under which nothing runs. A deleted file
 answers `404`; a proxy or a mail client may keep its copy.
+
+### Campaigns
+
+[`docs/EMAIL.md`](EMAIL.md#campaigns) explains them with examples: the states, the number to confirm, what happens at the time.
+
+```
+GET    …/campaigns                             ?state=&listId=&search=&archived=true&cursor=&limit= → {campaigns, nextCursor}
+POST   …/campaigns                             {name, content? | templateId?, stream?, listId?, audience?, …} → 201 the campaign, a draft
+GET    …/campaigns/{campaignId}                ?body=markdown
+PATCH  …/campaigns/{campaignId}                {revision, …what changes}
+DELETE …/campaigns/{campaignId}                while nothing has left; afterwards an Admin, once it is over
+POST   …/campaigns/{campaignId}/audience       {audience?, listId?, stream?, holdoutPercent?}, not saved → {recipients, matched, leftOut, languages, emptyValues, contacts}
+POST   …/campaigns/{campaignId}/duplicate      → 201 a draft
+POST   …/campaigns/{campaignId}/archive        {archived?: false to bring it back}
+
+POST   …/sendings/{sendingId}/preflight        {of?: "draft" | "version"} → {sendable, checks, recipients, audience}
+POST   …/sendings/{sendingId}/test             {to: [up to 5], language?, variant?, contactId?} → 202 {messages}
+POST   …/sendings/{sendingId}/send             {confirmRecipientCount}
+PUT    …/sendings/{sendingId}/schedule         {local: "2027-03-28T09:00", timezone, confirmRecipientCount}: schedules, or moves
+DELETE …/sendings/{sendingId}/schedule         back to a draft: scheduled, held or failed, while nothing has left
+POST   …/sendings/{sendingId}/update-scheduled {confirmRecipientCount}
+POST   …/sendings/{sendingId}/confirm          {confirmRecipientCount}: a held one goes on
+POST   …/sendings/{sendingId}/pause            {until?}
+POST   …/sendings/{sendingId}/resume           {}
+POST   …/sendings/{sendingId}/stop
+```
+
+A `sendingId` is the ID of a campaign. Every act answers the campaign as it now is. A draft has `name`, `content`, `test`, `stream`
+(`marketing` or `service`), `listId`, `senderId`, `brandId`, `audience`, `plan`, `skipFirstTenth`, `holdoutPercent`, `goal`, `tracking`,
+`guard`, `links`, `capExempt` and `public`. A save replaces each field it names whole.
+
+**What makes one leave states the number of people** in `confirmRecipientCount`: `recipients` of the pre-flight, of the `draft` to send, schedule or update, of the `version` to move or to confirm. Another number is
+`409 recipient_count_mismatch`, with the present one in the message of its detail, and a check that fails `409 preflight_failed`, with
+each in `details` (`path` is the check). With `revision`, it is `409 stale_revision` when somebody saved since you read it. A
+key does it only while key sending is on (`403 key_sending_disabled`). One on the `service` stream is a signed-in Admin's alone, with `promotesNothing: true`; a key is answered
+`403 insufficient_scope`.
+
+**`409 sending_state_conflict` names the state** when the act is not of it, such as sending one twice. A save to one that has started takes `plan`, `guard` and
+`pausedUntil`, and is refused with each other field in `details`. A test, a goal and a plan of several waves are saved, and refused
+with `validation_failed` when the campaign is sent: they cannot be followed yet. Nor can the first tenth of more than 2,000 people: send with `skipFirstTenth`.
 
 ### Public pages and tracked links
 
@@ -3371,7 +3411,9 @@ the list as subject; `import_finished` and `import_failed`, with the import as s
 `sender_created`, `sender_changed` and `sender_deleted`; `test_sent` and `diagnostic_sent`; `webhook_created`,
 `webhook_changed`, `webhook_secret_rotated`, `webhook_paused`, `webhook_resumed`, `webhook_disabled` (after three days of failures, by Inlet itself) and `webhook_deleted`, with
 the webhook as subject and the origin of its address in `details`; `guard_limits_changed` (`details.before` and `.after`); `warmup_started`, `warmup_changed` and
-`warmup_ended`, with the domain as subject, the last by Inlet itself when the plan has reached its end; `restore_released` (`details`: the label, when the backup was last alive, and how many messages became `unknown`). A transactional message has no
+`warmup_ended`, with the domain as subject, the last by Inlet itself when the plan has reached its end; `restore_released` (`details`: the label, when the backup was last alive, and how many messages became `unknown`);
+`sending_sent`, `sending_scheduled` (`details.at`, and `moved`), `sending_unscheduled`, `sending_updated`, `sending_confirmed`, `sending_paused` (`details.by`, `until`), `sending_resumed` and `sending_stopped`,
+and by Inlet itself `sending_held` (`details.reason`, with the checks or both numbers), `wave_released` (`details.wave`, `people`), `sending_finished` and `sending_failed`, with the campaign as subject. A transactional message has no
 entry: the message log has it, with who caused it. No entry holds an address. It is kept for the life
 of the database.
 

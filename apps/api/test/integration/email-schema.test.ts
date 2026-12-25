@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { sql, type SQL } from 'drizzle-orm';
 import { waitingByConnectionSql, WAITING_COUNTED } from '../../src/services/email/connections.js';
 import { dueLanesSql } from '../../src/services/email/delivery.js';
+import { dueSendingsSql } from '../../src/services/email/sending-runner.js';
 import { dueSql } from '../../src/services/email/states.js';
 import { waitingSql } from '../../src/services/email/event-store.js';
 import { LARGE_TABLES, recordEmailRemoval, removalBatch, runEmailRemovals } from '../../src/services/email/removals.js';
@@ -18,7 +19,7 @@ const D = 'eml_1';
 const newest = sql`order by created_at desc, id desc limit 50`;
 const messages = (where: SQL) => sql`select id from email_messages where ${where} ${newest}`;
 
-const claimOf = (priority: number) => dueSql({ databaseId: D, connectionId: 'ecn_1', priority, assigned: true, pausedDomains: priority === 3 ? ['a.example'] : [] });
+const claimOf = (priority: number) => dueSql({ databaseId: D, connectionId: 'ecn_1', priority, assigned: true, pausedDomains: priority === 3 ? ['a.example'] : [], heldSendings: priority === 3 ? ['cmp_1'] : [] });
 
 /** Compared whole, through a hash index, and then sorted: an address or a provider's ID has few messages. */
 const LOOKUPS: [string, string, SQL][] = [
@@ -61,8 +62,8 @@ const READS: [string, string, SQL][] = [
   ['content a request asked not to keep (EM-078)', 'email_messages_secret_content_idx', sql`select id from email_messages where content_removed_at is null and not store_content and coalesce(scheduled_at, created_at) < now() - interval '24 hours' order by coalesce(scheduled_at, created_at) limit 1000`],
   ['the newest activity of a config database (RC-058)', 'config_activity_db_idx', sql`select * from config_activity where config_database_id = 'cfg_1' and id < 900 order by id desc limit 51`],
   ['the sendings of a database in some state (EM-478)', 'email_sendings_state_idx', sql`select id from email_sendings where email_database_id = ${D} and state = 'held'`],
-  ['the sendings that are due', 'email_sendings_scheduled_idx', sql`select id from email_sendings where state = 'scheduled' and scheduled_at <= now() order by scheduled_at limit 50`],
-  ['the waves that are due (EM-612)', 'email_sendings_wave_idx', sql`select id from email_sendings where state = 'sending' and next_wave_at <= now() order by next_wave_at limit 50`],
+  ['the sendings that are not over, for each look of the queue (EM-229)', 'email_sendings_open_idx', sql`select id from email_sendings where email_database_id = ${D} and finished_at is null and state <> 'draft' and state <> 'sending'`],
+  ['the messages of a wave that are not released (EM-604)', 'email_messages_pending_idx', sql`select id from email_messages where email_database_id = ${D} and sending_id = 'cmp_1' and state = 'pending' and wave is null and place between 1 and 500`],
   ['the next places of an audience (EM-604)', 'email_audience_place_idx', sql`select contact_id from email_audience where sending_id = 'cmp_1' and place > 1000 order by place limit 1000`],
   ['the sendings a contact was drawn for', 'email_audience_contact_idx', sql`select sending_id from email_audience where contact_id = 'ctc_1'`],
   ['what counts toward the cap of a contact (EM-620)', 'email_messages_cap_idx', sql`select 1 from email_messages where contact_id = 'ctc_1' and counts_toward_cap and first_attempt_at >= now() order by first_attempt_at limit 50`],
@@ -107,6 +108,10 @@ describe('the indexes of the email tables', () => {
     expect(text).toContain(`"Index Name":"${index}"`);
   });
 
+  it('find the sendings that have something to do, each second, among those that are not over', async () => {
+    expect(await plan(dueSendingsSql(new Date()))).toContain('"Index Name":"email_sendings_open_idx"');
+  });
+
   it('tell that nothing is due for a connection without a stream, without reading the queue of the others', async () => {
     const text = await h.ctx.db.transaction(async (tx) => {
       await tx.execute(sql`insert into projects (id, name) values ('prj_due', 'P')`);
@@ -115,7 +120,7 @@ describe('the indexes of the email tables', () => {
       await tx.execute(sql`insert into email_messages (id, email_database_id, address, address_normalized, recipient_domain, sending_kind, stream, sender_domain, priority, state) select 'm' || i, ${D}, 'u' || i, 'u' || i, 'd', 'campaign', 'marketing', 's', 3, 'queued' from generate_series(1, 2000) i`);
       await tx.execute(sql`analyze email_messages`);
       const plan = JSON.stringify((await tx.execute(sql`explain (analyze, format json) ${dueLanesSql()}`)).rows[0]);
-      const claim = JSON.stringify((await tx.execute(sql`explain (format json) ${dueSql({ databaseId: D, connectionId: 'ecn_1', priority: 3, assigned: false, pausedDomains: [] })} limit 10`)).rows[0]);
+      const claim = JSON.stringify((await tx.execute(sql`explain (format json) ${dueSql({ databaseId: D, connectionId: 'ecn_1', priority: 3, assigned: false, pausedDomains: [], heldSendings: [] })} limit 10`)).rows[0]);
       expect(claim).toContain('"Index Name":"email_messages_bound_idx"');
       await tx.execute(sql`delete from email_messages`);
       await tx.execute(sql`delete from projects`);

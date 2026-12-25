@@ -139,6 +139,7 @@ describe('public email pages', () => {
       for (const { body } of [page, again]) expect([body.includes('new.example'), body.includes('value="undo"'), body.includes('You are unsubscribed.')]).toEqual([false, false, true]);
       expect([await states('moved@new.example'), await figure('unsubscribed')]).toEqual([{ 'product-updates': 'unsubscribed' }, counted]);
 
+      await h.ctx.db.execute(sql`update email_sendings set state = 'sent', finished_at = now()`);
       await call('DELETE', `/lists/${updates.id}?confirm=Product%20updates`);
       for (const answer of [await visit(h.app, listless.link), await oneClick(listless.link)]) expect([answer.statusCode, answer.body.includes('You are unsubscribed.'), answer.body.includes('value="undo"')]).toEqual([200, true, false]);
     });

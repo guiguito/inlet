@@ -18,7 +18,7 @@ import { readRefusal, refusalSql, type Refusal } from './suppressions.js';
 // --- The condition ------------------------------------------------------------
 
 /** What is said of a part of the audience, with the place of that part in the draft before its own. */
-async function at<T>(path: string, read: () => Promise<T>): Promise<T> {
+export async function at<T>(path: string, read: () => Promise<T>): Promise<T> {
   try {
     return await read();
   } catch (error) {

@@ -125,6 +125,7 @@ describe('EM-617: the two versions of a test', () => {
       ['languages', 'warning', '', 'it', '3 people read it, which has no complete edition: they receive the en one.'],
       ['languages', 'warning', '', 'fr', 'Version B is not written in fr: 12 people receive version A and take no part in the test.'],
       ['languages', 'warning', '', 'de', 'Version A is not written in de: 1 person receives version B and takes no part in the test.'],
+      ['languages', 'warning', 'b', 'es', 'The es edition has no subject, so it is not sent. Its readers receive the en one.'],
     ]);
     expect([result.sendable, Object.keys(result.templates.a), Object.keys(result.templates.b)]).toEqual([true, ['en', 'fr'], ['en', 'de']]);
     // Without an audience nobody is counted, and B alone may lack the default language.

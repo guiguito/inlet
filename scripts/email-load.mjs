@@ -7,8 +7,8 @@
  *   node scripts/email-load.mjs reads      # the segment counts, the search and the reports, nothing else running
  *   node scripts/email-load.mjs campaign   # 100,000 marketing messages, with receipts, pages of the interface and 100 crash reports a second
  *
- * `setup` and the campaign's rows are written straight into PostgreSQL, since campaigns come with Release 11: a published
- * campaign template gives the content, and the queue, the renderer and the test connection are the product's.
+ * `setup` writes straight into PostgreSQL. The campaign is written and sent through the API, with the content of a published template, to
+ * everybody at once; a holdout, at most half, brings the list down to its size. Its audience, queue, renderer and test connection are the product's.
  *
  * Environment: LOAD_API (http://127.0.0.1:3000), LOAD_ADMIN_EMAIL, LOAD_ADMIN_PASSWORD, LOAD_DATABASE_URL (the same PostgreSQL),
  * LOAD_STATE (.dev/email-load.json), LOAD_CONTACTS (200000), LOAD_MESSAGES (2000000), LOAD_RECEIVED (30 past campaigns for each contact), LOAD_CAMPAIGN (100000),
@@ -158,25 +158,27 @@ async function campaign() {
   const s = state();
   const base = `/v1/email-databases/${s.id}`;
   const key = { authorization: `Bearer ${s.secret}` };
-  const [{ version }] = (await db.query('select content_version_id as version from email_template_versions where template_id = $1 order by number desc limit 1', [s.template])).rows;
-  const run = `cmp_${Date.now()}`;
+  const sample = (await made('GET', `${base}/senders`)).senders.find((one) => one.sample);
+  await made('PATCH', `${base}/senders/${sample.id}`, { postalAddress: '1 Quay Street' });
+  const { id: run } = await made('POST', `${base}/campaigns`, { name: 'Launch', listId: s.list, templateId: s.template, skipFirstTenth: true, holdoutPercent: Math.min(50, Math.max(0, 100 - Math.round((CAMPAIGN * 100) / CONTACTS))) });
   if (PROBE) await fetch(`${PROBE}/reset`, { method: 'POST' });
   await sleep(5_000);
 
+  const { audience, sendable, checks } = await made('POST', `${base}/sendings/${run}/preflight`, {});
+  if (!sendable) throw new Error(`pre-flight failed: ${JSON.stringify(checks.filter(({ status }) => status === 'failure'))}`);
+  // Hub 9.3: a hundred thousand are drawn and staged within thirty seconds.
   let staged = Date.now();
-  await db.query(`
-    insert into email_messages (id, email_database_id, contact_id, address, address_normalized, recipient_domain, sending_kind, sending_id, place, stream, list_id, labels, language, content_version_id, values, sender_domain, priority, state)
-    select 'msg_' || $3 || row_number() over (), $1, id, address, address_normalized, 'example.com', 'campaign', $3, (row_number() over ())::int, 'marketing', $2, array[$4], 'en', $5, jsonb_build_object('first_name', coalesce(first_name, '')), 'mail.example.com', 3, 'queued'
-    from email_contacts where email_database_id = $1 limit ${CAMPAIGN}`, [s.id, s.list, run, 'launch', version]);
+  await made('POST', `${base}/sendings/${run}/send`, { confirmRecipientCount: audience.recipients });
+  while ((await db.query('select staged_at from email_sendings where id = $1', [run])).rows[0].staged_at === null) await sleep(200);
   staged = Date.now() - staged;
 
   const began = Date.now();
-  let left = CAMPAIGN;
+  let left = audience.recipients;
   const done = () => Date.now() - began > SECONDS * 1000 && left === 0;
   const watch = (async () => {
     while (!done()) {
       await sleep(1_000);
-      left = Number((await db.query(`select count(*) as n from email_messages where sending_id = $1 and state = 'queued'`, [run])).rows[0].n);
+      left = Number((await db.query(`select count(*) as n from email_messages where sending_id = $1 and state in ('pending', 'queued')`, [run])).rows[0].n);
       if (Date.now() - began > 1_800_000) throw new Error(`${left} messages are still queued after half an hour`);
     }
   })();
@@ -231,7 +233,7 @@ async function campaign() {
     'crash report taken, from the client (50 ms on the server)': told(crashes),
     'a page of the interface': told(pages),
   });
-  console.log({ campaign: states, perSecond: Math.round(bulk.accepted / bulk.seconds), attemptedAgain: bulk.again, insertedInMs: staged, refused });
+  console.log({ campaign: states, perSecond: Math.round(bulk.accepted / bulk.seconds), attemptedAgain: bulk.again, stagedInMs: staged, refused });
   if (PROBE) {
     const { seconds } = await (await fetch(`${PROBE}/read`)).json();
     const rss = seconds.map((one) => one.rssMb ?? one.rss);

@@ -14,6 +14,7 @@ import { messageNotFound } from './messages.js';
 import { isHeld } from './hold.js';
 import { inertLinks, messageContent } from './outgoing.js';
 import { bulkObstacles, capabilitiesOf } from './provider-clients.js';
+import { heldSendings } from './sending-states.js';
 import { readCursor, writeCursor } from './suppressions.js';
 import { warmupFull } from './warmup-gate.js';
 
@@ -44,7 +45,7 @@ const COLUMNS = {
 };
 type LogRow = Pick<EmailMessageRow, keyof typeof COLUMNS>;
 
-export type WaitingFor = { reason: 'hold' | 'schedule' | 'retry' | 'warmup' | 'connection' | 'domain' | 'quota' | 'turn' | 'person'; until: Date | null };
+export type WaitingFor = { reason: 'hold' | 'schedule' | 'retry' | 'warmup' | 'connection' | 'domain' | 'quota' | 'turn' | 'person' | 'sending' | 'wave'; until: Date | null };
 
 /** What the queue is waiting for, read once for a page of messages. */
 async function waits(ctx: AppContext, database: EmailDatabaseRow, rows: readonly LogRow[]): Promise<(row: LogRow) => WaitingFor | null> {
@@ -53,13 +54,16 @@ async function waits(ctx: AppContext, database: EmailDatabaseRow, rows: readonly
   const connections = await ctx.db.select().from(emailConnections).where(eq(emailConnections.emailDatabaseId, database.id));
   const paused = new Map(await Promise.all(connections.map(async ({ id }) => [id, await pausedDomains(ctx.db, id)] as const)));
   const warming = new Map(await Promise.all(connections.map(async ({ id }) => [id, await warmupFull(ctx.db, id, database.timezone)] as const)));
+  const passedOver = new Set(await heldSendings(ctx.db, database.id));
   const now = new Date();
   const nextDay = dayStart(addDays(today(database, now.getTime()), 1), database.timezone);
   return (row) => {
     // Email Campaigns A.2: the latest of what holds it, and its page says which.
     if (isHeld(ctx, database) && (row.state === 'pending' || row.state === 'queued')) return { reason: 'hold', until: null };
-    if (row.state === 'pending') return { reason: 'person', until: null };
-    if (row.state !== 'queued') return null;
+    if (row.state !== 'pending' && row.state !== 'queued') return null;
+    // EM-229: its issue or campaign is paused, held or being stopped.
+    if (row.sendingId !== null && passedOver.has(row.sendingId)) return { reason: 'sending', until: null };
+    if (row.state === 'pending') return { reason: row.sendingKind === 'issue' || row.sendingKind === 'campaign' ? 'wave' : 'person', until: null };
     if (row.notBefore > now) return { reason: row.waitReason === 'retry' ? 'retry' : 'schedule', until: row.notBefore };
     const connection = connections.find(({ id }) => id === (row.connectionId ?? assignments.find(({ stream }) => stream === row.stream)?.connectionId));
     if (!connection || gateOf(connection) === 'closed') return { reason: 'connection', until: connection?.pausedUntil ?? null };

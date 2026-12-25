@@ -20,6 +20,9 @@ export type SendingState = (typeof SENDING_STATES)[number];
 export const HELD_REASONS = ['audience_grew', 'preflight_failed', 'events_missing', 'key_sending_off', 'restored_from_backup', 'wave_held'] as const;
 export type HeldReason = (typeof HELD_REASONS)[number];
 
+/** What is kept beside the reason: the checks that failed, or the number confirmed and the one there is now. */
+export type HeldDetails = { checks?: { check: string; message: string }[]; confirmed?: number; recipients?: number };
+
 /** EM-217's table. A change of state is conditional on the one it leaves. */
 export const NEXT_SENDING_STATE: Record<SendingState, readonly SendingState[]> = {
   draft: ['scheduled', 'sending'],

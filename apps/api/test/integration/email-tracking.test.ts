@@ -301,6 +301,7 @@ describe('email tracking', () => {
     expect((await events()).map(({ messageId }) => messageId)).toEqual([null]);
     // In memory by now, and gone at once all the same.
     await visit(h.app, link!, BROWSER);
+    await h.ctx.db.execute(sql`update email_sendings set state = 'sent', finished_at = now()`);
     expect((await call('DELETE', '?confirm=Harbour')).statusCode).toBeLessThan(300);
     expect((await visit(h.app, link!, BROWSER)).statusCode).toBe(404);
     await flushTracking(h.ctx);

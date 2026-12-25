@@ -16,6 +16,7 @@ import { runEmailRemovals } from './removals.js';
 import { watchTransactional } from './reputation.js';
 import { runEmailRetention } from './retention.js';
 import { forgetSecretContent } from './secret-content.js';
+import { startSendings } from './sending-runner.js';
 import { forgetUnconfirmed } from './subscriptions-confirmation.js';
 import { flushTracking } from './tracking.js';
 import { rollWarmups } from './warmups.js';
@@ -73,7 +74,8 @@ export function startEmailWorker(ctx: AppContext): () => Promise<void> {
   };
   const pulls = new EventPulls(ctx);
   const copy = new EventStoreCopy(ctx);
-  const every: Pass[] = [...passes, { name: 'events to pull', intervalMs: 1_000, run: () => pulls.tick() }, { name: COPY, intervalMs: 2_000, run: (_, over) => copy.tick(over) }];
+  const sendings = startSendings(ctx);
+  const every: Pass[] = [...passes, { name: 'issues and campaigns', intervalMs: 1_000, run: () => sendings.tick() }, { name: 'events to pull', intervalMs: 1_000, run: () => pulls.tick() }, { name: COPY, intervalMs: 2_000, run: (_, over) => copy.tick(over) }];
   const timers = every.map((pass) => {
     tick(pass);
     const timer = setInterval(() => tick(pass), pass.intervalMs);
@@ -85,9 +87,11 @@ export function startEmailWorker(ctx: AppContext): () => Promise<void> {
   return async () => {
     stopping = true;
     for (const timer of timers) clearInterval(timer);
+    // Each of its steps may be done again, so it ends after the one it is at.
+    const sendingsAtRest = sendings.stop();
     // The queue first: what it was sending is answered and written before the rest ends.
     await stopDelivery();
-    await Promise.all([pulls.stop(), stopWebhooks()]);
+    await Promise.all([sendingsAtRest, pulls.stop(), stopWebhooks()]);
     const copying = running.get(COPY);
     await Promise.all([...running.values()].filter((run) => run !== copying));
     // After the last request was answered (EM-254).

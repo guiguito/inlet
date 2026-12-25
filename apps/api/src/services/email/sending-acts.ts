@@ -1,0 +1,179 @@
+import { eq, sql } from 'drizzle-orm';
+import { canonicalTimezone, instantOf, type SendingState } from '@inlet/shared/email';
+import type { AppContext } from '../../context.js';
+import type { Db } from '../../db/index.js';
+import { emailDatabases, type EmailDatabaseRow } from '../../db/schema.js';
+import { apiError } from '../../lib/errors.js';
+import type { Principal } from '../access.js';
+import { actorOf } from '../config-databases.js';
+import { recordEmailActivity, type EmailActivityKind } from './activity.js';
+import { lockEmailDatabase } from './databases.js';
+import { releasedMore } from './delivery.js';
+import { preflightSending, type SendingPreflight } from './preflight.js';
+import { backToDraft, clearDraw, findSending, freezeSending, moveSending, stateConflict, versionOf, wordOf, type SendingRow } from './sending-states.js';
+import { assertMaySend, assertMaySendToMany, assertRecipientCount, SENDINGS_PAGE } from './sending-to-many.js';
+import { nudgeSendings } from './sending-runner.js';
+import { assertLater, keepChanges, staleRevision } from './sendings.js';
+import { assertReleasable } from './waves.js';
+
+/**
+ * What people and keys do with an issue or a campaign (EM-150, EM-151, EM-217, EM-471, EM-472, EM-604), for both kinds.
+ *
+ * An act that makes it leave says whether the caller may, runs pre-flight and compares the number, outside any transaction, since that
+ * may take seconds. Then, holding the email database against another act and against a change of its settings, it finds the
+ * sending as it was read, or refuses. What moves it is conditional on the state it leaves (`moveSending`). Nothing leaves here: the runner is told.
+ */
+
+/** `revision`: of what the person had on screen. Another one refuses, instead of sending what somebody typed since. */
+export type Confirmed = { confirmRecipientCount?: number | undefined; promotesNothing?: boolean | undefined; revision?: number | undefined };
+
+/** What is written, the version that was frozen, or, of one already drawn, who is still to receive that version. */
+type Counted = 'draft' | 'version' | 'left';
+
+type Rules = {
+  /** What a key cannot do to it, and what cannot be done with it. */
+  what: readonly [act: string, passive: string];
+  from: readonly SendingState[];
+  /** Whether it makes messages leave, now or later (EM-150). */
+  sends?: { promotesNothing?: boolean | undefined };
+  /** EM-151, EM-440: what is checked and counted: the draft, the version that was frozen, or whichever of the two its state says. */
+  confirms?: { input: Confirmed; of: (sending: SendingRow) => Counted };
+  activity: EmailActivityKind;
+};
+type Changed = { row: SendingRow | null; details?: Record<string, unknown> };
+
+async function act(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, id: string, rules: Rules, change: (tx: Db, sending: SendingRow, recipients: number) => Promise<Changed>): Promise<SendingRow> {
+  const { what: [verb, passive], from, sends, confirms, activity } = rules;
+  const seen = await findSending(ctx.db, database.id, id);
+  const what = `${verb} this ${wordOf(seen)}`;
+  if (sends) await assertMaySend(ctx, database, principal, seen, what, sends.promotesNothing);
+  if (!from.includes(seen.state)) throw stateConflict(seen, passive);
+  const recipients = confirms ? await confirmed(ctx, database, seen, confirms) : 0;
+  const row = await ctx.db.transaction(async (tx) => {
+    await lockEmailDatabase(tx, database.id, 'no key update');
+    const [now] = await tx.select().from(emailDatabases).where(eq(emailDatabases.id, database.id));
+    // An Admin may have turned key sending off meanwhile.
+    if (sends) assertMaySendToMany(ctx, now!, principal, what, SENDINGS_PAGE);
+    const sending = await findSending(tx, database.id, id, true);
+    if (!from.includes(sending.state)) throw stateConflict(sending, passive);
+    // What was checked and counted is what is sent.
+    if (confirms && sending.revision !== seen.revision) throw staleRevision(sending, seen.revision);
+    if (confirms && (['state', 'versionRevision', 'contentVersionId', 'audienceSize'] as const).some((field) => sending[field] !== seen[field])) {
+      throw apiError('sending_state_conflict', `Somebody changed this ${wordOf(sending)} meanwhile: it is now ${sending.state === 'draft' ? 'a draft' : sending.state}. Look at it again.`);
+    }
+    const { row: moved, details } = await change(tx, sending, recipients);
+    if (!moved) throw stateConflict(await findSending(tx, database.id, id), passive);
+    await recordEmailActivity(tx, { databaseId: database.id, kind: activity, principal, subjectId: id, ...(details ? { details } : {}) });
+    return moved;
+  });
+  nudgeSendings(ctx);
+  return row;
+}
+
+/** The number of people, once pre-flight has passed and the caller has given it. */
+async function confirmed(ctx: AppContext, database: EmailDatabaseRow, sending: SendingRow, { input, of }: NonNullable<Rules['confirms']>): Promise<number> {
+  if (input.revision !== undefined && input.revision !== sending.revision) throw staleRevision(sending, input.revision);
+  const counted = of(sending);
+  const draft = counted === 'draft' ? sending.draft : versionOf(sending);
+  assertReleasable(draft);
+  const found = await preflightOf(ctx, database, sending, counted);
+  if (!found.sendable) throw preflightFailed(sending, found);
+  const recipients = found.recipients!;
+  if (counted !== 'left') assertReleasable(draft, recipients);
+  assertRecipientCount(input.confirmRecipientCount, recipients);
+  return recipients;
+}
+
+/** EM-440 of what is written, or of the version that waits, with the number that confirming it asks for. */
+export async function preflightOf(ctx: AppContext, database: EmailDatabaseRow, sending: SendingRow, of: Counted): Promise<SendingPreflight> {
+  if (of === 'draft' || sending.version === null) return preflightSending(ctx, database, sending);
+  return preflightSending(ctx, database, sending, sending.version, of === 'left' ? await stillToReceive(ctx.db, sending) : undefined);
+}
+/** Of the version of a sending: a new count until it is drawn. */
+export const versionCounted = ({ audienceSize }: SendingRow): Counted => (audienceSize === null ? 'version' : 'left');
+
+function preflightFailed(sending: SendingRow, { checks }: SendingPreflight) {
+  const failures = checks.flatMap(({ check, findings }) => findings.filter(({ status }) => status === 'failure').map(({ message }) => ({ path: check as string, code: 'preflight_failed', message })));
+  return apiError('preflight_failed', `This ${wordOf(sending)} cannot be sent: ${failures.length === 1 ? 'a check has' : `${failures.length} checks have`} failed. ${failures[0]?.message ?? ''}`.trim(), failures);
+}
+
+/** Of one already drawn, who has not been sent theirs, whether their message is made or not. */
+export async function stillToReceive(db: Db, { id, stagedPlace }: Pick<SendingRow, 'id' | 'stagedPlace'>): Promise<number> {
+  const { rows } = await db.execute<{ n: number }>(sql`
+    select ((select count(*) from email_audience where sending_id = ${id} and place > ${stagedPlace} and not held_out) + (select count(*) from email_messages where sending_id = ${id} and state in ('pending', 'queued')))::int as n`);
+  return rows[0]!.n;
+}
+
+/** Whose act makes it leave (EM-153). */
+const startedBy = (principal: Principal) => {
+  const { userId, credentialId } = actorOf(principal);
+  return { startedByUserId: userId, startedByCredentialId: credentialId };
+};
+
+/** EM-471: at once. The runner draws who it is for, and holds it if they have grown since the number was confirmed. */
+export const sendNow = (ctx: AppContext, database: EmailDatabaseRow, principal: Principal, id: string, input: Confirmed): Promise<SendingRow> =>
+  act(ctx, database, principal, id, { what: ['send', 'be sent'], from: ['draft'], sends: input, confirms: { input, of: () => 'draft' }, activity: 'sending_sent' }, async (tx, sending, recipients) => ({
+    row: await moveSending(tx, id, ['draft'], { ...(await freezeSending(ctx, tx, database, sending)), state: 'sending', confirmedCount: recipients, startedAt: new Date(), ...startedBy(principal) }),
+    details: { recipients },
+  }));
+
+/**
+ * EM-151, EM-471: at the time those clocks show. A draft is frozen as it is; one that is scheduled already, or held before anything left, is moved with the
+ * version it has, and the changes beside it stay there (EM-472).
+ */
+export async function schedule(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, id: string, input: Confirmed & { local: string; timezone: string }): Promise<SendingRow> {
+  const timezone = canonicalTimezone(input.timezone);
+  if (timezone === null) throw apiError('timezone_invalid', `${input.timezone} is not a timezone. Use a name such as Europe/Paris.`, [{ path: 'timezone', code: 'timezone_invalid', message: 'Use a name such as Europe/Paris.' }]);
+  const { at } = instantOf(input.local, timezone);
+  if (at.getTime() <= Date.now()) throw apiError('validation_failed', `${input.local.replace('T', ' ')} in ${timezone} has passed. Give a later time, or send it now.`, [{ path: 'local', code: 'invalid', message: 'Give a later time.' }]);
+  return act(ctx, database, principal, id, { what: ['schedule', 'be scheduled'], from: ['draft', 'scheduled', 'held'], sends: input, confirms: { input, of: ({ state }) => (state === 'draft' ? 'draft' : 'version') }, activity: 'sending_scheduled' }, async (tx, sending, recipients) => {
+    const frozen = sending.state === 'draft' ? await freezeSending(ctx, tx, database, sending) : sending.state === 'held' ? await clearDraw(tx, sending, 'be scheduled') : {};
+    const row = await moveSending(tx, id, [sending.state], { ...frozen, state: 'scheduled', scheduledAt: at, scheduledLocal: input.local, scheduledTimezone: timezone, confirmedCount: recipients, ...startedBy(principal) });
+    return { row, details: { at: at.toISOString(), recipients, moved: sending.state === 'scheduled' } };
+  });
+}
+
+/** EM-217, EM-472: a draft again, with what was typed. One that is held or failed too, while nothing of it has left. */
+export const unschedule = (ctx: AppContext, database: EmailDatabaseRow, principal: Principal, id: string): Promise<SendingRow> =>
+  act(ctx, database, principal, id, { what: ['unschedule', 'go back to being a draft'], from: ['scheduled', 'held', 'failed'], activity: 'sending_unscheduled' }, async (tx, sending) => ({ row: await backToDraft(tx, sending) }));
+
+/** EM-472, EM-453: what was typed since, with the brand and the sender of now, takes the place of the version that waits. Its time does not change, and one that is held stays so. */
+export const updateScheduled = (ctx: AppContext, database: EmailDatabaseRow, principal: Principal, id: string, input: Confirmed): Promise<SendingRow> =>
+  act(ctx, database, principal, id, { what: ['update', 'be updated'], from: ['scheduled', 'held'], sends: input, confirms: { input, of: () => 'draft' }, activity: 'sending_updated' }, async (tx, sending, recipients) => ({
+    row: await moveSending(tx, id, [sending.state], { ...(await clearDraw(tx, sending, 'be updated')), ...(await freezeSending(ctx, tx, database, sending)), confirmedCount: recipients, ...startedBy(principal) }),
+    details: { recipients },
+  }));
+
+/**
+ * EM-151, EM-217: a person has read why it is held, and it goes on: at once when it was held at its time. The number is of who would receive it now, or, once
+ * they are drawn, of who has not been sent theirs.
+ */
+export const confirmHeld = (ctx: AppContext, database: EmailDatabaseRow, principal: Principal, id: string, input: Confirmed): Promise<SendingRow> =>
+  act(ctx, database, principal, id, { what: ['confirm', 'be confirmed'], from: ['held'], sends: input, confirms: { input, of: versionCounted }, activity: 'sending_confirmed' }, async (tx, sending, recipients) => ({
+    row: await moveSending(tx, id, ['held'], {
+      ...(await keepChanges(tx, sending)), state: 'sending', startedAt: sending.startedAt ?? new Date(), ...(sending.audienceSize === null ? { confirmedCount: recipients } : {}), ...startedBy(principal),
+    }),
+    details: { reason: sending.heldReason, recipients },
+  })).then(goesOn(ctx));
+
+/** EM-229, EM-604: no attempt begins once this has committed. With an end, it is also what makes it leave again (EM-150). */
+export async function pause(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, id: string, { until, promotesNothing }: { until?: Date | undefined; promotesNothing?: boolean | undefined } = {}): Promise<SendingRow> {
+  assertLater(until);
+  return act(ctx, database, principal, id, { what: ['pause', 'be paused'], from: ['sending'], ...(until ? { sends: { promotesNothing } } : {}), activity: 'sending_paused' }, async (tx) => ({
+    row: await moveSending(tx, id, ['sending'], { state: 'paused', pausedBy: 'person', pausedUntil: until ?? null }),
+    details: { by: 'person', until: until?.toISOString() ?? null },
+  }));
+}
+
+/** EM-229: where it stopped, waves already released included. Its number was confirmed when it started. */
+export const resume = (ctx: AppContext, database: EmailDatabaseRow, principal: Principal, id: string, { promotesNothing }: { promotesNothing?: boolean | undefined } = {}): Promise<SendingRow> =>
+  act(ctx, database, principal, id, { what: ['resume', 'be resumed'], from: ['paused'], sends: { promotesNothing }, activity: 'sending_resumed' }, async (tx) => ({ row: await moveSending(tx, id, ['paused'], { state: 'sending', ...startedBy(principal) }) })).then(goesOn(ctx));
+
+/** EM-229, EM-616: for good. The runner cancels what has not left, a batch after the other; the queue passes over it from now on. */
+export const stop = (ctx: AppContext, database: EmailDatabaseRow, principal: Principal, id: string): Promise<SendingRow> =>
+  act(ctx, database, principal, id, { what: ['stop', 'be stopped'], from: ['sending', 'paused', 'held'], activity: 'sending_stopped' }, async (tx) => ({ row: await moveSending(tx, id, ['sending', 'paused', 'held'], { state: 'stopped' }) }));
+
+const goesOn = (ctx: AppContext) => (row: SendingRow): SendingRow => {
+  releasedMore(ctx);
+  return row;
+};

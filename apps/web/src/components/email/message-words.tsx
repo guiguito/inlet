@@ -52,6 +52,8 @@ export const WAITS: Record<string, string> = {
   turn: 'other messages go first',
   warmup: 'the warm-up plan has no more room today',
   person: 'a person has to release it',
+  sending: 'its campaign is paused or held',
+  wave: 'its wave has not been released',
 };
 export const waitText = (waiting: NonNullable<LoggedMessage['waitingFor']>) => waiting.reason === 'schedule' && waiting.until ? `it leaves on ${formatDateTime(waiting.until)}` : `${WAITS[waiting.reason] ?? 'it waits'}${waiting.until ? `, until ${formatDateTime(waiting.until)}` : ''}`;
 

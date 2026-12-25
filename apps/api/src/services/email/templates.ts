@@ -10,6 +10,7 @@ import type { Principal } from '../access.js';
 import { actorOf } from '../config-databases.js';
 import { checkEmailContent, compileForFreezing, emptyContent, freezeContent, stampContent, type FreezeInput } from './content.js';
 import { lockEmailDatabase } from './databases.js';
+import { findSending } from './sending-states.js';
 import { starterNamed } from './template-starters.js';
 
 /** Templates (EM-405, EM-407, EM-420 to EM-424): a draft with a revision, and immutable versions. */
@@ -196,7 +197,7 @@ async function freeKey(db: Db, databaseId: string, base: string): Promise<string
   return key;
 }
 
-export type TemplateCreation = TemplatePatch & { purpose?: TemplatePurpose | undefined; starter?: string | undefined; fromMessageId?: string | undefined };
+export type TemplateCreation = TemplatePatch & { purpose?: TemplatePurpose | undefined; starter?: string | undefined; fromMessageId?: string | undefined; fromSendingId?: string | undefined };
 
 /** Stand in for what the message held of its recipient, which a template never takes. */
 const EMPTY_EXAMPLE = { string: '', number: 0, boolean: false, instant: '2027-01-31T09:00:00Z' } as const;
@@ -233,16 +234,25 @@ async function contentOfMessage(ctx: AppContext, database: EmailDatabaseRow, mes
   };
 }
 
-/** EM-420, EM-422, EM-423: a template from nothing, from content, from a message, or from a starter in the database's language. */
+/** EM-422: what an issue or a campaign begins with: the published version, or the draft of a template that was never published. A copy, which later changes leave as it is. */
+export async function contentOfTemplate(db: Db, databaseId: string, idOrKey: string): Promise<Content> {
+  const template = await findTemplate(db, databaseId, idOrKey);
+  // Its values come with a request, and nobody would give them.
+  if (template.purpose === 'transactional') throw invalid('templateId', `The template ${template.key} is for transactional messages. Choose one for a campaign or a newsletter.`);
+  return template.publishedVersion === null ? template.draft.content : (await findTemplateVersion(db, template)).version.content.content;
+}
+
+/** EM-420, EM-422, EM-423: a template from nothing, from content, from a message, from an issue or a campaign, or from a starter in the database's language. */
 export async function createTemplate(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, input: TemplateCreation): Promise<TemplateRow> {
   const starter = input.starter === undefined ? null : starterNamed(input.starter, database.defaultLanguage);
   const name = input.name ?? starter?.name;
-  const purpose = input.purpose ?? starter?.purpose ?? (input.fromMessageId === undefined ? undefined : 'transactional');
+  const sending = input.fromSendingId === undefined ? null : await findSending(ctx.db, database.id, input.fromSendingId);
+  const purpose = input.purpose ?? starter?.purpose ?? (sending ? (sending.kind === 'issue' ? 'newsletter' : 'campaign') : input.fromMessageId === undefined ? undefined : 'transactional');
   if (!name) throw invalid('name', 'Give the template a name.');
   if (!purpose) throw invalid('purpose', 'Say what the template is for: campaign, newsletter, flow or transactional.');
   const sent = input.fromMessageId === undefined ? null : await contentOfMessage(ctx, database, input.fromMessageId);
   const draft: EmailTemplateContent = {
-    content: stampContent(sent?.content ?? input.content ?? starter?.content ?? emptyContent(database.defaultLanguage)),
+    content: stampContent(sent?.content ?? sending?.draft.content ?? input.content ?? starter?.content ?? emptyContent(database.defaultLanguage)),
     values: sent?.values ?? input.values ?? starter?.values ?? [],
     tracking: { clicks: input.tracking?.clicks ?? false, opens: input.tracking?.opens ?? false },
   };

@@ -1,4 +1,4 @@
-import { asc, getTableColumns, inArray, sql, type SQL } from 'drizzle-orm';
+import { asc, eq, getTableColumns, inArray, sql, type SQL } from 'drizzle-orm';
 import { sanitizeText } from '@inlet/shared';
 import type { Db } from '../../db/index.js';
 import { emailConfirmationsSent, emailMessageEvents, emailMessages, emailRecipients, type EmailMessageRow } from '../../db/schema.js';
@@ -130,8 +130,8 @@ export async function writeMessages(tx: Db, changes: readonly MessageChange[], a
   return written.map(({ after }) => after);
 }
 
-/** What leaves a contact in `email_recipients`. */
-const LASTING = ['issue', 'campaign'] as const satisfies readonly MessageFacts['sendingKind'][];
+/** What an issue or a campaign sends: it leaves a contact in `email_recipients`, and obeys the state of its sending. */
+export const LASTING = ['issue', 'campaign'] as const satisfies readonly MessageFacts['sendingKind'][];
 
 /** EM-142, EM-202: that a contact received an issue or a campaign, from its acceptance on. An exclusion reads it, whatever becomes of the message. */
 async function rememberRecipients(tx: Db, written: readonly { before: MessageFacts; after: MessageFacts }[]): Promise<void> {
@@ -177,6 +177,21 @@ export async function removeContent(tx: Db, ids: readonly string[]): Promise<voi
   await tx.execute(sql`update email_messages set inline_content = null, values = null, subject = null, content_removed_at = now() where id = any(${sql.param([...ids])}::text[]) and content_removed_at is null`);
 }
 
+/**
+ * EM-217: every message of a sending that goes back to being written, as if none had been made: its counters too. The
+ * caller holds the sending and knows that none has left.
+ */
+export async function forgetMessagesOf(tx: Db, sending: string): Promise<void> {
+  for (;;) {
+    const rows = await tx.select(FACTS).from(emailMessages).where(eq(emailMessages.sendingId, sending)).orderBy(asc(emailMessages.id)).limit(1_000).for('update');
+    if (rows.length === 0) return;
+    const gone = sql`${sql.param(rows.map((row) => row.id))}::text[]`;
+    await tx.execute(sql`delete from email_message_events where message_id = any(${gone})`);
+    await tx.execute(sql`delete from email_messages where id = any(${gone})`);
+    await moveCounters(tx, rows.map((before) => ({ before, after: null })));
+  }
+}
+
 // --- The queue ---------------------------------------------------------------
 
 /** What one claim may take: the messages of one priority that leave through one connection. */
@@ -190,18 +205,21 @@ export type ClaimFilter = {
   pausedDomains: readonly string[];
   /** EM-215: when given, the only domains it may leave from. */
   onlyDomains?: readonly string[] | undefined;
+  /** Issues and campaigns that are paused, held or being stopped (EM-228, EM-229). */
+  heldSendings: readonly string[];
 };
 
 /** Has left the queue for a worker and was not attempted: it may still be canceled, skipped or given back. */
 const notAttempted = (message: Pick<MessageFacts, 'state' | 'batchId'>): boolean => message.state === 'sending' && message.batchId === null;
 
 /** Exported for the plan check of `email-schema.test.ts`. */
-export const dueSql = ({ databaseId, connectionId: connection, priority, assigned, pausedDomains, onlyDomains }: ClaimFilter) => sql`
+export const dueSql = ({ databaseId, connectionId: connection, priority, assigned, pausedDomains, onlyDomains, heldSendings }: ClaimFilter) => sql`
   select id from email_messages
   where state = 'queued' and email_database_id = ${databaseId} and priority = ${priority} and not_before <= now()
     and ${assigned ? sql`(connection_id is null or connection_id = ${connection})` : sql`connection_id = ${connection}`}
     ${pausedDomains.length > 0 ? sql`and not sender_domain = any(${sql.param([...pausedDomains])}::text[])` : sql``}
     ${onlyDomains ? sql`and sender_domain = any(${sql.param([...onlyDomains])}::text[])` : sql``}
+    ${heldSendings.length > 0 ? sql`and (sending_id is null or sending_id <> all(${sql.param([...heldSendings])}::text[]))` : sql``}
   order by not_before, place`;
 
 /**
@@ -209,7 +227,7 @@ export const dueSql = ({ databaseId, connectionId: connection, priority, assigne
  * locked`, so that two workers never take one. Nothing was attempted yet: `recordAttempt` follows, and
  * when it does not come before the lease ends, the message goes back (EM-224).
  *
- * ponytail: messages of a paused domain are read past each time, a hundred thousand of them in some tens of
+ * ponytail: messages of a paused domain or sending are read past each time, a hundred thousand of them in some tens of
  * milliseconds. Where nothing else is due, `delivery.ts` looks for marketing and service messages less often for it.
  */
 export async function claimMessages(tx: Db, filter: ClaimFilter, limit: number, leaseUntil: Date): Promise<EmailMessageRow[]> {

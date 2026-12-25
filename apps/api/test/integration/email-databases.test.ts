@@ -302,6 +302,18 @@ describe('email databases', () => {
         ['POST', `/v1/email-databases/${id}/content/render`, { content: { en: { subject: 's', markdown: 'x' } } }],
         ['POST', `/v1/email-databases/${id}/content/convert`, { markdown: 'x' }],
         ['GET', `/v1/email-databases/${id}/content/reference`],
+        ['GET', `/v1/email-databases/${id}/campaigns`],
+        ['POST', `/v1/email-databases/${id}/campaigns`, { name: 'x' }],
+        ['GET', `/v1/email-databases/${id}/campaigns/cmp_1`],
+        ['PATCH', `/v1/email-databases/${id}/campaigns/cmp_1`, { revision: 0 }],
+        ['DELETE', `/v1/email-databases/${id}/campaigns/cmp_1`],
+        ['POST', `/v1/email-databases/${id}/campaigns/cmp_1/audience`, {}],
+        ['POST', `/v1/email-databases/${id}/campaigns/cmp_1/duplicate`],
+        ['POST', `/v1/email-databases/${id}/campaigns/cmp_1/archive`, {}],
+        ['POST', `/v1/email-databases/${id}/sendings/cmp_1/test`, { to: ['a@example.com'] }],
+        ['PUT', `/v1/email-databases/${id}/sendings/cmp_1/schedule`, { local: '2030-01-01T09:00', timezone: 'UTC' }],
+        ['DELETE', `/v1/email-databases/${id}/sendings/cmp_1/schedule`],
+        ...['preflight', 'send', 'update-scheduled', 'confirm', 'pause', 'resume', 'stop'].map((act): [Method, string, unknown] => ['POST', `/v1/email-databases/${id}/sendings/cmp_1/${act}`, {}]),
         ['GET', `/v1/email-databases/${id}/templates`],
         ['POST', `/v1/email-databases/${id}/templates`, { name: 'x', purpose: 'campaign' }],
         ['GET', `/v1/email-databases/${id}/templates/tpl_1`],
@@ -418,7 +430,7 @@ describe('email databases', () => {
       // No route is left out: a later piece adds its own above.
       const paths = Object.entries((h.app.swagger() as { paths: Record<string, object> }).paths).filter(([path]) => path.includes('/email-databases'));
       const documented = paths.flatMap(([path, methods]) => Object.keys(methods).map((method) => `${method.toUpperCase()} ${path.replace(/\{[^}]+\}/g, '*')}`));
-      const wildcard = (url: string) => url.replace(/\?.*/, '').replace(/versions\/\d+/, 'versions/*').replace(/(prj|eml|usr|inv|tpl|brd|med|ctc|lst|seg|imp|ecn|snd|msg|whk|whd|edm)_[^/]+/g, '*').replace('/export/contacts', '/export/*').replace('/streams/transactional', '/streams/*').replace('/reports/transactional', '/reports/*').replace('/warmups/wup_1', '/warmups/*');
+      const wildcard = (url: string) => url.replace(/\?.*/, '').replace(/versions\/\d+/, 'versions/*').replace(/(prj|eml|usr|inv|tpl|brd|med|ctc|lst|seg|imp|ecn|snd|msg|whk|whd|edm|cmp)_[^/]+/g, '*').replace('/export/contacts', '/export/*').replace('/streams/transactional', '/streams/*').replace('/reports/transactional', '/reports/*').replace('/warmups/wup_1', '/warmups/*');
       expect(routes.map(([method, url]) => `${method} ${wildcard(url)}`).sort()).toEqual(documented.sort());
       for (const [method, url, payload] of routes) {
         const refused = await withKey(h.app, publishable.secret, method, url, payload);
@@ -544,6 +556,9 @@ describe('email databases', () => {
       await stage('msg_3', 'issue', 'iss_1', 'sending');
       await stage('msg_4', 'issue', 'iss_2', 'delivered');
       await stage('msg_5', 'transactional', 'tpl_1', 'queued');
+      // One that is sent, one that is held while what it released still leaves, one that is over and one paused: two go on.
+      for (const [sending, state] of [['cmp_1', 'sending'], ['cmp_3', 'held'], ['cmp_2', 'sent'], ['cmp_4', 'paused'], ['cmp_5', 'held']]) await h.ctx.db.execute(sql`insert into email_sendings (id, email_database_id, kind, name, state, draft) values (${sending}, ${id}, 'campaign', 'x', ${state}::inlet_email_sending_state, '{}')`);
+      await stage('msg_6', 'campaign', 'cmp_3', 'queued');
       expect((await asAdmin(h, 'GET', `/v1/email-databases/${id}/deletion-impact`)).json().sendingsInProgress).toBe(2);
       for (const url of [`/v1/email-databases/${id}`, `/v1/projects/${projectId}`]) {
         const refused = await asAdmin(h, 'DELETE', url);
@@ -552,6 +567,7 @@ describe('email databases', () => {
       // Nothing of the refused deletion stays: no removal, no purge.
       expect(await h.ctx.db.select().from(emailDatabaseRemovals)).toEqual([]);
       await h.ctx.db.execute(sql`update email_messages set state = 'canceled' where sending_kind in ('campaign', 'issue')`);
+      await h.ctx.db.execute(sql`update email_sendings set state = 'paused' where state = 'sending'`);
       expect((await asAdmin(h, 'DELETE', `/v1/email-databases/${id}`)).statusCode).toBe(200);
     });
 

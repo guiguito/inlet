@@ -113,7 +113,9 @@ CREATE TABLE "email_sendings" (
 	"started_by_credential_id" text,
 	"held_reason" text,
 	"held_at" timestamp with time zone,
+	"held_details" jsonb,
 	"paused_by" text,
+	"paused_until" timestamp with time zone,
 	"paused_figures" jsonb,
 	"salt" text,
 	"audience_size" integer,
@@ -201,8 +203,7 @@ CREATE INDEX "email_newsletters_sender_idx" ON "email_newsletters" USING btree (
 CREATE INDEX "email_newsletters_brand_idx" ON "email_newsletters" USING btree ("brand_id");--> statement-breakpoint
 CREATE INDEX "email_sendings_state_idx" ON "email_sendings" USING btree ("email_database_id","state");--> statement-breakpoint
 CREATE UNIQUE INDEX "email_sendings_slug_idx" ON "email_sendings" USING btree ("newsletter_id","slug");--> statement-breakpoint
-CREATE INDEX "email_sendings_scheduled_idx" ON "email_sendings" USING btree ("scheduled_at") WHERE "email_sendings"."state" = 'scheduled';--> statement-breakpoint
-CREATE INDEX "email_sendings_wave_idx" ON "email_sendings" USING btree ("next_wave_at") WHERE "email_sendings"."state" = 'sending';--> statement-breakpoint
+CREATE INDEX "email_sendings_open_idx" ON "email_sendings" USING btree ("email_database_id") WHERE "email_sendings"."finished_at" is null and "email_sendings"."state" <> 'draft';--> statement-breakpoint
 ALTER TABLE "notification_deliveries" ADD CONSTRAINT "notification_deliveries_email_activity_id_email_activity_id_fk" FOREIGN KEY ("email_activity_id") REFERENCES "public"."email_activity"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "email_databases" ADD CONSTRAINT "email_databases_analytics_database_id_analytics_databases_id_fk" FOREIGN KEY ("analytics_database_id") REFERENCES "public"."analytics_databases"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "notification_deliveries_email_activity_idx" ON "notification_deliveries" USING btree ("email_activity_id") WHERE "notification_deliveries"."email_activity_id" is not null;--> statement-breakpoint

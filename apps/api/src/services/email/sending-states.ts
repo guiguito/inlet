@@ -1,0 +1,160 @@
+import { and, eq, inArray, sql, type SQL } from 'drizzle-orm';
+import { NEXT_SENDING_STATE, utmOf, type HeldDetails, type HeldReason, type SegmentDefinition, type SendingDraft, type SendingState } from '@inlet/shared/email';
+import type { AppContext } from '../../context.js';
+import type { Db } from '../../db/index.js';
+import { emailAudience, emailLists, emailSegments, emailSendings, emailWaves, type EmailDatabaseRow } from '../../db/schema.js';
+import { apiError } from '../../lib/errors.js';
+import { recordEmailActivity } from './activity.js';
+import { audienceSql } from './audience.js';
+import { freezeContent, variantsOf, type FreezeInput } from './content.js';
+import { forgetMessagesOf } from './states.js';
+
+/**
+ * The states of an issue or a campaign (EM-217), and the only module that writes one. A change says the states it leaves,
+ * and the database decides: of two people, or a person and the runner, one succeeds and the other finds nobody to move.
+ *
+ * Locks: database, contacts, the sending, then its connection, its messages and their counters.
+ */
+
+export type SendingRow = typeof emailSendings.$inferSelect;
+type Columns = Partial<typeof emailSendings.$inferInsert>;
+
+/**
+ * Changes a sending that is in one of these states, and in the condition `and` when there is one. Null when it is not any
+ * more: read it again, and say so. A move that EM-217 does not have is a fault of the caller and throws. What was said
+ * of a hold or a pause goes with it.
+ */
+export async function moveSending(tx: Db, id: string, from: readonly SendingState[], patch: Columns, where?: SQL): Promise<SendingRow | null> {
+  const to = patch.state;
+  for (const state of from) if (to !== undefined && to !== state && !NEXT_SENDING_STATE[state].includes(to)) throw new Error(`A sending cannot go from ${state} to ${to}.`);
+  const [row] = await tx
+    .update(emailSendings)
+    .set({
+      ...(to !== undefined && to !== 'held' ? { heldReason: null, heldAt: null, heldDetails: null } : {}),
+      ...(to !== undefined && to !== 'paused' ? { pausedBy: null, pausedUntil: null, pausedFigures: null } : {}),
+      ...patch,
+      updatedAt: new Date(),
+    })
+    .where(and(eq(emailSendings.id, id), inArray(emailSendings.state, [...from]), where))
+    .returning();
+  return row ?? null;
+}
+
+const notFound = () => apiError('not_found', 'That issue or campaign does not exist.');
+
+/** One of this database. To change it, `lock` it, after the database. */
+export async function findSending(db: Db, databaseId: string, id: string, lock = false): Promise<SendingRow> {
+  const query = db.select().from(emailSendings).where(and(eq(emailSendings.id, id), eq(emailSendings.emailDatabaseId, databaseId)));
+  const [row] = lock ? await query.for('no key update') : await query;
+  if (!row) throw notFound();
+  return row;
+}
+
+export const wordOf = ({ kind }: Pick<SendingRow, 'kind'>): 'issue' | 'campaign' => (kind === 'issue' ? 'issue' : 'campaign');
+
+/** EM-217: refused, naming the state it is in. `what` follows "it cannot". */
+export const stateConflict = (sending: Pick<SendingRow, 'kind' | 'state'>, what: string) =>
+  apiError('sending_state_conflict', `This ${wordOf(sending)} is ${sending.state === 'draft' ? 'a draft' : sending.state}, so it cannot ${what}.`);
+
+// --- What may leave (EM-228) ---------------------------------------------------
+
+/** EM-217: a hold for one of these lets what was released go on. Every other stops it, one that nobody has named yet included. */
+const GOES_ON: readonly HeldReason[] = ['wave_held', 'events_missing'];
+
+export const maySend = ({ state, heldReason }: Pick<SendingRow, 'state' | 'heldReason'>): boolean => state === 'sending' || (state === 'held' && heldReason !== null && GOES_ON.includes(heldReason));
+
+/** What is not over, by its partial index: a stopped one is, once its last message is canceled. */
+export const openSendingsSql = sql`finished_at is null and state <> 'draft'`;
+
+/** Of a database, the sendings whose messages the claim passes over: those that `maySend` refuses, once they may have some. */
+export async function heldSendings(db: Db, databaseId: string): Promise<string[]> {
+  const { rows } = await db.execute<{ id: string }>(sql`
+    select id from email_sendings where email_database_id = ${databaseId} and ${openSendingsSql} and audience_size is not null
+      and not (state = 'sending' or (state = 'held' and coalesce(held_reason = any(${sql.param([...GOES_ON])}::text[]), false)))`);
+  return rows.map(({ id }) => id).sort();
+}
+
+// --- Freezing (EM-453, EM-472) ---------------------------------------------------
+
+/** What a draft is frozen with. */
+export const freezingOfSending = (sending: Pick<SendingRow, 'id' | 'kind' | 'key' | 'slug'>, draft: SendingDraft): FreezeInput => ({
+  sendingKind: sending.kind, sendingId: sending.id, kind: draft.stream, senderId: draft.senderId, brandId: draft.brandId,
+  content: draft.content, variants: variantsOf(draft.content, draft.test), linkParams: utmOf(draft.links, campaignOf(sending)), strictest: draft.tracking ?? undefined,
+});
+
+/** The lists that rules name. `checkSegment` has turned them into IDs. */
+const listsIn = (definition: SegmentDefinition): string[] => definition.groups.flatMap(({ rules }) => rules.flatMap((rule) => ('list' in rule && rule.list !== undefined ? [rule.list] : [])));
+
+export type Frozen = Pick<SendingRow, 'version' | 'versionRevision' | 'contentVersionId' | 'stream' | 'listId' | 'segmentIds'>;
+
+/**
+ * The draft as it is, with the brand, the sender and the layout of now, for `moveSending` to write. The segments and
+ * every list that the audience names, in a rule or an exclusion too, are held until the transaction ends: their deletion comes before,
+ * and is refused here with its place in the draft, or after, and finds that they are used (EM-037, EM-068).
+ */
+export async function freezeSending(ctx: AppContext, tx: Db, database: EmailDatabaseRow, sending: SendingRow): Promise<Frozen> {
+  const { draft } = sending;
+  const { audience } = draft;
+  const segmentIds = [...new Set([...(audience.segmentId === undefined ? [] : [audience.segmentId]), ...audience.exclude.segments])].sort();
+  const segments = segmentIds.length === 0 ? [] : await tx.select({ definition: emailSegments.definition }).from(emailSegments).where(and(eq(emailSegments.emailDatabaseId, database.id), inArray(emailSegments.id, segmentIds))).orderBy(emailSegments.id).for('key share');
+  const listIds = [...new Set([...(draft.listId === null ? [] : [draft.listId]), ...audience.exclude.lists, ...[...(audience.rules ? [audience.rules] : []), ...segments.map(({ definition }) => definition)].flatMap(listsIn)])].sort();
+  if (listIds.length > 0) await tx.select({ id: emailLists.id }).from(emailLists).where(and(eq(emailLists.emailDatabaseId, database.id), inArray(emailLists.id, listIds))).orderBy(emailLists.id).for('key share');
+  // Read again now that nothing of it can go: whatever has gone is refused.
+  await audienceSql(ctx, tx, database, draft, new Date());
+  const contentVersionId = await freezeContent(ctx, tx, database, freezingOfSending(sending, draft));
+  return { version: draft, versionRevision: sending.revision, contentVersionId, stream: draft.stream, listId: draft.listId, segmentIds };
+}
+
+/** EM-606: what `utm_campaign` is when nobody chose it. */
+export const campaignOf = ({ id, key, slug }: Pick<SendingRow, 'id' | 'key' | 'slug'>): string => key ?? slug ?? id;
+
+// --- Holding and going back --------------------------------------------------------
+
+/** What Inlet itself found: nothing more is released until a person decides (EM-217). Null when it is no longer as it was read. */
+export async function holdSending(tx: Db, sending: SendingRow, reason: HeldReason, details: HeldDetails, where?: SQL): Promise<SendingRow | null> {
+  const held = await moveSending(tx, sending.id, ['scheduled', 'sending'], { state: 'held', heldReason: reason, heldAt: new Date(), heldDetails: details }, where);
+  if (held) await recordEmailActivity(tx, { databaseId: held.emailDatabaseId, kind: 'sending_held', principal: null, subjectId: held.id, details: { reason, ...details } });
+  return held;
+}
+
+/** EM-217, EM-605: whether one of its messages left, or may have. */
+export async function hasLeft(db: Db, sendingId: string): Promise<boolean> {
+  const { rows } = await db.execute<{ left: boolean }>(sql`
+    select exists (select 1 from email_messages where sending_id = ${sendingId} and (state in ('accepted', 'delivered', 'bounced', 'unknown') or coalesce(accepted_at, delivered_at, bounced_at) is not null or (state = 'sending' and batch_id is not null))) as left`);
+  return rows[0]!.left;
+}
+
+const NOT_DRAWN = {
+  salt: null, audienceSize: null, heldOut: 0, testSize: 0, leftOut: {}, stagedPlace: 0, stagedAt: null, releasedPlace: 0, nextWaveAt: null,
+  winner: null, winnerBy: null, winnerAt: null, guardSince: null, goalUntil: null, goalFigures: null, startedAt: null, finishedAt: null,
+} as const satisfies Columns;
+const NOT_FROZEN = { version: null, versionRevision: null, contentVersionId: null, stream: null, listId: null, segmentIds: [] as string[], scheduledAt: null, scheduledLocal: null, scheduledTimezone: null, confirmedCount: null, startedByUserId: null, startedByCredentialId: null } satisfies Columns;
+
+/**
+ * Takes back who was drawn, with their messages and waves, and answers the columns to write with it: the next draw is another. Refused when one
+ * has left. The caller holds the sending, so that no attempt begins meanwhile (`recordAttempt`).
+ *
+ * ponytail: in one transaction, a thousand messages at a time. It is rare: who is held at its time has none yet.
+ */
+export async function clearDraw(tx: Db, sending: SendingRow, what: string): Promise<typeof NOT_DRAWN> {
+  if (sending.audienceSize !== null) {
+    if (await hasLeft(tx, sending.id)) throw apiError('sending_state_conflict', `Some messages of this ${wordOf(sending)} have left, or may have, so it cannot ${what}. Stop it, and send another to those it did not reach.`);
+    await forgetMessagesOf(tx, sending.id);
+    await tx.delete(emailWaves).where(eq(emailWaves.sendingId, sending.id));
+    await tx.delete(emailAudience).where(eq(emailAudience.sendingId, sending.id));
+  }
+  return NOT_DRAWN;
+}
+
+/** EM-217, EM-472: what was typed stays, and nothing of what was frozen. The caller holds it. */
+export const backToDraft = async (tx: Db, sending: SendingRow): Promise<SendingRow | null> =>
+  moveSending(tx, sending.id, ['scheduled', 'held', 'failed'], { ...(await clearDraw(tx, sending, 'go back to being a draft')), ...NOT_FROZEN, state: 'draft' });
+
+/** What a person reads of a problem: each failed check once. */
+export const problemsOf = (error: { message: string; details?: readonly { path?: string | undefined; message: string }[] | undefined }, check: string): { check: string; message: string }[] =>
+  (error.details?.length ? error.details : [{ message: error.message }]).slice(0, 20).map(({ message }) => ({ check, message }));
+
+export const versionOf = (sending: Pick<SendingRow, 'id' | 'version'>): SendingDraft => {
+  if (sending.version === null) throw new Error(`The sending ${sending.id} has no version.`);
+  return sending.version;
+};

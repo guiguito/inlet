@@ -1,17 +1,18 @@
 import { sql, type SQL } from 'drizzle-orm';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
+import type { SendingDraft } from '@inlet/shared/email';
 import type { EmailDatabaseRow } from '../../db/schema.js';
-import { apiError } from '../../lib/errors.js';
-import type { Principal } from '../access.js';
+import { apiError, errors } from '../../lib/errors.js';
+import { emailDatabaseRoleOf, type Principal } from '../access.js';
 import { effectiveEmailKeyLimits } from './databases.js';
 import { askedLatelySql } from './subscriptions-confirmation.js';
 import { addressHash } from './suppressions.js';
 
 /**
  * Sending to many (EM-024, EM-150, EM-151): the one question whether this caller may, and the number they
- * confirm. In Release 10 it is confirmations asked for in a batch, a bulk action or an import, and the
- * publication of a confirmation message. Release 11 asks the same of issues and campaigns.
+ * confirm: confirmations asked for in a batch, a bulk action or an import, the publication of a confirmation
+ * message, and every act that makes an issue or a campaign leave (`sending-acts.ts`).
  */
 
 /** Refused to a key while key sending is off. `what` follows "A key cannot"; `where` is the page on which a person can do it. */
@@ -19,6 +20,26 @@ export function assertMaySendToMany(ctx: AppContext, database: Pick<EmailDatabas
   if (principal.kind !== 'credential' || database.keySending) return;
   const page = `${ctx.env.INLET_PUBLIC_URL.replace(/\/+$/, '')}/email-databases/${database.id}${where}`;
   throw apiError('key_sending_disabled', `A key cannot ${what} while key sending is off in this email database. A person can do it at ${page}, and a signed-in Admin can turn key sending on in Settings, Keys and agents.`, [{ path: 'url', code: 'key_sending_disabled', message: page }]);
+}
+
+/** Where a person does it. */
+export const SENDINGS_PAGE = '?tab=messages';
+
+/** EM-602: what a person states before a service message goes to many. */
+export const PROMOTES_NOTHING = 'This message concerns how these people use the product and promotes nothing.';
+
+/**
+ * EM-150, EM-602: whether this caller may make this issue or campaign leave. One on the service stream is a signed-in Admin's
+ * alone, whatever key sending allows, once they have stated what it is.
+ */
+export async function assertMaySend(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, sending: { id: string; version: SendingDraft | null; draft: SendingDraft }, what: string, promotesNothing?: boolean): Promise<void> {
+  // Either may be what leaves: the version that was frozen, or the draft that takes its place.
+  if (sending.draft.stream === 'service' || sending.version?.stream === 'service') {
+    if (principal.kind === 'credential') throw apiError('insufficient_scope', 'Only a signed-in Admin sends a service campaign, whether key sending is on or off. An API key cannot.');
+    if ((await emailDatabaseRoleOf(ctx.db, principal, database)) !== 'admin') throw errors.forbidden('Only an Admin can send a service campaign: it reaches people whatever they subscribed to.');
+    if (promotesNothing !== true) throw apiError('validation_failed', `Confirm this with promotesNothing: true. "${PROMOTES_NOTHING}"`, [{ path: 'promotesNothing', code: 'required', message: PROMOTES_NOTHING }]);
+  }
+  assertMaySendToMany(ctx, database, principal, what, SENDINGS_PAGE);
 }
 
 /** EM-151: the exact number of people it is meant for now, repeated by whoever asks. */

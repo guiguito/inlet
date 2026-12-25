@@ -1,5 +1,5 @@
 {
-  "id": "8db79584-a5df-4910-b8c3-1e8fb0b6e731",
+  "id": "e541e6f5-2c64-46d1-8f23-0b2088bf7948",
   "prevId": "3dd5663b-6722-48ce-afb8-73b20e2d8a05",
   "version": "7",
   "dialect": "postgresql",
@@ -12342,9 +12342,21 @@
           "primaryKey": false,
           "notNull": false
         },
+        "held_details": {
+          "name": "held_details",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
         "paused_by": {
           "name": "paused_by",
           "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "paused_until": {
+          "name": "paused_until",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
         },
@@ -12549,34 +12561,18 @@
           "method": "btree",
           "with": {}
         },
-        "email_sendings_scheduled_idx": {
-          "name": "email_sendings_scheduled_idx",
+        "email_sendings_open_idx": {
+          "name": "email_sendings_open_idx",
           "columns": [
             {
-              "expression": "scheduled_at",
+              "expression": "email_database_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
             }
           ],
           "isUnique": false,
-          "where": "\"email_sendings\".\"state\" = 'scheduled'",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "email_sendings_wave_idx": {
-          "name": "email_sendings_wave_idx",
-          "columns": [
-            {
-              "expression": "next_wave_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"email_sendings\".\"state\" = 'sending'",
+          "where": "\"email_sendings\".\"finished_at\" is null and \"email_sendings\".\"state\" <> 'draft'",
           "concurrently": false,
           "method": "btree",
           "with": {}

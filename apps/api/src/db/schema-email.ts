@@ -19,7 +19,7 @@ import {
   uuid,
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
-import type { BrandColors, CompiledTemplate, Content, HeldReason, SegmentDefinition, Sender, SendingDraft, TemplateValues } from '@inlet/shared/email';
+import type { BrandColors, CompiledTemplate, Content, HeldDetails, HeldReason, SegmentDefinition, Sender, SendingDraft, TemplateValues } from '@inlet/shared/email';
 import { analyticsDatabases, projects, users } from './schema.js';
 import type { Separator } from '../services/email/import-csv.js';
 import type { ImportCounts, ImportPlan } from '../services/email/import-map.js';
@@ -1521,7 +1521,11 @@ export const emailSendings = pgTable(
     startedByCredentialId: text('started_by_credential_id'),
     heldReason: text('held_reason').$type<HeldReason>(),
     heldAt: time('held_at'),
+    /** What was found: the checks that failed, or the number confirmed and the present one. */
+    heldDetails: jsonb('held_details').$type<HeldDetails>(),
     pausedBy: text('paused_by').$type<'person' | 'guard'>(),
+    /** EM-604: when a person's pause ends by itself. Never the guard's. */
+    pausedUntil: time('paused_until'),
     pausedFigures: jsonb('paused_figures').$type<Record<string, unknown>>(),
     // --- The audience as drawn (EM-604) ---
     /** What the draws hash with each contact (Email Campaigns A.1). */
@@ -1564,8 +1568,9 @@ export const emailSendings = pgTable(
   (table) => [
     index('email_sendings_state_idx').on(table.emailDatabaseId, table.state),
     uniqueIndex('email_sendings_slug_idx').on(table.newsletterId, table.slug),
-    index('email_sendings_scheduled_idx').on(table.scheduledAt).where(sql`${table.state} = 'scheduled'`),
-    index('email_sendings_wave_idx').on(table.nextWaveAt).where(sql`${table.state} = 'sending'`),
+    // Read each second, by the runner for what is due and by the queue for what it passes over: whatever is not over, a stopped one included
+    // until its last message is canceled. They are few, so that no other index is needed for a time that has come.
+    index('email_sendings_open_idx').on(table.emailDatabaseId).where(sql`${table.finishedAt} is null and ${table.state} <> 'draft'`),
     check('email_sendings_kind', sql`${table.kind} in ('issue', 'campaign') and (${table.kind} = 'issue') = (${table.newsletterId} is not null)`),
     check('email_sendings_one_starter', sql`num_nonnulls(${table.startedByUserId}, ${table.startedByCredentialId}) <= 1`),
     check('email_sendings_one_actor', sql`num_nonnulls(${table.updatedByUserId}, ${table.updatedByCredentialId}) <= 1`),

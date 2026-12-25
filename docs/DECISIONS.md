@@ -8064,6 +8064,7 @@ What the tables leave to say:
 - **A condition about the reader takes its `else` even when it is negated**: without a reader `attr.plan != "pro"` would hold, and show everybody what was written for some.
 - **A recipient's own link goes with its label**, since "Unsubscribe" that leads nowhere is worse than nothing, and with it the lines of Inlet's footer that say why the message came and how to leave. The sender and the postal address stay. `renderForWeb` finds them in the compiled message: a mark put there by the compiler would change the hash of what is frozen.
 - **The page is the message itself, not in the shell**: its HTML is a whole document. The header `sandbox`, without `allow-same-origin`, `allow-scripts` or `allow-forms`, gives it an origin of its own, and only images load. A message without HTML is shown in the shell of the other pages. Its links are the author's and not the tracked ones, so no reader of the page counts as a click.
+- **A batch of tests in doubt during the upgrade is settled as one without a key.** The address of "view in browser" in a test changed, so rebuilt it has another hash (EM-224): its messages stay `unknown`, and nobody receives a test twice.
 
 ### 38.4 Who a sending is for: counted, drawn once, staged
 
@@ -8079,3 +8080,24 @@ What the tables leave to say:
 - **A list or a segment is in use while a sending is `scheduled`, `held`, `sending` or `paused`**, and so is a list that it leaves out, or that a rule or a segment of its audience names.
 
 On the development machine at a load of 5, 100,000 recipients beside 204,000 contacts are counted in 0.1 s, drawn in 2.5 s and staged in 13.8 s. Two thirds of it is PostgreSQL, which keeps the indexes of `email_messages`. At a load of 20, from other work, staging took 22 s once and 38 s once: the budget of 30 s is that of a machine that is free.
+
+### 38.5 Campaigns, and the life of a sending
+
+- **`moveSending` is the only writer of `state`**: one `update` conditional on the states it leaves, which throws at a move EM-217 does not have. Whatever a hold or a pause left behind goes with it. Nothing else changes a state, so neither an event nor a report undoes a pause (EM-229).
+- **An act has two halves.** Pre-flight and the count, which may take seconds, hold nothing. Then the email database is held (`no key update`, which the queue's `key share` does not wait for) against another act, a change of key sending and the deletion of a list, and the sending has to be the one that was checked: another revision or version is `stale_revision`.
+- **Three things may be found at its time**: a check fails, the audience grew, or somebody changed it meanwhile. The last looks again. The number confirmed is compared with *who was drawn* too, whoever pressed Send, since a server that was down draws hours later. Nobody left to receive it is a failed check, `audience`.
+- **`held_details`** has what was found, beside the reason: the checks that failed, or both numbers. **`paused_until`** ends a person's pause and never the guard's. Both are new columns of `0001`. The index of the sendings that are not over, which the queue and the runner read each second, takes the place of those by time and by next wave: they are few.
+- **The runner keeps nothing in memory.** Each step reads the sending, does one thing on a condition and may be done again: start, draw, stage, release, queue 500 messages, end. The tests kill it at every transaction, before and after the commit.
+- **A stopped sending is over when its last message is canceled**, `finished_at` until then being null. A message under way when the stop came may be sent back to the queue by the provider, and is canceled there.
+- **A sending waits for its batches in doubt that will go again under their key**, since a repeat is an attempt left (EM-217, EM-224). It would otherwise end `stopped` within a second of a lost answer, and the repeat, which would tell, be refused.
+- **What was typed beside a scheduled version becomes a draft of its own when that version leaves** (EM-472), named "(changes)", in the transaction that starts it. The sending then shows what it sends.
+- **The queue passes over a sending by its ID**, as it passes over a paused domain, and `recordAttempt` reads it again `for share`: whichever comes second sees the other. A message whose sending is stopped or gone is canceled there. A hold for a wave, or for missing events, lets what was released go on; every other reason, one added later included, stops it.
+- **The release of a wave wakes the lane** that had put its next look off beside a queue that is all held back. A look that began before the release does not put it off again.
+- **Resuming asks for no number**: it was confirmed for the whole audience when it started (EM-151). It does ask whether the caller may send. So does a pause with an end, which makes it leave again.
+- **Confirming one already drawn asks for the number of those who have not been sent theirs**; before the draw, for a new count.
+- **What cannot be followed yet refuses by name**: a test, a goal, a plan of several waves, and with it the first tenth of more than 2,000 people.
+- **A stream is not moved from under what is scheduled or held with a sender its new connection has not verified** (EM-201), as for published templates.
+- **`key` is made of the first name and kept**, since links that left carry it.
+- **Deleting one that was sent** takes its row, waves and audience. Its messages stay in the log, and in the figures of the days they left.
+
+*Rejected*: drawing in the request that sends, which would hold it for seconds with a large audience and would still need the runner after a crash; a `sending` state that means "about to be drawn", since `audience_size` says it; canceling the messages of a stop in its own transaction, a hundred thousand rows held at once.

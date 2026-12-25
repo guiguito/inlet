@@ -149,7 +149,7 @@ describe('Release 10 acceptance', () => {
     return {
       databaseId: id, projectId, connectionId, senderId, listId: list, contactId: contact.id as string, templateId: template.id, templateKey: template.key, messageId, webhookId, domainId: domain!.id,
       deliveryId: (await make('POST', `/webhooks/${webhookId}/test`)).id as string, segmentId: await fresh.segment(), importId: await fresh.import(), brandId: await fresh.brand(), mediaId: await fresh.media(),
-      warmupId: (await make('POST', '/warmups', { domainId: domain!.id, firstVolume: 10, targetVolume: 20, days: 5 })).id as string, number: '1', stream: 'transactional', kind: 'transactional', sendingId: 'inline', what: 'contacts',
+      warmupId: (await make('POST', '/warmups', { domainId: domain!.id, firstVolume: 10, targetVolume: 20, days: 5 })).id as string, number: '1', stream: 'transactional', kind: 'transactional', sendingId: 'inline', what: 'contacts', campaignId: (await make('POST', '/campaigns', { name: 'Spring', content: TEXT, listId: list })).id as string,
     } as Record<string, string>;
   }
 
@@ -165,6 +165,13 @@ describe('Release 10 acceptance', () => {
     const mail = { to: 'ada@example.com', content: TEXT };
     const png = asForm(await picture());
     const template = async () => ({ templateId: (await fresh.template()).id });
+    /** A campaign in this state, with one subscriber to receive it. */
+    const campaign = async (state: unknown = 'draft', stream = 'marketing') => {
+      const made = await make('POST', '/campaigns', { name: 'Fresh', content: { en: { ...TEXT.en, preheader: '' } }, stream, listId: stream === 'service' ? null : at.listId, audience: { segmentId: undefined, rules: { groups: [{ rules: [{ field: 'address', operator: 'equals', value: 'reader@example.com' }] }] } } });
+      if (typeof state === 'string' && state !== 'draft') await h.ctx.db.execute(sql`update email_sendings set state = ${state}::inlet_email_sending_state, version = draft, version_revision = revision, stream = ${stream}::inlet_email_stream, finished_at = case when ${state} = 'sent' then now() end, held_reason = case when ${state} = 'held' then 'audience_grew' end, paused_by = case when ${state} = 'paused' then 'person' end where id = ${made.id}`);
+      return { campaignId: made.id as string, sendingId: made.id as string };
+    };
+    await make('POST', '/contacts', { address: 'reader@example.com', subscriptions: [{ list: at.listId, consent: 'At the counter' }] });
     const working = () => h.ctx.db.execute(sql`update email_connections set state = 'ready', paused_by = null, paused_until = null, state_reasons = '[]'`);
     return [
       // The email database, its settings, the shared routes.
@@ -204,6 +211,22 @@ describe('Release 10 acceptance', () => {
       ['-kca', 'POST /messages', mail, { before: working }], ['vkca', 'POST /messages/search', {}], ['vkca', 'GET /messages/{messageId}'], ['vkca', 'GET /messages/{messageId}/events'], ['vkca', 'GET /messages/{messageId}/content'],
       ['-kca', 'POST /messages/{messageId}/cancel', undefined, { path: async () => ({ messageId: await fresh.message({ sendAt: new Date(Date.now() + 3_600_000).toISOString() }) }) }], ['-kca', 'POST /messages/{messageId}/resend', undefined, { before: working }],
       ['vkca', 'GET /labels'], ['-kca', 'POST /tests', { to: ['admin@inlet.test'], content: TEXT }, { before: working, as: 'to a member' }], ['--ca', 'POST /tests', { to: ['stranger@example.com'], content: TEXT }, { before: working, as: 'to a stranger' }], ['vkca', 'POST /preflight', { content: TEXT }],
+      // Campaigns, and what is done with any sending.
+      ['vkca', 'GET /campaigns'], ['-kca', 'POST /campaigns', { name: 'C' }], ['vkca', 'GET /campaigns/{campaignId}'], ['-kca', 'PATCH /campaigns/{campaignId}', { revision: 0, name: 'D' }, { path: campaign }], ['-kca', 'DELETE /campaigns/{campaignId}', undefined, { path: campaign, as: 'a draft' }],
+      ['-k-a', 'DELETE /campaigns/{campaignId}', undefined, { path: () => campaign('sent'), as: 'one that was sent' }], ['vkca', 'POST /campaigns/{campaignId}/audience', {}], ['-kca', 'POST /campaigns/{campaignId}/duplicate'], ['-kca', 'POST /campaigns/{campaignId}/archive', {}, { path: () => campaign('sent') }],
+      ['vkca', 'POST /sendings/{sendingId}/preflight', {}, { path: campaign }], ['-kca', 'POST /sendings/{sendingId}/test', { to: ['admin@inlet.test'] }, { path: campaign, before: working, as: 'to a member' }], ['--ca', 'POST /sendings/{sendingId}/test', { to: ['stranger@example.com'] }, { path: campaign, before: working, as: 'to a stranger' }],
+      ...([['POST', 'send', 'draft', {}], ['PUT', 'schedule', 'draft', { local: '2030-01-01T09:00', timezone: 'UTC' }], ['PUT', 'schedule', 'scheduled', { local: '2030-01-02T09:00', timezone: 'UTC' }], ['POST', 'update-scheduled', 'scheduled', {}], ['POST', 'confirm', 'held', {}], ['POST', 'resume', 'paused', {}]] as const).flatMap(([method, act, state, body]): Row[] => {
+        const route = `${method} /sendings/{sendingId}/${act}`;
+        const sent = act === 'resume' ? body : { ...body, confirmRecipientCount: 1 };
+        const more = { path: () => campaign(state), before: async () => void (await working()) };
+        const on = async () => void (await working(), await h.ctx.db.execute(sql`update email_databases set key_sending = true`));
+        return [
+          ['--ca', route, sent, { ...more, as: `${state}, key sending off` }], ['-kca', route, sent, { ...more, before: on, as: `${state}, key sending on` }],
+          ['---a', route, { ...sent, promotesNothing: true }, { ...more, path: () => campaign(state, 'service'), before: on, as: `${state}, a service campaign` }],
+        ];
+      }),
+      ['-kca', 'DELETE /sendings/{sendingId}/schedule', undefined, { path: () => campaign('scheduled') }], ['-kca', 'POST /sendings/{sendingId}/pause', {}, { path: () => campaign('sending') }], ['--ca', 'POST /sendings/{sendingId}/pause', { until: '2030-01-01T09:00:00Z' }, { path: () => campaign('sending'), as: 'with an end' }],
+      ['-kca', 'POST /sendings/{sendingId}/stop', undefined, { path: () => campaign('sending') }],
       // Reports.
       ['vkca', 'GET /overview'], ['vkca', 'GET /reports/{kind}'], ['vkca', 'GET /reports/{kind}/{sendingId}'], ['vkca', 'GET /reports/{kind}/{sendingId}/hours'], ['vkca', 'GET /reports/{kind}/{sendingId}/time-to-click'], ['vkca', 'GET /history/sendings'], ['vkca', 'GET /history/recipient-domains'],
       // Delivery.
@@ -239,9 +262,9 @@ describe('Release 10 acceptance', () => {
     // The one route no credential opens: a provider's signature does (EM-231).
     const own = [...new Set(rows.map(([, route]) => route)), 'POST /v1/email-provider-events/{connectionId}'];
     expect(served.toSorted()).toEqual(own.toSorted());
-    expect(served.filter((route) => /newsletter|issue|campaign|flow|calendar|sendings\/|\/held|\/events$|replies|audience|welcome/.test(route))).toEqual(['GET /messages/{messageId}/events']);
+    expect(served.filter((route) => /newsletter|issue|flow|calendar|\/held|\/events$|replies|welcome/.test(route))).toEqual(['GET /messages/{messageId}/events']);
     // What a sending of Release 11 or 12 would be asked for is no route: a program that tries it is told so.
-    for (const path of ['/newsletters', '/campaigns', '/flows', '/calendar', '/held', '/events', '/sendings/x/send', '/replies']) for (const method of ['GET', 'POST'] as const) expect((await admin(method, `${base}${path}`, method === 'POST' ? {} : undefined)).statusCode, `${method} ${path}`).toBe(404);
+    for (const path of ['/newsletters', '/flows', '/calendar', '/held', '/events', '/sendings/x/follow-up', '/replies']) for (const method of ['GET', 'POST'] as const) expect((await admin(method, `${base}${path}`, method === 'POST' ? {} : undefined)).statusCode, `${method} ${path}`).toBe(404);
   });
 
   it('answers every route for each role, at each scope, and each credential exactly as 7.2 says', { timeout: 240_000 }, async () => {
@@ -364,6 +387,7 @@ describe('Release 10 acceptance', () => {
       throw new ProviderRefusal('That domain is not allowed.');
     };
     await cause('provider_refused', as('POST', '/domains', { connectionId: at.connectionId, domain: 'refused.example.com' }));
+    await cause('preflight_failed', as('POST', `/sendings/${at.campaignId}/send`, { confirmRecipientCount: 0 }));
     await h.ctx.db.execute(sql`insert into email_sendings (id, email_database_id, kind, name, state, draft, list_id) values ('cmp_1', ${id}, 'campaign', 'Spring', 'sending', '{}', ${at.listId})`);
     await stageBulk(h.ctx, id, 'mail.example.com', await marketingVersion(h.ctx, id, at.senderId!), 1);
     await cause('list_in_use', as('DELETE', `/lists/${at.listId}?confirm=Product%20updates`));
@@ -401,9 +425,9 @@ describe('Release 10 acceptance', () => {
     const asked = [...section('### 7.3', '## 8.').matchAll(/^\| (`.*?) \| ([\d, ]+) \|/gm)].flatMap(([, codes, statuses]) => codes!.split(', ').map((code, i): [string, number] => [code.replaceAll('`', ''), Number(statuses!.split(', ')[i] ?? statuses!.split(', ')[0])]));
     expect(asked.length).toBeGreaterThan(25);
     for (const code of LATER_CODES) expect(ERROR_STATUS).not.toHaveProperty(code);
-    // `preflight_failed` belongs to a sending to many (Release 11). No route of an email database is a client's, the only one that answers
+    // No route of an email database is a client's, the only one that answers
     // `…_inaccessible` for the other types. A segment that takes 20 seconds: `email-segments.test.ts`.
-    const elsewhere = [...LATER_CODES, 'preflight_failed', 'email_database_inaccessible', 'query_limit_exceeded'];
+    const elsewhere = [...LATER_CODES, 'email_database_inaccessible', 'query_limit_exceeded'];
     expect(asked.filter(([code]) => !elsewhere.includes(code)).toSorted()).toEqual([...seen].toSorted());
     for (const [code, status] of asked.filter(([one]) => one !== 'email_database_inaccessible' && !LATER_CODES.includes(one))) expect([code, ERROR_STATUS[code as keyof typeof ERROR_STATUS]]).toEqual([code, status]);
   });
@@ -431,6 +455,9 @@ describe('Release 10 acceptance', () => {
     'GET /connections/{connectionId}': 'list_email_connections holds each whole.',
     'GET /senders/{senderId}': 'list_email_senders holds each whole.',
     'GET /warmups/{warmupId}': 'get_email_deliverability holds each whole.',
+    ...Object.fromEntries(['GET /campaigns', 'POST /campaigns', 'GET /campaigns/{campaignId}', 'PATCH /campaigns/{campaignId}', 'DELETE /campaigns/{campaignId}', 'POST /campaigns/{campaignId}/audience', 'POST /campaigns/{campaignId}/duplicate', 'POST /campaigns/{campaignId}/archive',
+      'POST /sendings/{sendingId}/preflight', 'POST /sendings/{sendingId}/test', 'POST /sendings/{sendingId}/send', 'PUT /sendings/{sendingId}/schedule', 'DELETE /sendings/{sendingId}/schedule', 'POST /sendings/{sendingId}/update-scheduled',
+      'POST /sendings/{sendingId}/confirm', 'POST /sendings/{sendingId}/pause', 'POST /sendings/{sendingId}/resume', 'POST /sendings/{sendingId}/stop'].map((route) => [route, 'Task 16'])),
   };
 
   it('lists the tools of 8.3 that are due and no other, an agent calls each of them, and together they reach every route a key may call (EM-154, FD-021)', async () => {

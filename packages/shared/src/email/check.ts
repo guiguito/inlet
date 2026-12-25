@@ -152,6 +152,11 @@ export function checkVariants(content: Content, { b, senderNameB }: Variants, op
     const who = people === undefined ? 'its readers receive' : people === 1 ? '1 person receives' : `${people} people receive`;
     return [{ status: 'warning' as const, language, message: `Version ${lacking} is not written in ${language}: ${who} version ${other} and ${people === 1 ? 'takes' : 'take'} no part in the test.` }];
   });
+  // One begun in B alone: `first` does not see it.
+  for (const [language, edition] of Object.entries(b)) {
+    if (inB.includes(language) || Object.hasOwn(content, language)) continue;
+    languages.push({ status: 'warning', language, variant: 'b', message: `The ${language} edition has no ${edition.subject.trim() === '' ? 'subject' : 'body'}, so it is not sent. Its readers receive the ${defaultLanguage} one.` });
+  }
   if (inB.length === 0) languages.push({ status: 'failure', language: defaultLanguage, variant: 'b', message: 'Version B is not written. Write what differs from version A, in one language at least.' });
   else if (inA.length > 0 && !inA.some((language) => inB.includes(language))) languages.push({ status: 'failure', language: defaultLanguage, message: 'No language has both versions, so nobody would take part in the test. Write both in one language at least.' });
 

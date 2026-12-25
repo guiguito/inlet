@@ -66,7 +66,7 @@ export const CONTENT_BODY_LIMIT = 4 * 1024 * 1024;
  * EM-400: `markdown` in place of `blocks`, in any language. A line that is no block becomes a `broken`
  * one, which is stored and reported, and never refused here (EM-407).
  */
-function readMarkdown(value: unknown, context: z.RefinementCtx): unknown {
+export function readMarkdown(value: unknown, context: z.RefinementCtx): unknown {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return value;
   return Object.fromEntries(Object.entries(value).map(([language, edition]) => {
     if (typeof edition !== 'object' || edition === null || typeof (edition as { markdown?: unknown }).markdown !== 'string') return [language, edition];

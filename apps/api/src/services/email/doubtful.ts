@@ -4,7 +4,7 @@ import type { AppContext } from '../../context.js';
 import { emailConnections, emailMessages, emailSendBatches, type EmailSendBatchRow } from '../../db/schema.js';
 import { gateOf } from './connection-state.js';
 import { lockEmailDatabase } from './databases.js';
-import { breathe, countUsage, filesOf, readLane, type Batch, type LaneView } from './delivery.js';
+import { breathe, countUsage, filesOf, mayRepeat, readLane, type Batch, type LaneView } from './delivery.js';
 import { deliveryTimings } from './delivery-timings.js';
 import { releasedSql } from './hold.js';
 import { loadAttachments, messageContent, renderOutgoing, requestHash } from './outgoing.js';
@@ -88,8 +88,10 @@ async function resolve(ctx: AppContext, batch: EmailSendBatchRow, repeat: (batch
   const view = await readLane(ctx.db, batch.connectionId);
   const now = Date.now();
   if (batch.idempotencyKey === null || !view?.record.idempotency || now >= keyEnds(batch, view.record)) return withoutKey(ctx, batch);
-  if (gateOf(view.connection) === 'closed') {
-    // EM-224: not while the connection is paused. Release 11 adds: nor while the sending is.
+  const again = await ctx.db.transaction((tx) => mayRepeat(tx, members));
+  if (again === 'never') return withoutKey(ctx, batch);
+  if (gateOf(view.connection) === 'closed' || again === 'later') {
+    // EM-224: not while the connection is paused, nor the sending.
     const until = Math.min(keyEnds(batch, view.record), Math.max(now + 60_000, view.connection.pausedUntil?.getTime() ?? 0));
     await ctx.db.update(emailSendBatches).set({ resolveAt: new Date(until) }).where(eq(emailSendBatches.id, batch.id));
     return;
@@ -103,6 +105,7 @@ async function resolve(ctx: AppContext, batch: EmailSendBatchRow, repeat: (batch
   const attempts = batch.attempts + 1;
   const begun = await ctx.db.transaction(async (tx) => {
     await lockEmailDatabase(tx, batch.emailDatabaseId);
+    if ((await mayRepeat(tx, members)) !== 'yes') return false;
     const [connection] = await tx.select().from(emailConnections).where(eq(emailConnections.id, batch.connectionId)).for('no key update');
     if (!connection || gateOf(connection) === 'closed') return false;
     const held = await lockMessages(tx, batch.messageIds);

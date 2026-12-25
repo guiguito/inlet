@@ -275,6 +275,8 @@ The draft has every language the request gave. Each `{{value.…}}` becomes an e
 what the recipient was sent. What your code wrote in the text itself is copied as it is: send what is personal in `values`, and check the draft. The template stays when the message or its contact is deleted.
 `409 sending_state_conflict` when the message was sent with `storeContent: false`, or its content was removed since. A message sent with a template is refused: the answer names the template.
 
+`"fromSendingId": "cmp_…"` copies what is written in a [campaign](#campaigns), and `templateId` begins a campaign with a template: a copy each time, which later changes leave as it is.
+
 ### Starters
 
 `product-launch`, `founder-note`, `targeted-offer`, `win-back`, `weekly-digest`, `receipt`,
@@ -793,7 +795,7 @@ curl -s -X POST "$API/messages/msg_…/resend" -H "$AUTH" -H "$JSON" -d '{"mayRe
 
 | State | What it means |
 | --- | --- |
-| `queued` | It waits. `waitingFor` says for what: its time, a retry, the connection, its domain, the quota, its turn, or the release after a [restore](#after-a-backup-is-restored) |
+| `queued` | It waits. `waitingFor` says for what: its time, a retry, the connection, its domain, the quota, its turn, its [campaign](#campaigns), which is paused or held, or the release after a [restore](#after-a-backup-is-restored) |
 | `sending` | It is being handed to the provider |
 | `accepted` | The provider has it |
 | `delivered` | The recipient's server took it |
@@ -816,6 +818,56 @@ in all.
 
 `POST …/preflight` with a `content` and its `kind` says whether it could leave: the connection, the public
 address of the deployment, the domain, the sender, then every check of the content.
+
+## Campaigns
+
+A campaign is one message to many people: the subscribers of a list, or, on the `service` stream, the people who use your product. You write it, count
+who it is for, and send it at once or at a time.
+
+```bash
+curl -s -X POST "$API/campaigns" -H "$AUTH" -H "$JSON" -d '{
+  "name": "Offline mode", "listId": "product-updates",
+  "content": {"en": {"subject": "Work without a network", "preheader": "New today", "markdown": "Hello {{first_name | \"there\"}},\n\nYou can now work offline."}},
+  "audience": {"tags": ["pro"], "exclude": {"sendings": ["cmp_…"]}}}'
+curl -s -X POST "$API/sendings/cmp_…/preflight" -H "$AUTH" -H "$JSON" -d '{}'                          # recipients: 1204
+curl -s -X POST "$API/sendings/cmp_…/test" -H "$AUTH" -H "$JSON" -d '{"to": ["you@example.com"]}'
+curl -s -X PUT "$API/sendings/cmp_…/schedule" -H "$AUTH" -H "$JSON" \
+  -d '{"local": "2027-03-28T09:00", "timezone": "Europe/Paris", "confirmRecipientCount": 1204}'
+```
+
+**The audience** is a list, narrowed by a saved segment (`segmentId`) or by `rules`, by `tags` of which each person has one, and by who is left out: `lists`, `segments`, `tags`, or
+`sendings` they received already, with those that followed them. When a list or a segment it names is gone the campaign cannot be sent. It never means everybody. Neither can be deleted while a campaign that is
+scheduled or under way uses it.
+
+**You confirm a number.** Sending, scheduling, moving, updating and confirming repeat the exact number of people who would receive it now. When it has changed, because somebody edited the segment or joined the list, the act is refused with the new one and
+nothing leaves. A key does none of these while key sending is off: a person does.
+
+| State | What it means | What you can do |
+| --- | --- | --- |
+| `draft` | Being written | Send, schedule |
+| `scheduled` | It leaves at its time, as it was when you scheduled it | Move, update, unschedule |
+| `held` | It waits for you, and `held` says why | Confirm, schedule again or unschedule while nothing has left, stop |
+| `sending` | It has started | Pause, stop |
+| `paused` | No message leaves | Resume, stop |
+| `sent` | Nothing is left to send, and at least one message was accepted | Duplicate, archive |
+| `stopped` | It was ended early, and what had not left is `canceled`; or nothing was accepted and some messages are `unknown` | Duplicate, archive |
+| `failed` | No message was accepted | Back to a draft, duplicate |
+
+**What is scheduled does not change while you type.** The campaign says `changesNotInVersion`, and `updateAvailable` when its brand or its sender changed. `update-scheduled` puts what is
+written now in its place. If the time comes first, the scheduled version leaves, and your changes become a draft of their own.
+
+**At its time everything is looked at again.** The campaign is held, and nothing leaves, when a check fails (`preflight_failed`) or when the audience has grown by more than a tenth or by more than ten people, whichever is
+larger (`audience_grew`). `held.details` has the checks, or both numbers. Confirm the present number and it leaves at once. Held for a week with nothing sent, it is a draft again.
+
+**The people are fixed when it starts.** Who joins afterwards is not added. Who leaves the list, is suppressed or is deleted before their turn is skipped.
+
+**Pausing** stops new messages within five seconds, and `until` resumes it by itself. **Stopping** is for good. Once started, only the plan, the guard and the end of a pause can change.
+
+**A service campaign** goes to people whatever their lists, suppressions aside. Only a signed-in Admin sends one, with `promotesNothing: true`: "This message concerns how these people use the product and promotes nothing."
+
+**A holdout** (`holdoutPercent`, 1 to 50) keeps back a share of the audience, drawn at random, who receive nothing.
+
+Tests of two versions, goals and plans of several waves can be written and not sent yet. More than 2,000 people begin with a first tenth, which cannot be released yet either: send with `skipFirstTenth: true`.
 
 ## Connections, streams and senders
 

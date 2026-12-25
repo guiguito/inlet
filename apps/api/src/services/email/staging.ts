@@ -99,7 +99,7 @@ const stageBatch = (ctx: AppContext, sendingId: string): Promise<boolean> =>
       senderId,
       senderDomain,
       priority: PRIORITY[stream],
-      notBefore: at,
+      // `not_before` is PostgreSQL's own time, which the claim compares it with.
       onTestConnection,
       // EM-620, EM-474: a campaign always, an issue when its newsletter says so. Service messages are outside the cap (EM-623).
       countsTowardCap: stream === 'marketing' && (seen.kind === 'campaign' || newsletter?.counts === true),

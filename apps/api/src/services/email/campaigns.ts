@@ -1,0 +1,51 @@
+import { sql } from 'drizzle-orm';
+import { newId } from '@inlet/shared';
+import { sendingDraftSchema, type SendingPatch } from '@inlet/shared/email';
+import type { AppContext } from '../../context.js';
+import { emailContacts, emailSendings, type EmailDatabaseRow } from '../../db/schema.js';
+import { apiError } from '../../lib/errors.js';
+import type { Principal } from '../access.js';
+import { actorOf } from '../config-databases.js';
+import { audienceSql, countAudience } from './audience.js';
+import { withTags } from './contacts-read.js';
+import { emptyContent } from './content.js';
+import { lockEmailDatabase } from './databases.js';
+import { boundedRead } from './segment-sql.js';
+import { findSending, type SendingRow } from './sending-states.js';
+import { freeKey, readDraft } from './sendings.js';
+import { contentOfTemplate } from './templates.js';
+
+/** What is a campaign's alone (EM-600, EM-601): how one begins, and who it would reach as it is written. Everything else is of every sending. */
+
+export type CampaignCreation = SendingPatch & { name: string; templateId?: string | undefined };
+
+/** EM-600, EM-422: a draft, with the content of a template when one is named. Its key is made of its name once, since links that left carry it (EM-606). */
+export async function createCampaign(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, { templateId, ...input }: CampaignCreation): Promise<SendingRow> {
+  const content = templateId === undefined ? undefined : await contentOfTemplate(ctx.db, database.id, templateId);
+  const actor = actorOf(principal);
+  return ctx.db.transaction(async (tx) => {
+    await lockEmailDatabase(tx, database.id, 'no key update');
+    const draft = sendingDraftSchema.parse({ content: emptyContent(database.defaultLanguage), ...(await readDraft(ctx, tx, database, { ...input, ...(content ? { content } : {}) })) });
+    const [row] = await tx.insert(emailSendings).values({ id: newId('emailCampaign'), emailDatabaseId: database.id, kind: 'campaign', name: draft.name, key: await freeKey(tx, database.id, draft.name), draft, updatedByUserId: actor.userId, updatedByCredentialId: actor.credentialId }).returning();
+    return row!;
+  });
+}
+
+export async function findCampaign(ctx: AppContext, databaseId: string, id: string): Promise<SendingRow> {
+  const row = await findSending(ctx.db, databaseId, id);
+  if (row.kind !== 'campaign') throw apiError('not_found', 'That campaign does not exist.');
+  return row;
+}
+
+const PREVIEW = 25;
+
+/** EM-601: how many it would reach with these changes, saved or not, who is left out and why, the languages they read, and the newest of them. */
+export async function previewAudience(ctx: AppContext, database: EmailDatabaseRow, campaign: SendingRow, changes: SendingPatch) {
+  const draft = { ...campaign.draft, ...(await readDraft(ctx, ctx.db, database, changes, campaign.draft)) } as SendingRow['draft'];
+  const counted = await countAudience(ctx, database, draft);
+  const contacts = await boundedRead(ctx, async (tx) => {
+    const matching = await audienceSql(ctx, tx, database, draft, new Date(ctx.now()));
+    return withTags(tx, database.id, await tx.select().from(emailContacts).where(matching).orderBy(sql`${emailContacts.createdAt} desc, ${emailContacts.id} desc`).limit(PREVIEW));
+  });
+  return { ...counted, contacts };
+}

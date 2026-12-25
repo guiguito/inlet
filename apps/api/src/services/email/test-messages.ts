@@ -1,5 +1,5 @@
 import { and, eq, inArray, sql } from 'drizzle-orm';
-import { compileContent, contentSchema, normalizeAddress, resolveLanguage, type CompiledTemplate, type Content, type MessageKind, type NormalizedAddress, type Sender, type TagValue } from '@inlet/shared/email';
+import { compileContent, contentSchema, normalizeAddress, resolveLanguage, utmOf, type CompiledTemplate, type Content, type MessageKind, type NormalizedAddress, type Sender, type TagValue } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
 import { emailContacts, emailDomains, emailLists, emailSenders, projectMemberships, users, type EmailDatabaseRow } from '../../db/schema.js';
@@ -8,12 +8,13 @@ import type { Principal } from '../access.js';
 import { recordEmailActivity } from './activity.js';
 import { assertConnectionReady } from './connection-state.js';
 import { findConnection } from './connections.js';
-import { compileContext, contentInvalid, readContactValues, SAMPLE_CONTACT, STREAM_OF_KIND } from './content.js';
+import { compileContext, contentInvalid, readContactValues, SAMPLE_CONTACT, STREAM_OF_KIND, variantsOf } from './content.js';
 import { lockEmailDatabase } from './databases.js';
 import { nudgeDelivery } from './delivery.js';
 import { assertSendRate, chooseSender, contactAt, keepRead, streamConnection, valuesFor, type GivenValues } from './messages.js';
 import { isSimulated } from './provider-clients.js';
 import { queueMessage } from './queue.js';
+import { campaignOf, type SendingRow } from './sending-states.js';
 import { readAddress } from './suppressions.js';
 import { exampleValues, findTemplate, findTemplateVersion, templateCompile } from './templates.js';
 
@@ -41,7 +42,22 @@ export type TestRequest = {
   contactId?: string | undefined;
   values?: GivenValues | undefined;
   senderId?: string | undefined;
+  /** Of an issue or a campaign, whose version B may have a name of its own (EM-617). */
+  brandId?: string | undefined;
+  senderName?: string | undefined;
+  linkParams?: Readonly<Record<string, string>> | undefined;
+  listId?: string | null | undefined;
 };
+
+/** EM-442, of an issue or a campaign as it is written: one of its versions, with its look, its list and the parameters of its links. */
+export function testOfSending(sending: Pick<SendingRow, 'id' | 'key' | 'slug' | 'draft'>, variant: 'a' | 'b' = 'a'): Omit<TestRequest, 'to'> {
+  const { content, test, stream, senderId, brandId, links, listId } = sending.draft;
+  const other = variant === 'b' ? variantsOf(content, test) : undefined;
+  if (variant === 'b' && !other) throw apiError('validation_failed', 'It has no version B: it tests nothing.', [{ path: 'variant', code: 'invalid', message: 'Leave it out.' }]);
+  const shown = other?.b ?? content;
+  if (Object.keys(shown).length === 0) throw contentInvalid('Nothing is written yet.', []);
+  return { content: shown, kind: stream, senderId: senderId ?? undefined, brandId: brandId ?? undefined, senderName: other?.senderNameB, linkParams: utmOf(links, campaignOf(sending)), listId };
+}
 
 /** EM-442: one message for each address, through the connection of the stream the content is for. */
 export async function sendTest(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, request: TestRequest): Promise<{ id: string; to: string; state: 'queued' | 'skipped' }[]> {
@@ -55,7 +71,7 @@ export async function sendTest(ctx: AppContext, database: EmailDatabaseRow, prin
   const { template, sender, senderId, senderDomain, connectionId, given } = await contentOfTest(ctx, database, request);
   const contact = request.contactId === undefined ? SAMPLE_CONTACT : await readContactValues(ctx.db, database.id, request.contactId);
   if (contact === null) throw apiError('not_found', 'That contact does not exist.');
-  const [list] = await ctx.db.select({ name: emailLists.name }).from(emailLists).where(eq(emailLists.emailDatabaseId, database.id)).limit(1);
+  const [list] = await ctx.db.select({ name: emailLists.name }).from(emailLists).where(and(eq(emailLists.emailDatabaseId, database.id), request.listId ? eq(emailLists.id, request.listId) : undefined)).limit(1);
   const values: Record<string, TagValue> = { ...valuesFor(contact, given), list_name: list?.name ?? 'Newsletter' };
 
   const queued = await ctx.db.transaction(async (tx) => {
@@ -98,7 +114,8 @@ async function contentOfTest(ctx: AppContext, database: EmailDatabaseRow, reques
   }
   // A draft may be tried before it is complete: only the edition that is sent has to compile.
   const content = contentSchema.parse(held?.content ?? request.content);
-  const { sender, ...context } = await compileContext(ctx, ctx.db, database, content, { ...using, senderId: chosen.id });
+  const { sender: own, ...context } = await compileContext(ctx, ctx.db, database, content, { ...using, senderId: chosen.id, brandId: request.brandId, linkParams: request.linkParams });
+  const sender = { ...own, name: request.senderName || own.name };
   const language = resolveLanguage(wanted, Object.keys(content), Object.hasOwn(content, database.defaultLanguage) ? database.defaultLanguage : Object.keys(content)[0]!);
   const compiled = compileContent(content[language]!, { ...context, sender, language });
   if (!compiled.ok) throw contentInvalid('This content has problems to correct before a test can be sent.', compiled.problems, language);
