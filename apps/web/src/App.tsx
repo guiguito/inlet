@@ -1,6 +1,7 @@
 import { Navigate, Route, Routes, useLocation } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { api, ApiError, type CurrentUser } from '@/lib/api';
+import { isSameMember, returnPath } from '@/lib/session';
 import { Logo } from '@/components/logo';
 import { SignInPage } from '@/pages/sign-in';
 import { ProjectsPage } from '@/pages/projects';
@@ -46,7 +47,9 @@ function useSession() {
     queryKey: ['session'],
     queryFn: async ({ signal }) => {
       try {
-        return await api.me(signal);
+        const user = await api.me(signal);
+        // Somebody else, from another tab: the page is being replaced, and is not drawn for them meanwhile.
+        return isSameMember(user) ? user : await new Promise<never>(() => {});
       } catch (error) {
         if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
           return null;
@@ -64,8 +67,7 @@ function SignInGate() {
   const session = useSession();
   const location = useLocation();
   if (session.isLoading) return <Splash />;
-  // Drawn before the page itself can lead back, as soon as somebody is signed in.
-  if (session.data) return <Navigate to={(location.state as { from?: string } | null)?.from ?? '/'} replace />;
+  if (session.data) return <Navigate to={returnPath((location.state as { from?: unknown } | null)?.from)} replace />;
   return <SignInPage />;
 }
 

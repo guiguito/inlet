@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { asKey, memberPage, person, seed, signIn, unreadable, type Seeded } from './support-helpers';
+import { E2E } from '../env';
 
 /**
  * The inbox of a support database (Customer Support 8.1, SU-080 to SU-089, SU-110 to SU-112), against the real server:
@@ -1076,5 +1077,247 @@ test('the timeline has clearly more than half of the height, until one writes', 
     await expect(note(page)).toBeFocused();
     await box(page).getByRole('button', { name: 'Write a reply' }).click();
   }
+  await ana.close();
+});
+
+/** Every request of this address reaches Inlet, and no answer comes back until `found`. */
+const loseAllAnswers = async (page: Page, address: string) => {
+  let lost = true;
+  await page.route(address, async (route) => {
+    if (route.request().method() !== 'POST' || !lost) return route.fallback();
+    await route.fetch();
+    await route.abort();
+  });
+  return () => {
+    lost = false;
+    // Whoever waits to ask again does it now.
+    return page.evaluate(() => void window.dispatchEvent(new Event('online')));
+  };
+};
+
+test('a reply taken back in another tab is not sent again by the one that lost its answer', async ({ page, request, browser }) => {
+  const s = await seed(request, 'undone');
+  const ana = await person(browser, s, { userId: 'user_ana', name: 'Ana Ruiz' });
+  const ben = await person(browser, s, { userId: 'user_ben', name: 'Ben Okafor' });
+  const { id } = await ana.open('First question');
+  await ben.open('Second question');
+  await signIn(page);
+  await page.goto(inbox(s, `&conversation=${id}`));
+  const other = await page.context().newPage();
+  const found = await loseAllAnswers(page, '**/replies');
+  await reply(page).fill('A mistake.');
+  await send(page).click();
+  await expect(box(page).getByRole('alert')).toContainText('may have left');
+  await other.goto(inbox(s, `&conversation=${id}`));
+  await other.getByRole('button', { name: 'Take it back' }).click();
+  await expect(reply(other)).toHaveValue('A mistake.');
+  await found();
+  await expect(box(page).getByRole('alert')).toContainText('Your reply was taken back');
+  await expect(box(page)).not.toContainText('may have left');
+  await expect(reply(page)).toHaveValue('A mistake.');
+  expect(await repliesIn(page, s, id)).toBe(0);
+
+  // The same for whoever has left the conversation and comes back.
+  const again = await loseAllAnswers(page, '**/replies');
+  await send(page).click();
+  await expect(box(page).getByRole('alert')).toContainText('may have left');
+  await rowOf(page, 'Second question').getByRole('link').click();
+  await expect(page.getByRole('heading', { name: 'Second question' })).toBeVisible();
+  await other.getByRole('button', { name: 'Take it back' }).click();
+  await expect.poll(() => repliesIn(page, s, id)).toBe(0);
+  await again();
+  await expect(page.getByText('Your reply to Ana Ruiz was taken back')).toBeVisible();
+  await rowOf(page, 'First question').getByRole('link').click();
+  await expect(box(page).getByRole('alert')).toContainText('Your reply was taken back');
+  await expect(reply(page)).toHaveValue('A mistake.');
+  expect(await repliesIn(page, s, id)).toBe(0);
+  // It is a new reply when its author sends it.
+  await send(page).click();
+  await expect(reply(page)).toHaveValue('');
+  expect(await repliesIn(page, s, id)).toBe(1);
+  await ana.close();
+  await ben.close();
+});
+
+test('a first message taken back before its answer came does not open the conversation again', async ({ page, request, browser }) => {
+  const s = await seed(request, 'opening-undone');
+  const ana = await person(browser, s, { userId: 'user_ana', name: 'Ana Ruiz' });
+  await ana.open('Somebody else');
+  await signIn(page);
+  await page.goto(inbox(s));
+  const dialog = page.getByRole('dialog');
+  const conversations = async () => ((await (await request.get(`${s.base}/conversations?view=all`)).json()).conversations as { id: string; subject: string }[]).filter(({ subject }) => subject === 'Your export');
+  await page.getByRole('button', { name: 'Write to somebody' }).click();
+  await dialog.getByLabel('User ID').fill('user_cleo');
+  await dialog.getByLabel('Subject').fill('Your export');
+  await dialog.getByLabel('Message').fill('Your export is ready.');
+  let found = await loseAllAnswers(page, `**${s.base}/conversations`);
+  await dialog.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(dialog.getByRole('alert')).toContainText('may have left');
+  await page.keyboard.press('Escape');
+  await page.getByLabel('View').selectOption('all');
+  await rowOf(page, 'Your export').getByRole('link').click();
+  await page.getByRole('button', { name: 'Take it back' }).click();
+  // Its text is where it was written, once, and nothing is being asked any more.
+  await expect(dialog.getByLabel('Message')).toHaveValue('Your export is ready.');
+  await expect(dialog.getByRole('alert')).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: 'Send', exact: true })).toBeEnabled();
+  await found();
+  await page.waitForTimeout(1_500);
+  expect(await conversations()).toHaveLength(0);
+
+  // Taken back elsewhere: the page that asks is told.
+  found = await loseAllAnswers(page, `**${s.base}/conversations`);
+  await dialog.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(dialog.getByRole('alert')).toContainText('may have left');
+  const [{ id }] = (await conversations()) as [{ id: string }];
+  const { entries } = (await (await request.get(`${s.base}/conversations/${id}`)).json()) as { entries: { id: string; kind: string }[] };
+  expect((await request.post(`${s.base}/conversations/${id}/replies/${entries.find(({ kind }) => kind === 'reply')!.id}/undo`)).status()).toBe(200);
+  await found();
+  await expect(dialog.getByRole('alert')).toContainText('Your message was taken back');
+  await expect(dialog.getByLabel('Message')).toHaveValue('Your export is ready.');
+  expect(await conversations()).toHaveLength(0);
+  await dialog.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Your export' })).toBeVisible();
+  expect(await conversations()).toHaveLength(1);
+  await ana.close();
+});
+
+test('a reply is taken back while its answer is slow, and too late is said', async ({ page, request, browser }) => {
+  test.setTimeout(90_000);
+  const s = await seed(request, 'slow');
+  const ana = await person(browser, s, { userId: 'user_ana', name: 'Ana Ruiz' });
+  const { id } = await ana.open('Did you get this?');
+  await signIn(page);
+  await page.goto(inbox(s, `&conversation=${id}`));
+  let arrived = false;
+  await page.route('**/replies', async (route) => {
+    const answer = await route.fetch();
+    await new Promise((resolve) => setTimeout(resolve, 13_000));
+    await route.fulfill({ response: answer });
+    arrived = true;
+  });
+  await box(page).locator('input[type="file"]').setInputFiles({ name: 'plan.png', mimeType: 'image/png', buffer: PNG });
+  await expect(box(page).getByRole('button', { name: 'Remove plan.png' })).toBeVisible();
+  await reply(page).fill('Too early.');
+  await send(page).click();
+  await page.getByRole('button', { name: 'Take it back' }).click();
+  await expect.poll(() => repliesIn(page, s, id), { timeout: 3_000 }).toBe(0);
+  await expect(send(page)).toBeEnabled();
+  await expect(reply(page)).toHaveValue('Too early.');
+  await expect(box(page).getByRole('button', { name: 'Remove plan.png' })).toHaveCount(1);
+  // Its late answer changes nothing.
+  await expect.poll(() => arrived, { timeout: 15_000 }).toBe(true);
+  await page.waitForTimeout(500);
+  await expect(reply(page)).toHaveValue('Too early.');
+  await expect(timeline(page).locator('[data-kind="reply"]')).toHaveCount(0);
+  expect(await repliesIn(page, s, id)).toBe(0);
+
+  // Pressed in time, and at the server too late.
+  await page.route('**/undo', async (route) => {
+    await expect.poll(async () => (await ana.read(id)).entries.length, { timeout: 20_000 }).toBe(2);
+    await route.continue();
+  });
+  await send(page).click();
+  await page.getByRole('button', { name: 'Take it back' }).click();
+  await expect(page.getByText('That reply has left, and can no longer be taken back.')).toBeVisible({ timeout: 20_000 });
+  await expect(reply(page)).toHaveValue('', { timeout: 15_000 });
+  await expect(timeline(page).locator('[data-kind="reply"]')).toHaveCount(1);
+  await ana.close();
+});
+
+test('who signs in after another member sees nothing of theirs, and loses them nothing', async ({ request, browser }) => {
+  const s = await seed(request, 'next');
+  const ana = await person(browser, s, { userId: 'user_ana', name: 'Ana Ruiz' });
+  const { id } = await ana.open('A question');
+  const page = await memberPage(browser, request, s, 'creator', 'Léa Martin');
+  const max = await memberPage(browser, request, s, 'admin', 'Max Weber');
+  await max.context().close();
+  const members = (await (await request.get(`${s.base}/members`)).json()) as { displayName: string; email: string }[];
+  const emailOf = (name: string) => members.find(({ displayName }) => displayName === name)!.email;
+  const signInAs = async (name: string) => {
+    await page.getByLabel('Email').fill(emailOf(name));
+    await page.getByLabel('Password').fill('a-long-enough-password');
+    await page.getByRole('button', { name: 'Sign in' }).click();
+  };
+  await page.goto(inbox(s, `&conversation=${id}`));
+  await expect(timeline(page)).toContainText('A question');
+  await page.request.post('/v1/auth/sign-out');
+  await reply(page).fill('Of Léa alone');
+  await page.getByRole('button', { name: 'Sign in again' }).click();
+  // Whatever is drawn from here on is Max's.
+  await page.evaluate(() => {
+    new MutationObserver(() => document.body.textContent!.includes('A question') && sessionStorage.setItem('seen', '1')).observe(document.body, { childList: true, subtree: true });
+  });
+  await signInAs('Max Weber');
+  await expect(page.getByRole('heading', { name: 'Projects' })).toBeVisible();
+  await expect(page).toHaveURL(/\/$/);
+  expect(await page.evaluate(() => sessionStorage.getItem('seen'))).toBeNull();
+  await page.goto(inbox(s, `&conversation=${id}`));
+  await expect(reply(page)).toHaveValue('');
+  await reply(page).fill('Of Max');
+  await expect.poll(async () => (await viewed(page, s, id)).draft?.markdown).toBe('Of Max');
+  await page.getByRole('button', { name: /^Account of/ }).click();
+  await page.getByTestId('sign-out').click();
+  await expect(page.getByLabel('Password')).toBeVisible();
+  const kept = await page.evaluate(() => JSON.stringify({ ...sessionStorage }));
+  expect(kept).toContain('Of Léa alone');
+  expect(kept).not.toContain('Of Max');
+
+  await signInAs('Léa Martin');
+  await expect(page.getByRole('heading', { name: 'Projects' })).toBeVisible();
+  await page.goto(inbox(s, `&conversation=${id}`));
+  await expect(reply(page)).toHaveValue('Of Léa alone');
+
+  // An invitation signs in too: whoever accepts one at this tab is somebody else.
+  await page.request.post('/v1/auth/sign-out');
+  const { token } = (await (await request.post(`${s.base}/invitations`, { data: { role: 'creator' } })).json()) as { token: string };
+  await page.goto(`/invitations/${token}`);
+  await page.getByLabel('Email').fill(`next-${Date.now()}@example.com`);
+  await page.getByLabel('Password').fill('a-long-enough-password');
+  await page.getByRole('button', { name: /accept|join|create/i }).click();
+  await expect(page.getByRole('heading', { name: 'Projects' })).toBeVisible();
+  await page.goto(inbox(s, `&conversation=${id}`));
+  await expect(timeline(page)).toContainText('A question');
+  await expect(reply(page)).toHaveValue('');
+  await page.context().close();
+  await ana.close();
+});
+
+test('signing in leads back to a page of Inlet alone', async ({ browser }) => {
+  for (const address of ['//example.com', '///example.com/a', '/\\example.com']) {
+    const page = await (await browser.newContext({ baseURL: E2E.baseUrl })).newPage();
+    await page.goto(`${E2E.baseUrl}${address}`);
+    await page.getByLabel('Email').fill(E2E.adminEmail);
+    await page.getByLabel('Password').fill(E2E.adminPassword);
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await expect(page.getByRole('heading', { name: 'Projects' }), address).toBeVisible();
+    await page.context().close();
+  }
+});
+
+test('a long name of a colleague gives way to the subject, and never hides that they write', async ({ page, request, browser }) => {
+  const s = await seed(request, 'long-name');
+  const ana = await person(browser, s, { userId: 'user_ana', name: 'Ana Ruiz' });
+  const { id } = await ana.open('The export stops at page ten');
+  const colleague = await memberPage(browser, request, s, 'creator', 'Maximiliane von Hohenlohe-Langenburg');
+  await colleague.goto(inbox(s, `&conversation=${id}`));
+  await signIn(page);
+  await page.goto(inbox(s, `&conversation=${id}`));
+  const heading = page.getByRole('heading', { name: 'The export stops at page ten' });
+  const writes = page.getByTestId('presence').getByText('is writing', { exact: true });
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(async () => {
+      await reply(colleague).pressSequentially('a');
+      await expect(writes).toBeVisible({ timeout: 4_500 });
+    }).toPass({ timeout: 15_000 });
+    expect(await heading.evaluate((element) => element.scrollWidth <= element.clientWidth), `subject at ${width}`).toBe(width === 1280);
+    const [subject, words, header] = await Promise.all([heading.boundingBox(), writes.boundingBox(), page.getByRole('region', { name: 'Conversation' }).boundingBox()]);
+    expect(await writes.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+    expect(words!.x + words!.width).toBeLessThanOrEqual(header!.x + header!.width);
+    expect(subject!.width, `subject at ${width}`).toBeGreaterThan(header!.width * 0.35);
+  }
+  await colleague.context().close();
   await ana.close();
 });

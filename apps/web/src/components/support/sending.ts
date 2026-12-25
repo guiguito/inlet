@@ -35,7 +35,6 @@ const PREFIX = 'inlet-support-sending:';
 const KEY_MS = 23 * 3_600_000;
 const NONE: Sending = { attempt: null, silent: false, outcome: null };
 const sendings = keyed<Sending>(NONE);
-const running = new Map<string, Promise<void>>();
 /** The conversations whose box is on screen, which says itself what became of it. */
 const watched = new Map<string, number>();
 
@@ -47,7 +46,7 @@ export const isKindOf = ({ body }: Attempt): DraftKind => (body.what === 'note' 
 
 let wakes: (() => void)[] = [];
 /** Whoever waits to ask again does it now. */
-export function nudge(): void {
+function nudge(): void {
   const all = wakes;
   wakes = [];
   for (const wake of all) wake();
@@ -59,6 +58,8 @@ const pause = (ms: number) =>
     window.setTimeout(resolve, ms);
   });
 
+/** By its key: what it sent was taken back, here or in another browser. */
+export const isTakenBack = (error: unknown) => error instanceof ApiError && error.code === 'already_taken_back';
 /** An answer that says nothing of what the server did: none, one of a proxy, or one of a server that fell over. */
 const isLost = (error: unknown) => !(error instanceof ApiError) || error.status >= 500;
 /** Refused before the server looked at the key: whether an earlier try went through stays open. */
@@ -124,7 +125,7 @@ async function run(queryClient: QueryClient, attempt: Attempt, silent: boolean):
   } else {
     const { error, unsure } = result ?? { error: null, unsure: true };
     sendings.set(key, { attempt: null, silent: false, outcome: { entry: null, attempt, error, unsure } });
-    if (!watched.has(key)) toast.error(unsure ? `Inlet did not answer about your ${isKindOf(attempt)} to ${name}. It may have left: look in the conversation.` : `Your ${isKindOf(attempt)} to ${name} was not sent. Its text is kept in the conversation.`);
+    if (!watched.has(key)) toast.error(isTakenBack(error) ? `Your reply to ${name} was taken back, and is not sent again. Its text is kept in the conversation.` : unsure ? `Inlet did not answer about your ${isKindOf(attempt)} to ${name}. It may have left: look in the conversation.` : `Your ${isKindOf(attempt)} to ${name} was not sent. Its text is kept in the conversation.`);
   }
   resume(place);
   for (const kind of ['support-conversation', 'support-conversations', 'support-search', 'support-waiting']) void queryClient.invalidateQueries({ queryKey: [kind, place.databaseId] });
@@ -133,7 +134,7 @@ async function run(queryClient: QueryClient, attempt: Attempt, silent: boolean):
 function begin(queryClient: QueryClient, attempt: Attempt, silent: boolean): void {
   const key = storeKey(attempt.place);
   sendings.set(key, { attempt, silent, outcome: null });
-  running.set(key, run(queryClient, attempt, silent).finally(() => running.delete(key)));
+  void run(queryClient, attempt, silent);
 }
 
 /** One at a time in a conversation: a second press, wherever it comes from, does nothing. */
@@ -163,10 +164,16 @@ export function stopAsking(place: Place): void {
   resume(place);
 }
 
-/** Before a reply is taken back: a try that is still on its way must not send it again. */
-export async function sendingEnded(place: Place): Promise<void> {
-  nudge();
-  await running.get(storeKey(place));
+/** The reply at this position was taken back before its answer came. If it is what is being asked about, that is over, and its text goes from the box: the undo gives it back. */
+export function takenBack(place: Place, position: number): void {
+  const { attempt } = sendingOf(place);
+  // Nothing is sent that has not seen all that was before it, so what comes after is this one.
+  if (!attempt || attempt.body.what === 'note' || position <= attempt.body.lastSeen) return;
+  const key = storeKey(place);
+  keep(PREFIX + key, null);
+  sendings.set(key, NONE);
+  if (attempt.written) removeSent(place, 'reply', attempt.written);
+  resume(place);
 }
 
 export function watchSending(place: Place): () => void {

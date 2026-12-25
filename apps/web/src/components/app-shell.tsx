@@ -4,6 +4,7 @@ import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { BookOpenIcon, ChevronRightIcon, LayoutGridIcon, LogOutIcon, MenuIcon, PanelLeftIcon, SearchIcon, XIcon } from 'lucide-react';
 import { api, type CurrentUser } from '@/lib/api';
+import { forgetMember } from '@/lib/session';
 import { MODULES, useProjectDatabases, type ModuleKey } from '@/lib/modules';
 import { cn } from '@/lib/utils';
 import { CommandPalette } from '@/components/command-palette';
@@ -179,9 +180,9 @@ function Sidebar({ user, projectId, onSearch }: { user: CurrentUser; projectId: 
     mutationFn: () => api.signOut(),
     onSuccess: () => {
       queryClient.clear();
-      // What was being written to somebody is this member's, and the next one may sit at the same tab.
+      // What this member was writing to somebody is not for the next one at this tab.
       // It was saved, or its author was asked, before (`leave`).
-      sessionStorage.clear();
+      forgetMember(user.id);
       window.location.assign('/sign-in');
     },
   });

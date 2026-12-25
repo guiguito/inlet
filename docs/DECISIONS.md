@@ -8393,9 +8393,12 @@ percentile, of 40 calls for a view or a conversation, of 10 when narrowed, and t
   author of the message stays the person.
 - **A message on a person's behalf opens another conversation where the first is closed or full** (SU-005, SU-013), as their
   own would. An opening takes a user ID or an address, or nobody could be answered.
-- **An idempotency key keeps IDs alone**, and a hash of the request. It serves an opening by the team as well. It goes with the
-  conversation it names, or with the reply that opened one and was taken back: the same request then does its work again,
-  rather than answer with an ID that leads nowhere.
+- **An idempotency key keeps IDs alone**, and a hash of the request. It serves an opening by the team as well.
+- **An idempotency key outlives what it sent** (ruling R39), for its 24 hours. Once the reply was taken back, or the conversation
+  deleted, erased or past its retention, the same request is refused with `already_taken_back` and sends nothing: a page or a backend that
+  never had its answer goes on asking, and used to send again what somebody had taken back. What stays is a row with no ID, no hash of the request
+  and no answer. The key itself is stored as a hash keyed with the secret of the database, because a backend may have put a
+  user ID in it.
 - **The list says which conversations have a proposal, and whether it is stale** (journey 5.6). It is read for the rows of a page
   alone, by the key of the proposals and the index of the positions.
 
@@ -8445,7 +8448,7 @@ percentile, of 40 calls for a view or a conversation, of 10 when narrowed, and t
 - **What is sent again while an erasure runs is never written anew.** A request with an idempotency key takes an advisory lock and
   reads the key before it writes one, so a replay has its first answer without waiting for the erasure. The device of a first
   message whose answer was lost is looked for before it is locked, and the message is refused with `conversation_not_found`
-  when it is gone by then. The same request made after the erasure is a new one.
+  when it is gone by then. A client's message sent again after the erasure is a new one; a request with an idempotency key is refused (38.13).
 - **An image that is being uploaded with a user token while the erasure commits** is of that new person. No entry has it, so it
   goes within the hour.
 - **Every participant is asked, not the requester alone.** A merge leaves the other requester, who is the same person.
@@ -8649,20 +8652,24 @@ percentile, of 40 calls for a view or a conversation, of 10 when narrowed, and t
   it is taken whatever was written meanwhile, so the page reads again and shows the first entry that was not seen.
 - **A reply has one `Idempotency-Key` from the press until its outcome is known**, as an opening has (38.13), and `POST …/replies` and `…/proposal/send` take it. `lastSeen` alone did not keep a reply to once: after a lost answer the next poll
   showed the reply to its author, and with that let a second one through. The key is of the member, the conversation and every field; a repeat answers the reply as it is by now. It is written in the transaction of the reply,
-  after the locks of the member and the database and before that of the conversation, as for a message a backend adds. Taking the reply back frees the key, so the page lets a try end before it takes one back.
+  after the locks of the member and the database and before that of the conversation, as for a message a backend adds. Taking the reply back does not free the key (38.13):
+  a page that still asks is told `already_taken_back`, stops, says so and leaves the text in the box. So nothing waits for a slow answer before it is taken back. The undo leaves at once, and once it is done the page that sent the reply stops asking about it.
 - **What is being sent lives outside the components** (`sending.ts`, `openings.ts`), by member and conversation, and in `sessionStorage`: leaving the conversation or loading the page again changes nothing. When no answer comes, or one of 500 and more, the page
   says that the reply may have left, and asks again with the same key, up to every ten seconds. It is never called unsent. "Stop asking" gives the text back, and says to look first. A refusal is an outcome, except one that comes before the key is
   looked at (403, a conversation that is gone) once an answer was lost.
 - **A note has no key.** Its author looks at the timeline after a lost answer; nobody outside the team is told twice.
 - **Every request of the inbox says whose page it is** (`Inlet-As`), and the server refuses it under another session with `signed_in_as_another`. To ask who is signed in before each save would have left a moment between the two, and a save made
   while the page closes has no time for two requests. The header gives no right: it only takes one away.
+- **Another member who signs in at the same tab gets a new page, at the projects** (`lib/session.ts`). The query cache and the address are of the one before: their conversation, their draft and how far they had read. A sign-in and an accepted invitation both go through
+  `signedIn`, and loading the page is what surely leaves nothing in memory. The same member is led back to where they were.
+- **The address one is led back to is a path of Inlet**: one "/" at its beginning and no backslash, else the projects. A browser reads `//host` as another origin, and refused to go there with an error.
 - **Signing out saves first**, and asks when something would go that the server has no place for: a second text in a conversation, images, a first message to somebody, a reply without an answer.
 - **"claimed, not verified" stands beside a name whenever the person has neither a verified user ID nor an address the backend gave**, also when they typed a name: a name proves no more than an address.
 - **Nothing that arrives scrolls the page**, even for a reader at the end. The page measures where the visible entries stand before and after each drawing and corrects the difference (`useStill`), because browsers do this in part
   and may follow a row that itself moved. What comes and goes (who is here, the ten seconds, a proposal) has a place that is kept for it, or lies at the end of the timeline.
 - **The ten seconds follow the member to the next conversation.** Whoever answers forty in a row is two further on when they see their mistake. Taking a reply back leads back to its conversation. One that had opened its conversation reopens
   the dialog it was written in, with its text.
-- **Drafts are kept twice.** The server has one text for each member and conversation, of either kind. The tab keeps both kinds and their images in `sessionStorage`, by member and conversation, which signing out clears after it has saved them. The server's copy is
+- **Drafts are kept twice.** The server has one text for each member and conversation, of either kind. The tab keeps both kinds and their images in `sessionStorage`, by member and conversation. Signing out removes this member's after it has saved them, and leaves those of another who had not signed out. The server's copy is
   what another browser starts from. Before a send, the page waits for the save that is on its way and starts none.
 - **A proposal is shown at the end of the timeline**, just above the box, so that one that arrives pushes neither the text being typed nor what is being read. Use sends it as it is. Edit adds it after what was begun, and replaces nothing.
 - **A link in a reply or a note always shows its address**, and not in a proposal alone: a key may have written either after reading a stranger. What a person wrote has no link at all.

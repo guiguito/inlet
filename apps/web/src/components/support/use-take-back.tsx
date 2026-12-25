@@ -8,7 +8,7 @@ import { putBack } from './drafts';
 import { addLeaving, dropLeaving, useLeaving, type Leaving } from './leaving';
 import { addOpening } from './openings';
 import { personName, useRefreshInbox } from './parts';
-import { sendingEnded } from './sending';
+import { takenBack } from './sending';
 import { UndoStrip } from './undo-strip';
 import { editConversation } from './use-conversation';
 
@@ -35,7 +35,6 @@ export function useTakeBack({ databaseId, userId, conversation, wanted, onDelete
   const takeBack = useAct({
     mutationFn: async ({ entryId, conversationId }: Leaving) => {
       const place = { userId, databaseId, conversationId };
-      await sendingEnded(place);
       const held = queryClient.getQueriesData<SupportConversation>({ queryKey: ['support-conversation', databaseId] }).find(([, one]) => one?.id === conversationId);
       const before = held?.[1] ?? (await inboxApi.read(databaseId, conversationId));
       const back = await inboxApi.takeBack(databaseId, conversationId, entryId);
@@ -52,6 +51,7 @@ export function useTakeBack({ databaseId, userId, conversation, wanted, onDelete
       } else {
         if (held) await editConversation(queryClient, databaseId, String(held[0][2]), (one) => ({ ...one, entries: one.entries.filter(({ id }) => id !== entryId) }));
         wanted.current = conversationId;
+        takenBack(place, before.entries.find(({ id }) => id === entryId)?.position ?? 0);
         putBack(place, back);
         if (open !== conversationId) go({ conversation: conversationId, about: null });
       }

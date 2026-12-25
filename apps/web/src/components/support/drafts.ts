@@ -123,8 +123,10 @@ export function removeSent(place: Place, kind: DraftKind, sent: Written): void {
 }
 const join = (first: Written, second: Written): Written => {
   if (!holds(first)) return second;
-  if (first.text.includes(second.text)) return { ...first, images: [...first.images, ...second.images] };
-  return { text: [first.text, second.text].filter((text) => text.trim() !== '').join('\n\n'), images: [...first.images, ...second.images], proposal: first.proposal ?? second.proposal };
+  // An image may be in both, when a reply is taken back before the box knew that it was sent.
+  const images = [...first.images, ...second.images.filter(({ id }) => !first.images.some((one) => one.id === id))];
+  if (first.text.includes(second.text)) return { ...first, images };
+  return { text: [first.text, second.text].filter((text) => text.trim() !== '').join('\n\n'), images, proposal: first.proposal ?? second.proposal };
 };
 /** Taken back (SU-082): the text and its images are in the box again, before what was begun since. */
 export function putBack(place: Place, { markdown, attachments }: { markdown: string; attachments: SupportImage[] }): void {

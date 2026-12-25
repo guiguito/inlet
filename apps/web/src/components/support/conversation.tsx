@@ -24,15 +24,25 @@ const FILTERED_DAYS = 30;
 /** Since the last letter: past it, they are looking and no longer writing (SU-084). */
 const WRITING_MS = 8_000;
 
-/** Who else is here, in words. Their own name is not told to a member. */
-export function presenceWords(presence: SupportConversation['presence'], userId: string, nameOf: (id: string) => string): string | null {
+/** Who else is here, and what they do. Their own name is not told to a member. */
+export function whoElse(presence: SupportConversation['presence'], userId: string, nameOf: (id: string) => string): { names: string; do: string } | null {
   const others = presence.filter((one) => one.userId !== userId);
-  // What they are doing matters more than the end of a long name.
-  const short = (name: string) => (name.length > 22 ? `${name.slice(0, 20).trimEnd()}…` : name);
-  const list = (some: typeof others) => new Intl.ListFormat('en').format(some.map((one) => short(nameOf(one.userId))));
   const writing = others.filter((one) => one.writing);
-  if (writing.length > 0) return `${list(writing)} ${writing.length === 1 ? 'is' : 'are'} writing`;
-  return others.length > 0 ? `${list(others)} ${others.length === 1 ? 'is' : 'are'} here` : null;
+  const some = writing.length > 0 ? writing : others;
+  if (some.length === 0) return null;
+  return { names: new Intl.ListFormat('en').format(some.map((one) => nameOf(one.userId))), do: `${some.length === 1 ? 'is' : 'are'} ${writing.length > 0 ? 'writing' : 'here'}` };
+}
+
+/** What they are doing matters more than the end of a long name, which alone is cut. */
+export function WhoElse({ who }: { who: { names: string; do: string } }) {
+  return (
+    <>
+      <span className="min-w-8 truncate" title={who.names}>
+        {who.names}
+      </span>{' '}
+      <span className="shrink-0 whitespace-pre">{who.do}</span>
+    </>
+  );
 }
 
 /** One conversation, open: what it is, what was said, and the box to answer in (8.1). */
@@ -166,7 +176,7 @@ export function Conversation({
     // Said at once when it changes, so that a colleague sees it within five seconds.
     if (before !== writing) say.current();
   }, []);
-  const others = presenceWords(conversation.presence, userId, nameOf);
+  const others = whoElse(conversation.presence, userId, nameOf);
 
   // --- Changes ----------------------------------------------------------------------
 
@@ -219,13 +229,14 @@ export function Conversation({
             <Button variant="ghost" size="icon-sm" className="-ml-2 @min-[44rem]/inbox:hidden" aria-label="Inbox" title="Back to the inbox" onClick={() => go({ conversation: null, about: null })}>
               <ArrowLeftIcon />
             </Button>
-            <h2 ref={heading} tabIndex={-1} dir="auto" className="min-w-0 flex-1 truncate text-left text-base font-semibold tracking-tight outline-hidden focus-visible:outline-hidden" title={conversation.subject}>
+            <h2 ref={heading} tabIndex={-1} dir="auto" className="min-w-0 grow truncate text-left text-base font-semibold tracking-tight outline-hidden focus-visible:outline-hidden" title={conversation.subject}>
               {conversation.subject || 'No subject'}
             </h2>
             {others ? (
-              <span data-testid="presence" className="flex min-w-0 max-w-[45%] shrink-0 items-center gap-1.5 text-[13px]">
-                <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-primary" />
-                <span className="truncate">{others}</span>
+              // The names give way before the subject does, down to a few letters.
+              <span data-testid="presence" className="flex min-w-31 shrink-999 items-center gap-1 text-[13px]">
+                <span aria-hidden="true" className="me-0.5 size-2 shrink-0 rounded-full bg-primary" />
+                <WhoElse who={others} />
               </span>
             ) : null}
             <Button variant="ghost" size="icon-sm" className="-mr-2 @min-[60rem]/inbox:hidden" aria-label={`About ${requester.name ?? 'this person'}`} title={`About ${name}`} onClick={() => go({ about: '1' })}>

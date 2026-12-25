@@ -18,7 +18,7 @@ import { CLAIMED, isClaimed, personName, useRefreshInbox } from './parts';
 import { Proposal } from './proposal';
 import { AttachedImages, IMAGE_TYPES, useUploads } from './reply-images';
 import { SavedReplyPicker } from './saved-reply-picker';
-import { forgetOutcome, isKindOf, startSending, stopAsking, useSending, watchSending, type Outcome } from './sending';
+import { forgetOutcome, isKindOf, isTakenBack, startSending, stopAsking, useSending, watchSending, type Outcome } from './sending';
 import { MOD, useShortcuts } from './shortcuts';
 import { Unanswered } from './start-dialog';
 import { catchUp } from './use-conversation';
@@ -144,6 +144,7 @@ export function ReplyBox({
   /** SU-082: the text stays, and everything since is on the page before one can send again. */
   const refused = async ({ attempt: { body }, error, unsure }: Extract<Outcome, { entry: null }>) => {
     const what = body.what === 'note' ? 'note' : 'reply';
+    if (isTakenBack(error)) return setProblem('Your reply was taken back, and is not sent again. Its text is kept here.');
     if (unsure) return setProblem(`${error === null ? '' : `${errorText(error)} `}Your ${what} may have ${what === 'note' ? 'been added' : 'left'}, and its text is kept here. Look at the timeline before you send it again.`);
     if (!(error instanceof ApiError) || error.code !== 'conversation_changed' || body.what === 'note') return setProblem(`Not sent, and your text is kept. ${errorText(error)}`);
     setProblem(`Not sent, and your text is kept. ${error.message}`);

@@ -7,7 +7,7 @@ import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
 import { formatDateTime, formatRelative, pluralize } from '@/lib/format';
 import { cn } from '@/lib/utils';
-import { presenceWords } from './conversation';
+import { WhoElse, whoElse } from './conversation';
 import { CLAIMED, FILTERED_WORDS, STATE_WORDS, TagDot, ageWords, isClaimed, personName } from './parts';
 import { useStill } from './use-conversation';
 
@@ -52,7 +52,7 @@ function Row({ row, open, userId, nameOf, selected, onSelect }: { row: SupportCo
   const range = useRef(false);
   const { requester, lastMessage, tags, assignee, unread } = row;
   const name = personName(requester);
-  const others = presenceWords(row.presence, userId, nameOf);
+  const others = whoElse(row.presence, userId, nameOf);
   /** A subject is the beginning of the first message, until somebody changes it: until then, saying both says one thing twice. */
   const repeats = lastMessage?.kind === 'message' && lastMessage.line.trimEnd() === row.subject;
   const snooze = row.snoozedUntilReply ? 'Until they write' : row.snoozedUntil ? `Until ${formatDateTime(row.snoozedUntil)}` : null;
@@ -85,8 +85,10 @@ function Row({ row, open, userId, nameOf, selected, onSelect }: { row: SupportCo
         </Link>
         {/* Who is here takes the place of words that are there already, so that nobody who comes or goes moves the rows below. */}
         {repeats ? null : (
-          <p dir={others ? undefined : 'auto'} className={cn('truncate text-left text-[13px]', others ? 'font-medium text-primary' : 'text-muted-foreground')}>
-            {others ?? (
+          <p dir={others ? undefined : 'auto'} className={cn('text-left text-[13px]', others ? 'flex gap-1 font-medium text-primary' : 'truncate text-muted-foreground')}>
+            {others ? (
+              <WhoElse who={others} />
+            ) : (
               <>
                 {lastMessage?.kind === 'reply' ? <span className="text-foreground">{lastMessage.leaving ? 'Reply on its way: ' : 'Replied: '}</span> : null}
                 {lastMessage?.line ?? 'Nothing written yet'}
@@ -102,7 +104,7 @@ function Row({ row, open, userId, nameOf, selected, onSelect }: { row: SupportCo
             </Badge>
           ) : null}
           {row.proposal ? <Badge variant="primary">{row.proposal.stale ? 'Reply to review, out of date' : 'Reply to review'}</Badge> : null}
-          {repeats && others ? <span className="min-w-0 truncate font-medium text-primary">{others}</span> : <span>{row.filteredReason ? (FILTERED_WORDS[row.filteredReason] ?? 'Filtered') : STATE_WORDS[row.state]}</span>}
+          {repeats && others ? <span className="flex min-w-0 gap-1 font-medium text-primary"><WhoElse who={others} /></span> : <span>{row.filteredReason ? (FILTERED_WORDS[row.filteredReason] ?? 'Filtered') : STATE_WORDS[row.state]}</span>}
           {snooze ? (
             <span className="inline-flex items-center gap-1">
               <ClockIcon aria-hidden="true" className="size-3" />

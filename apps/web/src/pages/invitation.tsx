@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, type InvitationPreview } from '@/lib/api';
+import { signedIn } from '@/lib/session';
 import { EntryFrame } from '@/components/entry-frame';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -42,7 +43,7 @@ export function InvitationPage() {
           })
         : api.redeemInvitation(token),
     onSuccess: async (user) => {
-      queryClient.setQueryData(['session'], user);
+      if (!signedIn(queryClient, user)) return;
       await queryClient.invalidateQueries({ queryKey: ['projects'] });
       await navigate('/', { replace: true });
     },

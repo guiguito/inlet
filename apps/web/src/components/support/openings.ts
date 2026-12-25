@@ -3,7 +3,7 @@ import { inboxApi } from '@/lib/support-inbox';
 import { errorText } from '@/components/email/parts';
 import { keep, kept, keyed } from './keyed-store';
 import { addLeaving } from './leaving';
-import { untilAnswered } from './sending';
+import { isTakenBack, untilAnswered } from './sending';
 
 /** SU-073: a first message to somebody, from its first letter to its answer. As a reply, it has one key until its outcome is known. */
 export type Opening = { userId: string; subject: string; markdown: string };
@@ -30,8 +30,14 @@ export const writeOpening = (whose: Whose, change: Partial<Opening>): void => {
   const [first, ...rest] = openings.get(keyOf(whose)).all as [Begun, ...Begun[]];
   put(whose, { all: [{ ...first, ...change }, ...rest], problem: null });
 };
-/** Before what was begun, which waits behind it. */
-export const addOpening = (whose: Whose, opening: Opening): void => put(whose, { all: [opening, ...openings.get(keyOf(whose)).all.filter(says)], problem: null });
+/** What was taken back, before what was begun, which waits behind it. If its answer never came, it is still there: nothing is asked any more, and it is another request from here on. */
+export function addOpening(whose: Whose, opening: Opening): void {
+  const { all, sending } = openings.get(keyOf(whose));
+  const [first, ...rest] = all as [Begun, ...Begun[]];
+  const same = (['userId', 'subject', 'markdown'] as const).every((field) => first[field].trim() === opening[field].trim());
+  if (sending && !same) return put(whose, { all: [first, opening, ...rest] });
+  put(whose, { all: [opening, ...(same ? rest : all.filter(says))], sending: false, silent: false, problem: null });
+}
 export const dropOpening = (whose: Whose): void => {
   const [, ...rest] = openings.get(keyOf(whose)).all;
   put(whose, { all: rest.length > 0 ? rest : [NO_OPENING], problem: null });
@@ -43,8 +49,8 @@ export async function sendOpening(queryClient: QueryClient, whose: Whose, silent
   if (openings.get(keyOf(whose)).sending) return;
   const opening = { ...first, key: first.key ?? crypto.randomUUID(), at: first.at ?? Date.now() };
   put(whose, { all: [opening, ...rest], sending: true, silent, problem: null });
-  const isOver = () => !openings.get(keyOf(whose)).sending;
   const { userId, subject, markdown, key } = opening;
+  const isOver = () => (openings.get(keyOf(whose)).all[0] as Begun).key !== key;
   const result = await untilAnswered(() => inboxApi.start(whose.databaseId, { userId: userId.trim(), subject: subject.trim(), markdown }, whose.userId, key), { silent, isStopped: isOver, onSilent: () => put(whose, { silent: true }) });
   if (!result) return;
   const wasSilent = openings.get(keyOf(whose)).silent;
@@ -58,7 +64,7 @@ export async function sendOpening(queryClient: QueryClient, whose: Whose, silent
   } else {
     // The outcome is known: the next try is another request.
     const { key: _, at: __, ...again } = opening;
-    put(whose, { all: [again, ...rest], sending: false, silent: false, problem: `${errorText(result.error)}${result.unsure ? ' Your message may have left before: look in the inbox.' : ''}` });
+    put(whose, { all: [again, ...openings.get(keyOf(whose)).all.slice(1)], sending: false, silent: false, problem: isTakenBack(result.error) ? 'Your message was taken back, or its conversation deleted, and it is not sent again. Its text is kept here.' : `${errorText(result.error)}${result.unsure ? ' Your message may have left before: look in the inbox.' : ''}` });
   }
 }
 
