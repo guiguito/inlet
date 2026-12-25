@@ -140,7 +140,7 @@ describe('the frequency cap', () => {
     it('an unknown outcome counts, a failure does not', async () => {
       const cases: [string, boolean, Partial<EmailMessageRow>][] = [
         ['being handed over', true, { state: 'sending', batchId: 'b' }],
-        ['claimed only', false, { state: 'sending', lastAttemptAt: null, attempts: 0 }],
+        ['put off by the server, and claimed again', false, { state: 'sending' }],
         ['taken', true, { state: 'accepted' }],
         ['delivered', true, { state: 'delivered' }],
         ['bounced', true, { state: 'bounced' }],

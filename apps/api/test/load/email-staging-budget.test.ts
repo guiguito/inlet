@@ -57,5 +57,14 @@ describe.runIf(process.env.INLET_LOAD === '1')('the pace of staging', () => {
     expect((await sendingRow(h.ctx, sending)).stagedAt).not.toBeNull();
     expect((await h.ctx.db.execute(sql`select count(*)::int as n, count(distinct contact_id)::int as people from email_messages where sending_id = ${sending}`)).rows).toEqual([{ n: RECIPIENTS, people: RECIPIENTS }]);
     expect(drawMs + stageMs).toBeLessThan(30_000);
+
+    // EM-620: again, with a cap to ask about each of them, which half have reached.
+    await h.ctx.db.execute(sql`update email_messages set state = 'accepted', attempts = 1, last_attempt_at = now(), on_test_connection = false where sending_id = ${sending} and place <= ${RECIPIENTS / 2}`);
+    await h.ctx.db.execute(sql`update email_databases set cap_messages = 1, cap_days = 7 where id = ${id}`);
+    const cappedCountMs = await took(async () => expect(await countAudience(h.ctx, await databaseRow(h.ctx, id), draftOf(draft), FOLLOWS_NOBODY)).toMatchObject({ recipients: RECIPIENTS / 2, leftOut: { frequency_cap: RECIPIENTS / 2 } }));
+    const next = await startedSending(h.ctx, id, draft, { confirmedCount: RECIPIENTS / 2 });
+    const cappedDrawMs = await took(() => draw(h.ctx, next));
+    console.log({ cappedCountMs, cappedDrawMs });
+    expect(cappedDrawMs).toBeLessThan(10_000);
   }, 300_000);
 });

@@ -2,13 +2,14 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { and, eq, sql } from 'drizzle-orm';
 import { newId } from '@inlet/shared';
 import { emailActivity, emailContacts, emailMessages } from '../../src/db/schema.js';
+import { quietEnds } from '../../src/services/email/cap.js';
 import { drainSendings } from '../../src/services/email/sending-runner.js';
 import { errorCode } from '../setup/api.js';
 import { campaigns, type Campaigns } from '../setup/campaigns.js';
 import { TEST_ENCRYPTION_KEYS } from '../setup/config.js';
 import { BATCHES_WITH_KEYS, every, FAKE_CAPABILITIES, installFakeProvider, type FakeProvider } from '../setup/fake-provider.js';
 import { createHarness, type Harness } from '../setup/harness.js';
-import { deliver, messagesOf } from '../setup/mail.js';
+import { databaseRow, deliver, messagesOf } from '../setup/mail.js';
 import { addPeople, stagedOf, startedSending } from '../setup/sendings.js';
 
 /** Quiet hours (EM-621, EM-623): a marketing message waits for the morning of whoever it is for, and is never dropped. */
@@ -183,6 +184,14 @@ describe('quiet hours', () => {
     await c.leave();
     expect((await log('iss_1')).map(({ state }) => state)).toEqual(['accepted']);
     expect((await log('iss_2')).map(({ waitingFor }) => waitingFor?.reason)).toEqual(['quiet_hours']);
+  });
+
+  it('is asked of each kind: a welcome message waits, being marketing (EM-623)', async () => {
+    const [contactId] = await people(1, 'p', 'UTC');
+    await quiet();
+    const asked = (['campaign', 'flow', 'welcome', 'confirmation', 'test', 'diagnostic', 'transactional'] as const).map((sendingKind) => ({ id: sendingKind, contactId: contactId!, stream: 'marketing' as const, sendingKind, sendingId: null }));
+    const night = await quietEnds(h.ctx.db, await databaseRow(h.ctx, c.id), asked, tomorrow('23:00:00'));
+    expect([...night.keys()]).toEqual(['campaign', 'flow', 'welcome']);
   });
 
   it('paused, stopped, or its contact gone in the night: as at any other time', async () => {

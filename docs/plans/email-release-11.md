@@ -281,9 +281,9 @@ When its time comes: held if pre-flight fails or the audience grew (`audienceGre
 
 **Interfaces, produces:** `overCap(tx, database, messages): Promise<Set<string>>`: with the contacts' rows locked `for no key update` in the order of their IDs, counts their messages with `counts_toward_cap` whose attempt is in the window and whose state is `sending` with a batch, `accepted`, `delivered`, `bounced` or `unknown`, those earlier in the same batch included. `staging` sets `counts_toward_cap`: campaigns always, issues when their newsletter says so. `overCapSql` is the same for a count. Order in `recordAttempt`: refusals, cap (`skipped`), quiet hours (`queued`, `not_before` at their end, `wait_reason: 'quiet_hours'`). `PATCH …/limits` takes `frequencyCap` and `quietHours`; a key may make them stricter only; exempting a campaign (`capExempt`) is a signed-in Admin's. `message_retention_months` may not be shorter than the cap's window (EM-140).
 
-- [ ] **Red:** "one issue that counts and one campaign, and the next campaign skips the person and says so"; "two campaigns at the same moment: only one passes" (two `Delivery` at once); "an exempt campaign passes, and counts for the next"; "service, transactional, confirmations and tests are outside"; "an unknown outcome counts, a failure does not"; "Paris at once and Tokyo at 8:00"; "a wave is handed over while some wait for the morning"; "the cap skips and the night delays: neither is silent" (`waitingFor.reason`, the count by reason); "a key may lower the cap and not raise it".
-- [ ] **Green**, **Whole**, **Record**
-- [ ] **Commit** `A frequency cap two sendings cannot pass together, and nights that delay and never drop`
+- [x] **Red:** "one issue that counts and one campaign, and the next campaign skips the person and says so"; "two campaigns at the same moment: only one passes" (two `Delivery` at once); "an exempt campaign passes, and counts for the next"; "service, transactional, confirmations and tests are outside"; "an unknown outcome counts, a failure does not"; "Paris at once and Tokyo at 8:00"; "a wave is handed over while some wait for the morning"; "the cap skips and the night delays: neither is silent" (`waitingFor.reason`, the count by reason); "a key may lower the cap and not raise it".
+- [x] **Green**, **Whole**, **Record**
+- [x] **Commit** `A frequency cap two sendings cannot pass together, and nights that delay and never drop`
 
 ### Task 9: Custom events, goals and holdouts
 
@@ -537,3 +537,18 @@ Each task appends what the next ones build on.
 - **A restored sending (Task 15)**: a key cannot send again, nor follow up, what is `unknown` with the reason `restored_from_backup` (`assertMayRepeat`).
 - **`/release` requires `wave`**, `nextWave.number` as it was read. Resuming may answer `held`: the guard had paused a sending whose next wave was on hold. `news` and `guard` go beside the button, since a release by hand waits for neither.
 - **Tests**: `c.heard(campaign, {bounced, most})` posts the news of what was accepted. The model test plays releases, holds, plans, retries, follow-ups and news.
+
+### From task 8
+
+- **`cap.ts`** has all of it. `cappedSql(db, database, draft, newsletterId, contactId, at, own?)` is the question for a sending as it is written, false when it is outside the cap; `overCap` that for messages, which holds their contacts; `quietEnds` says until when each waits.
+- **`countAudience(…, follows, at?)`**: `follows` now has `newsletterId`, by which an issue (Task 11) is counted under its newsletter's choice; any row of `email_sendings` will do. `at` is when it is to leave. `preflightSending` takes `{left, at}`, and `/preflight` takes `at`: **the dialog (Task 17) passes the time chosen**, or the number is refused when it schedules.
+- **`drawAudience` answers `{size, recipients}`**: compare `recipients` with the number confirmed, null when another drew it. `heldOut` counts those over the cap too.
+- **`email_audience.capped`**: skipped whatever the cap says. **Task 7**: the others of a test wait for the winner with the mark they have. **Task 9**: somebody skipped by the cap is drawn, not held out and without a message received; compare the groups as they were drawn, or both without those over the cap, but not one without.
+- **Issues (Task 11)**: `frequency_cap` is read when they are drawn and staged (`counts_toward_cap`), `quiet_hours` at each attempt.
+- **Welcome messages (Task 12)**: `sendingKind: 'welcome'` on the marketing stream waits for the morning by itself. Leave `countsTowardCap` false.
+- **A flow's message (Release 12)** over the cap waits instead of being skipped: `recordAttempt` skips whatever `overCap` names. `quietEnds` holds it already.
+- **Settings (Task 19)**: `GET /limits` has `frequencyCap`, `quietHours` and `proposed`. `retention.messageMonths` may be refused for the cap.
+- **MCP (Task 16)**: `update_email_limits` sends the guard alone; the cap and the night are to be added.
+- **`skippedFrequencyCap`** is in the figures of a wave and of every report. "312 people were over the cap" is `/follow-up` with `capped`.
+- **Plans in `email-schema.test.ts`** are asked with `asNew`, or `plan`, which does.
+- **Tests of the night**: PostgreSQL's clock is not faked, so put the clock in the days to come, and `wake` in `email-quiet-hours.test.ts` makes due what waited.
