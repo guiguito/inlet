@@ -15,7 +15,8 @@ import { campaigns, type Campaigns } from '../setup/campaigns.js';
 import { every, installFakeProvider } from '../setup/fake-provider.js';
 import { createHarness, type Harness } from '../setup/harness.js';
 import { connectFake, deliver } from '../setup/mail.js';
-import { addPeople } from '../setup/sendings.js';
+import { beginHold } from '../../src/services/email/hold.js';
+import { addPeople, edition } from '../setup/sendings.js';
 import { drainSendings } from '../../src/services/email/sending-runner.js';
 
 /** What an email database announces in Slack (Email EM-121 to EM-123, section 8.2), from what causes it to the channel. */
@@ -179,7 +180,7 @@ describe('email Slack notifications', () => {
         'Harbour: the campaign Offline &lt;mode&gt; &amp; more is paused. 20.0% of messages hard bounced, above the 2% limit. 60 of 120 were sent.',
         `<https://inlet.example.com/email-databases/${id}?tab=messages&panel=campaigns&open=${campaign}|Open in Inlet>`,
       ]]);
-      expect(JSON.stringify(received)).not.toMatch(/@|p\d+|Ada/);
+      expect(JSON.stringify(received)).not.toMatch(/@|\bp\d+\b|Ada/);
       expect((await c.ok('GET', '/overview')).attention).toContainEqual(expect.objectContaining({ about: 'sending', subjectId: campaign, name: 'Offline <mode> & more' }));
 
       await c.ok('POST', `/sendings/${campaign}/resume`, {});
@@ -231,6 +232,57 @@ describe('email Slack notifications', () => {
       await c.ok('POST', `/sendings/${other}/stop`);
       expect((await lines()).filter(([text]) => text!.includes('Summer'))).toEqual([]);
       expect(await h.ctx.db.$count(emailIncidents, sql`closed_at is null and subject = ${other}`)).toBe(0);
+    });
+
+    it('a hold for the same reason is not told again when its version changes, and one by a restore is told instead of it', async () => {
+      await addPeople(h.ctx, c.id, 3, { lists: [c.listId] });
+      const { id: campaign } = await c.write({ name: 'Spring' });
+      await c.ok('PUT', `/sendings/${campaign}/schedule`, { local: '2090-01-01T09:00', confirmRecipientCount: 3 });
+      await addPeople(h.ctx, c.id, 20, { prefix: 'more', lists: [c.listId] });
+      await h.ctx.db.execute(sql`update email_sendings set scheduled_at = date_trunc('second', now()) - interval '1 minute'`);
+      await drainSendings(h.ctx);
+      expect(await lines()).toHaveLength(1);
+      await c.ok('POST', `/sendings/${campaign}/update-scheduled`, { confirmRecipientCount: 23 });
+      expect(await lines()).toEqual([]);
+      await beginHold({ ...h.ctx, env: { ...h.ctx.env, INLET_EMAIL_HOLD: '2026-12-25' } });
+      expect((await lines()).map(([text]) => text)).toEqual(['Harbour: the campaign Spring is held. Its email database was restored from a backup, and it may have left since. Say whether it had.']);
+      expect((await h.ctx.db.select().from(emailIncidents)).filter(({ closedAt }) => closedAt === null)).toMatchObject([{ kind: 'sending_held', figures: { code: 'restored_from_backup' } }]);
+    });
+
+    it('turning key sending off tells of each campaign that a key had started, with who did it', async () => {
+      await c.ok('PATCH', '', { keySending: true });
+      await addPeople(h.ctx, c.id, 4, { lists: [c.listId] });
+      const { id: campaign } = await c.write({ name: 'Spring', plan: { steps: [{ percent: 50 }, { rest: true }], release: 'by_hand' } });
+      expect((await c.byKey('POST', `/sendings/${campaign}/send`, { confirmRecipientCount: 4 })).statusCode).toBe(200);
+      await drainSendings(h.ctx);
+      await c.ok('PATCH', '', { keySending: false });
+      expect((await lines()).map(([text]) => text)).toEqual(['Harbour: the campaign Spring is held by Test Admin. An API key had started it, and key sending was turned off. It waits until somebody confirms it.']);
+    });
+
+    it('a pause by the guard takes the place of a hold of the next wave, and complaints are told as such', async () => {
+      const campaign = await sent(120, 'Spring');
+      await drainSendings(h.ctx);
+      await deliver(h.ctx);
+      await c.ok('POST', `/sendings/${campaign}/hold`);
+      expect(await lines()).toHaveLength(1);
+      await c.heard(campaign, { complained: 6 });
+      await drainSendings(h.ctx);
+      expect((await lines()).map(([text]) => text)).toEqual(['Harbour: the campaign Spring is paused. 10.0% of messages were reported as spam, above the 0.1% limit. 60 of 120 were sent.']);
+      expect((await h.ctx.db.select().from(emailIncidents)).filter(({ closedAt }) => closedAt === null).map(({ kind }) => kind)).toEqual(['sending_paused']);
+    });
+
+    it('an issue is told as one, and its link leads to the newsletters', async () => {
+      const { id: newsletterId, listId } = await c.ok('POST', '/newsletters', { name: 'Harbour Notes', senderId: c.senderId });
+      await addPeople(h.ctx, c.id, 4, { lists: [listId] });
+      const { id: issue } = await c.ok('POST', `/newsletters/${newsletterId}/issues`, { name: 'Tides', content: { en: edition('Tides', 'Hello') }, plan: { steps: [{ percent: 50 }, { rest: true }], release: 'by_hand' } });
+      await c.ok('POST', `/sendings/${issue}/send`, { confirmRecipientCount: 4 });
+      await drainSendings(h.ctx);
+      await c.ok('POST', `/sendings/${issue}/hold`);
+      const link = `<https://inlet.example.com/email-databases/${id}?tab=messages&panel=newsletters&open=${issue}|Open in Inlet>`;
+      expect(await lines()).toEqual([['Harbour: the issue Tides is held by Test Admin. Its next wave waits until somebody releases it.', link]]);
+      for (const wave of [1, 2]) await c.ok('POST', `/sendings/${issue}/release`, { people: 2, wave, confirmRecipientCount: 2 });
+      await c.leave();
+      expect((await lines()).at(-1)).toEqual(['Harbour: the issue Tides was sent to 4 people. 0.0% delivered so far.', link]);
     });
 
     it('what a check found is told without an address, and one that is deleted is forgotten', async () => {

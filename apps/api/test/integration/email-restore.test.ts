@@ -14,7 +14,7 @@ import { campaigns, type Campaigns } from '../setup/campaigns.js';
 import { TEST_ENCRYPTION_KEYS } from '../setup/config.js';
 import { every, installFakeProvider, type FakeProvider } from '../setup/fake-provider.js';
 import { createHarness, type Harness } from '../setup/harness.js';
-import { mortal } from '../setup/interrupted.js';
+import { interrupted, mortal } from '../setup/interrupted.js';
 import { countersAndTruth, databaseRow } from '../setup/mail.js';
 import { addPeople, audienceOf, sendingRow, stagedOf } from '../setup/sendings.js';
 
@@ -144,7 +144,13 @@ describe('sendings of a database restored from a backup', () => {
     expect((await stagedOf(h.ctx, other)).every(({ stateReason }) => stateReason === 'restored_from_backup')).toBe(true);
     expect((await sendingRow(h.ctx, other)).finishedAt).not.toBeNull();
     expect(await refused(byKey('POST', `/sendings/${other}/follow-up`, { what: 'not_received', mayReceiveTwice: true }))).toEqual([403, 'insufficient_scope']);
-    expect((await call('POST', `/sendings/${other}/follow-up`, { what: 'not_received', mayReceiveTwice: true })).statusCode).toBe(201);
+    // It began at its time, which a follow-up asks for, and that one can be sent.
+    expect((await sendingRow(h.ctx, other)).startedAt).toEqual((await sendingRow(h.ctx, other)).scheduledAt);
+    const { id: next } = await ok('POST', `/sendings/${other}/follow-up`, { what: 'not_received', mayReceiveTwice: true });
+    fake.accepted.length = 0;
+    await ok('POST', `/sendings/${next}/send`, { confirmRecipientCount: 3 });
+    await work();
+    expect(reached()).toEqual(people(3));
     const entries = await h.ctx.db.select().from(emailActivity).where(eq(emailActivity.kind, 'sending_confirmed'));
     expect(entries.map(({ subjectId, details }) => [subjectId, details])).toEqual([[id, { reason: 'restored_from_backup', hadLeft: false, recipients: 3 }], [other, { reason: 'restored_from_backup', hadLeft: true, unknown: 3 }]]);
     await agree();
@@ -321,7 +327,111 @@ describe('sendings of a database restored from a backup', () => {
     }
   }, 60_000);
 
-  it('a person may change their mind after an answer that was cut short', async () => {
+  it('two opposite answers at the same instant: one is refused, and the other is what happens', async () => {
+    await addPeople(h.ctx, c.id, 3_000, { lists: [c.listId] });
+    const no = { hadLeft: false, confirmRecipientCount: 3_000 };
+    for (let round = 0; round < 6; round += 1) {
+      const id = (await c.write({ plan: PLAN })).id as string;
+      await c.ok('POST', `/sendings/${id}/send`, { confirmRecipientCount: 3_000 });
+      await drainSendings(h.ctx);
+      await h.ctx.db.update(emailDatabases).set({ holdLabel: null, releasedHoldLabel: null });
+      await beginHold(held);
+      await release();
+      const row = await databaseRow(h.ctx, c.id);
+      const say = (hadLeft: boolean, ctx = held) => confirmHeld(ctx, row, person, id, hadLeft ? { hadLeft } : no);
+      let answers: PromiseSettledResult<unknown>[];
+      let said: boolean[];
+      if (round < 2) {
+        // Just before the last word of one, the other has done a part of its work.
+        const first = round === 0;
+        let other: Promise<PromiseSettledResult<unknown>[]> = Promise.resolve([]);
+        const { ctx } = interrupted(held, first ? 2 : 7, () => (other = Promise.allSettled([say(!first, mortal(held, 3, true))])));
+        answers = [...(await Promise.allSettled([say(first, ctx)])), ...(await other)];
+        said = [first, !first];
+      } else {
+        // Whoever says no is counted first, so whoever says yes comes at any moment of it.
+        said = [false, false, true, true, true, true];
+        answers = await Promise.allSettled(said.map(async (hadLeft, i) => {
+          if (hadLeft) await new Promise((resolve) => setTimeout(resolve, (round - 1) * 40 + i * 5));
+          return say(hadLeft);
+        }));
+      }
+      const won = said.filter((_, i) => answers[i]!.status === 'fulfilled');
+      expect([round, won.length >= 1, new Set(won).size]).toEqual([round, true, 1]);
+      const found = (await h.ctx.db.execute(sql`select state, count(*)::int as n from email_messages where sending_id = ${id} group by state`)).rows;
+      expect([round, (await sendingRow(h.ctx, id)).state, found]).toEqual([round, won[0] ? 'stopped' : 'sending', [{ state: won[0] ? 'unknown' : 'pending', n: 3_000 }]]);
+      for (const answer of answers) if (answer.status === 'rejected') expect(answer.reason).toMatchObject({ code: 'sending_state_conflict' });
+      await h.ctx.db.execute(sql`update email_sendings set state = 'stopped', finished_at = now() where id = ${id}`);
+      await agree();
+    }
+  }, 120_000);
+
+  it('does not end one that had left while a message of it still waits', async () => {
+    await addPeople(h.ctx, c.id, 3, { lists: [c.listId] });
+    const id = await scheduled();
+    await beginHold(held);
+    await release();
+    const database = await databaseRow(h.ctx, c.id);
+    // The draw, the messages, then the end, just before which one of them is put back.
+    const { ctx } = interrupted(held, 3, () => h.ctx.db.execute(sql`update email_messages set state = 'pending', state_reason = null where sending_id = ${id} and place = 1`));
+    await expect(confirmHeld(ctx, database, person, id, { hadLeft: true })).rejects.toMatchObject({ code: 'sending_state_conflict' });
+    expect((await sendingRow(h.ctx, id)).state).toBe('held');
+    await ok('POST', `/sendings/${id}/confirm`, { hadLeft: true });
+    expect(await states(id)).toEqual(['unknown', 'unknown', 'unknown']);
+  });
+
+  it('a key does not get round the question by stopping it and following it up', async () => {
+    const id = await halfSent();
+    // Its last two had no message yet when the backup was taken.
+    await h.ctx.db.execute(sql`delete from email_messages where sending_id = ${id} and place > 8`);
+    await h.ctx.db.execute(sql`update email_sendings set staged_place = 8, staged_at = null where id = ${id}`);
+    await beginHold(held);
+    await release();
+    expect((await byKey('POST', `/sendings/${id}/stop`)).statusCode).toBe(200);
+    await work();
+    for (const what of ['capped', 'not_released', 'not_received']) expect([what, await refused(byKey('POST', `/sendings/${id}/follow-up`, { what, mayReceiveTwice: true }))]).toEqual([what, [403, 'insufficient_scope']]);
+    expect((await byKey('POST', `/sendings/${id}/follow-up`, { what: 'joined_since' })).statusCode).toBe(201);
+    // Nobody answered, so a person accepts that it may have left.
+    expect(await refused(call('POST', `/sendings/${id}/follow-up`, { what: 'not_released' }))).toEqual([400, 'confirmation_mismatch']);
+    expect((await call('POST', `/sendings/${id}/follow-up`, { what: 'not_released', mayReceiveTwice: true })).statusCode).toBe(201);
+
+    // Once somebody has said that it had not left, a person needs nothing more, and a key still may not.
+    const { id: other } = await c.write({ plan: PLAN });
+    await c.ok('POST', `/sendings/${other}/send`, { confirmRecipientCount: 10 });
+    await drainSendings(h.ctx);
+    await h.ctx.db.update(emailDatabases).set({ holdLabel: null, releasedHoldLabel: null });
+    await beginHold(held);
+    await release();
+    await ok('POST', `/sendings/${other}/confirm`, { hadLeft: false, confirmRecipientCount: 10 });
+    await ok('POST', `/sendings/${other}/stop`);
+    await work();
+    expect(await refused(byKey('POST', `/sendings/${other}/follow-up`, { what: 'not_released' }))).toEqual([403, 'insufficient_scope']);
+    expect((await call('POST', `/sendings/${other}/follow-up`, { what: 'not_released' })).statusCode).toBe(201);
+  });
+
+  it('is not updated until somebody has answered, which would forget who was drawn', async () => {
+    await addPeople(h.ctx, c.id, 3, { lists: [c.listId] });
+    const id = await scheduled();
+    await beginHold(held);
+    await release();
+    expect(await refused(call('POST', `/sendings/${id}/update-scheduled`, { confirmRecipientCount: 3 }))).toEqual([409, 'sending_state_conflict']);
+  });
+
+  it('two servers that start together hold it once', async () => {
+    await addPeople(h.ctx, c.id, 3, { lists: [c.listId] });
+    await scheduled();
+    let since: Date | null = null;
+    const { ctx } = interrupted(held, 1, async () => {
+      await beginHold(held);
+      since = (await databaseRow(h.ctx, c.id)).holdSince;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    });
+    await beginHold(ctx);
+    expect(since).not.toBeNull();
+    expect((await databaseRow(h.ctx, c.id)).holdSince).toEqual(since);
+  });
+
+  it('an answer stands after a crash, and another restore asks again', async () => {
     await addPeople(h.ctx, c.id, 3, { lists: [c.listId] });
     const id = await scheduled();
     await h.ctx.db.update(emailSendings).set({ scheduledAt: new Date(Date.now() + 3_600_000) }).where(eq(emailSendings.id, id));
@@ -331,6 +441,12 @@ describe('sendings of a database restored from a backup', () => {
     const database = await databaseRow(h.ctx, c.id);
     await expect(confirmHeld(mortal(held, 2, true), database, person, id, { hadLeft: true })).rejects.toThrow('dead');
     expect(await states(id)).toEqual(['unknown', 'unknown', 'unknown']);
+    expect(await refused(call('POST', `/sendings/${id}/confirm`, { hadLeft: false, confirmRecipientCount: 3 }))).toEqual([409, 'sending_state_conflict']);
+    expect(await refused(call('DELETE', `/sendings/${id}/schedule?hadLeft=false`))).toEqual([409, 'sending_state_conflict']);
+    // Of a backup made at that moment, the answer was about the one before.
+    await h.ctx.db.update(emailDatabases).set({ holdLabel: null, releasedHoldLabel: null });
+    await beginHold(held);
+    await release();
     // It leaves at its time, and not at once.
     expect(await ok('POST', `/sendings/${id}/confirm`, { hadLeft: false, confirmRecipientCount: 3 })).toMatchObject({ state: 'scheduled', audience: null });
     await work();

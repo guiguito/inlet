@@ -195,6 +195,8 @@ describe('erasing a person from email databases', () => {
     const rules = { groups: [{ rules: [{ field: 'address', operator: 'not_equals', value: ada }] }] };
     /** Every setting that may name her: a rule, the value of a goal, a name; in what is written, in the version, and in what was kept once it was over. */
     const written = { name: `For ${ada}`, audience: { rules }, goal: PAID, holdoutPercent: 0 };
+    // Its deliveries name the sending: one that arrived, and one that waits.
+    await ok('POST', '/webhooks', { name: 'CRM', url: 'https://hooks.example.com/crm', events: ['sending.finished', 'sending.paused', 'sending.held', 'sending.failed'] });
     const { id: open } = await c.write({ ...written, audience: { tags: [] } });
     await c.ok('POST', `/sendings/${open}/send`, { confirmRecipientCount: 2 });
     await c.leave();
@@ -205,9 +207,10 @@ describe('erasing a person from email databases', () => {
     await c.leave();
     await h.ctx.db.execute(sql`update email_sendings set goal_figures = '{"reached": 0}' where id = ${held}`);
     for (const event of ['order_paid', 'order_seen', 'order_lost']) await ok('POST', '/events', { contact: { userId: user }, name: event, eventId: `${event}-of-${user}`, params: { receipt_to: ada } });
+    await h.ctx.db.execute(sql`update email_webhook_deliveries set response_text = ${`Got For ${ada}`}`);
     const needles = [ada, user, hers.id];
     const tables = () => findPerson(h, needles).then((rows) => [...new Set(rows.map((row) => row.split(':')[0]!))]);
-    expect(await tables()).toEqual(expect.arrayContaining(['email_sendings', 'email_audience', 'email_custom_events', 'email_recipients']));
+    expect(await tables()).toEqual(expect.arrayContaining(['email_sendings', 'email_audience', 'email_custom_events', 'email_recipients', 'email_webhook_deliveries']));
     const before = await counters();
 
     const looked = (await preview('address', ada)).databases[0].counts;
@@ -216,6 +219,7 @@ describe('erasing a person from email databases', () => {
     await runPurgeBatch(h.ctx);
     expect((await tables()).filter((table) => table !== 'email_pending_erasures')).toEqual([]);
     expect(await counters()).toBe(before);
+    expect((await h.ctx.db.execute<{ name: string }>(sql`select distinct data ->> 'name' as name from email_webhook_deliveries`)).rows).toEqual([{ name: 'For [erased]' }]);
     // The rule holds for whom it held, and never for more; the goal is one that nobody reaches any more.
     const [row] = (await h.ctx.db.select().from(emailSendings).where(eq(emailSendings.id, waiting)));
     expect(row).toMatchObject({ name: 'For [erased]', draft: { audience: { rules: { groups: [{ rules: [{ field: 'address', operator: 'exists' }] }] } }, goal: { param: { value: '[erased]' } } } });

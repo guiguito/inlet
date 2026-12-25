@@ -291,6 +291,29 @@ describe('reports of issues and campaigns', () => {
     for (const query of ['', '?from=2090-03-10', '?from=2090-03-10&to=2090-03-09', '?from=2090-01-01&to=2091-12-31', '?from=2090-02-30&to=2090-03-01']) expect((await c.ask('GET', `/calendar${query}`)).statusCode, query).toBe(400);
   });
 
+  it('shows in the calendar the waves that left, beside what starts that day, and says when it is cut', async () => {
+    await people(4);
+    const running = await send({ name: 'Waves', plan: { steps: [{ people: 1 }, { people: 1 }, { rest: true }], release: 'by_hand' } }, 4);
+    for (const wave of [1, 2]) await release(running, 1, wave);
+    // It began, and its first wave left, two days ago; the second today.
+    await h.ctx.db.execute(sql`update email_sendings set started_at = started_at - interval '2 days' where id = ${running}`);
+    await h.ctx.db.execute(sql`update email_waves set created_at = created_at - interval '2 days' where number = 1 and sending_id = ${running}`);
+    const today = await send({ name: 'Today' }, 4);
+    const { timezone } = await c.ok('GET', '');
+    const day = (at: number) => new Intl.DateTimeFormat('en-CA', { timeZone: timezone }).format(at);
+    const now = day(Date.now());
+    const read = await c.ok('GET', `/calendar?from=${now}&to=${now}`);
+    expect(read.truncated).toBe(false);
+    expect(read.entries.map(({ id, what, recipients, sameList }: Json) => [id, what, recipients, sameList]).toSorted()).toEqual([[running, 'wave', 1, [today]], [today, 'starts', 4, [running]]].toSorted());
+    // The first wave is not told beside the start of the same day.
+    const before = day(Date.now() - 2 * 86_400_000);
+    expect((await c.ok('GET', `/calendar?from=${before}&to=${before}`)).entries.map(({ what }: Json) => what)).toEqual(['starts']);
+
+    await h.ctx.db.execute(sql`insert into email_sendings (id, email_database_id, kind, name, state, draft, stream, list_id, started_at, finished_at) select 'cmp_many' || n, email_database_id, kind, name, 'sent', draft, stream, list_id, '2080-01-01'::timestamptz + n * interval '4 hours', now() from email_sendings, generate_series(1, 2001) n where id = ${today}`);
+    const cut = await c.ok('GET', '/calendar?from=2080-01-01&to=2080-12-31');
+    expect([cut.truncated, cut.entries.length]).toEqual([true, 2_000]);
+  });
+
   it('with ClickHouse stopped every report works', async () => {
     await people(4);
     const id = await send({ goal: PAID, plan: { steps: [{ people: 2 }, { rest: true }], release: 'by_itself' } }, 4);

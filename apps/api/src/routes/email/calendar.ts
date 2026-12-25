@@ -14,7 +14,7 @@ import { sendingStateSchema } from './sendings.js';
 const entry = z.object({
   day: z.string().describe('In the timezone of the email database.'),
   at: z.date(),
-  what: z.enum(['starts', 'wave']).describe('`starts`: when it began, or is to begin. `wave`: when its next wave leaves by itself, if nothing holds it back. The waves after that have no time yet.'),
+  what: z.enum(['starts', 'wave']).describe('`starts`: when it began, or is to begin. `wave`: a wave that left on a later day, or its next one, which leaves by itself if nothing holds it back. The waves after that have no time yet.'),
   id: z.string(),
   kind: z.enum(['issue', 'campaign']),
   name: z.string(),
@@ -36,7 +36,7 @@ export function emailCalendarRoutes(ctx: AppContext): FastifyPluginAsyncZod {
         schema: {
           tags: ['Email issues and campaigns'], summary: 'Read the calendar', description: 'EM-479. Viewer or above. What left and what is to leave, across newsletters and campaigns, by day. 366 days at most. Drafts are not in it.', params: databaseIdParam,
           querystring: z.object({ from: rangeFields.from.unwrap(), to: rangeFields.to.unwrap() }).strict(),
-          response: { 200: z.object({ range: z.object({ from: z.string(), to: z.string(), timezone: z.string() }), entries: z.array(entry).describe('The earliest first.') }), ...errorsFor(400, 401, 403, 404) },
+          response: { 200: z.object({ range: z.object({ from: z.string(), to: z.string(), timezone: z.string() }), truncated: z.boolean().describe('More than 2,000 issues and campaigns are in these days, and the latest are left out. Ask for a shorter range.'), entries: z.array(entry).describe('The earliest first.') }), ...errorsFor(400, 401, 403, 404) },
         },
       },
       async (request) => {

@@ -61,6 +61,9 @@ export async function beginHold(ctx: AppContext): Promise<void> {
 
 async function hold(tx: Db, id: string, label: string): Promise<void> {
   await lockEmailDatabase(tx, id, 'no key update');
+  // Another server that started at the same time was first.
+  const { rows } = await tx.execute(sql`select 1 from email_databases where id = ${id} and ${label} in (released_hold_label, hold_label)`);
+  if (rows.length > 0) return;
   // The clock of this process, which dates the messages. A backup made on a machine whose clock was ahead has later ones, to the
   // microsecond, and this is read to the millisecond. What is accepted from now on is dated after it (`queueMessage`).
   await tx.execute(sql`

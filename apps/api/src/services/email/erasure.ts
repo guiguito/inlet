@@ -209,6 +209,7 @@ export async function eraseFromEmail(ctx: AppContext, tx: Db, principal: Princip
   const removed = async (statement: SQL) => (await tx.execute(statement)).rowCount ?? 0;
   const suppressions = await removed(sql`delete from ${emailSuppressions} where ${suppressionsOf(databaseId, person)}`);
   const webhookDeliveries = await removed(sql`delete from email_webhook_deliveries where ${deliveriesOf(databaseId, person)}`);
+  if (keys.length > 0) await forgetInDeliveries(tx, databaseId, keys);
 
   // An import that runs finds its file gone at the next line, and writes nothing of the one it is at.
   const since = (await filesOf(tx, databaseId)).filter(({ id }) => !read.includes(id));
@@ -268,6 +269,13 @@ async function forgetInSendings(tx: Db, databaseId: string, keys: readonly strin
     };
   };
   for (const { id, name, draft, version } of found) await tx.update(s).set({ name: name.replace(naming, GONE), draft: without(draft), version: version && without(version) }).where(eq(s.id, id));
+}
+
+/** Those about an issue or a campaign are about nobody and stay, with its name, which one that waits would take along. */
+async function forgetInDeliveries(tx: Db, databaseId: string, keys: readonly string[]): Promise<void> {
+  const without = (text: SQL) => sql`regexp_replace(${text}, ${addressPattern(keys)}, ${GONE}, 'gi')`;
+  await tx.execute(sql`update email_webhook_deliveries d set data = ${without(sql`d.data::text`)}::jsonb, response_text = ${without(sql`d.response_text`)} from email_webhook_endpoints e
+    where e.id = d.endpoint_id and e.email_database_id = ${databaseId} and d.event like 'sending.%' and ${namesSql(sql`concat_ws(' ', d.data::text, d.response_text)`, keys)}`);
 }
 
 /** Whether the address of somebody else holds one of these, which "does not contain" left out as well. */

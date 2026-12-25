@@ -8,7 +8,7 @@ import { actorOf } from '../config-databases.js';
 import { recordEmailActivity } from './activity.js';
 import { lockEmailDatabase } from './databases.js';
 import { releasedMore } from './delivery.js';
-import { fromBackupSql } from './restored-sendings.js';
+import { answeredSinceBackup, fromBackupSql } from './restored-sendings.js';
 import { findSending, hasLeft, moveSending, startedByKey, stateConflict, versionOf, wordOf, type SendingRow } from './sending-states.js';
 import { assertMaySend, assertMaySendToMany, assertRecipientCount, SENDINGS_PAGE } from './sending-to-many.js';
 import { nudgeSendings } from './sending-runner.js';
@@ -60,10 +60,15 @@ export async function followUp(ctx: AppContext, database: EmailDatabaseRow, prin
   if (row.audienceSize === null) throw stateConflict(row, 'be followed up: nobody was chosen yet. Duplicate it');
   // It would be sent whole, to those its follow-up reached as well.
   if (row.state === 'failed' && !(await hasLeft(ctx.db, id))) throw stateConflict(row, 'be followed up: it reached nobody. Make it a draft again');
+  const twice = (who: string) => apiError('confirmation_mismatch', `${who}, so some people may receive this twice. If that is acceptable, repeat the request with \`mayReceiveTwice: true\`.`, [{ path: 'mayReceiveTwice', code: 'required', message: 'Confirm with true.' }]);
+  // Whom it left when the backup was taken, it may have reached since. Those who joined later were never of it.
+  const answered = what === 'joined_since' ? null : await answeredSinceBackup(ctx.db, database, row);
+  assertMayRepeat(principal, answered !== null);
+  if (answered === false && !mayReceiveTwice) throw twice(`This ${wordOf(row)} was under way when the backup was taken that this email database was restored from, and nobody has said whether it had left since`);
   if (what === 'not_received') {
     const { rows: [doubt] } = await ctx.db.execute<{ unknown: number; restored: boolean }>(sql`select (count(*) filter (where m.state = 'unknown'))::int as unknown, coalesce(bool_or(${fromBackupSql(database)}), false) as restored from email_messages m where m.sending_id = ${id} and m.state in ('failed', 'unknown')`);
     assertMayRepeat(principal, doubt!.restored);
-    if (doubt!.unknown > 0 && !mayReceiveTwice) throw apiError('confirmation_mismatch', `Nobody knows whether ${doubt!.unknown.toLocaleString('en-US')} of these messages left, so some people may receive this twice. If that is acceptable, repeat the request with \`mayReceiveTwice: true\`.`, [{ path: 'mayReceiveTwice', code: 'required', message: 'Confirm with true.' }]);
+    if (doubt!.unknown > 0 && !mayReceiveTwice) throw twice(`Nobody knows whether ${doubt!.unknown.toLocaleString('en-US')} of these messages left`);
   }
   const version = withoutTest(versionOf(row), row.winner);
   const { audience } = version;

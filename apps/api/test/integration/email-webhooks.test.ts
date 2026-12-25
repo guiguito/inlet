@@ -16,7 +16,8 @@ import { TEST_DATABASE, TEST_ENCRYPTION_KEYS } from '../setup/config.js';
 import { every, installFakeProvider, signFakeEvent, type FakeEvent } from '../setup/fake-provider.js';
 import { campaigns } from '../setup/campaigns.js';
 import { drainSendings } from '../../src/services/email/sending-runner.js';
-import { addPeople } from '../setup/sendings.js';
+import { beginHold } from '../../src/services/email/hold.js';
+import { addPeople, edition } from '../setup/sendings.js';
 import { createHarness, signIn, type Harness } from '../setup/harness.js';
 import { connectFake, databaseRow, deliver, FAKE_SECRET, marketingVersion, settleEvents, stageBulk } from '../setup/mail.js';
 import { linkOf, press, visit } from '../setup/public.js';
@@ -345,6 +346,30 @@ describe('outbound webhooks', () => {
       expect(await told(elsewhere.id)).toEqual([]);
       await send();
       expect(near.received.filter(({ body }) => body.event.startsWith('sending.'))).toHaveLength(5);
+    });
+
+    it('an issue that is held for one reason and then another, when a key may send no more and when a backup is restored, and a pause for complaints (EM-131)', async () => {
+      const c = await campaigns(h);
+      id = c.id;
+      await webhook({ events: ['sending.finished', 'sending.paused', 'sending.held', 'sending.failed'] });
+      const told = async () => (await rows()).map(({ event, data }) => [event, data] as const);
+      await c.ok('PATCH', '', { keySending: true });
+      const { id: newsletterId, listId } = await c.ok('POST', '/newsletters', { name: 'Notes', senderId: c.senderId });
+      await addPeople(h.ctx, id, 60, { lists: [listId] });
+      const { id: issue, key } = await c.ok('POST', `/newsletters/${newsletterId}/issues`, { name: 'Tides', content: { en: edition('Tides', 'Hello') }, plan: { steps: [{ percent: 50 }, { rest: true }], release: 'by_itself' } });
+      expect((await c.byKey('POST', `/sendings/${issue}/send`, { confirmRecipientCount: 60 })).statusCode).toBe(200);
+      await c.leave();
+      const about = { sendingId: issue, sendingKind: 'issue', name: 'Tides', key, newsletterId, stream: 'marketing', listId };
+      await c.ok('PATCH', '', { keySending: false });
+      expect(await told()).toEqual([['sending.held', { ...about, state: 'held', reason: 'key_sending_off' }]]);
+      await c.ok('POST', `/sendings/${issue}/confirm`, { confirmRecipientCount: 30 });
+      await c.heard(issue, { complained: 6 });
+      await drainSendings(h.ctx);
+      expect((await told()).slice(1)).toEqual([['sending.paused', { ...about, state: 'paused', by: 'guard', until: null, bounces: expect.objectContaining({ crossed: false }), complaints: { crossed: true, count: 6, of: 30, limitPercent: 0.1 } }]]);
+      // Twice under one label: once told.
+      const restored = { ...h.ctx, env: { ...h.ctx.env, INLET_EMAIL_HOLD: '2026-12-25' } };
+      for (let n = 0; n < 2; n += 1) await beginHold(restored);
+      expect((await told()).slice(2)).toEqual([['sending.held', { ...about, state: 'held', reason: 'restored_from_backup' }]]);
     });
 
     it('only what each endpoint asked for, by event, list, stream and label', async () => {

@@ -32,10 +32,10 @@ export async function campaigns(h: Harness) {
     write: async (more: Json = {}): Promise<Json> => ok('POST', '/campaigns', { name: 'Spring', content: CONTENT, listId, ...more }),
     read: (campaign: string) => ok('GET', `/campaigns/${campaign}`),
     act: (campaign: string, act: string, body: Json = {}) => ask('POST', `/sendings/${campaign}/${act}`, body),
-    /** News of the messages of a campaign that were accepted, in their order: the first `bounced` do so for good, and the next are delivered, up to `most`. */
-    heard: async (campaign: string, { bounced = 0, most = 100_000 } = {}) => {
+    /** News of the messages of a campaign that were accepted, in their order: the first `bounced` do so for good, the next `complained` are reported as spam, and the others are delivered, up to `most`. */
+    heard: async (campaign: string, { bounced = 0, complained = 0, most = 100_000 } = {}) => {
       const { rows } = await h.ctx.db.execute<{ id: string }>(sql`select id from email_messages where sending_id = ${campaign} and state = 'accepted' order by place limit ${most}`);
-      const events = rows.map(({ id: reference }, i) => (i < bounced ? provider.event('bounced', reference, { bounceClass: 'hard', diagnostic: '550 5.1.1 No such user' }) : provider.event('delivered', reference)));
+      const events = rows.map(({ id: reference }, i) => (i < bounced ? provider.event('bounced', reference, { bounceClass: 'hard', diagnostic: '550 5.1.1 No such user' }) : provider.event(i < bounced + complained ? 'complained' : 'delivered', reference)));
       for (let i = 0; i < events.length; i += 100) await provider.post(events.slice(i, i + 100));
       await provider.happens();
     },

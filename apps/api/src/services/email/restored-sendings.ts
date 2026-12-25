@@ -2,11 +2,12 @@ import { sql, type SQL } from 'drizzle-orm';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
 import { emailSendings, type EmailDatabaseRow } from '../../db/schema.js';
+import { apiError } from '../../lib/errors.js';
 import { drawAudience } from './audience.js';
 import { lockEmailDatabase } from './databases.js';
 import { RESTORED } from './hold.js';
 import { sendingMoved } from './sending-notices.js';
-import { findSending, heldFrom, moveSending, stateConflict, type SendingRow } from './sending-states.js';
+import { findSending, heldFrom, moveSending, stateConflict, wordOf, type SendingRow } from './sending-states.js';
 import { stageMessages } from './staging.js';
 import { changeMessages } from './states.js';
 
@@ -15,15 +16,30 @@ import { changeMessages } from './states.js';
  * their email database, so before any worker looks. The release makes what they had waiting `unknown`, as all else. Then a person says of each whether it had left since the backup, which
  * nothing here can tell. It had: whoever it was for is recorded as `unknown`, and it ends. It had not: what nobody had tried goes back where it was, and it goes on.
  *
- * Both answers write a batch at a time while it is still held, and end it in one last transaction. Cut short, it is still held, and either answer may be given again.
+ * The answer is written first (`takeAnswer`), and from then on the other one is refused. Its work goes a batch at a time while it is still held, and one last transaction ends it. Cut short, it
+ * is still held, and whoever gives the same answer again finishes it, two people at once too.
  */
 
 const BATCH = 500;
 
 export const isRestored = ({ state, heldReason }: Pick<SendingRow, 'state' | 'heldReason'>): boolean => state === 'held' && heldReason === RESTORED;
 
-/** Those held for another reason too: a person may have let them go since. */
+/** The first answer stands: of two people who say the opposite, the second is told so. */
+export async function takeAnswer(ctx: AppContext, sending: SendingRow, hadLeft: boolean): Promise<void> {
+  const taken = await moveSending(ctx.db, sending.id, ['held'], { heldDetails: { ...sending.heldDetails, hadLeft } }, sql`${emailSendings.heldReason} = ${RESTORED} and coalesce((${emailSendings.heldDetails} ->> 'hadLeft')::boolean, ${hadLeft}) = ${hadLeft}`);
+  if (taken) return;
+  const now = await findSending(ctx.db, sending.emailDatabaseId, sending.id);
+  assertSameAnswer(now, hadLeft);
+  throw stateConflict(now, 'be confirmed');
+}
+export function assertSameAnswer(sending: SendingRow, hadLeft: boolean): void {
+  const said = sending.heldDetails?.hadLeft;
+  if (said !== undefined && said !== hadLeft) throw apiError('sending_state_conflict', `Somebody has already said that this ${wordOf(sending)} had ${said ? '' : 'not '}left. Repeat that answer to finish what it began, or stop it.`, [{ path: 'hadLeft', code: 'sending_state_conflict', message: `The answer was ${said}.` }]);
+}
+
+/** Those held for another reason too: a person may have let them go since. An answer that the backup holds was about the one before. */
 export async function holdRestored(tx: Db, databaseId: string): Promise<void> {
+  await tx.execute(sql`update email_sendings set held_details = held_details - 'hadLeft' where email_database_id = ${databaseId} and held_reason = ${RESTORED} and held_details ? 'hadLeft'`);
   const sendings = await tx.select().from(emailSendings).where(sql`${emailSendings.emailDatabaseId} = ${databaseId} and ${emailSendings.state} in ('scheduled', 'sending', 'paused', 'held') and ${emailSendings.heldReason} is distinct from ${RESTORED}`).orderBy(emailSendings.id).for('no key update');
   for (const sending of sendings) {
     const details = heldFrom(sending);
@@ -81,3 +97,12 @@ export async function recordAsLeft(ctx: AppContext, sending: SendingRow): Promis
  */
 export const fromBackupSql = ({ holdSince }: Pick<EmailDatabaseRow, 'holdSince'>): SQL<boolean> =>
   sql<boolean>`(m.state_reason is not distinct from ${RESTORED} or coalesce(m.created_at <= ${holdSince?.toISOString() ?? null}::timestamptz, false))`;
+
+/**
+ * Whether somebody has said of a sending that was under way when the backup was taken if it had left, or null for one that began since. From the activity, since what was said of a hold goes with it.
+ */
+export async function answeredSinceBackup(db: Db, { holdSince }: Pick<EmailDatabaseRow, 'holdSince'>, { id, emailDatabaseId, startedAt }: SendingRow): Promise<boolean | null> {
+  if (holdSince === null || startedAt === null || startedAt > holdSince) return null;
+  const { rows } = await db.execute(sql`select 1 from email_activity where email_database_id = ${emailDatabaseId} and kind = 'sending_confirmed' and subject_id = ${id} and created_at >= ${holdSince.toISOString()}::timestamptz and details ->> 'reason' = ${RESTORED} limit 1`);
+  return rows.length > 0;
+}
