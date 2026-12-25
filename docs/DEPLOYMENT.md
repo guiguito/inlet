@@ -950,6 +950,26 @@ docker compose --profile analytics up -d --build
 
 Drop `--profile analytics` from both commands on a deployment without analytics.
 
+### To the release with Customer Support
+
+A deployment of the release with Email upgrades itself when the new version starts, by an added migration. It keeps every row and changes none: it adds the tables of support, a few columns to `projects`, `invitations`,
+`notification_deliveries` and `analytics_pending_erasures`, and values to one type. It took 0.3 seconds with a million Slack announcements in the database. All of it happens in one transaction.
+
+**Do not start it while a backup of PostgreSQL runs.** The migration needs those four tables for itself for a moment. It waits for a backup to end, without a limit, and whatever else reads them waits behind it, the previous version included if it still runs.
+
+#### Going back from it
+
+Start the previous version again. It runs on the upgraded database, and everything it knows works on what was collected since. Deploy the new version again when you like: replies that were on their way then leave, late, and snoozes end. Meanwhile
+the applications you shipped find no support. One that is started then keeps what is written and asks again every ten minutes; in one that was already running, a message is shown as failed, and the person sends it again.
+
+The previous version does not know support, so **avoid these three while it runs**, or put them right after you return:
+
+- **Removing somebody from a project** leaves the access they were given to a support database itself, and the conversations assigned to them. With the new version back, they can read it again: remove them there too.
+- **Erasing a person** does not reach their conversations. Erase them again with the new version. An erasure that was waiting for ClickHouse when you went back is finished without the conversations known by an installation alone: erase that person again too.
+- **Deleting a project that has a support database** deletes its conversations, but leaves its images in the bucket and its Slack address in the database, for good.
+
+Slack announcements about support that were waiting are dropped, and an invitation to a support database cannot be accepted until the new version is back.
+
 ### To the release with Email
 
 **A deployment of the version before (commit `369f878`) upgrades itself when the new version starts.** Its projects, keys, database IDs, members, responses, screenshots, crash reports, analytics, configuration

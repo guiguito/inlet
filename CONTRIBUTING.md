@@ -186,7 +186,7 @@ person, present tense, plain words, no exclamation marks.
 
 ## Load tests
 
-Three scripts measure the budgets the PRDs set, against a running Inlet. Other programs on the machine decide such figures as much as Inlet does:
+Four scripts measure the budgets the PRDs set, against a running Inlet. Other programs on the machine decide such figures as much as Inlet does:
 note `uptime` with each, and repeat a miss in a quiet minute before believing it.
 
 ### Analytics
@@ -288,6 +288,46 @@ node scripts/email-load.mjs campaign   # the campaign, with receipts, pages and 
 Run `scripts/config-load.mjs run` beside the last one for the config fetches (set `LOAD_PROBE=` for the email script then, since both would reset the probe). `LOAD_CAMPAIGN=1` gives the
 figures of the same minute without a campaign, to compare with. The script's header lists the settings.
 
+### Customer Support
+
+`scripts/support-load.mjs` measures the budgets of the Customer Support PRD (9.4) on its reference workload: 200,000 conversations, 1,500,000 entries, 20 members in the inbox and 2,000 applications that ask 400 times a second.
+The last runs and what they found are in [DECISIONS.md](docs/DECISIONS.md) §38.22. It writes its data straight into PostgreSQL, so give it a deployment you can throw away. `load.yml`, used as for Email above:
+
+```yaml
+services:
+  postgres:
+    cpuset: '0,1'
+    mem_limit: 1536m
+    ports: ['127.0.0.1:55432:5432']
+    command: postgres -c shared_preload_libraries=pg_stat_statements # Counts the queries.
+  storage: { cpuset: '0,1', mem_limit: 512m }
+  inlet:
+    cpuset: '0,1'
+    mem_limit: 2048m
+    ports: ['127.0.0.1:9464:9464']
+    volumes: ['./scripts/config-load-probe.mjs:/probe/config-load-probe.mjs:ro']
+    healthcheck: { disable: true } # It would load the probe too.
+    environment:
+      NODE_OPTIONS: --import /probe/config-load-probe.mjs
+      LOAD_PROBE_LISTEN: 0.0.0.0:9464
+      LOAD_PROBE_MATCH: '^GET .*/client/conversations'
+      INLET_TRUSTED_PROXIES: 'true' # Each application has an address of its own.
+```
+
+Set `LOAD_ADMIN_EMAIL`, `LOAD_ADMIN_PASSWORD` and `LOAD_DATABASE_URL`, then:
+
+```bash
+node scripts/support-load.mjs setup   # four minutes, 2 GB
+node scripts/support-load.mjs run     # three minutes: the polls alone with their queries counted, then everything at once
+```
+
+`crash` kills Inlet with `SIGKILL` while 20 clients write and 5 members reply, take back and send again, then checks that each message is stored once and each reply released once. It names the container it kills, and needs the limits of one person raised
+(`INLET_LIMIT_SUPPORT_OPENS_PER_HOUR=1000`, `INLET_LIMIT_SUPPORT_MESSAGES_PER_5M=10000`, `INLET_LIMIT_SUPPORT_READS_PER_MINUTE=6000`, `INLET_LIMIT_SUPPORT_ANONYMOUS_OPENS_PER_HOUR=100000`, `INLET_LIMIT_SUPPORT_ANONYMOUS_OPENS_PER_ADDRESS_PER_HOUR=10000`):
+
+```bash
+LOAD_CONTAINER=<container of Inlet> node scripts/support-load.mjs crash 5   # 100 for the whole verification
+```
+
 `INLET_LOAD=1 npx vitest run test/load`, in `apps/api`, measures the parts one by one against the local services: the queue against a provider that takes its time, the reports, retention and webhooks.
 
 ## Repository layout
@@ -301,7 +341,7 @@ figures of the same minute without a campaign, to compare with. The script's hea
 | `apps/mcp` | `inlet-mcp`, a thin layer over the HTTP API. Runs as a stdio process, and the API serves the same tools at `/v1/mcp`. |
 | `e2e` | Playwright suites: the HTTP contract, the SDK in Node and in a real browser, and the interface in a browser. |
 | `docs` | PRD, API guide, MCP guide, deployment guide, technical decisions, generated OpenAPI. |
-| `scripts` | Local PostgreSQL, RustFS and ClickHouse, the end-to-end server, the analytics storage measurement (`analytics-seed.mjs`) and load test (`analytics-load.mjs`), the load tests of the config fetch (`config-load.mjs`) and of Email (`email-load.mjs`). |
+| `scripts` | Local PostgreSQL, RustFS and ClickHouse, the end-to-end server, the analytics storage measurement (`analytics-seed.mjs`) and load test (`analytics-load.mjs`), the load tests of the config fetch (`config-load.mjs`), of Email (`email-load.mjs`) and of Customer Support (`support-load.mjs`). |
 | `deploy` | Configuration files the bundled services mount, such as ClickHouse's settings and users. |
 
 ## Regenerating the API document

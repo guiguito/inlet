@@ -8694,3 +8694,43 @@ What the inbox asks every four seconds, for a conversation of 200 entries (140 m
 | The conversation, 200 entries | 125,843 | 12.9 ms | 42.6 ms | 6.5 ms |
 | The same with `limit=1` | 2,029 | 8.5 ms | 29.5 ms | 3.2 ms |
 | The list, 50 rows, with its counts | 50,822 | 9.3 ms | 25.0 ms | 4.1 ms |
+
+### 38.22 The load, the kills and the versions
+
+**Measured on the bundled stack held to 2 vCPU and 4 GB**, without ClickHouse, with `scripts/support-load.mjs` (`CONTRIBUTING.md`, "Load tests"), December 25, 2026: PostgreSQL, RustFS and Inlet pinned to the same two processors of Docker's virtual machine on an
+Apple M5, with 1.5, 0.5 and 2 GB; 200,000 conversations and 1,503,858 entries, 2 GB. All of it at once: 400 polls a second from 2,000 applications, 20 members whose list, conversation of 200 entries and presence are asked every four seconds and who open another
+conversation twice a minute, 2 messages a second (the reference day has 0.1 on average), replies, a search every two seconds. The client ran on the same laptop, which others used too. At the 95th percentile, in milliseconds:
+
+| Budget of 9.4 | Asked | Three quiet runs of 2 minutes | 11 minutes, busier |
+| --- | --- | --- | --- |
+| Load average, at the start and the end | | 7 to 4, 4 to 8, 6 to 11 | 9 to 10, 15 in between |
+| Client request with nothing new, on the server | 10 | 0.7, 0.9, 0.8 | 2.1 |
+| The same, seen from the client | 10 | 2.1, 3.4, 3.5 | 12.7 |
+| Message stored | 150 | 23, 38, 33 | 124 |
+| Visible in an open inbox | 5,000 | 3,840, 3,793, 3,830 | 3,908 |
+| A view with its counts | 300 | 21, 28, 32 | 133 |
+| A conversation of 200 entries | 200 | 20, 26, 28 | 150 |
+| Search, seven kinds of them | 1,000 | 88, 142, 205 | 483 |
+
+- **The quiet runs decide; the last column shows the noise.** There everything took two to four times as long at once, the server's processor time included, with the same data and the same requests.
+- **"Visible in an open inbox" is the interval.** The page asks four seconds after its last answer, so 3.8 s of it are the wait. The query of the list reads 51 rows of `support_conversations_latest_idx` in 0.04 ms, the rows take 1.3 ms and the counts 3.1.
+- **"No database read" is of the conversations, not of the proof.** Counted at PostgreSQL over 12,000 polls: no query on a conversation or an entry but the worker's one a second. The proof of a device is held for ten seconds (SU-040), and it asks every five,
+  so every second poll of a device looks up its row, in 0.04 ms: 2,939 queries. A user token asks for none of its own. The key, the database and the project's secret make three in thirty seconds, whoever asks.
+- **The slowest search is for an ordinary word**, in 1,500 to 16,000 entries. Alone, 127 and 226 ms; in the quiet runs 275 at most; in the busy one 975, near the budget of all searches. Its plan reads each entry that has the word from the table (15,070 pages for 16,144), so it
+  depends on what PostgreSQL holds in memory. *Rejected*: making it walk from the latest conversation instead, which is faster for these and takes seconds for a word found in the oldest only (38.11).
+- **After a start nobody's answer is in memory**, and 2,000 applications are read again within five seconds: 0.5 to 1.9 s on the server at the 95th percentile when Inlet had just begun, 4 and 8 ms when it had run for a while. Ten minutes later they are all read again at once, which showed as
+  7.6 ms in the worst ten seconds. Spreading that is one line if it ever matters.
+
+**The ceiling of a thousand requests a minute counted an office as one.** Twenty members ask 900 times a minute before anybody opens a second conversation. In the first long run 1,381 of their requests were refused, and a new message was visible after
+7.7 s, a budget missed. The same happens to everybody at once behind a proxy that Inlet was not told of. The ceiling now counts a signed-in session of its own (`keyGenerator` in `app.ts`), by its signed cookie and without a query. Every tighter limit stays of the
+address: with ten more attempts for each session, signing in would bring more sessions without end. *Rejected*: a higher ceiling, which a larger team meets again; asking less often, which the five seconds for a new message to be visible do not leave room for.
+
+**Killed a hundred times with `SIGKILL`** in 16 minutes, while 20 clients wrote and 5 members replied, each request sent again unchanged until it was answered (8,674 times): 5,231 messages in 505 conversations, each stored once; 1,437 replies, each released once, as a trigger in
+PostgreSQL wrote them down; 471 taken back, none of them released; each person held exactly what was sent, once; every conversation then took a message and a reply. Nine requests had been done though their answer was lost. Ten Slack messages were held by a worker that died, and
+left after the lease of a minute.
+
+- **Slack takes about 40 announcements a minute**: ten, a second apart, at every third turn of five seconds. A burst of 750 takes 20 minutes to be told. No announcement leaves while Inlet lives less than five seconds, the time to its first turn.
+
+**The version before runs on the migrated database, and does not know support.** Checked with the image of `main` (Release 10) on data of every capability, then this version, then `main`, then this version. What to avoid meanwhile is in `docs/DEPLOYMENT.md`, "Going back from it": a member
+removed from a project keeps the access given to a support database, an erasure does not reach the conversations, and the deletion of a project leaves its images and its Slack address. Nothing is lost otherwise. **The migration takes 0.24 to 0.32 s** with a million announcements, 100,000
+users and as many invitations, and holds `projects`, `invitations`, `notification_deliveries` and `analytics_pending_erasures` for itself, and `users` against writes. It has no limit on how long it waits for them, unlike the upgrade to Email (37.20).
