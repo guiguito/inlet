@@ -125,6 +125,7 @@ One at a time, in this order: 1, 2, 3, 4, 5, 6, 8, 9, 7, 10, 11, 12, 13, 14, 15,
 | `email_page_counters` | newsletter, `issue_id` (empty for none), `language`, `placement`, `referrer`, `day` (primary key), `views`, `presses`, `button_presses`, `shares`, `sign_ups`, `confirmed` |
 | `email_databases` | `cap_messages`, `cap_days` (null: off), `quiet_from`, `quiet_to` (minutes, null: off), `analytics_database_id` (set null), `analytics_linked_at`, `custom_event_months` (13) |
 | `email_analytics_refusals`, `email_click_removals` | Task 10: what the linked database refused, by code; the clicks to delete there |
+| `email_analytics_copies` | Task 10: the batch that the linked database is being asked to take |
 | `email_lists` | the five `welcome_*` columns, as the `confirmation_*` ones, and `welcome_on` |
 | `email_messages` | `counts_toward_cap boolean not null default false` |
 | `email_content_versions` | `sender_names jsonb` (by variant), `link_params jsonb` |
@@ -586,7 +587,7 @@ Each task appends what the next ones build on.
 
 - **`linkAnalytics`, `readAnalyticsLink`** (`analytics-link.ts`), `GET` and `PUT …/analytics-link`. **Task 16**: a tool that reads it; a key never changes it, so no tool does. **Task 19**: the panel shows `waiting` when `since` is older than a minute, `refused` by code, and says before a change that the copied clicks go and that open goals on that database end. Choosing needs an Admin of both.
 - **`recordMessageEvents` marks what is to be copied.** Release 12: a step of a flow needs nothing, `step` is a parameter already.
-- **`queueClickRemoval(tx, databaseId, userId | null)`** for whatever makes copied clicks unfindable or unwanted. The pass is `forgetCopiedClicks`.
+- **`queueClickRemoval(tx, databaseId, userId | null)`** for whatever makes copied clicks unfindable or unwanted. The pass is `forgetCopiedClicks`. `email_analytics_copies` holds the batch on its way, with user IDs: whatever else must take a person out of the analytics database marks `erased` there, as `eraseIdentity` does.
 - **`ingestAnalyticsBatch` with `source: 'email'`** has no rate limit and may use the reserved names (`EMAIL_EVENT_NAMES`). EM-632 (Release 12) listens in the ingest, after the batch is stored.
 - **`runAnalyticsQueryAs(ctx, caller, …)`** is a query of a worker: a name of its own, and never the slot kept for people.
 - **`goal.refreshedAt` and `goal.note`** of a sending, and `test.note`: show them as they are (Tasks 15 and 17). `goalReadSince(sending, at)` is the question before anything is decided on a goal. The editor offers names from the catalog of the linked database, and `source: 'analytics'` only while there is a link: sending is refused otherwise (`analytics_not_linked`, path `goal`).

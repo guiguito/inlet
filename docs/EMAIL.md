@@ -978,7 +978,7 @@ curl -s "$API/campaigns/cmp_…" -H "$AUTH"
 - **A follow-up** has a goal and figures of its own, and holds nobody back.
 - **A goal may be what people do in your product**: `{"source": "analytics", "event": "order_paid"}`, an event of the [linked analytics database](#in-the-funnels-of-your-product). It is found by the user ID of the contact and read every hour, so `refreshedAt` says how old the figures are. Whoever had no user ID when their wave
   left is in neither side of the share or of the comparison, and `withoutUserId` counts them: an account opened afterwards may be the effect of the message. Its parameter is compared as that of a custom event, but for its type, which analytics does not keep: `"50"` is the number 50 when the goal gives a number.
-  While the event store is away the goal stays open past its time, a rule by goal waits, and `note` says so. Without a link such a campaign is refused; when the link goes, the figures stay as they are, for good.
+  While the event store is away the goal stays open past its time, a rule by goal waits, and `note` says so. Without a link such a campaign is refused; when the link goes, the figures stay as they are, for good, and a rule that needed them leaves the choice to a person.
 
 ### Whoever it left
 
@@ -1303,7 +1303,7 @@ Each message of a contact with a user ID then makes background events of that us
 - **From then on.** What happened before the link is not copied.
 - **Clicks only of people who accept individual tracking**, a quarter of a minute later, once a machine is ruled out. Openings never. Tests, diagnostics and the test connection never.
 - **The six names are reserved while it is linked**: an SDK or a backend that sends one gets `invalid_event`. They count toward the event names of that database, and can be hidden, blocked or deleted there.
-- **Nothing waits for it.** While the event store is away, mail and reports go on and the copy catches up. An event older than that database accepts by then is dropped and counted under `refused`, as is one whose name is blocked or finds no room.
+- **Nothing waits for it.** While the event store is away or slow, mail, reports, unsubscribes and erasures go on, and the copy catches up. What was on its way for somebody who is erased or withdraws at that moment is deleted once it has arrived. An event older than that database accepts by then is dropped and counted under `refused`, as is one whose name is blocked or finds no room.
 - **Whoever withdraws from tracking has their copied clicks deleted**, in one batch a day. So have those of a user ID you change or take off a contact. Changing or removing the link deletes them all.
 - **Erasing a person** by their user ID, with both databases chosen, takes everything. Deleting a contact stops the copy and leaves what is there, as events of your product.
 

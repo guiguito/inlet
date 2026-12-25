@@ -105,7 +105,7 @@ export async function readSending(ctx: AppContext, database: EmailDatabaseRow, r
     guard: row.audienceSize === null ? null : await guardOf(ctx.db, database, row, true),
     followUps: await followUpsOf(ctx.db, row.id),
     goal,
-    test: await testOf(ctx.db, row, under, goal),
+    test: await testOf(ctx.db, database, row, under, goal),
     news: row.audienceSize === null ? null : await newsOf(ctx.db, row),
   };
 }

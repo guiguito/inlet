@@ -1,17 +1,18 @@
-import { eq, inArray, isNotNull, isNull, or, lte, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull, lt, lte, notInArray, or, sql } from 'drizzle-orm';
 import type { MessageKind } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import type { EventStore } from '../../db/clickhouse.js';
 import type { Db } from '../../db/index.js';
-import { analyticsDatabases, emailAnalyticsRefusals, emailClickRemovals, emailDatabases, type EmailDatabaseRow } from '../../db/schema.js';
+import { analyticsDatabases, analyticsPendingErasures, emailAnalyticsCopies, emailAnalyticsRefusals, emailClickRemovals, emailDatabases, type AnalyticsDatabaseRow, type EmailDatabaseRow } from '../../db/schema.js';
 import { ApiError, apiError } from '../../lib/errors.js';
 import { analyticsDatabaseRoleOf, requireAnalyticsDatabase, type Principal } from '../access.js';
 import { eventStoreTime, serverInstallationId } from '../analytics-derive.js';
-import { EMAIL_EVENT_NAMES, ingestAnalyticsBatch } from '../analytics-ingest.js';
-import { readSkip, resolveEventNames, SqlParams } from '../analytics-query.js';
+import { EMAIL_EVENT_NAMES, evictInstallations, ingestAnalyticsBatch, removeFromLiveFeed, rowsReceivedTime } from '../analytics-ingest.js';
+import { invalidateReadSkip, readSkip, resolveEventNames, SqlParams } from '../analytics-query.js';
 import { mutationRunning } from '../analytics-retention.js';
 import { recordEmailActivity } from './activity.js';
 import { lockEmailDatabase } from './databases.js';
+import { SETTLED_MS } from './event-store.js';
 import { grouped } from './suppressions.js';
 
 /**
@@ -19,7 +20,8 @@ import { grouped } from './suppressions.js';
  * same user there, so that a funnel goes from a click to a purchase.
  *
  * - `recordMessageEvents` marks what is to be copied as it is written. Linking therefore copies from then on.
- * - `AnalyticsCopy` sends it through the ingest path, whose answer for each event is awaited before it is marked. The event keeps its ID, so a copy repeated is a duplicate there.
+ * - `AnalyticsCopy` sends it through the ingest path, whose answer for each event is awaited before it is marked. The event keeps its ID, so a copy repeated is a duplicate there. What is being asked is in `email_analytics_copies` meanwhile,
+ *   and no transaction is open: nobody who leaves waits for an event store.
  * - Each event carries the ID of the email database where others carry their API key, which is how its clicks are found again (`forgetCopiedClicks`).
  */
 
@@ -88,9 +90,11 @@ type Waiting = {
   contact: string | null; sending: string | null; kind: MessageKind | string | null; step: string | null; m_variant: string | null; list: string | null; test: boolean | null;
 };
 
+const FACTS = sql`e.recorded_at::text as recorded, e.id, e.type, e.occurred_at::text as occurred, e.machine, e.variant, m.contact_id as contact, m.sending_id as sending, m.sending_kind as kind, m.step, m.variant as m_variant, m.list_id as list, m.on_test_connection as test`;
+
 /** Exported for the plan check of `email-schema.test.ts`. */
 export const waitingSql = (databaseId: string, linkedAt: Date, limit = BATCH) => sql`
-  select e.recorded_at::text as recorded, e.id, e.type, e.occurred_at::text as occurred, e.machine, e.variant, m.contact_id as contact, m.sending_id as sending, m.sending_kind as kind, m.step, m.variant as m_variant, m.list_id as list, m.on_test_connection as test
+  select ${FACTS}
   from email_message_events e left join email_messages m on m.id = e.message_id
   where e.copied_to_analytics = false and e.email_database_id = ${databaseId} and e.recorded_at >= ${linkedAt.toISOString()}::timestamptz and (e.type <> 'clicked' or e.recorded_at < now() - ${CLICK_RESTS})
   order by e.recorded_at limit ${limit}`;
@@ -103,41 +107,106 @@ const eventOf = ({ id, type, occurred, sending, kind, step, variant, m_variant, 
   params: Object.fromEntries(Object.entries({ sending, sendingKind: kind, step, variant: m_variant ?? variant, list }).filter(([, value]) => value !== null && value !== '')),
 });
 
+type Batch = { target: AnalyticsDatabaseRow; events: (Waiting & { user: string })[]; full: boolean };
+
 /**
- * One batch of one email database. Answers how many events it is done with. The contacts are held, lightly, until the answer is written: an erasure
- * waits for it, so that it finds in the analytics database whatever was on its way there. One that is held already has its turn later.
+ * What the analytics database is to be asked to take now, written down before it is asked. A batch whose answer was lost, or that a crash cut short, comes first and as it was: under the same user IDs, or an event would be
+ * another one there. Without whoever has gone, withdrew or was erased meanwhile. Null when there is nothing. In one short transaction, which holds the contacts while it writes: an erasure comes before it, and is seen, or
+ * after it, and finds the batch.
  */
-export async function copyToAnalytics(ctx: AppContext, databaseId: string): Promise<{ done: number; full: boolean; later: boolean }> {
+async function takeBatch(ctx: AppContext, databaseId: string): Promise<{ batch: Batch | null; full: boolean; tell: () => void }> {
   return ctx.db.transaction(async (tx) => {
-    await lockEmailDatabase(tx, databaseId);
+    const c = emailAnalyticsCopies;
+    const mine = eq(c.emailDatabaseId, databaseId);
     const [link] = await tx.select({ linkedAt: emailDatabases.analyticsLinkedAt, target: analyticsDatabases }).from(emailDatabases).innerJoin(analyticsDatabases, eq(analyticsDatabases.id, emailDatabases.analyticsDatabaseId)).where(eq(emailDatabases.id, databaseId));
-    if (!link?.linkedAt) return { done: 0, full: false, later: false };
+    let tell = (): void => undefined;
+    const flying = await tx.select().from(c).where(mine).for('update');
+    if (flying.length > 0) {
+      // What was sent for somebody erased is not sent again, and may still arrive: erased now, and once more when it can no longer.
+      const settled = new Date(Date.now() - SETTLED_MS);
+      const gone = flying.filter(({ erased }) => erased);
+      tell = await eraseCame(tx, gone.filter(({ covered, askedAt }) => !covered || askedAt < settled));
+      await tx.execute(sql`update email_message_events e set copied_to_analytics = null from email_analytics_copies c where c.email_database_id = ${databaseId} and c.erased and e.email_database_id = c.email_database_id and e.recorded_at = c.recorded_at and e.id = c.event_id and e.copied_to_analytics = false`);
+      await tx.update(c).set({ covered: true }).where(and(mine, eq(c.erased, true)));
+      const again = link?.linkedAt ? (await tx.execute<Waiting & { user: string }>(sql`
+        select ${FACTS}, c.user_id as user from email_analytics_copies c join email_message_events e on e.email_database_id = c.email_database_id and e.recorded_at = c.recorded_at and e.id = c.event_id left join email_messages m on m.id = e.message_id
+        where c.email_database_id = ${databaseId} and not c.erased and c.analytics_database_key = ${link.target.key} and c.begun_at >= ${link.linkedAt.toISOString()}::timestamptz and e.copied_to_analytics = false order by e.recorded_at`)).rows.filter(concerns) : [];
+      await tx.delete(c).where(and(mine, or(and(eq(c.erased, false), notInArray(c.eventId, again.map(({ id }) => id))), and(eq(c.erased, true), lt(c.askedAt, settled)))));
+      if (again.length > 0) await tx.update(c).set({ askedAt: new Date() }).where(and(mine, eq(c.erased, false)));
+      if (again.length > 0) return { batch: { target: link!.target, events: again, full: true }, full: true, tell };
+    }
+    if (!link?.linkedAt) return { batch: null, full: false, tell };
     const waiting = (await tx.execute<Waiting>(waitingSql(databaseId, link.linkedAt))).rows;
     const wanted = sql`${sql.param([...new Set(waiting.filter(concerns).map(({ contact }) => contact!))])}::text[]`;
+    // One that somebody else holds has its turn later.
     const held = new Map((await tx.execute<{ id: string; user: string | null }>(sql`select id, user_id as user from email_contacts where id = any(${wanted}) order by id for key share skip locked`)).rows.map(({ id, user }) => [id, user]));
     const busy = new Set((await tx.execute<{ id: string }>(sql`select id from email_contacts where id = any(${wanted})`)).rows.map(({ id }) => id).filter((id) => !held.has(id)));
+    const events = waiting.flatMap((one) => (concerns(one) && held.get(one.contact!) ? [{ ...one, user: held.get(one.contact!)! }] : []));
+    await mark(tx, databaseId, waiting.filter((one) => !concerns(one) || (!held.get(one.contact!) && !busy.has(one.contact!))), null);
+    const now = new Date();
+    if (events.length > 0) await tx.insert(c).values(events.map(({ recorded, id, user }) => ({ emailDatabaseId: databaseId, recordedAt: sql`${recorded}::timestamptz`, eventId: id, analyticsDatabaseKey: link.target.key, userId: user, begunAt: now, askedAt: now })));
+    const full = waiting.length === BATCH;
+    return { batch: events.length > 0 ? { target: link.target, events, full } : null, full, tell };
+  });
+}
 
-    const sent = waiting.filter((one) => concerns(one) && held.get(one.contact!));
-    const passed = waiting.filter((one) => !concerns(one) || (!held.get(one.contact!) && !busy.has(one.contact!)));
-    const answer = sent.length === 0 ? null : await ingestAnalyticsBatch(ctx, {
-      database: link.target, source: 'email', credentialId: databaseId, rateKey: databaseId, sentAt: new Date().toISOString(), country: () => null,
-      events: sent.map((one) => eventOf(one, held.get(one.contact!)!)),
+async function mark(tx: Db, databaseId: string, events: readonly Pick<Waiting, 'recorded' | 'id'>[], copied: true | null): Promise<void> {
+  if (events.length === 0) return;
+  await tx.execute(sql`
+    update email_message_events e set copied_to_analytics = ${copied}::boolean from jsonb_to_recordset(${JSON.stringify(events.map(({ recorded, id }) => ({ recorded, id })))}::jsonb) c (recorded timestamptz, id uuid)
+    where e.email_database_id = ${databaseId} and e.recorded_at = c.recorded and e.id = c.id and e.copied_to_analytics = false`);
+}
+
+type Came = Pick<typeof emailAnalyticsCopies.$inferSelect, 'userId' | 'analyticsDatabaseKey'>;
+
+/** AN-184: what came, or may have come, after these user IDs were erased is erased as well. Answers what to do once this is committed. Nothing the ID sent since then is told apart from it: that is of the moments a batch takes. */
+async function eraseCame(tx: Db, came: readonly Came[]): Promise<() => void> {
+  const after: (() => void)[] = [];
+  for (const [key, rows] of grouped(came, (one) => String(one.analyticsDatabaseKey))) {
+    const [target] = await tx.select({ key: analyticsDatabases.key, secret: analyticsDatabases.installationSecret }).from(analyticsDatabases).where(eq(analyticsDatabases.key, Number(key)));
+    if (!target) continue;
+    const userIds = [...new Set(rows.map(({ userId }) => userId))];
+    const createdAt = new Date(rowsReceivedTime(Date.now()));
+    const pending = userIds.map((id) => ({ databaseKey: target.key, kind: 'user' as const, erasedId: id, installationIds: [serverInstallationId(target.secret, id)], createdAt, resolved: true }));
+    await tx.insert(analyticsPendingErasures).values(pending);
+    const installationIds = pending.flatMap((one) => one.installationIds);
+    after.push(() => {
+      invalidateReadSkip(target.key);
+      removeFromLiveFeed(target.key, { installationIds, userIds });
+      evictInstallations(target.key, installationIds);
     });
-    const codes = new Map((answer?.rejected ?? []).map(({ index, code }) => [index, code]));
-    const answered = sent.filter((_, index) => codes.get(index) !== 'event_name_rate');
-    const refused = [...codes.values()].filter((code) => code !== 'event_name_rate');
-    if (refused.length > 0) {
+  }
+  return () => after.forEach((act) => act());
+}
+
+/**
+ * One batch of one email database: written down, asked, and marked by the answer. Nobody is held and no transaction is open while the event store is asked, so that nobody who leaves waits for it. Answers how many events it is done with.
+ */
+export async function copyToAnalytics(ctx: AppContext, databaseId: string): Promise<{ done: number; full: boolean; later: boolean }> {
+  const { batch, full, tell } = await takeBatch(ctx, databaseId);
+  tell();
+  if (batch === null) return { done: 0, full, later: false };
+  const { target, events } = batch;
+  const { rejected } = await ingestAnalyticsBatch(ctx, {
+    database: target, source: 'email', credentialId: databaseId, rateKey: databaseId, sentAt: new Date().toISOString(), country: () => null, events: events.map((one) => eventOf(one, one.user)),
+  });
+  const codes = new Map(rejected.map(({ index, code }) => [index, code]));
+  const answered = events.filter((_, index) => codes.get(index) !== 'event_name_rate');
+  const refused = [...codes.values()].filter((code) => code !== 'event_name_rate');
+  const tellArrived = await ctx.db.transaction(async (tx) => {
+    const { rows } = await tx.execute(sql`select 1 from email_databases where id = ${databaseId} for key share`);
+    const c = emailAnalyticsCopies;
+    // An erasure that is at work on one of them is waited for, and seen.
+    const over = await tx.delete(c).where(and(eq(c.emailDatabaseId, databaseId), inArray(c.eventId, events.map(({ id }) => id)))).returning();
+    await mark(tx, databaseId, answered, true);
+    if (refused.length > 0 && rows.length > 0) {
       const counts = [...grouped(refused, (code) => code)].map(([code, all]) => ({ emailDatabaseId: databaseId, code, events: all.length, lastAt: new Date() }));
       await tx.insert(emailAnalyticsRefusals).values(counts).onConflictDoUpdate({ target: [emailAnalyticsRefusals.emailDatabaseId, emailAnalyticsRefusals.code], set: { events: sql`${emailAnalyticsRefusals.events} + excluded.events`, lastAt: sql`excluded.last_at` } });
     }
-    const marks = [...answered.map(({ recorded, id }) => ({ recorded, id, copied: true })), ...passed.map(({ recorded, id }) => ({ recorded, id, copied: null }))];
-    if (marks.length > 0) {
-      await tx.execute(sql`
-        update email_message_events e set copied_to_analytics = c.copied from jsonb_to_recordset(${JSON.stringify(marks)}::jsonb) c (recorded timestamptz, id uuid, copied boolean)
-        where e.email_database_id = ${databaseId} and e.recorded_at = c.recorded and e.id = c.id and e.copied_to_analytics = false`);
-    }
-    return { done: marks.length, full: waiting.length === BATCH, later: answered.length < sent.length };
+    return eraseCame(tx, over.filter(({ erased }) => erased));
   });
+  tellArrived();
+  return { done: answered.length, full: batch.full, later: answered.length < events.length };
 }
 
 /** One for each application, run every two seconds. An outage is said once; one email database that cannot go on holds back no other. */
@@ -151,10 +220,11 @@ export class AnalyticsCopy {
   async tick(stopping: () => boolean = () => false): Promise<void> {
     const { db, eventStore: store, log } = this.ctx;
     if (!store?.readySinceStart || Date.now() < this.askAgainAt) return;
-    const linked = await db.select({ id: emailDatabases.id }).from(emailDatabases).where(isNotNull(emailDatabases.analyticsDatabaseId)).orderBy(emailDatabases.id);
-    const due = (await Promise.all(linked.map(async ({ id }) => ({ id, any: (await db.execute(sql`select 1 from email_message_events where copied_to_analytics = false and email_database_id = ${id} limit 1`)).rows.length > 0 })))).filter(({ any }) => any);
+    const { rows: due } = await db.execute<{ id: string }>(sql`
+      select d.id from email_databases d where d.analytics_database_id is not null and exists (select 1 from email_message_events e where e.copied_to_analytics = false and e.email_database_id = d.id)
+      union select email_database_id from email_analytics_copies order by id`);
     if (due.length === 0) return;
-    // Before anything is held: a store that hangs is found out here.
+    // A store that hangs is found out here, and not by a batch.
     if (!(await store.reachable())) return this.wait();
     for (const { id } of due) {
       if ((this.later.get(id) ?? 0) > Date.now()) continue;
@@ -167,7 +237,6 @@ export class AnalyticsCopy {
         }
       } catch (error) {
         if (error instanceof ApiError && error.code === 'analytics_unavailable') return this.wait();
-        if (error instanceof ApiError && error.code === 'email_database_not_found') continue;
         this.later.set(id, Date.now() + LATER_MS);
         log.error({ err: error, emailDatabaseId: id }, 'email events could not be copied to the linked analytics database, they are tried again');
       }
@@ -226,25 +295,39 @@ function clicksOf(p: SqlParams, rows: readonly Removal[]): string {
 
 /**
  * The pass, one deletion a day for all the withdrawals of the day. Each step may be done again: the events first; once none is left, what was derived from them, which the clicks that stay
- * make anew. A database or an event name that is gone took its rows with it.
+ * make anew. A database or an event name that is gone took its rows with it. One that finds nothing is over only when nothing can arrive any more: neither an insert that was given up nor a batch begun before it.
  */
 export async function forgetCopiedClicks(ctx: AppContext, now = Date.now()): Promise<void> {
   const r = emailClickRemovals;
   // What nobody will copy: of a link that is gone.
   await ctx.db.execute(sql`update email_message_events e set copied_to_analytics = null from email_databases d where d.id = e.email_database_id and e.copied_to_analytics = false and (d.analytics_database_id is null or e.recorded_at < d.analytics_linked_at)`);
   const store = ctx.eventStore;
-  if (!store?.readySinceStart) return;
+  if (!store?.readySinceStart || (await ctx.db.$count(r)) === 0) return;
+  if (!(await store.reachable())) return sayAway(ctx);
   let batch = await ctx.db.select().from(r).where(isNotNull(r.begunAt));
   if (batch.length === 0) {
     const [due] = await ctx.db.select({ id: r.id }).from(r).where(or(isNull(r.installationId), lte(r.createdAt, new Date(now - REMOVED_AFTER_MS)))).limit(1);
     if (due) batch = await ctx.db.update(r).set({ begunAt: new Date(now) }).returning();
   }
   for (const [key, rows] of grouped(batch, (row) => String(row.analyticsDatabaseKey))) {
-    if (await clicksGone(ctx, store, Number(key), rows)) for (let i = 0; i < rows.length; i += IN_ONE) await ctx.db.delete(r).where(inArray(r.id, rows.slice(i, i + IN_ONE).map(({ id }) => id)));
+    try {
+      if (await clicksGone(ctx, store, Number(key), rows, now)) for (let i = 0; i < rows.length; i += IN_ONE) await ctx.db.delete(r).where(inArray(r.id, rows.slice(i, i + IN_ONE).map(({ id }) => id)));
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'analytics_unavailable') return sayAway(ctx);
+      ctx.log.error({ err: error, databaseKey: Number(key) }, 'copied clicks could not be deleted from an analytics database, it is tried again');
+    }
   }
+  away.delete(ctx);
 }
 
-async function clicksGone(ctx: AppContext, store: EventStore, databaseKey: number, rows: Removal[]): Promise<boolean> {
+const away = new WeakSet<AppContext>();
+/** Once for each outage. */
+function sayAway(ctx: AppContext): void {
+  if (!away.has(ctx)) ctx.log.warn('The event store does not answer. The clicks that must leave the linked analytics databases are deleted once it is back.');
+  away.add(ctx);
+}
+
+async function clicksGone(ctx: AppContext, store: EventStore, databaseKey: number, rows: Removal[], now: number): Promise<boolean> {
   const [target] = await ctx.db.select({ key: analyticsDatabases.key }).from(analyticsDatabases).where(eq(analyticsDatabases.key, databaseKey));
   const name = target && (await resolveEventNames(ctx.db, databaseKey, [COPIED_TYPES.clicked])).get(COPIED_TYPES.clicked);
   if (name?.status !== 'current') return true;
@@ -261,6 +344,9 @@ async function clicksGone(ctx: AppContext, store: EventStore, databaseKey: numbe
     await store.command(`DELETE FROM events WHERE ${where}`, p.values, SUBMITTED);
     return false;
   }
+  const last = new Date(Math.max(...rows.map(({ createdAt }) => createdAt.getTime())));
+  if (now - last.getTime() <= SETTLED_MS) return false;
+  if ((await ctx.db.$count(emailAnalyticsCopies, and(eq(emailAnalyticsCopies.analyticsDatabaseKey, databaseKey), lte(emailAnalyticsCopies.begunAt, last)))) > 0) return false;
   // The first click of each, which cohorts read. Deleted, then derived again: a deletion touches only what was there when it was asked for.
   const people = rows.some((row) => row.installationId === null) ? null : [...new Set(rows.map((row) => row.installationId!))];
   const slices = people === null ? [null] : Array.from({ length: Math.ceil(people.length / IN_ONE) }, (_, i) => people.slice(i * IN_ONE, (i + 1) * IN_ONE));

@@ -32,7 +32,7 @@ const AGAIN_MS = 15_000;
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 /** An insert whose answer never came may still be written this long after. */
-const SETTLED_MS = 10 * 60_000;
+export const SETTLED_MS = 10 * 60_000;
 
 // --- Copying ------------------------------------------------------------------------
 

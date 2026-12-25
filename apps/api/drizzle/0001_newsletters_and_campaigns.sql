@@ -4,6 +4,19 @@ ALTER TYPE "public"."inlet_delivery_kind" ADD VALUE 'email_sending_paused';--> s
 ALTER TYPE "public"."inlet_delivery_kind" ADD VALUE 'email_sending_held';--> statement-breakpoint
 ALTER TYPE "public"."inlet_delivery_kind" ADD VALUE 'email_sending_failed';--> statement-breakpoint
 ALTER TYPE "public"."inlet_delivery_kind" ADD VALUE 'email_automatic_held';--> statement-breakpoint
+CREATE TABLE "email_analytics_copies" (
+	"email_database_id" text NOT NULL,
+	"recorded_at" timestamp with time zone NOT NULL,
+	"event_id" uuid NOT NULL,
+	"analytics_database_key" integer NOT NULL,
+	"user_id" text NOT NULL,
+	"begun_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"asked_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"erased" boolean DEFAULT false NOT NULL,
+	"covered" boolean DEFAULT false NOT NULL,
+	CONSTRAINT "email_analytics_copies_email_database_id_recorded_at_event_id_pk" PRIMARY KEY("email_database_id","recorded_at","event_id")
+);
+--> statement-breakpoint
 CREATE TABLE "email_analytics_refusals" (
 	"email_database_id" text NOT NULL,
 	"code" text NOT NULL,

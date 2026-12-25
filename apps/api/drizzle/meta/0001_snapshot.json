@@ -1,5 +1,5 @@
 {
-  "id": "3d19d64c-f7da-41c1-88d3-723fae41fc23",
+  "id": "3be864ac-281f-49f7-898f-c34901e12974",
   "prevId": "3dd5663b-6722-48ce-afb8-73b20e2d8a05",
   "version": "7",
   "dialect": "postgresql",
@@ -5670,6 +5670,86 @@
           "value": "num_nonnulls(\"email_activity\".\"actor_user_id\", \"email_activity\".\"actor_credential_id\") <= 1"
         }
       },
+      "isRLSEnabled": false
+    },
+    "public.email_analytics_copies": {
+      "name": "email_analytics_copies",
+      "schema": "",
+      "columns": {
+        "email_database_id": {
+          "name": "email_database_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "recorded_at": {
+          "name": "recorded_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "event_id": {
+          "name": "event_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "analytics_database_key": {
+          "name": "analytics_database_key",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "begun_at": {
+          "name": "begun_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "asked_at": {
+          "name": "asked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "erased": {
+          "name": "erased",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "covered": {
+          "name": "covered",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "email_analytics_copies_email_database_id_recorded_at_event_id_pk": {
+          "name": "email_analytics_copies_email_database_id_recorded_at_event_id_pk",
+          "columns": [
+            "email_database_id",
+            "recorded_at",
+            "event_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.email_analytics_refusals": {

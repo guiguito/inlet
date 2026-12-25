@@ -84,6 +84,7 @@ const TABLES = [
   'email_contacts',
   'email_pending_erasures',
   'email_click_removals',
+  'email_analytics_copies',
   'email_analytics_refusals',
   'email_database_removals',
   'email_database_memberships',

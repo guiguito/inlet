@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { eq, sql } from 'drizzle-orm';
-import { analyticsDatabases, analyticsEventNames, emailClickRemovals, emailContacts, emailMessageEvents } from '../../src/db/schema.js';
+import { eq, isNull, sql } from 'drizzle-orm';
+import { analyticsDatabases, analyticsEventNames, analyticsPendingErasures, emailAnalyticsCopies, emailClickRemovals, emailContacts, emailMessageEvents } from '../../src/db/schema.js';
 import { runAnalyticsErasures } from '../../src/services/analytics-erasure.js';
 import { analyticsIngestTimings, invalidateAnalyticsCatalog } from '../../src/services/analytics-ingest.js';
 import { querySlots } from '../../src/services/analytics-query.js';
@@ -10,6 +10,7 @@ import { chooseTracking } from '../../src/services/email/consent.js';
 import { contactTransaction } from '../../src/services/email/contacts-transaction.js';
 import { freezeGoals } from '../../src/services/email/goals.js';
 import { refreshProductGoals } from '../../src/services/email/product-goals.js';
+import { drainSendings } from '../../src/services/email/sending-runner.js';
 import { flushTracking } from '../../src/services/email/tracking.js';
 import { asAdmin, createCredential, errorCode, errorDetails, withKey } from '../setup/api.js';
 import { campaigns, type Campaigns } from '../setup/campaigns.js';
@@ -17,7 +18,7 @@ import { TEST_ENCRYPTION_KEYS, TEST_ENV } from '../setup/config.js';
 import { installFakeProvider, type FakeProvider } from '../setup/fake-provider.js';
 import { createHarness, signIn, type Harness } from '../setup/harness.js';
 import { fakeEvents } from '../setup/mail-events.js';
-import { countersAndTruth, databaseRow } from '../setup/mail.js';
+import { countersAndTruth, databaseRow, deliver } from '../setup/mail.js';
 import { Proxy } from '../setup/proxy.js';
 import { linkOf, press } from '../setup/public.js';
 import { addPeople, audienceOf, edition, stagedOf } from '../setup/sendings.js';
@@ -329,6 +330,218 @@ describe('the linked analytics database', () => {
     });
   });
 
+  describe('while the event store does not answer', () => {
+    /** The insert of a copy waits here, as in a store that hangs, until it is let go. */
+    let letGo = (): void => undefined;
+    const hanging = () => {
+      const real = h.ctx.eventStore!.insert.bind(h.ctx.eventStore!);
+      let [arrived, open] = [() => undefined as void, () => undefined as void];
+      const reached = new Promise<void>((resolve) => (arrived = resolve));
+      const gate = new Promise<void>((resolve) => (open = resolve));
+      vi.spyOn(h.ctx.eventStore!, 'insert').mockImplementation(async (table, rows, options) => {
+        if (table === 'events_ingest') {
+          arrived();
+          await gate;
+        }
+        return real(table, rows, options);
+      });
+      letGo = open;
+      return { reached, open: () => (vi.restoreAllMocks(), open()) };
+    };
+    /** What is stored, and its answer lost. */
+    const lost = () => {
+      const real = h.ctx.eventStore!.insert.bind(h.ctx.eventStore!);
+      vi.spyOn(h.ctx.eventStore!, 'insert').mockImplementationOnce(async (...given) => {
+        await real(...given);
+        throw new Error('socket hang up');
+      });
+    };
+    const before = analyticsIngestTimings.failedKeyBlockMs;
+    beforeEach(() => void (analyticsIngestTimings.failedKeyBlockMs = 30));
+    afterEach(() => {
+      letGo();
+      analyticsIngestTimings.failedKeyBlockMs = before;
+      vi.restoreAllMocks();
+    });
+    const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    const atOnce = async (what: string, act: Promise<unknown>) => expect(await Promise.race([act.then(() => 'done'), pause(3_000).then(() => `${what} waits`)])).toBe('done');
+    const erase = async (user: string) => {
+      const answer = await asAdmin(h, 'POST', `/v1/projects/${c.projectId}/erasures`, { kind: 'user', id: user, confirm: user, databases: [c.id, usage.id] });
+      expect(answer.statusCode, answer.body).toBe(200);
+    };
+    /** Passes of the worker until nothing is to be erased any more. */
+    const erased = async () => {
+      for (let n = 0; n < 60 && (await h.ctx.db.$count(analyticsPendingErasures, isNull(analyticsPendingErasures.deletedAt))) > 0; n += 1) {
+        await runAnalyticsErasures(h.ctx);
+        await pause(100);
+      }
+    };
+    const users = async (name?: string) => [...new Set((await there()).filter((row) => name === undefined || row.name === name).map(({ user_id: user }) => user))].toSorted();
+
+    it('a one-click POST, a withdrawal, a hard bounce and an erasure finish at once, and nothing of who left remains', async () => {
+      const [, bob] = (await people(5)) as string[];
+      await link();
+      const id = await send();
+      for (const n of [1, 2, 4]) await click(n);
+      await rest();
+      // Another is in the queue for everybody.
+      const { id: next } = await c.write({ capExempt: true });
+      await c.ok('POST', `/sendings/${next}/send`, { confirmRecipientCount: 5 });
+      await drainSendings(h.ctx);
+      const store = hanging();
+      const copying = copy();
+      await store.reached;
+      const messageOf = async (address: string) => (await stagedOf(h.ctx, id)).find((one) => one.address === address)!.id;
+      const leave = await linkOf(h.ctx, await databaseRow(h.ctx, c.id), 'unsubscribe', 'p1@example.com', { listId: c.listId, sendingId: id, messageId: await messageOf('p1@example.com') });
+      await atOnce('the one-click POST', press(h.app, leave, { 'List-Unsubscribe': 'One-Click' }));
+      await atOnce('the withdrawal', withdraw(bob!));
+      await atOnce('the bounce', provider.happens(provider.event('bounced', await messageOf('p3@example.com'), { bounceClass: 'hard', diagnostic: '550 5.1.1 No such user' })));
+      await atOnce('the erasure', erase('u4'));
+      await atOnce('the queue', deliver(h.ctx));
+      const left = await stagedOf(h.ctx, next);
+      expect(left.filter(({ state }) => state === 'accepted').map(({ address }) => address).toSorted()).toEqual(['p2@example.com', 'p5@example.com']);
+      expect(left.filter(({ state }) => state === 'skipped')).toHaveLength(3);
+      store.open();
+      await copying;
+      await copy();
+      await erased();
+      await removed();
+      expect(await users()).toEqual(['u1', 'u2', 'u3', 'u5']);
+      expect(await users('email_clicked')).toEqual(['u1']);
+      expect([await waiting(), await h.ctx.db.$count(emailAnalyticsCopies)]).toEqual([0, 0]);
+    }, 30_000);
+
+    it('holds no connection of the pool while it asks', async () => {
+      await people(1);
+      await link();
+      await send();
+      const store = hanging();
+      const copying = copy();
+      await store.reached;
+      const { rows } = await h.ctx.db.execute<{ n: number }>(sql`select count(*)::int as n from pg_stat_activity where datname = current_database() and state like 'idle in transaction%'`);
+      store.open();
+      await copying;
+      expect(rows[0]!.n).toBe(0);
+    });
+
+    it('an answer that was lost is asked for again as it was, whatever became of the user ID, and nobody erased comes back', async () => {
+      const [ada, bob] = (await people(3)) as string[];
+      await link();
+      await send();
+      lost();
+      await copy();
+      expect([await waiting(), await h.ctx.db.$count(emailAnalyticsCopies)]).toEqual([3, 3]);
+      await erase('u1');
+      await c.ok('PATCH', `/contacts/${bob}`, { userId: 'somebody' });
+      await pause(50);
+      await copy();
+      await erased();
+      expect((await there()).map(({ user_id: user }) => user).toSorted()).toEqual(['u2', 'u3']);
+      expect(ada).toBeDefined();
+      // What was sent for the erased may still arrive, and is looked for once more when it no longer can.
+      expect(await h.ctx.db.$count(emailAnalyticsCopies)).toBe(1);
+      await h.ctx.db.execute(sql`update email_analytics_copies set asked_at = now() - interval '1 hour'`);
+      await copy();
+      expect([await h.ctx.db.$count(emailAnalyticsCopies), await h.ctx.db.$count(analyticsPendingErasures, isNull(analyticsPendingErasures.deletedAt))]).toEqual([0, 1]);
+    }, 30_000);
+
+    it('a removal of clicks outlives the batch that was on its way, of one person or of the link', async () => {
+      const [ada] = (await people(2)) as string[];
+      await link();
+      await send();
+      for (const n of [1, 2]) await click(n);
+      await rest();
+      const store = hanging();
+      const copying = copy();
+      await store.reached;
+      await withdraw(ada!);
+      await link(null);
+      // Nothing is there yet, at a first look and past every waiting time.
+      await forgetCopiedClicks(h.ctx, later(0));
+      await forgetCopiedClicks(h.ctx, later(21));
+      expect(await h.ctx.db.$count(emailClickRemovals)).toBeGreaterThan(0);
+      store.open();
+      await copying;
+      expect((await named('email_clicked')).length).toBe(2);
+      await removed();
+      expect(await named('email_clicked')).toEqual([]);
+      expect(await h.ctx.db.$count(emailAnalyticsCopies)).toBe(0);
+    }, 30_000);
+
+    it('nor is it over at the first look, when an insert that was given up may still land', async () => {
+      await people(1);
+      await link();
+      await send();
+      await click(1);
+      await rest();
+      const real = h.ctx.eventStore!.insert.bind(h.ctx.eventStore!);
+      let land = async (): Promise<void> => undefined;
+      vi.spyOn(h.ctx.eventStore!, 'insert').mockImplementationOnce(async (...given) => {
+        land = () => real(...given);
+        throw new Error('Timeout error.');
+      });
+      await copy();
+      vi.restoreAllMocks();
+      await link(null);
+      await copy();
+      await forgetCopiedClicks(h.ctx, later(0));
+      expect(await h.ctx.db.$count(emailClickRemovals)).toBe(1);
+      await land();
+      expect((await named('email_clicked')).length).toBe(1);
+      await removed(1);
+      expect(await named('email_clicked')).toEqual([]);
+    });
+
+    it('stopped in the middle of a copy, sending goes on, and the copy catches up', async () => {
+      await people(3);
+      await link();
+      const id = await send();
+      const real = h.ctx.eventStore!.insert.bind(h.ctx.eventStore!);
+      vi.spyOn(h.ctx.eventStore!, 'insert').mockImplementationOnce(async (...given) => {
+        await proxy.cut();
+        return real(...given);
+      });
+      await copy();
+      const second = await send({ capExempt: true });
+      expect((await c.read(second)).state).toBe('sent');
+      await provider.happens(...(await stagedOf(h.ctx, id)).map((one) => provider.event('delivered', one.id)));
+      expect(await waiting()).toBe(9);
+      await proxy.open();
+      await pause(50);
+      for (let n = 0; n < 3; n += 1) await copy();
+      expect([(await there()).length, await waiting(), await h.ctx.db.$count(emailAnalyticsCopies)]).toEqual([9, 0, 0]);
+    });
+
+    it('is said once by the pass that deletes clicks, and one analytics database that fails stops no other', async () => {
+      await people(1);
+      await link();
+      await send();
+      await click(1);
+      await rest();
+      await copy();
+      const other = await analytics(c.projectId, 'Broken');
+      await h.ctx.db.execute(sql`insert into email_click_removals (email_database_id, analytics_database_key) values ('eml_x', ${other.key})`);
+      await h.ctx.db.execute(sql`insert into analytics_event_names (database_key, name) values (${other.key}, 'email_clicked')`);
+      await link(null);
+      const [warn, error] = [vi.spyOn(h.ctx.log, 'warn'), vi.spyOn(h.ctx.log, 'error')];
+      await proxy.cut();
+      for (let n = 0; n < 3; n += 1) await forgetCopiedClicks(h.ctx, later(1));
+      expect([warn.mock.calls.length, error.mock.calls.length]).toEqual([1, 0]);
+      await proxy.open();
+      const real = h.ctx.eventStore!.query.bind(h.ctx.eventStore!);
+      vi.spyOn(h.ctx.eventStore!, 'query').mockImplementation(async (text, params, ...rest) => {
+        if (Object.values(params ?? {}).includes(other.key)) throw new Error('Code: 47. Unknown column');
+        return real(text, params, ...rest) as never;
+      });
+      for (let n = 0; n < 60 && (await h.ctx.db.$count(emailClickRemovals)) > 1; n += 1) {
+        await forgetCopiedClicks(h.ctx, later(1));
+        await pause(100);
+      }
+      expect(await h.ctx.db.select({ key: emailClickRemovals.analyticsDatabaseKey }).from(emailClickRemovals)).toEqual([{ key: other.key }]);
+      expect(await named('email_clicked')).toEqual([]);
+    }, 30_000);
+  });
+
   it('`email_sent` from an SDK is refused in a linked database and accepted in another', async () => {
     expect(await product('email_sent', 'u1')).toMatchObject({ accepted: 1, rejected: [] });
     await link();
@@ -397,7 +610,7 @@ describe('the linked analytics database', () => {
       // What waited was for the first.
       await copy();
       expect([await waiting(), await there(another.key)]).toEqual([2, []]);
-      await removed(0);
+      await removed(1);
       expect((await named('email_clicked')).map(({ credential_id: from }) => from)).toEqual(['eml_other']);
       expect(await waiting()).toBe(0);
     });
@@ -580,6 +793,25 @@ describe('the linked analytics database', () => {
       const { test } = await c.read(id);
       expect(test).toMatchObject({ winner: 'b', winnerBy: 'rule' });
       expect(test.goal.a.of + test.goal.b.of).toBe(120);
+    }, 30_000);
+
+    it('a rule whose link is gone says that a person must choose', async () => {
+      await people(200);
+      await link();
+      const id = await launch({ test: { what: 'subject', b: { subjects: { en: 'Other' } }, sharePercent: 60, splitPercent: 50, choose: { by: 'goal', afterHours: 2 } } });
+      await c.heard(id);
+      const says = async () => (await c.read(id)).test;
+      expect((await says()).note).toBeNull();
+      await link(null);
+      for (const act of [async () => undefined, () => refresh(), async () => void travel(3 * HOUR)]) {
+        await act();
+        expect((await says()).note).toMatch(/A person must choose/);
+      }
+      expect(await says()).toMatchObject({ waiting: true, winner: null, decidesAt: null });
+      await c.leave();
+      expect((await says()).winner).toBeNull();
+      await c.ok('POST', `/sendings/${id}/choose-variant`, { winner: 'b' });
+      expect((await says()).note).toBeNull();
     }, 30_000);
 
     it('takes one slot of the analytics queries, and never the one kept for people', async () => {

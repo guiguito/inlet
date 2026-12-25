@@ -592,7 +592,7 @@ describe('email databases', () => {
       await h.ctx.db.insert(notificationDeliveries).values({ feedbackDatabaseId: id });
       // The seed covers the schema: a table a later piece adds is added to `fillEmailDatabase`.
       const full = await emailRowCounts(h.ctx.db);
-      const unfilled = Object.keys(full).filter((table) => full[table]! <= before[table]! && !['email_database_removals', 'email_pending_erasures', 'email_click_removals'].includes(table));
+      const unfilled = Object.keys(full).filter((table) => full[table]! <= before[table]! && !['email_database_removals', 'email_pending_erasures', 'email_click_removals', 'email_analytics_copies'].includes(table));
       expect(unfilled).toEqual([]);
       const [{ key } = { key: 0 }] = await h.ctx.db.select({ key: emailDatabases.key }).from(emailDatabases).where(eq(emailDatabases.id, id));
 

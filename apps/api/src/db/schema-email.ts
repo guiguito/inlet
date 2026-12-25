@@ -276,6 +276,29 @@ export const emailClickRemovals = pgTable(
   (table) => [index('email_click_removals_created_idx').on(table.createdAt)],
 );
 
+/**
+ * EM-106, EM-107: the events of a batch that the analytics database is being asked to take, written before it is asked and deleted once its answer is. Whatever is here may be there. It is asked again as it was, under the same user ID,
+ * so that it is the same event. No foreign key: the answer may come after the email database or the contact has gone.
+ */
+export const emailAnalyticsCopies = pgTable(
+  'email_analytics_copies',
+  {
+    emailDatabaseId: text('email_database_id').notNull(),
+    recordedAt: timestamp('recorded_at', { withTimezone: true }).notNull(),
+    eventId: uuid('event_id').notNull(),
+    analyticsDatabaseKey: integer('analytics_database_key').notNull(),
+    userId: text('user_id').notNull(),
+    /** Of the first time it was asked, and the last. */
+    begunAt: timestamp('begun_at', { withTimezone: true }).notNull().defaultNow(),
+    askedAt: timestamp('asked_at', { withTimezone: true }).notNull().defaultNow(),
+    /** The user ID was erased from that analytics database meanwhile: what arrives is erased too. */
+    erased: boolean('erased').notNull().default(false),
+    /** A pending erasure was written for it already. The last one follows once nothing can arrive any more. */
+    covered: boolean('covered').notNull().default(false),
+  },
+  (table) => [primaryKey({ columns: [table.emailDatabaseId, table.recordedAt, table.eventId] })],
+);
+
 /** EM-106: the events that the linked analytics database refused for good, by why, since it was linked. */
 export const emailAnalyticsRefusals = pgTable(
   'email_analytics_refusals',

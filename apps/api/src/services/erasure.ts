@@ -12,6 +12,7 @@ import {
   crashGroups,
   crashGroupUsers,
   crashReports,
+  emailAnalyticsCopies,
   emailDatabases,
   erasures,
   feedbackDatabases,
@@ -366,8 +367,10 @@ export async function eraseIdentity(ctx: AppContext, principal: Principal, proje
       }
     }
     for (const plan of plans) results.push({ type: 'email', id: plan.database.id, name: plan.database.name, status: 'erased', deleted: await eraseFromEmail(ctx, tx, principal, plan) });
-    // EM-106: a copy of email events that was on its way held the contact until the analytics database had answered. It is over now, and none follows: the
-    // erasure begins after what it brought.
+    // EM-106: none of the contacts is there any more, so no copy of their email events begins. Those of a batch that is on its way are marked, and what it brings
+    // is erased as it comes (`copyToAnalytics`). The erasure begins after what one that is over brought.
+    const keys = touched.map(({ key }) => key);
+    if (keys.length > 0 && subject.kind === 'user') await tx.update(emailAnalyticsCopies).set({ erased: true }).where(and(inArray(emailAnalyticsCopies.analyticsDatabaseKey, keys), eq(emailAnalyticsCopies.userId, subject.id)));
     if (plans.length > 0) await tx.update(analyticsPendingErasures).set({ createdAt: new Date(rowsReceivedTime(Date.now())) }).where(eq(analyticsPendingErasures.erasureId, record!.id));
     // AN-185: counts per database, never the ID; a deferred database has none to give.
     await tx

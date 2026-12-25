@@ -1,9 +1,9 @@
 import { isNull, sql } from 'drizzle-orm';
 import { completeLanguages, type SendingDraft, type SendingState } from '@inlet/shared/email';
 import type { Db } from '../../db/index.js';
-import { emailSendings } from '../../db/schema.js';
+import { emailSendings, type EmailDatabaseRow } from '../../db/schema.js';
 import { variantsOf } from './content.js';
-import { comparedShares, goalReadSince, readGoal, type ComparedShares, type GoalFigures, type Group } from './goals.js';
+import { comparedShares, goalReadSince, readGoal, stillLinked, type ComparedShares, type GoalFigures, type Group } from './goals.js';
 import { sumCounters } from './reports.js';
 import { heardEnough, mayContinue, newsOf } from './sending-guard.js';
 import { maySend, moveSending, type SendingRow } from './sending-states.js';
@@ -98,16 +98,18 @@ export async function setWinner(tx: Db, sending: SendingRow, { winner, by }: Win
 }
 
 /** On the page of a sending: null without a test, and until people are drawn. */
-export async function testOf(db: Db, sending: SendingRow, next: NextWave | null, goal: GoalFigures | null) {
+export async function testOf(db: Db, database: EmailDatabaseRow, sending: SendingRow, next: NextWave | null, goal: GoalFigures | null) {
   const { version, audienceSize, testSize: size, winner, winnerBy, winnerAt } = sending;
   if (!version?.test || audienceSize === null) return null;
   const waiting = next?.waits ?? false;
-  const decides = waiting && ruleOf(sending) ? ((await decidesAt(db, sending, next!))?.at ?? null) : null;
+  // EM-627: its goal is read no more, so its rule never decides.
+  const never = waiting && ruleOf(sending)?.by === 'goal' && version.goal?.source === 'analytics' && (sending.goalFigures !== null || !stillLinked(sending, database));
+  const decides = waiting && !never && ruleOf(sending) ? ((await decidesAt(db, sending, next!))?.at ?? null) : null;
   const unread = decides !== null && decides <= new Date() && ruleOf(sending)!.by === 'goal' && !goalReadSince(sending, decides);
   return {
     size, waiting, winner, winnerBy, winnerAt,
     decidesAt: decides,
-    note: winnerBy === 'unclear' ? 'Not enough people to tell the versions apart, so version A leaves.' : unread ? 'The time of the rule has come, and it waits for the figures of the goal, which the event store has. A person may choose meanwhile.' : null,
+    note: winnerBy === 'unclear' ? 'Not enough people to tell the versions apart, so version A leaves.' : never ? 'The rule reads a goal of an analytics database that is not linked any more, so it cannot decide. A person must choose.' : unread ? 'The time of the rule has come, and it waits for the figures of the goal, which the event store has. A person may choose meanwhile.' : null,
     ...(await testFigures(db, sending, goal)),
   };
 }
