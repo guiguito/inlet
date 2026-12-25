@@ -75,6 +75,7 @@ const holdSchema = z.object({
       stagedBefore: z.object({ transactional: z.int(), service: z.int(), marketing: z.int() }).describe('Messages that waited when the backup was taken. They may have left since.'),
       inDoubt: z.int().describe('Messages whose outcome was awaited. They stay `unknown`, and none is repeated.'),
       acceptedSince: z.int().describe('Messages accepted under the hold: they leave at the release.'),
+      sendings: z.int().describe('Issues and campaigns that wait, after the release, for a person to say whether each had left: `POST /sendings/{sendingId}/confirm` with `hadLeft`.'),
       webhooks: z.int().describe('Outbound webhooks that leave at the release, under the IDs they had: a receiver that has one already drops it.'),
     })
     .nullable(),

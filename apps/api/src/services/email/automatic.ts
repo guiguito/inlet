@@ -1,5 +1,4 @@
 import { and, eq, inArray, sql, type SQL } from 'drizzle-orm';
-import type { HeldDetails } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
 import { emailDatabases, emailIncidents, emailKeyReach, emailLists, emailMessages, emailSendings, type EmailDatabaseRow } from '../../db/schema.js';
@@ -11,7 +10,8 @@ import { effectiveEmailKeyLimits, lockEmailDatabase } from './databases.js';
 import { nudgeDelivery } from './delivery.js';
 import { automaticHeld, forgetIncidents } from './notices.js';
 import { assertRecipientCount } from './sending-to-many.js';
-import { maySend, moveSending } from './sending-states.js';
+import { sendingMoved } from './sending-notices.js';
+import { heldFrom, maySend, moveSending } from './sending-states.js';
 import { cancelation, changeMessages, lockMessages, writeMessages } from './states.js';
 import { confirmationsReleased } from './subscriptions-confirmation.js';
 import { readCursor, readRefusal, refusalSql, writeCursor } from './suppressions.js';
@@ -234,13 +234,9 @@ export async function holdForKeySending(tx: Db, databaseId: string, principal: P
     .for('no key update');
   for (const sending of sendings) {
     if (sending.state === 'held' && !maySend(sending)) continue;
-    const details: HeldDetails = {
-      ...(sending.heldReason === 'events_missing' ? { ...sending.heldDetails, eventsMissing: true } : {}),
-      ...(sending.heldReason === 'wave_held' || sending.pausedFigures?.waveHeld ? { waveHeld: true } : {}),
-      ...(sending.pausedBy === 'guard' ? { guard: true } : {}),
-    };
-    await moveSending(tx, sending.id, [sending.state], { state: 'held', heldReason: 'key_sending_off', heldAt: new Date(), heldDetails: details });
-    await recordEmailActivity(tx, { databaseId, kind: 'sending_held', principal, subjectId: sending.id, details: { reason: 'key_sending_off', ...details } });
+    const details = heldFrom(sending);
+    const held = await moveSending(tx, sending.id, [sending.state], { state: 'held', heldReason: 'key_sending_off', heldAt: new Date(), heldDetails: details });
+    await sendingMoved(tx, held!, { kind: 'sending_held', principal, details: { reason: 'key_sending_off', ...details } });
   }
 
   const { rows } = await tx.execute<{ id: string }>(sql`select id from email_messages where state = 'queued' and email_database_id = ${databaseId} and priority = 3 and sending_kind = 'welcome' and caused_by_credential_id is not null order by id`);

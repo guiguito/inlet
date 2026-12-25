@@ -5,12 +5,15 @@ import type { Db } from '../../db/index.js';
 import { emailDatabases, emailNewsletters, type EmailDatabaseRow } from '../../db/schema.js';
 import { apiError } from '../../lib/errors.js';
 import type { Principal } from '../access.js';
-import { recordEmailActivity, type EmailActivityKind } from './activity.js';
+import type { EmailActivityKind } from './activity.js';
 import { stillThere } from './audience.js';
 import { cappedSql } from './cap.js';
 import { lockEmailDatabase } from './databases.js';
 import { releasedMore } from './delivery.js';
+import { isHeld } from './hold.js';
 import { preflightSending, type SendingPreflight } from './preflight.js';
+import { isRestored, putBack, recordAsLeft, untriedSql } from './restored-sendings.js';
+import { sendingMoved } from './sending-notices.js';
 import { backToDraft, clearDraw, findSending, freezeSending, goesOnHeld, listNames, moveSending, startedBy, startedByKey, stateConflict, versionOf, withNewsletter, wordOf, type SendingRow } from './sending-states.js';
 import { assertMaySend, assertMaySendToMany, assertRecipientCount, SENDINGS_PAGE } from './sending-to-many.js';
 import { nudgeSendings } from './sending-runner.js';
@@ -40,18 +43,23 @@ type Rules = {
   sends?: { promotesNothing?: boolean | undefined };
   /** EM-151, EM-440: what is checked and counted: the draft, the version that was frozen, or whichever of the two its state says. */
   confirms?: { input: Confirmed; of: (sending: SendingRow) => Counted; /** When it is to leave, unless its schedule says so (`leavesAt`). */ at?: Date };
+  /** What ends a hold says, of one that was restored from a backup, whether it had left. */
+  ends?: { hadLeft: boolean | undefined };
   /** Null when what it does records its own. */
   activity: EmailActivityKind | null;
 };
+/** Section 11: of an issue or a campaign that a backup brought back. */
+export type Restored = { hadLeft?: boolean | undefined };
 type Changed = { row: SendingRow | null; details?: Record<string, unknown> };
 
 async function act(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, id: string, rules: Rules, change: (tx: Db, sending: SendingRow, recipients: number) => Promise<Changed>): Promise<SendingRow> {
-  const { what: [verb, passive], from, sends, confirms, activity } = rules;
+  const { what: [verb, passive], from, sends, confirms, ends, activity } = rules;
   const seen = await findSending(ctx.db, database.id, id);
   const what = `${verb} this ${wordOf(seen)}`;
   if (sends) await assertMaySend(ctx, database, principal, seen, what, sends.promotesNothing);
   if (activity !== 'sending_stopped') assertPersonEnds(principal, seen, what);
   if (!from.includes(seen.state)) throw stateConflict(seen, passive);
+  if (ends) assertAnswered(ctx, database, seen, ends.hadLeft);
   // What an issue takes from its newsletter, and the name of a list, are no part of the revision.
   const takes = async (db: Db, sending: SendingRow) => {
     const draft = await withNewsletter(db, sending, sending.draft);
@@ -59,6 +67,8 @@ async function act(ctx: AppContext, database: EmailDatabaseRow, principal: Princ
   };
   const taken = confirms ? await takes(ctx.db, seen) : null;
   const recipients = confirms ? await confirmed(ctx, database, seen, confirms) : 0;
+  // While it is still held, so that whatever stops this between two batches leaves it where it was.
+  if (isRestored(seen) && ends) await (ends.hadLeft ? recordAsLeft : putBack)(ctx, seen);
   const row = await ctx.db.transaction(async (tx) => {
     await lockEmailDatabase(tx, database.id, 'no key update');
     const [now] = await tx.select().from(emailDatabases).where(eq(emailDatabases.id, database.id));
@@ -67,6 +77,7 @@ async function act(ctx: AppContext, database: EmailDatabaseRow, principal: Princ
     const sending = await findSending(tx, database.id, id, true);
     if (activity !== 'sending_stopped') assertPersonEnds(principal, sending, what);
     if (!from.includes(sending.state)) throw stateConflict(sending, passive);
+    if (ends) assertAnswered(ctx, now!, sending, ends.hadLeft);
     // What was checked and counted is what is sent.
     if (confirms && sending.revision !== seen.revision) throw staleRevision(sending, seen.revision);
     if (confirms && (['state', 'versionRevision', 'contentVersionId', 'audienceSize'] as const).some((field) => sending[field] !== seen[field])) {
@@ -75,7 +86,7 @@ async function act(ctx: AppContext, database: EmailDatabaseRow, principal: Princ
     if (taken && !same(await takes(tx, sending), taken)) throw apiError('sending_state_conflict', `Somebody changed ${sending.kind === 'issue' ? 'the newsletter' : 'the list'} of this ${wordOf(sending)} meanwhile. Look at it again.`);
     const { row: moved, details } = await change(tx, sending, recipients);
     if (!moved) throw stateConflict(await findSending(tx, database.id, id), passive);
-    if (activity) await recordEmailActivity(tx, { databaseId: database.id, kind: activity, principal, subjectId: id, ...(details ? { details } : {}) });
+    await sendingMoved(tx, moved, activity && { kind: activity, principal, ...(details ? { details } : {}) }, principal);
     return moved;
   });
   nudgeSendings(ctx);
@@ -95,13 +106,24 @@ async function confirmed(ctx: AppContext, database: EmailDatabaseRow, sending: S
   return recipients;
 }
 
-/** One that was held before its time goes back to it (`confirmHeld`). */
-const heldEarly = ({ state, scheduledAt, audienceSize }: SendingRow): boolean => state === 'held' && audienceSize === null && scheduledAt !== null && scheduledAt.getTime() > Date.now();
+/** One that was held before its time goes back to it (`confirmHeld`), and is drawn then, whoever was drawn meanwhile for an answer that was taken back. */
+const heldEarly = ({ state, scheduledAt, releasedPlace }: SendingRow): boolean => state === 'held' && releasedPlace === 0 && scheduledAt !== null && scheduledAt.getTime() > Date.now();
 const leavesAt = (sending: SendingRow): Date | null => (sending.state === 'scheduled' || heldEarly(sending) ? sending.scheduledAt : null);
 
 /** EM-153: what was held because key sending was turned off goes on when a person says so, even once it is on again. A draft made of it could be sent, so that is an end as well; stopping it is not. */
 function assertPersonEnds(principal: Principal, sending: SendingRow, what: string): void {
+  if (principal.kind === 'credential' && isRestored(sending)) throw apiError('insufficient_scope', `A key cannot ${what}: this email database was restored from a backup, and only a signed-in person says whether it had left.`);
   if (principal.kind === 'credential' && sending.state === 'held' && sending.heldReason === 'key_sending_off') throw apiError('insufficient_scope', `A key cannot ${what}: it was held because key sending was turned off, and only a signed-in person lets it go on.`);
+}
+
+/** Section 11: nothing here knows whether it left after the backup, so nobody lets it go on, or makes a draft of it, without saying it. */
+function assertAnswered(ctx: AppContext, database: EmailDatabaseRow, sending: SendingRow, hadLeft: boolean | undefined): void {
+  if (!isRestored(sending)) {
+    if (hadLeft !== undefined) throw apiError('validation_failed', `This ${wordOf(sending)} was not brought back by a backup, so nobody has to say whether it had left.`, [{ path: 'hadLeft', code: 'invalid', message: 'Leave it out.' }]);
+    return;
+  }
+  if (isHeld(ctx, database)) throw stateConflict(sending, 'go on: this email database was restored from a backup. Release it first');
+  if (hadLeft === undefined) throw apiError('confirmation_mismatch', `This ${wordOf(sending)} was brought back by a backup, and may have left since. Look at the inbox of a reader, or at what your mail provider sent, and repeat the request with \`hadLeft\`: false lets it go on, and true ends it.`, [{ path: 'hadLeft', code: 'required', message: 'Say true or false.' }]);
 }
 
 /** EM-440 of what is written, or of the version that waits, with the number that confirming it asks for: of who may receive it when it leaves. */
@@ -122,7 +144,7 @@ export async function stillToReceive(db: Db, database: EmailDatabaseRow, sending
   const over = cappedSql(database, versionOf(sending), sql`a.contact_id`, new Date(), sql`m.id`);
   const { rows } = await db.execute<{ n: number }>(sql`
     select count(*)::int as n from email_audience a left join email_messages m on m.sending_id = a.sending_id and m.contact_id = a.contact_id and m.sending_kind in ('issue', 'campaign')
-    where a.sending_id = ${sending.id} and not a.held_out and not a.capped and ${stillThere(sql`a.contact_id`)} and (a.place > ${sending.stagedPlace} or m.state in ('pending', 'queued')) and not ${over}`);
+    where a.sending_id = ${sending.id} and not a.held_out and not a.capped and ${stillThere(sql`a.contact_id`)} and (a.place > ${sending.stagedPlace} or m.state in ('pending', 'queued') or ${untriedSql}) and not ${over}`);
   return rows[0]!.n;
 }
 
@@ -137,7 +159,7 @@ export const sendNow = (ctx: AppContext, database: EmailDatabaseRow, principal: 
  * EM-151, EM-471: at the time those clocks show. A draft is frozen as it is; one that is scheduled already, or held before anything left, is moved with the
  * version it has, and the changes beside it stay there (EM-472).
  */
-export async function schedule(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, id: string, input: Confirmed & { local: string; timezone?: string | undefined }): Promise<SendingRow> {
+export async function schedule(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, id: string, input: Confirmed & Restored & { local: string; timezone?: string | undefined }): Promise<SendingRow> {
   const { newsletterId } = await findSending(ctx.db, database.id, id);
   const [newsletter] = newsletterId === null ? [] : await ctx.db.select({ timezone: emailNewsletters.timezone }).from(emailNewsletters).where(eq(emailNewsletters.id, newsletterId));
   const timezone = canonicalTimezone(input.timezone ?? newsletter?.timezone ?? database.timezone);
@@ -146,7 +168,7 @@ export async function schedule(ctx: AppContext, database: EmailDatabaseRow, prin
   if (newsletter && timezone !== newsletter.timezone) throw apiError('validation_failed', `An issue leaves by the clocks of its newsletter, ${newsletter.timezone}. Give the time there, or change the timezone of the newsletter.`, [{ path: 'timezone', code: 'invalid', message: `Leave it out, or give ${newsletter.timezone}.` }]);
   const { at } = instantOf(input.local, timezone);
   if (at.getTime() <= Date.now()) throw apiError('validation_failed', `${input.local.replace('T', ' ')} in ${timezone} has passed. Give a later time, or send it now.`, [{ path: 'local', code: 'invalid', message: 'Give a later time.' }]);
-  return act(ctx, database, principal, id, { what: ['schedule', 'be scheduled'], from: ['draft', 'scheduled', 'held'], sends: input, confirms: { input, at, of: ({ state }) => (state === 'draft' ? 'draft' : 'version') }, activity: 'sending_scheduled' }, async (tx, sending, recipients) => {
+  return act(ctx, database, principal, id, { what: ['schedule', 'be scheduled'], from: ['draft', 'scheduled', 'held'], sends: input, confirms: { input, at, of: ({ state }) => (state === 'draft' ? 'draft' : 'version') }, ends: { hadLeft: refuseLeft(input.hadLeft) }, activity: 'sending_scheduled' }, async (tx, sending, recipients) => {
     const frozen = sending.state === 'draft' ? await freezeSending(ctx, tx, database, sending) : sending.state === 'held' ? await clearDraw(tx, sending, 'be scheduled') : {};
     const row = await moveSending(tx, id, [sending.state], { ...frozen, state: 'scheduled', scheduledAt: at, scheduledLocal: input.local, scheduledTimezone: timezone, confirmedCount: recipients, ...startedBy(principal) });
     return { row, details: { at: at.toISOString(), recipients, moved: sending.state === 'scheduled' } };
@@ -154,8 +176,8 @@ export async function schedule(ctx: AppContext, database: EmailDatabaseRow, prin
 }
 
 /** EM-217, EM-472: a draft again, with what was typed. One that is held or failed too, while nothing of it has left. */
-export const unschedule = (ctx: AppContext, database: EmailDatabaseRow, principal: Principal, id: string): Promise<SendingRow> =>
-  act(ctx, database, principal, id, { what: ['unschedule', 'go back to being a draft'], from: ['scheduled', 'held', 'failed'], activity: 'sending_unscheduled' }, async (tx, sending) => ({ row: await backToDraft(tx, sending) }));
+export const unschedule = (ctx: AppContext, database: EmailDatabaseRow, principal: Principal, id: string, { hadLeft }: Restored = {}): Promise<SendingRow> =>
+  act(ctx, database, principal, id, { what: ['unschedule', 'go back to being a draft'], from: ['scheduled', 'held', 'failed'], ends: { hadLeft: refuseLeft(hadLeft) }, activity: 'sending_unscheduled' }, async (tx, sending) => ({ row: await backToDraft(tx, sending) }));
 
 /** EM-472, EM-453: what was typed since, with the brand and the sender of now, takes the place of the version that waits. Its time does not change, and one that is held stays so. */
 export const updateScheduled = (ctx: AppContext, database: EmailDatabaseRow, principal: Principal, id: string, input: Confirmed): Promise<SendingRow> =>
@@ -168,16 +190,30 @@ export const updateScheduled = (ctx: AppContext, database: EmailDatabaseRow, pri
  * EM-151, EM-217: a person has read why it is held, and it goes on: at once when it was held at its time. The number is of who would receive it now, or, once
  * they are drawn, of who has not been sent theirs. Without news of its messages, the guard then judges only what leaves afterwards. One held because key sending
  * was turned off goes back to what it was: scheduled, when its time has not come; or with its next wave on hold.
+ *
+ * Of one that a backup brought back, they say whether it had left. It had: nothing leaves, so no number is asked for, and it ends (`restored-sendings.ts`).
  */
-export const confirmHeld = (ctx: AppContext, database: EmailDatabaseRow, principal: Principal, id: string, input: Confirmed): Promise<SendingRow> =>
-  act(ctx, database, principal, id, { what: ['confirm', 'be confirmed'], from: ['held'], sends: input, confirms: { input, of: versionCounted }, activity: 'sending_confirmed' }, async (tx, sending, recipients) => {
-    const details = { reason: sending.heldReason, recipients };
-    if (heldEarly(sending)) return { row: await moveSending(tx, id, ['held'], { state: 'scheduled', confirmedCount: recipients, ...startedBy(principal) }), details };
+export const confirmHeld = (ctx: AppContext, database: EmailDatabaseRow, principal: Principal, id: string, { hadLeft, ...input }: Confirmed & Restored): Promise<SendingRow> =>
+  hadLeft === true ? hasGone(ctx, database, principal, id) :
+  act(ctx, database, principal, id, { what: ['confirm', 'be confirmed'], from: ['held'], sends: input, confirms: { input, of: versionCounted }, ends: { hadLeft }, activity: 'sending_confirmed' }, async (tx, sending, recipients) => {
+    const details = { reason: sending.heldReason, ...(hadLeft === undefined ? {} : { hadLeft }), recipients };
+    if (heldEarly(sending)) return { row: await moveSending(tx, id, ['held'], { ...(await clearDraw(tx, sending, 'wait for its time')), state: 'scheduled', confirmedCount: recipients, ...startedBy(principal) }), details };
     const row = await moveSending(tx, id, ['held'], {
       ...(await keepChanges(tx, sending)), state: 'sending', startedAt: sending.startedAt ?? new Date(), ...(sending.audienceSize === null ? { confirmedCount: recipients } : {}), ...(sending.heldReason === 'events_missing' || sending.heldDetails?.eventsMissing || sending.heldDetails?.guard ? { guardSince: new Date() } : {}), ...startedBy(principal),
     });
     return { row: row && sending.heldDetails?.waveHeld ? await moveSending(tx, id, ['sending'], WAVE_HELD()) : row, details };
   }).then(goesOn(ctx));
+
+const hasGone = (ctx: AppContext, database: EmailDatabaseRow, principal: Principal, id: string): Promise<SendingRow> =>
+  act(ctx, database, principal, id, { what: ['confirm', 'be confirmed'], from: ['held'], ends: { hadLeft: true }, activity: 'sending_confirmed' }, async (tx, sending) => {
+    const { rows } = await tx.execute<{ unknown: number }>(sql`select count(*)::int as unknown from email_messages where sending_id = ${id} and state = 'unknown'`);
+    return { row: await moveSending(tx, id, ['held'], { state: 'stopped' }), details: { reason: sending.heldReason, hadLeft: true, unknown: rows[0]!.unknown } };
+  });
+/** Of an act that makes it a draft, or sends it at another time. */
+function refuseLeft(hadLeft: boolean | undefined): boolean | undefined {
+  if (hadLeft === true) throw apiError('validation_failed', 'What had left is not sent at another time. Confirm it with `hadLeft: true`, which ends it.', [{ path: 'hadLeft', code: 'invalid', message: 'Confirm it instead.' }]);
+  return hadLeft;
+}
 
 /** EM-229, EM-604: no attempt begins once this has committed. With an end, it is also what makes it leave again (EM-150). */
 export async function pause(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, id: string, { until, promotesNothing }: { until?: Date | undefined; promotesNothing?: boolean | undefined } = {}): Promise<SendingRow> {

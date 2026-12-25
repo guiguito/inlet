@@ -8,7 +8,7 @@ import { actorOf } from '../config-databases.js';
 import { recordEmailActivity } from './activity.js';
 import { lockEmailDatabase } from './databases.js';
 import { releasedMore } from './delivery.js';
-import { RESTORED } from './hold.js';
+import { fromBackupSql } from './restored-sendings.js';
 import { findSending, hasLeft, moveSending, startedByKey, stateConflict, versionOf, wordOf, type SendingRow } from './sending-states.js';
 import { assertMaySend, assertMaySendToMany, assertRecipientCount, SENDINGS_PAGE } from './sending-to-many.js';
 import { nudgeSendings } from './sending-runner.js';
@@ -26,7 +26,7 @@ export type FollowUp = (typeof FOLLOW_UPS)[number];
 
 /** Section 11 of the hub, EM-093: only a person decides that what a backup brought back did not leave. */
 function assertMayRepeat(principal: Principal, restored: boolean): void {
-  if (restored && principal.kind === 'credential') throw apiError('insufficient_scope', 'Some of these messages were waiting when the backup was taken that this email database was restored from, and may have left since. Only a signed-in person can send them again.');
+  if (restored && principal.kind === 'credential') throw apiError('insufficient_scope', 'Some of these messages were here when the backup was taken that this email database was restored from, and may have left since. Only a signed-in person can send them again.');
 }
 
 /**
@@ -61,7 +61,7 @@ export async function followUp(ctx: AppContext, database: EmailDatabaseRow, prin
   // It would be sent whole, to those its follow-up reached as well.
   if (row.state === 'failed' && !(await hasLeft(ctx.db, id))) throw stateConflict(row, 'be followed up: it reached nobody. Make it a draft again');
   if (what === 'not_received') {
-    const { rows: [doubt] } = await ctx.db.execute<{ unknown: number; restored: boolean }>(sql`select count(*)::int as unknown, coalesce(bool_or(state_reason = ${RESTORED}), false) as restored from email_messages where sending_id = ${id} and state = 'unknown'`);
+    const { rows: [doubt] } = await ctx.db.execute<{ unknown: number; restored: boolean }>(sql`select (count(*) filter (where m.state = 'unknown'))::int as unknown, coalesce(bool_or(${fromBackupSql(database)}), false) as restored from email_messages m where m.sending_id = ${id} and m.state in ('failed', 'unknown')`);
     assertMayRepeat(principal, doubt!.restored);
     if (doubt!.unknown > 0 && !mayReceiveTwice) throw apiError('confirmation_mismatch', `Nobody knows whether ${doubt!.unknown.toLocaleString('en-US')} of these messages left, so some people may receive this twice. If that is acceptable, repeat the request with \`mayReceiveTwice: true\`.`, [{ path: 'mayReceiveTwice', code: 'required', message: 'Confirm with true.' }]);
   }
@@ -105,7 +105,7 @@ export async function retryFailures(ctx: AppContext, database: EmailDatabaseRow,
   if (!RETRIED_IN.includes(seen.state)) throw conflict(seen);
 
   const { rows } = await ctx.db.execute<{ id: string; state: string; at: string; gone: boolean; repeats: boolean; restored: boolean }>(sql`
-    select m.id, m.state, m.state_at::text as at, m.content_removed_at is not null or m.address is null as gone, m.state_reason is not distinct from ${RESTORED} as restored,
+    select m.id, m.state, m.state_at::text as at, m.content_removed_at is not null or m.address is null as gone, ${fromBackupSql(database)} as restored,
       m.state = 'unknown' and exists (select 1 from email_send_batches b where b.id = m.batch_id and b.resolve_at is not null and b.idempotency_key is not null) as repeats
     from email_messages m where m.sending_id = ${id} and m.state in ('failed', 'unknown') order by m.place`);
   const contentRemoved = rows.filter(({ gone }) => gone).length;

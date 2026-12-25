@@ -10,6 +10,8 @@ import { lockEmailDatabase } from './databases.js';
 import { releasedMore } from './delivery.js';
 import { releasedSql } from './hold.js';
 import { preflightSending } from './preflight.js';
+import { isRestored } from './restored-sendings.js';
+import { sendingMoved, tellEnd } from './sending-notices.js';
 import { crossed, guardOf, mayContinue, pauseOf } from './sending-guard.js';
 import { backToDraft, findSending, goesOnHeld, goesOnHeldSql, hasLeft, holdSending, maySend, moveSending, openSendingsSql, problemsOf, versionOf, type SendingRow } from './sending-states.js';
 import { keepChanges } from './sendings.js';
@@ -45,7 +47,7 @@ export const dueSendingsSql = (now: Date, hold = '') => {
   const at = sql`${now.toISOString()}::timestamptz`;
   return sql`
     select s.id from (select * from email_sendings where ${openSendingsSql}) s join email_databases d on d.id = s.email_database_id
-    where ${releasedSql(hold)} and (s.state in ('sending', 'stopped')
+    where ${releasedSql(hold)} and s.held_reason is distinct from 'restored_from_backup' and (s.state in ('sending', 'stopped')
       or (s.state = 'scheduled' and s.scheduled_at <= ${at})
       or (s.state = 'paused' and s.paused_by = 'person' and s.paused_until <= ${at})
       or (s.state = 'held' and s.held_at <= ${weekBefore(now).toISOString()}::timestamptz)
@@ -130,6 +132,8 @@ export class SendingRunner {
     const [found] = await ctx.db.select({ sending: emailSendings, database: emailDatabases }).from(emailSendings).innerJoin(emailDatabases, eq(emailDatabases.id, emailSendings.emailDatabaseId)).where(eq(emailSendings.id, id));
     if (!found) return false;
     const { sending } = found;
+    // Nothing of it moves until a person has said whether it had left, a week later neither.
+    if (isRestored(sending)) return false;
     const now = new Date();
     try {
       if (sending.state === 'scheduled') return sending.scheduledAt !== null && sending.scheduledAt <= now && (await this.start(found));
@@ -189,7 +193,7 @@ export class SendingRunner {
       const started = await moveSending(tx, sending.id, ['scheduled'], { state: 'sending', startedAt: new Date(), ...(await keepChanges(tx, held)) }, asRead(sending));
       // Rolled back with the copy.
       if (!started) throw new SendingChanged();
-      await recordEmailActivity(tx, { databaseId: database.id, kind: 'sending_sent', principal: null, subjectId: sending.id, details: { recipients: sending.confirmedCount, scheduled: true } });
+      await sendingMoved(tx, started, { kind: 'sending_sent', principal: null, details: { recipients: sending.confirmedCount, scheduled: true } });
     }).catch(ifChanged);
     return true;
   }
@@ -271,8 +275,8 @@ export class SendingRunner {
       // Resumed, it goes back to the hold a person had put it on.
       const figures = now.heldReason === 'wave_held' ? { ...found, waveHeld: true } : found;
       if (goesOnHeld(now)) await moveSending(tx, now.id, ['held'], { state: 'sending' });
-      await moveSending(tx, now.id, ['sending'], { state: 'paused', pausedBy: 'guard', pausedFigures: figures });
-      await recordEmailActivity(tx, { databaseId: database.id, kind: 'sending_paused', principal: null, subjectId: now.id, details: { by: 'guard', ...figures } });
+      const paused = await moveSending(tx, now.id, ['sending'], { state: 'paused', pausedBy: 'guard', pausedFigures: figures });
+      await sendingMoved(tx, paused!, { kind: 'sending_paused', principal: null, details: { by: 'guard', ...figures } });
     });
     return true;
   }
@@ -340,7 +344,7 @@ export class SendingRunner {
     await this.ctx.db.transaction(async (tx) => {
       await lockEmailDatabase(tx, sending.emailDatabaseId);
       const resumed = await moveSending(tx, sending.id, ['paused'], { state: 'sending' }, and(eq(emailSendings.pausedBy, 'person'), lte(emailSendings.pausedUntil, now)));
-      if (resumed) await recordEmailActivity(tx, { databaseId: sending.emailDatabaseId, kind: 'sending_resumed', principal: null, subjectId: sending.id });
+      if (resumed) await sendingMoved(tx, resumed, { kind: 'sending_resumed', principal: null });
     });
     releasedMore(this.ctx);
     return true;
@@ -370,8 +374,8 @@ export class SendingRunner {
       const { open: goesOn, ...figures } = facts!;
       if (goesOn) return false;
       const state = figures.accepted > 0 ? 'sent' : figures.unknown > 0 ? 'stopped' : 'failed';
-      await moveSending(tx, id, ['sending'], { state, finishedAt: new Date() });
-      await recordEmailActivity(tx, { databaseId: emailDatabaseId, kind: state === 'failed' ? 'sending_failed' : 'sending_finished', principal: null, subjectId: id, details: { state, ...figures } });
+      const over = await moveSending(tx, id, ['sending'], { state, finishedAt: new Date() });
+      await sendingMoved(tx, over!, { kind: state === 'failed' ? 'sending_failed' : 'sending_finished', principal: null, details: { state, ...figures } });
       return true;
     });
   }
@@ -385,7 +389,9 @@ export class SendingRunner {
         (select id, false as attempted from email_messages where email_database_id = ${emailDatabaseId} and sending_id = ${id} and state = 'pending' limit ${BATCH})
         union all (select id, state = 'sending' and batch_id is not null from email_messages where sending_id = ${id} and state in ('queued', 'sending') and sending_kind in ('issue', 'campaign') order by 2 limit ${BATCH})`);
       if (rows.length === 0) {
-        await moveSending(tx, id, ['stopped'], { finishedAt: new Date() });
+        // Two workers may both find nothing left.
+        const over = await moveSending(tx, id, ['stopped'], { finishedAt: new Date() }, isNull(emailSendings.finishedAt));
+        if (over) await tellEnd(tx, over);
         return false;
       }
       const left = rows.filter(({ attempted }) => !attempted);
@@ -402,8 +408,8 @@ export class SendingRunner {
       await lockEmailDatabase(tx, sending.emailDatabaseId, 'no key update');
       const held = await findSending(tx, sending.emailDatabaseId, sending.id, true);
       if (held.state !== 'held' || held.heldAt?.getTime() !== sending.heldAt?.getTime() || (await hasLeft(tx, held.id))) return false;
-      await backToDraft(tx, held);
-      await recordEmailActivity(tx, { databaseId: held.emailDatabaseId, kind: 'sending_unscheduled', principal: null, subjectId: held.id, details: { heldDays: HELD_DAYS } });
+      const draft = await backToDraft(tx, held);
+      await sendingMoved(tx, draft!, { kind: 'sending_unscheduled', principal: null, details: { heldDays: HELD_DAYS } });
       return true;
     });
   }

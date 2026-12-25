@@ -37,8 +37,8 @@ const NEXT: Record<MessageState, readonly MessageState[]> = {
   // One that said nothing, once the message is known to have arrived.
   bounced: ['delivered'],
   failed: ['queued', 'delivered', 'bounced'],
-  // `sending`: a batch repeated under its key passes through `queued` in one statement (EM-224).
-  unknown: ['accepted', 'delivered', 'bounced', 'failed', 'queued', 'sending'],
+  // `sending`: a batch repeated under its key passes through `queued` in one statement (EM-224). `pending`: of a restored sending that a person says had not left (`restored-sendings.ts`).
+  unknown: ['accepted', 'delivered', 'bounced', 'failed', 'queued', 'sending', 'pending'],
   skipped: ['accepted', 'delivered', 'bounced'],
   canceled: ['accepted', 'delivered', 'bounced'],
 };

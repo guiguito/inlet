@@ -6,9 +6,9 @@ import { emailAudience, emailLists, emailNewsletters, emailSegments, emailSendin
 import { apiError } from '../../lib/errors.js';
 import type { Principal } from '../access.js';
 import { actorOf } from '../config-databases.js';
-import { recordEmailActivity } from './activity.js';
 import { audienceSql } from './audience.js';
 import { freezeContent, readIn, variantsOf, type FreezeInput } from './content.js';
+import { sendingMoved } from './sending-notices.js';
 import { forgetMessagesOf } from './states.js';
 
 /**
@@ -162,9 +162,16 @@ export const startedByKey = (principal: Principal): Partial<ReturnType<typeof st
 /** What Inlet itself found: nothing more is released until a person decides (EM-217). Null when it is no longer as it was read. The caller holds the database, which the activity refers to. */
 export async function holdSending(tx: Db, sending: SendingRow, reason: HeldReason, details: HeldDetails, where?: SQL): Promise<SendingRow | null> {
   const held = await moveSending(tx, sending.id, ['scheduled', 'sending'], { state: 'held', heldReason: reason, heldAt: new Date(), heldDetails: details }, where);
-  if (held) await recordEmailActivity(tx, { databaseId: held.emailDatabaseId, kind: 'sending_held', principal: null, subjectId: held.id, details: { reason, ...details } });
+  if (held) await sendingMoved(tx, held, { kind: 'sending_held', principal: null, details: { reason, ...details } });
   return held;
 }
+
+/** What to keep of one that is held whatever it was doing (EM-153, section 11): what it goes back to once somebody confirms it. */
+export const heldFrom = ({ heldReason, heldDetails, pausedBy, pausedFigures }: SendingRow): HeldDetails => ({
+  ...(heldReason === 'events_missing' ? { ...heldDetails, eventsMissing: true } : heldReason === 'key_sending_off' ? heldDetails : {}),
+  ...(heldReason === 'wave_held' || pausedFigures?.waveHeld ? { waveHeld: true } : {}),
+  ...(pausedBy === 'guard' ? { guard: true } : {}),
+});
 
 /** EM-217, EM-605: whether one of its messages left, or may have. By the contacts it reached too, which outlive its messages (EM-142): an event may have proved it late, of a sending that had failed. */
 export async function hasLeft(db: Db, sendingId: string): Promise<boolean> {

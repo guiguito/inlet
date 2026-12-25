@@ -115,6 +115,9 @@ const confirmedFields = {
   revision: z.int().min(0).optional().describe('The revision you read. Given, it is refused with `stale_revision` when somebody saved since.'),
 };
 
+const HAD_LEFT = 'Of one that is held as `restored_from_backup`, and then needed: whether it had left after the backup was taken, which only a signed-in person can say.';
+const hadLeft = z.boolean().optional().describe(`${HAD_LEFT} False lets it go on, and what a provider may have taken already is not sent again. With true, on \`/confirm\`, nothing leaves: it ends, and whoever it was for is recorded as \`unknown\`.`);
+
 const CHECKS = [...DELIVERY_CHECKS, ...CONTENT_CHECKS, 'audience'] as const;
 const count = z.record(z.string(), z.int());
 export const audienceCountSchema = z.object({
@@ -205,7 +208,7 @@ export function emailSendingRoutes(ctx: AppContext): FastifyPluginAsyncZod {
         schema: {
           tags, summary: 'Schedule, or move to another time',
           description: `EM-151, EM-471. ${TO_MANY} \`local\` is what the clocks of \`timezone\` show; \`schedule.at\` is the instant it leaves at. A draft is fixed as it is written now. One already scheduled, or held before anything left, is moved with the version it has. When more than a tenth, or ten people, have joined by then, it is held until somebody confirms the new number.`,
-          params, body: z.object({ local: localTimeSchema, timezone: z.string().min(1).max(100).optional().describe('Left out: that of the newsletter of an issue, which is the only one it takes, or of the email database.'), ...confirmedFields }), response: answers,
+          params, body: z.object({ local: localTimeSchema, timezone: z.string().min(1).max(100).optional().describe('Left out: that of the newsletter of an issue, which is the only one it takes, or of the email database.'), hadLeft, ...confirmedFields }), response: answers,
         },
       },
       async (request) => {
@@ -216,10 +219,10 @@ export function emailSendingRoutes(ctx: AppContext): FastifyPluginAsyncZod {
 
     app.delete(
       `${base}/schedule`,
-      { schema: { tags, summary: 'Back to a draft', description: 'EM-217, EM-472. Creator or Admin. One that is scheduled, held or failed, while none of its messages has left. What was written since it was scheduled is kept.', params, response: answers } },
+      { schema: { tags, summary: 'Back to a draft', description: 'EM-217, EM-472. Creator or Admin. One that is scheduled, held or failed, while none of its messages has left. What was written since it was scheduled is kept.', params, querystring: z.object({ hadLeft: z.enum(['true', 'false']).transform((text) => text === 'true').optional().describe(`${HAD_LEFT} Only \`false\`.`) }), response: answers } },
       async (request) => {
         const { principal, database } = await access(request);
-        return presentSending(ctx, database, await unschedule(ctx, database, principal, request.params.sendingId));
+        return presentSending(ctx, database, await unschedule(ctx, database, principal, request.params.sendingId, request.query));
       },
     );
 
@@ -234,7 +237,7 @@ export function emailSendingRoutes(ctx: AppContext): FastifyPluginAsyncZod {
 
     app.post(
       `${base}/confirm`,
-      { schema: { tags, summary: 'Let a held one go on', description: `EM-151, EM-217. ${TO_MANY} Held at its time, it leaves at once. The number is that of its version: ask pre-flight with \`of: "version"\`.`, params, body: z.object(confirmedFields), response: answers } },
+      { schema: { tags, summary: 'Let a held one go on', description: `EM-151, EM-217. ${TO_MANY} Held at its time, it leaves at once. The number is that of its version: ask pre-flight with \`of: "version"\`. One that a backup brought back needs \`hadLeft\`, by a signed-in person, once the email database is released.`, params, body: z.object({ hadLeft, ...confirmedFields }), response: answers } },
       async (request) => {
         const { principal, database } = await access(request);
         return presentSending(ctx, database, await confirmHeld(ctx, database, principal, request.params.sendingId, request.body));

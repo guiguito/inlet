@@ -66,6 +66,11 @@ export async function sumCounters<By extends string = never>(db: Db, where: SQL,
   // Without a group there is one row, of nulls when nothing matches.
   return rows.rows.map((row) => ({ ...row, ...Object.fromEntries(Object.keys(NO_FIGURES).map((name) => [name, row[name as Figure] ?? 0])) })) as (Record<By, string> & Counted)[];
 }
+/** Whatever an issue or a campaign did, over its whole life, through the test connection too. */
+export async function countsOf(db: Db, { id, emailDatabaseId }: { id: string; emailDatabaseId: string }): Promise<Counted & { skipped: number }> {
+  const [whole] = await sumCounters(db, sql`c.email_database_id = ${emailDatabaseId} and c.sending_id = ${id} and c.dimension = 'total'`);
+  return { ...whole!, skipped: SKIPS.reduce((sum, name) => sum + whole![name], 0) };
+}
 export const within = (databaseId: string, dimension: string, { from, to }: DayRange): SQL => sql`c.email_database_id = ${databaseId} and c.dimension = ${dimension} and c.day between ${from} and ${to}`;
 
 /** What a report is about, as a condition over the counters. */

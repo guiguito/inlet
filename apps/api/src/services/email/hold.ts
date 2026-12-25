@@ -8,6 +8,7 @@ import { recordEmailActivity } from './activity.js';
 import { lockEmailDatabase } from './databases.js';
 import { nudgeDelivery } from './delivery.js';
 import { isSimulated } from './provider-clients.js';
+import { holdRestored } from './restored-sendings.js';
 import { changeMessages } from './states.js';
 
 /**
@@ -19,7 +20,7 @@ import { changeMessages } from './states.js';
  * What was staged before the restore may have left, so the release makes it `unknown`, which only a person sends again (EM-226).
  * What was accepted since the restore waits, and leaves after it.
  *
- * Release 11 adds, in `releaseHold`: scheduled, running and paused sendings held as "restored from a backup"; Release 12: active flows paused.
+ * An issue or a campaign that could send by itself is held for a person, who says whether it had left (`restored-sendings.ts`). Release 12: active flows paused.
  */
 
 /** `state_reason` of a message that may have left after the backup. */
@@ -78,13 +79,14 @@ async function hold(tx: Db, id: string, label: string): Promise<void> {
     update email_imports set state = 'failed', finished_at = now(), lease_expires_at = null,
       error = 'This import was writing to people when the backup was taken, and may have written to more of them since. What it wrote stays. Upload the file again to go on.'
     where email_database_id = ${id} and state = 'running' and 'true' in (mapping ->> 'sendConfirmations', mapping ->> 'sendWelcome') returning id, actor_user_id, actor_credential_id`);
+  await holdRestored(tx, id);
   for (const one of stopped.rows) await recordEmailActivity(tx, { databaseId: id, kind: 'import_failed', principal: null, actor: { userId: one.actor_user_id, credentialId: one.actor_credential_id }, subjectId: one.id, details: { reason: RESTORED } });
 }
 
 // --- What a person reads before the release --------------------------------------------
 
 const HELD_NOTICE =
-  'This email database was restored from a backup, or its server was started as if it had been. Nothing is sent from it. What was waiting when the backup was taken may have left since, so releasing marks it as unknown and sends none of it: a person can send a transactional message again, one by one. What was accepted since the restart leaves at the release. People who unsubscribed or complained after the last activity in the backup are not known here as having left, and no provider keeps unsubscribes: if you have a list of them elsewhere, import it as suppressions first. Contacts erased since then are back: erase them again.';
+  'This email database was restored from a backup, or its server was started as if it had been. Nothing is sent from it. What was waiting when the backup was taken may have left since, so releasing marks it as unknown and sends none of it: a person can send a transactional message again, one by one. What was accepted since the restart leaves at the release. An issue or a campaign that was scheduled, under way, paused or held then sends nothing until a person says whether it had left. One that was still a draft may have been sent since: look at the inbox of a reader before you send it. People who unsubscribed or complained after the last activity in the backup are not known here as having left, and no provider keeps unsubscribes: if you have a list of them elsewhere, import it as suppressions first. Contacts erased since then are back: erase them again.';
 
 export type HoldList = { connectionId: string; name: string; state: 'reading' | 'read' | 'failed'; readAt: Date | null; problem: string | null };
 
@@ -106,18 +108,19 @@ export async function readHold(ctx: AppContext, database: EmailDatabaseRow) {
   if (!held) return { held, label, since: null, lastActivityAt: null, optOutsLostSince: null, waiting: null, suppressionLists: [], canRelease: false, notice: null };
   const since = database.holdSince?.toISOString() ?? null;
   const [found, suppressionLists] = await Promise.all([
-    ctx.db.execute<{ transactional: number; service: number; marketing: number; later: number; doubt: number; webhooks: number }>(sql`
+    ctx.db.execute<{ transactional: number; service: number; marketing: number; later: number; doubt: number; webhooks: number; sendings: number }>(sql`
       select count(*) filter (where stream = 'transactional' and created_at <= ${since}::timestamptz)::int as transactional, count(*) filter (where stream = 'service' and created_at <= ${since}::timestamptz)::int as service,
         count(*) filter (where stream = 'marketing' and created_at <= ${since}::timestamptz)::int as marketing, count(*) filter (where created_at > ${since}::timestamptz)::int as later,
         (select count(*) from email_send_batches b, unnest(b.message_ids) as one (id) join email_messages m on m.id = one.id where b.resolve_at is not null and b.email_database_id = ${database.id} and m.batch_id = b.id and m.state = 'unknown')::int as doubt,
-        (select count(*) from email_webhook_deliveries w join email_webhook_endpoints e on e.id = w.endpoint_id where e.email_database_id = ${database.id} and w.status = 'pending')::int as webhooks
+        (select count(*) from email_webhook_deliveries w join email_webhook_endpoints e on e.id = w.endpoint_id where e.email_database_id = ${database.id} and w.status = 'pending')::int as webhooks,
+        (select count(*) from email_sendings s where s.email_database_id = ${database.id} and s.state = 'held' and s.held_reason = ${RESTORED})::int as sendings
       from (${waitingMessages(database.id)}) waiting`),
     listsOf(ctx.db, database),
   ]);
-  const { transactional, service, marketing, later, doubt, webhooks } = found.rows[0]!;
+  const { transactional, service, marketing, later, doubt, webhooks, sendings } = found.rows[0]!;
   return {
     held, label, since: database.holdSince, lastActivityAt: database.holdLastActivityAt, optOutsLostSince: database.holdLastActivityAt,
-    waiting: { stagedBefore: { transactional, service, marketing }, inDoubt: doubt, acceptedSince: later, webhooks },
+    waiting: { stagedBefore: { transactional, service, marketing }, inDoubt: doubt, acceptedSince: later, webhooks, sendings },
     suppressionLists, canRelease: !suppressionLists.some(({ state }) => state === 'reading'), notice: HELD_NOTICE,
   };
 }

@@ -30,11 +30,11 @@ type Person = {
 /**
  * Makes the messages that are missing. True when none is left to make, whatever the reason: they are all there, or
  * the sending has ended, is gone, or has nobody drawn yet, as one held at its time. `staged_at` says which. False when
- * `stopping` said so before.
+ * `stopping` said so before. `doubt`: the reason why they are `unknown` from the start, of a restored sending that had left (`restored-sendings.ts`).
  */
-export async function stageMessages(ctx: AppContext, sendingId: string, stopping: () => boolean = () => false): Promise<boolean> {
+export async function stageMessages(ctx: AppContext, sendingId: string, stopping: () => boolean = () => false, doubt?: string): Promise<boolean> {
   try {
-    while (!stopping()) if (await stageBatch(ctx, sendingId)) return true;
+    while (!stopping()) if (await stageBatch(ctx, sendingId, doubt)) return true;
     return false;
   } catch (error) {
     if ((error as { code?: unknown }).code === 'email_database_not_found') return true;
@@ -43,7 +43,7 @@ export async function stageMessages(ctx: AppContext, sendingId: string, stopping
 }
 
 /** One batch. Locks: database, contacts, sending, then the messages and their counters. */
-const stageBatch = (ctx: AppContext, sendingId: string): Promise<boolean> =>
+const stageBatch = (ctx: AppContext, sendingId: string, doubt?: string): Promise<boolean> =>
   ctx.db.transaction(async (tx) => {
     const [seen] = await tx.select().from(emailSendings).where(eq(emailSendings.id, sendingId));
     if (!seen || !STAGED_IN.has(seen.state) || seen.audienceSize === null || seen.stagedAt !== null) return true;
@@ -103,7 +103,7 @@ const stageBatch = (ctx: AppContext, sendingId: string): Promise<boolean> =>
       // `not_before` is PostgreSQL's own time, which the claim compares it with.
       onTestConnection,
       countsTowardCap: countsTowardCap(version),
-      state: 'pending' as const,
+      ...(doubt === undefined ? { state: 'pending' as const } : { state: 'unknown' as const, stateReason: doubt }),
       stateAt: at,
       createdAt,
     })));
