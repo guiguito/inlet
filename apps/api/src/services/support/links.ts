@@ -1,7 +1,7 @@
-import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, sql } from 'drizzle-orm';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { crashDatabases, crashGroups, crashReleases, supportConversations, supportCrashLinks, supportDatabases } from '../../db/schema.js';
+import { crashDatabases, crashGroups, crashReleases, supportCrashLinks } from '../../db/schema.js';
 import { ApiError, apiError } from '../../lib/errors.js';
 import { listAccessibleCrashDatabaseIds, listAccessibleSupportDatabaseIds, requireCrashDatabase, type Principal, type SupportDatabaseAccess } from '../access.js';
 import { actorOf } from '../config-databases.js';
@@ -103,34 +103,53 @@ export async function linksOf(ctx: AppContext, principal: Principal, conversatio
   });
 }
 
+type GroupCounts = { supportDatabaseId: string; name: string; linked: number; waiting: number }[];
+
+const COUNT_MS = 1_000;
+/** For the whole server: however many crash pages are open while support hangs, it holds two connections, and reports have the rest. */
+const COUNTS_AT_ONCE = 2;
+let counting = 0;
+
 /**
  * CR-122: how many conversations are linked to a group and how many wait for it, in each support database that the principal can
  * read and that has one. Those in Filtered enter no figure (SU-063). The caller has checked that they may read the group.
  *
- * It is on the crash page, which support neither slows nor fails: the count has a second, after which PostgreSQL ends it, and whatever
- * goes wrong here is null, "not known", and never an empty list. For who can read no support database nothing is counted.
+ * It is on the crash page, which support neither slows nor fails: it has a second for the rights, the wait for a connection and the
+ * count, two count at once, and past that, or whatever goes wrong, the answer is null: "not known", and never an empty list. For
+ * who can read no support database nothing is counted.
  */
-export async function supportOf(ctx: AppContext, principal: Principal, groupId: string): Promise<{ supportDatabaseId: string; name: string; linked: number; waiting: number }[] | null> {
-  const c = supportConversations;
-  const d = supportDatabases;
+export async function supportOf(ctx: AppContext, principal: Principal, groupId: string): Promise<GroupCounts | null> {
+  const over = AbortSignal.timeout(COUNT_MS);
+  const late = new Promise<never>((_, reject) => over.addEventListener('abort', () => reject(over.reason as Error)));
   try {
-    const readable = await listAccessibleSupportDatabaseIds(ctx.db, principal);
-    if (readable.length === 0) return [];
-    return await ctx.db.transaction(async (tx) => {
-      await tx.execute(sql`set local statement_timeout = '1s'`);
-      // Each by its ID, as in `findConversations`: never every conversation of the deployment.
-      const one = tx.select({ snoozedGroup: c.snoozedGroup, filteredReason: c.filteredReason }).from(c).where(eq(c.id, l.conversationId)).limit(1).as('one');
-      return tx
-        .select({ supportDatabaseId: d.id, name: d.name, linked: sql<number>`count(*)::int`, waiting: sql<number>`(count(*) filter (where ${one.snoozedGroup} = ${groupId}))::int` })
-        .from(l)
-        .innerJoinLateral(one, sql`true`)
-        .innerJoin(d, eq(d.id, l.supportDatabaseId))
-        .where(and(eq(l.crashGroupId, groupId), inArray(l.supportDatabaseId, readable), isNull(one.filteredReason)))
-        .groupBy(d.id)
-        .orderBy(asc(d.name), asc(d.id));
-    });
+    return await Promise.race([countsOf(ctx, principal, groupId, over), late]);
   } catch (error) {
     ctx.log.warn({ err: error, groupId }, 'the conversations of a crash group were not counted');
     return null;
+  }
+}
+
+async function countsOf(ctx: AppContext, principal: Principal, groupId: string, over: AbortSignal): Promise<GroupCounts | null> {
+  const readable = await listAccessibleSupportDatabaseIds(ctx.db, principal);
+  if (readable.length === 0) return [];
+  if (counting >= COUNTS_AT_ONCE) return null;
+  counting += 1;
+  try {
+    return await ctx.db.transaction(async (tx) => {
+      // The connection came too late, and nobody waits for the answer.
+      over.throwIfAborted();
+      // The answer does not wait for a count that hangs, and PostgreSQL ends it, or it would keep its connection.
+      await tx.execute(sql`select set_config('statement_timeout', ${String(COUNT_MS)}, true)`);
+      // As in `linkedTo` of the inbox: each conversation by its ID, and no link of a database they cannot read.
+      const { rows } = await tx.execute<GroupCounts[number]>(sql`
+        with k as materialized (select conversation_id, support_database_id from support_crash_links where crash_group_id = ${groupId} and support_database_id = any(${sql.param(readable)}::text[]))
+        select d.id as "supportDatabaseId", d.name, count(*)::int as linked, (count(*) filter (where o.snoozed_group = ${groupId}))::int as waiting
+          from k join support_databases d on d.id = k.support_database_id
+         cross join lateral (select snoozed_group, filtered_reason from support_conversations w where w.id = k.conversation_id limit 1) o
+         where o.filtered_reason is null group by d.id order by d.name, d.id`);
+      return rows;
+    });
+  } finally {
+    counting -= 1;
   }
 }

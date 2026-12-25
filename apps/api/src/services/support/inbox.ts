@@ -48,6 +48,9 @@ export type InboxFilter = {
   /** When it was created: from this instant, and before that one. */
   from?: string | undefined;
   to?: string | undefined;
+  /** CR-122: those linked to this crash group, and with `waits` those of them that wait for it. */
+  crashGroupId?: string | undefined;
+  waits?: boolean | undefined;
 };
 type Page = { cursor?: string | undefined; limit: number };
 
@@ -84,7 +87,8 @@ const VIEWS: Record<SupportView, View> = {
 const inView = (view: SupportView, databaseId: string, reader: string | null): SQL => sql`${c.supportDatabaseId} = ${databaseId} and ${VIEWS[view].where(reader)}`;
 
 /** `tag` is an ID here: how many conversations have a tag is known by its ID alone, and decides the plan. */
-function narrowed({ tag, assigneeId, channel, priority, state, language, appVersion, from, to }: InboxFilter): SQL | undefined {
+function narrowed({ tag, assigneeId, channel, priority, state, language, appVersion, from, to, crashGroupId, waits }: InboxFilter): SQL | undefined {
+  if (waits && crashGroupId === undefined) throw invalidField('waits', 'Say with `crashGroupId` which crash group they wait for.');
   return and(
     tag === undefined
       ? undefined
@@ -99,11 +103,26 @@ function narrowed({ tag, assigneeId, channel, priority, state, language, appVers
     // Nothing is written to a conversation before it is created, and the index is by what was written last.
     from === undefined ? undefined : sql`${c.createdAt} >= ${from}::timestamptz and ${c.lastEntryAt} >= ${from}::timestamptz`,
     to === undefined ? undefined : sql`${c.createdAt} < ${to}::timestamptz`,
+    waits ? eq(c.snoozedGroup, crashGroupId!) : undefined,
   );
 }
 
 /** What a view and its filter select, for an export too. `filter.tag` is an ID. */
-export const selected = (databaseId: string, reader: string | null, filter: InboxFilter): SQL => and(inView(filter.view, databaseId, reader), narrowed(filter))!;
+export const selected = (databaseId: string, reader: string | null, filter: InboxFilter): SQL =>
+  and(
+    inView(filter.view, databaseId, reader),
+    narrowed(filter),
+    filter.crashGroupId === undefined ? undefined : sql`${c.id} in (select k.conversation_id from support_crash_links k where k.crash_group_id = ${filter.crashGroupId} and k.support_database_id = ${databaseId})`,
+  )!;
+
+/**
+ * The conversations linked to a crash group, under the name of their table. Each is read by its ID, which the limit of 1 holds
+ * PostgreSQL to, as in `findConversations`: it would otherwise walk the view back from the latest, past everybody else's. The links
+ * are materialized, or it reads those of the other databases too when the conversations cost far more than either.
+ */
+const linkedTo = (databaseId: string, crashGroupId: string): SQL => sql`(
+  with k as materialized (select conversation_id from support_crash_links where crash_group_id = ${crashGroupId} and support_database_id = ${databaseId})
+  select o.* from k cross join lateral (select * from support_conversations w where w.id = k.conversation_id limit 1) o) support_conversations`;
 
 /** Of a tag given by its ID or its name: one that does not exist selects nothing. */
 export async function tagIdOf(db: Db, databaseId: string, tag: string | undefined): Promise<string | undefined> {
@@ -125,8 +144,8 @@ export function pageSql(databaseId: string, reader: string | null, filter: Inbox
     else after = sql`((${at}, ${c.id}) > (${time}::timestamptz, ${id}) or ${at} is null)`;
   }
   return sql`
-    select ${c.id} as id, ${at}::text as at from ${c}
-     where ${and(selected(databaseId, reader, filter), after)}
+    select ${c.id} as id, ${at}::text as at from ${filter.crashGroupId === undefined ? c : linkedTo(databaseId, filter.crashGroupId)}
+     where ${and(inView(filter.view, databaseId, reader), narrowed(filter), after)}
      order by ${longest ? sql`${at}, ${c.id}` : sql`${at} desc, ${c.id} desc`} limit ${page.limit + 1}`;
 }
 

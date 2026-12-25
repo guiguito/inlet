@@ -6,9 +6,11 @@ import { pino } from 'pino';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { crashDatabaseMemberships, projectMemberships, supportConversations, supportParticipants } from '../../src/db/schema.js';
 import { resetCrashRateLimits } from '../../src/services/crashes.js';
+import { listConversations, type InboxFilter } from '../../src/services/support/inbox.js';
 import { supportOf } from '../../src/services/support/links.js';
 import { findConversations } from '../../src/services/support/lookup.js';
 import { asAdmin, createCredential, createProject, errorCode, withKey } from '../setup/api.js';
+import { requireSupportDatabase } from '../../src/services/access.js';
 import { createHarness, type Harness } from '../setup/harness.js';
 import { addMember, message, setupSupport, type Member, type Proof, type SupportSetup } from '../setup/support.js';
 
@@ -117,27 +119,28 @@ describe('the conversations that carry an ID', () => {
     expect((await find({ userIds: ['zoe'] })).map(({ id }) => id)).toEqual([hidden, mine.id]);
   });
 
-  it('asks a right to the project the route names, and gives nothing of another project', async () => {
+  // As `GET …/email-contacts`: a page of another capability cannot know beforehand whether its reader has a support database here.
+  it('answers an empty list, the same whatever the reason, to who reads no support database of the project', async () => {
     await open({ userId: 'zoe' });
     const other = await createProject(h, 'Other');
-    const refused = async (answer: ReturnType<typeof ask>) => [(await answer).statusCode, errorCode(await answer)];
-    const missing = [404, 'project_not_found'];
-    expect(await refused(askAs(ana, { userIds: ['zoe'] }, other))).toEqual(missing);
-    expect(await refused(askAs(ben, { userIds: ['zoe'] }, other))).toEqual(missing);
-    expect(await refused(ask({ userIds: ['zoe'] }, other))).toEqual(missing);
-    expect(await refused(askAs(ana, { userIds: ['zoe'] }, 'prj_nothing'))).toEqual(missing);
-    expect((await withKey(h.app, s.key, 'POST', at(), { userIds: ['zoe'] })).statusCode).toBe(403);
-    expect((await h.app.inject({ method: 'POST', url: at(), payload: { userIds: ['zoe'] } })).statusCode).toBe(401);
-
-    // A member of both, asking of the one without a conversation.
+    const answered = async (answer: ReturnType<typeof ask>) => [(await answer).statusCode, (await answer).json()];
+    const nothing = [200, { items: [] }];
+    // No role there, whoever asks; and a project that does not exist.
+    for (const projectId of [other, 'prj_nothing']) {
+      for (const member of [ana, ben]) expect(await answered(askAs(member, { userIds: ['zoe'] }, projectId))).toEqual(nothing);
+      expect(await answered(ask({ userIds: ['zoe'] }, projectId))).toEqual(nothing);
+    }
+    // A role there and no support database.
     await h.ctx.db.insert(projectMemberships).values({ projectId: other, userId: ana.id, role: 'viewer' });
-    const none = await askAs(ana, { userIds: ['zoe'] }, other);
-    expect([none.statusCode, none.json()]).toEqual([200, { items: [] }]);
-    // Of a crash database alone: as in `GET …/support-databases`, whether or not there is a support database.
+    expect(await answered(askAs(ana, { userIds: ['zoe'] }, other))).toEqual(nothing);
+    // A crash database of this project alone.
     const crashDatabaseId = (await asAdmin(h, 'POST', `/v1/projects/${s.projectId}/crash-databases`, { name: 'App' })).json().id;
     await h.ctx.db.execute(sql`delete from support_database_memberships where user_id = ${ben.id}`);
     await h.ctx.db.insert(crashDatabaseMemberships).values({ crashDatabaseId, userId: ben.id, role: 'viewer' });
-    expect(await refused(askAs(ben, { userIds: ['zoe'] }))).toEqual(missing);
+    expect(await answered(askAs(ben, { userIds: ['zoe'] }))).toEqual(nothing);
+
+    expect((await withKey(h.app, s.key, 'POST', at(), { userIds: ['zoe'] })).statusCode).toBe(403);
+    expect((await h.app.inject({ method: 'POST', url: at(), payload: { userIds: ['zoe'] } })).statusCode).toBe(401);
   });
 
   it('refuses an empty question and one of more than twenty IDs', async () => {
@@ -212,6 +215,46 @@ describe('the conversations that carry an ID', () => {
       expect((await group(ben)).support).toEqual([{ ...main, waiting: 0 }]);
     });
 
+    it('lists the conversations linked to a group and those that wait for it, in every view, as many as are counted', async () => {
+      const second = await otherDatabase('Another');
+      const [waits, linked, solved, spam, stranger] = [(await open()).id, (await open()).id, (await open()).id, (await open()).id, (await open()).id];
+      for (const [id, waiting] of [[waits, true], [linked, false], [solved, false], [spam, true]] as const) await link(s.databaseId, id, waiting);
+      await link(second, await openIn(second, {}));
+      const set = (id: string, values: Partial<typeof supportConversations.$inferInsert>) => h.ctx.db.update(supportConversations).set(values).where(eq(supportConversations.id, id));
+      await set(solved, { state: 'solved', solvedAt: new Date() });
+      await set(spam, { filteredReason: 'spam', filteredAt: new Date() });
+      await set(stranger, { snoozedGroup: 'cgr_other' });
+      const list = async (query: string, by = ben) => {
+        const answer = await by.call('GET', `/conversations?${query}`);
+        expect(answer.statusCode, answer.body).toBe(200);
+        return answer.json();
+      };
+      const shown = async (query: string, by = ben) => (await list(`crashGroupId=${groupId}&${query}`, by)).conversations.map(({ id }: Item) => id);
+      expect(await shown('view=all')).toEqual([solved, linked, waits]);
+      expect(await shown('view=all&waits=true')).toEqual([waits]);
+      expect(await shown('view=all&waits=false')).toEqual([solved, linked, waits]);
+      expect(await Promise.all(['to_answer', 'unassigned', 'snoozed', 'solved', 'waiting', 'mine', 'mentions', 'filtered'].map((view) => shown(`view=${view}`)))).toEqual([[linked], [linked], [waits], [solved], [], [], [], [spam]]);
+      expect((await group(ben)).support).toEqual([{ supportDatabaseId: s.databaseId, name: 'Support', linked: 3, waiting: 1 }]);
+      // With another filter, and a page at a time.
+      expect(await shown('view=all&state=solved')).toEqual([solved]);
+      const first = await list(`crashGroupId=${groupId}&view=all&limit=2`);
+      expect(first.conversations.map(({ id }: Item) => id)).toEqual([solved, linked]);
+      expect(await shown(`view=all&limit=2&cursor=${encodeURIComponent(first.nextCursor)}`)).toEqual([waits]);
+      // In a file too.
+      const file = await ben.call('GET', `/export?format=json&crashGroupId=${groupId}&waits=true`);
+      expect(file.json().conversations.map(({ id }: Item) => id)).toEqual([waits]);
+      for (const path of ['/conversations?waits=true', '/export?waits=true']) {
+        const refused = await ben.call('GET', path);
+        expect([refused.statusCode, errorCode(refused)]).toEqual([400, 'validation_failed']);
+      }
+
+      // Without the crash database: what the links of each say, the ID, and no word of whether a group exists.
+      await h.ctx.db.execute(sql`delete from crash_database_memberships where user_id = ${ben.id}`);
+      expect(await shown('view=all')).toEqual([solved, linked, waits]);
+      expect((await list('view=all&crashGroupId=cgr_nothing')).conversations).toEqual([]);
+      expect((await ben.call('GET', `/conversations/${linked}/links`)).json().links).toMatchObject([{ groupId, readable: false }]);
+    });
+
     it('answers a group as before to a reader of no support database', async () => {
       const { support, ...before } = await group(ben);
       expect(support).toEqual([]);
@@ -225,6 +268,52 @@ describe('the conversations that carry an ID', () => {
       } finally {
         queries.mockRestore();
       }
+    });
+
+    it('delays neither thirty crash pages nor a crash report while support hangs', async () => {
+      await link(s.databaseId, (await open()).id, true);
+      const client = await h.handle.pool.connect();
+      const report = async () => {
+        const from = performance.now();
+        const answer = await withKey(h.app, s.key, 'POST', `/v1/crash-databases/${crashDatabaseId}/reports`, {
+          eventId: randomUUID(), timestamp: new Date().toISOString(), sdk: { name: 'inlet-sdk', version: '0.6.0' }, kind: 'exception', release: { version: '1.4.0' },
+          exception: { type: 'OtherError', message: 'boom', handled: false, frames: [{ function: 'save', file: 'main.js', inApp: true }] },
+        });
+        expect(answer.statusCode, answer.body).toBe(201);
+        return performance.now() - from;
+      };
+      try {
+        await client.query('begin');
+        await client.query('lock table support_crash_links in access exclusive mode');
+        const from = performance.now();
+        const pages = Array.from({ length: 30 }, () => group(ben));
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(await report()).toBeLessThan(700);
+        expect((await Promise.all(pages)).map(({ support }) => support)).toEqual(Array(30).fill(null));
+        expect(performance.now() - from).toBeLessThan(2_000);
+        await client.query('rollback');
+        // The rights are in the second too.
+        await client.query('begin');
+        await client.query('lock table support_databases in access exclusive mode');
+        const again = performance.now();
+        expect((await group(ben)).support).toBeNull();
+        expect(performance.now() - again).toBeLessThan(1_500);
+      } finally {
+        await client.query('rollback');
+        client.release();
+      }
+      expect((await group(ben)).support).toMatchObject([{ linked: 1, waiting: 1 }]);
+
+      // And the wait for a connection.
+      const taken = await Promise.all(Array.from({ length: 10 }, () => h.handle.pool.connect()));
+      try {
+        const from = performance.now();
+        expect(await supportOf(h.ctx, ben.principal, groupId)).toBeNull();
+        expect(performance.now() - from).toBeLessThan(1_500);
+      } finally {
+        for (const one of taken) one.release();
+      }
+      expect((await group(ben)).support).toMatchObject([{ linked: 1, waiting: 1 }]);
     });
 
     it('answers a group while its support database is being deleted, and when support does not answer', async () => {
@@ -284,10 +373,20 @@ describe('the conversations that carry an ID', () => {
     expect(await of({ installationIds: [mine!.installationId!] })).toHaveLength(20);
     expect(await of({ sessionIds: mine!.sessionIds })).toHaveLength(1);
     expect(await of({ userIds: ['zoe', 'u50000'], addresses: ['zoe@example.com'], installationIds: [mine!.installationId!], sessionIds: mine!.sessionIds })).toHaveLength(20);
+    // As many sessions as may be asked for, of which PostgreSQL thinks that they are a good part of the table.
+    expect(await of({ sessionIds: [...mine!.sessionIds, ...Array.from({ length: 19 }, () => randomUUID())] })).toHaveLength(1);
+    const { rows: some } = await h.ctx.db.execute<{ id: string }>(sql`select session_ids[1] as id from support_participants where id in (select 'prt_x' || i * 10 from generate_series(1, 20) i)`);
+    expect(await of({ sessionIds: some.map((one) => one.id) })).toHaveLength(20);
+    const access = await requireSupportDatabase(h.ctx.db, ben.principal, s.databaseId, 'viewer');
+    for (const filter of [{ view: 'all' }, { view: 'to_answer' }, { view: 'solved' }, { view: 'all', waits: true }] satisfies Omit<InboxFilter, 'crashGroupId'>[]) {
+      const { conversations } = await timed(listConversations(h.ctx, access, ben.id, { ...filter, crashGroupId: 'cgr_x' }, { limit: 50 }));
+      expect(conversations, JSON.stringify(filter)).toHaveLength(filter.view === 'solved' || 'waits' in filter ? 0 : 50);
+    }
     expect(await timed(supportOf(h.ctx, ben.principal, 'cgr_x'))).toEqual([{ supportDatabaseId: s.databaseId, name: 'Support', linked: 10_000, waiting: 0 }]);
-    const queries = (asked.mock.calls as unknown as [unknown, unknown[]][]).map(([query, values]) => ({ text: textOf(query), values })).filter(({ text }) => /"support_(participants|crash_links)"/.test(text));
+    const queries = (asked.mock.calls as unknown as [unknown, unknown[]][]).map(([query, values]) => ({ text: textOf(query), values })).filter(({ text }) => /"found"|unnest|support_crash_links/.test(text));
     asked.mockRestore();
-    expect(queries).toHaveLength(6);
+    // Those of `find`, two where sessions are asked for; the four pages; the count.
+    expect(queries).toHaveLength(3 + 4 * 2 + 4 + 1);
 
     type Node = { 'Node Type': string; 'Relation Name'?: string; 'Actual Rows': number; 'Actual Loops': number; 'Rows Removed by Filter'?: number; Plans?: Node[] };
     const nodes = (node: Node): Node[] => [node, ...(node.Plans ?? []).flatMap(nodes)];

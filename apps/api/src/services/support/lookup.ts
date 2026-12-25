@@ -1,7 +1,7 @@
-import { and, arrayOverlaps, desc, eq, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
 import type { AppContext } from '../../context.js';
 import { supportConversations, supportDatabases, supportParticipants, users, type SupportConversationRow } from '../../db/schema.js';
-import { listAccessibleSupportDatabaseIds, requireProject, type Principal } from '../access.js';
+import { listAccessibleSupportDatabaseIds, type Principal } from '../access.js';
 import type { FoundBy } from './context.js';
 
 /**
@@ -27,23 +27,25 @@ const p = supportParticipants;
  * The latest 20. Any participant answers and not the requester alone, as in an erasure (SU-142): a merge leaves those of the other
  * conversation, who are the same person (SU-017). A merged conversation has none, and is found where it went.
  *
- * Whoever has neither a role in the project nor a support database of it is told that the project does not exist, as by the
- * other lists of a project; which support databases it has changes nothing to that.
+ * Nothing to read is an empty list, whatever the reason, that the project does not exist included: a page of another capability
+ * cannot know beforehand whether its reader has a support database there.
  */
 export async function findConversations(ctx: AppContext, principal: Principal, projectId: string, { userIds, installationIds, sessionIds, addresses }: AskedIds): Promise<FoundConversation[]> {
   const databases = await ctx.db
     .select({ id: supportDatabases.id, name: supportDatabases.name })
     .from(supportDatabases)
     .where(and(eq(supportDatabases.projectId, projectId), inArray(supportDatabases.id, await listAccessibleSupportDatabaseIds(ctx.db, principal))));
-  if (databases.length === 0) {
-    await requireProject(ctx.db, principal, projectId, 'viewer');
-    return [];
-  }
+  if (databases.length === 0) return [];
+  const databaseIds = databases.map(({ id }) => id);
 
   const user = inArray(p.userId, userIds);
   const address = inArray(sql`lower(${p.email})`, addresses);
   const installation = inArray(p.installationId, installationIds);
-  const session = sessionIds.length === 0 ? sql`false` : arrayOverlaps(p.sessionIds, sessionIds);
+  // Each by itself, in the index of all sessions: PostgreSQL takes fourteen together for a good part of the table, and reads all of it.
+  const { rows: ofSessions } = sessionIds.length === 0 ? { rows: [] } : await ctx.db.execute<{ id: string }>(sql`
+    select distinct o.id from unnest(${sql.param(sessionIds)}::text[]) s(id)
+     cross join lateral (select q.id from support_participants q where q.session_ids @> array[s.id] and q.support_database_id = any(${sql.param(databaseIds)}::text[]) offset 0) o`);
+  const session = inArray(p.id, ofSessions.map(({ id }) => id));
   // The surest, where several participants or several IDs of a kind match.
   const any = (way: SQL | undefined) => sql<boolean>`coalesce(bool_or(${way}), false)`;
   const found = ctx.db
@@ -57,7 +59,7 @@ export async function findConversations(ctx: AppContext, principal: Principal, p
       vouched: any(and(address, eq(p.emailCertainty, 'vouched'))).as('vouched'),
     })
     .from(p)
-    .where(and(inArray(p.supportDatabaseId, databases.map(({ id }) => id)), or(user, installation, session, address)))
+    .where(and(inArray(p.supportDatabaseId, databaseIds), or(user, installation, session, address)))
     .groupBy(p.conversationId)
     .as('found');
   // Theirs are found first, and each is then read by its ID, which the limit of 1 holds PostgreSQL to. It would otherwise read every

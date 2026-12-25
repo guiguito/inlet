@@ -165,6 +165,8 @@ const listQuery = z.object({
   appVersion: z.string().min(1).max(64).optional(),
   from: instant.describe('Created at this instant or after.'),
   to: instant.describe('Created before this instant.'),
+  crashGroupId: z.string().min(1).max(64).optional().describe('CR-122: those linked to this crash group. It matches the links that every reader of a conversation sees, and does not say whether the group exists.'),
+  waits: z.enum(['true', 'false']).transform((value) => value === 'true').optional().describe('With `crashGroupId`: only those that wait for its resolution.'),
   cursor: pageCursor,
   limit: pageLimit,
 });
@@ -173,7 +175,7 @@ const exportQuery = listQuery
   .omit({ view: true, cursor: true, limit: true })
   .extend({ view: z.enum(SUPPORT_VIEWS).exclude(['mine', 'mentions']).default('all').describe('SU-110. `all` is the whole inbox, and `filtered` what is not in it.'), format: z.enum(['csv', 'json']).default('csv') })
   .strict();
-const exportPageBody = exportQuery.omit({ format: true }).extend({ cursor: pageCursor, limit: z.int().min(1).max(100).default(20).describe('A page also ends before the conversation that would take it past 200,000 characters. It holds one at least, however long.') });
+const exportPageBody = exportQuery.omit({ format: true }).extend({ waits: z.boolean().optional().describe('With `crashGroupId`: only those that wait for its resolution.'), cursor: pageCursor, limit: z.int().min(1).max(100).default(20).describe('A page also ends before the conversation that would take it past 200,000 characters. It holds one at least, however long.') });
 const personBodySchema = z.strictObject({
   kind: z.enum(['user', 'installation', 'address']).describe('What `id` is, as for an erasure.'),
   id: z.string().min(1).max(1_000).describe('The user ID or the installation ID as the application sent it, or the address in any letter case.'),
