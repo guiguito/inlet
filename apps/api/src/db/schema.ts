@@ -117,11 +117,22 @@ export const projects = pgTable(
     id: text('id').primaryKey(),
     name: text('name').notNull(),
     createdBy: text('created_by').references(() => users.id, { onDelete: 'set null' }),
+    /** FD-036: signs the project's user tokens; null until the first. Read by `services/user-tokens.ts` alone. */
+    userTokenSecret: text('user_token_secret'),
     createdAt,
     updatedAt,
   },
   (table) => [index('projects_created_by_idx').on(table.createdBy)],
 );
+
+/** What every other query takes of a project: never the whole row, which holds a secret (FD-036). */
+export const projectColumns = {
+  id: projects.id,
+  name: projects.name,
+  createdBy: projects.createdBy,
+  createdAt: projects.createdAt,
+  updatedAt: projects.updatedAt,
+};
 
 /** Section 10.4. FR-014 is enforced in the service layer, which can report a reason. */
 export const projectMemberships = pgTable(
@@ -1332,7 +1343,7 @@ export const configDatabaseMemberships = pgTable(
 );
 
 export type UserRow = typeof users.$inferSelect;
-export type ProjectRow = typeof projects.$inferSelect;
+export type ProjectRow = Pick<typeof projects.$inferSelect, keyof typeof projectColumns>;
 export type FeedbackDatabaseRow = typeof feedbackDatabases.$inferSelect;
 export type FormDraftRow = typeof formDrafts.$inferSelect;
 export type FormVersionRow = typeof formVersions.$inferSelect;

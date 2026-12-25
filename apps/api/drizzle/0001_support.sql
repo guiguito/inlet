@@ -38,6 +38,7 @@ CREATE TABLE "support_databases" (
 );
 --> statement-breakpoint
 ALTER TABLE "invitations" ADD COLUMN "support_database_id" text;--> statement-breakpoint
+ALTER TABLE "projects" ADD COLUMN "user_token_secret" text;--> statement-breakpoint
 ALTER TABLE "support_activity" ADD CONSTRAINT "support_activity_support_database_id_support_databases_id_fk" FOREIGN KEY ("support_database_id") REFERENCES "public"."support_databases"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "support_database_memberships" ADD CONSTRAINT "support_database_memberships_support_database_id_support_databases_id_fk" FOREIGN KEY ("support_database_id") REFERENCES "public"."support_databases"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "support_database_memberships" ADD CONSTRAINT "support_database_memberships_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint

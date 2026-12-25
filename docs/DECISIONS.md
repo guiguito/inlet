@@ -8057,3 +8057,24 @@ touch it.
   only an Admin may change them. A key may give the public name then, since `name` would become it anyway.
 - **The secret is a column in clear**, as Email's signing secret, and not one of FD-035's: losing the operator's key
   must break nothing that was already sent to people.
+
+### 38.3 User tokens (Foundations FD-036)
+
+- **`iut_<payload>.<signature>`**, with the JSON `[projectId, userId, email, name, expiresAt]` in the payload and an
+  HMAC-SHA256 over `user-token:<payload>`. The prefix in the signed text keeps the secret of use for nothing else. The
+  signature is compared as text: the last character of its base64url holds two bits that decoding ignores, so
+  comparing bytes would accept four spellings of one token.
+- **The secret is a column of the project in clear**, as Email's and that of 38.2, drawn at the first token. Reading a
+  token never draws one.
+- **No query takes a whole project row any more.** Eleven did, and only the answer schemas would have kept the
+  secret in. `projectColumns` names what they take, and `ProjectRow` is that. A column added to `projects` is
+  added there by choice.
+- **Ten seconds in memory, for one process**, as the keys of Remote Config (RC-047). What is held is the question and
+  not its answer, put in memory before the query leaves: a revocation removes it, and a query that comes back later
+  with the old secret writes nothing. A second process, which Inlet does not run today, would accept ended tokens for
+  up to ten seconds.
+- **`userId` is checked as a contact's is** (EM-012): 128 characters, no placeholder, no control character. The name is
+  one line of at most 100 characters, and the address is put in the form of EM-011, so the longest token stays under the
+  2,000 characters beyond which nothing is parsed.
+- **`revoke` answers 204 without a body**, which `z.undefined()` declares. Other routes with nothing to say answer
+  `{ "ok": true }`.

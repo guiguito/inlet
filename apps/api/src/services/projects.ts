@@ -7,6 +7,7 @@ import {
   formDrafts,
   formVersions,
   projectMemberships,
+  projectColumns,
   projects,
   submissions,
   type FeedbackDatabaseRow,
@@ -44,7 +45,7 @@ export async function createProject(
     const inserted = await tx
       .insert(projects)
       .values({ id: newId('project'), name, createdBy: userId })
-      .returning();
+      .returning(projectColumns);
     const project = inserted[0];
     if (!project) throw apiError('internal_error', 'The project could not be created.');
 
@@ -75,7 +76,7 @@ export async function listProjects(
     if (principal.credential.type !== 'secret') return [];
     const rows = await ctx.db
       .with(counts)
-      .select({ project: projects, total: counts.total })
+      .select({ project: projectColumns, total: counts.total })
       .from(projects)
       .leftJoin(counts, eq(counts.projectId, projects.id))
       .where(eq(projects.id, principal.credential.projectId));
@@ -88,7 +89,7 @@ export async function listProjects(
 
   const rows = await ctx.db
     .with(counts)
-    .select({ project: projects, role: projectMemberships.role, total: counts.total })
+    .select({ project: projectColumns, role: projectMemberships.role, total: counts.total })
     .from(projectMemberships)
     .innerJoin(projects, eq(projects.id, projectMemberships.projectId))
     .leftJoin(counts, eq(counts.projectId, projects.id))
@@ -112,7 +113,7 @@ export async function renameProject(
     .update(projects)
     .set({ name, updatedAt: new Date() })
     .where(eq(projects.id, projectId))
-    .returning();
+    .returning(projectColumns);
   if (!updated[0]) throw errors.projectNotFound();
   return updated[0];
 }

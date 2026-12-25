@@ -79,6 +79,7 @@ import { requireAnalyticsDatabase, requireConfigDatabase, requireCrashDatabase, 
 import { heldDatabases } from './services/email/hold.js';
 import { mcpRoutes } from './routes/mcp.js';
 import { projectRoutes } from './routes/projects.js';
+import { userTokenRoutes } from './routes/user-tokens.js';
 import { attachmentRoutes, submissionRoutes } from './routes/submissions.js';
 import { openapiDocument } from './openapi.js';
 
@@ -157,6 +158,8 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
 
       await v1.register(authRoutes(ctx), { prefix: '/auth' });
       await v1.register(projectRoutes(ctx), { prefix: '/projects' });
+      // The proof of a user ID, for the client flows that take one (Foundations FD-036).
+      await v1.register(userTokenRoutes(ctx), { prefix: '/projects' });
       await v1.register(databaseRoutes(ctx), { prefix: '/feedback-databases' });
       await v1.register(clientRoutes(ctx), { prefix: '/feedback-databases' });
       await v1.register(submissionRoutes(ctx), { prefix: '/feedback-databases' });

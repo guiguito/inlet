@@ -1,5 +1,5 @@
 {
-  "id": "f5bcf94b-ac7f-40b4-9a50-5baa60fc06a2",
+  "id": "233d61b4-8bf6-4297-b6d6-7e7a2cacb196",
   "prevId": "3dd5663b-6722-48ce-afb8-73b20e2d8a05",
   "version": "7",
   "dialect": "postgresql",
@@ -4719,6 +4719,12 @@
         },
         "created_by": {
           "name": "created_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "user_token_secret": {
+          "name": "user_token_secret",
           "type": "text",
           "primaryKey": false,
           "notNull": false

@@ -867,3 +867,8 @@ What later stages stand on. Each task adds what it leaves: modules, functions, t
 - The activity is written (`recordSupportActivity`, kinds in `SUPPORT_ACTIVITY_KINDS`) and has no route to read it yet.
 - `DELETE /v1/support-databases/{id}` takes `{ "confirm": "<exact name>" }` in its body, which the other types do not ask over HTTP.
 - `keyReplyName` may be null while key replies are on: whoever shows a key's reply needs a fallback (SU-083 says "Support").
+- **User tokens (Task 3, DECISIONS 38.3).** `readUserToken` takes the project of the credential that came with the request, never one the request names; it throws `user_token_invalid`. `claims.expiresAt` is in seconds, `now` in milliseconds. A header sent twice reaches Fastify as one string joined by a comma, which is refused.
+- `Inlet-User-Token` and `Inlet-Participant` are in the redacted paths of `server.ts`, and not yet in `access-control-allow-headers` (`app.ts`): the client routes add them for browsers.
+- Select `projectColumns`, never `projects`: the row holds the token secret.
+- The SDK reads the user ID of a token at index 1 of the JSON array between `iut_` and the dot, base64url of UTF-8.
+- Nothing in the interface ends a project's tokens yet: `POST /v1/projects/{id}/user-tokens/revoke` has no button.

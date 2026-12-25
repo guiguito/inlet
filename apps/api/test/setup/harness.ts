@@ -14,6 +14,7 @@ import { resetAnalyticsQueryState } from '../../src/services/analytics-query.js'
 import { bootstrapAdmin } from '../../src/services/bootstrap.js';
 import { dnsLookups } from '../../src/services/email/domain-inspection.js';
 import { resetConfigDeliveryState } from '../../src/services/config-delivery.js';
+import { forgetUserTokenSecret } from '../../src/services/user-tokens.js';
 import { ADMIN_EMAIL, ADMIN_PASSWORD, TEST_ENV } from './config.js';
 
 /**
@@ -180,6 +181,8 @@ export async function createHarness(
       resetAnalyticsQueryState();
       // The config fetch path's (caches, compiled versions, answers, rate limits, reach counters).
       resetConfigDeliveryState();
+      // The projects' user-token secrets (FD-036).
+      forgetUserTokenSecret();
       await bootstrapAdmin(ctx);
       harness.cookie = await signIn(app, ADMIN_EMAIL, ADMIN_PASSWORD);
     },

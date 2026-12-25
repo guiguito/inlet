@@ -29,6 +29,9 @@ const log = pino({
       'req.headers.authorization',
       'req.headers.cookie',
       'req.headers["x-inlet-intent-token"]',
+      // FD-036, SU-031: either lets its holder read a person's conversations.
+      'req.headers["inlet-user-token"]',
+      'req.headers["inlet-participant"]',
     // A Slack webhook URL is a bearer credential; nothing should log it, and if a field
     // named this way ever reaches a log line, it is censored rather than printed.
     'webhookUrl',

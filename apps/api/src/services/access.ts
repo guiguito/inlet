@@ -14,6 +14,7 @@ import {
   feedbackDatabases,
   projectCredentials,
   projectMemberships,
+  projectColumns,
   projects,
   supportDatabaseMemberships,
   supportDatabases,
@@ -120,7 +121,7 @@ export async function requireProject(
   projectId: string,
   required: Role,
 ): Promise<ProjectAccess> {
-  const rows = await db.select().from(projects).where(eq(projects.id, projectId)).limit(1);
+  const rows = await db.select(projectColumns).from(projects).where(eq(projects.id, projectId)).limit(1);
   const project = rows[0];
   const role = project ? await projectRoleOf(db, principal, projectId) : null;
 
@@ -171,7 +172,7 @@ export async function requireDatabase(
   required: Role,
 ): Promise<DatabaseAccess> {
   const rows = await db
-    .select({ database: feedbackDatabases, project: projects })
+    .select({ database: feedbackDatabases, project: projectColumns })
     .from(feedbackDatabases)
     .innerJoin(projects, eq(projects.id, feedbackDatabases.projectId))
     .where(eq(feedbackDatabases.id, databaseId))
@@ -248,7 +249,7 @@ export async function crashDatabaseRoleOf(db: Db, principal: Principal, database
 /** Section 7.3: reading needs Viewer, state changes Creator, deletion and retention Admin. */
 export async function requireCrashDatabase(db: Db, principal: Principal, databaseId: string, required: Role): Promise<CrashDatabaseAccess> {
   const [found] = await db
-    .select({ database: crashDatabases, project: projects })
+    .select({ database: crashDatabases, project: projectColumns })
     .from(crashDatabases)
     .innerJoin(projects, eq(projects.id, crashDatabases.projectId))
     .where(eq(crashDatabases.id, databaseId))
@@ -326,7 +327,7 @@ export async function analyticsDatabaseRoleOf(db: Db, principal: Principal, data
  */
 export async function requireAnalyticsDatabase(db: Db, principal: Principal, databaseId: string, required: Role): Promise<AnalyticsDatabaseAccess> {
   const [found] = await db
-    .select({ database: analyticsDatabases, project: projects })
+    .select({ database: analyticsDatabases, project: projectColumns })
     .from(analyticsDatabases)
     .innerJoin(projects, eq(projects.id, analyticsDatabases.projectId))
     .where(eq(analyticsDatabases.id, databaseId))
@@ -404,7 +405,7 @@ export async function configDatabaseRoleOf(db: Db, principal: Principal, databas
  */
 export async function requireConfigDatabase(db: Db, principal: Principal, databaseId: string, required: Role): Promise<ConfigDatabaseAccess> {
   const [found] = await db
-    .select({ database: configDatabases, project: projects })
+    .select({ database: configDatabases, project: projectColumns })
     .from(configDatabases)
     .innerJoin(projects, eq(projects.id, configDatabases.projectId))
     .where(eq(configDatabases.id, databaseId))
@@ -480,7 +481,7 @@ export async function emailDatabaseRoleOf(db: Db, principal: Principal, database
 /** The role column of Email PRD 7.2; what a key may not do whatever its role is the caller's to check. */
 export async function requireEmailDatabase(db: Db, principal: Principal, databaseId: string, required: Role): Promise<EmailDatabaseAccess> {
   const [found] = await db
-    .select({ database: emailDatabases, project: projects })
+    .select({ database: emailDatabases, project: projectColumns })
     .from(emailDatabases)
     .innerJoin(projects, eq(projects.id, emailDatabases.projectId))
     .where(eq(emailDatabases.id, databaseId))
@@ -539,7 +540,7 @@ export async function supportDatabaseRoleOf(db: Db, principal: Principal, databa
 /** The role column of Customer Support 7.3; what a key may not do whatever its role is the caller's to check. */
 export async function requireSupportDatabase(db: Db, principal: Principal, databaseId: string, required: Role): Promise<SupportDatabaseAccess> {
   const [found] = await db
-    .select({ database: supportDatabases, project: projects })
+    .select({ database: supportDatabases, project: projectColumns })
     .from(supportDatabases)
     .innerJoin(projects, eq(projects.id, supportDatabases.projectId))
     .where(eq(supportDatabases.id, databaseId))
