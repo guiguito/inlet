@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { sharedIdentity } from '../src/identity.js';
 import { getClient, init, participantKey, type SupportClient, type SupportInitOptions } from '../src/support/index.js';
 import { init as initReactNative } from '../src/support/react-native.js';
-import { DATABASE, FakeSupport, KEY, resetSupportSlots } from './support-helpers.js';
+import { ARRIVALS, DATABASE, FakeSupport, KEY, MOMENTS, resetSupportSlots } from './support-helpers.js';
 
 /**
  * A device's secret in the store of an application, which cannot be read or written for a while (Customer Support SU-165, ruling
@@ -374,6 +374,26 @@ describe.each(entries)('%s', (_name, start) => {
     }
   });
 
+  it.each(ARRIVALS)('%s, said while it starts, with a store that works: the first who signed in reads what nobody had written, and nobody else (round 5)', async (_said, people, reads) => {
+    for (const [before, between] of MOMENTS) {
+      await setUp();
+      queueMs = 5;
+      const secret = await wrote();
+      const earlier = used(secret).length;
+      const client = start();
+      if (before > 0) await settle(before);
+      for (const [at, person] of people.entries()) {
+        if (at === 1 && between > 0) await settle(between);
+        client.setUserId(person);
+      }
+      void client.refresh();
+      await settle();
+      expect(subjects(), `${before} ms, then ${between}`).toEqual(reads ? ['before'] : []);
+      if (!reads) expect(used(secret).length, `${before} ms, then ${between}`).toBe(earlier);
+      expect(await next(people.at(-1)!), `${before} ms, then ${between}, the next run`).toEqual(reads ? ['before'] : []);
+    }
+  });
+
   it('closed while it is read: no timer, no other read and no write (finding 4)', async () => {
     for (const fails of [true, false]) {
       await setUp();
@@ -465,6 +485,14 @@ describe.each(entries)('%s', (_name, start) => {
     expect(subjects()).toEqual([]);
   });
 
+  it('nobody, then somebody, in a run that is closed while it is read: it stays (round 5)', async () => {
+    await wrote();
+    const client = start();
+    client.setUserId(null);
+    client.setUserId('ann');
+    expect(await next('ann')).toEqual(['before']);
+  });
+
   it('a sign-out in the first moment of a run that is closed at once is kept', async () => {
     for (const fails of [true, false]) {
       await setUp();
@@ -509,6 +537,7 @@ describe.each(entries)('whatever happens to the store, %s', (_name, start) => {
       inlet.limits.open = inlet.limits.message = inlet.limits.read = [10_000, 1];
       Math.random = roll;
       ms = pick([0, 0, 5, 700]);
+      queueMs = pick([0, 5]);
       const secrets = new Map<string, Known>();
       let who: string | null = null;
       let turn = 0;
@@ -560,9 +589,18 @@ describe.each(entries)('whatever happens to the store, %s', (_name, start) => {
         return client;
       };
       let client = launch();
+      /** As an authentication listener does: nobody is there yet, and then perhaps somebody is. */
+      const listen = async () => {
+        if (roll() < 0.5) return;
+        person(null);
+        await settle(roll() * pick([0, 10, 1_500]));
+        if (roll() < 0.6) person(pick(['A', 'B']));
+      };
       const person = (to: string | null) => {
         if (to !== who) turn += 1;
-        if (to === null || (who !== null && to !== who)) calm = false;
+        // Nobody who was nobody already is not a sign-out, unless somebody's is there.
+        const bound = [...secrets.values()].some((known) => known.owner !== null && !known.dead);
+        if (to === null ? who !== null || bound : who !== null && to !== who) calm = false;
         for (const known of secrets.values()) {
           if (to === null ? known.owner !== null && !known.dead : known.owner === null) decide(known, to === null ? { dead: true } : { owner: to });
         }
@@ -592,6 +630,7 @@ describe.each(entries)('whatever happens to the store, %s', (_name, start) => {
           close();
           if (roll() < 0.5) for (let tick = roll() * 20; tick > 0; tick -= 1) await Promise.resolve();
           client = launch();
+          await listen();
         } else if (act === 'reads') unreadable = roll() < 0.6;
         else if (act === 'writes') unwritable = roll() < 0.4;
         if (roll() < 0.5) for (let tick = roll() * 20; tick > 0; tick -= 1) await Promise.resolve();
@@ -609,7 +648,7 @@ describe.each(entries)('whatever happens to the store, %s', (_name, start) => {
       const after = ops.slice(done);
       if (after.length > 1 || after.some((op) => op.value !== '')) throw new Error(`seed ${seed}: ${JSON.stringify(after)} after it was closed`);
       for (const by of quiet) {
-        const did = ops.filter((op) => op.run === by && op.kind === 'set');
+        const did = ops.filter((op) => op.run === by);
         if (did.some((op) => op.value === '') && !did.some((op) => op.failed)) wrong.push(`run ${by} deleted what was nobody’s to delete`);
       }
       if (wrong.length > 0) throw new Error(`seed ${seed}: ${wrong.join('; ')}`);

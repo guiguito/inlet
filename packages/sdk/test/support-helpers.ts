@@ -352,6 +352,15 @@ export class DiskStore {
   }
 }
 
+/** What an application says while its client starts: who came and left, and who then reads what nobody signed in had written. */
+export const ARRIVALS: [string, people: (string | null)[], reads: boolean][] = [
+  ['null, ann', [null, 'ann'], true],
+  ['null, null, ann', [null, null, 'ann'], true],
+  ['ann, null, bob', ['ann', null, 'bob'], false],
+];
+/** When it says so, after `init`, in milliseconds: at once, or the first at once and the others then. */
+export const MOMENTS = [0, 1, 4, 6, 12, 40].flatMap((ms) => [[ms, 0], [0, ms]] as [before: number, between: number][]);
+
 export function resetSupportSlots(): void {
   const holder = globalThis as unknown as Record<symbol, unknown>;
   for (const name of ['support', 'config', 'crash', 'feedback', 'analytics']) delete holder[Symbol.for(`inlet-sdk.${name}.current`)];

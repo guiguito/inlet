@@ -6,7 +6,7 @@ import { MessageStore } from '../src/support/message-store.js';
 import type { SupportClient, SupportInitOptions } from '../src/support/index.js';
 import { browserSize } from '../build-checks.mjs';
 import { CHROME_MAC, fakeLocks } from './analytics-helpers.js';
-import { DATABASE, FakeSupport, KEY, resetSupportSlots } from './support-helpers.js';
+import { ARRIVALS, DATABASE, FakeSupport, KEY, MOMENTS, resetSupportSlots } from './support-helpers.js';
 
 /**
  * `inlet-sdk/support/browser` (Customer Support SU-165 to SU-169): the tabs of one origin, several clients in
@@ -189,6 +189,29 @@ function suspendable(origin: Origin, more: Partial<SupportInitOptions> = {}, dep
 
 const subjects = (client: SupportClient) => client.getSnapshot().conversations.map((c) => c.subject).toSorted();
 const reads = (id: string) => inlet.asked('GET', `/conversations/${id}`).length;
+
+describe('who comes while it starts', () => {
+  it.each(ARRIVALS)('%s: the first who signed in reads what nobody had written, and nobody else (round 5)', async (_said, people, reads) => {
+    for (const [before, between] of MOMENTS) {
+      inlet = new FakeSupport();
+      const origin = new Origin();
+      const first = open(origin);
+      first.openConversation({ text: 'before' });
+      await settle();
+      first.close();
+      const client = open(origin);
+      if (before > 0) await settle(before);
+      for (const [at, person] of people.entries()) {
+        if (at === 1 && between > 0) await settle(between);
+        client.setUserId(person);
+      }
+      void client.refresh();
+      await settle();
+      expect(subjects(client), `${before} ms, then ${between}`).toEqual(reads ? ['before'] : []);
+      client.close();
+    }
+  });
+});
 
 describe('several tabs that write', () => {
   for (const lag of [0, 20]) {

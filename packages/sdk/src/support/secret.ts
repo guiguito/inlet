@@ -110,7 +110,8 @@ export function secretIn(place: SecretPlace, options: Pick<SupportInitOptions, '
     ready();
     release();
   };
-  const isInDoubt = () => people.includes(null) || new Set(people).size > 1;
+  const isSecond = () => new Set(people.filter((one) => one !== null)).size > 1;
+  const isInDoubt = () => people.includes(null) || isSecond();
 
   const empty = () => {
     if (isEmptied) return;
@@ -153,7 +154,8 @@ export function secretIn(place: SecretPlace, options: Pick<SupportInitOptions, '
           const device = parsed(found);
           const next = people.reduce(after, device);
           if (isClosed) {
-            owed = next !== device && (next === null || isInDoubt());
+            // It was read, so a null before the first who signed in is known to be no sign-out.
+            owed = next !== device && (next === null || isSecond());
             return;
           }
           stored = found || null;

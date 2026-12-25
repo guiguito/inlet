@@ -282,7 +282,8 @@ export class SupportClient {
     // What nobody signed in had written is of the first who did since.
     await this.#outbox.load(() => this.#early.find((owner) => owner !== null) ?? null, Date.now());
     if (this.#forgetAtBoot) this.#saveDevice(null);
-    else for (const owner of this.#early) this.#follow(owner);
+    // Where the adapter was told of each, it did: gone through twice, a null before the first who signed in would be their sign-out.
+    else if (!this.#adapter.said) for (const owner of this.#early) this.#follow(owner);
     this.#booted = true;
     if (this.#closed) return;
     this.#active ||= this.#next() !== undefined;

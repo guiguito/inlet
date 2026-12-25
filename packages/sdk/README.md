@@ -1317,6 +1317,8 @@ launch, said through `debug`.
 **Call `setUserId(id)` at every sign-in, and `setUserId(null)` at every sign-out.** It is what keeps one
 person's conversations from the next one who uses the same device, and with `getUserToken` no token is asked
 for until a user ID is set. Any module's `setUser` or `setUserId` will do: they set the same ID.
+Where the device's storage cannot be read during a run, a sign-out that you do not report has one more effect: if somebody else is the first to sign in at
+the next launch, they get what was written on that device before anybody signed in.
 
 `inlet-sdk/support` lets a person write to your team from inside your application, with images, and read
 the answers there. Your team answers from the inbox of a **support database** (`sup_…`). The module draws

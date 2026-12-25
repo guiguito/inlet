@@ -13,7 +13,7 @@ import { createElectronRenderer, type RendererSupportMessage } from '../src/supp
 import { installElectronMain, type ElectronSupportInitOptions, type ElectronSupportModule } from '../src/support/electron.js';
 import { init as initNode } from '../src/support/node.js';
 import { getClient, type SupportClient } from '../src/support/index.js';
-import { DATABASE, FakeSupport, KEY, resetSupportSlots } from './support-helpers.js';
+import { ARRIVALS, DATABASE, FakeSupport, KEY, MOMENTS, resetSupportSlots } from './support-helpers.js';
 
 /**
  * `inlet-sdk/support/electron`, `/electron-renderer` and `/node` (Customer Support SU-165, SU-169; Crash Reports
@@ -473,6 +473,31 @@ describe('Node (SU-165)', () => {
       expect(said.filter((line) => /memory|storage/i.test(line))).toHaveLength(1);
       client.close();
       resetSupportSlots();
+    }
+  });
+
+  it.each(ARRIVALS)('%s, said while it starts: the first who signed in reads what nobody had written, and nobody else (round 5)', async (_said, people, reads) => {
+    for (const [before, between] of MOMENTS) {
+      inlet = new FakeSupport();
+      const persistenceDir = tempDir();
+      const start = () => initNode({ ...options, persistenceDir, fetch: inlet.fetch });
+      const end = () => {
+        getClient()!.close();
+        resetSupportSlots();
+      };
+      start().openConversation({ text: 'before' });
+      await settle();
+      end();
+      const client = start();
+      if (before > 0) await settle(before);
+      for (const [at, person] of people.entries()) {
+        if (at === 1 && between > 0) await settle(between);
+        client.setUserId(person);
+      }
+      void client.refresh();
+      await settle();
+      expect(client.getSnapshot().conversations.map(({ subject }) => subject), `${before} ms, then ${between}`).toEqual(reads ? ['before'] : []);
+      end();
     }
   });
 

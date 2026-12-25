@@ -967,7 +967,7 @@ What later stages stand on. Each task adds what it leaves: modules, functions, t
 - `adapter.tab` is for a store that several clients share: who this one is, and whether another lives. A message in the store is of the tab its `by` names; whoever reads or changes `Outbox.items` goes through its hooks (`changed`, `opened`, `unstored`), and asks `holds` before it sends. An item with `left` in the store is no message. `lifecycle` is called before anything is read.
 - What several tabs or processes share is a `SharedPlace` of `message-store.ts`: a new thing kept there has a name of its own, never one document.
 - **A new function of a conversation (rating, stage D)** goes in `SupportConversation`, in `ElectronSupportConversation`, in `RendererSupportMessage` and in `handle` of `electron.ts`, which checks it as untrusted, and in the `allowed` list of `support-electron.test.ts`.
-- The browser entry is 15.9 KB of the 16 allowed (ruling R34), 94 bytes from it: a prototype of the rating (one method, one request) took 83.
+- The browser entry is 15.9 KB of the 16 allowed (ruling R34), 86 bytes from it: a prototype of the rating (one method, one request) took 83.
 - The snippets of Channels (Task 19) can take those of the README, "Customer support"; `config-snippets.test.ts` shows how they are compiled. `inlet-sdk` is 0.6.0 in every file and is not published; its CHANGELOG says "unreleased", to be dated then.
 - For Task 21: the module in a real browser was tried once against `FakeSupport`, by a script that is not kept. An Electron application was not.
 - **For a later release, not support's: the installation ID has the weakness of ruling R35.** Where an asynchronous store cannot be read at launch, `identityStorageOver` gives the analytics, config and crash

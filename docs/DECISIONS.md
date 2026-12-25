@@ -8613,12 +8613,13 @@ percentile, of 40 calls for a view or a conversation, of 10 when narrowed, and t
   Until it was read, what is written without a user token waits as `sending`, and with one only the claim waits; it is read again every five seconds. After 30 the run goes on with a device in memory
   and does not use the stored secret again: two at once is what lost conversations and handed them to the wrong person. `forget`, a sign-out (also `setUserId(null)` when nobody was set) or a second
   person delete it unread. After one person alone it stays, and the next launch binds it. While the very first read is under way a sign-out is only remembered: an application that says
-  `setUserId(null)` at each launch must not delete what nobody signed in had written.
+  `setUserId(null)` at each launch, and then perhaps who it is, must not lose what nobody signed in had written. `secretIn` applies who came and left, once and in order; the client does not go through its own list again for
+  the secret, or that first null would be taken for the sign-out of whoever came after it. The outbox still needs that list, to know who was first.
 - **What the store should hold is written until it does**, a deletion and a binding alike, every five seconds. A process that ends before the store took it leaves the old secret there: nothing can be recorded in a store that refuses it.
 - **Reads and writes of the secret are one at a time within a process**, those of a closed client before those of the next. This is why a deletion still owed at `close` may be tried once more: the next client reads
   after it. A binding still owed then is a deletion too: never handed over. One read or write that never answers holds back all that follow, and the next client goes on in memory.
-- **One case the rules leave open**: a person signs in during a run that never reads the secret, does not sign out, and another person is the first to sign in at the next launch. That one gets what nobody signed in had written.
-  An application that says every sign-out, as SU-164 asks, does not meet it. Closing it needs a note of the first person beside the secret, in the store that just failed.
+- **One case is accepted** (ruling R37): a person signs in during a run that never reads the secret, does not sign out, and another person is the first to sign in at the next launch. That one gets what nobody signed in had written.
+  An application that says every sign-out, as SU-164 asks, does not meet it, and the README says so beside that rule. Closing it needs a note of the first person beside the secret, in the store that just failed.
 - **Files share the code, and are read each time**, because two processes may share them; a later failed read then uses what was last read. In a browser `localStorage` answers or refuses at once and for the whole page, so its entry does not have this code.
 - **Who is there is asked again after each wait** in the client, also where the function that waited had asked: between its return and its caller somebody else may sign in, and saw the list of the one before.
 - **The browser entry is 15.9 KB, under a limit of 16** (ruling R34, after the 15 of R31). 12 is out of reach without losing a function: by share of the minified code, the client is about 11.3 KB, the shared
