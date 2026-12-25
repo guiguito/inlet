@@ -68,10 +68,17 @@ type RequestOptions = {
   credentials?: RequestCredentials;
   /** It ends even when the page is left meanwhile. The browser refuses more than 64 KB of these. */
   keepalive?: boolean;
+  /** The answer is a file of text, and not JSON. */
+  text?: boolean;
 };
 
+/**
+ * Three outcomes, which its callers tell apart. An answer. An `ApiError`: Inlet refused, or fell over, and says so
+ * with a code. Anything else that is thrown: no answer of Inlet came, so nothing is known of what it did. A proxy may
+ * answer in its place, with any status and a page of its own, as while the server is being replaced: that is the third.
+ */
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { method = 'GET', body, headers = {}, signal, credentials = 'same-origin', keepalive = false } = options;
+  const { method = 'GET', body, headers = {}, signal, credentials = 'same-origin', keepalive = false, text: isText = false } = options;
   // A file goes as it is; the browser names the type, with the boundary of its parts.
   const file = body instanceof FormData;
 
@@ -87,18 +94,15 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   if (response.status === 204) return undefined as T;
 
   const text = await response.text();
-  const parsed: unknown = text.length > 0 ? safeJson(text) : null;
+  if (response.ok && isText) return text as T;
+  const parsed = safeJson(text);
 
   if (!response.ok) {
-    const error = (parsed as { error?: { code?: string; message?: string; details?: ErrorDetail[] | Record<string, unknown> } })
-      ?.error;
-    throw new ApiError(
-      response.status,
-      error?.code ?? 'internal_error',
-      error?.message ?? `The request failed with status ${response.status}.`,
-      error?.details ?? [],
-    );
+    const error = (parsed as { error?: { code?: unknown; message?: string; details?: ErrorDetail[] | Record<string, unknown> } } | null)?.error;
+    if (typeof error?.code === 'string') throw new ApiError(response.status, error.code, error.message ?? `The request failed with status ${response.status}.`, error.details ?? []);
   }
+  // `safeJson` gives back as text what it cannot read.
+  if (!response.ok || typeof parsed === 'string') throw new TypeError(`Not an answer of Inlet: status ${response.status}.`);
 
   return parsed as T;
 }
@@ -946,7 +950,7 @@ export const api = {
     request<ConfigDraft>(`/v1/config-databases/${databaseId}/draft/copy`, { method: 'POST', body: { version } }),
   /** The export route as text: the template (`json`) or the defaults as TypeScript (`ts`). */
   exportConfig: (databaseId: string, source: ConfigSource, format: 'json' | 'ts') =>
-    request<string | object>(configExportPath(databaseId, source, format)).then((body) => (typeof body === 'string' ? body : JSON.stringify(body, null, 2))),
+    request<string | object>(configExportPath(databaseId, source, format), { text: format === 'ts' }).then((body) => (typeof body === 'string' ? body : JSON.stringify(body, null, 2))),
 
   // --- Analytics databases (AN-001 to AN-005) ---
   listAnalyticsDatabases: (projectId: string) =>

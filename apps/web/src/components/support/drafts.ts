@@ -10,7 +10,7 @@ import { keep, kept, keptKeys } from './keyed-store';
  * their images: in memory while one moves between conversations, and in `sessionStorage` across a reload.
  */
 export type DraftKind = 'reply' | 'note';
-export type Written = { text: string; images: SupportImage[]; /** The `createdAt` of the proposal it began from (SU-152). */ proposal: string | null };
+export type Written = { text: string; images: SupportImage[]; /** The `createdAt` of the proposal it began from (SU-152). */ proposal: string | null; /** Of a note: the colleagues taken from the list, for two of one name. */ named?: string[] };
 export type Box = Record<DraftKind, Written> & { kind: DraftKind; /** Something was done here since the page loaded: what the server holds no longer replaces it. */ touched: boolean; /** The server did not take the last change. */ unsaved: boolean };
 export type Place = { userId: string; databaseId: string; conversationId: string };
 

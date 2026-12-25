@@ -18,7 +18,7 @@ import { useShortcuts } from './shortcuts';
 import { SnoozeMenu, type Snooze } from './snooze-menu';
 import { TagBar } from './tag-bar';
 import { Timeline } from './timeline';
-import { EVERY_MS, isNewTo, readEarlier, usePageSeen } from './use-conversation';
+import { EVERY_MS, catchUp, isNewTo, readEarlier, usePageSeen } from './use-conversation';
 
 const FILTERED_DAYS = 30;
 /** Since the last letter: past it, they are looking and no longer writing (SU-084). */
@@ -89,6 +89,7 @@ export function Conversation({
   const [asking, setAsking] = useState<Asking | null>(null);
   const [snoozing, setSnoozing] = useState(false);
   const last = entries.at(-1)?.position ?? 0;
+  const deleted = error instanceof ApiError && error.code === 'conversation_not_found';
   const name = personName(requester);
 
   // --- What the reader has had under their eyes (SU-082, SU-112) -----------------
@@ -131,6 +132,16 @@ export function Conversation({
     opened.current.fresh = true;
     reveal.current = entries.find((entry) => entry.position > opened.current.last && isNewTo(userId, entry))?.id ?? null;
   }
+
+  // More was written since they last looked than a page holds: all of it is read here, and shown from its beginning (SU-112).
+  const gap = seen > 0 && conversation.before !== null && entries[0] !== undefined && entries[0].position > seen + 1;
+  const hadGap = useRef(gap);
+  if (hadGap.current && !gap) reveal.current = entries.find((entry) => entry.position > seen && isNewTo(userId, entry))?.id ?? null;
+  hadGap.current = gap;
+  useEffect(() => {
+    // Without an answer it is asked again once there is one.
+    if (gap && !error) void catchUp(queryClient, database.id, asked, seen).catch(() => {});
+  }, [gap, error]);
 
   // The heading takes the focus: letters work from there, and whoever hears the page hears where they are.
   const toBox = useRef(wanted.current === id);
@@ -307,7 +318,7 @@ export function Conversation({
         ) : (
           <p className="text-[13px] text-muted-foreground">{assignee ? `Assigned to ${assignee.name}` : 'Unassigned'}</p>
         )}
-        {error && !isSessionError(error) ? <Notice>{error instanceof ApiError && error.code === 'conversation_not_found' ? 'This conversation was deleted meanwhile. What you see is what it was.' : 'Not up to date: Inlet does not answer. It is asked again every few seconds.'}</Notice> : null}
+        {error && !isSessionError(error) ? <Notice>{deleted ? 'This conversation was deleted meanwhile. What you see is what it was.' : 'Not up to date: Inlet does not answer. It is asked again every few seconds.'}</Notice> : null}
         {snoozed ? (
           <Notice>
             <span className="numeric">Snoozed until {conversation.snoozedUntil ? formatDateTime(conversation.snoozedUntil) : `${name} writes`}.</span>
@@ -343,6 +354,7 @@ export function Conversation({
         nameOf={nameOf}
         newAfter={newAfter}
         seen={seen}
+        gap={gap}
         onSeen={onSeen}
         reveal={reveal}
         region={region}
@@ -358,6 +370,7 @@ export function Conversation({
           key={id}
           database={database}
           conversation={conversation}
+          deleted={deleted}
           asked={asked}
           members={members}
           userId={userId}

@@ -41,6 +41,7 @@ export function Timeline({
   nameOf,
   newAfter,
   seen,
+  gap,
   onSeen,
   reveal,
   onEarlier,
@@ -59,6 +60,8 @@ export function Timeline({
   nameOf: (id: string) => string;
   newAfter: number;
   seen: number;
+  /** Something after `seen` is not on the page yet. */
+  gap: boolean;
   onSeen: (position: number) => void;
   reveal: Reveal;
   onEarlier: () => Promise<void>;
@@ -88,7 +91,8 @@ export function Timeline({
     const foot = Math.min(box.getBoundingClientRect().bottom, strip.current?.getBoundingClientRect().top ?? Infinity) + 8;
     const all = [...box.querySelectorAll<HTMLElement>('[data-position]')];
     const read = all.findLast((row) => row.getBoundingClientRect().bottom <= foot);
-    if (read) onSeen(Number(read.dataset.position));
+    // What came between is still to be read, and to be shown: nothing after it counts as seen (SU-112).
+    if (read && !gap) onSeen(Number(read.dataset.position));
     const upTo = Math.max(seen, Number(read?.dataset.position ?? 0));
     const next = all.find((row) => Number(row.dataset.position) > upTo);
     setCut(next !== undefined && next.getBoundingClientRect().top < foot - 24);
@@ -328,7 +332,7 @@ function Images({ databaseId, images }: { databaseId: string; images: SupportIma
             {lost.includes(image.id) ? (
               <span className="flex items-center gap-1.5 text-[13px] text-muted-foreground">
                 <ImageOffIcon className="size-4 shrink-0" aria-hidden="true" />
-                {image.name} could not be loaded
+                <span><bdi>{image.name}</bdi> could not be loaded</span>
               </span>
             ) : (
               <button type="button" className="block max-w-full overflow-hidden rounded-md border bg-rail" aria-label={`Open the image ${image.name}`} onClick={() => setOpen(image)}>

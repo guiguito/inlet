@@ -34,6 +34,7 @@ export const isReachable = ({ userIdVerified, deviceId }: SupportConversation['r
 export function ReplyBox({
   database,
   conversation,
+  deleted,
   asked,
   members,
   userId,
@@ -47,6 +48,8 @@ export function ReplyBox({
 }: {
   database: SupportDatabase;
   conversation: SupportConversation;
+  /** It is no more, and what is shown is what it was. */
+  deleted: boolean;
   /** What the page was opened with: the ID or the number the cache knows it by. */
   asked: string;
   members: Member[];
@@ -138,7 +141,7 @@ export function ReplyBox({
   const note = () => {
     setProblem(null);
     const written = boxOf(place).note;
-    startSending(queryClient, { place, name, written, body: { what: 'note', markdown: written.text, attachmentIds: written.images.map(({ id }) => id), mentions: mentioned(written.text, members).map((member) => member.userId) } });
+    startSending(queryClient, { place, name, written, body: { what: 'note', markdown: written.text, attachmentIds: written.images.map(({ id }) => id), mentions: mentioned(written.text, members, written.named).map((member) => member.userId) } });
   };
 
   /** SU-082: the text stays, and everything since is on the page before one can send again. */
@@ -188,8 +191,8 @@ export function ReplyBox({
   const gaps = savedReplyGaps(box.reply.text);
   const busy = attempt !== null;
   const away = session !== 'here';
-  const mayReply = canReach && !busy && !away && uploading === 0 && box.reply.text.trim() !== '' && gaps.length === 0;
-  const mayNote = !busy && !away && uploading === 0 && box.note.text.trim() !== '';
+  const mayReply = canReach && !deleted && !busy && !away && uploading === 0 && box.reply.text.trim() !== '' && gaps.length === 0;
+  const mayNote = !deleted && !busy && !away && uploading === 0 && box.note.text.trim() !== '';
 
   const noImages = kind === 'reply' && basis !== null;
 
@@ -221,9 +224,10 @@ export function ReplyBox({
     members,
     userId,
     before: kind === 'note' ? text.slice(0, caret ?? 0) : null,
-    onName: (name, from) => {
-      const at = from + name.length + 1;
-      type(`${text.slice(0, from)}${name} ${text.slice(caret ?? text.length)}`);
+    onName: ({ userId: id, displayName }, from) => {
+      const at = from + displayName.length + 1;
+      type(`${text.slice(0, from)}${displayName} ${text.slice(caret ?? text.length)}`);
+      write(place, 'note', { named: [...(box.note.named ?? []), id] });
       select.current = [at, at];
       area.current?.focus();
     },
@@ -287,23 +291,25 @@ export function ReplyBox({
           {switchTo('note', 'Write a note')}
         </div>
         <p id={`${ids}-to`} className="min-w-0 flex-1 basis-56 break-words text-[13px] text-muted-foreground" dir="auto">
-          {kind === 'note' ? (
+          {deleted ? (
+            'This conversation was deleted, and nothing can be sent in it. What you have written is kept in this tab only: copy what you need.'
+          ) : kind === 'note' ? (
             <span className="flex items-start gap-1.5">
               <StickyNoteIcon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-foreground" />
               <span>
-                <strong className="font-semibold text-foreground">For the team only.</strong> {name} never sees it.
+                <strong className="font-semibold text-foreground">For the team only.</strong> <bdi>{name}</bdi> never sees it.
               </span>
             </span>
           ) : conversation.filteredReason ? (
             'This conversation is in Filtered. Bring it back to the inbox to reply.'
           ) : canReach ? (
             <>
-              To <strong className="font-semibold text-foreground">{name}</strong>
+              To <strong className="font-semibold text-foreground" dir="auto">{name}</strong>
               {isClaimed(requester) ? ` (${CLAIMED})` : ''}, in the app. They will see this when they next open the app.
             </>
           ) : (
             <>
-              <strong className="font-semibold text-foreground">Nobody would receive a reply.</strong> {name} has neither a verified user ID nor a device that can read the answer.
+              <strong className="font-semibold text-foreground">Nobody would receive a reply.</strong> <bdi>{name}</bdi> has neither a verified user ID nor a device that can read the answer.
             </>
           )}
         </p>
@@ -380,7 +386,7 @@ export function ReplyBox({
       ) : null}
       <Problem>{problem}</Problem>
       {silent && attempt ? <Unanswered what={isKindOf(attempt)} onStop={() => stopAsking(place)} /> : null}
-      {box.unsaved && !away ? <p className="text-[13px] text-muted-foreground">Inlet could not be reached, so this text is kept in this tab only for now.</p> : null}
+      {box.unsaved && !away && !deleted ? <p className="text-[13px] text-muted-foreground">Inlet could not be reached, so this text is kept in this tab only for now.</p> : null}
 
       <div className="flex flex-wrap items-center gap-2">
         <input ref={file} type="file" accept={IMAGE_TYPES.join()} multiple hidden onChange={(event) => (add([...(event.target.files ?? [])]), (event.target.value = ''))} />

@@ -8,9 +8,11 @@ import { putBack } from './drafts';
 import { addLeaving, dropLeaving, useLeaving, type Leaving } from './leaving';
 import { addOpening } from './openings';
 import { personName, useRefreshInbox } from './parts';
-import { takenBack } from './sending';
+import { takenBack, untilAnswered } from './sending';
 import { UndoStrip } from './undo-strip';
 import { editConversation } from './use-conversation';
+
+const isGone = (error: unknown) => error instanceof ApiError && ['not_found', 'conversation_not_found'].includes(error.code);
 
 /**
  * The replies of this member that are on their way, wherever in the inbox they are by now, and taking one back: its text
@@ -37,11 +39,20 @@ export function useTakeBack({ databaseId, userId, conversation, wanted, onDelete
       const place = { userId, databaseId, conversationId };
       const held = queryClient.getQueriesData<SupportConversation>({ queryKey: ['support-conversation', databaseId] }).find(([, one]) => one?.id === conversationId);
       const before = held?.[1] ?? (await inboxApi.read(databaseId, conversationId));
-      const back = await inboxApi.takeBack(databaseId, conversationId, entryId);
-      const deleted = await inboxApi.read(databaseId, conversationId).then(
-        () => false,
-        (error: unknown) => error instanceof ApiError && error.code === 'conversation_not_found',
-      );
+      let silent = false;
+      const onSilent = () => {
+        if (!silent) toast('Inlet did not answer. It is asked again until it does.');
+        silent = true;
+      };
+      const isStopped = () => false;
+      const undone = (await untilAnswered(() => inboxApi.takeBack(databaseId, conversationId, entryId), { onSilent, isStopped }))!;
+      const own = before.entries.find(({ id }) => id === entryId);
+      // Gone, after an answer that was lost: that one had taken it back. What it said is on this page.
+      const isBack = silent && 'error' in undone && isGone(undone.error);
+      if ('error' in undone && !(isBack && own)) throw undone.error;
+      const back = 'answer' in undone ? undone.answer : { markdown: own!.markdown ?? '', attachments: own!.attachments };
+      const there = (await untilAnswered(() => inboxApi.read(databaseId, conversationId), { onSilent, isStopped }))!;
+      const deleted = 'error' in there && isGone(there.error);
       if (deleted) {
         // SU-073: the reply had opened it. What was written goes back to where it was written.
         addOpening(whose, { userId: before.requester.userId ?? '', subject: before.subject, markdown: back.markdown });
@@ -51,7 +62,7 @@ export function useTakeBack({ databaseId, userId, conversation, wanted, onDelete
       } else {
         if (held) await editConversation(queryClient, databaseId, String(held[0][2]), (one) => ({ ...one, entries: one.entries.filter(({ id }) => id !== entryId) }));
         wanted.current = conversationId;
-        takenBack(place, before.entries.find(({ id }) => id === entryId)?.position ?? 0);
+        takenBack(place, own?.position ?? 0);
         putBack(place, back);
         if (open !== conversationId) go({ conversation: conversationId, about: null });
       }

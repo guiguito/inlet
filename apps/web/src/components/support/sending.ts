@@ -60,7 +60,7 @@ const pause = (ms: number) =>
 
 /** By its key: what it sent was taken back, here or in another browser. */
 export const isTakenBack = (error: unknown) => error instanceof ApiError && error.code === 'already_taken_back';
-/** An answer that says nothing of what the server did: none, one of a proxy, or one of a server that fell over. */
+/** An answer that says nothing of what the server did: none, one of a proxy (`request` of `lib/api.ts`), or one of a server that fell over. */
 const isLost = (error: unknown) => !(error instanceof ApiError) || error.status >= 500;
 /** Refused before the server looked at the key: whether an earlier try went through stays open. */
 const saysNothing = (error: ApiError) => ['forbidden', 'insufficient_scope', 'support_database_not_found', 'conversation_not_found'].includes(error.code);
@@ -71,7 +71,8 @@ export async function untilAnswered<T extends object>(ask: () => Promise<T>, { s
     if (isStopped()) return null;
     try {
       const answer = await ask();
-      if (typeof answer !== 'object' || answer === null) throw new TypeError('Not an answer of Inlet.');
+      // A 204, which none of these answers.
+      if (!answer) throw new TypeError('Not an answer of Inlet.');
       return isStopped() ? null : { answer };
     } catch (error) {
       if (isStopped()) return null;

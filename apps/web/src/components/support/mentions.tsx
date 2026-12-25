@@ -4,23 +4,28 @@ import { cn } from '@/lib/utils';
 
 const SHOWN = 6;
 
-/** Whom a note names: `@` and the name as it is shown. The longest first, so that `@Ana Ruiz` does not also name Ana. */
-export function mentioned(markdown: string, members: Member[]): Member[] {
+/**
+ * Whom a note names: `@` and the name as it is shown. The longest first, so that `@Ana Ruiz` does not also name Ana. Of
+ * several with one name, those `chosen` from the list; where only the text is known, all of them.
+ */
+export function mentioned(markdown: string, members: Member[], chosen: string[] = []): Member[] {
   let rest = markdown;
-  return members
-    .toSorted((a, b) => b.displayName.length - a.displayName.length)
-    .filter(({ displayName }) => {
-      const found = rest.includes(`@${displayName}`);
-      if (found) rest = rest.replaceAll(`@${displayName}`, ' ');
-      return found;
+  return [...new Set(members.map(({ displayName }) => displayName))]
+    .toSorted((a, b) => b.length - a.length)
+    .flatMap((name) => {
+      if (!rest.includes(`@${name}`)) return [];
+      rest = rest.replaceAll(`@${name}`, ' ');
+      const all = members.filter(({ displayName }) => displayName === name);
+      const some = all.filter(({ userId }) => chosen.includes(userId));
+      return some.length > 0 ? some : all;
     });
 }
 
 /**
  * Naming a colleague in a note (SU-085): `@` and the first letters give a list over the text, and the keys stay in the
- * text. `before` is the text up to the caret, or null where nobody is named. `onName` takes the name, and where it goes.
+ * text. `before` is the text up to the caret, or null where nobody is named. `onName` takes whom, and where the name goes.
  */
-export function useNaming({ members, userId, before, onName }: { members: Member[]; userId: string; before: string | null; onName: (name: string, from: number) => void }) {
+export function useNaming({ members, userId, before, onName }: { members: Member[]; userId: string; before: string | null; onName: (member: Member, from: number) => void }) {
   const id = useId();
   const [choice, setChoice] = useState(0);
   const [closed, setClosed] = useState(false);
@@ -29,7 +34,7 @@ export function useNaming({ members, userId, before, onName }: { members: Member
   const chosen = Math.min(choice, Math.max(0, people.length - 1));
   const name = (member: Member) => {
     setClosed(true);
-    onName(member.displayName, before!.length - typed!.length);
+    onName(member, before!.length - typed!.length);
   };
   return {
     /** Whether the key was the list's. */
@@ -61,6 +66,7 @@ export function useNaming({ members, userId, before, onName }: { members: Member
               onMouseDown={(event) => (event.preventDefault(), name(member))}
             >
               {member.displayName}
+              {members.some((other) => other !== member && other.displayName === member.displayName) ? <span className="text-muted-foreground"> {member.email}</span> : null}
             </li>
           ))}
         </ul>

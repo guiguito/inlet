@@ -33,7 +33,9 @@ export const countWords = (count: number) => (count > 1_000 ? `about ${Number(co
 
 type Who = Pick<SupportRequester, 'name' | 'email' | 'emailCertainty' | 'userId' | 'userIdVerified'>;
 /** Whoever wrote, by the best that is known of them: what a backend says goes before what anybody can type. */
-export const personName = ({ name, email, emailCertainty, userId, userIdVerified }: Who) => name ?? (emailCertainty === 'vouched' ? email : null) ?? (userIdVerified ? userId : null) ?? email ?? userId ?? 'Somebody without a name';
+export const personName = ({ name, email, emailCertainty, userId, userIdVerified }: Who) =>
+  // Without what turns the direction of the words after it: `claimed, not verified` stands there, also in a title or a toast.
+  (name ?? (emailCertainty === 'vouched' ? email : null) ?? (userIdVerified ? userId : null) ?? email ?? userId ?? '').replace(/[\u202A-\u202E\u2066-\u2069]/g, '') || 'Somebody without a name';
 /** SU-103, journey 5.7: nothing but their own word says that they are who that name says. */
 export const isClaimed = ({ name, email, emailCertainty, userId, userIdVerified }: Who) => !userIdVerified && emailCertainty !== 'vouched' && (name ?? email ?? userId) !== null;
 export const CLAIMED = 'claimed, not verified';

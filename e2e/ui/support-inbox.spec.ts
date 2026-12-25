@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
 import { asKey, memberPage, person, seed, signIn, unreadable, type Seeded } from './support-helpers';
 import { E2E } from '../env';
 
@@ -277,6 +277,84 @@ test('however much was written since, all of it is there before one can send', a
   await expect(page.getByRole('button', { name: /new messages below/ })).toHaveCount(0);
   await send(page).click();
   await expect(timeline(page).locator('[data-kind="reply"]')).toHaveCount(1);
+  await ana.close();
+});
+
+test('more than a page came since the last look: none of it is taken for read before it was shown', async ({ page, request, browser }) => {
+  test.setTimeout(120_000);
+  const s = await seed(request, 'gap');
+  const ana = await person(browser, s, { userId: 'user_ana', name: 'Ana Ruiz' });
+  const { id } = await ana.open('Entry 0');
+  const readTo = async () => ((await (await page.request.get(`${s.base}/conversations/${id}`)).json()) as { readTo: number | null }).readTo;
+  await signIn(page);
+  await page.goto(inbox(s, `&conversation=${id}`));
+  await expect.poll(readTo).toBe(1);
+  await page.route(`**/conversations/${id}?*`, (route) => route.abort());
+  for (let i = 1; i <= 230; i++) await ana.say(id, `Entry ${i}`);
+  await page.unroute(`**/conversations/${id}?*`);
+  // While it is open.
+  await expect(timeline(page).locator('[data-kind="message"]')).toHaveCount(231, { timeout: 15_000 });
+  await expect(timeline(page).getByText('Entry 1', { exact: true })).toBeInViewport();
+  await page.waitForTimeout(1_000);
+  expect(await readTo()).toBeLessThan(30);
+
+  // And opened again after a while.
+  const lea = await memberPage(browser, request, s, 'creator', 'Léa Martin');
+  await lea.request.post(`${s.base}/conversations/${id}/read`, { data: { position: 3 } });
+  await lea.goto(inbox(s, `&conversation=${id}`));
+  await expect(timeline(lea).locator('[data-kind="message"]')).toHaveCount(231, { timeout: 15_000 });
+  await expect(timeline(lea).getByText('Entry 3', { exact: true })).toBeInViewport();
+  await lea.waitForTimeout(1_000);
+  expect(((await (await lea.request.get(`${s.base}/conversations/${id}`)).json()) as { readTo: number }).readTo).toBeLessThan(33);
+  await lea.context().close();
+  await ana.close();
+});
+
+test('in a conversation that was deleted meanwhile, the box says so', async ({ page, request, browser }) => {
+  const s = await seed(request, 'gone');
+  const ana = await person(browser, s, { userId: 'user_ana', name: 'Ana Ruiz' });
+  const { id, number } = await ana.open('A question');
+  await signIn(page);
+  await page.goto(inbox(s, `&conversation=${id}`));
+  await reply(page).fill('Half an answer');
+  expect((await request.delete(`${s.base}/conversations/${id}`, { data: { confirm: String(number) } })).status()).toBe(204);
+  await expect(box(page)).toContainText('This conversation was deleted, and nothing can be sent in it.', { timeout: 6_000 });
+  await reply(page).pressSequentially(', and more');
+  await page.waitForTimeout(1_500);
+  await expect(box(page)).not.toContainText('could not be reached');
+  await expect(send(page)).toBeDisabled();
+  await expect(reply(page)).toHaveValue('Half an answer, and more');
+  await ana.close();
+});
+
+test('of two colleagues with one name, the one who was chosen is told', async ({ page, request, browser }) => {
+  const s = await seed(request, 'namesakes');
+  const ana = await person(browser, s, { userId: 'user_ana', name: 'Ana Ruiz' });
+  const { id } = await ana.open('Who knows?');
+  const pages = [await memberPage(browser, request, s, 'creator', 'Alex Kim'), await memberPage(browser, request, s, 'creator', 'Alex Kim')];
+  const mentions = async (who: Page) => ((await (await who.request.get(`${s.base}/conversations?view=mentions`)).json()).conversations as unknown[]).length;
+  await signIn(page);
+  await page.goto(inbox(s, `&conversation=${id}`));
+  await expect(reply(page)).toBeVisible();
+  for (const [at, whom] of pages.entries()) {
+    const { email } = (await (await whom.request.get('/v1/auth/me')).json()) as { email: string };
+    await box(page).getByRole('button', { name: /^Write a note/ }).click();
+    await note(page).fill('');
+    await note(page).pressSequentially('Look, @alex');
+    await page.getByRole('listbox', { name: 'Colleagues' }).getByRole('option').filter({ hasText: email }).click();
+    await note(page).press('ControlOrMeta+Enter');
+    await expect(timeline(page).locator('[data-kind="note"]')).toHaveCount(at + 1);
+    expect([await mentions(pages[0]!), await mentions(pages[1]!)]).toEqual(at === 0 ? [1, 0] : [1, 1]);
+  }
+  // Written by hand, it may be either.
+  const { id: other } = await ana.open('Who else?');
+  await page.goto(inbox(s, `&conversation=${other}`));
+  await box(page).getByRole('button', { name: /^Write a note/ }).click();
+  await note(page).fill('Look, @Alex Kim: this one.');
+  await note(page).press('ControlOrMeta+Enter');
+  await expect(timeline(page).locator('[data-kind="note"]')).toHaveCount(1);
+  expect([await mentions(pages[0]!), await mentions(pages[1]!)]).toEqual([2, 2]);
+  for (const one of pages) await one.context().close();
   await ana.close();
 });
 
@@ -797,6 +875,93 @@ test('a reply whose answer is lost is never called unsent, and leaves once', asy
   await ana.close();
 });
 
+/** Requests to `url` reach the server, and a proxy answers in its place, as while a container is replaced. Returns what ends it. */
+async function answeredByProxy(page: Page, url: string, answer: { status: number; contentType: string; body: string }, method = 'POST') {
+  const by = async (route: Route) => {
+    if (route.request().method() !== method) return route.fallback();
+    await route.fetch();
+    await route.fulfill(answer);
+  };
+  await page.route(url, by);
+  return () => page.unroute(url, by);
+}
+const NO_ROUTE = { status: 404, contentType: 'text/plain', body: '404 page not found' };
+const LOGIN = { contentType: 'text/html', body: '<!doctype html><title>Sign in to the proxy</title>' };
+
+test('an answer of a proxy is no refusal of Inlet: nothing is called unsent, saved or signed out by it', async ({ page, request, browser }) => {
+  test.setTimeout(120_000);
+  const s = await seed(request, 'proxy');
+  const ana = await person(browser, s, { userId: 'user_ana', name: 'Ana Ruiz' });
+  const { id } = await ana.open('Did you get this?');
+  await signIn(page);
+  await page.goto(inbox(s, `&conversation=${id}`));
+
+  // A reply, with each of the answers a proxy may give.
+  for (const [at, answer] of [NO_ROUTE, { status: 401, ...LOGIN }, { status: 200, ...LOGIN }, { status: 403, contentType: 'application/json', body: '{"error":"forbidden"}' }].entries()) {
+    const end = await answeredByProxy(page, '**/replies', answer);
+    await reply(page).fill(`Once, ${answer.status}.`);
+    await send(page).click();
+    await expect(box(page).getByRole('alert')).toContainText('Inlet did not answer, and your reply may have left.');
+    await expect(box(page)).not.toContainText(/not sent/i);
+    await expect(page.getByText('Your session has ended')).toHaveCount(0);
+    await end();
+    await expect(reply(page)).toHaveValue('', { timeout: 15_000 });
+    expect(await repliesIn(page, s, id)).toBe(at + 1);
+  }
+
+  // A note has no key: whoever wrote it looks.
+  let end = await answeredByProxy(page, '**/notes', NO_ROUTE);
+  await box(page).getByRole('button', { name: /^Write a note/ }).click();
+  await note(page).fill('Noted once.');
+  await box(page).getByRole('button', { name: 'Note', exact: true }).click();
+  await expect(box(page).getByRole('alert')).toContainText('Your note may have been added');
+  await end();
+  await note(page).fill('');
+
+  // A draft that a page answered is not saved.
+  end = await answeredByProxy(page, '**/draft', { status: 200, ...LOGIN }, 'PUT');
+  await box(page).getByRole('button', { name: /^Write a reply/ }).click();
+  await reply(page).fill('Half a reply');
+  await expect(box(page)).toContainText('Inlet could not be reached, so this text is kept in this tab only');
+  await end();
+  await expect(box(page)).not.toContainText('Inlet could not be reached', { timeout: 15_000 });
+
+  // Taking back is asked again too, and its text comes back.
+  await reply(page).fill('A mistake.');
+  await send(page).click();
+  await expect(reply(page)).toHaveValue('');
+  end = await answeredByProxy(page, '**/undo', NO_ROUTE);
+  await page.getByRole('button', { name: 'Take it back' }).last().click();
+  await expect.poll(() => repliesIn(page, s, id)).toBe(4);
+  await end();
+  await expect(reply(page)).toHaveValue('A mistake.', { timeout: 15_000 });
+  await expect(timeline(page)).not.toContainText('A mistake.');
+
+  // Nor is anybody signed out by a poll.
+  end = await answeredByProxy(page, '**/conversations?*', { status: 401, ...LOGIN }, 'GET');
+  await expect(page.getByText('Not up to date: Inlet does not answer')).toBeVisible({ timeout: 6_000 });
+  await end();
+  await ana.close();
+});
+
+test('a first message that a proxy answered opens one conversation', async ({ page, request }) => {
+  const s = await seed(request, 'proxy-opening');
+  await signIn(page);
+  await page.goto(inbox(s));
+  const dialog = page.getByRole('dialog');
+  await page.getByRole('button', { name: 'Write to somebody' }).click();
+  await dialog.getByLabel('User ID').fill('user_cleo');
+  await dialog.getByLabel('Subject').fill('Your export');
+  await dialog.getByLabel('Message').fill('Your export is ready.');
+  const end = await answeredByProxy(page, `**${s.base}/conversations`, NO_ROUTE);
+  await dialog.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(dialog.getByRole('alert')).toContainText('may have left');
+  await end();
+  await expect(page.getByRole('heading', { name: 'Your export' })).toBeVisible({ timeout: 15_000 });
+  const all = (await (await request.get(`${s.base}/conversations?view=all`)).json()).conversations as { subject: string }[];
+  expect(all).toHaveLength(1);
+});
+
 test('a reply still being sent is known to whoever leaves the conversation and comes back', async ({ page, request, browser }) => {
   const s = await seed(request, 'back');
   const ana = await person(browser, s, { userId: 'user_ana', name: 'Ana Ruiz' });
@@ -1054,6 +1219,11 @@ test('a name that is only claimed is said to be, wherever it stands for the pers
   await page.goto(inbox(s, `&conversation=${id}`));
   await expect(box(page)).toContainText('To Ana Ruiz (claimed, not verified), in the app.');
   await expect(timeline(page).locator('[data-kind="message"]')).toContainText('Ana Ruiz (claimed, not verified) wrote');
+  // A name that turns the words after it around does not hide them.
+  const { id: turned } = await (await person(browser, s, { name: 'Ana \u202eRuiz' })).open('Turned around');
+  await page.goto(inbox(s, `&conversation=${turned}`));
+  await expect(box(page)).toContainText('To Ana Ruiz (claimed, not verified), in the app.');
+  await expect(box(page).locator('strong', { hasText: 'Ana Ruiz' })).toHaveCSS('unicode-bidi', 'isolate');
   await mallory.close();
   await ana.close();
 });
