@@ -91,7 +91,7 @@ Recorded in `docs/DECISIONS.md` section 38 by the task that carries them out. An
 | 1 | Migrations that add | — | |
 | 2 | The support database type | 1 | |
 | 3 | User tokens (FD-036) | 1 | |
-| 4 | States, limits, Markdown | — | |
+| 4 | States, limits, Markdown | — | Built |
 | 5 | The timeline and remembered answers | 2, 4 | |
 | 6 | Client routes and proofs | 3, 5 | |
 | 7 | Images | 6 | |
@@ -323,7 +323,7 @@ export function parseReply(markdown: string): ReplyBlock[];
 export function replyText(markdown: string): string;
 ```
 
-- [ ] **Step 1: Write the failing tests.** `support-core.test.ts` holds the table of SU-012 as data, one row per cause and state, 60 in all, and asserts each with `nextState`. Beside it: `subjectFrom('👍'.repeat(100))` is 80 whole emoji; `subjectFrom('Hi\nthere')` is `'Hi'`; `subjectFrom('\n  Hello ')` is `'Hello'`. In `support-markdown.test.ts`:
+- [x] **Step 1: Write the failing tests.** `support-core.test.ts` holds the table of SU-012 as data, one row per cause and state, 60 in all, and asserts each with `nextState`. Beside it: `subjectFrom('👍'.repeat(100))` is 80 whole emoji; `subjectFrom('Hi\nthere')` is `'Hi'`; `subjectFrom('\n  Hello ')` is `'Hello'`. In `support-markdown.test.ts`:
 
 ```ts
 expect(parseReply('Hi **Ana**, see [this](https://a.example).')).toEqual([{ type: 'paragraph', children: [
@@ -336,10 +336,10 @@ expect(replyText('[the page](https://a.example)')).toBe('the page (https://a.exa
 const start = performance.now(); parseReply('*'.repeat(20_000)); parseReply('['.repeat(20_000)); expect(performance.now() - start).toBeLessThan(200);
 ```
 
-- [ ] **Step 2: Run** `npm run test:unit -w @inlet/api -- support`. Expected: FAIL, module not found.
-- [ ] **Step 3: Implement** both files. The reader works line by line for blocks and with one forward scan for inline marks, no backtracking expression; what it does not know stays text. Nesting stops at 4.
-- [ ] **Step 4: Run it, and** `npm run build:shared`. Expected: PASS.
-- [ ] **Step 5: Commit** `The states of a conversation, and the Markdown of a reply`.
+- [x] **Step 2: Run** `npm run test:unit -w @inlet/api -- support`. Expected: FAIL, module not found.
+- [x] **Step 3: Implement** both files. The reader works line by line for blocks and with one forward scan for inline marks, no backtracking expression; what it does not know stays text. Nesting stops at 4.
+- [x] **Step 4: Run it, and** `npm run build:shared`. Expected: PASS.
+- [x] **Step 5: Commit** `The states of a conversation, and the Markdown of a reply`.
 
 ### Task 5: The timeline and remembered answers
 
@@ -872,3 +872,5 @@ What later stages stand on. Each task adds what it leaves: modules, functions, t
 - Select `projectColumns`, never `projects`: the row holds the token secret.
 - The SDK reads the user ID of a token at index 1 of the JSON array between `iut_` and the dot, base64url of UTF-8.
 - Nothing in the interface ends a project's tokens yet: `POST /v1/projects/{id}/user-tokens/revoke` has no button.
+- **States and Markdown (Task 4, DECISIONS 38.4).** `nextState` knows no time and no history: the 30 days of SU-013, taking a reply back (SU-082) and whether a merge leaves a team's turn (`merged_for_team` only if either waited) are the caller's, as is ending a snooze. `subjectFrom` answers `''` for a text of blanks.
+- Text nodes of `parseReply` keep their line breaks: whoever renders them sets `white-space: pre-wrap`. A link's `href` is http, https or mailto and written in full; render it with `rel="noopener noreferrer"`.

@@ -27,6 +27,14 @@
       "types": "./dist/config-core.d.ts",
       "default": "./dist/config-core.js"
     },
+    "./support-core": {
+      "types": "./dist/support-core.d.ts",
+      "default": "./dist/support-core.js"
+    },
+    "./support-markdown": {
+      "types": "./dist/support-markdown.d.ts",
+      "default": "./dist/support-markdown.js"
+    },
     "./config-check": {
       "types": "./dist/config-check.d.ts",
       "default": "./dist/config-check.js"

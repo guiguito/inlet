@@ -1,0 +1,94 @@
+import { parseReply, replyText, type ReplyInline } from '@inlet/shared/support-markdown';
+import { describe, expect, it } from 'vitest';
+
+const text = (value: string): ReplyInline => ({ type: 'text', text: value });
+const paragraph = (...children: ReplyInline[]) => ({ type: 'paragraph', children });
+
+describe('the Markdown of a reply (SU-081)', () => {
+  it('reads bold and links', () => {
+    expect(parseReply('Hi **Ana**, see [this](https://a.example).')).toEqual([
+      paragraph(
+        text('Hi '),
+        { type: 'bold', children: [text('Ana')] },
+        text(', see '),
+        { type: 'link', href: 'https://a.example', children: [text('this')] },
+        text('.'),
+      ),
+    ]);
+  });
+
+  it('reads italic, both marks at once, code and escapes', () => {
+    expect(parseReply('*a* _b_ ***c*** `**d**` \\*e\\*')).toEqual([
+      paragraph(
+        { type: 'italic', children: [text('a')] },
+        text(' '),
+        { type: 'italic', children: [text('b')] },
+        text(' '),
+        { type: 'bold', children: [{ type: 'italic', children: [text('c')] }] },
+        text(' '),
+        { type: 'code', text: '**d**' },
+        text(' *e*'),
+      ),
+    ]);
+  });
+
+  it('keeps as text what is not a mark', () => {
+    for (const source of ['<b>x</b> {{name}} {% if %}', '2 * 3 * 4', 'snake_case_name', '**open', '[1] and [2]', '# title', '`', '****', '2. second', '```see the logs, please'])
+      expect(parseReply(source)).toEqual([paragraph(text(source))]);
+  });
+
+  it('reads lists, quotes and fenced code', () => {
+    expect(parseReply('1. one\n\n2. two\n   still two\n\n> said\n> again\n```js\n**a**\n\nb')).toEqual([
+      { type: 'list', ordered: true, items: [[text('one')], [text('two\nstill two')]] },
+      { type: 'quote', children: [text('said\nagain')] },
+      { type: 'code', text: '**a**\n\nb' },
+    ]);
+  });
+
+  it.each([
+    'javascript:alert(1)',
+    'JaVaScRiPt:alert(1)',
+    'java\tscript:alert(1)',
+    '\u0001javascript:alert(1)',
+    'javascript&colon;alert(1)',
+    'data:text/html,x',
+    'vbscript:x',
+    'file:///etc/passwd',
+    '//evil.example',
+    '/path',
+    'https:relative',
+  ])('makes no link of %j', (address) => {
+    expect(JSON.stringify(parseReply(`[x](${address})`))).not.toContain('"link"');
+  });
+
+  it('links http, https and mailto, with brackets in the address', () => {
+    for (const href of ['HTTP://a.example', 'https://en.wikipedia.org/wiki/A_(b)', 'mailto:a@b.example'])
+      expect(parseReply(`[x](${href})`)).toEqual([paragraph({ type: 'link', href, children: [text('x')] })]);
+  });
+
+  it('nests four deep at most, and no link in a link', () => {
+    const depth = (nodes: ReplyInline[]): number => Math.max(0, ...nodes.map((n) => ('children' in n ? 1 + depth(n.children) : 0)));
+    const [block] = parseReply('[a **b *c __d _e_ d__ c* b** a](https://a.example)');
+    expect(block?.type === 'paragraph' && depth(block.children)).toBe(4);
+    const nested = JSON.stringify(parseReply('[a [b](https://b.example) c](https://a.example)'));
+    expect(nested.match(/"link"/g)).toHaveLength(1);
+  });
+
+  it('gives a plain-text form', () => {
+    expect(replyText('[x](javascript:alert(1))')).toBe('[x](javascript:alert(1))');
+    expect(replyText('- one\n- two\n\n> said\n\n```\na < b\n```')).toBe('- one\n- two\n\n> said\n\na < b');
+    expect(replyText('1. **a**\n2. b')).toBe('1. a\n2. b');
+    expect(replyText('[the page](https://a.example)')).toBe('the page (https://a.example)');
+    expect(replyText('[https://a.example](https://a.example) [a@b.example](mailto:a@b.example)')).toBe('https://a.example a@b.example');
+  });
+
+  it.each(['*', '**', '***', '_', '`', '[', ']', '(', '>', '- ', '\\', '\n', ' ', '*_', '**a', 'a*', '_a ', '`*', '[*', '[]', '[](', '[a](', '[a](((', '](', '**[_', '```\n', '- a\n\n'])(
+    'reads 20,000 characters of %j in under 200 ms',
+    (unit) => {
+      const source = unit.repeat(Math.ceil(20_000 / unit.length)).slice(0, 20_000);
+      const start = performance.now();
+      replyText(source);
+      expect(performance.now() - start).toBeLessThan(200);
+    },
+  );
+});

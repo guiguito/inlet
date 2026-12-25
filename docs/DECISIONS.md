@@ -8079,3 +8079,16 @@ touch it.
   2,000 characters beyond which nothing is parsed.
 - **`revoke` answers 204 without a body**, which `z.undefined()` declares. Other routes with nothing to say answer
   `{ "ok": true }`.
+
+### 38.4 The states and the Markdown of a reply
+
+- **SU-012 is one table in `support-core`**, cause to states. What depends on time or history (30 days, a reply taken
+  back, which side a merge waited for) is the caller's, so the function takes a state and a cause and nothing else.
+- **A link is written in full**: `http://`, `https://` or `mailto:`, and what `new URL` reads it as. `https:page`
+  parses, yet a browser reads it as relative to the page that shows it. An address over 2,048 characters stays text,
+  which also keeps the reader linear.
+- **A numbered list starts at 1.** The nodes carry no number, so `2026. A good year` would come back as `1.`.
+- **A code fence takes one word after its backticks**, a language. More than that is a line of text, since a fence
+  would lose it.
+- **Nothing nests in a list item or a quote but marks**: an inner list joins the outer one, a second `>` stays text.
+- **A line break stays a line break**, in a paragraph as elsewhere: a reply is typed as a message is.
