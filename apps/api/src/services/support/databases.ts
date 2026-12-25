@@ -1,7 +1,8 @@
 import { eq, sql } from 'drizzle-orm';
 import { newId } from '@inlet/shared';
 import type { AppContext } from '../../context.js';
-import { supportDatabases, type SupportDatabaseRow } from '../../db/schema.js';
+import type { Db } from '../../db/index.js';
+import { supportConversations, supportDatabases, type SupportDatabaseRow } from '../../db/schema.js';
 import type { OperatorLimits } from '../../env.js';
 import { randomToken } from '../../lib/crypto.js';
 import { apiError, errors } from '../../lib/errors.js';
@@ -115,9 +116,17 @@ export async function updateSupportDatabase(ctx: AppContext, databaseId: string,
 export const SUPPORT_DELETION_NOTICE =
   'Deleting removes the conversations with their entries, attachments and participants, the tags, saved replies and blocks, the memberships, invitations and notification settings. People can no longer read their conversations in the application. The export contains no attachment: download those you need first.';
 
-/** SU-004, FD-008. Nothing writes conversations or attachments yet: each figure is counted once its table exists. */
-export function supportDeletionImpact() {
-  return { conversations: 0, waitingForTeam: 0, attachments: 0, notice: SUPPORT_DELETION_NOTICE };
+/** SU-004, FD-008. Nothing writes attachments yet: they are counted once their table exists. */
+export async function supportDeletionImpact(db: Db, databaseId: string) {
+  const c = supportConversations;
+  const [counts] = await db
+    .select({
+      conversations: sql<number>`count(*)::int`,
+      waitingForTeam: sql<number>`(count(*) filter (where ${c.state} in ('new', 'open') and ${c.filteredReason} is null))::int`,
+    })
+    .from(c)
+    .where(eq(c.supportDatabaseId, databaseId));
+  return { ...counts!, attachments: 0, notice: SUPPORT_DELETION_NOTICE };
 }
 
 /** SU-004: the row takes everything with it by cascade but the notification rows. */

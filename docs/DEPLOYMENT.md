@@ -334,7 +334,7 @@ in memory on the API process (see Health and observability).
 | `INLET_LIMIT_EMAIL_EVENTS_PER_MESSAGE_PER_MINUTE` | `60` | 1 to 100,000 | Clicks and opens of one message stored one by one in a minute; the rest are counted together, and none is refused |
 | `INLET_LIMIT_EMAIL_EVENTS_PER_LINK_PER_MINUTE` | `6000` | 60 to 10,000,000 | The same for one link, every recipient together |
 | `INLET_SUPPORT_CONVERSATIONS_MAX` | `1000000` | 1,000 to 10,000,000 | Conversations in one support database |
-| `INLET_SUPPORT_ENTRIES_MAX` | `2000` | 100 to 20,000 | Entries in one conversation: messages, replies, notes and activities |
+| `INLET_SUPPORT_ENTRIES_MAX` | `2000` | 100 to 20,000 | Entries in one conversation. Activities count, and are never refused |
 | `INLET_SUPPORT_TAGS_MAX` | `200` | 10 to 2,000 | Tags in one support database |
 | `INLET_SUPPORT_SAVED_REPLIES_MAX` | `500` | 10 to 5,000 | Saved replies in one support database |
 | `INLET_SUPPORT_BLOCKS_MAX` | `1000` | 10 to 100,000 | Blocked people in one support database |

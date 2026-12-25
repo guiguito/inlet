@@ -1,5 +1,6 @@
-import { sql } from 'drizzle-orm';
-import { boolean, check, index, integer, jsonb, pgTable, primaryKey, text, timestamp, type AnyPgColumn } from 'drizzle-orm/pg-core';
+import { getTableColumns, sql, type SQL } from 'drizzle-orm';
+import { boolean, check, customType, index, integer, jsonb, pgEnum, pgTable, primaryKey, text, timestamp, uniqueIndex, type AnyPgColumn } from 'drizzle-orm/pg-core';
+import type { SupportState } from '@inlet/shared/support-core';
 import { projects, users } from './schema.js';
 import { roleEnum } from './schema-enums.js';
 
@@ -8,6 +9,16 @@ import { roleEnum } from './schema-enums.js';
 // with it by cascade, and an actor is a user ID or a credential ID without a foreign key, as in
 // schema-email.ts.
 // ---------------------------------------------------------------------------
+
+const SUPPORT_STATES = ['new', 'open', 'waiting', 'solved'] as const satisfies readonly SupportState[];
+export const supportStateEnum = pgEnum('inlet_support_state', SUPPORT_STATES);
+export const supportPriorityEnum = pgEnum('inlet_support_priority', ['normal', 'urgent']);
+export const supportSourceEnum = pgEnum('inlet_support_source', ['app', 'team', 'backend']);
+export const supportEmailCertaintyEnum = pgEnum('inlet_support_email_certainty', ['claimed', 'vouched']);
+export const supportEntryKindEnum = pgEnum('inlet_support_entry_kind', ['message', 'reply', 'note', 'activity']);
+export const supportChannelEnum = pgEnum('inlet_support_channel', ['app']);
+
+const tsvector = customType<{ data: string }>({ dataType: () => 'tsvector' });
 
 const createdAt = timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
 const updatedAt = timestamp('updated_at', { withTimezone: true }).notNull().defaultNow();
@@ -86,4 +97,177 @@ export const supportActivity = pgTable(
   ],
 );
 
+/** SU-031: one device that proved itself with a secret, which is stored as a hash only. */
+export const supportDevices = pgTable(
+  'support_devices',
+  {
+    id: text('id').primaryKey(),
+    supportDatabaseId: databaseId(),
+    secretHash: text('secret_hash').notNull().unique(),
+    /** SU-033: who claimed it, once. Its secret ends then. */
+    userId: text('user_id'),
+    claimedAt: timestamp('claimed_at', { withTimezone: true }),
+    createdAt,
+    /** Null until its secret is used: the answer that held it may have been lost. */
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+  },
+  (table) => [index('support_devices_db_idx').on(table.supportDatabaseId)],
+);
+
+/**
+ * SU-010. Written under its row lock only (services/support/timeline.ts). `merged_into` and
+ * `continues` have no foreign key: the conversation they name may have been deleted since.
+ */
+export const supportConversations = pgTable(
+  'support_conversations',
+  {
+    id: text('id').primaryKey(),
+    supportDatabaseId: databaseId(),
+    number: integer('number').notNull(),
+    subject: text('subject').notNull(),
+    state: supportStateEnum('state').notNull().default('new'),
+    stateSince: timestamp('state_since', { withTimezone: true }).notNull().defaultNow(),
+    assigneeId: text('assignee_id').references(() => users.id, { onDelete: 'set null' }),
+    priority: supportPriorityEnum('priority').notNull().default('normal'),
+    language: text('language'),
+    source: supportSourceEnum('source').notNull(),
+    sourceLabel: text('source_label'),
+    /** SU-015: until a time, or until the person writes. */
+    snoozedUntil: timestamp('snoozed_until', { withTimezone: true }),
+    snoozedUntilReply: boolean('snoozed_until_reply').notNull().default(false),
+    /** SU-124: the first message of the person since the last reply. Null: nobody waits for the team. */
+    awaitingSince: timestamp('awaiting_since', { withTimezone: true }),
+    firstRepliedAt: timestamp('first_replied_at', { withTimezone: true }),
+    lastRepliedAt: timestamp('last_replied_at', { withTimezone: true }),
+    /** The last time it was solved, kept when it is reopened (SU-121). Of SU-013's 30 days only while `state` is `solved`. */
+    solvedAt: timestamp('solved_at', { withTimezone: true }),
+    timesReopened: integer('times_reopened').notNull().default(0),
+    lastPersonAt: timestamp('last_person_at', { withTimezone: true }),
+    lastEntryAt: timestamp('last_entry_at', { withTimezone: true }).notNull().defaultNow(),
+    /** The highest position given, and the highest the person may see. */
+    lastPosition: integer('last_position').notNull().default(0),
+    lastClientPosition: integer('last_client_position').notNull().default(0),
+    /** SU-063. Null: in the inbox. Text, because every piece that filters adds its own. */
+    filteredReason: text('filtered_reason'),
+    filteredAt: timestamp('filtered_at', { withTimezone: true }),
+    mergedInto: text('merged_into'),
+    /** SU-013. */
+    continues: text('continues'),
+    /** Section 9.2, as the client sent it. */
+    firstContext: jsonb('first_context').$type<Record<string, unknown>>(),
+    latestContext: jsonb('latest_context').$type<Record<string, unknown>>(),
+    appVersion: text('app_version'),
+    attributes: jsonb('attributes').$type<Record<string, unknown>>().notNull().default({}),
+    createdAt,
+    updatedAt,
+  },
+  (table) => [
+    uniqueIndex('support_conversations_number_idx').on(table.supportDatabaseId, table.number),
+    index('support_conversations_to_answer_idx')
+      .on(table.supportDatabaseId, table.awaitingSince, table.id)
+      .where(sql`${table.state} in ('new', 'open') and ${table.filteredReason} is null`),
+    index('support_conversations_state_idx').on(table.supportDatabaseId, table.state, table.lastEntryAt, table.id),
+    index('support_conversations_assignee_idx').on(table.supportDatabaseId, table.assigneeId, table.state),
+    index('support_conversations_snoozed_idx').on(table.supportDatabaseId, table.snoozedUntil).where(sql`${table.snoozedUntil} is not null`),
+  ],
+);
+
+const conversationId = () =>
+  text('conversation_id')
+    .notNull()
+    .references((): AnyPgColumn => supportConversations.id, { onDelete: 'cascade' });
+
+/** Who takes part in one conversation. What is not verified is claimed, and gives access to nothing (SU-035). */
+export const supportParticipants = pgTable(
+  'support_participants',
+  {
+    id: text('id').primaryKey(),
+    supportDatabaseId: databaseId(),
+    conversationId: conversationId(),
+    isRequester: boolean('is_requester').notNull(),
+    /** `support_devices.id`, without a foreign key: checked by the service that writes it. */
+    deviceId: text('device_id'),
+    userId: text('user_id'),
+    userIdVerified: boolean('user_id_verified').notNull().default(false),
+    email: text('email'),
+    emailCertainty: supportEmailCertaintyEnum('email_certainty'),
+    name: text('name'),
+    installationId: text('installation_id'),
+    sessionId: text('session_id'),
+    /** The last client position they have read. */
+    readClientPosition: integer('read_client_position').notNull().default(0),
+    createdAt,
+  },
+  (table) => [
+    index('support_participants_conversation_idx').on(table.conversationId),
+    index('support_participants_user_idx').on(table.supportDatabaseId, table.userId),
+    index('support_participants_device_idx').on(table.supportDatabaseId, table.deviceId),
+    index('support_participants_email_idx').on(table.supportDatabaseId, sql`lower(${table.email})`),
+    index('support_participants_installation_idx').on(table.supportDatabaseId, table.installationId),
+    check('support_participants_email_certainty', sql`(${table.email} is null) = (${table.emailCertainty} is null)`),
+  ],
+);
+
+/**
+ * The timeline (SU-016), written by services/support/timeline.ts alone. `position` orders it for the
+ * team. `client_position` is given when the person may see the entry, so that a reply released after a
+ * later message is not skipped; a note or an activity can never have one (SU-039).
+ */
+export const supportEntries = pgTable(
+  'support_entries',
+  {
+    id: text('id').primaryKey(),
+    supportDatabaseId: databaseId(),
+    conversationId: conversationId(),
+    position: integer('position').notNull(),
+    clientPosition: integer('client_position'),
+    kind: supportEntryKindEnum('kind').notNull(),
+    /** The author: a participant, a user or a key. All null means Inlet itself. */
+    participantId: text('participant_id'),
+    userId: text('user_id'),
+    credentialId: text('credential_id'),
+    /** SU-150: the key that proposed what a person sent. */
+    preparedByCredentialId: text('prepared_by_credential_id'),
+    /** The name shown to the person when it was written (SU-083). */
+    authorName: text('author_name'),
+    channel: supportChannelEnum('channel'),
+    /** What is searched and shown without marks; `markdown` is what a member typed. */
+    text: text('text'),
+    markdown: text('markdown'),
+    /** `ConversationActivityKind` of services/support/timeline.ts: text, because every piece adds its own. */
+    activityKind: text('activity_kind'),
+    details: jsonb('details').$type<Record<string, unknown>>(),
+    /** SU-037: whose `client_message_id` it is, and the hash that tells a repeat from a reuse. */
+    authorKey: text('author_key'),
+    clientMessageId: text('client_message_id'),
+    clientPayloadHash: text('client_payload_hash'),
+    /** SU-082: when a reply may be released, when it was, and what taking it back restores. */
+    leavesAt: timestamp('leaves_at', { withTimezone: true }),
+    releasedAt: timestamp('released_at', { withTimezone: true }),
+    undo: jsonb('undo').$type<Record<string, unknown>>(),
+    createdAt,
+    /** SU-111: without stemming. Never selected: see `supportEntryColumns`. */
+    search: tsvector('search').generatedAlwaysAs((): SQL => sql`to_tsvector('simple', ${supportEntries.text})`),
+  },
+  (table) => [
+    uniqueIndex('support_entries_position_idx').on(table.conversationId, table.position),
+    uniqueIndex('support_entries_client_position_idx').on(table.conversationId, table.clientPosition).where(sql`${table.clientPosition} is not null`),
+    uniqueIndex('support_entries_client_message_idx').on(table.supportDatabaseId, table.authorKey, table.clientMessageId),
+    index('support_entries_search_idx').using('gin', table.search),
+    index('support_entries_due_idx').on(table.leavesAt).where(sql`${table.kind} = 'reply' and ${table.releasedAt} is null`),
+    check('support_entries_one_author', sql`num_nonnulls(${table.participantId}, ${table.userId}, ${table.credentialId}) <= 1`),
+    check('support_entries_activity', sql`(${table.kind} = 'activity') = (${table.text} is null) and (${table.kind} = 'activity') = (${table.activityKind} is not null)`),
+    check('support_entries_reply_leaves', sql`${table.kind} <> 'reply' or ${table.leavesAt} is not null`),
+    check('support_entries_client_sees', sql`${table.clientPosition} is null or ${table.kind} in ('message', 'reply')`),
+  ],
+);
+
+const { search: _search, ...entryColumns } = getTableColumns(supportEntries);
+/** What every query takes of an entry: its search index is for `where` alone, and as long as its text. */
+export const supportEntryColumns = entryColumns;
+
 export type SupportDatabaseRow = typeof supportDatabases.$inferSelect;
+export type SupportDeviceRow = typeof supportDevices.$inferSelect;
+export type SupportConversationRow = typeof supportConversations.$inferSelect;
+export type SupportParticipantRow = typeof supportParticipants.$inferSelect;
+export type SupportEntryRow = Omit<typeof supportEntries.$inferSelect, 'search'>;

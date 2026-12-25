@@ -92,7 +92,7 @@ Recorded in `docs/DECISIONS.md` section 38 by the task that carries them out. An
 | 2 | The support database type | 1 | |
 | 3 | User tokens (FD-036) | 1 | |
 | 4 | States, limits, Markdown | — | Built |
-| 5 | The timeline and remembered answers | 2, 4 | |
+| 5 | The timeline and remembered answers | 2, 4 | Built |
 | 6 | Client routes and proofs | 3, 5 | |
 | 7 | Images | 6 | |
 | 8 | Limits, holding, blocks | 6, 7 | |
@@ -379,7 +379,7 @@ Tables, all with `support_database_id` and cascade deletes:
 
 Indexes: conversations by `(database, awaiting_since, id)` where `state in ('new','open') and filtered_reason is null`; `(database, state, last_entry_at, id)`; `(database, assignee_id, state)`; `(database, snoozed_until)` where not null. Participants by `(database, user_id)`, `(database, device_id)`, `(database, lower(email))`, `(database, installation_id)`. Entries by GIN `search`, and `(leaves_at)` where `kind = 'reply' and released_at is null`.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
 
 ```ts
 // support-live.test.ts — Review Focus 3
@@ -406,10 +406,10 @@ it('refuses the entry past the limit with support_limit_reached', …); // INLET
 it('writes state, state_since, solved_at and the count of reopenings, with one activity', …);
 ```
 
-- [ ] **Step 2: Run both.** Expected: FAIL.
-- [ ] **Step 3: Implement.** `live.ts` keeps one `Lru<string, {cursor: string | null; generation: number}>` of 200,000 keys; `personSees` raises the generation and clears the cursor; `remember` stores only when the generation it started with still stands. An evicted key restarts at a generation taken from one process-wide counter, so that eviction cannot revive an old one. Call `resetSupportState()` in the harness's `reset`.
-- [ ] **Step 4: Regenerate `0001`, run both.** Expected: PASS.
-- [ ] **Step 5: Commit** `The timeline of a conversation, written under one lock`.
+- [x] **Step 2: Run both.** Expected: FAIL.
+- [x] **Step 3: Implement.** `live.ts` keeps one `Lru<string, {cursor: string | null; generation: number}>` of 200,000 keys; `personSees` raises the generation and clears the cursor; `remember` stores only when the generation it started with still stands. An evicted key restarts at a generation taken from one process-wide counter, so that eviction cannot revive an old one. Call `resetSupportState()` in the harness's `reset`.
+- [x] **Step 4: Regenerate `0001`, run both.** Expected: PASS.
+- [x] **Step 5: Commit** `The timeline of a conversation, written under one lock`.
 
 ### Task 6: Client routes and proofs
 
@@ -863,7 +863,7 @@ What later stages stand on. Each task adds what it leaves: modules, functions, t
 - A column that `0001` adds to a table that existed before Email belongs in the list `contents()` of `upgrade-to-email.test.ts` leaves out, or that test fails.
 - `npm run test:integration -w @inlet/api -- <file>` runs the whole suite (the filters are OR). For one file: `npx vitest run <file>` in `apps/api`.
 - **The support database (Task 2, DECISIONS 38.2).** Tables go in `db/schema-support.ts`, and in `TABLES` of the test harness. `requireSupportDatabase` and `requireClientSupportDatabase` answer the whole row, `secret` included: present field by field. The retention in force is `effectiveSupportRetention`, never the column.
-- `supportDeletionImpact()` answers zeros: Tasks 5 and 7 give it the database and count. `deleteSupportDatabase`, and `deleteProject` in `services/projects.ts`, must enqueue the storage keys in their transaction once there are files.
+- `supportDeletionImpact` counts conversations; its attachments are 0 until Task 7. `deleteSupportDatabase`, and `deleteProject` in `services/projects.ts`, must enqueue the storage keys in their transaction once there are files.
 - The activity is written (`recordSupportActivity`, kinds in `SUPPORT_ACTIVITY_KINDS`) and has no route to read it yet.
 - `DELETE /v1/support-databases/{id}` takes `{ "confirm": "<exact name>" }` in its body, which the other types do not ask over HTTP.
 - `keyReplyName` may be null while key replies are on: whoever shows a key's reply needs a fallback (SU-083 says "Support").
@@ -874,3 +874,9 @@ What later stages stand on. Each task adds what it leaves: modules, functions, t
 - Nothing in the interface ends a project's tokens yet: `POST /v1/projects/{id}/user-tokens/revoke` has no button.
 - **States and Markdown (Task 4, DECISIONS 38.4).** `nextState` knows no time and no history: the 30 days of SU-013, taking a reply back (SU-082) and whether a merge leaves a team's turn (`merged_for_team` only if either waited) are the caller's, as is ending a snooze. `subjectFrom` answers `''` for a text of blanks.
 - Text nodes of `parseReply` keep their line breaks: whoever renders them sets `white-space: pre-wrap`. A link's `href` is http, https or mailto and written in full; render it with `rel="noopener noreferrer"`.
+- **The timeline (Task 5, DECISIONS 38.5).** Every write begins with `lockConversation`, in one transaction. It may answer another conversation than the one asked for, the one it was merged into: compare the ID. The functions bring the row you hold up to date, so copy it first for `undo`. `NewEntry` and `NewConversation` take the operator's limit as `limit`.
+- `appendEntry` of a `message` starts the wait (`awaiting_since`) and ends the snooze, with its activity. It does not change the state: call `applyCause(…, 'person_message', …)`, after checking SU-013's 30 days on `solved_at`, which is kept when a conversation is reopened. `applyCause` to `solved` ends the wait and the snooze. Any other end of a snooze: `endSnooze`.
+- A **reply** writes only its entry. Whoever sends it (Task 9) clears `awaiting_since`, sets `first_replied_at` and `last_replied_at`, and calls `applyCause`. `releaseEntry` gives the client position, and null when there is nothing to release.
+- A merge (Task 10) locks its two conversations in the order of their IDs, points whatever was already merged into the source at the target (`lockConversation` follows one link), and leaves the source neither `new` nor `open`, or it is counted as waiting for the team.
+- A new activity kind goes in `ConversationActivityKind`. Activities are never refused for the entries limit. Select `supportEntryColumns`, never `supportEntries`: the row holds its search index.
+- **Remembered answers.** Call `personSees` after the commit, never inside the transaction, with every owner who can read the conversation; `forgetDatabaseAnswers` on a deletion (of the project too) and on a setting that shows in the answers. What changes with time alone (the 30 days of SU-013) forgets nothing.

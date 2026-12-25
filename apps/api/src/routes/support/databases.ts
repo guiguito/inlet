@@ -177,7 +177,7 @@ export function supportDatabaseRoutes(ctx: AppContext): FastifyPluginAsyncZod {
       async (request) => {
         const principal = await requireManagementPrincipal(ctx, request);
         await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'admin');
-        return supportDeletionImpact();
+        return supportDeletionImpact(ctx.db, request.params.databaseId);
       },
     );
 

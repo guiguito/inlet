@@ -8094,3 +8094,26 @@ touch it.
 - **A code span is between two single backticks.** A longer run is text.
 - **Nothing nests in a list item or a quote but marks**: an inner list joins the outer one, a second `>` stays text.
 - **A line break stays a line break**, in a paragraph as elsewhere: a reply is typed as a message is.
+
+### 38.5 The timeline and the remembered answers
+
+- **The lock of a conversation begins with a key share on its database row**, then the conversation `for update`. An
+  entry asks for the database row through its foreign key; without the key share first, a write under way and the
+  deletion of its database wait for each other. Writers of other conversations and new numbers do not wait for it.
+- **A number is taken by updating the database row**, so openings in one database follow one another, and one that is
+  rolled back leaves no gap.
+- **A merged conversation is followed before the lock**, in the statement that locks, so that nobody holds the source
+  while waiting for the target. One merged during the wait is followed once more.
+- **Entries carry the clock read under the lock**, not `now()`, which is the start of the transaction, before it
+  waited: times then follow positions.
+- **An activity counts toward the entries limit of SU-005 and is never refused for it.** Otherwise a full conversation
+  could be neither solved nor assigned, by a member or by Inlet.
+- **A filtered conversation neither meets nor fills the conversations limit.** SU-041 says so of those held; the
+  others are deleted after 30 days too (SU-063).
+- **`solved_at` is the last time it was solved** and stays when it is reopened, as the time to solution of SU-121 needs.
+  Leaving `solved` counts as a reopening, whatever the cause.
+- **The table refuses what must not be**: a client position on a note or an activity (SU-039), an activity with text, a
+  reply without the time it leaves. `merged_into`, `continues`, `device_id` and the authors have no foreign key.
+- **Remembered answers have no generation number**, which the plan described. A read writes to the entry it put in
+  memory only while that entry is still the one held. A change or an eviction drops the entry, so a late read finds
+  another or none, and an old cursor cannot come back.
