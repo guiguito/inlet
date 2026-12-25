@@ -38,7 +38,7 @@ const foundBySchema = z.object({
 });
 const claimed = z
   .array(z.enum(KINDS))
-  .describe('SU-103: the warning at the head of the part names these. A user ID or an address that found something here and that this person only claims; an installation or a session when what it found carries the ID of another user. Each item says apart how it was found.');
+  .describe('SU-103: the warning at the head of the part names these. What found something here, on this page or not, and that this person only claims. An installation or a session is named only when something you can read carries it with somebody else’s identity. Each item says apart how it was found.');
 const partSchema = z.discriminatedUnion('part', [
   z.object({
     part: z.literal('conversations'),

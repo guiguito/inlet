@@ -173,7 +173,7 @@ describe('the context of a conversation', () => {
     for (let n = 0; n < 21; n += 1) await crash(`Hidden${n}`, { ...identity, user: { id: 'max' } }, secret);
     for (let n = 0; n < 21; n += 1) await form2.submit({ ...identity, userId: 'max' });
     expect(await read(ben)).toEqual(without);
-    expect((await read(ana)).map(({ items, claimed }) => [items.length, claimed])).toEqual([[20, ['installation', 'session']], [20, ['installation', 'session']]]);
+    expect((await read(ana)).map(({ items, claimed }) => [items.length, claimed])).toEqual([[20, ['user', 'installation', 'session']], [20, ['installation', 'session']]]);
 
     // And nothing at all to who reads neither.
     await h.ctx.db.delete(crashDatabaseMemberships);
@@ -190,31 +190,93 @@ describe('the context of a conversation', () => {
 
     const claims = await open({ ...identity, userId: 'zoe' });
     const all = (proof: string) => [[said('session'), user(proof), said('installation')]];
-    expect(await ways(claims.id)).toEqual([[['user'], all('claimed')], [['user'], all('claimed')]]);
+    expect(await ways(claims.id)).toEqual([[['user', 'installation', 'session'], all('claimed')], [['user', 'installation', 'session'], all('claimed')]]);
     const proves = await open(identity, { token: await s.token('zoe') });
     expect(await ways(proves.id)).toEqual([[[], all('verified')], [[], all('verified')]]);
   });
 
   // SU-035: a session or an installation is only what the application said.
-  it('warns of an installation or a session once it finds what is another user’s, and not above everybody without an account', async () => {
-    const { submit } = await form();
-    const [mine, theirs] = [{ installationId: randomUUID() }, { installationId: randomUUID(), sessionId: randomUUID() }];
-    const claimed = async (id: string) => Promise.all(['crashes', 'submissions'].map(async (name) => (await part(id, name)).claimed));
-    await crash('OwnError', mine);
-    // A placeholder is nobody's.
-    await crash('OwnError', { ...mine, user: { id: 'Anonymous' } });
-    await submit({ ...mine });
-    const anonymous = await open(mine);
-    expect(await claimed(anonymous.id)).toEqual([[], []]);
-    expect((await part(anonymous.id, 'crashes')).items[0]!.by).toEqual([said('installation')]);
+  describe('the warning of an installation or a session', () => {
+    const headOf = async (id: string, by = ana) => Promise.all(['crashes', 'submissions'].map(async (name) => (await part(id, name, by.call)).claimed));
 
-    await crash('ZoeError', { ...theirs, user: { id: 'zoe' } });
-    await submit({ ...theirs, userId: 'zoe' });
-    const warned = [['installation', 'session'], ['installation', 'session']];
-    expect(await claimed((await open(theirs)).id)).toEqual(warned);
-    // A user ID of one's own, claimed or proven, makes it no surer.
-    expect(await claimed((await open({ ...theirs, userId: 'max' })).id)).toEqual(warned);
-    expect(await claimed((await open(theirs, { token: await s.token('max') })).id)).toEqual(warned);
+    it('is not above everybody without an account', async () => {
+      const { submit } = await form();
+      const mine = { installationId: randomUUID(), sessionId: randomUUID() };
+      await crash('OwnError', mine);
+      // A placeholder is nobody's.
+      await crash('OwnError', { ...mine, user: { id: ' Anonymous' } });
+      await submit(mine);
+      const { id, proof } = await open(mine);
+      // Nor is another conversation of theirs, whatever they claim there.
+      await open({ ...mine, userId: 'zoe', email: 'zoe@example.com' }, proof);
+      expect(await headOf(id)).toEqual([[], []]);
+      expect((await part(id, 'crashes')).items[0]!.by).toEqual([said('session'), said('installation')]);
+    });
+
+    it('is of the ID, and the same in each part, though what names its owner is in one of them', async () => {
+      const { submit } = await form();
+      const installationId = randomUUID();
+      await crash('ZoeError', { installationId, user: { id: 'zoe' } });
+      await submit({ installationId }, 'I am Zoe, 06 12 34 56 78');
+      expect(await headOf((await open({ installationId })).id)).toEqual([['installation'], ['installation']]);
+      expect(await headOf((await open({ installationId, userId: 'zoe' })).id)).toEqual([['user', 'installation'], ['installation']]);
+      // Its owner's own user ID, proven, answers for it. That of somebody else, claimed or proven, does not.
+      expect(await headOf((await open({ installationId }, { token: await s.token('zoe') })).id)).toEqual([[], []]);
+      expect(await headOf((await open({ installationId, userId: 'max' })).id)).toEqual([['installation'], ['installation']]);
+      expect(await headOf((await open({ installationId }, { token: await s.token('max') })).id)).toEqual([['installation'], ['installation']]);
+
+      // Who cannot read the crashes sees what they would without them.
+      const [readable] = await h.ctx.db.execute<{ id: string }>(sql`select id from feedback_databases`).then(({ rows }) => rows);
+      await h.ctx.db.insert(feedbackDatabaseMemberships).values({ feedbackDatabaseId: readable!.id, userId: ben.id, role: 'viewer' });
+      const stranger = await open({ installationId });
+      // Not in question here: the conversation that Zoe proved to be hers.
+      await h.ctx.db.update(supportParticipants).set({ installationId: null }).where(eq(supportParticipants.userIdVerified, true));
+      expect(await headOf(stranger.id, ben)).toEqual([[], []]);
+      expect(await headOf(stranger.id)).toEqual([['installation'], ['installation']]);
+    });
+
+    it('does not depend on what the page shows', async () => {
+      const { submit } = await form();
+      const theirs = { installationId: randomUUID() };
+      await submit({ ...theirs, userId: 'zoe' });
+      for (let n = 0; n < 20; n += 1) await submit(theirs);
+      const { id } = await open({ ...theirs, userId: 'zoe' });
+      const { items, claimed } = await part(id, 'submissions');
+      expect([items.length, items.some(({ by }) => by.some(({ kind }) => kind === 'user')), claimed]).toEqual([20, false, ['user', 'installation']]);
+    });
+
+    it('is of one session and not of the others', async () => {
+      const { submit } = await form();
+      const [own, hers] = [randomUUID(), randomUUID()];
+      await crash('OwnError', { sessionId: own });
+      await submit({ sessionId: hers, userId: 'zoe' });
+      const { id, proof } = await open({ sessionId: own });
+      await send(id, proof, { sessionId: hers });
+      expect(await headOf(id)).toEqual([[], ['session']]);
+    });
+
+    it('is given by another conversation that proves whose it is', async () => {
+      const [installationId, sessionId, other] = [randomUUID(), randomUUID(), randomUUID()];
+      await crash('SilentError', { installationId });
+      await crash('SilentError', { sessionId });
+      const stranger = await open({ installationId, sessionId });
+      expect((await part(stranger.id, 'crashes')).claimed).toEqual([]);
+      const zoe = { token: await s.token('zoe', { email: 'zoe@example.com' }) };
+      const hers = await open({ installationId, sessionId: other }, zoe);
+      expect((await part(stranger.id, 'crashes')).claimed).toEqual(['installation']);
+      await send(hers.id, zoe, { sessionId });
+      await send(hers.id, zoe, { sessionId: other });
+      expect((await part(stranger.id, 'crashes')).claimed).toEqual(['installation', 'session']);
+      // Her own, with the address she has now, says nothing against her.
+      const again = await open({ installationId, sessionId }, { token: await s.token('zoe', { email: 'new@example.com' }) });
+      expect((await part(again.id, 'crashes')).claimed).toEqual([]);
+
+      // An address the backend vouches for is somebody too.
+      await h.ctx.db.update(supportParticipants).set({ userId: null, userIdVerified: false }).where(eq(supportParticipants.userId, 'zoe'));
+      expect((await part(stranger.id, 'crashes')).claimed).toEqual(['installation', 'session']);
+      await h.ctx.db.update(supportParticipants).set({ emailCertainty: 'claimed' }).where(eq(supportParticipants.emailCertainty, 'vouched'));
+      expect((await part(stranger.id, 'crashes')).claimed).toEqual([]);
+    });
   });
 
   it('finds the other conversations by verified user, by device and by address, and says which', async () => {
@@ -274,7 +336,7 @@ describe('the context of a conversation', () => {
     expect((await ana.call('GET', `/conversations/${(await elsewhere.openAs()).conversation.id}/context/crashes`)).statusCode).toBe(404);
   });
 
-  it('gives a conversation of 100 others its parts within budget, among 50,000 reports and as many submissions', async () => {
+  it('gives a conversation of 100 others its parts within budget, among 50,000 of each, though theirs are the oldest', async () => {
     const { submit } = await form();
     const identity = { sessionId: randomUUID(), installationId: randomUUID() };
     const zoe = { token: await s.token('zoe', { email: 'zoe@example.com' }) };
@@ -286,13 +348,19 @@ describe('the context of a conversation', () => {
       const names = columns.map(({ name }) => name);
       await h.ctx.db.execute(sql.raw(`insert into ${table} (${names.map((name) => `"${name}"`).join(', ')}) select ${names.map((name) => over[name] ?? `x."${name}"`).join(', ')} from (select * from ${table} limit 1) x, generate_series(1, ${rows}) i`));
     };
-    // One row in fifty is theirs, and of the conversations a hundred.
-    const theirs = (column: string, other: string) => `case when i % 50 = 0 then x.${column} else ${other} end`;
+    // One row in fifty is theirs, and of the conversations a hundred: the oldest, which a walk from the latest meets last.
+    const theirs = (column: string, other: string) => `case when i <= 1000 then x.${column} else ${other} end`;
+    const at = `now() - (60000 - i) * interval '1 minute'`;
     const ofOthers = { user_id: theirs('user_id', `'u' || i`), installation_id: theirs('installation_id', 'gen_random_uuid()'), session_id: 'gen_random_uuid()' };
-    await copy('crash_reports', { id: `'crp_x' || i`, event_id: 'gen_random_uuid()::text', ...ofOthers }, 50_000);
-    await copy('submissions', { id: `'sub_x' || i`, submission_intent_id: `'x' || i`, ...ofOthers }, 50_000);
-    await copy('support_conversations', { id: `'cnv_x' || i`, number: 'i + 10' }, 20_000);
-    await copy('support_participants', { id: `'prt_x' || i`, conversation_id: `'cnv_x' || i`, user_id: `case when i <= 100 then x.user_id else 'u' || i end`, email: `case when i <= 100 then x.email else 'u' || i || '@example.com' end` }, 20_000);
+    await copy('crash_reports', { id: `'crp_x' || i`, event_id: 'gen_random_uuid()::text', received_at: at, ...ofOthers }, 50_000);
+    await copy('submissions', { id: `'sub_x' || i`, submission_intent_id: `'x' || i`, created_at: at, ...ofOthers }, 50_000);
+    await copy('support_conversations', { id: `'cnv_x' || i`, number: 'i + 10', last_entry_at: at }, 50_000);
+    const own = (column: string, other: string) => `case when i <= 100 then x.${column} else ${other} end`;
+    await copy(
+      'support_participants',
+      { id: `'prt_x' || i`, conversation_id: `'cnv_x' || i`, user_id: own('user_id', `'u' || i`), email: own('email', `'u' || i || '@example.com'`), installation_id: own('installation_id', 'gen_random_uuid()::text'), session_ids: 'array[gen_random_uuid()::text]' },
+      50_000,
+    );
     for (const table of ['crash_reports', 'submissions', 'support_conversations', 'support_participants']) await h.ctx.db.execute(sql.raw(`vacuum analyze ${table}`));
 
     // Every query the parts send, as PostgreSQL plans it.
@@ -315,8 +383,14 @@ describe('the context of a conversation', () => {
     const large = asked.filter(({ text }) => /"(crash_reports|submissions|support_participants)"/.test(text));
     expect(large.length).toBeGreaterThanOrEqual(5);
     for (const { text, values } of large) {
-      const { rows } = await pool.query(`explain (format json) ${text}`, values);
-      expect(JSON.stringify(rows), text).not.toMatch(/"Node Type":"Seq Scan"[^{}]*"Relation Name":"(crash_reports|submissions|support_participants)"/);
+      const { rows } = await pool.query(`explain (analyze, format json) ${text}`, values);
+      type Node = { 'Node Type': string; 'Actual Rows': number; 'Actual Loops': number; 'Rows Removed by Filter'?: number; 'Relation Name'?: string; Plans?: Node[] };
+      const nodes = (node: Node): Node[] => [node, ...(node.Plans ?? []).flatMap(nodes)];
+      const scans = nodes(rows[0]['QUERY PLAN'][0].Plan).filter((node) => node['Relation Name']);
+      expect(scans.map((node) => node['Node Type']), text).not.toContain('Seq Scan');
+      // What was read and thrown away counts: a walk of an index from the latest one is no sequential scan, and reads as much.
+      const read = scans.reduce((sum, node) => sum + (node['Actual Rows'] + (node['Rows Removed by Filter'] ?? 0)) * node['Actual Loops'], 0);
+      expect(read, text).toBeLessThanOrEqual(2_100);
     }
   });
 });

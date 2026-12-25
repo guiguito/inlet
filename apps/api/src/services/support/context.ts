@@ -1,9 +1,9 @@
-import { and, desc, eq, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
+import { and, arrayOverlaps, desc, eq, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
 import type { AppContext } from '../../context.js';
-import { supportConversations, supportCrashLinks, supportParticipants, type SupportConversationRow, type SupportDatabaseRow, type SupportParticipantRow } from '../../db/schema.js';
+import { crashReports, submissions, supportConversations, supportCrashLinks, supportParticipants, type SupportConversationRow, type SupportDatabaseRow, type SupportParticipantRow } from '../../db/schema.js';
 import { apiError } from '../../lib/errors.js';
 import type { Principal } from '../access.js';
-import { linkedCrashGroups, linkedSubmissions, readableDatabases, type IdentitySet, type LinkedCrashGroup, type LinkedSubmission } from '../identity-links.js';
+import { idsCarried, linkedCrashGroups, linkedSubmissions, readableDatabases, type IdentitySet, type LinkKind } from '../identity-links.js';
 import { findConversation } from './replies.js';
 
 /**
@@ -14,10 +14,10 @@ import { findConversation } from './replies.js';
  * Asked with the IDs of the requester alone. Another participant may be somebody else.
  *
  * **What is warned of (SU-103).** Every item says how it was found, and how sure that is. `claimed` is for the warning at the
- * head: a user ID or an address that this person only claims, and that found something nothing surer found. An installation or a
- * session is always only what the application said (SU-035), and warning of each would put the warning above everybody who has
- * no account, until nobody reads it. It is there when what they found carries the ID of a user this person does not give:
- * then it may be somebody else's account, as when a stranger sends an installation ID that is not theirs.
+ * head: what this person only claims, and that found something in the part, on its page or not. A user ID that is not verified
+ * is always named. An installation or a session is only what the application said (SU-035), and naming each would put the
+ * warning above everybody who has no account, until nobody reads it: it is named once anything the reader can read carries
+ * it with somebody else's identity (`ofSomebodyElse`), as when a stranger sends an installation ID that is not theirs.
  */
 
 export type FoundBy = { kind: 'user' | 'installation' | 'session' | 'address' | 'device'; proof: 'verified' | 'vouched' | 'claimed' };
@@ -42,29 +42,63 @@ const idsOf = ({ userId, installationId, sessionIds }: SupportParticipantRow): I
   sessionIds,
 });
 
-/** How each was found, in place of the kinds alone, and what the head of the part warns of. */
-function proven<T extends LinkedCrashGroup | LinkedSubmission>({ userIdVerified }: SupportParticipantRow, found: T[]) {
-  const claimed = (['user', 'installation', 'session'] as const).filter((kind) => found.some(({ by, otherUserBy }) => (kind === 'user' ? !userIdVerified && by.includes(kind) : otherUserBy.includes(kind))));
-  const items = found.map(({ otherUserBy: _, by, ...rest }) => ({ ...rest, by: by.map((kind): FoundBy => ({ kind, proof: kind === 'user' && userIdVerified ? 'verified' : 'claimed' })) }));
-  return { claimed, items };
+/**
+ * Of the installation and the sessions, those that are known with another identity than the one proven here: a user ID in any
+ * crash report or submission that the reader can read, a verified user ID or a vouched address in any other conversation of
+ * this support database. It is of the ID and not of what a part shows: Zoe's crashes name her, her submission may not, and
+ * whoever sends her installation ID is shown both.
+ */
+async function ofSomebodyElse(ctx: AppContext, readable: Awaited<ReturnType<typeof readableDatabases>>, requester: SupportParticipantRow): Promise<{ installationIds: string[]; sessionIds: string[] }> {
+  const { installationId, sessionIds, emailCertainty } = requester;
+  if (installationId === null && sessionIds.length === 0) return { installationIds: [], sessionIds: [] };
+  const userId = requester.userIdVerified ? requester.userId : null;
+  const email = emailCertainty === 'claimed' ? null : requester.email;
+  const ids = { ...idsOf(requester), userIds: [] };
+  const carries = or(...(installationId === null ? [] : [eq(p.installationId, installationId)]), ...(sessionIds.length === 0 ? [] : [arrayOverlaps(p.sessionIds, sessionIds)]));
+  const [crashes, sent, talks] = await Promise.all([
+    idsCarried(ctx, crashReports, readable.crash, ids, { userId }),
+    idsCarried(ctx, submissions, readable.feedback, ids, { userId }),
+    ctx.db
+      .selectDistinct({ installationId: p.installationId, sessionIds: p.sessionIds })
+      .from(p)
+      // The address is asked where no user ID is proven: one person may have changed theirs.
+      .where(and(eq(p.supportDatabaseId, requester.supportDatabaseId), ne(p.conversationId, requester.conversationId), carries, sql`case when ${p.userId} is not null and ${p.userIdVerified} then ${p.userId} is distinct from ${userId} when ${p.emailCertainty} <> 'claimed' then lower(${p.email}) is distinct from lower(${email}) else false end`)),
+  ]);
+  const known = new Set([...crashes.installationIds, ...crashes.sessionIds, ...sent.installationIds, ...sent.sessionIds, ...talks.flatMap((talk) => [talk.installationId, ...talk.sessionIds])]);
+  return { installationIds: ids.installationIds.filter((id) => known.has(id)), sessionIds: sessionIds.filter((id) => known.has(id)) };
 }
+
+/** What the head of a part warns of: of what is claimed, that which found something there. */
+async function claimedIn(ctx: AppContext, table: typeof crashReports | typeof submissions, readable: Awaited<ReturnType<typeof readableDatabases>>, requester: SupportParticipantRow): Promise<LinkKind[]> {
+  const claimed = { ...(await ofSomebodyElse(ctx, readable, requester)), userIds: requester.userIdVerified ? [] : idsOf(requester).userIds };
+  const found = await idsCarried(ctx, table, table === crashReports ? readable.crash : readable.feedback, claimed);
+  return [...(found.userIds.length > 0 ? (['user'] as const) : []), ...(found.installationIds.length > 0 ? (['installation'] as const) : []), ...(found.sessionIds.length > 0 ? (['session'] as const) : [])];
+}
+
+/** How each was found, and how sure that is. */
+const proven = <T extends { by: LinkKind[] }>({ userIdVerified }: SupportParticipantRow, items: T[]) =>
+  items.map((item) => ({ ...item, by: item.by.map((kind): FoundBy => ({ kind, proof: kind === 'user' && userIdVerified ? 'verified' : 'claimed' })) }));
 
 /** SU-101. */
 export async function crashesPart(ctx: AppContext, principal: Principal, database: SupportDatabaseRow, conversationId: string) {
   const requester = await requesterOf(ctx, database.id, conversationId);
-  const { crash } = await readableDatabases(ctx, principal, database.projectId);
-  const found = proven(requester, (await linkedCrashGroups(ctx, crash, idsOf(requester), SHOWN)).items);
+  const readable = await readableDatabases(ctx, principal, database.projectId);
   const l = supportCrashLinks;
-  const links = await ctx.db.select({ groupId: l.crashGroupId }).from(l).where(eq(l.conversationId, requester.conversationId));
+  const [{ items }, claimed, links] = await Promise.all([
+    linkedCrashGroups(ctx, readable.crash, idsOf(requester), SHOWN),
+    claimedIn(ctx, crashReports, readable, requester),
+    ctx.db.select({ groupId: l.crashGroupId }).from(l).where(eq(l.conversationId, requester.conversationId)),
+  ]);
   const linked = new Set(links.map(({ groupId }) => groupId));
-  return { part: 'crashes' as const, claimed: found.claimed, items: found.items.map((item) => ({ ...item, linked: linked.has(item.groupId) })) };
+  return { part: 'crashes' as const, claimed, items: proven(requester, items).map((item) => ({ ...item, linked: linked.has(item.groupId) })) };
 }
 
 /** SU-101. */
 export async function submissionsPart(ctx: AppContext, principal: Principal, database: SupportDatabaseRow, conversationId: string) {
   const requester = await requesterOf(ctx, database.id, conversationId);
-  const { feedback } = await readableDatabases(ctx, principal, database.projectId);
-  return { part: 'submissions' as const, ...proven(requester, (await linkedSubmissions(ctx, feedback, idsOf(requester), SHOWN)).items) };
+  const readable = await readableDatabases(ctx, principal, database.projectId);
+  const [{ items }, claimed] = await Promise.all([linkedSubmissions(ctx, readable.feedback, idsOf(requester), SHOWN), claimedIn(ctx, submissions, readable, requester)]);
+  return { part: 'submissions' as const, claimed, items: proven(requester, items) };
 }
 
 type OtherConversation = Pick<SupportConversationRow, 'id' | 'number' | 'subject' | 'state' | 'lastEntryAt'> & { foundBy: FoundBy[] };

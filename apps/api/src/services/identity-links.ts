@@ -1,4 +1,5 @@
 import { and, desc, eq, inArray, max, or, sql, type SQL } from 'drizzle-orm';
+import type { PgColumn } from 'drizzle-orm/pg-core';
 import { listQuestions, type FormDefinition, type StoredAnswers } from '@inlet/shared';
 import { normalizeUuid, PLACEHOLDER_USER_IDS } from '@inlet/shared/analytics-core';
 import type { AppContext } from '../context.js';
@@ -26,12 +27,8 @@ export type IdentitySet = { installationIds: readonly string[]; userIds: readonl
 const LINK_KINDS = ['session', 'user', 'installation'] as const;
 export type LinkKind = (typeof LINK_KINDS)[number];
 
-type HowFound = {
-  /** The kinds of the IDs asked for that it carries. */
-  by: LinkKind[];
-  /** Those by which it was found while it carries the ID of a user who was not asked for: what they found may be somebody else's (SU-103). */
-  otherUserBy: Exclude<LinkKind, 'user'>[];
-};
+/** `by`: the kinds of the IDs asked for that it carries. */
+type HowFound = { by: LinkKind[] };
 
 export type LinkedCrashGroup = HowFound & {
   crashDatabaseId: string;
@@ -117,15 +114,25 @@ const waysOf = (table: typeof crashReports | typeof submissions, ids: Wanted): R
   user: inArray(table.userId, ids.userIds),
   installation: inArray(table.installationId, ids.installationIds),
 });
-/** It carries the ID of a user who is not among those asked for. A placeholder is nobody's (AN-016). */
-const ofAnotherUser = (table: typeof crashReports | typeof submissions, ids: Wanted): SQL =>
-  sql`${table.userId} <> all(${sql.param(ids.userIds)}::text[]) and lower(btrim(${table.userId})) <> all(${sql.param(['', ...PLACEHOLDER_USER_IDS])}::text[])`;
+type Found = Record<LinkKind, boolean>;
+const kindsOf = (row: Found): LinkKind[] => LINK_KINDS.filter((kind) => row[kind]);
 
-type Found = Record<LinkKind | 'otherBySession' | 'otherByInstallation', boolean>;
-const howFound = (row: Found): HowFound => ({
-  by: LINK_KINDS.filter((kind) => row[kind]),
-  otherUserBy: [...(row.otherBySession ? (['session'] as const) : []), ...(row.otherByInstallation ? (['installation'] as const) : [])],
-});
+/**
+ * Which of the IDs any row of the databases carries, whatever a page of them shows. With `notOf`, a row counts only when it carries
+ * the ID of a user too, and another than that one: null for whoever it is. A placeholder is nobody's (AN-016).
+ */
+export async function idsCarried(ctx: AppContext, table: typeof crashReports | typeof submissions, databases: Readable, ids: IdentitySet, notOf?: { userId: string | null }): Promise<Wanted> {
+  const wanted = normalized(ids);
+  if (databases.length === 0 || asksNothing(wanted)) return { installationIds: [], userIds: [], sessionIds: [] };
+  const ways = waysOf(table, wanted);
+  const carried = (column: PgColumn, way: SQL) => sql<string[]>`coalesce(array_agg(distinct ${column}::text) filter (where ${way}), '{}')`;
+  const another = notOf && sql`${table.userId} is distinct from ${notOf.userId} and lower(btrim(${table.userId})) <> all(${sql.param(['', ...PLACEHOLDER_USER_IDS])}::text[])`;
+  const [row] = await ctx.db
+    .select({ installationIds: carried(table.installationId, ways.installation), userIds: carried(table.userId, ways.user), sessionIds: carried(table.sessionId, ways.session) })
+    .from(table)
+    .where(and(inArray('crashDatabaseId' in table ? table.crashDatabaseId : table.feedbackDatabaseId, databases.map(({ id }) => id)), or(...Object.values(ways)), another));
+  return row!;
+}
 
 /** FR-066: the first free-text answer a respondent gave, in the order the form asked. */
 export function firstTextAnswer(definition: FormDefinition | undefined, answers: StoredAnswers): string | null {
@@ -154,7 +161,6 @@ export async function linkedCrashGroups(ctx: AppContext, databases: Readable, id
   if (databases.length === 0 || asksNothing(wanted)) return none;
   const r = crashReports;
   const ways = waysOf(r, wanted);
-  const other = ofAnotherUser(r, wanted);
   const any = (condition: SQL) => sql<boolean>`coalesce(bool_or(${condition}), false)`;
   const groups = await ctx.db
     .select({
@@ -165,8 +171,6 @@ export async function linkedCrashGroups(ctx: AppContext, databases: Readable, id
       session: any(ways.session),
       user: any(ways.user),
       installation: any(ways.installation),
-      otherBySession: any(sql`${ways.session} and ${other}`),
-      otherByInstallation: any(sql`${ways.installation} and ${other}`),
     })
     .from(r)
     .where(and(inArray(r.crashDatabaseId, databases.map(({ id }) => id)), or(...Object.values(ways))))
@@ -190,7 +194,7 @@ export async function linkedCrashGroups(ctx: AppContext, databases: Readable, id
       // Deleted between the two queries.
       if (!group) return [];
       const { crashDatabaseId, groupId, reports, lastReceivedAt } = found;
-      return { crashDatabaseId, crashDatabaseName: names.get(crashDatabaseId) ?? '', groupId, title: groupTitle(group), state: group.state, resolvedIn: group.resolvedIn, reports, lastReceivedAt: lastReceivedAt!, ...howFound(found) };
+      return { crashDatabaseId, crashDatabaseName: names.get(crashDatabaseId) ?? '', groupId, title: groupTitle(group), state: group.state, resolvedIn: group.resolvedIn, reports, lastReceivedAt: lastReceivedAt!, by: kindsOf(found) };
     }),
     truncated: groups.length > limit,
   };
@@ -202,7 +206,6 @@ export async function linkedSubmissions(ctx: AppContext, databases: Readable, id
   if (databases.length === 0 || asksNothing(wanted)) return none;
   const s = submissions;
   const ways = waysOf(s, wanted);
-  const other = ofAnotherUser(s, wanted);
   const is = (condition: SQL) => sql<boolean>`coalesce(${condition}, false)`;
   const rows = await ctx.db
     .select({
@@ -214,12 +217,12 @@ export async function linkedSubmissions(ctx: AppContext, databases: Readable, id
       session: is(ways.session),
       user: is(ways.user),
       installation: is(ways.installation),
-      otherBySession: is(sql`${ways.session} and ${other}`),
-      otherByInstallation: is(sql`${ways.installation} and ${other}`),
     })
     .from(s)
     .where(and(inArray(s.feedbackDatabaseId, databases.map(({ id }) => id)), or(...Object.values(ways))))
-    .orderBy(desc(s.createdAt), desc(s.id))
+    // By a sum and not the column, or PostgreSQL may walk `submissions_db_created_idx` back from the latest until it has a page:
+    // of somebody who wrote long ago, that reads and discards every submission since. Theirs are found first, then sorted.
+    .orderBy(sql`${s.createdAt} + interval '0' desc`, desc(s.id))
     .limit(limit + 1);
   const listed = rows.slice(0, limit);
   const definitions = await definitionsForVersions(ctx, [...new Set(listed.map((row) => row.formVersionId))]);
@@ -231,7 +234,7 @@ export async function linkedSubmissions(ctx: AppContext, databases: Readable, id
       submissionId: row.id,
       receivedAt: row.createdAt,
       firstTextAnswer: firstTextAnswer(definitions.get(row.formVersionId)?.definition, row.answers),
-      ...howFound(row),
+      by: kindsOf(row),
     })),
     truncated: rows.length > limit,
   };
