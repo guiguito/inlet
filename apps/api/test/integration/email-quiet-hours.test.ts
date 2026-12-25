@@ -136,6 +136,25 @@ describe('quiet hours', () => {
       expect((await c.read(id)).state).toBe('sent');
     }, 60_000);
 
+    it('the interval counts from the last of a wave to leave, and not from the evening it was handed over in', async () => {
+      await asleep(100);
+      const id = await send(100, { plan: WAVE_PLANS[0] });
+      const evening = Date.parse((await c.read(id)).nextWave.at as string);
+      expect(evening).toBe(tomorrow('17:30:00').getTime());
+      await wake(tomorrow('23:00:00'));
+      await c.leave();
+      await c.heard(id);
+      // The four hours since the evening have long passed.
+      for (const time of ['23:05:00', '23:59:00']) {
+        clock(tomorrow(time));
+        await c.leave();
+        expect([await wavesOf(id), (await c.read(id)).nextWave.at]).toEqual([[5], new Date(tomorrow('23:00:00').getTime() + 4 * HOUR).toISOString()]);
+      }
+      clock(tomorrow('23:00:00').getTime() + 4 * HOUR + 1_000);
+      await c.leave();
+      expect([await wavesOf(id), to().length]).toEqual([[5, 15], 20]);
+    });
+
     it('with one person awake, their news is enough, and it ends in the morning', async () => {
       await asleep(20);
       const { id } = await c.write({ plan: WAVE_PLANS[2] });

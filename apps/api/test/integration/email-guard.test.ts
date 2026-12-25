@@ -331,6 +331,10 @@ describe('the guard on a sending', () => {
       expect([await waves(), fake.accepted.length]).toEqual([1, 5]);
       await c.heard(id);
       await c.leave();
+      // The time of the plan counts from the last of the wave that was accepted.
+      expect([await waves(), fake.accepted.length]).toEqual([1, 5]);
+      forward(31 * MINUTE);
+      await c.leave();
       expect([await waves(), fake.accepted.length]).toEqual([2, 10]);
     });
 

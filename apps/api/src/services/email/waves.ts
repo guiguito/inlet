@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull, sql } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import { planOf, releaseOfWave, waveSize, type SendingDraft } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
@@ -65,11 +65,28 @@ export async function nextWave(db: Db, sending: SendingRow, releasing = false): 
   return { number, left, people: waveSize(step, everybody, left), release: left === 0 ? 'by_itself' : releaseOfWave(plan, number), everyMinutes: plan.everyMinutes };
 }
 
-/** When the next wave may leave by itself: `everyMinutes` after the last one was handed over (EM-612). Null: a person releases it, or the last one is not handed over yet. */
-export async function nextWaveAt(tx: Db, sending: SendingRow): Promise<Date | null> {
-  const next = await nextWave(tx, sending);
-  const [last] = await tx.select().from(emailWaves).where(eq(emailWaves.sendingId, sending.id)).orderBy(desc(emailWaves.number)).limit(1);
-  return next?.release === 'by_itself' && last?.handedOverAt ? new Date(last.handedOverAt.getTime() + next.everyMinutes * 60_000) : null;
+/**
+ * When the last message of these waves left, from their hand-over on: one that slept through quiet hours leaves after the wave was handed over (EM-612). Null while one of them is not
+ * handed over. By the attempt, since an acceptance may be told late, by the news of a delivery.
+ */
+export async function lastLeft(db: Db, sendingId: string, from: number, to: number): Promise<Date | null> {
+  const { rows } = await db.execute<{ at: number | null }>(sql`
+    select extract(epoch from case when bool_and(handed_over_at is not null) then greatest(max(handed_over_at),
+      (select max(last_attempt_at) from email_messages where sending_id = ${sendingId} and wave between ${from} and ${to} and accepted_at is not null)) end)::float8 * 1000 as at
+    from email_waves where sending_id = ${sendingId} and number between ${from} and ${to}`);
+  return rows[0]!.at === null ? null : new Date(rows[0]!.at);
+}
+
+/** When the time of the plan has passed since the last wave left (EM-612). Null when it is not handed over yet, or none was released. */
+export async function intervalEnd(db: Db, { id }: Pick<SendingRow, 'id'>, { number, everyMinutes }: NextWave): Promise<Date | null> {
+  const left = await lastLeft(db, id, number - 1, number - 1);
+  return left && new Date(left.getTime() + everyMinutes * 60_000);
+}
+
+/** When the next wave may leave by itself. Null: a person releases it, or the last one is not handed over yet. */
+export async function nextWaveAt(db: Db, sending: SendingRow): Promise<Date | null> {
+  const next = await nextWave(db, sending);
+  return next?.release === 'by_itself' ? intervalEnd(db, sending, next) : null;
 }
 
 /** EM-612: every message of a wave was attempted, those that wait for quiet hours apart. One that waits for a day of the warm-up or a quota was not. */

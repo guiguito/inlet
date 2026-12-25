@@ -905,6 +905,7 @@ curl -s -X POST "$API/sendings/cmp_…/release" -H "$AUTH" -H "$JSON" -d '{"perc
 - **`{"warmup": true}` follows the [warm-up](#warming-up-a-domain) of the domain**: each day a wave of what is left of its volume. Where none runs, it leaves at once.
 - **A wave leaves by itself only when the guard found nothing and at least 80% of the messages accepted so far were reported delivered or bounced.** When they were not two hours after the last one was accepted, the campaign is held: "No news of 412 of 500 messages. Check that events arrive." Confirm it to go on all the same. It is held too when none was accepted because they failed.
 - **You may release it now, or hold it** (`/hold`), which stops nothing that was released. A wave you release waits for no news: look at `guard` and `news` first.
+- **The time between two waves counts from the last message of the first to leave**: where some waited for the morning, from the morning.
 - **Edit the plan at any time**: wave 3 takes step 3 of the plan as it is when it leaves.
 
 ### The guard on a campaign
@@ -945,7 +946,7 @@ curl -s "$API/campaigns/cmp_…" -H "$AUTH"
 
 - **"After" is not "because of".** `reached` is who did it within `windowHours` of the acceptance of their message, one hour to 90 days, once each, at the time of the first event. `share` is of those delivered.
 - **A holdout says "because of".** `holdoutPercent`, 1 to 50, keeps back people drawn at random, who receive nothing. The comparison takes everybody drawn into each group, bounced or skipped included, or the two would not be alike. The time of both starts when the wave of their place is released.
-- **Whoever you delete or erase stays counted, and is nobody.** Their place remains in its group, with whether the goal was reached, under a mark made at random. Otherwise cleaning your list of those who bounced, whom only one of the groups has, would make the campaign look better than it was.
+- **Whoever you delete or erase stays counted, and is nobody.** Their place remains in its group, with whether the goal was reached, under a mark made at random. Otherwise cleaning your list of those who bounced, whom only one of the groups has, would make the campaign look better than it was. They can reach no goal afterwards, though: cleaning out those who bounced while the window is still open slightly understates the effect.
 - **Read `clear` first.** False means not enough people to tell, whatever the difference looks like. Below 30 people in either group you get the counts alone. Ask beforehand: `POST …/campaigns/cmp_…/audience` with `{"compare": {"from": 0.10, "to": 0.12}}` says that each group needs 3,841 people, and how many it has.
 - **An event counts by its own time**, whenever it is reported, up to a day after the last window ends (`until`). Then the figures are kept as they are (`final`).
 - **Until then the messages are kept**, and a retention shorter than the window is refused.

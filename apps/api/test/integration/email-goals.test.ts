@@ -368,7 +368,7 @@ describe('goals', () => {
       expect((await c.read(id)).waves[0].figures.goalReached).toBe(1);
     });
 
-    it.each(['an event', 'the news of an acceptance'])('%s that comes while they are being kept is in neither them nor the counters', async (what) => {
+    it.each(['an event', 'the news of an acceptance', 'the news of a bounce'])('%s that comes while they are being kept is in neither them nor the counters', async (what) => {
       if (what !== 'an event') fake.answer = ({ messages }) => every(messages, { outcome: 'unknown', diagnostic: 'Lost' });
       const { id, all: [ada], soon } = await overdue(1);
       const [message] = await stagedOf(h.ctx, id);
@@ -380,7 +380,7 @@ describe('goals', () => {
       let told: Promise<unknown>;
       await h.ctx.db.transaction(async (tx) => {
         await tx.execute(sql`select 1 from email_sendings where id = ${id} for no key update`);
-        told = what === 'an event' ? did(ada!, soon) : provider.happens(provider.event('delivered', message!.id, { occurredAt: new Date(soon.getTime() - HOUR / 4).toISOString() }));
+        told = what === 'an event' ? did(ada!, soon) : provider.happens(provider.event(what === 'the news of a bounce' ? 'bounced' : 'delivered', message!.id, { occurredAt: new Date(soon.getTime() - HOUR / 4).toISOString(), ...(what === 'the news of a bounce' ? { bounceClass: 'hard' } : {}) }));
         await waits();
         await tx.execute(sql`update email_sendings set goal_figures = '{"reached":0,"delivered":0,"share":null,"medianMinutes":null,"withoutUserId":0,"comparison":null}' where id = ${id}`);
       });

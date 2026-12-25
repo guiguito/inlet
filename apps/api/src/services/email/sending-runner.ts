@@ -15,7 +15,7 @@ import { backToDraft, findSending, goesOnHeld, goesOnHeldSql, hasLeft, holdSendi
 import { keepChanges } from './sendings.js';
 import { stageMessages } from './staging.js';
 import { cancelation, changeMessages } from './states.js';
-import { assertReleasable, handedOver, nextWave, nextWaveAt, queueWave, releaseWave } from './waves.js';
+import { assertReleasable, handedOver, intervalEnd, nextWave, nextWaveAt, queueWave, releaseWave } from './waves.js';
 
 /**
  * What moves an issue or a campaign without anybody there (EM-221): it starts what is due, draws and stages who it is
@@ -279,7 +279,7 @@ export class SendingRunner {
    * EM-262, EM-612: whether the next wave leaves by itself now. The first does as soon as everybody has their message, when it is not for a person to release. The
    * others wait for their time and for news of those before; without any, or when none of those was accepted, what to hold it with.
    */
-  private async due(db: Db, sending: SendingRow, releasing = false): Promise<{ people: number } | { hold: HeldDetails } | null> {
+  private async due(db: Db, sending: SendingRow, releasing = false): Promise<{ people: number } | { hold: HeldDetails } | { later: Date } | null> {
     const next = await nextWave(db, sending, releasing);
     if (next === null || next.release === 'by_hand') return null;
     if (next.number === 1 || next.left === 0) return next;
@@ -292,6 +292,9 @@ export class SendingRunner {
     const told = (n: number) => n.toLocaleString('en-US');
     if (verdict === 'silent') return { hold: { accepted, silent, checks: [{ check: 'events', message: `No news of ${told(silent)} of ${told(accepted)} messages. Check that events arrive.` }] } };
     if (verdict === 'wait' || sending.nextWaveAt > now) return null;
+    // Some of the last wave woke after it was handed over.
+    const at = await intervalEnd(db, sending, next);
+    if (at === null || at > now) return at && { later: at };
     // Until its time, an event may still tell of those nobody knows of.
     if (verdict === 'refused') return { hold: { accepted, failed, unknown, checks: [{ check: 'events', message: `None of ${told(failed + unknown)} messages was accepted: ${told(failed)} failed, and nobody knows of ${told(unknown)}. See in the log what the provider answered.` }] } };
     return next;
@@ -305,7 +308,8 @@ export class SendingRunner {
       const now = await findSending(tx, sending.emailDatabaseId, sending.id, true);
       const due = await this.due(tx, now, true);
       if (due === null) return;
-      if ('hold' in due) await holdSending(tx, now, 'events_missing', due.hold);
+      if ('later' in due) await moveSending(tx, now.id, ['sending'], { nextWaveAt: due.later });
+      else if ('hold' in due) await holdSending(tx, now, 'events_missing', due.hold);
       else await releaseWave(tx, now, due.people, null);
     });
     return true;

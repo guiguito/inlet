@@ -102,7 +102,7 @@ export async function readSending(ctx: AppContext, database: EmailDatabaseRow, r
     draft: row.draft,
     updateAvailable: await updateAvailable(ctx, database, row),
     waves: waves.map(({ number, people, releasedByUserId, releasedByCredentialId, createdAt, handedOverAt }) => ({ number, people, releasedBy: actorView(releasedByUserId, releasedByCredentialId), releasedAt: createdAt, handedOverAt, figures: figuresOf(number) })),
-    nextWave: under && { number: under.number, people: under.people, release: under.release, at: row.nextWaveAt },
+    nextWave: under && { number: under.number, people: under.people, release: under.release, at: await nextWaveAt(ctx.db, row) },
     guard: row.audienceSize === null ? null : await guardOf(ctx.db, database, row, true),
     followUps: await followUpsOf(ctx.db, row.id),
     goal: await goalOf(ctx.db, row),

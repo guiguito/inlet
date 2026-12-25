@@ -288,6 +288,7 @@ async function applyToPerson(ctx: AppContext, one: Matched): Promise<void> {
     const hash = address && addressHash(database, address);
     if (hash) await lockAddress(tx, hash);
     const holders = hash ? await lockHolders(tx, database.id, hash, message.contactId ?? undefined) : [];
+    await holdRecipients(tx, [message.id]);
     if ((await takeOnce(tx, [one])).length === 0) return;
     const { added, now } = await applyToMessages(tx, database.id, [one]);
     // What it repeats was acted on, and may have been lifted since.
