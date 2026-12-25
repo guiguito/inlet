@@ -8,6 +8,7 @@ import type { ErasureSubject } from '../erasure.js';
 import type { TakenIds } from '../erasure-deletes.js';
 import { recordSupportActivity } from './activity.js';
 import { forgetClientLimits } from './client-limits.js';
+import { participantsWith } from './lookup.js';
 import { forgetOwnerAnswers, listKey, type Owner } from './live.js';
 import { authorKey, deviceOwner, erasedBlockValue, forgetDevice, userOwner } from './proof.js';
 import { lockWholeConversations, shareDatabase } from './timeline.js';
@@ -144,15 +145,16 @@ const few = (values: readonly (string | number)[]) => `${values.slice(0, NAMED).
  * profile may lose events and is still there. A link to a crash group loses nothing, since an erasure deletes no group.
  */
 async function losingContext(db: Db, databaseId: string, going: SQL, taken: TakenIds): Promise<number[]> {
+  const ofSessions = await participantsWith(db, [databaseId], taken.sessionIds);
   const { rows } = await db.execute<{ number: number }>(sql`
-    select c.number from ${p} join support_conversations c on c.id = ${p.conversationId}
+    select c.number from ${p} cross join lateral (select number from support_conversations w where w.id = ${p.conversationId} limit 1) c
      where ${p.supportDatabaseId} = ${databaseId} and ${p.isRequester} and ${p.conversationId} <> all(${going})
-       and (${p.installationId} = any(${texts(taken.installationIds)}) or ${p.userId} = any(${texts(taken.userIds)}) or ${p.sessionIds} && ${texts(taken.sessionIds)} or lower(${p.email}) = any(${texts(taken.addresses)}))
+       and (${p.installationId} = any(${texts(taken.installationIds)}) or ${p.userId} = any(${texts(taken.userIds)}) or ${p.id} = any(${texts(ofSessions)}) or lower(${p.email}) = any(${texts(taken.addresses)}))
      order by c.number`);
   return rows.map(({ number }) => number);
 }
 
-export async function countForErasure(db: Db, databaseId: string, subject: SupportErasure, taken: TakenIds): Promise<{ counts: Record<string, number>; note: string | null; userIds: string[] }> {
+export async function countForErasure(db: Db, databaseId: string, subject: SupportErasure, taken: TakenIds, installationsKnown: boolean): Promise<{ counts: Record<string, number>; note: string | null; userIds: string[] }> {
   const { conversations, userIds, others: signedIn, devices } = await tracesOf(db, databaseId, subject);
   const ids = texts(conversations.map(({ id }) => id));
   const owners = ownersOf(databaseId, subject, userIds, devices.map(({ id }) => id));
@@ -165,6 +167,8 @@ export async function countForErasure(db: Db, databaseId: string, subject: Suppo
      where o.support_database_id = ${databaseId} and o.device_id = any(${texts(devices.map(({ id }) => id))}) and o.conversation_id <> all(${ids}) order by c.number`);
   const losing = await losingContext(db, databaseId, ids, taken);
   const notes = [
+    // AN-183: which installations are the user's alone, only the event store says.
+    ...(installationsKnown ? [] : ['The event store does not answer, so the installations that are this user’s alone are not known: conversations may be missing from these counts and from what is said here.']),
     ...(counts.claimedConversations ? ['A conversation that only claims this user ID goes too, and somebody else may have written it.'] : []),
     ...(signedIn.length > 0
       ? [`Somebody in these conversations signed in as ${few(signedIn)}. It may be somebody else: ${subject.kind === 'address' ? 'they typed this address, and nothing proves that it is theirs' : 'an installation can be shared, and nothing proves whose it is'}. Do not erase that user ID on this basis alone.`]

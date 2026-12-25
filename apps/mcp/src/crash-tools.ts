@@ -3,6 +3,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { BUILTIN_CRASH_KINDS, CRASH_LIMITS } from '@inlet/shared';
 import { InletClient, InletError } from './client.js';
+import { CONVERSATIONS_ADDED, withConversations } from './support-tools.js';
 
 /**
  * The Crash Reports tool surface (Crash Reports PRD section 8.3, CR-060, CR-061).
@@ -163,11 +164,15 @@ export function registerCrashTools(server: McpServer, client: InletClient): void
     {
       title: 'Read one crash report',
       description:
-        'The report with its envelope, release and OS, and the SDK identity it carried (CR-118): `userId`, `installationId` and `sessionId` (the two IDs as UUIDs, lowercase and dashed), null when absent. Pass the installation ID to get_analytics_profile to see that installation’s usage, or to list_crash_groups as `installationId` (or the session ID as `sessionId`) for its other crashes.',
+        `The report with its envelope, release and OS, and the SDK identity it carried (CR-118): \`userId\`, \`installationId\` and \`sessionId\` (the two IDs as UUIDs, lowercase and dashed), null when absent. Pass the installation ID to get_analytics_profile to see that installation’s usage, or to list_crash_groups as \`installationId\` (or the session ID as \`sessionId\`) for its other crashes. ${CONVERSATIONS_ADDED}`,
       inputSchema: { crashDatabaseId, reportId },
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
-    async ({ crashDatabaseId: id, reportId: report }) => guard(async () => json(await client.request('GET', `/v1/crash-databases/${id}/reports/${report}`))),
+    async ({ crashDatabaseId: id, reportId: report }) => 
+      guard(async () => {
+        const found = await client.request<{ userId?: string | null; installationId?: string | null; sessionId?: string | null }>('GET', `/v1/crash-databases/${id}/reports/${report}`);
+        return withConversations(client, found, { userIds: [found.userId], installationIds: [found.installationId], sessionIds: [found.sessionId] }, json);
+      }),
   );
 
   server.registerTool(

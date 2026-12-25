@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { eq, sql } from 'drizzle-orm';
+import { Client } from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ClientList } from '@inlet/shared/support-core';
 import { supportActivity, supportBlocks, supportConversations, supportCrashLinks, supportDevices, supportEntries, supportParticipants } from '../../src/db/schema.js';
@@ -235,6 +236,47 @@ describe('erasing a person from support databases', () => {
     expect(await note('address', 'ada@example.com')).toMatch(/Conversation 1 stays/);
     await erase('user', USER);
     expect(await left()).toHaveLength(5);
+  });
+
+  it('says that conversations may be missing from it while the event store does not answer, to a user ID alone', async () => {
+    await asAdmin(h, 'POST', `/v1/projects/${s.projectId}/analytics-databases`, { name: 'App', timezone: 'UTC' });
+    const note = async (kind: string, id: string) => (await preview(kind, id)).databases.find(({ type }: { type: string }) => type === 'support').note as string | undefined;
+    expect(await note('user', USER)).toBeUndefined();
+    const ready = h.ctx.eventStore;
+    h.ctx.eventStore = null;
+    try {
+      expect(await note('user', USER)).toMatch(/event store does not answer.*conversations may be missing/);
+      expect(await note('installation', randomUUID())).toBeUndefined();
+    } finally {
+      h.ctx.eventStore = ready;
+    }
+  });
+
+  // A list of sessions compared with every participant took a minute for 20,000 reports.
+  it('previews a person with 5,000 sessions among 50,000 conversations by reading theirs alone', { timeout: 120_000 }, async () => {
+    const crashes = await crashDatabase();
+    await open({}, { userId: 'bystander', sessionId: randomUUID(), installationId: randomUUID(), email: 'bob@example.com' });
+    await crash(crashes, 'PayError', { user: { id: USER } });
+    await h.ctx.db.execute(sql.raw(`insert into crash_reports select (jsonb_populate_record(x, jsonb_build_object('id', 'crp_x' || i, 'event_id', gen_random_uuid(), 'session_id', md5(i::text)::uuid))).* from crash_reports x, generate_series(1, 5000) i`));
+    await h.ctx.db.execute(sql.raw(`insert into support_conversations (id, support_database_id, number, subject, source) select 'cnv_x' || i, x.support_database_id, i + 10, x.subject, x.source from support_conversations x, generate_series(1, 50000) i`));
+    // Every thousandth has one of their sessions.
+    await h.ctx.db.execute(sql.raw(`insert into support_participants (id, support_database_id, conversation_id, is_requester, user_id, email, email_certainty, installation_id, session_ids)
+      select 'prt_x' || i, x.support_database_id, 'cnv_x' || i, true, 'u' || i, 'u' || i || '@example.com', 'claimed', gen_random_uuid()::text, array[case when i % 1000 = 0 then md5((i / 1000)::text)::uuid else gen_random_uuid() end::text] from support_participants x, generate_series(1, 50000) i`));
+    for (const table of ['crash_reports', 'support_conversations', 'support_participants']) await h.ctx.db.execute(sql.raw(`vacuum analyze ${table}`));
+
+    const asked = vi.spyOn(Client.prototype, 'query');
+    const { databases } = await preview('user', USER);
+    const queries = (asked.mock.calls as unknown as [unknown, unknown[] | undefined][]).map(([query, values]) => ({ text: typeof query === 'string' ? query : (query as { text: string }).text, values })).filter(({ text }) => text.includes('support_participants'));
+    asked.mockRestore();
+    expect(databases.find(({ type }: { type: string }) => type === 'support').note).toMatch(/1010, 2010, 3010.* and 30 more stay/);
+
+    type Node = { 'Relation Name'?: string; 'Actual Rows': number; 'Actual Loops': number; 'Rows Removed by Filter'?: number; 'Rows Removed by Index Recheck'?: number; Plans?: Node[] };
+    const read = (node: Node): number => (node['Relation Name']?.startsWith('support_') ? (node['Actual Rows'] + (node['Rows Removed by Filter'] ?? 0) + (node['Rows Removed by Index Recheck'] ?? 0)) * node['Actual Loops'] : 0) + (node.Plans ?? []).reduce((sum, one) => sum + read(one), 0);
+    expect(queries.length).toBeGreaterThan(1);
+    for (const { text, values } of queries) {
+      const { rows } = await h.handle.pool.query(`explain (analyze, format json) ${text}`, values);
+      expect(read(rows[0]['QUERY PLAN'][0].Plan), text).toBeLessThanOrEqual(1_000);
+    }
   });
 
   // What another capability wrote is read when it is shown: an erasure there holds here.

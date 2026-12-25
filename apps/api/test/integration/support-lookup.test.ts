@@ -182,6 +182,29 @@ describe('the conversations that carry an ID', () => {
     }
   });
 
+  // Beside a submission, a profile or a contact, which support neither slows nor fails: as the counts of a group.
+  it('says within a second that it does not know when support hangs, and leaves the connections to others', async () => {
+    await open({ userId: 'zoe' });
+    for (const table of ['support_participants', 'support_databases']) {
+      const client = await h.handle.pool.connect();
+      try {
+        await client.query('begin');
+        await client.query(`lock table ${table} in access exclusive mode`);
+        const from = performance.now();
+        const asked = Array.from({ length: 15 }, () => ask({ userIds: ['zoe'] }));
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        // Another request has a connection.
+        expect(await Promise.race([h.ctx.db.execute(sql`select 1`).then(() => 'answered'), new Promise((resolve) => setTimeout(resolve, 500, 'waited'))]), table).toBe('answered');
+        for (const answer of await Promise.all(asked)) expect([answer.statusCode, errorCode(answer)]).toEqual([503, 'support_busy']);
+        expect(performance.now() - from, table).toBeLessThan(2_000);
+      } finally {
+        await client.query('rollback');
+        client.release();
+      }
+    }
+    expect(await find({ userIds: ['zoe'] })).toHaveLength(1);
+  });
+
   describe('of a crash group', () => {
     let crashDatabaseId: string;
     let groupId: string;

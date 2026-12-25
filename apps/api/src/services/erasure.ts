@@ -309,7 +309,7 @@ export async function previewErasure(ctx: AppContext, principal: Principal, proj
       taken?.addresses.push(...addresses);
       databases.push({ ...base, status: 'counted', counts, ...(note === null ? {} : { note }) });
     } else if (database.type === 'support') {
-      const { counts, note, userIds: proven } = await countForErasure(ctx.db, database.id, supportSubject(subject, ids), taken!);
+      const { counts, note, userIds: proven } = await countForErasure(ctx.db, database.id, supportSubject(subject, ids), taken!, subject.kind !== 'user' || reach.unreachable.size === 0);
       for (const id of proven) userIds.add(id);
       databases.push({ ...base, status: 'counted', counts, ...(note === null ? {} : { note }) });
     } else {

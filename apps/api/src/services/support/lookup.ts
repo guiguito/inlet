@@ -2,6 +2,8 @@ import { and, desc, eq, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
 import type { AppContext } from '../../context.js';
 import { supportConversations, supportDatabases, supportParticipants, users, type SupportConversationRow } from '../../db/schema.js';
 import { listAccessibleSupportDatabaseIds, type Principal } from '../access.js';
+import type { Db } from '../../db/index.js';
+import { besideAPage } from './beside.js';
 import type { FoundBy } from './context.js';
 
 /**
@@ -24,32 +26,46 @@ const c = supportConversations;
 const p = supportParticipants;
 
 /**
+ * The participants that carry one of the sessions. Each session by itself, in the index of all sessions: PostgreSQL takes fourteen
+ * together for a good part of the table, and compares all of it with every one.
+ */
+export async function participantsWith(db: Db, databaseIds: string[], sessionIds: string[]): Promise<string[]> {
+  if (sessionIds.length === 0) return [];
+  const { rows } = await db.execute<{ id: string }>(sql`
+    select distinct o.id from unnest(${sql.param(sessionIds)}::text[]) s(id)
+     cross join lateral (select q.id from support_participants q where q.session_ids @> array[s.id] and q.support_database_id = any(${sql.param(databaseIds)}::text[]) offset 0) o`);
+  return rows.map(({ id }) => id);
+}
+
+/**
  * The latest 20. Any participant answers and not the requester alone, as in an erasure (SU-142): a merge leaves those of the other
  * conversation, who are the same person (SU-017). A merged conversation has none, and is found where it went.
  *
  * Nothing to read is an empty list, whatever the reason, that the project does not exist included: a page of another capability
- * cannot know beforehand whether its reader has a support database there.
+ * cannot know beforehand whether its reader has a support database there. `support_busy` when it is not known within a second.
  */
-export async function findConversations(ctx: AppContext, principal: Principal, projectId: string, { userIds, installationIds, sessionIds, addresses }: AskedIds): Promise<FoundConversation[]> {
-  const databases = await ctx.db
+export const findConversations = (ctx: AppContext, principal: Principal, projectId: string, asked: AskedIds): Promise<FoundConversation[]> =>
+  besideAPage(ctx, (inPlace) => inPlace((tx, goOn) => conversationsOf(tx, goOn, principal, projectId, asked)));
+
+async function conversationsOf(tx: Db, goOn: () => void, principal: Principal, projectId: string, { userIds, installationIds, sessionIds, addresses }: AskedIds): Promise<FoundConversation[]> {
+  const databases = await tx
     .select({ id: supportDatabases.id, name: supportDatabases.name })
     .from(supportDatabases)
-    .where(and(eq(supportDatabases.projectId, projectId), inArray(supportDatabases.id, await listAccessibleSupportDatabaseIds(ctx.db, principal))));
+    .where(and(eq(supportDatabases.projectId, projectId), inArray(supportDatabases.id, await listAccessibleSupportDatabaseIds(tx, principal))));
   if (databases.length === 0) return [];
   const databaseIds = databases.map(({ id }) => id);
 
   const user = inArray(p.userId, userIds);
   const address = inArray(sql`lower(${p.email})`, addresses);
   const installation = inArray(p.installationId, installationIds);
-  // Each by itself, in the index of all sessions: PostgreSQL takes fourteen together for a good part of the table, and reads all of it.
-  const { rows: ofSessions } = sessionIds.length === 0 ? { rows: [] } : await ctx.db.execute<{ id: string }>(sql`
-    select distinct o.id from unnest(${sql.param(sessionIds)}::text[]) s(id)
-     cross join lateral (select q.id from support_participants q where q.session_ids @> array[s.id] and q.support_database_id = any(${sql.param(databaseIds)}::text[]) offset 0) o`);
+  goOn();
+  const ofSessions = await participantsWith(tx, databaseIds, sessionIds);
+  goOn();
   // One array, and not a parameter for each: any number of participants may carry a session.
-  const session = sql`${p.id} = any(${sql.param(ofSessions.map(({ id }) => id))}::text[])`;
+  const session = sql`${p.id} = any(${sql.param(ofSessions)}::text[])`;
   // The surest, where several participants or several IDs of a kind match.
   const any = (way: SQL | undefined) => sql<boolean>`coalesce(bool_or(${way}), false)`;
-  const found = ctx.db
+  const found = tx
     .select({
       conversationId: p.conversationId,
       user: any(user).as('by_user'),
@@ -65,8 +81,8 @@ export async function findConversations(ctx: AppContext, principal: Principal, p
     .as('found');
   // Theirs are found first, and each is then read by its ID, which the limit of 1 holds PostgreSQL to. It would otherwise read every
   // conversation of the deployment, even for one, or walk the index of dates back from the latest.
-  const one = ctx.db.select().from(c).where(eq(c.id, found.conversationId)).limit(1).as('one');
-  const rows = await ctx.db
+  const one = tx.select().from(c).where(eq(c.id, found.conversationId)).limit(1).as('one');
+  const rows = await tx
     .select({
       id: one.id,
       supportDatabaseId: one.supportDatabaseId,

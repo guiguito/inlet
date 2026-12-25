@@ -319,7 +319,6 @@ describe('the support tools', () => {
     'GET /attachments/{attachmentId}': 'get_conversation gives its address, and no tool the content of a file (SU-153).',
     'GET /export': 'The same export as a file: export_conversations reads it a page at a time.',
     'GET /conversations/{conversationId}/proposal': 'get_conversation answers with it.',
-    'POST project/support-conversations/find': 'For a page that holds an ID: get_submission, get_analytics_profile and get_email_contact ask it, and answer with what it found (SU-104).',
   };
   /** What the matrix refuses to a key (7.3), with a body that reaches the refusal. */
   const REFUSED: Record<string, object | undefined> = {
@@ -398,7 +397,12 @@ describe('the support tools', () => {
     await use('update_conversation', { conversationId, snooze: null });
     expect((await tool('list_conversations', { view: 'all', crashGroupId: groupId, waits: true })).conversations).toEqual([]);
     await use('update_conversation', { conversationId, snooze: { crashGroupId: groupId } });
-    await use('unlink_conversation', { conversationId, groupId });
+    // By its number too, and a wrong one is no outage.
+    expect(await tool('get_conversation_context', { conversationId: 1 })).toMatchObject({ id: conversationId, unavailable: [], parts: { links: { items: [{ groupId }] } } });
+    expect(await tool('link_conversation', { conversationId: 1, crashDatabaseId, groupId })).toMatchObject({ links: [{ groupId }] });
+    expect((await call('get_conversation_context', { conversationId: 99 })).text).toContain('conversation_not_found');
+    expect(await tool('get_crash_report', { crashDatabaseId, reportId: (await tool('list_crash_reports', { crashDatabaseId, groupId })).reports[0].id })).toMatchObject({ supportConversations: [{ id: conversationId }, { id: theirs }] });
+    await use('unlink_conversation', { conversationId: 1, groupId });
     expect(await tool('get_conversation', { conversationId })).toMatchObject({ snoozedGroup: null });
     expect(await tool('get_crash_group', { crashDatabaseId, groupId })).not.toHaveProperty('supportConversations');
     await use('filter_conversation', { conversationId: theirs, action: 'spam' });

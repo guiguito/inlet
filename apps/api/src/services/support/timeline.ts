@@ -186,7 +186,7 @@ export const inDatabase = <T>(ctx: AppContext, databaseId: string, work: (tx: Db
 export const lockWholeConversations = (tx: Db, databaseId: string) => tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`inlet.support.merge ${databaseId}`}, 0))`);
 
 /** The conversation at the end of the merges `conversationId` went through: itself, when it was not merged. */
-export const endOf = (databaseId: string, conversationId: string) => sql`(
+export const endOf = (databaseId: string, conversationId: string | SQL) => sql`(
   with recursive chain as (
     select id, merged_into from support_conversations where id = ${conversationId} and support_database_id = ${databaseId}
     union

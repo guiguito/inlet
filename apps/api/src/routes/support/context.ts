@@ -192,10 +192,10 @@ export function supportContextRoutes(ctx: AppContext): FastifyPluginAsyncZod {
         schema: {
           tags,
           summary: 'Find the conversations that carry an ID or an address',
-          description: 'SU-104. For a page that holds the IDs: a profile, a contact, a submission, a crash report. The conversations of the support databases of the project that you can read; the others are not mentioned. Neither those in Filtered nor those merged into another. 1 to 20 IDs in all. A POST, since an address does not belong in a URL. Empty, whatever the reason, when you can read no support database there.',
+          description: 'SU-104. For a page that holds the IDs: a profile, a contact, a submission, a crash report. The conversations of the support databases of the project that you can read; the others are not mentioned. Neither those in Filtered nor those merged into another. 1 to 20 IDs in all. A POST, since an address does not belong in a URL. Empty, whatever the reason, when you can read no support database there. `503 support_busy` when support does not answer within a second: it is then not known whether there are any.',
           params: projectIdParam,
           body: findBodySchema,
-          response: { 200: foundSchema, ...errorsFor(400, 401, 403) },
+          response: { 200: foundSchema, ...errorsFor(400, 401, 403, 503) },
         },
       },
       async (request) => {
@@ -258,8 +258,10 @@ export function supportContextRoutes(ctx: AppContext): FastifyPluginAsyncZod {
       async (request, reply) => {
         const principal = await requireManagementPrincipal(ctx, request);
         const access = await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'creator');
-        const isNew = await linkCrashGroup(ctx, access, principal, request.params.conversationId, request.body);
-        return reply.code(isNew ? 201 : 200).send({ links: await linksOf(ctx, principal, await findConversation(ctx.db, access.database.id, request.params.conversationId)) });
+        const id = await findConversation(ctx.db, access.database.id, request.params.conversationId);
+        const isNew = await linkCrashGroup(ctx, access, principal, id, request.body);
+        // It may have been merged meanwhile.
+        return reply.code(isNew ? 201 : 200).send({ links: await linksOf(ctx, principal, await findConversation(ctx.db, access.database.id, id)) });
       },
     );
 
@@ -277,7 +279,7 @@ export function supportContextRoutes(ctx: AppContext): FastifyPluginAsyncZod {
       async (request, reply) => {
         const principal = await requireManagementPrincipal(ctx, request);
         const access = await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'creator');
-        await unlinkCrashGroup(ctx, access, principal, request.params.conversationId, request.params.groupId);
+        await unlinkCrashGroup(ctx, access, principal, await findConversation(ctx.db, access.database.id, request.params.conversationId), request.params.groupId);
         return reply.code(204).send();
       },
     );
