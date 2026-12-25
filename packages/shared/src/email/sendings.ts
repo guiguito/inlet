@@ -162,8 +162,13 @@ export function groupSizes(people: number, { holdoutPercent, sharePercent, split
   return { heldOut, test, a, b: test - a };
 }
 
-/** EM-151: more than a tenth or ten people over the number confirmed, whichever is larger. */
-export const audienceGrew = (confirmed: number, now: number): boolean => now - confirmed > Math.max(10, confirmed / 10);
+/** EM-151: how many may receive a sending without another confirmation: a tenth or ten people over the number confirmed, whichever is larger. */
+export const mostRecipients = (confirmed: number): number => Math.floor(confirmed + Math.max(10, confirmed / 10));
+export const audienceGrew = (confirmed: number, now: number): boolean => now > mostRecipients(confirmed);
+
+/** EM-620: the bounds of the frequency cap, and what is proposed when it is switched on. */
+export type FrequencyCap = { messages: number; days: number };
+export const FREQUENCY_CAP = { messagesMax: 50, daysMax: 90, proposed: { messages: 2, days: 7 } } as const;
 
 // --- A test of two versions --------------------------------------------------
 

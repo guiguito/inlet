@@ -1,10 +1,11 @@
 import { randomBytes } from 'node:crypto';
 import { and, eq, inArray, sql, type SQL } from 'drizzle-orm';
-import { completeLanguages, compileContent, groupSizes, resolveLanguage, tagKey, type CompiledTemplate, type SendingDraft } from '@inlet/shared/email';
+import { completeLanguages, compileContent, groupSizes, mostRecipients, resolveLanguage, tagKey, type CompiledTemplate, type SendingDraft } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
 import { emailContacts, emailContentVersions, emailDatabases, emailImports, emailLists, emailSendings, type EmailContentVersionRow, type EmailDatabaseRow } from '../../db/schema.js';
 import { ApiError, apiError } from '../../lib/errors.js';
+import { cappedSql } from './cap.js';
 import { compileContext, variantsOf } from './content.js';
 import { editionFor } from './outgoing.js';
 import { boundedRead, checkSegment, savedSegmentSql, segmentSql } from './segment-sql.js';
@@ -37,8 +38,8 @@ async function listNamed(db: Db, databaseId: string, listId: string, path: strin
 }
 
 /** EM-218: a sending, with the one that it takes its audience from when it follows one, and whom of it. */
-export type Follows = Pick<typeof emailSendings.$inferSelect, 'id' | 'followsId' | 'followsWhat'>;
-export const FOLLOWS_NOBODY: Follows = { id: '', followsId: null, followsWhat: null };
+export type Follows = Pick<typeof emailSendings.$inferSelect, 'id' | 'newsletterId' | 'followsId' | 'followsWhat'>;
+export const FOLLOWS_NOBODY: Follows = { id: '', newsletterId: null, followsId: null, followsWhat: null };
 
 /** A sending and those it follows, the nearest first. */
 async function ancestry(db: Db, databaseId: string, id: string): Promise<string[]> {
@@ -145,9 +146,9 @@ const refusalOf = (databaseId: string, stream: 'marketing' | 'service', listId: 
 
 // --- Counting -----------------------------------------------------------------
 
-export type LeftOut = Record<Refusal['reason'] | 'frequency_cap' | 'held_out', number>;
+export type LeftOut = Record<Refusal['reason'] | 'held_out', number>;
 export type AudienceCount = {
-  /** EM-151: who would receive it now. The number a person confirms, and there is no other. */
+  /** EM-151: who would receive it now, or at the time that was asked about: those over the frequency cap then are left out, and drawn all the same (`drawAudience`). The number a person confirms, and there is no other. */
   recipients: number;
   /** Everybody the list, the segment, the tags and the exclusions leave. */
   matched: number;
@@ -183,30 +184,35 @@ async function unprotected(ctx: AppContext, db: Db, database: EmailDatabaseRow, 
 
 /**
  * EM-601, EM-151: how many people a draft, saved or not, would reach now, who is left out and why, and what they read.
- * The one function that computes the number a person confirms.
+ * The one function that computes the number a person confirms. `at`: when it is to leave, if that is later. The cap is asked for then,
+ * since whoever has had enough this week has not next week; everything else is of now.
  */
-export async function countAudience(ctx: AppContext, database: EmailDatabaseRow, draft: SendingDraft, follows: Follows): Promise<AudienceCount> {
+export async function countAudience(ctx: AppContext, database: EmailDatabaseRow, draft: SendingDraft, follows: Follows, at: Date | null = null): Promise<AudienceCount> {
   return boundedRead(ctx, async (tx) => {
     const condition = await audienceSql(ctx, tx, database, draft, follows, new Date(ctx.now()));
+    const capped = await cappedSql(tx, database, draft, follows.newsletterId, sql`${emailContacts.id}`, new Date(Math.max(ctx.now(), at?.getTime() ?? 0)));
     const editions = await unprotected(ctx, tx, database, draft);
     const refs = [...new Set([...editions.values()].flatMap((all) => [...all]))].flatMap((ref) => (columnOf(ref) ? [{ ref, column: columnOf(ref)! }] : []));
-    const { rows } = await tx.execute<{ language: string; refusal: string | null; people: number; empty: number[] }>(sql`
-      select language, refusal, count(*)::int as people, array[${sql.join(refs.map((_, i) => sql`count(*) filter (where ${sql.identifier(`empty_${i}`)})::int`), sql`, `)}]::int[] as empty from (
-        select coalesce(${emailContacts.language}, ${database.defaultLanguage}::text) as language, ${refusalOf(database.id, draft.stream, draft.listId)} as refusal
+    const { rows } = await tx.execute<{ language: string; refusal: string | null; capped: boolean; people: number; empty: number[] }>(sql`
+      select language, refusal, refusal is null and capped as capped, count(*)::int as people, array[${sql.join(refs.map((_, i) => sql`count(*) filter (where ${sql.identifier(`empty_${i}`)})::int`), sql`, `)}]::int[] as empty from (
+        select coalesce(${emailContacts.language}, ${database.defaultLanguage}::text) as language, ${refusalOf(database.id, draft.stream, draft.listId)} as refusal, ${capped} as capped
           ${sql.join(refs.map(({ column }, i) => sql`, coalesce(${column}, '') = '' as ${sql.identifier(`empty_${i}`)}`))}
         from email_contacts where ${condition}) matched
-      group by 1, 2`);
+      group by 1, 2, 3`);
 
-    // `frequency_cap` stays 0 until the cap is built (EM-620).
     const leftOut: LeftOut = { suppressed: 0, not_subscribed: 0, marketing_paused: 0, contact_deleted: 0, frequency_cap: 0, held_out: 0 };
     const languages = new Map<string, number>();
     const emptyValues: Record<string, number> = {};
     let [matched, eligible] = [0, 0];
-    for (const { language, refusal, people, empty } of rows) {
+    for (const { language, refusal, capped: over, people, empty } of rows) {
       matched += people;
       const why = readRefusal(refusal);
       if (why) {
         leftOut[why.reason] += people;
+        continue;
+      }
+      if (over) {
+        leftOut.frequency_cap += people;
         continue;
       }
       eligible += people;
@@ -237,7 +243,7 @@ export class SendingChanged extends ApiError {
     super('sending_state_conflict', 'This sending was changed while its audience was drawn. Nothing was drawn. Look at it again.');
   }
 }
-const FROZEN = ['state', 'versionRevision', 'contentVersionId', 'audienceSize'] as const satisfies readonly (keyof Sending)[];
+const FROZEN = ['state', 'versionRevision', 'contentVersionId', 'audienceSize', 'confirmedCount'] as const satisfies readonly (keyof Sending)[];
 
 /**
  * For each language contacts have, '' for those without one: the edition they read, and the version of a test they may
@@ -251,6 +257,9 @@ function editionsOf(version: Pick<EmailContentVersionRow, 'compiled' | 'defaultL
     return { language, edition: found[0]!.template.language, variants: [...new Set(found.map(({ variant }) => variant))].sort().join('') };
   });
 }
+
+/** `size`: everybody drawn. `recipients`: of those, who would receive it now, to compare with the number confirmed; null when they were drawn before, and compared. */
+export type Drawn = { size: number; recipients: number | null };
 
 /**
  * Writes everybody a sending is for into `email_audience`, once, and answers how many. Asked again, or after a crash,
@@ -267,8 +276,12 @@ function editionsOf(version: Pick<EmailContentVersionRow, 'compiled' | 'defaultL
  * Those held out keep the place they would have had, so `place` counts them too: a wave of n people who receive
  * something is not n places. `waveEnd` says which place it ends at. They are of the test when the draw of the test
  * reaches them, so that it ends at one place, `test_size`, that has the same meaning for both groups.
+ *
+ * Those over the frequency cap are drawn too, since their turn may come days later, and are skipped at their attempt if they are over it then (EM-622). They
+ * are held out in the same share as the others, by a rank of their own, so that the people who receive it are exactly as many as `countAudience` said. The number
+ * confirmed leaves them out: `capped` marks, by their places, those of them who would make more than it allows (EM-151) if the cap freed them, and who are skipped whatever it says by then.
  */
-export async function drawAudience(ctx: AppContext, tx: Db, sending: Pick<Sending, 'id'>, now: Date): Promise<number> {
+export async function drawAudience(ctx: AppContext, tx: Db, sending: Pick<Sending, 'id'>, now: Date): Promise<Drawn> {
   // One at a time, by a lock that is in nobody's order: of it and of all that follow the same first one, so that the second finds whom the other drew.
   const [asked] = await tx.select({ databaseId: emailSendings.emailDatabaseId }).from(emailSendings).where(eq(emailSendings.id, sending.id));
   const first = asked ? (await ancestry(tx, asked.databaseId, sending.id)).at(-1)! : sending.id;
@@ -276,8 +289,8 @@ export async function drawAudience(ctx: AppContext, tx: Db, sending: Pick<Sendin
   const [row] = await tx.select({ sending: emailSendings, database: emailDatabases }).from(emailSendings).innerJoin(emailDatabases, eq(emailDatabases.id, emailSendings.emailDatabaseId)).where(eq(emailSendings.id, sending.id)).for('key share', { of: emailDatabases });
   if (!row) throw apiError('not_found', 'That sending does not exist.');
   const { database, sending: read } = row;
-  const { audienceSize, version, contentVersionId, salt: given } = read;
-  if (audienceSize !== null) return audienceSize;
+  const { audienceSize, version, contentVersionId, confirmedCount, salt: given } = read;
+  if (audienceSize !== null) return { size: audienceSize, recipients: null };
   const [content] = contentVersionId === null ? [] : await tx.select({ compiled: emailContentVersions.compiled, defaultLanguage: emailContentVersions.defaultLanguage }).from(emailContentVersions).where(eq(emailContentVersions.id, contentVersionId));
   if (version === null || !content) throw new Error(`The sending ${sending.id} is drawn before its version is frozen.`);
 
@@ -285,19 +298,22 @@ export async function drawAudience(ctx: AppContext, tx: Db, sending: Pick<Sendin
   const spoken = await tx.execute<{ language: string }>(sql`select distinct language from email_contacts where email_database_id = ${database.id} and language is not null`);
   const editions = editionsOf(content, ['', ...spoken.rows.map(({ language }) => language)]);
   const [byDefault] = editions;
+  const over = await cappedSql(tx, database, version, read.newsletterId, sql`m.id`, now);
   const salt = given ?? randomBytes(16).toString('hex');
   const hash = (word: string) => sql`sha256(convert_to(${`${salt}:${word}:`}::text || id, 'UTF8'))`;
   // The rounding of `groupSizes`, on numbers only this statement knows: a half goes up.
   const share = (people: SQL, percent: number) => sql`((${people} * ${percent}::int + 50) / 100)`;
-  const { rows: [drawn] } = await tx.execute<{ size: number; held_out: number; test_size: number; refused: Record<string, number> | null }>(sql`
+  const { rows: [drawn] } = await tx.execute<{ size: number; held_out: number; test_size: number; recipients: number; refused: Record<string, number> | null }>(sql`
     with matched as materialized (
       -- Held in the order of their IDs, as whoever writes about people holds them: the foreign key would take them in the order drawn.
       select email_contacts.id, coalesce(e.edition, ${byDefault!.edition}::text) as edition, coalesce(e.variants, ${byDefault!.variants}::text) as variants,
         ${refusalOf(database.id, version.stream, version.listId)} as refusal
       from email_contacts left join jsonb_to_recordset(${JSON.stringify(editions)}::jsonb) as e (language text, edition text, variants text) on e.language = coalesce(email_contacts.language, '')
       where ${condition} order by email_contacts.id for key share of email_contacts
+    ), judged as (
+      select id, edition, variants, ${over} as over_cap from matched m where refusal is null
     ), eligible as (
-      select id, edition, variants, count(*) over () as people, row_number() over (order by ${hash('holdout')}) as holdout_rank from matched where refusal is null
+      select *, count(*) over (partition by over_cap) as people, row_number() over (partition by over_cap order by ${hash('holdout')}) as holdout_rank from judged
     ), grouped as (
       select *, holdout_rank <= ${share(sql`people`, version.holdoutPercent)} as held_out from eligible
     ), counted as (
@@ -311,14 +327,18 @@ export async function drawAudience(ctx: AppContext, tx: Db, sending: Pick<Sendin
       select *, variants = 'ab' and test > 0 and (case when held_out then test_rank < test or test = testable else test_rank <= test end) as in_test from sized
     ), split as (
       select *, count(*) filter (where in_test and not held_out) over (order by ${hash('variant')} rows unbounded preceding) as variant_rank from tested
+    ), placed as (
+      select *, row_number() over (order by in_test desc, ${hash('place')}) as place from split
+    ), confirmed as (
+      select *, count(*) filter (where over_cap and not held_out) over (order by place) as over_rank, count(*) filter (where not over_cap and not held_out) over () as recipients from placed
     ), kept as (
-      insert into email_audience (sending_id, contact_id, place, held_out, in_test, variant, language)
-      select ${sending.id}, id, row_number() over (order by in_test desc, ${hash('place')}), held_out, in_test,
+      insert into email_audience (sending_id, contact_id, place, held_out, in_test, capped, variant, language)
+      select ${sending.id}, id, place, held_out, in_test, coalesce(over_cap and not held_out and recipients + over_rank > ${confirmedCount === null ? null : mostRecipients(confirmedCount)}::int, false),
         case when held_out or variants = '' then null when in_test then case when variant_rank <= ${share(sql`test`, version.test?.splitPercent ?? 0)} then 'a' else 'b' end when variants <> 'ab' then variants when test = 0 then 'a' end,
         edition
-      from split returning held_out, in_test
+      from confirmed returning held_out, in_test
     )
-    select count(*)::int as size, count(*) filter (where held_out)::int as held_out, count(*) filter (where in_test)::int as test_size,
+    select count(*)::int as size, count(*) filter (where held_out)::int as held_out, count(*) filter (where in_test)::int as test_size, (select count(*)::int from placed where not over_cap and not held_out) as recipients,
       (select jsonb_object_agg(refusal, people) from (select refusal, count(*) as people from matched where refusal is not null group by refusal) r) as refused
     from kept`);
   const leftOut: Record<string, number> = {};
@@ -330,7 +350,7 @@ export async function drawAudience(ctx: AppContext, tx: Db, sending: Pick<Sendin
   const [held] = await tx.select().from(emailSendings).where(eq(emailSendings.id, sending.id)).for('no key update');
   if (!held || FROZEN.some((field) => held[field] !== read[field])) throw new SendingChanged();
   await tx.update(emailSendings).set({ salt, audienceSize: drawn!.size, heldOut: drawn!.held_out, testSize: drawn!.test_size, leftOut, stagedPlace: 0, stagedAt: null }).where(eq(emailSendings.id, sending.id));
-  return drawn!.size;
+  return { size: drawn!.size, recipients: drawn!.recipients };
 }
 
 /**

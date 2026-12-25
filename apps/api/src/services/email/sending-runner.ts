@@ -201,16 +201,17 @@ export class SendingRunner {
   }
 
   /**
-   * EM-604: who it is for, once. The number that was confirmed is compared with those drawn, whoever pressed Send and however long ago: a server that was down
+   * EM-604: who it is for, once. The number that was confirmed is compared with those drawn who would receive it now, both without whoever is over the cap, whoever pressed Send and however long ago: a server that was down
    * for a day draws a day later.
    */
   private async draw({ sending, database }: Found): Promise<true> {
     try {
       await this.ctx.db.transaction(async (tx) => {
-        await drawAudience(this.ctx, tx, sending, new Date());
+        const { recipients } = await drawAudience(this.ctx, tx, sending, new Date());
         const drawn = await findSending(tx, database.id, sending.id);
         if (drawn.state !== 'sending') throw new SendingChanged();
-        const recipients = (drawn.audienceSize ?? 0) - drawn.heldOut;
+        // Drawn meanwhile by another process, which compared them.
+        if (recipients === null) return;
         if (recipients === 0) throw new Unfit('preflight_failed', NOBODY);
         if (audienceGrew(drawn.confirmedCount ?? 0, recipients)) throw new Unfit('audience_grew', { confirmed: drawn.confirmedCount ?? 0, recipients });
         const unfit = unfollowed(versionOf(drawn));

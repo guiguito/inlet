@@ -45,7 +45,7 @@ export async function startedSending(ctx: AppContext, databaseId: string, input:
   return id;
 }
 
-export const draw = (ctx: AppContext, id: string): Promise<number> => ctx.db.transaction((tx) => drawAudience(ctx, tx, { id }, new Date(ctx.now())));
+export const draw = async (ctx: AppContext, id: string): Promise<number> => (await ctx.db.transaction((tx) => drawAudience(ctx, tx, { id }, new Date(ctx.now())))).size;
 export async function stage(ctx: AppContext, id: string): Promise<boolean> {
   await draw(ctx, id);
   return stageMessages(ctx, id);

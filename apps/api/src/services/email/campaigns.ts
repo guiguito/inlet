@@ -12,7 +12,7 @@ import { emptyContent } from './content.js';
 import { lockEmailDatabase } from './databases.js';
 import { boundedRead } from './segment-sql.js';
 import { findSending, type SendingRow } from './sending-states.js';
-import { freeKey, readDraft } from './sendings.js';
+import { assertMayExempt, freeKey, readDraft } from './sendings.js';
 import { contentOfTemplate } from './templates.js';
 
 /** What is a campaign's alone (EM-600, EM-601): how one begins, and who it would reach as it is written. Everything else is of every sending. */
@@ -26,6 +26,7 @@ export async function createCampaign(ctx: AppContext, database: EmailDatabaseRow
   return ctx.db.transaction(async (tx) => {
     await lockEmailDatabase(tx, database.id, 'no key update');
     const draft = sendingDraftSchema.parse({ content: emptyContent(database.defaultLanguage), ...(await readDraft(ctx, tx, database, { ...input, ...(content ? { content } : {}) })) });
+    if (draft.capExempt) await assertMayExempt(tx, database, principal);
     const [row] = await tx.insert(emailSendings).values({ id: newId('emailCampaign'), emailDatabaseId: database.id, kind: 'campaign', name: draft.name, key: await freeKey(tx, database.id, draft.name), draft, updatedByUserId: actor.userId, updatedByCredentialId: actor.credentialId }).returning();
     return row!;
   });

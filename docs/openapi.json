@@ -43804,6 +43804,8 @@
                               "link_domain_changed",
                               "provider_suppressions_read",
                               "guard_limits_changed",
+                              "cap_changed",
+                              "quiet_hours_changed",
                               "warmup_started",
                               "warmup_changed",
                               "warmup_ended",
@@ -71356,7 +71358,7 @@
                             ]
                           },
                           "reason": {
-                            "description": "Why it was skipped (`suppressed`, `not_subscribed`, `marketing_paused`, `contact_deleted`), canceled or failed.",
+                            "description": "Why it was skipped (`suppressed`, `not_subscribed`, `marketing_paused`, `frequency_cap`, `contact_deleted`), canceled or failed.",
                             "type": [
                               "string",
                               "null"
@@ -71384,7 +71386,8 @@
                                       "turn",
                                       "person",
                                       "sending",
-                                      "wave"
+                                      "wave",
+                                      "quiet_hours"
                                     ]
                                   },
                                   "until": {
@@ -71879,7 +71882,7 @@
                       ]
                     },
                     "reason": {
-                      "description": "Why it was skipped (`suppressed`, `not_subscribed`, `marketing_paused`, `contact_deleted`), canceled or failed.",
+                      "description": "Why it was skipped (`suppressed`, `not_subscribed`, `marketing_paused`, `frequency_cap`, `contact_deleted`), canceled or failed.",
                       "type": [
                         "string",
                         "null"
@@ -71907,7 +71910,8 @@
                                 "turn",
                                 "person",
                                 "sending",
-                                "wave"
+                                "wave",
+                                "quiet_hours"
                               ]
                             },
                             "until": {
@@ -77866,6 +77870,12 @@
                                   "null"
                                 ]
                               },
+                              "skippedFrequencyCap": {
+                                "type": [
+                                  "number",
+                                  "null"
+                                ]
+                              },
                               "skippedContactDeleted": {
                                 "type": [
                                   "number",
@@ -77971,6 +77981,7 @@
                               "skippedSuppressed",
                               "skippedNotSubscribed",
                               "skippedMarketingPaused",
+                              "skippedFrequencyCap",
                               "skippedContactDeleted",
                               "unsubscribed",
                               "unsubscribedTooMany",
@@ -78382,6 +78393,12 @@
                             "null"
                           ]
                         },
+                        "skippedFrequencyCap": {
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
                         "skippedContactDeleted": {
                           "type": [
                             "number",
@@ -78487,6 +78504,7 @@
                         "skippedSuppressed",
                         "skippedNotSubscribed",
                         "skippedMarketingPaused",
+                        "skippedFrequencyCap",
                         "skippedContactDeleted",
                         "unsubscribed",
                         "unsubscribedTooMany",
@@ -79141,6 +79159,12 @@
                                   "null"
                                 ]
                               },
+                              "skippedFrequencyCap": {
+                                "type": [
+                                  "number",
+                                  "null"
+                                ]
+                              },
                               "skippedContactDeleted": {
                                 "type": [
                                   "number",
@@ -79246,6 +79270,7 @@
                               "skippedSuppressed",
                               "skippedNotSubscribed",
                               "skippedMarketingPaused",
+                              "skippedFrequencyCap",
                               "skippedContactDeleted",
                               "unsubscribed",
                               "unsubscribedTooMany",
@@ -79380,6 +79405,12 @@
                                       "null"
                                     ]
                                   },
+                                  "skippedFrequencyCap": {
+                                    "type": [
+                                      "number",
+                                      "null"
+                                    ]
+                                  },
                                   "skippedContactDeleted": {
                                     "type": [
                                       "number",
@@ -79485,6 +79516,7 @@
                                   "skippedSuppressed",
                                   "skippedNotSubscribed",
                                   "skippedMarketingPaused",
+                                  "skippedFrequencyCap",
                                   "skippedContactDeleted",
                                   "unsubscribed",
                                   "unsubscribedTooMany",
@@ -79711,6 +79743,12 @@
                                       "null"
                                     ]
                                   },
+                                  "skippedFrequencyCap": {
+                                    "type": [
+                                      "number",
+                                      "null"
+                                    ]
+                                  },
                                   "skippedContactDeleted": {
                                     "type": [
                                       "number",
@@ -79816,6 +79854,7 @@
                                   "skippedSuppressed",
                                   "skippedNotSubscribed",
                                   "skippedMarketingPaused",
+                                  "skippedFrequencyCap",
                                   "skippedContactDeleted",
                                   "unsubscribed",
                                   "unsubscribedTooMany",
@@ -80043,6 +80082,12 @@
                                       "null"
                                     ]
                                   },
+                                  "skippedFrequencyCap": {
+                                    "type": [
+                                      "number",
+                                      "null"
+                                    ]
+                                  },
                                   "skippedContactDeleted": {
                                     "type": [
                                       "number",
@@ -80148,6 +80193,7 @@
                                   "skippedSuppressed",
                                   "skippedNotSubscribed",
                                   "skippedMarketingPaused",
+                                  "skippedFrequencyCap",
                                   "skippedContactDeleted",
                                   "unsubscribed",
                                   "unsubscribedTooMany",
@@ -80415,6 +80461,12 @@
                                       "null"
                                     ]
                                   },
+                                  "skippedFrequencyCap": {
+                                    "type": [
+                                      "number",
+                                      "null"
+                                    ]
+                                  },
                                   "skippedContactDeleted": {
                                     "type": [
                                       "number",
@@ -80520,6 +80572,7 @@
                                   "skippedSuppressed",
                                   "skippedNotSubscribed",
                                   "skippedMarketingPaused",
+                                  "skippedFrequencyCap",
                                   "skippedContactDeleted",
                                   "unsubscribed",
                                   "unsubscribedTooMany",
@@ -80747,6 +80800,12 @@
                                       "null"
                                     ]
                                   },
+                                  "skippedFrequencyCap": {
+                                    "type": [
+                                      "number",
+                                      "null"
+                                    ]
+                                  },
                                   "skippedContactDeleted": {
                                     "type": [
                                       "number",
@@ -80852,6 +80911,7 @@
                                   "skippedSuppressed",
                                   "skippedNotSubscribed",
                                   "skippedMarketingPaused",
+                                  "skippedFrequencyCap",
                                   "skippedContactDeleted",
                                   "unsubscribed",
                                   "unsubscribedTooMany",
@@ -81078,6 +81138,12 @@
                                       "null"
                                     ]
                                   },
+                                  "skippedFrequencyCap": {
+                                    "type": [
+                                      "number",
+                                      "null"
+                                    ]
+                                  },
                                   "skippedContactDeleted": {
                                     "type": [
                                       "number",
@@ -81183,6 +81249,7 @@
                                   "skippedSuppressed",
                                   "skippedNotSubscribed",
                                   "skippedMarketingPaused",
+                                  "skippedFrequencyCap",
                                   "skippedContactDeleted",
                                   "unsubscribed",
                                   "unsubscribedTooMany",
@@ -83009,6 +83076,111 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "frequencyCap": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "messages": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 50
+                            },
+                            "days": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 90
+                            }
+                          },
+                          "required": [
+                            "messages",
+                            "days"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-620: at most so many marketing messages to one person in so many days, counting campaigns, and the issues of the newsletters that choose it. A campaign skips whoever is over it (`frequency_cap`). Null: none."
+                    },
+                    "quietHours": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "from": {
+                              "type": "string",
+                              "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                            },
+                            "to": {
+                              "type": "string",
+                              "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                            }
+                          },
+                          "required": [
+                            "from",
+                            "to"
+                          ],
+                          "additionalProperties": false,
+                          "description": "On the clocks of the contact’s timezone, or of the email database’s when the contact has none. They may cross midnight."
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-621: when marketing messages wait, until the end, and are never dropped. An issue does when its newsletter chooses it. Null: none."
+                    },
+                    "proposed": {
+                      "type": "object",
+                      "properties": {
+                        "frequencyCap": {
+                          "type": "object",
+                          "properties": {
+                            "messages": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 50
+                            },
+                            "days": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 90
+                            }
+                          },
+                          "required": [
+                            "messages",
+                            "days"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "quietHours": {
+                          "type": "object",
+                          "properties": {
+                            "from": {
+                              "type": "string",
+                              "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                            },
+                            "to": {
+                              "type": "string",
+                              "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                            }
+                          },
+                          "required": [
+                            "from",
+                            "to"
+                          ],
+                          "additionalProperties": false,
+                          "description": "On the clocks of the contact’s timezone, or of the email database’s when the contact has none. They may cross midnight."
+                        }
+                      },
+                      "required": [
+                        "frequencyCap",
+                        "quietHours"
+                      ],
+                      "additionalProperties": false,
+                      "description": "What to propose when they are switched on."
+                    },
                     "guard": {
                       "type": "object",
                       "properties": {
@@ -83096,6 +83268,9 @@
                     }
                   },
                   "required": [
+                    "frequencyCap",
+                    "quietHours",
+                    "proposed",
                     "guard"
                   ],
                   "additionalProperties": false
@@ -83140,7 +83315,7 @@
         "tags": [
           "Email deliverability"
         ],
-        "description": "EM-260. Admin. Send what changes. An API key may only make them stricter (`insufficient_scope` otherwise).",
+        "description": "EM-260, EM-620, EM-621. Admin. Send what changes, `null` to switch the cap or quiet hours off. An API key may only make them stricter (`insufficient_scope` otherwise): a lower share for the guard; no more messages in no fewer days for the cap; a night that holds the whole of the present one; and switching either on. Messages must be kept for as long as the cap looks back (`setting_out_of_bounds`). What already waits for the morning leaves when it was going to.",
         "requestBody": {
           "required": true,
           "content": {
@@ -83148,6 +83323,57 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "frequencyCap": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "messages": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 50
+                          },
+                          "days": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 90
+                          }
+                        },
+                        "required": [
+                          "messages",
+                          "days"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "quietHours": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "from": {
+                            "type": "string",
+                            "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                          },
+                          "to": {
+                            "type": "string",
+                            "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                          }
+                        },
+                        "required": [
+                          "from",
+                          "to"
+                        ],
+                        "description": "On the clocks of the contact’s timezone, or of the email database’s when the contact has none. They may cross midnight."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "guard": {
                     "type": "object",
                     "properties": {
@@ -83167,10 +83393,7 @@
                       }
                     }
                   }
-                },
-                "required": [
-                  "guard"
-                ]
+                }
               }
             }
           }
@@ -83194,6 +83417,111 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "frequencyCap": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "messages": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 50
+                            },
+                            "days": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 90
+                            }
+                          },
+                          "required": [
+                            "messages",
+                            "days"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-620: at most so many marketing messages to one person in so many days, counting campaigns, and the issues of the newsletters that choose it. A campaign skips whoever is over it (`frequency_cap`). Null: none."
+                    },
+                    "quietHours": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "from": {
+                              "type": "string",
+                              "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                            },
+                            "to": {
+                              "type": "string",
+                              "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                            }
+                          },
+                          "required": [
+                            "from",
+                            "to"
+                          ],
+                          "additionalProperties": false,
+                          "description": "On the clocks of the contact’s timezone, or of the email database’s when the contact has none. They may cross midnight."
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-621: when marketing messages wait, until the end, and are never dropped. An issue does when its newsletter chooses it. Null: none."
+                    },
+                    "proposed": {
+                      "type": "object",
+                      "properties": {
+                        "frequencyCap": {
+                          "type": "object",
+                          "properties": {
+                            "messages": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 50
+                            },
+                            "days": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 90
+                            }
+                          },
+                          "required": [
+                            "messages",
+                            "days"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "quietHours": {
+                          "type": "object",
+                          "properties": {
+                            "from": {
+                              "type": "string",
+                              "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                            },
+                            "to": {
+                              "type": "string",
+                              "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                            }
+                          },
+                          "required": [
+                            "from",
+                            "to"
+                          ],
+                          "additionalProperties": false,
+                          "description": "On the clocks of the contact’s timezone, or of the email database’s when the contact has none. They may cross midnight."
+                        }
+                      },
+                      "required": [
+                        "frequencyCap",
+                        "quietHours"
+                      ],
+                      "additionalProperties": false,
+                      "description": "What to propose when they are switched on."
+                    },
                     "guard": {
                       "type": "object",
                       "properties": {
@@ -83281,6 +83609,9 @@
                     }
                   },
                   "required": [
+                    "frequencyCap",
+                    "quietHours",
+                    "proposed",
                     "guard"
                   ],
                   "additionalProperties": false
@@ -88862,6 +89193,12 @@
                                 "minimum": -9007199254740991,
                                 "maximum": 9007199254740991
                               },
+                              "skippedFrequencyCap": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991,
+                                "description": "EM-622: they had received enough. A follow-up of `capped` is for them."
+                              },
                               "trackedClicked": {
                                 "type": "integer",
                                 "minimum": -9007199254740991,
@@ -88882,6 +89219,7 @@
                               "complained",
                               "failed",
                               "unknown",
+                              "skippedFrequencyCap",
                               "trackedClicked",
                               "goalReached"
                             ],
@@ -89933,6 +90271,12 @@
                                 "minimum": -9007199254740991,
                                 "maximum": 9007199254740991
                               },
+                              "skippedFrequencyCap": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991,
+                                "description": "EM-622: they had received enough. A follow-up of `capped` is for them."
+                              },
                               "trackedClicked": {
                                 "type": "integer",
                                 "minimum": -9007199254740991,
@@ -89953,6 +90297,7 @@
                               "complained",
                               "failed",
                               "unknown",
+                              "skippedFrequencyCap",
                               "trackedClicked",
                               "goalReached"
                             ],
@@ -93899,6 +94244,12 @@
                                 "minimum": -9007199254740991,
                                 "maximum": 9007199254740991
                               },
+                              "skippedFrequencyCap": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991,
+                                "description": "EM-622: they had received enough. A follow-up of `capped` is for them."
+                              },
                               "trackedClicked": {
                                 "type": "integer",
                                 "minimum": -9007199254740991,
@@ -93919,6 +94270,7 @@
                               "complained",
                               "failed",
                               "unknown",
+                              "skippedFrequencyCap",
                               "trackedClicked",
                               "goalReached"
                             ],
@@ -96331,6 +96683,9 @@
                     "type": "integer",
                     "minimum": 0,
                     "maximum": 50
+                  },
+                  "capExempt": {
+                    "type": "boolean"
                   }
                 },
                 "additionalProperties": false
@@ -96371,7 +96726,7 @@
                       "type": "integer",
                       "minimum": -9007199254740991,
                       "maximum": 9007199254740991,
-                      "description": "EM-151: who would receive it now, without those held out. The number to confirm."
+                      "description": "EM-151: who would receive it now, without those held out. Those over the frequency cap then are in `leftOut`: they are drawn too, and receive it if the cap lets them by their turn, a tenth or ten more than confirmed at most. The number to confirm."
                     },
                     "matched": {
                       "type": "integer",
@@ -97423,6 +97778,12 @@
                                 "minimum": -9007199254740991,
                                 "maximum": 9007199254740991
                               },
+                              "skippedFrequencyCap": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991,
+                                "description": "EM-622: they had received enough. A follow-up of `capped` is for them."
+                              },
                               "trackedClicked": {
                                 "type": "integer",
                                 "minimum": -9007199254740991,
@@ -97443,6 +97804,7 @@
                               "complained",
                               "failed",
                               "unknown",
+                              "skippedFrequencyCap",
                               "trackedClicked",
                               "goalReached"
                             ],
@@ -98476,6 +98838,12 @@
                                 "minimum": -9007199254740991,
                                 "maximum": 9007199254740991
                               },
+                              "skippedFrequencyCap": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991,
+                                "description": "EM-622: they had received enough. A follow-up of `capped` is for them."
+                              },
                               "trackedClicked": {
                                 "type": "integer",
                                 "minimum": -9007199254740991,
@@ -98496,6 +98864,7 @@
                               "complained",
                               "failed",
                               "unknown",
+                              "skippedFrequencyCap",
                               "trackedClicked",
                               "goalReached"
                             ],
@@ -98789,6 +99158,11 @@
                       "draft",
                       "version"
                     ]
+                  },
+                  "at": {
+                    "description": "When it is to leave, for one that you are about to schedule: whoever is over the frequency cap now may not be then. Left out: now, or the time it is scheduled at.",
+                    "type": "string",
+                    "maxLength": 64
                   }
                 }
               }
@@ -98937,7 +99311,7 @@
                               "type": "integer",
                               "minimum": -9007199254740991,
                               "maximum": 9007199254740991,
-                              "description": "EM-151: who would receive it now, without those held out. The number to confirm."
+                              "description": "EM-151: who would receive it now, without those held out. Those over the frequency cap then are in `leftOut`: they are drawn too, and receive it if the cap lets them by their turn, a tenth or ten more than confirmed at most. The number to confirm."
                             },
                             "matched": {
                               "type": "integer",
@@ -100026,6 +100400,12 @@
                                 "minimum": -9007199254740991,
                                 "maximum": 9007199254740991
                               },
+                              "skippedFrequencyCap": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991,
+                                "description": "EM-622: they had received enough. A follow-up of `capped` is for them."
+                              },
                               "trackedClicked": {
                                 "type": "integer",
                                 "minimum": -9007199254740991,
@@ -100046,6 +100426,7 @@
                               "complained",
                               "failed",
                               "unknown",
+                              "skippedFrequencyCap",
                               "trackedClicked",
                               "goalReached"
                             ],
@@ -101134,6 +101515,12 @@
                                 "minimum": -9007199254740991,
                                 "maximum": 9007199254740991
                               },
+                              "skippedFrequencyCap": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991,
+                                "description": "EM-622: they had received enough. A follow-up of `capped` is for them."
+                              },
                               "trackedClicked": {
                                 "type": "integer",
                                 "minimum": -9007199254740991,
@@ -101154,6 +101541,7 @@
                               "complained",
                               "failed",
                               "unknown",
+                              "skippedFrequencyCap",
                               "trackedClicked",
                               "goalReached"
                             ],
@@ -102200,6 +102588,12 @@
                                 "minimum": -9007199254740991,
                                 "maximum": 9007199254740991
                               },
+                              "skippedFrequencyCap": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991,
+                                "description": "EM-622: they had received enough. A follow-up of `capped` is for them."
+                              },
                               "trackedClicked": {
                                 "type": "integer",
                                 "minimum": -9007199254740991,
@@ -102220,6 +102614,7 @@
                               "complained",
                               "failed",
                               "unknown",
+                              "skippedFrequencyCap",
                               "trackedClicked",
                               "goalReached"
                             ],
@@ -103296,6 +103691,12 @@
                                 "minimum": -9007199254740991,
                                 "maximum": 9007199254740991
                               },
+                              "skippedFrequencyCap": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991,
+                                "description": "EM-622: they had received enough. A follow-up of `capped` is for them."
+                              },
                               "trackedClicked": {
                                 "type": "integer",
                                 "minimum": -9007199254740991,
@@ -103316,6 +103717,7 @@
                               "complained",
                               "failed",
                               "unknown",
+                              "skippedFrequencyCap",
                               "trackedClicked",
                               "goalReached"
                             ],
@@ -104392,6 +104794,12 @@
                                 "minimum": -9007199254740991,
                                 "maximum": 9007199254740991
                               },
+                              "skippedFrequencyCap": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991,
+                                "description": "EM-622: they had received enough. A follow-up of `capped` is for them."
+                              },
                               "trackedClicked": {
                                 "type": "integer",
                                 "minimum": -9007199254740991,
@@ -104412,6 +104820,7 @@
                               "complained",
                               "failed",
                               "unknown",
+                              "skippedFrequencyCap",
                               "trackedClicked",
                               "goalReached"
                             ],
@@ -105502,6 +105911,12 @@
                                 "minimum": -9007199254740991,
                                 "maximum": 9007199254740991
                               },
+                              "skippedFrequencyCap": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991,
+                                "description": "EM-622: they had received enough. A follow-up of `capped` is for them."
+                              },
                               "trackedClicked": {
                                 "type": "integer",
                                 "minimum": -9007199254740991,
@@ -105522,6 +105937,7 @@
                               "complained",
                               "failed",
                               "unknown",
+                              "skippedFrequencyCap",
                               "trackedClicked",
                               "goalReached"
                             ],
@@ -106570,6 +106986,12 @@
                                 "minimum": -9007199254740991,
                                 "maximum": 9007199254740991
                               },
+                              "skippedFrequencyCap": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991,
+                                "description": "EM-622: they had received enough. A follow-up of `capped` is for them."
+                              },
                               "trackedClicked": {
                                 "type": "integer",
                                 "minimum": -9007199254740991,
@@ -106590,6 +107012,7 @@
                               "complained",
                               "failed",
                               "unknown",
+                              "skippedFrequencyCap",
                               "trackedClicked",
                               "goalReached"
                             ],
@@ -107663,6 +108086,12 @@
                                 "minimum": -9007199254740991,
                                 "maximum": 9007199254740991
                               },
+                              "skippedFrequencyCap": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991,
+                                "description": "EM-622: they had received enough. A follow-up of `capped` is for them."
+                              },
                               "trackedClicked": {
                                 "type": "integer",
                                 "minimum": -9007199254740991,
@@ -107683,6 +108112,7 @@
                               "complained",
                               "failed",
                               "unknown",
+                              "skippedFrequencyCap",
                               "trackedClicked",
                               "goalReached"
                             ],
@@ -108797,6 +109227,12 @@
                                 "minimum": -9007199254740991,
                                 "maximum": 9007199254740991
                               },
+                              "skippedFrequencyCap": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991,
+                                "description": "EM-622: they had received enough. A follow-up of `capped` is for them."
+                              },
                               "trackedClicked": {
                                 "type": "integer",
                                 "minimum": -9007199254740991,
@@ -108817,6 +109253,7 @@
                               "complained",
                               "failed",
                               "unknown",
+                              "skippedFrequencyCap",
                               "trackedClicked",
                               "goalReached"
                             ],
@@ -109885,6 +110322,12 @@
                                 "minimum": -9007199254740991,
                                 "maximum": 9007199254740991
                               },
+                              "skippedFrequencyCap": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991,
+                                "description": "EM-622: they had received enough. A follow-up of `capped` is for them."
+                              },
                               "trackedClicked": {
                                 "type": "integer",
                                 "minimum": -9007199254740991,
@@ -109905,6 +110348,7 @@
                               "complained",
                               "failed",
                               "unknown",
+                              "skippedFrequencyCap",
                               "trackedClicked",
                               "goalReached"
                             ],
@@ -110969,6 +111413,12 @@
                                 "minimum": -9007199254740991,
                                 "maximum": 9007199254740991
                               },
+                              "skippedFrequencyCap": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991,
+                                "description": "EM-622: they had received enough. A follow-up of `capped` is for them."
+                              },
                               "trackedClicked": {
                                 "type": "integer",
                                 "minimum": -9007199254740991,
@@ -110989,6 +111439,7 @@
                               "complained",
                               "failed",
                               "unknown",
+                              "skippedFrequencyCap",
                               "trackedClicked",
                               "goalReached"
                             ],
@@ -112037,6 +112488,12 @@
                                 "minimum": -9007199254740991,
                                 "maximum": 9007199254740991
                               },
+                              "skippedFrequencyCap": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991,
+                                "description": "EM-622: they had received enough. A follow-up of `capped` is for them."
+                              },
                               "trackedClicked": {
                                 "type": "integer",
                                 "minimum": -9007199254740991,
@@ -112057,6 +112514,7 @@
                               "complained",
                               "failed",
                               "unknown",
+                              "skippedFrequencyCap",
                               "trackedClicked",
                               "goalReached"
                             ],

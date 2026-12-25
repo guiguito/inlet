@@ -59,7 +59,7 @@ export const sendingSchema = z.object({
   updateAvailable: z.boolean().describe('EM-453: the brand, the sender or the layout changed since it was scheduled. It leaves as it was until it is updated.'),
   followUps: z.int().describe('EM-218: how many follow it, those that follow these included. They are deleted with it.'),
   waves: z.array(z.object({ number: z.int(), people: z.int(), releasedBy: actor.describe('Null: by itself.'), releasedAt: z.date(), handedOverAt: z.date().nullable().describe('When its last message was attempted.'),
-    figures: z.object({ accepted: z.int(), delivered: z.int(), bouncedHard: z.int(), bouncedSoft: z.int(), complained: z.int(), failed: z.int(), unknown: z.int(), trackedClicked: z.int().describe('People, of those tracked one by one.'), goalReached: z.int() }),
+    figures: z.object({ accepted: z.int(), delivered: z.int(), bouncedHard: z.int(), bouncedSoft: z.int(), complained: z.int(), failed: z.int(), unknown: z.int(), skippedFrequencyCap: z.int().describe('EM-622: they had received enough. A follow-up of `capped` is for them.'), trackedClicked: z.int().describe('People, of those tracked one by one.'), goalReached: z.int() }),
   })),
   nextWave: z.object({ number: z.int(), people: z.int(), release: z.enum(['by_hand', 'by_itself']), at: z.date().nullable().describe('When it leaves by itself, if the guard finds nothing and at least 80% of the messages accepted were heard of. Null: once the wave before was handed over, or when a person releases it.') }).nullable(),
   guard: z.object({ bounces: judged, complaints: judged }).nullable().describe('EM-260: what the guard sees, since a person resumed it if it paused.'),
@@ -86,7 +86,7 @@ const confirmedFields = {
 const CHECKS = [...DELIVERY_CHECKS, ...CONTENT_CHECKS, 'audience'] as const;
 const count = z.record(z.string(), z.int());
 export const audienceCountSchema = z.object({
-  recipients: z.int().describe('EM-151: who would receive it now, without those held out. The number to confirm.'),
+  recipients: z.int().describe('EM-151: who would receive it now, without those held out. Those over the frequency cap then are in `leftOut`: they are drawn too, and receive it if the cap lets them by their turn, a tenth or ten more than confirmed at most. The number to confirm.'),
   matched: z.int(),
   leftOut: count.describe('By reason, the others.'),
   languages: z.array(z.object({ language: z.string(), people: z.int(), edition: z.string().describe('What they read.') })),
@@ -128,13 +128,13 @@ export function emailSendingRoutes(ctx: AppContext): FastifyPluginAsyncZod {
         schema: {
           tags, summary: 'Check an issue or a campaign, and count who it is for',
           description: 'EM-440. Viewer or above. Every edition and both versions of a test, the connection, the domain, the sender and the audience. A failure stops it from being sent; a warning does not.',
-          params, body: z.object({ of: z.enum(['draft', 'version']).default('draft').describe('What is written, or the version that is scheduled or held.') }), response: { 200: preflightSchema, ...errorsFor(400, 401, 403, 404) },
+          params, body: z.object({ of: z.enum(['draft', 'version']).default('draft').describe('What is written, or the version that is scheduled or held.'), at: instant.optional().describe('When it is to leave, for one that you are about to schedule: whoever is over the frequency cap now may not be then. Left out: now, or the time it is scheduled at.') }), response: { 200: preflightSchema, ...errorsFor(400, 401, 403, 404) },
         },
       },
       async (request) => {
         const { database } = await access(request, 'viewer');
         const sending = await findSending(ctx.db, database.id, request.params.sendingId);
-        return preflightOf(ctx, database, sending, request.body.of === 'version' ? versionCounted(sending) : 'draft');
+        return preflightOf(ctx, database, sending, request.body.of === 'version' ? versionCounted(sending) : 'draft', request.body.at);
       },
     );
 

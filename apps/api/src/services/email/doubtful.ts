@@ -2,6 +2,7 @@ import { and, eq, inArray, sql } from 'drizzle-orm';
 import { RENDERER_VERSION } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import { emailConnections, emailMessages, emailSendBatches, type EmailSendBatchRow } from '../../db/schema.js';
+import { quietEnds } from './cap.js';
 import { gateOf } from './connection-state.js';
 import { lockEmailDatabase } from './databases.js';
 import { breathe, countUsage, filesOf, mayRepeat, readLane, type Batch, type LaneView } from './delivery.js';
@@ -99,6 +100,14 @@ async function resolve(ctx: AppContext, batch: EmailSendBatchRow, repeat: (batch
   // Every member must be there, and may be written to if fifteen minutes have passed: the request is all of them or it is another.
   if (members.length !== batch.messageIds.length) return withoutKey(ctx, batch);
   if (now - batch.firstAttemptAt.getTime() >= deliveryTimings.repeatForMs && (await refusalsFor(ctx.db, view.database, members)).some((refusal) => refusal !== null)) return withoutKey(ctx, batch);
+  if (now - batch.firstAttemptAt.getTime() >= deliveryTimings.repeatForMs) {
+    // EM-621: it is delayed and not dropped, for as long as the key lasts. The cap was asked at the first attempt, and counts it since.
+    const ends = [...(await quietEnds(ctx.db, view.database, members, new Date(now))).values()].map((end) => end.getTime());
+    if (ends.length > 0) {
+      await ctx.db.update(emailSendBatches).set({ resolveAt: new Date(Math.min(keyEnds(batch, view.record), Math.max(...ends))) }).where(eq(emailSendBatches.id, batch.id));
+      return;
+    }
+  }
   const messages = await rebuild(ctx, view, batch, members);
   if (!messages) return withoutKey(ctx, batch);
 

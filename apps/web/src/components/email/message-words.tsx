@@ -24,7 +24,7 @@ export const MESSAGE_STATES: Record<MessageState, { words: string; tone: Tone; e
 export const stateWords = (state: string) => MESSAGE_STATES[state as MessageState]?.words ?? inWords(state);
 const WHY: Record<string, string> = {
   canceled: 'by your team', connection_deleted: 'its connection was deleted', address_changed: 'the address changed', content_invalid: 'its content could not be made', rejected: 'refused by the provider', retries_exhausted: 'every attempt failed', authentication: 'refused for its authentication',
-   suppressed: 'suppressed', not_subscribed: 'not subscribed', marketing_paused: 'marketing paused', contact_deleted: 'contact deleted', restored_from_backup: 'restored from a backup', content_expired: 'its content was not to be kept longer',
+   suppressed: 'suppressed', not_subscribed: 'not subscribed', marketing_paused: 'marketing paused', frequency_cap: 'over the frequency cap', contact_deleted: 'contact deleted', restored_from_backup: 'restored from a backup', content_expired: 'its content was not to be kept longer',
 };
 export const whyWords = (reason: string) => WHY[reason] ?? inWords(reason).toLowerCase();
 export const EVENT_WORDS: Record<string, string> = {
@@ -54,6 +54,7 @@ export const WAITS: Record<string, string> = {
   person: 'a person has to release it',
   sending: 'its campaign is paused or held',
   wave: 'its wave has not been released',
+  quiet_hours: 'it is night where its recipient is',
 };
 export const waitText = (waiting: NonNullable<LoggedMessage['waitingFor']>) => waiting.reason === 'schedule' && waiting.until ? `it leaves on ${formatDateTime(waiting.until)}` : `${WAITS[waiting.reason] ?? 'it waits'}${waiting.until ? `, until ${formatDateTime(waiting.until)}` : ''}`;
 

@@ -92,20 +92,20 @@ const people = (n: number, one = 'person', many = 'people'): string => `${n.toLo
 const LEFT_OUT: Partial<Record<keyof AudienceCount['leftOut'], (n: number) => string>> = {
   suppressed: (n) => `${people(n, 'person is', 'people are')} suppressed and will not receive it.`,
   marketing_paused: (n) => `${people(n, 'person has', 'people have')} paused marketing messages and will not receive it.`,
-  frequency_cap: (n) => `${people(n, 'person has', 'people have')} received as many messages as the frequency cap allows and will not receive it.`,
+  frequency_cap: (n) => `${people(n, 'person has', 'people have')} received as many messages as the frequency cap allows, and will be skipped unless it lets them receive another by their turn.`,
 };
 
 /**
  * EM-440 on every edition and version of `draft`, the sending's own unless another is given, with the number of people it is for, which
- * decides on the quota and DMARC. One already drawn is given `left`, those who are still to receive it, and is not counted again (EM-604).
+ * decides on the quota and DMARC. One already drawn is given `left`, those who are still to receive it, and is not counted again (EM-604). `at`: when it is to leave, if not now.
  * What the draft names that has gone is a failure to read, not an error.
  */
-export async function preflightSending(ctx: AppContext, database: EmailDatabaseRow, sending: Pick<SendingRow, 'id' | 'key' | 'slug' | 'draft' | 'followsId' | 'followsWhat'>, draft: SendingDraft = sending.draft, left?: number): Promise<SendingPreflight> {
+export async function preflightSending(ctx: AppContext, database: EmailDatabaseRow, sending: Pick<SendingRow, 'id' | 'key' | 'slug' | 'draft' | 'newsletterId' | 'followsId' | 'followsWhat'>, draft: SendingDraft = sending.draft, { left, at = null }: { left?: number | undefined; at?: Date | null } = {}): Promise<SendingPreflight> {
   let audience: AudienceCount | null = null;
   const findings: Finding[] = [];
   if (left === undefined) {
     try {
-      audience = await countAudience(ctx, database, draft, sending);
+      audience = await countAudience(ctx, database, draft, sending, at);
     } catch (error) {
       if (!(error instanceof ApiError)) throw error;
       findings.push(...problemsOf(error, 'audience').map(({ message }): Finding => ({ status: 'failure', message })));

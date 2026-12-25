@@ -19,8 +19,8 @@ export type ReportKind = (typeof REPORT_KINDS)[number];
 /** In place of a template's ID: the transactional messages that had none. */
 export const INLINE = 'inline';
 
-/** Of Releases 11 and 12: neither a cap, nor a holdout, nor a goal exists yet. They are in `skipped` all the same. */
-const LATER = ['goalReached', 'skippedFrequencyCap', 'skippedHeldOut'] as const satisfies readonly Figure[];
+/** Of Releases 11 and 12: neither a holdout nor a goal exists yet. They are in `skipped` all the same. */
+const LATER = ['goalReached', 'skippedHeldOut'] as const satisfies readonly Figure[];
 type Counted = Record<Figure, number>;
 export type ReportFigure = Exclude<Figure, (typeof LATER)[number]> | 'skipped';
 const SHOWN = (Object.keys(FIGURE_COLUMNS) as Figure[]).filter((name): name is Exclude<Figure, (typeof LATER)[number]> => !(LATER as readonly Figure[]).includes(name));

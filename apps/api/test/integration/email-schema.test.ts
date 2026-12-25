@@ -67,7 +67,7 @@ const READS: [string, string, SQL][] = [
   ['the messages of a wave that are not released (EM-604)', 'email_messages_pending_idx', sql`select id from email_messages where email_database_id = ${D} and sending_id = 'cmp_1' and state = 'pending' and wave is null and place between 1 and 500`],
   ['the next places of an audience (EM-604)', 'email_audience_place_idx', sql`select contact_id from email_audience where sending_id = 'cmp_1' and place > 1000 order by place limit 1000`],
   ['the sendings a contact was drawn for', 'email_audience_contact_idx', sql`select sending_id from email_audience where contact_id = 'ctc_1'`],
-  ['what counts toward the cap of a contact (EM-620)', 'email_messages_cap_idx', sql`select 1 from email_messages where contact_id = 'ctc_1' and counts_toward_cap and first_attempt_at >= now() order by first_attempt_at limit 50`],
+  ['what counts toward the cap of a contact (EM-620)', 'email_messages_cap_idx', sql`select 1 from email_messages where contact_id = 'ctc_1' and counts_toward_cap and last_attempt_at > now() order by last_attempt_at limit 50`],
   ['what is still to leave of a wave (EM-612)', 'email_messages_wave_idx', sql`select 1 from email_messages where sending_id = 'cmp_1' and wave = 2 and state in ('queued', 'sending') and sending_kind in ('issue', 'campaign') limit 1`],
   ['the goals a contact reached (EM-064)', 'email_messages_goal_idx', sql`select 1 from email_messages where contact_id = 'ctc_1' and goal_reached_at is not null and goal_reached_at >= now() order by goal_reached_at limit 1`],
   ['the events of a contact (EM-631)', 'email_custom_events_contact_idx', sql`select id from email_custom_events where contact_id = 'ctc_1' order by occurred_at desc limit 50`],

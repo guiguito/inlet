@@ -895,6 +895,22 @@ stricter. `paused.figures` says which was passed, by how much, and names up to t
 
 Then **resume** it, and the guard judges only what is accepted from then on (a next wave you had put on hold stays on hold); **stop** it; or stop it and write to those it had not reached, without those sources: `/follow-up` with `{"what": "not_released", "excludeCause": true}`. `audience.exclude` takes `imports` and `domains` in any campaign.
 
+### Not too often, and not at night
+
+`PATCH …/limits`, by an Admin. Both are off until you switch them on, and are about marketing messages only: receipts, service messages, confirmations and tests leave whatever they say.
+
+```bash
+curl -s -X PATCH "$API/limits" -H "$AUTH" -H "$JSON" -d '{"frequencyCap": {"messages": 2, "days": 7}, "quietHours": {"from": "22:00", "to": "08:00"}}'
+```
+
+- **The frequency cap** is the most messages one person receives in so many days, to the second. Every campaign counts, and the issues of the newsletters that choose it. A message counts once, from the moment it is handed to the provider, also when nobody knows whether it arrived; one the provider refused does not, nor one through the test connection.
+- **Whoever is over it is skipped**, and told apart: `leftOut.frequency_cap` before you send, `skippedFrequencyCap` for each wave afterwards. Write to them later with `/follow-up` and `{"what": "capped"}`.
+- **The number you confirm leaves them out.** They are looked at again at their turn, and those the cap has freed by then receive it, up to a tenth or ten people more than you confirmed. The others stay for the follow-up. For a campaign you schedule, the number is of who the cap leaves at that time, as far as is known now.
+- **An Admin may exempt a campaign** (`capExempt`), before it starts. It still counts for the next one.
+- **In quiet hours a message waits** until they end, to the minute, on the clocks of its recipient, or of the email database when the contact has no timezone. It is never dropped. The next wave does not wait for them. What already waits when you change the hours leaves when it was going to.
+- **A key may only make them stricter**: no more messages, in no fewer days; a night that holds all of the present one; and switching either on.
+- **A contact you delete takes their count along.** Added again, they are somebody new.
+
 ### Whoever it left
 
 **While it is under way or paused**, `/retry-failures` sends its `failed` messages again, once the cause is gone. Give the number of messages. One whose content is no longer kept cannot be sent again, and the answer counts it. Those that are `unknown` go again only with

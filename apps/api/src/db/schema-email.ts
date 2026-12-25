@@ -1126,8 +1126,9 @@ export const emailMessages = pgTable(
     index('email_messages_pending_idx').on(table.emailDatabaseId, table.sendingId, table.wave, table.place).where(sql`${table.state} = 'pending'`),
     // Whether a wave is handed over (EM-612), and whether a sending has anything left to leave.
     index('email_messages_wave_idx').on(table.sendingId, table.wave).where(sql`${table.state} in ('queued', 'sending') and ${table.sendingKind} in ('issue', 'campaign')`),
-    // EM-620, read at each attempt for each contact of a batch.
-    index('email_messages_cap_idx').on(table.contactId, table.firstAttemptAt).where(sql`${table.countsTowardCap}`),
+    // EM-620, read at each attempt for each contact of a batch, and for everybody a sending is counted for. By the last attempt, which is the one that was taken: the
+    // first may have been put off by a server, days before.
+    index('email_messages_cap_idx').on(table.contactId, table.lastAttemptAt).where(sql`${table.countsTowardCap}`),
     // EM-064: who reached a goal.
     index('email_messages_goal_idx').on(table.contactId, table.goalReachedAt).where(sql`${table.goalReachedAt} is not null`),
     // EM-141: content past its retention, from the last attempt, or from the end of a message that
@@ -1616,6 +1617,8 @@ export const emailAudience = pgTable(
     place: integer('place').notNull(),
     heldOut: boolean('held_out').notNull().default(false),
     inTest: boolean('in_test').notNull().default(false),
+    /** EM-151, EM-620: over the cap when they were drawn, and one more than the number confirmed allows: skipped, even if the cap has freed them by then. */
+    capped: boolean('capped').notNull().default(false),
     /** `a` or `b`; null when there is one version, for who waits for the winner, and for who is held out. */
     variant: text('variant'),
     /** The edition they read. */

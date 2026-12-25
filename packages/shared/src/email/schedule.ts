@@ -48,15 +48,25 @@ export function instantOf(local: string, timezone: string): { at: Date; resolved
   return { at: new Date(high), resolved: 'skipped' };
 }
 
+/** EM-621: 22:00 to 8:00 is what is proposed when they are switched on. In minutes after midnight, as they are kept. */
+export type QuietHours = { from: number; to: number };
+export const QUIET_HOURS_PROPOSED: Readonly<QuietHours> = { from: 22 * 60, to: 8 * 60 };
+
+/** What a clock shows, such as 22:00, and minutes after midnight. */
+export const clockSchema = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Give a time of the day such as 22:00.');
+export const minutesOf = (clock: string): number => Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3));
+export const clockOf = (minutes: number): string => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+
 /**
- * EM-621: when the quiet hours that `now` falls in end, or null outside them. `from` and `to` are whole hours of the
- * timezone's clocks, `from` included and `to` not; they may cross midnight. The same hour twice is no quiet hours.
+ * EM-621: when the quiet hours that `now` falls in end, or null outside them. `from` and `to` are minutes after midnight on the
+ * timezone's clocks, `from` included and `to` not; they may cross midnight. The same minute twice is no quiet hours. An end that a clock change
+ * repeats is the first of the two.
  */
-export function quietUntil(now: Date, timezone: string, { from, to }: { from: number; to: number }): Date | null {
+export function quietUntil(now: Date, timezone: string, { from, to }: QuietHours): Date | null {
   const local = new Date(wall(now.getTime(), timezone));
-  const hour = local.getUTCHours();
-  if (from < to ? hour < from || hour >= to : from === to || (hour < from && hour >= to)) return null;
-  const day = new Date(local.getTime() + (hour < to ? 0 : DAY)).toISOString().slice(0, 10);
-  const end = instantOf(`${day}T${String(to).padStart(2, '0')}:00`, timezone).at;
+  const minute = local.getUTCHours() * 60 + local.getUTCMinutes();
+  if (from < to ? minute < from || minute >= to : from === to || (minute < from && minute >= to)) return null;
+  const day = new Date(local.getTime() + (minute < to ? 0 : DAY)).toISOString().slice(0, 10);
+  const end = instantOf(`${day}T${clockOf(to)}`, timezone).at;
   return end > now ? end : null;
 }

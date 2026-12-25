@@ -7,6 +7,7 @@ import { apiError } from '../../lib/errors.js';
 import type { Principal } from '../access.js';
 import { actorOf } from '../config-databases.js';
 import { recordEmailActivity, type EmailActivityKind } from './activity.js';
+import { cappedSql } from './cap.js';
 import { lockEmailDatabase } from './databases.js';
 import { releasedMore } from './delivery.js';
 import { preflightSending, type SendingPreflight } from './preflight.js';
@@ -37,7 +38,7 @@ type Rules = {
   /** Whether it makes messages leave, now or later (EM-150). */
   sends?: { promotesNothing?: boolean | undefined };
   /** EM-151, EM-440: what is checked and counted: the draft, the version that was frozen, or whichever of the two its state says. */
-  confirms?: { input: Confirmed; of: (sending: SendingRow) => Counted };
+  confirms?: { input: Confirmed; of: (sending: SendingRow) => Counted; /** When it is to leave, unless its schedule says so (`leavesAt`). */ at?: Date };
   /** Null when what it does records its own. */
   activity: EmailActivityKind | null;
 };
@@ -72,22 +73,24 @@ async function act(ctx: AppContext, database: EmailDatabaseRow, principal: Princ
 }
 
 /** The number of people, once pre-flight has passed and the caller has given it. */
-async function confirmed(ctx: AppContext, database: EmailDatabaseRow, sending: SendingRow, { input, of }: NonNullable<Rules['confirms']>): Promise<number> {
+async function confirmed(ctx: AppContext, database: EmailDatabaseRow, sending: SendingRow, { input, of, at }: NonNullable<Rules['confirms']>): Promise<number> {
   if (input.revision !== undefined && input.revision !== sending.revision) throw staleRevision(sending, input.revision);
   const counted = of(sending);
   const draft = counted === 'draft' ? sending.draft : versionOf(sending);
   assertReleasable(draft);
-  const found = await preflightOf(ctx, database, sending, counted);
+  const found = await preflightOf(ctx, database, sending, counted, at);
   if (!found.sendable) throw preflightFailed(sending, found);
   const recipients = found.recipients!;
   assertRecipientCount(input.confirmRecipientCount, recipients);
   return recipients;
 }
 
-/** EM-440 of what is written, or of the version that waits, with the number that confirming it asks for. */
-export async function preflightOf(ctx: AppContext, database: EmailDatabaseRow, sending: SendingRow, of: Counted): Promise<SendingPreflight> {
-  if (of === 'draft' || sending.version === null) return preflightSending(ctx, database, sending);
-  return preflightSending(ctx, database, sending, sending.version, of === 'left' ? await stillToReceive(ctx.db, sending) : undefined);
+const leavesAt = ({ state, scheduledAt }: SendingRow): Date | null => (state === 'scheduled' ? scheduledAt : null);
+
+/** EM-440 of what is written, or of the version that waits, with the number that confirming it asks for: of who may receive it when it leaves. */
+export async function preflightOf(ctx: AppContext, database: EmailDatabaseRow, sending: SendingRow, of: Counted, at: Date | null = leavesAt(sending)): Promise<SendingPreflight> {
+  if (of === 'draft' || sending.version === null) return preflightSending(ctx, database, sending, sending.draft, { at });
+  return preflightSending(ctx, database, sending, sending.version, of === 'left' ? { left: await stillToReceive(ctx.db, database, sending) } : { at });
 }
 /** Of the version of a sending: a new count until it is drawn. */
 export const versionCounted = ({ audienceSize }: SendingRow): Counted => (audienceSize === null ? 'version' : 'left');
@@ -97,10 +100,12 @@ function preflightFailed(sending: SendingRow, { checks }: SendingPreflight) {
   return apiError('preflight_failed', `This ${wordOf(sending)} cannot be sent: ${failures.length === 1 ? 'a check has' : `${failures.length} checks have`} failed. ${failures[0]?.message ?? ''}`.trim(), failures);
 }
 
-/** Of one already drawn, who has not been sent theirs, whether their message is made or not. */
-export async function stillToReceive(db: Db, { id, stagedPlace }: Pick<SendingRow, 'id' | 'stagedPlace'>): Promise<number> {
+/** Of one already drawn, who has not been sent theirs, whether their message is made or not, and may receive it as the cap is now (EM-151). */
+export async function stillToReceive(db: Db, database: EmailDatabaseRow, sending: SendingRow): Promise<number> {
+  const over = await cappedSql(db, database, versionOf(sending), sending.newsletterId, sql`a.contact_id`, new Date(), sql`m.id`);
   const { rows } = await db.execute<{ n: number }>(sql`
-    select ((select count(*) from email_audience where sending_id = ${id} and place > ${stagedPlace} and not held_out) + (select count(*) from email_messages where sending_id = ${id} and state in ('pending', 'queued')))::int as n`);
+    select count(*)::int as n from email_audience a left join email_messages m on m.sending_id = a.sending_id and m.contact_id = a.contact_id and m.sending_kind in ('issue', 'campaign')
+    where a.sending_id = ${sending.id} and not a.held_out and not a.capped and (a.place > ${sending.stagedPlace} or m.state in ('pending', 'queued')) and not ${over}`);
   return rows[0]!.n;
 }
 
@@ -126,7 +131,7 @@ export async function schedule(ctx: AppContext, database: EmailDatabaseRow, prin
   if (timezone === null) throw apiError('timezone_invalid', `${input.timezone} is not a timezone. Use a name such as Europe/Paris.`, [{ path: 'timezone', code: 'timezone_invalid', message: 'Use a name such as Europe/Paris.' }]);
   const { at } = instantOf(input.local, timezone);
   if (at.getTime() <= Date.now()) throw apiError('validation_failed', `${input.local.replace('T', ' ')} in ${timezone} has passed. Give a later time, or send it now.`, [{ path: 'local', code: 'invalid', message: 'Give a later time.' }]);
-  return act(ctx, database, principal, id, { what: ['schedule', 'be scheduled'], from: ['draft', 'scheduled', 'held'], sends: input, confirms: { input, of: ({ state }) => (state === 'draft' ? 'draft' : 'version') }, activity: 'sending_scheduled' }, async (tx, sending, recipients) => {
+  return act(ctx, database, principal, id, { what: ['schedule', 'be scheduled'], from: ['draft', 'scheduled', 'held'], sends: input, confirms: { input, at, of: ({ state }) => (state === 'draft' ? 'draft' : 'version') }, activity: 'sending_scheduled' }, async (tx, sending, recipients) => {
     const frozen = sending.state === 'draft' ? await freezeSending(ctx, tx, database, sending) : sending.state === 'held' ? await clearDraw(tx, sending, 'be scheduled') : {};
     const row = await moveSending(tx, id, [sending.state], { ...frozen, state: 'scheduled', scheduledAt: at, scheduledLocal: input.local, scheduledTimezone: timezone, confirmedCount: recipients, ...startedBy(principal) });
     return { row, details: { at: at.toISOString(), recipients, moved: sending.state === 'scheduled' } };

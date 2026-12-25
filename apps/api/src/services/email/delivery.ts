@@ -5,6 +5,7 @@ import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
 import { emailConnections, emailContacts, emailDatabases, emailSendBatches, emailSendings, emailStreamAssignments, type EmailBatchRequest, type EmailConnectionRow, type EmailDatabaseRow, type EmailMessageRow } from '../../db/schema.js';
 import { SecretUnreadableError } from '../../lib/secrets.js';
+import { capOf, overCap, quietEnds } from './cap.js';
 import { countFailures, endPauses, FAILURES_TO_PAUSE, gateOf, pauseByProvider, pauseDomain, pausedDomains, provedByMessage, resumeDomain, connectionWorks, tryDomain, type Gate } from './connection-state.js';
 import { lockEmailDatabase } from './databases.js';
 import { today as localToday } from './days.js';
@@ -485,6 +486,8 @@ export class Delivery {
     const bulk = claim.rows[0]!.stream !== 'transactional';
     const now = new Date();
     await lockEmailDatabase(tx, database.id);
+    // EM-620: the people first, held until this is written, so that two sendings do not both pass.
+    const over = bulk ? await overCap(tx, database, claim.rows) : new Set<string>();
     // Their rows first, which a pause writes: whichever comes second sees the other (EM-229).
     const sendings = await sendingsOf(tx, claim.rows);
     const [current] = await tx.select().from(emailConnections).where(eq(emailConnections.id, connection.id)).for('no key update');
@@ -536,6 +539,18 @@ export class Delivery {
     const tracked = mine().filter(({ outgoing: { request } }) => request.clicks === 'individual' || request.opens === 'individual');
     const granted = await grantedOf(tx, database, tracked.map(({ row }) => row));
     for (const { row } of tracked) if (!granted.has(row.contactId!)) giveBack(row.id);
+    if (bulk) {
+      const asked = new Set<string>();
+      for (const { row } of mine().filter(({ row }) => row.countsTowardCap)) {
+        if (over.has(row.id) && sendings.get(row.sendingId ?? '')?.capExempt !== true) {
+          changes.push({ before: facts.get(row.id)!, patch: { state: 'skipped', stateReason: 'frequency_cap', leaseExpiresAt: null } });
+          refused.add(row.id);
+        } else if (capOf(database) !== null && asked.has(row.contactId!)) giveBack(row.id); // Another one for the same person goes first, and counts for this one if it leaves.
+        else asked.add(row.contactId!);
+      }
+      // EM-621: by the clock of this moment, for the night may have begun since the claim.
+      for (const [id, until] of await quietEnds(tx, database, mine().map(({ row }) => row), new Date())) giveBack(id, until, 'quiet_hours');
+    }
     // EM-211: the pause of a domain has ended without anybody saying that it works, so one message finds out.
     for (const domain of view.toProve) {
       const own = mine().filter(({ row }) => row.senderDomain === domain);
@@ -665,10 +680,10 @@ export class Delivery {
 const OF_SENDINGS: ReadonlySet<string> = new Set(LASTING);
 
 /** Of these messages, the issues and campaigns by their ID, held until the attempt is recorded, in their order and before the connection. */
-async function sendingsOf(tx: Db, rows: readonly Pick<EmailMessageRow, 'sendingId' | 'sendingKind'>[]): Promise<Map<string, Pick<typeof emailSendings.$inferSelect, 'state' | 'heldReason'>>> {
+async function sendingsOf(tx: Db, rows: readonly Pick<EmailMessageRow, 'sendingId' | 'sendingKind'>[]): Promise<Map<string, Pick<typeof emailSendings.$inferSelect, 'state' | 'heldReason'> & { capExempt: boolean }>> {
   const ids = [...new Set(rows.flatMap(({ sendingId, sendingKind }) => (sendingId !== null && OF_SENDINGS.has(sendingKind) ? [sendingId] : [])))];
   if (ids.length === 0) return new Map();
-  const found = await tx.select({ id: emailSendings.id, state: emailSendings.state, heldReason: emailSendings.heldReason }).from(emailSendings).where(inArray(emailSendings.id, ids)).orderBy(emailSendings.id).for('share');
+  const found = await tx.select({ id: emailSendings.id, state: emailSendings.state, heldReason: emailSendings.heldReason, capExempt: sql<boolean>`coalesce((${emailSendings.version} ->> 'capExempt')::boolean, false)` }).from(emailSendings).where(inArray(emailSendings.id, ids)).orderBy(emailSendings.id).for('share');
   return new Map(found.map(({ id, ...sending }) => [id, sending]));
 }
 

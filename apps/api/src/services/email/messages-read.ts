@@ -45,7 +45,7 @@ const COLUMNS = {
 };
 type LogRow = Pick<EmailMessageRow, keyof typeof COLUMNS>;
 
-export type WaitingFor = { reason: 'hold' | 'schedule' | 'retry' | 'warmup' | 'connection' | 'domain' | 'quota' | 'turn' | 'person' | 'sending' | 'wave'; until: Date | null };
+export type WaitingFor = { reason: 'hold' | 'schedule' | 'retry' | 'warmup' | 'connection' | 'domain' | 'quota' | 'turn' | 'person' | 'sending' | 'wave' | 'quiet_hours'; until: Date | null };
 
 /** What the queue is waiting for, read once for a page of messages. */
 async function waits(ctx: AppContext, database: EmailDatabaseRow, rows: readonly LogRow[]): Promise<(row: LogRow) => WaitingFor | null> {
@@ -64,7 +64,7 @@ async function waits(ctx: AppContext, database: EmailDatabaseRow, rows: readonly
     // EM-229: its issue or campaign is paused, held or being stopped.
     if (row.sendingId !== null && passedOver.has(row.sendingId)) return { reason: 'sending', until: null };
     if (row.state === 'pending') return { reason: row.sendingKind === 'issue' || row.sendingKind === 'campaign' ? 'wave' : 'person', until: null };
-    if (row.notBefore > now) return { reason: row.waitReason === 'retry' ? 'retry' : 'schedule', until: row.notBefore };
+    if (row.notBefore > now) return { reason: row.waitReason === 'retry' || row.waitReason === 'quiet_hours' ? row.waitReason : 'schedule', until: row.notBefore };
     const connection = connections.find(({ id }) => id === (row.connectionId ?? assignments.find(({ stream }) => stream === row.stream)?.connectionId));
     if (!connection || gateOf(connection) === 'closed') return { reason: 'connection', until: connection?.pausedUntil ?? null };
     const record = capabilitiesOf(connection);

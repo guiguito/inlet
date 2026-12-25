@@ -1,5 +1,5 @@
 {
-  "id": "e541e6f5-2c64-46d1-8f23-0b2088bf7948",
+  "id": "e327f629-8c14-447b-a0a3-df40300c5afc",
   "prevId": "3dd5663b-6722-48ce-afb8-73b20e2d8a05",
   "version": "7",
   "dialect": "postgresql",
@@ -5889,6 +5889,13 @@
           "notNull": true,
           "default": false
         },
+        "capped": {
+          "name": "capped",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "variant": {
           "name": "variant",
           "type": "text",
@@ -10826,7 +10833,7 @@
               "nulls": "last"
             },
             {
-              "expression": "first_attempt_at",
+              "expression": "last_attempt_at",
               "isExpression": false,
               "asc": true,
               "nulls": "last"

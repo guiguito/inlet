@@ -85,7 +85,7 @@ async function followUpsOf(db: Db, id: string): Promise<number> {
 }
 
 /** EM-615. A click is of the messages tracked one by one. */
-const WAVE_FIGURES = ['accepted', 'delivered', 'bouncedHard', 'bouncedSoft', 'complained', 'failed', 'unknown', 'trackedClicked', 'goalReached'] as const;
+const WAVE_FIGURES = ['accepted', 'delivered', 'bouncedHard', 'bouncedSoft', 'complained', 'failed', 'unknown', 'skippedFrequencyCap', 'trackedClicked', 'goalReached'] as const;
 
 /** One, with what is written of it, its waves, the next one, and what the guard sees beside its limits (EM-670). `updateAvailable`: the brand, the sender or the layout changed since it was scheduled (EM-453). */
 export async function readSending(ctx: AppContext, database: EmailDatabaseRow, row: SendingRow) {
@@ -204,6 +204,7 @@ export async function saveSending(ctx: AppContext, database: EmailDatabaseRow, p
     const again = unchanged && revision === row.revision - 1 && row.updatedByUserId === actor.userId && row.updatedByCredentialId === actor.credentialId;
     if (revision !== row.revision && !again) throw staleRevision(row, revision);
     if (unchanged) return row;
+    if (draft.capExempt && !row.draft.capExempt) await assertMayExempt(tx, database, principal);
     if (started) await assertMayAdjust(ctx, tx, database, principal, row, { ...change, draft });
     const next = row.revision + 1;
     const version = started && row.version ? { ...row.version, plan: draft.plan, guard: draft.guard } : null;
@@ -235,6 +236,12 @@ async function assertMayAdjust(ctx: AppContext, tx: Db, database: EmailDatabaseR
   if ((await emailDatabaseRoleOf(tx, principal, database)) !== 'admin') throw errors.forbidden('Only an Admin can loosen the guard of what is being sent.');
 }
 
+/** EM-620, the matrix of 7.2. The exemption is of one sending: whoever may write it keeps it, and `copyOf` leaves it out. */
+export async function assertMayExempt(tx: Db, database: EmailDatabaseRow, principal: Principal): Promise<void> {
+  if (principal.kind === 'credential') throw apiError('insufficient_scope', 'Only a signed-in Admin can exempt a sending from the frequency cap. An API key cannot.');
+  if ((await emailDatabaseRoleOf(tx, principal, database)) !== 'admin') throw errors.forbidden('Only an Admin can exempt a sending from the frequency cap.');
+}
+
 // --- Copies -----------------------------------------------------------------------
 
 /** The first free key made of a name: `spring`, else `spring-2`. The caller holds the database, so that two never choose one. */
@@ -246,12 +253,12 @@ export async function freeKey(tx: Db, databaseId: string, name: string): Promise
   return key;
 }
 
-/** A draft of its own with this content. An issue gets the address of its page when it is given one (Task 11). That of a follow-up follows too: its audience is nothing without it. */
+/** A draft of its own with this content. An issue gets the address of its page when it is given one (Task 11). That of a follow-up follows too: its audience is nothing without it. An exemption from the cap stays with the one an Admin gave it to. */
 export async function copyOf(tx: Db, row: SendingRow, draft: SendingDraft, name: string, by: ReturnType<typeof actorOf>, follows: Follows = row): Promise<SendingRow> {
   const [copy] = await tx
     .insert(emailSendings)
     .values({
-      id: newId(row.kind === 'issue' ? 'emailIssue' : 'emailCampaign'), emailDatabaseId: row.emailDatabaseId, kind: row.kind, newsletterId: row.newsletterId, name, public: draft.public, draft: { ...draft, name }, followsId: follows.followsId, followsWhat: follows.followsWhat,
+      id: newId(row.kind === 'issue' ? 'emailIssue' : 'emailCampaign'), emailDatabaseId: row.emailDatabaseId, kind: row.kind, newsletterId: row.newsletterId, name, public: draft.public, draft: { ...draft, name, capExempt: false }, followsId: follows.followsId, followsWhat: follows.followsWhat,
       key: row.key === null ? null : await freeKey(tx, row.emailDatabaseId, name), updatedByUserId: by.userId, updatedByCredentialId: by.credentialId,
     })
     .returning();

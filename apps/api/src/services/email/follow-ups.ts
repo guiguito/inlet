@@ -72,7 +72,7 @@ export async function followUp(ctx: AppContext, database: EmailDatabaseRow, prin
     await lockEmailDatabase(tx, database.id, 'no key update');
     // Deleted meanwhile, there is nobody to follow.
     await findSending(tx, database.id, id);
-    return copyOf(tx, row, draft, `${row.name.slice(0, 188)} (follow-up)`, actorOf(principal), { id, followsId: id, followsWhat: what });
+    return copyOf(tx, row, draft, `${row.name.slice(0, 188)} (follow-up)`, actorOf(principal), { id, newsletterId: row.newsletterId, followsId: id, followsWhat: what });
   });
 }
 

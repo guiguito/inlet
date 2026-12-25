@@ -21,6 +21,7 @@ import type { Principal } from '../access.js';
 import { actorOf } from '../config-databases.js';
 import { deleteNotificationRows } from '../projects.js';
 import { recordEmailActivity } from './activity.js';
+import { capOf } from './cap.js';
 import { here } from './hold.js';
 import { recordEmailRemoval } from './removals.js';
 import { forgetTrackedLinks } from './tracked-links.js';
@@ -237,6 +238,11 @@ export async function updateEmailDatabase(ctx: AppContext, databaseId: string, p
       if (retention.contentDays > daysInMonths(retention.messageMonths)) {
         const months = `${retention.messageMonths} ${retention.messageMonths === 1 ? 'month' : 'months'}`;
         throw outOfBounds('retention.contentDays', `Messages are kept ${months}, and their content cannot be kept longer: at most ${daysInMonths(retention.messageMonths)} days.`);
+      }
+      // Of the operator's bounds alone it may be shorter already, which nobody here can help.
+      const cap = capOf(database);
+      if (cap !== null && retention.messageMonths < kept.messageMonths && daysInMonths(retention.messageMonths) < cap.days) {
+        throw outOfBounds('retention.messageMonths', `The frequency cap counts the messages of ${cap.days} days, so they cannot be kept for less. Keep them longer, or have the cap look back less.`);
       }
       Object.assign(set, { messageRetentionMonths: retention.messageMonths, contentRetentionDays: retention.contentDays, eventRetentionDays: retention.eventDays });
       await record('retention_changed', { before: kept, after: retention });

@@ -3210,6 +3210,9 @@ A `sendingId` is the ID of a campaign. Every act answers the campaign as it now 
 (`marketing` or `service`), `listId`, `senderId`, `brandId`, `audience`, `plan`, `skipFirstTenth`, `holdoutPercent`, `goal`, `tracking`,
 `guard`, `links`, `capExempt` and `public`. A save replaces each field it names whole.
 
+**Whoever is over the frequency cap** is in `leftOut.frequency_cap` and not in `recipients`. For one you are about to schedule, give pre-flight `at`, its time: `schedule` counts who the cap leaves then. `capExempt: true` is for a signed-in Admin to set, before it starts (`403` otherwise), and no copy keeps it.
+A message skipped for the cap is `skipped` with `reason: "frequency_cap"`, counted in the `figures` of its wave; one that waits for the morning is `queued`, with `waitingFor: {reason: "quiet_hours", until}`.
+
 **What makes one leave states the number of people** in `confirmRecipientCount`: `recipients` of the pre-flight, of the `draft` to send, schedule or update, of the `version` to move or to confirm. Another number is
 `409 recipient_count_mismatch`, with the present one in the message of its detail, and a check that fails `409 preflight_failed`, with
 each in `details` (`path` is the check). With `revision`, it is `409 stale_revision` when somebody saved since you read it. A
@@ -3324,7 +3327,7 @@ GET    …/history/recipient-domains        ?domain=&interval=day|week the same
 
 GET    …/deliverability                   score of the whole and of each domain, guard, ledger, incidents of 30 days
 GET    …/limits
-PATCH  …/limits                           {guard: {bouncePercent?, complaintPercent?}}: Admin; a key only lowers them
+PATCH  …/limits                           {guard?: {bouncePercent?, complaintPercent?}, frequencyCap?: {messages: 1 to 50, days: 1 to 90} | null, quietHours?: {from: "22:00", to: "08:00"} | null}: Admin; a key only makes them stricter
 GET    …/warmups, …/warmups/{warmupId}
 POST   …/warmups                          {domainId, firstVolume, targetVolume, days: 5 to 45, advisory?}
 PATCH  …/warmups/{warmupId}               {state?: "running" | "paused" | "ended", day?: the next one, advisory?}

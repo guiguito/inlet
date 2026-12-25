@@ -217,7 +217,7 @@ export async function liftSuppression(ctx: AppContext, database: EmailDatabaseRo
 // --- May this address receive this? -----------------------------------------
 
 /** EM-091's reasons for a skipped message, and the suppression behind the first. */
-export type Refusal = { reason: 'suppressed'; suppression: SuppressionReason } | { reason: 'not_subscribed' | 'marketing_paused' | 'contact_deleted' };
+export type Refusal = { reason: 'suppressed'; suppression: SuppressionReason } | { reason: 'not_subscribed' | 'marketing_paused' | 'contact_deleted' | 'frequency_cap' };
 
 /** Reads what `refusalSql` answered. */
 export function readRefusal(code: string | null): Refusal | null {
@@ -229,7 +229,7 @@ export function readRefusal(code: string | null): Refusal | null {
  * EM-051, EM-054, EM-057, EM-228: null when it may leave now, else why not, as one SQL expression
  * over whatever rows the caller joins. Each part is a column or a value: `contactId` null when the
  * contact is gone, `addressHash` that of the address the message goes to, which for marketing and
- * service is the contact's present one. The frequency cap and quiet hours join it with Release 11.
+ * service is the contact's present one. It never says `frequency_cap`, which is asked apart, holding the contacts (`cap.ts`).
  */
 export function refusalSql(message: { databaseId: SQL | string; addressHash: SQL; contactId: SQL; pausedUntil: SQL; stream: SQL; critical: SQL; listId: SQL }): SQL<string | null> {
   const { databaseId, addressHash: hash, contactId, pausedUntil, stream, critical, listId } = message;

@@ -107,7 +107,7 @@ export function emailCampaignRoutes(ctx: AppContext): FastifyPluginAsyncZod {
         schema: {
           tags, summary: 'Count who a campaign would reach',
           description: 'EM-601. Viewer or above. As it is saved, or with the changes sent here, which are not saved: how many, who is left out and why, the languages they read, and the 25 newest.',
-          params, body: sendingFieldsSchema.pick({ stream: true, listId: true, audience: true, holdoutPercent: true }), response: { 200: audienceCountSchema.extend({ contacts: z.array(contactSchema) }), ...errorsFor(400, 401, 403, 404, 503) },
+          params, body: sendingFieldsSchema.pick({ stream: true, listId: true, audience: true, holdoutPercent: true, capExempt: true }), response: { 200: audienceCountSchema.extend({ contacts: z.array(contactSchema) }), ...errorsFor(400, 401, 403, 404, 503) },
         },
       },
       async (request) => {

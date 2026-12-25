@@ -116,6 +116,8 @@ function sentence({ kind, details: d }: ActivityEntry, subject?: string): string
     case 'key_sending_changed': return d.keySending ? 'Keys may send to many people.' : 'Keys may no longer send to many people.';
     case 'key_limits_changed': return `Limits of keys changed: ${differences(d)}.`;
     case 'guard_limits_changed': return `The guard changed: ${differences(d)}.`;
+    case 'cap_changed': return d.after ? `The frequency cap is now ${pluralize(n(facts(d.after).messages), 'marketing message')} to one person in ${pluralize(n(facts(d.after).days), 'day')}.` : 'The frequency cap was switched off.';
+    case 'quiet_hours_changed': return d.after ? `Quiet hours are now from ${t(facts(d.after).from)} to ${t(facts(d.after).to)}.` : 'Quiet hours were switched off.';
     case 'member_invited': return `Somebody was invited as ${t(d.role)}${d.scope === 'project' ? ' of the project' : ''}.`;
     case 'contacts_batch': return `Contacts written together: ${counts(d)}.${n(d.confirmations) > 0 ? ` ${pluralize(n(d.confirmations), 'person', 'people')} asked to confirm.` : ''}`;
     case 'contacts_bulk': return `${BULK[t(d.action)] ?? 'Changed:'} ${pluralize(n(d.changed), 'contact')}${n(d.refused) > 0 ? `, ${n(d.refused).toLocaleString()} refused` : ''}.${d.finished === false ? ' It was not finished.' : ''}`;

@@ -7,7 +7,7 @@ const at = (local: string, timezone: string) => {
   const read = instantOf(local, timezone);
   return [read.at.toISOString(), read.resolved];
 };
-const until = (now: string, timezone: string, from = 22, to = 8) => quietUntil(new Date(now), timezone, { from, to })?.toISOString() ?? null;
+const until = (now: string, timezone: string, from = 22, to = 8) => quietUntil(new Date(now), timezone, { from: from * 60, to: to * 60 })?.toISOString() ?? null;
 
 describe('a local time', () => {
   it('9:00 in Paris is 8:00 UTC in January and 7:00 in July', () => {
@@ -54,6 +54,14 @@ describe('quiet hours', () => {
     expect(until('2027-03-27T22:00:00Z', 'Europe/Paris')).toBe('2027-03-28T06:00:00.000Z');
     expect(until('2027-10-30T21:00:00Z', 'Europe/Paris')).toBe('2027-10-31T07:00:00.000Z');
     expect(until('2027-03-28T00:30:00Z', 'Europe/Paris', 1, 2)).toBe('2027-03-28T01:00:00.000Z');
+  });
+
+  it('may begin and end within an hour, in a timezone that is not at a whole one', () => {
+    expect(until('2027-01-15T16:59:59Z', 'Asia/Kolkata', 22.5, 7.25)).toBeNull();
+    expect(until('2027-01-15T17:00:00Z', 'Asia/Kolkata', 22.5, 7.25)).toBe('2027-01-16T01:45:00.000Z');
+    // The end comes twice, and the first one counts.
+    expect(until('2027-10-31T00:10:00Z', 'Europe/Paris', 22, 2.5)).toBe('2027-10-31T00:30:00.000Z');
+    expect(until('2027-10-31T01:10:00Z', 'Europe/Paris', 22, 2.5)).toBeNull();
   });
 
   it('hours that do not cross midnight', () => {
