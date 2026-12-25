@@ -126,12 +126,15 @@ export function registerCrashTools(server: McpServer, client: InletClient): void
     {
       title: 'Read a crash group',
       description:
-        'Aggregates, state, breakdowns by release and operating system, and its daily timeline with release markers (CR-041, CR-049). The release and os filters narrow the breakdowns and the timeline.',
+        'Aggregates, state, breakdowns by release and operating system, and its daily timeline with release markers (CR-041, CR-049). The release and os filters narrow the breakdowns and the timeline. `supportConversations`, there only when some are linked to the group (link_conversation), counts them for each support database: `linked`, and `waiting` for its resolution. Null: they could not be counted, which is not none.',
       inputSchema: { crashDatabaseId, groupId, days: z.number().int().min(1).max(90).default(30), release: filters.release, os: filters.os },
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
     async ({ crashDatabaseId: id, groupId: group, ...rest }) =>
-      guard(async () => json(await client.request('GET', `/v1/crash-databases/${id}/groups/${group}${query(rest)}`))),
+      guard(async () => {
+        const { support, ...found } = await client.request<{ support?: unknown[] | null }>('GET', `/v1/crash-databases/${id}/groups/${group}${query(rest)}`);
+        return json(support === undefined || support?.length === 0 ? found : { ...found, supportConversations: support });
+      }),
   );
 
   server.registerTool(

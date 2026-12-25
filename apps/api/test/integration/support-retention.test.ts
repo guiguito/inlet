@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { supportActivity, supportConversations, supportDatabases, supportEntries } from '../../src/db/schema.js';
@@ -6,7 +7,7 @@ import { runPurgeBatch } from '../../src/services/purge.js';
 import { exportConversations } from '../../src/services/support/exports.js';
 import { releaseDueReplies } from '../../src/services/support/replies.js';
 import { runSupportRetention } from '../../src/services/support/retention.js';
-import { withKey } from '../setup/api.js';
+import { asAdmin, withKey } from '../setup/api.js';
 import { createHarness, type Harness } from '../setup/harness.js';
 import { png } from '../setup/images.js';
 import { addMember, countQueries, message, setupSupport, type Member, type Proof, type SupportSetup } from '../setup/support.js';
@@ -310,6 +311,19 @@ describe('retention and exports of support', () => {
       expect((await person('address', 'ZOE@example.com')).json().conversations).toHaveLength(1);
       expect((await person('user', 'nobody')).json()).toMatchObject({ conversations: [], claimed: [], notes: { notes: [] } });
       expect(JSON.stringify((await h.ctx.db.select().from(supportActivity)).filter(({ kind }) => kind === 'person_exported'))).not.toMatch(/zoe/i);
+    });
+
+    // It is handed to them: a group is the team's own sorting, and its title is of everybody who met the crash.
+    it('holds nothing of the crash groups it is linked to, and says where the rest of what Inlet has is', async () => {
+      const token = await s.token('zoe-1');
+      const id = await open('It crashes', { token });
+      const crashDatabaseId = (await asAdmin(h, 'POST', `/v1/projects/${s.projectId}/crash-databases`, { name: 'Harbour app' })).json().id;
+      const report = { eventId: randomUUID(), timestamp: new Date().toISOString(), sdk: { name: 'inlet-sdk', version: '0.6.0' }, kind: 'exception', release: { version: '1.4.0' }, user: { id: 'zoe-1' }, exception: { type: 'ZanzibarError', message: 'boom', handled: false, frames: [] } };
+      const { groupId } = (await withKey(h.app, s.key, 'POST', `/v1/crash-databases/${crashDatabaseId}/reports`, report)).json();
+      expect((await asAdmin(h, 'POST', `${s.base}/conversations/${id}/links`, { crashDatabaseId, groupId })).statusCode).toBe(201);
+      const { body } = await person('user', 'zoe-1');
+      expect(JSON.parse(body)).toMatchObject({ about: expect.stringMatching(/crash reports.*export/), conversations: [{ number: 1 }] });
+      for (const theirs of ['ZanzibarError', groupId, crashDatabaseId, 'Harbour app']) expect(body).not.toContain(theirs);
     });
 
     it('holds what the conversations merged into it kept, and where a backend said it came from', async () => {

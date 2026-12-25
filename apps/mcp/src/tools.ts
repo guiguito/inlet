@@ -29,7 +29,7 @@ import { registerConfigTools } from './config-tools.js';
 import { registerConfigDraftTools } from './config-draft-tools.js';
 import { registerConfigPublishTools } from './config-publish-tools.js';
 import { registerEmailTools } from './email-tools.js';
-import { registerSupportTools } from './support-tools.js';
+import { CONVERSATIONS_ADDED, registerSupportTools, withConversations } from './support-tools.js';
 
 /**
  * The MCP tool surface (FR-120 to FR-125).
@@ -269,16 +269,15 @@ export function registerTools(server: McpServer, client: InletClient): void {
     {
       title: 'Read one submission',
       description:
-        'Includes the definition of the form version it was answered against, so answers can be read with the labels the respondent actually saw (FR-065), and the stable authenticated URL of each screenshot. Also the SDK identity the submission carried (FR-062, FR-204): `userId`, `installationId` and `sessionId`, null when absent; pass the installation ID or user ID to get_analytics_profile to see that respondent’s usage.',
+        `Includes the definition of the form version it was answered against, so answers can be read with the labels the respondent actually saw (FR-065), and the stable authenticated URL of each screenshot. Also the SDK identity the submission carried (FR-062, FR-204): \`userId\`, \`installationId\` and \`sessionId\`, null when absent; pass the installation ID or user ID to get_analytics_profile to see that respondent’s usage. ${CONVERSATIONS_ADDED}`,
       inputSchema: { databaseId, submissionId },
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
     async ({ databaseId: id, submissionId: submission }) =>
-      guard(async () =>
-        json(
-          await client.request('GET', `/v1/feedback-databases/${id}/submissions/${submission}`),
-        ),
-      ),
+      guard(async () => {
+        const found = await client.request<{ userId?: string | null; installationId?: string | null; sessionId?: string | null }>('GET', `/v1/feedback-databases/${id}/submissions/${submission}`);
+        return withConversations(client, found, { userIds: [found.userId], installationIds: [found.installationId], sessionIds: [found.sessionId] }, json);
+      }),
   );
 
   server.registerTool(

@@ -20,6 +20,21 @@ export function carrying(installationColumn: typeof crashReports.installationId 
   return parts.length > 0 ? or(...parts)! : sql`false`;
 }
 
+/** What the context panel finds a person's records by (SU-101). `addresses` by their keys. */
+export type TakenIds = { installationIds: string[]; sessionIds: string[]; userIds: string[]; addresses: string[] };
+
+/** SU-142: every ID on the reports and submissions that the erasure would take. A conversation with one of them shows less without those. */
+export async function idsTaken(db: Db, databases: { crash: string[]; feedback: string[] }, ids: IdentityIds): Promise<TakenIds> {
+  const of = (table: typeof crashReports | typeof submissions, where: SQL | undefined) => sql`select ${table.installationId}::text as i, ${table.sessionId}::text as s, ${table.userId} as u from ${table} where ${where}`;
+  const all = (column: SQL) => sql`coalesce(array_agg(distinct ${column}) filter (where ${column} is not null), '{}')`;
+  const { rows } = await db.execute<Omit<TakenIds, 'addresses'>>(sql`
+    with taken as (
+      ${of(crashReports, and(inArray(crashReports.crashDatabaseId, databases.crash), carrying(crashReports.installationId, crashReports.userId, ids)))}
+      union ${of(submissions, and(inArray(submissions.feedbackDatabaseId, databases.feedback), carrying(submissions.installationId, submissions.userId, ids)))}
+    ) select ${all(sql`i`)} as "installationIds", ${all(sql`s`)} as "sessionIds", ${all(sql`u`)} as "userIds" from taken`);
+  return { ...rows[0]!, addresses: [] };
+}
+
 /**
  * CR-047 as the project's erasure asks it (AN-183): the reports carrying one of the IDs, and the
  * user ID's group-user associations, even in groups that no longer hold a report, each group's

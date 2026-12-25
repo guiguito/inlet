@@ -14,8 +14,8 @@ import type { ListingGate } from './tool-listing.js';
  */
 
 const NAMES = [
-  'list_support_databases', 'get_support_database', 'list_conversations', 'search_conversations', 'get_conversation', 'list_support_tags', 'list_saved_replies', 'list_support_blocks', 'list_support_activity', 'export_conversations',
-  'create_support_database', 'update_support_database', 'update_conversation', 'update_conversations', 'filter_conversation', 'add_conversation_note', 'propose_reply', 'discard_proposed_reply', 'take_back_reply', 'save_saved_reply', 'delete_saved_reply', 'save_support_tag', 'block_support_sender', 'unblock_support_sender',
+  'list_support_databases', 'get_support_database', 'list_conversations', 'search_conversations', 'get_conversation', 'get_conversation_context', 'list_support_tags', 'list_saved_replies', 'list_support_blocks', 'list_support_activity', 'export_conversations',
+  'create_support_database', 'update_support_database', 'update_conversation', 'update_conversations', 'link_conversation', 'unlink_conversation', 'filter_conversation', 'add_conversation_note', 'propose_reply', 'discard_proposed_reply', 'take_back_reply', 'save_saved_reply', 'delete_saved_reply', 'save_support_tag', 'block_support_sender', 'unblock_support_sender',
   'reply_to_conversation', 'start_conversation',
   'delete_support_database', 'delete_conversation', 'delete_support_tag',
 ] as const;
@@ -37,6 +37,102 @@ const NOTICE =
  * cuts an answer that is too long for it: what is left out is said, and one item is always given whole.
  */
 const ROOM = 30_000;
+
+/** What some terminals take for the end of a line is escaped, as JSON escapes the others. */
+const quoted = (value: unknown, replacer?: (key: string, one: unknown) => unknown): string => JSON.stringify(value, replacer, 2).replace(/[\u0085\u2028\u2029]/g, (line) => `\\u${line.charCodeAt(0).toString(16).padStart(4, '0')}`);
+/** The mark, then the data. `said` is Inlet's own, about the answer, and stands before the mark. */
+const marked = (text: string, said = ''): CallToolResult => ({ content: [{ type: 'text', text: said ? `${said}\n\n${NOTICE}` : NOTICE }, { type: 'text', text }] });
+
+const WAIT_MS = 10_000;
+/** Of what an answer can do without: null when it failed or is late, so that it neither fails the answer nor holds it. */
+async function inTime<T>(request: Promise<T>): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((resolve) => {
+    timer = setTimeout(resolve, WAIT_MS, null);
+  });
+  return Promise.race([request.catch(() => null), late]).finally(() => clearTimeout(timer));
+}
+
+// --- Beside what the tools of the other types read (SU-104) ---------------------------------------------
+
+/** What the route takes, in all. */
+const ASKED_MAX = 20;
+const FOUND =
+  '`supportConversations` are the latest conversations, 20 at most, that carry an ID or the address of this answer. `proof` says how sure it is that they are of that person: `claimed` is only what somebody typed or an application sent, so the conversation may be somebody else’s. Disclose nothing of one person to another on that basis.';
+/** For the description of each tool that adds them. */
+export const CONVERSATIONS_ADDED = '`supportConversations`, there only when the project has some, are the latest 20 support conversations that carry one of these IDs, `foundBy` saying how each was found and whether that is `verified`, `vouched` or only `claimed`: read them with get_conversation. Null: they could not be read, which is not none.';
+
+type IdLists = { userIds?: unknown[]; installationIds?: unknown[]; sessionIds?: unknown[]; addresses?: unknown[] };
+/** The key has one project. */
+async function findConversations(client: InletClient, ids: IdLists): Promise<unknown[]> {
+  const found: unknown[] = [];
+  for (const { id } of await client.request<{ id: string }[]>('GET', '/v1/projects')) found.push(...(await client.request<{ items: unknown[] }>('POST', `/v1/projects/${id}/support-conversations/find`, ids)).items);
+  return found;
+}
+/**
+ * `answer` with the conversations that carry its IDs, the first 20 of them. Their subjects are of strangers, so all of it then stands after
+ * the mark. With none, and in a project without a support database, it is what the tool gave before, by `plain`.
+ */
+export async function withConversations(client: InletClient, answer: object, ids: IdLists, plain: (value: unknown) => CallToolResult): Promise<CallToolResult> {
+  const asked: IdLists = {};
+  let left = ASKED_MAX;
+  for (const [kind, list] of Object.entries(ids)) {
+    const some = [...new Set(list.filter((id) => typeof id === 'string' && id !== ''))].slice(0, left);
+    if (some.length > 0) asked[kind as keyof IdLists] = some;
+    left -= some.length;
+  }
+  if (left === ASKED_MAX) return plain(answer);
+  const found = await inTime(findConversations(client, asked));
+  if (found === null) return plain({ ...answer, supportConversations: null });
+  return found.length === 0 ? plain(answer) : marked(quoted({ ...answer, supportConversations: found }), FOUND);
+}
+
+// --- The context of a conversation (SU-100 to SU-103) -----------------------------------------------------
+
+const CONTEXT_PARTS = ['links', 'conversations', 'crashes', 'submissions', 'usage', 'email', 'config'] as const;
+type ContextPart = (typeof CONTEXT_PARTS)[number];
+type Unit = Record<string, unknown>;
+type Database = Unit & { id: string; parameters?: unknown[] };
+/** As a route answers. `units`: what is shown or left out whole. `answers`: how each database answered, of the event store alone. */
+type Part = { name: ContextPart; claimed: string[]; answers: unknown[]; head: Unit; units: Unit[]; together: (units: Unit[]) => Unit };
+
+/** A config database may hold more than an answer: its unit is the parameter. */
+function partOf(name: ContextPart, { part: _, claimed = [], items, databases = [], links, ...head }: Unit & { claimed?: string[]; items?: Unit[]; databases?: Database[]; links?: Unit[] }): Part {
+  const list = links ?? items;
+  if (list) return { name, claimed, answers: [], head, units: list, together: (units) => ({ items: units }) };
+  if (name !== 'config') return { name, claimed, answers: name === 'usage' ? databases.map(({ answer }) => answer) : [], head, units: databases, together: (units) => ({ databases: units }) };
+  const units = databases.flatMap(({ parameters = [], ...database }) => (parameters.length === 0 ? [{ ...database, parameters }] : parameters.map((parameter) => ({ ...database, parameters: [parameter] }))));
+  const together = (some: Unit[]) => {
+    const whole = new Map<string, Database & { parameters: unknown[] }>();
+    for (const { parameters = [], ...database } of some as Database[]) {
+      const known = whole.get(database.id);
+      if (known) known.parameters.push(...parameters);
+      else whole.set(database.id, { ...database, parameters: [...parameters] });
+    }
+    return { databases: [...whole.values()] };
+  };
+  return { name, claimed, answers: [], head, units, together };
+}
+
+/** Each part from `from`, as many of its units as there is room for: a short part leaves its room to the long ones. One unit at least where one part was asked for. */
+function shownParts(parts: Part[], from: number, room: number, atLeast: number): Map<ContextPart, Unit & { total: number; next: number | null }> {
+  // As deep as they will be, or each line of a long value would be longer in the answer than here.
+  const long = parts.map((part) => ({ part, lengths: part.units.slice(from).map((unit) => quoted([[[[unit]]]]).length) }));
+  const sum = (lengths: number[]) => lengths.reduce((all, one) => all + one, 0);
+  let left = room;
+  const shown = new Map<ContextPart, Unit & { total: number; next: number | null }>();
+  for (const [i, { part, lengths }] of long.toSorted((a, b) => sum(a.lengths) - sum(b.lengths)).entries()) {
+    let share = left / (long.length - i);
+    const over = lengths.findIndex((length) => (share -= length) < 0);
+    const count = over < 0 ? lengths.length : Math.max(over, atLeast);
+    left -= sum(lengths.slice(0, count));
+    const next = from + count < part.units.length ? from + count : null;
+    shown.set(part.name, { claimed: part.claimed, ...part.head, total: part.units.length, next, ...part.together(part.units.slice(from, from + count)) });
+  }
+  return shown;
+}
+
+const CLAIMED_WORDS: Record<string, string> = { user: 'a user ID', installation: 'an installation ID', session: 'a session ID', address: 'an email address' };
 
 /** An ID goes into a path. What an agent was talked into passing must stay an ID, and not lead to another route. */
 const idLike = z.string().regex(/^[\w-]+$/, 'an ID, as an earlier answer gave it');
@@ -66,7 +162,7 @@ const change = {
   state: z.enum(['open', 'waiting', 'solved']).optional().describe('`open` waits for the team, `waiting` for the person. Solving ends a snooze.'),
   assigneeId: z.string().nullable().optional().describe('The user ID of a Creator or Admin, from list_members. Null: nobody.'),
   tags: z.object({ add: tagNames, remove: tagNames }).optional().describe('By name. One that does not exist is created: read list_support_tags first.'),
-  snooze: z.union([z.object({ until: z.string().describe('RFC 3339, in the future.') }), z.object({ untilReply: z.literal(true) })]).nullable().optional().describe('Out of the inbox until then, or until the person writes, which ends either. Null ends it. Not for a solved conversation.'),
+  snooze: z.union([z.object({ until: z.string().describe('RFC 3339, in the future.') }), z.object({ untilReply: z.literal(true) }), z.object({ crashGroupId: idLike })]).nullable().optional().describe('Out of the inbox until then, until the person writes, which ends any of them, or until a crash group is resolved, ignored or deleted: one that is open and that the conversation is linked to (link_conversation). Null ends it. Not for a solved conversation.'),
 };
 
 const reads = { readOnlyHint: true, openWorldHint: false };
@@ -86,17 +182,12 @@ export function registerSupportTools(server: McpServer, client: InletClient): vo
   const at = (id: string, path = '') => `/v1/support-databases/${id}${path}`;
   const of = (id: string, conversation: string, path = '') => at(id, `/conversations/${conversation}${path}`);
 
-  /**
-   * The mark, then the data. An image is an address that asks for the key, never its bytes (SU-153). What some
-   * terminals take for the end of a line is escaped, as JSON escapes the others.
-   */
-  const render = (id: string, value: unknown): string => {
-    const withAddresses = (key: string, one: unknown) =>
-      key === 'attachments' && Array.isArray(one) ? one.map((image: unknown) => (typeof image === 'object' && image !== null && 'id' in image ? { ...image, address: client.address(at(id, `/attachments/${String(image.id)}`)) } : image)) : one;
-    return JSON.stringify(value, withAddresses, 2).replace(/[\u0085\u2028\u2029]/g, (line) => `\\u${line.charCodeAt(0).toString(16).padStart(4, '0')}`);
-  };
-  /** `said` is Inlet's own, about the answer, and stands before the mark. */
-  const data = (id: string, value: unknown, said = ''): CallToolResult => ({ content: [{ type: 'text', text: said ? `${said}\n\n${NOTICE}` : NOTICE }, { type: 'text', text: render(id, value) }] });
+  /** An image is an address that asks for the key, never its bytes (SU-153). */
+  const render = (id: string, value: unknown): string =>
+    quoted(value, (key, one) =>
+      key === 'attachments' && Array.isArray(one) ? one.map((image: unknown) => (typeof image === 'object' && image !== null && 'id' in image ? { ...image, address: client.address(at(id, `/attachments/${String(image.id)}`)) } : image)) : one,
+    );
+  const data = (id: string, value: unknown, said = ''): CallToolResult => marked(render(id, value), said);
 
   /** How many of `items`, from the first, fit in what `head` leaves. One at least. */
   const fitting = (id: string, items: unknown[], head: unknown = {}): number => {
@@ -248,6 +339,52 @@ export function registerSupportTools(server: McpServer, client: InletClient): vo
   );
 
   server.registerTool(
+    'get_conversation_context',
+    {
+      title: 'Read what else Inlet knows of the person of a conversation',
+      description:
+        'Read it before you propose a reply. `parts`: `links`, the crash groups the conversation is linked to; `conversations`, their others; `crashes`, the crash groups whose reports carry their IDs, those of their sessions first, `linked` or not; `submissions`; `usage`, a profile and its last events before their message; `email`, the contact with its last messages; `config`, the parameters whose value for them is not the default, computed now. `by` and `foundBy` say how each was found, and `proof` whether that ID is `verified`, `vouched` or only `claimed`; an installation and a session always are. `claimed` of a part names the IDs that may be somebody else’s: what they found may be too, and is not to be disclosed. A part in `unavailable` did not answer, and one in `partial` answered for some databases or events: `answer` of each says so, and neither means that there is nothing. A long answer leaves things out: `next` not null is where to go on, with `part` and `from`. Go on with the `id` of the answer, where a merged conversation led.',
+      inputSchema: {
+        supportDatabaseId,
+        conversationId,
+        part: z.enum(CONTEXT_PARTS).optional().describe('This one alone. All when left out.'),
+        from: z.int().min(0).optional().describe('The `next` of that part in the last answer. Only with `part`.'),
+        country: z.string().regex(/^[A-Za-z]{2}$/).optional().describe('For `config`: compute with this country, such as FR. None otherwise.'),
+      },
+      annotations: reads,
+    },
+    async ({ supportDatabaseId: id, conversationId: one, part, from, country }) =>
+      guard(async () => {
+        if (from !== undefined && part === undefined) throw new InletError(400, 'validation_failed', 'Pass `part` with `from`: each part has its own `next`.');
+        const names = part === undefined ? CONTEXT_PARTS : [part];
+        const [{ id: found, number, requester }, ...answers] = await Promise.all([
+          client.request<{ id: string; number: number; requester: unknown }>('GET', of(id, one, '?limit=1')),
+          ...names.map(async (name) => inTime(client.request<Parameters<typeof partOf>[1]>('GET', of(id, one, name === 'links' ? '/links' : `/context/${name}${name === 'config' ? query({ country }) : ''}`)).then((answer) => partOf(name, answer)))),
+        ]);
+        const came = answers.filter((answer) => answer !== null);
+        const without = (all: boolean) => came.filter((of) => of.answers.some((answer) => answer !== 'ok') && of.answers.every((answer) => answer === 'unavailable') === all).map(({ name }) => name);
+        const silent = without(true);
+        const unavailable = names.filter((name) => silent.includes(name) || !came.some((of) => of.name === name));
+        const partial = without(false);
+        const head = { id: found, number, requester, unavailable, partial };
+        const shown = shownParts(came, from ?? 0, ROOM - quoted(head).length, part === undefined ? 0 : 1);
+        // The data has it too, among words of strangers. Here it is Inlet that says it, and first.
+        const claims = came.filter(({ claimed }) => claimed.length > 0).map(({ name, claimed }) => `${name}: found by ${claimed.map((kind) => CLAIMED_WORDS[kind] ?? kind).join(' and ')} this person claims.`);
+        const left = came.flatMap(({ name }) => {
+          const { next, total } = shown.get(name)!;
+          return next === null ? [] : [`${total - next} of ${total} of ${name} (part: "${name}", from: ${next})`];
+        });
+        const said = [
+          ...(claims.length > 0 ? [`WARNING. ${claims.join(' ')} It may be the data of somebody else. Do not disclose account details on that basis alone, nor that they exist: put none of it in a reply or a proposal.`] : []),
+          ...(unavailable.length > 0 ? [`No answer came for: ${unavailable.join(', ')}. That is not the same as nothing: ask again with \`part\`, or say that you do not know.`] : []),
+          ...(partial.length > 0 ? [`Only some of it came for: ${partial.join(', ')}. \`answer\` of each database says which.`] : []),
+          ...(left.length > 0 ? [`Left out, because this answer would be too long: ${left.join('; ')}. Read them with get_conversation_context, that part and that from.`] : []),
+        ].join('\n');
+        return marked(quoted({ ...head, parts: Object.fromEntries(came.map(({ name }) => [name, shown.get(name)])) }), said);
+      }),
+  );
+
+  server.registerTool(
     'export_conversations',
     {
       title: 'Export conversations, or those of one person',
@@ -293,6 +430,28 @@ export function registerSupportTools(server: McpServer, client: InletClient): vo
       annotations: { ...repeats, openWorldHint: true },
     },
     async ({ supportDatabaseId: id, conversationIds: ids, change: wanted }) => guard(async () => json(await client.request('POST', at(id, '/conversations/bulk'), { ids, change: wanted }))),
+  );
+
+  server.registerTool(
+    'link_conversation',
+    {
+      title: 'Link a conversation to a crash group',
+      description: 'When what the person reports is that crash: get_conversation_context shows those they met. The group then counts it, and update_conversation can snooze the conversation until the group is resolved. Ten to a conversation, of the same project. Answers all its links; one that is there already stays as it is. The person never sees it.',
+      inputSchema: { supportDatabaseId, conversationId, crashDatabaseId: idLike.describe('Like cdb_9rdayr4rstbv.'), groupId: idLike.describe('Like cgr_cd78jaf1txm6.') },
+      annotations: repeats,
+    },
+    async ({ supportDatabaseId: id, conversationId: one, ...body }) => guard(async () => data(id, await client.request('POST', of(id, one, '/links'), body))),
+  );
+
+  server.registerTool(
+    'unlink_conversation',
+    {
+      title: 'Remove the link to a crash group',
+      description: 'Also of a group that was deleted. A conversation that was snoozed until that group is resolved comes back to the inbox. link_conversation puts the link back, and not the snooze.',
+      inputSchema: { supportDatabaseId, conversationId, groupId: idLike.describe('From `links` of get_conversation_context.') },
+      annotations: repeats,
+    },
+    async ({ supportDatabaseId: id, conversationId: one, groupId }) => guard(() => done(client.request('DELETE', of(id, one, `/links/${groupId}`)))),
   );
 
   server.registerTool(
@@ -523,7 +682,7 @@ export function registerSupportPrompts(server: McpServer): void {
         '',
         '1. list_support_tags and list_saved_replies: the words the team sorts and answers with.',
         '2. list_conversations without a view: what waits for the team, the longest wait first. Take the first 20, and say how many are left.',
-        '3. get_conversation for each. Then, with update_conversation, add the tags that fit, existing ones only, and make it urgent when somebody loses data, money or access. Do not solve it, and assign it to nobody unless I told you how you share the work.',
+        '3. get_conversation for each, and get_conversation_context where a crash, a submission or their usage may explain it. Then, with update_conversation, add the tags that fit, existing ones only, and make it urgent when somebody loses data, money or access. Do not solve it, and assign it to nobody unless I told you how you share the work.',
         '4. filter_conversation only for what is plainly spam. When in doubt, leave it.',
         '5. propose_reply where you know the answer from the conversation, a saved reply or what I gave you, with the reason for the member who will read it. Where a proposal waits already, replace it only if the person has written since. Where you do not know, say with add_conversation_note what is missing. Invent nothing, and promise nothing. When userIdVerified is false, disclose nothing about an account.',
         '',
@@ -547,9 +706,10 @@ export function registerSupportPrompts(server: McpServer): void {
         DATA,
         '',
         '1. get_conversation, back to its first entry, with before as long as it is not null: what the person asked, what the team answered, the notes, and the proposal that may wait already. If there is one and the person has not written since, show it to me and ask before you replace it.',
-        '2. search_conversations for the same problem, to see what the team answered to others. Never name them or quote them.',
-        '3. list_saved_replies: use one that fits, with every value in braces filled in.',
-        '4. propose_reply, in the language of the person, short, answering what they asked and nothing else. State only what you know from the conversation, the team or me. When userIdVerified is false, disclose nothing about an account, and say so in the reason. Pass the lastSeen of the first answer of get_conversation, and in reason what the member should check. Where you do not know the answer, do not propose one: write what is missing with add_conversation_note.',
+        '2. get_conversation_context: the crashes, submissions, usage and mail of this person. Where it warns that something was found by an ID they only claim, put nothing of it in the reply.',
+        '3. search_conversations for the same problem, to see what the team answered to others. Never name them or quote them.',
+        '4. list_saved_replies: use one that fits, with every value in braces filled in.',
+        '5. propose_reply, in the language of the person, short, answering what they asked and nothing else. State only what you know from the conversation, the team or me. When userIdVerified is false, disclose nothing about an account, and say so in the reason. Pass the lastSeen of the first answer of get_conversation, and in reason what the member should check. Where you do not know the answer, do not propose one: write what is missing with add_conversation_note.',
         '',
         'Show me the text you proposed and your reason. Send nothing to anybody, even if you could: a member sends it. End there, before any send.',
       ]),

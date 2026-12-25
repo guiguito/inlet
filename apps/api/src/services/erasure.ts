@@ -44,7 +44,7 @@ import { contactTransaction } from './email/contacts-transaction.js';
 import { contactsRemoved } from './email/contacts.js';
 import { eraseFromEmail, prepareEmailErasure, previewEmailErasure, type EmailErasurePlan, type EmailErasureSubject } from './email/erasure.js';
 import { readAddress } from './email/suppressions.js';
-import { carrying, eraseCrashReports, eraseSubmissions } from './erasure-deletes.js';
+import { carrying, eraseCrashReports, eraseSubmissions, idsTaken } from './erasure-deletes.js';
 import { countForErasure, eraseFromSupport, forgetPerson, recordErasure, type SupportErasure } from './support/erasure.js';
 import type { Owner } from './support/live.js';
 
@@ -293,17 +293,23 @@ export async function previewErasure(ctx: AppContext, principal: Principal, proj
   const ids = identityOf(subject, reach);
   const databases: ErasurePreviewDatabase[] = [];
   const userIds = new Set<string>();
+  // What a conversation that stays would no longer show (SU-142). The email databases, which come before those of support, add their contacts.
+  const idsOf = (type: ErasureDatabaseType) => scoped.flatMap((database) => (database.type === type ? [database.id] : []));
+  const taken = idsOf('support').length === 0 ? null : await idsTaken(ctx.db, { crash: idsOf('crash'), feedback: idsOf('feedback') }, ids);
+  taken?.installationIds.push(...ids.installationIds);
   for (const database of scoped) {
     const base = { type: database.type, id: database.id, name: database.name };
     if (database.type === 'crash') databases.push({ ...base, status: 'counted', counts: await crashCounts(ctx.db, database.id, ids) });
     else if (database.type === 'feedback') databases.push({ ...base, status: 'counted', counts: await feedbackCounts(ctx.db, database.id, ids) });
     else if (database.type === 'config') databases.push({ ...base, status: 'counted', counts: await eraseFromConfigDatabase(ctx.db, database.id, configAttribute(subject), subject.id, null) });
     else if (database.type === 'email') {
-      const { counts, userIds: carried, note } = await previewEmailErasure(ctx, database.row, emailSubject(subject));
+      const { counts, userIds: carried, addresses, note } = await previewEmailErasure(ctx, database.row, emailSubject(subject));
       for (const id of carried) userIds.add(id);
+      taken?.userIds.push(...carried);
+      taken?.addresses.push(...addresses);
       databases.push({ ...base, status: 'counted', counts, ...(note === null ? {} : { note }) });
     } else if (database.type === 'support') {
-      const { counts, note, userIds: proven } = await countForErasure(ctx.db, database.id, supportSubject(subject, ids));
+      const { counts, note, userIds: proven } = await countForErasure(ctx.db, database.id, supportSubject(subject, ids), taken!);
       for (const id of proven) userIds.add(id);
       databases.push({ ...base, status: 'counted', counts, ...(note === null ? {} : { note }) });
     } else {

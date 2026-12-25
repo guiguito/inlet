@@ -53,7 +53,8 @@ describe('analytics profile tools', () => {
     await handlers.get('get_analytics_profile')!({ analyticsDatabaseId: 'adb_1', userId: 'a/b c' });
     await handlers.get('list_analytics_profile_events')!({ analyticsDatabaseId: 'adb_1', userId: 'u1', name: 'checkout', from: '2026-09-01', cursor: 'c2' });
     await handlers.get('export_analytics_profile')!({ analyticsDatabaseId: 'adb_1', installationId: '0192f5a0-1111-7000-8000-00000000000a', cursor: 'c3' });
-    expect(calls.map((call) => call.path)).toEqual([
+    // A profile also looks for the conversations that carry its IDs (`support-tools.test.ts`).
+    expect(calls.map((call) => call.path).filter((path) => path !== '/v1/projects')).toEqual([
       '/v1/analytics-databases/adb_1/profiles?q=u1&limit=1000',
       '/v1/analytics-databases/adb_1/profiles?platform=ios&cursor=c1&limit=1000',
       '/v1/analytics-databases/adb_1/profiles/installations/0192f5a0-1111-7000-8000-00000000000a',

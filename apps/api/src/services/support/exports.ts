@@ -224,7 +224,7 @@ export type PersonExport = {
 };
 
 const ABOUT =
-  'What this support database holds of the person: their messages, the replies they were sent, and what was known of them. `claimed` holds the conversations whose author gave this user ID or address without a proof: somebody else may have written them, so read them before you hand them over. Images are named, and can be downloaded in the conversation. Left out: activities, tags, blocks, drafts and proposed replies, which are the team’s.';
+  'What this support database holds of the person: their messages, the replies they were sent, and what was known of them. `claimed` holds the conversations whose author gave this user ID or address without a proof: somebody else may have written them, so read them before you hand them over. Images are named, and can be downloaded in the conversation. Left out: activities, tags, links to crash groups, blocks, drafts and proposed replies, which are the team’s. The other databases of the project may hold more of the person, such as crash reports, submissions, usage and email, and are not in this file: export it there.';
 const NOTES =
   'These notes were written by the team for itself, and are not in the conversations above. The law of some countries gives a person a right to them too. Decide whether to hand them over, and take out what is about somebody else.';
 

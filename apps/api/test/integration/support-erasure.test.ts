@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ClientList } from '@inlet/shared/support-core';
-import { supportActivity, supportBlocks, supportConversations, supportDevices, supportEntries } from '../../src/db/schema.js';
+import { supportActivity, supportBlocks, supportConversations, supportCrashLinks, supportDevices, supportEntries, supportParticipants } from '../../src/db/schema.js';
 import { runAnalyticsErasures } from '../../src/services/analytics-erasure.js';
 import { runPurgeBatch } from '../../src/services/purge.js';
 import { releaseDueReplies } from '../../src/services/support/replies.js';
@@ -49,6 +49,13 @@ describe('erasing a person from support databases', () => {
   const deviceOf = async (of: string) => (await h.ctx.db.execute<{ device_id: string }>(sql`select device_id from support_participants where conversation_id = ${of} and is_requester`)).rows[0]!.device_id;
   const block = (kind: string, value: string, note: string | null = null) => ok(ana.call('POST', '/blocks', { kind, value, note }));
   const merge = (from: string, into: string) => ok(ana.call('POST', `/conversations/${from}/merge`, { into }));
+  const crashDatabase = async (): Promise<string> => (await asAdmin(h, 'POST', `/v1/projects/${s.projectId}/crash-databases`, { name: 'App' })).json().id;
+  const crash = async (databaseId: string, type: string, identity: Record<string, unknown> = {}): Promise<string> => {
+    const report = { eventId: randomUUID(), timestamp: new Date().toISOString(), sdk: { name: 'inlet-sdk', version: '0.6.0' }, kind: 'exception', release: { version: '1.4.0' }, exception: { type, message: 'boom', handled: false, frames: [] } };
+    return (await ok(withKey(h.app, s.key, 'POST', `/v1/crash-databases/${databaseId}/reports`, { ...report, ...identity }))).groupId;
+  };
+  /** By a project's Admin, who can read the group. */
+  const link = (of: string, crashDatabaseId: string, groupId: string) => ok(asAdmin(h, 'POST', `${s.base}/conversations/${of}/links`, { crashDatabaseId, groupId }));
   /** Until `count` transactions wait for a lock. */
   const blocked = async (count = 1) => {
     for (let i = 0; i < 400; i += 1) {
@@ -109,16 +116,29 @@ describe('erasing a person from support databases', () => {
     await h.ctx.db.execute(sql`insert into notification_deliveries (kind, support_conversation_id, feedback_database_id) values ('support_person_replied', ${third.id}, ${s.databaseId})`);
     await block('user', USER, `${name} was rude, from ${address} and ${installation}`);
     const others = await open({}, { userId: 'somebody-else', email: 'bob@example.com' }, 'Other');
+    // Stage B: the links, one of which came by a merge, a wait for a group, and an earlier session.
+    const crashes = await crashDatabase();
+    const [groupA, groupB] = [await crash(crashes, 'PayError'), await crash(crashes, 'SaveError')];
+    for (const of of [third.id, others.id, ...(claimed ? [claimed.id] : [])]) await link(of, crashes, groupA);
+    await link(third.id, crashes, groupB);
+    await ok(asAdmin(h, 'PATCH', `${s.base}/conversations/${third.id}`, { snooze: { crashGroupId: groupA } }));
+    const earlier = randomUUID();
+    await h.ctx.db.update(supportParticipants).set({ sessionIds: [session, earlier] }).where(eq(supportParticipants.conversationId, third.id));
 
-    const needles = [USER, name, address, word, installation, session, first.id, second.id, third.id, ...(kind === 'installation' ? [] : [deviceId]), ...(claimed ? [claimed.id] : []), ...(forum ? [forum.conversationId] : [])];
+    const needles = [earlier, USER, name, address, word, installation, session, first.id, second.id, third.id, ...(kind === 'installation' ? [] : [deviceId]), ...(claimed ? [claimed.id] : []), ...(forum ? [forum.conversationId] : [])];
     const before = new Set((await findPerson(h, needles)).map((row) => row.split(':')[0]));
-    for (const table of ['conversations', 'entries', 'participants', 'attachments', 'devices', 'drafts', 'proposals', 'blocks', 'read_markers', 'conversation_tags', ...(kind === 'installation' ? [] : ['idempotency_keys'])]) expect([...before], table).toContain(`support_${table}`);
+    for (const table of ['conversations', 'entries', 'participants', 'attachments', 'devices', 'drafts', 'proposals', 'blocks', 'read_markers', 'conversation_tags', 'crash_links', ...(kind === 'installation' ? [] : ['idempotency_keys'])]) expect([...before], table).toContain(`support_${table}`);
     expect([...before]).toContain('notification_deliveries');
     const files = (await h.ctx.db.execute<{ key: string }>(sql`select storage_key as key from support_attachments`)).rows.map(({ key }) => key);
     expect(files).toHaveLength({ user: 4, address: 3, installation: 2 }[kind]);
 
     const asked = { user: USER, address, installation }[kind];
-    const looked = await preview(kind, asked);
+    // Beside the crash database, but for an address, which is in none.
+    const ofSupport = async () => {
+      const all = await preview(kind, asked);
+      return { ...all, databases: all.databases.filter(({ type }: { type: string }) => type === 'support') };
+    };
+    const looked = await ofSupport();
     expect(looked.limits).toContain('new person with an empty list');
     const counts = {
       user: { conversations: 2, claimedConversations: 1, installationConversations: 0, images: 4, devices: 2, blocks: 1 },
@@ -142,8 +162,9 @@ describe('erasing a person from support databases', () => {
     expect((await findPerson(h, [USER])).map((row) => row.split(':')[0])).toEqual({ user: [], address: ['support_blocks'], installation: ['support_blocks', 'support_devices'] }[kind]);
     for (const key of files) expect(await h.ctx.storage.get(key)).toBeNull();
     expect(await left()).toEqual([others.id]);
+    expect(await h.ctx.db.select().from(supportCrashLinks)).toMatchObject([{ conversationId: others.id, crashGroupId: groupA }]);
     expect((await h.ctx.db.select().from(supportActivity)).filter(({ kind: one }) => one === 'person_erased')).toMatchObject([{ subjectId: null, details: { conversations: { user: 3, address: 2, installation: 1 }[kind] } }]);
-    expect(Object.values((await preview(kind, asked)).databases[0].counts).every((count) => count === 0)).toBe(true);
+    expect(Object.values((await ofSupport()).databases[0].counts).every((count) => count === 0)).toBe(true);
     // Numbers are not given again.
     expect((await s.openAs()).conversation.number).toBe({ user: 7, address: 6, installation: 5 }[kind]);
   }, 60_000);
@@ -187,6 +208,46 @@ describe('erasing a person from support databases', () => {
     // It is still theirs to read.
     expect((await list(plain.proof)).conversations.map(({ id }) => id)).toEqual([plain.id]);
     expect(errorCode(await s.client('GET', `/conversations/${claims.id}`, undefined, plain.proof))).toBe('conversation_not_found');
+  });
+
+  // SU-142. Whichever ID the panel would find the reports, the submissions or the contact by, and nobody else's conversation.
+  it('names the conversations that stay and would lose some of their context', async () => {
+    const [shared, session, other] = [randomUUID(), randomUUID(), randomUUID()];
+    const crashes = await crashDatabase();
+    await crash(crashes, 'PayError', { user: { id: USER }, installationId: shared });
+    await crash(crashes, 'PayError', { user: { id: USER }, sessionId: session });
+    await crash(crashes, 'PayError', { user: { id: 'friend' }, installationId: other });
+    const emailId = (await asAdmin(h, 'POST', `/v1/projects/${s.projectId}/email-databases`, { name: 'Mail' })).json().id;
+    await ok(asAdmin(h, 'POST', `/v1/email-databases/${emailId}/contacts`, { address: 'ada@example.com', userId: USER }));
+    const note = async (kind: string, id: string) => (await preview(kind, id)).databases.find(({ type }: { type: string }) => type === 'support').note as string | null | undefined;
+
+    await open({}, { userId: USER });
+    await open({}, { userId: 'bystander', installationId: randomUUID(), sessionId: randomUUID(), email: 'bob@example.com' });
+    expect(await note('user', USER)).not.toMatch(/context/);
+    await open({}, { userId: 'on-the-same-device', installationId: shared });
+    expect(await note('user', USER)).toMatch(/Conversation 3 stays and would lose some of its context/);
+    await open({}, { sessionId: session });
+    await open({}, { email: 'Ada@example.com' });
+    await open({}, { userId: 'friend' });
+    expect(await note('user', USER)).toMatch(/Conversations 3, 4, 5 stay and would lose some of their context/);
+    // By the user ID that a report of that installation carries, and by that of the contact who has the address.
+    expect(await note('installation', other)).toMatch(/Conversation 6 stays/);
+    expect(await note('address', 'ada@example.com')).toMatch(/Conversation 1 stays/);
+    await erase('user', USER);
+    expect(await left()).toHaveLength(5);
+  });
+
+  // What another capability wrote is read when it is shown: an erasure there holds here.
+  it('keeps no copy of a crash that was linked, awaited and shown in the context', async () => {
+    const crashes = await crashDatabase();
+    const { id } = await open({}, { userId: USER });
+    const groupId = await crash(crashes, 'ZanzibarError', { user: { id: USER } });
+    await link(id, crashes, groupId);
+    await ok(asAdmin(h, 'PATCH', `${s.base}/conversations/${id}`, { snooze: { crashGroupId: groupId } }));
+    for (const part of ['conversations', 'crashes', 'submissions', 'usage', 'email', 'config']) await ok(asAdmin(h, 'GET', `${s.base}/conversations/${id}/context/${part}`));
+    const tables = new Set((await findPerson(h, ['ZanzibarError'])).map((row) => row.split(':')[0]));
+    expect([...tables].filter((table) => table!.startsWith('support_'))).toEqual([]);
+    expect([...tables]).toContain('crash_groups');
   });
 
   it('takes a user ID along with an address only when the backend gave both (SU-035)', async () => {

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { InletClient, InletError } from './client.js';
+import { CONVERSATIONS_ADDED, withConversations } from './support-tools.js';
 
 /**
  * The profile tools (UX Analytics 8.3, AN-120 to AN-125, AN-201, AN-204): find, read, list the
@@ -85,13 +86,21 @@ export function registerAnalyticsProfileTools(server: McpServer, client: InletCl
         'An installation: its record (install time and day, first seen, last seen, last event, server or ephemeral, install attribution, the install and latest dimensions — platform, OS and version, runtime, app and app version, locale, country, attribution, experiments — and the current user ID), `identity` (every user ID seen on it with first and last seen, the current one first), `counts` (events; sessions, the distinct session IDs of its app_started events; active days, the days holding an event that is not a background event) and `activeDays`, counted from its events.',
         'A user: its first and last seen, `identity` (the installations it was seen on, most recent first, each with platform, app version, country and last seen), and `counts` and `activeDays` over the events carrying the user ID.',
         '`links`: the crash groups (with the number of retained reports carrying the IDs and when the last arrived) and the feedback submissions (with their received time and first free-text answer) that carry the installation ID or a user ID seen on it — for a user, the user ID or one of its installations’ IDs — in the crash and feedback databases of the same project; read them with get_crash_group and get_submission.',
+        `${CONVERSATIONS_ADDED} They are looked for by the ID you passed and the 19 IDs seen last in \`identity\`.`,
         PROFILE_SEMANTICS,
         'profile_not_found when no such installation or user exists. A read by exact ID holds no query slot.',
       ].join(' '),
       inputSchema: { analyticsDatabaseId, installationId, userId },
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
-    async ({ analyticsDatabaseId: id, ...subject }) => guard(async () => json(await client.request('GET', profilePath(id, subject)))),
+    async ({ analyticsDatabaseId: id, ...subject }) => 
+      guard(async () => {
+        const profile = await client.request<{ identity?: { userId?: string | null; installationId?: string }[] }>('GET', profilePath(id, subject));
+        const { identity = [] } = profile;
+        // The one asked for first: an identity may hold a thousand of the other kind.
+        const ids = subject.userId === undefined ? { installationIds: [subject.installationId], userIds: identity.map((one) => one.userId) } : { userIds: [subject.userId], installationIds: identity.map((one) => one.installationId) };
+        return withConversations(client, profile, ids, json);
+      }),
   );
 
   server.registerTool(
