@@ -1,6 +1,9 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sql } from 'drizzle-orm';
-import { flushPageFigures, readNewsletterReport } from '../../src/services/email/page-figures.js';
+import { wordsFor } from '@inlet/shared/email';
+import { flushPageFigures, notePage, readNewsletterReport } from '../../src/services/email/page-figures.js';
+import { localDay } from '../../src/services/analytics-derive.js';
+import { startEmailWorker } from '../../src/services/email/worker.js';
 import { campaigns, type Campaigns } from '../setup/campaigns.js';
 import { TEST_ENCRYPTION_KEYS } from '../setup/config.js';
 import { installFakeProvider, type FakeProvider } from '../setup/fake-provider.js';
@@ -56,7 +59,7 @@ describe('the figures of the pages of a newsletter', () => {
     await deliver(h.ctx);
     const [, link] = /https:\/\/[^\s"]+(\/e\/c\/[\w-]+)/.exec(fake.accepted.filter((sent) => sent.to.address === address).at(-1)!.text)!;
     const { body } = await visit(h.app, link!);
-    return press(h.app, link!, fill(body, 'confirm'));
+    return { answer: await press(h.app, link!, fill(body, 'confirm')), again: () => press(h.app, link!, fill(body, 'confirm')) };
   };
 
   it('counts views and presses with no visitor in any row, and refuses a placement it does not know', async () => {
@@ -104,9 +107,10 @@ describe('the figures of the pages of a newsletter', () => {
     expect((await signUp(from, 'ada@example.com')).statusCode).toBe(200);
     expect(await rows()).toMatchObject([{ placement: 'middle_card', issue_id: issue.id, language: 'fr', referrer: 'x', sign_ups: 1 }, { placement: 'subscribe_page', language: 'fr', referrer: 'x', views: 1 }]);
     expect((await rows())[0]).not.toHaveProperty('confirmed');
-    await confirm('ada@example.com');
+    const { answer, again } = await confirm('ada@example.com');
     // Pressed again, and asked for again by somebody who is subscribed: nothing more.
-    await confirm('ada@example.com').catch(() => undefined);
+    const second = await again();
+    for (const one of [answer, second]) expect([one.statusCode, one.body.includes(wordsFor('fr').words.confirmationPage.doneTitle)]).toEqual([200, true]);
     await signUp(from, 'ada@example.com');
     const kept = await rows();
     expect(kept.filter((one) => one.confirmed)).toEqual([{ placement: 'middle_card', issue_id: issue.id, language: 'fr', confirmed: 1 }]);
@@ -151,8 +155,29 @@ describe('the figures of the pages of a newsletter', () => {
     expect(await rows()).toEqual([]);
   });
 
+  it('writes what was noted last as the server stops', async () => {
+    const stop = startEmailWorker(h.ctx);
+    // The first pass is over, and the next is two seconds away.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await open('/winter-tides');
+    await stop();
+    expect((await h.ctx.db.execute(sql`select views from email_page_counters`)).rows).toEqual([{ views: 1 }]);
+  });
+
+  it.each(['Pacific/Kiritimati', 'Pacific/Pago_Pago'])('counts a view on the day it is in the timezone of the email database: %s', async (timezone) => {
+    // They are never on the same day, so one of the two is not that of UTC.
+    await h.ctx.db.execute(sql`update email_databases set timezone = ${timezone} where id = ${c.id}`);
+    const before = localDay(Date.now(), timezone);
+    await open('/winter-tides');
+    await flushPageFigures(h.ctx);
+    const { rows: [row] } = await h.ctx.db.execute<{ day: string }>(sql`select day::text from email_page_counters`);
+    expect([before, localDay(Date.now(), timezone)]).toContain(row!.day);
+  });
+
   it('names so many referrers in a day, and counts the others together', async () => {
-    for (let i = 0; i < 2_010; i += 1) await open('', { referer: `https://s${i}.example/` });
+    // Past the pages, which would take a while: one visit has shown that they note theirs.
+    await open('', { referer: 'https://s0.example/' });
+    for (let i = 1; i < 2_010; i += 1) notePage(h.ctx, { timezone: 'UTC' }, { newsletterId: n.id, language: 'en', placement: 'subscribe_page', referrer: `s${i}.example` }, 'views');
     const found = await rows();
     expect(found).toHaveLength(2_001);
     expect(found.find((one) => one.referrer === 'other')).toMatchObject({ views: 10 });
@@ -168,11 +193,12 @@ describe('the figures of the pages of a newsletter', () => {
     await tell({ placement: 'share_bar', channel: 'linkedin', issue: 'winter-tides' });
     await signUp('?from=end_card&issue=winter-tides&ref=news.example', 'ada@example.com');
     await confirm('ada@example.com');
+    await c.ok('POST', '/contacts', { address: 'p1@example.com', subscriptions: [{ list: n.listId, state: 'unsubscribed' }] });
     await flushPageFigures(h.ctx);
     await h.ctx.db.execute(sql`insert into email_page_counters (newsletter_id, language, placement, day, views) values (${n.id}, 'en', 'subscribe_page', current_date - 20, 5), (${n.id}, 'en', 'subscribe_page', current_date - 400, 7)`);
     const report = await c.ok('GET', `/newsletters/${n.id}/report?days=30`);
     expect(report).toMatchObject({
-      newsletterId: n.id, days: 30, readers: { now: 3, gained: 1, lost: 0, languages: [{ language: 'fr', readers: 2 }, { language: 'en', readers: 1 }] },
+      newsletterId: n.id, days: 30, readers: { now: 2, gained: 1, lost: 1, days: [{ gained: 1, lost: 1 }], languages: [{ language: 'en', readers: 1 }, { language: 'fr', readers: 1 }] },
       pages: { total: { views: 7, presses: 1, shares: 1, signUps: 1, confirmed: 1 }, shares: [{ channel: 'copy', shares: 0 }, { channel: 'x', shares: 0 }, { channel: 'linkedin', shares: 1 }, { channel: 'email', shares: 0 }], referrers: [{ referrer: 'news.example', views: 2, signUps: 1 }] },
     });
     expect(report.pages.placements).toEqual([
@@ -185,5 +211,50 @@ describe('the figures of the pages of a newsletter', () => {
     expect((await c.ok('GET', `/newsletters/${n.id}/report?days=7`)).pages.total.views).toBe(2);
     expect((await c.ask('GET', `/newsletters/${n.id}/report?days=8`)).statusCode).toBe(400);
     expect((await readNewsletterReport(h.ctx, await databaseRow(h.ctx, c.id), n.id, 365)).pages.total.views).toBe(7);
+  });
+});
+
+describe('the limits of the pages of a newsletter', () => {
+  const start = async (trusted: string) => {
+    const h = await createHarness({ INLET_ENCRYPTION_KEY: TEST_ENCRYPTION_KEYS[0]!, INLET_CLICKHOUSE_URL: '', INLET_PUBLIC_URL: 'https://inlet.example.com', INLET_DISABLE_RATE_LIMITS: 'false', INLET_LIMIT_EMAIL_PREFERENCES_PER_ADDRESS_PER_MINUTE: '5', INLET_TRUSTED_PROXIES: trusted });
+    installFakeProvider();
+    const c = await campaigns(h);
+    const n = await c.ok('POST', '/newsletters', { name: 'Harbour Notes' });
+    const made = await c.ok('POST', `/newsletters/${n.id}/issues`, { name: 'Winter tides', content: { en: edition('Winter tides', 'Hello.') } });
+    await c.ok('POST', `/issues/${made.id}/publish-web`, { revision: made.revision });
+    return h;
+  };
+  const seen = (h: Harness, ip: string) => h.app.inject({ method: 'POST', url: `${N}/seen`, headers: { 'x-forwarded-for': ip }, payload: JSON.stringify({ placement: 'end_card', issue: 'winter-tides' }) });
+
+  it('EM-480: so many presses a minute for each client address, behind a proxy that is named', async () => {
+    const h = await start('true');
+    const answers = [];
+    for (let i = 0; i < 6; i += 1) answers.push(await seen(h, '203.0.113.1'));
+    expect(answers.map(({ statusCode }) => statusCode)).toEqual([204, 204, 204, 204, 204, 429]);
+    expect(Number(answers[5]!.headers['retry-after'])).toBeGreaterThan(0);
+    expect((await seen(h, '203.0.113.2')).statusCode).toBe(204);
+    await h.close();
+  });
+
+  it.each(['/winter-tides', '/feed.xml', '/sitemap.xml', '/image?issue=winter-tides', '/icon'])('so many visits of %s', async (path) => {
+    const h = await start('true');
+    const from = async (ip: string) => (await visit(h.app, `${N}${path}`, { 'x-forwarded-for': ip })).statusCode;
+    const answers = [];
+    for (let i = 0; i < 6; i += 1) answers.push(await from('203.0.113.1'));
+    expect(answers).toEqual([200, 200, 200, 200, 200, 429]);
+    expect(await from('203.0.113.2')).toBe(200);
+    await h.close();
+  });
+
+  it('EM-480: so many presses a minute for a newsletter, whoever asks, and its pages go on', async () => {
+    const h = await start('false');
+    const answers = new Map<number, number>();
+    for (let i = 0; i < 1_005; i += 1) {
+      const { statusCode } = await seen(h, '203.0.113.1');
+      answers.set(statusCode, (answers.get(statusCode) ?? 0) + 1);
+    }
+    expect([...answers]).toEqual([[204, 1_000], [429, 5]]);
+    expect((await visit(h.app, `${N}/winter-tides`)).statusCode).toBe(200);
+    await h.close();
   });
 });

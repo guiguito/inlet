@@ -2,6 +2,7 @@ import { parse, type DefaultTreeAdapterTypes as Tree } from 'parse5';
 import { describe, expect, it } from 'vitest';
 import { contrastRatio } from '@inlet/shared';
 import { alreadySubscribedEdition, compileContent, editionSchema, markdownToBlocks, renderArticle, renderForWeb, renderTemplate, RENDERER_VERSION, type Block, type TemplateValues } from '@inlet/shared/email';
+import { articleOf } from '../../../../packages/shared/src/email/web.js';
 import { brand, compile, context, edition, LINKS, problems, render, sender, text } from './email-fixtures.js';
 
 /** Every element of a message as a browser sees it. */
@@ -558,6 +559,78 @@ describe('EM-468, EM-469: an issue as an article', () => {
 <div style="display:none">Preheader</div><!--[if mso]><p>Outlook</p><![endif]--><table class="x" id="reader"><tr><td style="position:fixed" width="600"><h1>Tides &amp; &lt;boats&gt;</h1><p>One<p dir="rtl">Two</td></tr></table>
 <img src="https://a.example/p.gif" width="1" height="1" alt=""><img src="https://a.example/&quot;q.png" alt="A &quot;b&quot;" width="300"></section><a href="{{unsubscribe_url}}" href="javascript:alert(1)">Leave</a><a href="https://a.example/?a=1&amp;b=2" class="b">Go</a>` });
     expect(html.replace(/\n/g, '')).toBe('<table><tr><td><h2>Tides &amp; &lt;boats&gt;</h2><p>One</p><p dir="rtl">Two</p></td></tr></table><img src="https://a.example/&quot;q.png" alt="A &quot;b&quot;" width="300"><a href="https://a.example/?a=1&amp;b=2">Go</a>');
+  });
+
+  const HIDE = 'style="display:none"';
+  const words = (body: string, doctype = '<!doctype html>') => article({ format: 'html', html: `${doctype}${body}` }).text;
+
+  it.each([
+    ['a paragraph by the next one', `<p ${HIDE}>pre<p>Visible one</p><p>Visible two</p>`],
+    ['a paragraph by a block', `<p ${HIDE}>pre<div>Visible one</div><p>Visible two</p>`],
+    ['a paragraph by a heading, a list and a rule', `<p ${HIDE}>pre<h2>Visible</h2>one<p ${HIDE}>pre<ul><li>Visible</ul><p ${HIDE}>pre<hr>two`],
+    ['a paragraph by a table, where there is a doctype', `<p ${HIDE}>pre<table><tr><td>Visible one Visible two</table>`],
+    ['a paragraph by the end of its parent', `<div><p ${HIDE}>pre</div>Visible one Visible two`],
+    ['a cell by the next one', `<table><tr><td ${HIDE}>pre<td>Visible one<th ${HIDE}>pre<td>Visible two</table>`],
+    ['a cell by the next row and by the end of its table', `<table><tr><td ${HIDE}>pre<tr><td>Visible one<tr><td ${HIDE}>pre</table>Visible two`],
+    ['a row by the next one and by the next part', `<table><tbody><tr ${HIDE}><td>pre<tr><td>Visible one<tr ${HIDE}><td>pre<tfoot><tr><td>Visible two</table>`],
+    ['an item by the next one and by the end of its list', `<ul><li ${HIDE}>pre<li>Visible one<li ${HIDE}>pre</ul>Visible two`],
+    ['a term by its description', `<dl><dt ${HIDE}>pre<dd>Visible one</dl>Visible two`],
+    ['a span by the end of its paragraph', `<p><span ${HIDE}>pre</p><p>Visible one Visible two</p>`],
+    ['a bold word by its own end, across a paragraph', `<b ${HIDE}><p>pre</b>Visible one</p>Visible two`],
+    ['a head by the first element of the body', '<html><head><title>pre</title><p>Visible one Visible two</p></html>'],
+    ['what stands in a cell by the end of the cell', `<table><tr><td><b ${HIDE}>pre</td><td>Visible one</td></tr></table>Visible two`],
+  ])('ends what is hidden where HTML does: %s', (_, body) => {
+    expect(words(body)).toMatch(/^Visible one Visible two$/);
+  });
+
+  it.each([
+    ['the same element inside', `<div ${HIDE}>pre<div>SECRET</div>SECRET</div>`],
+    ['a paragraph inside', `<div ${HIDE}><p>pre<p>SECRET</p>SECRET</div>`],
+    ['a list inside an item', `<ul><li ${HIDE}>pre<ul><li>SECRET<li>SECRET</ul>SECRET</li></ul>`],
+    ['a table inside a cell', `<table><tr><td ${HIDE}>pre<table><tr><td>SECRET<td>SECRET<tr><td>SECRET</table>SECRET</td></tr></table>`],
+    ['hidden in hidden', `<div ${HIDE}><p ${HIDE}>pre<p>SECRET</div>`],
+    ['the end of a paragraph outside a cell', `<p><table><tr><td ${HIDE}>pre</p>SECRET</td></tr></table>`],
+    ['the end of an item outside a list', `<ul><li>x<ul ${HIDE}><p>pre</p></li>SECRET</ul></ul>`.replace('x', '')],
+    ['the end of a bold word around it', `<b><div ${HIDE}>pre</b>SECRET</div>`],
+    ['the end of a span around it', `<span><div ${HIDE}>pre</span>SECRET</div></span>`],
+    ['a bold word that goes on in the next paragraph', `<p><b ${HIDE}>pre</p><p>SECRET</b></p>`],
+    ['a paragraph around a table, without a doctype', `<p ${HIDE}>pre<table><tr><td>SECRET</table>SECRET</p>`],
+    ['the attribute that hides', '<div hidden>SECRET</div>'],
+    ['elements deeper than anybody writes', `<div ${HIDE}>${'<div>'.repeat(5_000)}${'</div>'.repeat(4_999)}SECRET</div></div>`],
+  ])('shows nothing hidden because of it: %s', (_, body) => {
+    const { html, text } = article({ format: 'html', html: `${body.includes('<p style="display:none">pre<table>') ? '' : '<!doctype html>'}${body}<p>After</p>` });
+    expect(`${html}${text}`).not.toMatch(/SECRET|pre/);
+    if (!body.includes('<div><div>')) expect(text).toBe('After');
+  });
+
+  it('hides whatever a browser hides, in twenty thousand documents that leave tags out', () => {
+    const TAGS = ['p', 'div', 'span', 'b', 'a', 'ul', 'li', 'table', 'tr', 'td', 'th', 'tbody', 'h2', 'center', 'blockquote', 'dl', 'dt', 'dd'];
+    let seed = 7;
+    const random = (n: number): number => { seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648; return Math.floor((seed / 2_147_483_648) * n); };
+    let [shownByBoth, shownByBrowser] = [0, 0];
+    for (let run = 0; run < 20_000; run += 1) {
+      let words = 0;
+      const body = Array.from({ length: 4 + random(14) }, () => {
+        const tag = TAGS[random(TAGS.length)]!;
+        return [`<${tag}>`, `<${tag} ${HIDE}>`, `</${tag}>`, `w${(words += 1)}. `, `w${(words += 1)}. `][random(5)]!;
+      }).join('');
+      const html = `${random(2) ? '<!doctype html>' : ''}${body}`;
+      const visible = (node: Tree.Node): string => ('tagName' in node && attr(node, 'style') !== undefined ? '' : 'value' in node ? node.value : 'childNodes' in node ? node.childNodes.map(visible).join('') : '');
+      const browser = new Set(visible(parse(html)).match(/w\d+/g));
+      const own = articleOf(html, false).text.match(/w\d+/g) ?? [];
+      expect(own.filter((word) => !browser.has(word)), html).toEqual([]);
+      shownByBrowser += browser.size;
+      shownByBoth += own.length;
+    }
+    // What it leaves out beside is of documents that nobody writes.
+    expect(shownByBoth / shownByBrowser).toBeGreaterThan(0.9);
+  });
+
+  it('leaves out a picture that is there to be counted, whichever way it is made small', () => {
+    const pixel = (more: string) => `<img src="https://count.example/p" alt="" ${more}>`;
+    const small = ['width="1"', 'style="width:1px;height:1px"', 'style="border:0; HEIGHT : 0 !important"', 'style="max-width:1px"', 'style="width:0.5px"'].map(pixel);
+    const kept = ['style="width:100%"', 'style="width:10px;height:12px"', 'style="border-width:1px"', 'style="line-height:1px;width:1.5em"'].map(pixel);
+    expect(article({ format: 'html', html: [...small, ...kept].join('') }).html.match(/<img/g)).toHaveLength(kept.length);
   });
 
   it('has a middle between two blocks, never under a heading, when it is long enough', () => {

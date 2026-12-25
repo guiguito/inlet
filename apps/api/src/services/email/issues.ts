@@ -9,7 +9,7 @@ import type { Principal } from '../access.js';
 import { actorOf } from '../config-databases.js';
 import { compileContext, contentInvalid, emptyContent } from './content.js';
 import { lockEmailDatabase } from './databases.js';
-import { assertSlugFree, freeSlug, onWebSql, pageFacts, pageOf, publishedAtOf, type ShownPage } from './issue-pages.js';
+import { assertSlugFree, freeSlug, onWebSql, pageFacts, pageOf, publishedAtOf, reachedSql, type ShownPage } from './issue-pages.js';
 import { sumCounters, trackedIn, trackedOf } from './reports.js';
 import { findNewsletter, findSending, hasLeft, moveSending, stateConflict, type SendingRow } from './sending-states.js';
 import { assertMayExempt, deleteSending, listSendings, readDraft, same, staleRevision, type SendingFilter } from './sendings.js';
@@ -175,6 +175,16 @@ const publicRows = async (db: Db, newsletter: EmailNewsletterRow, slug: string |
 
 /** What the subscribe page, an issue and the feed list: the newest first, as their pages show them. None while the archive is off. */
 export const publicIssues = async (db: Db, newsletter: EmailNewsletterRow, { limit, offset = 0 }: { limit: number; offset?: number }): Promise<PublicIssue[]> => (openedBy(newsletter).archive ? publicRows(db, newsletter, null, limit, offset) : []);
+
+/**
+ * What `publicIssues` would answer, as a fingerprint that PostgreSQL makes: so that a feed is not made again while it is the same. Not of the whole row, which an issue on its way
+ * changes each second. Ask it first: what is read after is as new, or newer.
+ */
+export async function publicIssuesStamp(db: Db, newsletter: EmailNewsletterRow, limit: number): Promise<string> {
+  if (!openedBy(newsletter).archive) return '';
+  const { rows } = await db.execute<{ stamp: string }>(sql`select concat_ws(' ', s.id, md5(jsonb_build_array(s.slug, s.web, s.web_published_at, s.web_corrected_at, s.started_at, s.winner, coalesce(s.version, s.draft), ${reachedSql})::text)) as stamp ${publicSql(newsletter, null)} ${NEWEST} limit ${limit}`);
+  return rows.map(({ stamp }) => stamp).join('\n');
+}
 
 /** The issue at an address of this newsletter, or null: there is none, it is private or was deleted, nothing of it was published, or the reader or the archive is off. All of them answer 404 alike. */
 export const publicIssue = async (db: Db, newsletter: EmailNewsletterRow, slug: string): Promise<PublicIssue | null> => (openedBy(newsletter).reader ? ((await publicRows(db, newsletter, slug, 1, 0))[0] ?? null) : null);

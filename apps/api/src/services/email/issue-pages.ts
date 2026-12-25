@@ -14,7 +14,7 @@ import { withoutTest } from './variants.js';
  * EM-466, of a row `s`: something of it has reached a reader, who may pass its address on. Its first wave does, days before a plan ends, and one that was stopped after it
  * has readers too. What the test connection took reached nobody, so of that one only the end counts.
  */
-const reachedSql = sql`(s.state = 'sent' or exists (select 1 from email_recipients r where r.sending_id = s.id))`;
+export const reachedSql = sql`(s.state = 'sent' or exists (select 1 from email_recipients r where r.sending_id = s.id))`;
 
 /** The same for whoever asks from the public pages: an issue anybody may open. One without an address, a follow-up, has no page. */
 export const onWebSql = sql`(s.kind = 'issue' and s.public and s.slug is not null and s.web_removed_at is null and (s.web_published_at is not null or ${reachedSql}))`;

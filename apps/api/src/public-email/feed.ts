@@ -1,6 +1,7 @@
 import { escapeHtml } from '@inlet/shared/email';
 import type { AppContext } from '../context.js';
-import { openedBy, publicAddresses, publicIssues } from '../services/email/issues.js';
+import { canonicalJson, sha256 } from '../lib/crypto.js';
+import { openedBy, publicAddresses, publicIssues, publicIssuesStamp } from '../services/email/issues.js';
 import { listWords } from '../services/email/subscriptions-confirmation.js';
 import { titleIn } from './newsletter-views.js';
 import { addressOf, articlesOf, editionFor, editionsOf, type Room } from './reader.js';
@@ -12,15 +13,48 @@ const FEED_ISSUES = 25;
 const xml = (text: string): string => escapeHtml(text.replace(/[^\t\n\r\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu, ''));
 const tag = (name: string, text: string, attributes = ''): string => `<${name}${attributes}>${xml(text)}</${name}>`;
 
+/** Finished feeds, by everything they are made of: 25 long issues take a second of the processor. The oldest go first, past some 50 MB in all. */
+const finished = new Map<string, string>();
+const making = new Map<string, Promise<string>>();
+const KEPT_MOST = 50_000_000;
+let kept = 0;
+function keep(key: string, text: string): void {
+  if (text.length > KEPT_MOST) return;
+  finished.set(key, text);
+  kept += text.length;
+  for (const [one, { length }] of finished) {
+    if (kept <= KEPT_MOST) break;
+    finished.delete(one);
+    kept -= length;
+  }
+}
+
 /**
  * RSS 2.0, with whole issues. An issue without an edition in this language is there in the one its readers got. Null when the feed is off.
  *
  * An item is known by the ID of its issue and the language of the feed: no title, slug, domain or correction makes it a new one.
  */
 export async function feed(ctx: AppContext, room: Room, language: string): Promise<string | null> {
+  if (!openedBy(room.newsletter).feed) return null;
+  const { newsletter, database, list, pages, brand, sender } = room;
+  const key = sha256(canonicalJson([newsletter, database, list, pages, brand, sender, language, addressOf(ctx, room, '', language), await publicIssuesStamp(ctx.db, newsletter, FEED_ISSUES)]));
+  const known = finished.get(key) ?? making.get(key);
+  if (known !== undefined) return known;
+  // All who ask at once wait for one.
+  const made = compose(ctx, room, language);
+  making.set(key, made);
+  try {
+    const text = await made;
+    keep(key, text);
+    return text;
+  } finally {
+    making.delete(key);
+  }
+}
+
+async function compose(ctx: AppContext, room: Room, language: string): Promise<string> {
   const { newsletter, database, list, brand, pages } = room;
   const opened = openedBy(newsletter);
-  if (!opened.feed) return null;
   const issues = (await publicIssues(ctx.db, newsletter, { limit: FEED_ISSUES })).flatMap((issue) => {
     const edition = editionFor(editionsOf(issue), [language], newsletter);
     return edition === null ? [] : [{ issue, edition }];

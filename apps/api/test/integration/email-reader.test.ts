@@ -1,7 +1,8 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parse, type DefaultTreeAdapterTypes as Tree } from 'parse5';
 import { eq, sql } from 'drizzle-orm';
 import sharp from 'sharp';
+import * as shared from '@inlet/shared/email';
 import { markdownToBlocks, wordsFor } from '@inlet/shared/email';
 import { emailSendings } from '../../src/db/schema.js';
 import { flushPageFigures } from '../../src/services/email/page-figures.js';
@@ -311,5 +312,27 @@ describe('the reader of a newsletter, its archive and its feed', () => {
     for (const path of ['/Winter-Tides', '/winter-tides%00', '/..%2f', '/%E2%82%AC', '/winter-tides/', '/winter-tides/more', '/image?issue=', '/image?issue=a&issue=b', '/seen', '/subscribe']) expect(await status(path), path).toBe(404);
     expect(await status('/winter-tides?language=xx-nonsense&language=fr&ref=%00&issue=1')).toBe(200);
     expect((await h.app.inject({ method: 'HEAD', url: `${N}/winter-tides` })).statusCode).toBe(200);
+  });
+
+  it('makes a feed of long issues once, whoever asks and in whatever language, until something of it changes', async () => {
+    const long = (subject: string) => ({ format: 'blocks', subject, preheader: '', blocks: Array.from({ length: 300 }, () => ({ type: 'text', text: `**Rope** and [tides](https://a.example/x) ${'word '.repeat(60)}` })) });
+    const made: Json[] = [];
+    for (let i = 0; i < 25; i += 1) made.push(await publish(`Issue ${i}`, { en: long(`Issue ${i}`), fr: long(`Numéro ${i}`), ar: long(`عدد ${i}`) }));
+    const compiled = vi.spyOn(shared, 'compileContent');
+    const paths = ['/feed.xml', '/feed.xml?language=fr', '/feed.xml?language=ar'];
+    const first = (await Promise.all([...paths, ...paths].map((path) => open(path)))).map(({ body }) => body);
+    expect(compiled).toHaveBeenCalledTimes(75);
+    for (const [at, path] of paths.entries()) expect((await open(path)).body === first[at], path).toBe(true);
+    expect(compiled).toHaveBeenCalledTimes(75);
+    // Each thing it is made of makes it anew.
+    await c.ok('PATCH', `/issues/${made[3]!.id}/web-page`, { revision: made[3]!.revision, title: 'Corrected' });
+    expect(items((await open('/feed.xml')).body).map(({ title }) => title)).toContain('Corrected');
+    await c.ok('PATCH', `/issues/${made[4]!.id}`, { revision: made[4]!.revision, public: false });
+    expect(items((await open('/feed.xml')).body).map(({ title }) => title)).not.toContain('Issue 4');
+    await change({ words: { en: { description: 'By the sea.' } } });
+    expect((await open('/feed.xml')).body).toContain('<description>By the sea.</description>');
+    await c.ok('PATCH', `/lists/${n.listId}`, { public: false });
+    expect((await open('/feed.xml')).body).toContain(`<link>${ORIGIN}${N}/feed.xml</link>`);
+    compiled.mockRestore();
   });
 });

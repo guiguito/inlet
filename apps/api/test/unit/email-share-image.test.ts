@@ -2,7 +2,7 @@ import sharp from 'sharp';
 import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_BRAND } from '@inlet/shared/email';
 import type { AppContext } from '../../src/context.js';
-import { shareImage } from '../../src/services/email/share-image.js';
+import { iconImage, shareImage } from '../../src/services/email/share-image.js';
 
 const ctx = {} as AppContext;
 const brand = { ...DEFAULT_BRAND, name: 'Harbour Notes' };
@@ -27,6 +27,12 @@ describe('EM-469: the sharing image', () => {
     const [latin, arabic] = [await lines('What the spring tide left on the old slipway'), await lines('ما تركه المد العالي على المنحدر في الميناء القديم ليلة أمس')];
     expect(Math.max(...latin.map(({ from }) => from))).toBeLessThan(110);
     expect(Math.min(...arabic.map(({ to }) => to))).toBeGreaterThan(1_090);
+  });
+
+  it.each(['\u200B', '\u200E \u200F', '\u2800\u2800', '\u00AD', '\uE000', ' '])('takes words that nobody would see for no words: %j', async (nothing) => {
+    expect(await lines(nothing)).toEqual([]);
+    expect((await shareImage(ctx, { ...brand, name: nothing }, nothing).png())!.length).toBeGreaterThan(1_000);
+    expect((await iconImage({ ...brand, name: nothing }).png())!.length).toBeGreaterThan(100);
   });
 
   it('is drawn once for all who ask, few at once, and the others are told to come back', async () => {

@@ -60,7 +60,10 @@ function drawing(subject: unknown, draw: () => Promise<Buffer>): Drawing {
  * (`fonts-noto-cjk`); the logo and the colours stand alone. So are pictures in a title.
  */
 const UNWRITTEN = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Bopomofo}]/u;
-const writable = (text: string): string => (UNWRITTEN.test(text) ? '' : text.replace(/[\p{Extended_Pictographic}\p{Regional_Indicator}\u200D\uFE0F\u20E3]/gu, '').replace(/[\p{Cc}\p{Cs}\uFFFE\uFFFF]+/gu, ' ').replace(/\s+/g, ' ').trim());
+/** Nothing that a person would see: marks without a form, and the braille cell without a dot. The renderer refuses a text of these. */
+const isBlank = (text: string): boolean => !/[\p{L}\p{N}\p{P}\p{S}]/u.test(text.replace(/[\p{Default_Ignorable_Code_Point}\u2800]/gu, ''));
+const cleaned = (text: string): string => text.replace(/[\p{Extended_Pictographic}\p{Regional_Indicator}\u200D\uFE0F\u20E3]/gu, '').replace(/[\p{Cc}\p{Cs}\uFFFE\uFFFF]+/gu, ' ').replace(/\s+/g, ' ').trim();
+const writable = (text: string): string => (UNWRITTEN.test(text) || isBlank(cleaned(text)) ? '' : cleaned(text));
 /** By its first letter, as a browser finds the direction of a line. */
 const isRtl = (text: string): boolean => /[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}]/u.test(/\p{L}/u.exec(text)?.[0] ?? '');
 
