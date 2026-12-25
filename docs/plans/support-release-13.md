@@ -984,6 +984,7 @@ What later stages stand on. Each task adds what it leaves: modules, functions, t
 - `details` of `conversation_changed` has `before`: not null when more was written than the 50 entries it holds. The interface shows it, and reads them before it sends (Task 20).
 - **The interface (Task 19, DECISIONS 38.19).** `components/support/inbox.tsx` is a reading minimum for Task 20 to replace. It keeps what the addresses of Slack and the tests stand on: `view`, `conversation` (an ID or a number), "Nothing waits for you.", the empty
   inbox that leads to Channels, and `ExportMenu` (whole inbox, one person), which has no filter yet: `api.supportExportHref` takes the view.
+- The inbox asks again every 4 seconds while the page is seen (`refetchInterval`), for the list and for the open conversation. Task 20 keeps that: Channels and the empty inbox promise a first message within seconds.
 - `ReplyMarkdown` shows a reply or a note, and marks the gaps of a saved reply. `support/parts.tsx` has the words of states and views, `TagDot`, `canEdit`, `useCursors`. `useAct`, `useEdits`, `Field`, `Pager`, `usePlace` and `ViewHeader` are `email/parts.tsx`'s, imported as they are.
 - `SupportConversationRow`, `SupportConversation` and `SupportEntry` of `api.ts` type only what is shown so far: Task 20 adds the rest of `conversationRowSchema` and `conversationViewSchema`.
 - What `conversation_changed` holds is in `error.holds`, not in `error.details`.

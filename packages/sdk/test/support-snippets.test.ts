@@ -2,8 +2,11 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { expect, it } from 'vitest';
+import { transformSync } from 'esbuild';
+import { expect, it, vi } from 'vitest';
 import { supportSnippets, userTokenRoute } from '../../../apps/web/src/lib/support-snippets.js';
+import * as support from '../src/support/browser.js';
+import { DATABASE, FakeSupport, KEY, resetSupportSlots } from './support-helpers.js';
 
 /**
  * Customer Support 5.1 and 8.1, Channels: every snippet it shows, for people who sign in and for people who do
@@ -25,9 +28,10 @@ declare module '@react-native-async-storage/async-storage' {
   export default AsyncStorage;
 }
 declare function createWindow(): void;
+declare const currentUser: { id: string | number } | null;
 declare function sessionHeaders(): Record<string, string>;
 declare function draw(entries: { text: string; status: 'sending' | 'sent' | 'failed' }[]): void;
-type SignedIn = { user: { id: string; email: string; name: string } };
+type SignedIn = { user: { id: number; email: string; name: string } };
 type Answer = { json(body: unknown): void; sendStatus(status: number): void };
 declare const server: { post(path: string, before: unknown, handler: (request: SignedIn, response: Answer) => Promise<void>): void };
 declare const requireSignIn: unknown;
@@ -45,12 +49,42 @@ it('says who signs in only where people do', () => {
   for (const { runtime, code } of signedIn) {
     // A window signs nobody in: main does (SU-169).
     if (runtime === 'Electron renderer') expect(code).not.toMatch(/getUserToken|setUserId/);
-    else for (const part of ['getUserToken', 'setUserId(user.id)', 'setUserId(null)']) expect(code, runtime).toContain(part);
+    else for (const part of ['getUserToken', 'if (currentUser) onSignedIn(currentUser)', 'setUserId(String(user.id))', 'setUserId(null)']) expect(code, runtime).toContain(part);
   }
   // A secret key is read from the environment, and is in no snippet for an application.
   const route = userTokenRoute({ baseUrl: given.baseUrl, projectId: 'prj_placeholder' });
   for (const { code } of route) expect(code).toContain('/v1/projects/prj_placeholder/user-tokens');
   for (const { code } of signedIn) expect(code).not.toMatch(/SECRET|isk_/);
+});
+
+it('knows a person who is still signed in when the page loads again', async () => {
+  const inlet = new FakeSupport();
+  const disk = new Map<string, string>();
+  vi.stubGlobal('localStorage', { getItem: (key: string) => disk.get(key) ?? null, setItem: (key: string, value: string) => void disk.set(key, value), removeItem: (key: string) => void disk.delete(key), key: (at: number) => [...disk.keys()][at] ?? null, get length() { return disk.size; } });
+  // The page's own backend, then Inlet.
+  vi.stubGlobal('fetch', async (url: string, options: RequestInit) => (String(url) === '/support-token' ? Response.json({ token: inlet.token('42') }) : inlet.fetch(url as never, options as never)));
+  const [{ code }] = supportSnippets({ baseUrl: 'https://inlet.example.com', publishableKey: KEY, databaseId: DATABASE, signIn: true }) as [{ code: string }];
+  const pasted = transformSync(code.replace(/^import .*$/m, ''), { loader: 'ts' }).code;
+  const load = (currentUser: { id: number } | null) => {
+    resetSupportSlots(); // a page that loads has nothing in memory
+    return new Function('support', 'currentUser', 'draw', `${pasted}\nreturn { client, write };`)(support, currentUser, () => {}) as { client: support.SupportClient; write(text: string): () => void };
+  };
+  try {
+    const first = load({ id: 42 });
+    const close = first.write('The export stays empty.');
+    await vi.waitFor(() => expect(inlet.stored).toHaveLength(1));
+    close();
+    first.client.close();
+    disk.clear(); // as on another device: only who they are leads to the conversation
+
+    const again = load({ id: 42 });
+    await again.client.refresh();
+    expect(again.client.getSnapshot().conversations.map(({ subject }) => subject)).toEqual(['The export stays empty.']);
+    again.client.close();
+  } finally {
+    vi.unstubAllGlobals();
+    resetSupportSlots();
+  }
 });
 
 it('compiles every snippet of Channels against the built inlet-sdk types', () => {

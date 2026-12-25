@@ -18,6 +18,8 @@ import { ReplyMarkdown } from './reply-markdown';
 import { STATE_WORDS, VIEW_WORDS, useCursors, type SupportPanelProps } from './parts';
 
 const PAGE = 50;
+/** Asked again while the page is seen (DECISIONS 38, the interface polls). */
+const EVERY_MS = 4_000;
 
 /**
  * The inbox, to be read: which conversations there are, and what was said in one. The addresses that Slack links to
@@ -38,6 +40,7 @@ function Conversations({ database, view }: { database: SupportDatabase; view: Su
     queryKey: ['support-conversations', database.id, view, pages.cursor],
     queryFn: () => api.listSupportConversations(database.id, { view, cursor: pages.cursor, limit: PAGE }),
     placeholderData: keepPreviousData,
+    refetchInterval: EVERY_MS,
   });
   if (list.error && !list.data) return <Failed error={list.error} retry={list.refetch} />;
   if (!list.data) return <Skeleton className="h-64" />;
@@ -111,7 +114,7 @@ function Conversations({ database, view }: { database: SupportDatabase; view: Su
 const WROTE = { message: 'Message', reply: 'Reply', note: 'Note, for the team' };
 
 function Conversation({ database, id }: { database: SupportDatabase; id: string }) {
-  const read = useQuery({ queryKey: ['support-conversation', database.id, id], queryFn: () => api.getSupportConversation(database.id, id) });
+  const read = useQuery({ queryKey: ['support-conversation', database.id, id], queryFn: () => api.getSupportConversation(database.id, id), refetchInterval: EVERY_MS });
   if (read.error && !read.data) return <Failed error={read.error} retry={read.refetch} />;
   if (!read.data) return <Skeleton className="h-64" />;
   const { subject, number, state, entries, before } = read.data;

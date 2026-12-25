@@ -33,7 +33,8 @@ export default function GeneralSettings({ database, role }: SupportPanelProps) {
   const storedFace = { publicName: database.publicName, defaultLanguage: database.defaultLanguage };
   const face = useEdits(storedFace);
   const saveFace = useSupportUpdate(database, 'What people see is saved.', face.reset);
-  const tokens = useSupportUpdate(database, (patch) => (patch.userTokensRequired ? 'User tokens are required.' : 'User tokens are no longer required.'));
+  const tokens = useSupportUpdate(database, (patch) => (patch.userTokensRequired ? 'User tokens are required.' : 'User tokens are no longer required.'), () => setRequiring(false));
+  const [requiring, setRequiring] = useState(false);
   const solving = useEdits(asDraft(database.autoSolveDays, SOLVE_AFTER));
   const saveSolving = useSupportUpdate(database, 'Automatic solving is saved.', solving.reset);
   const keeping = useEdits(asDraft(database.retentionMonths, Math.min(max, Math.max(min, KEEP_MONTHS))));
@@ -116,7 +117,7 @@ export default function GeneralSettings({ database, role }: SupportPanelProps) {
         </CardHeader>
         <CardContent className="space-y-3">
           <div className="flex items-start gap-3">
-            <Switch id="tokens-required" checked={database.userTokensRequired} disabled={!isAdmin || tokens.isPending} aria-describedby="tokens-required-hint" onCheckedChange={(on) => tokens.mutate({ userTokensRequired: on })} />
+            <Switch id="tokens-required" checked={database.userTokensRequired} disabled={!isAdmin || tokens.isPending} aria-describedby="tokens-required-hint" onCheckedChange={(on) => (on ? (tokens.reset(), setRequiring(true)) : tokens.mutate({ userTokensRequired: false }))} />
             <div className="space-y-1">
               <Label htmlFor="tokens-required">Refuse whoever has no user token</Label>
               <p id="tokens-required-hint" className="text-[13px] text-muted-foreground">
@@ -124,7 +125,24 @@ export default function GeneralSettings({ database, role }: SupportPanelProps) {
               </p>
             </div>
           </div>
-          <Problem>{tokens.problem}</Problem>
+          <Problem>{requiring ? null : tokens.problem}</Problem>
+          <ConfirmDialog
+            open={requiring}
+            onOpenChange={(open) => (tokens.reset(), setRequiring(open))}
+            title="Require user tokens?"
+            confirmLabel="Require user tokens"
+            pendingLabel="Saving"
+            pending={tokens.isPending}
+            onConfirm={() => tokens.mutate({ userTokensRequired: true })}
+            description={
+              <>
+                <p>Every version of your app that sends no user token is cut off at once: its people can neither write to you nor read your answers until they update it.</p>
+                <p>People who are not signed in cannot write to you either. Conversations are kept, and you can turn this off again.</p>
+              </>
+            }
+          >
+            <Problem>{tokens.problem}</Problem>
+          </ConfirmDialog>
         </CardContent>
       </Card>
 
@@ -147,7 +165,7 @@ export default function GeneralSettings({ database, role }: SupportPanelProps) {
             </div>
             {solving.draft.on ? (
               <Field label="Days without an answer" hint="1 to 90" className="w-52">
-                {(id, hint) => <Input id={id} type="number" inputMode="numeric" value={solving.draft.text} disabled={!isAdmin} aria-describedby={hint} onChange={(event) => solving.edit({ text: event.target.value })} />}
+                {(id, hint) => <Input id={id} type="number" inputMode="numeric" min={1} max={90} step={1} value={solving.draft.text} disabled={!isAdmin} aria-describedby={hint} onChange={(event) => solving.edit({ text: event.target.value })} />}
               </Field>
             ) : null}
             <Problem>{saveSolving.problem}</Problem>
@@ -178,7 +196,7 @@ export default function GeneralSettings({ database, role }: SupportPanelProps) {
             </div>
             {keeping.draft.on ? (
               <Field label="Months without anything new" hint={`${min} to ${max} on this deployment`} className="w-60">
-                {(id, hint) => <Input id={id} type="number" inputMode="numeric" value={keeping.draft.text} disabled={!isAdmin} aria-describedby={hint} onChange={(event) => keeping.edit({ text: event.target.value })} />}
+                {(id, hint) => <Input id={id} type="number" inputMode="numeric" min={min} max={max} step={1} value={keeping.draft.text} disabled={!isAdmin} aria-describedby={hint} onChange={(event) => keeping.edit({ text: event.target.value })} />}
               </Field>
             ) : (
               <p className="text-[13px] text-muted-foreground">Conversations are kept without limit.</p>
@@ -210,7 +228,7 @@ export default function GeneralSettings({ database, role }: SupportPanelProps) {
         </CardContent>
       </Card>
 
-      <OnlyAdmins role={role} />
+      {role === 'creator' ? <p className="text-[13px] text-muted-foreground">You can rename it. Only an Admin can change the rest.</p> : <OnlyAdmins role={role} />}
       {isAdmin ? <DeletePanel database={database} /> : null}
     </div>
   );
@@ -222,12 +240,14 @@ function DeletePanel({ database }: { database: SupportDatabase }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const impact = useQuery({ queryKey: ['support-deletion-impact', database.id], queryFn: () => api.supportDeletionImpact(database.id), enabled: open, gcTime: 0 });
+  // Somebody invited to the support database alone cannot open its project.
+  const project = useQuery({ queryKey: ['project', database.projectId], queryFn: () => api.getProject(database.projectId) });
   const remove = useAct({
     mutationFn: () => api.deleteSupportDatabase(database.id, database.name),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ['support-databases', database.projectId] });
       toast.success('Support database deleted.');
-      await navigate(`/projects/${database.projectId}`, { replace: true, state: SETTLED });
+      await navigate(project.data ? `/projects/${database.projectId}` : '/', { replace: true, state: SETTLED });
     },
   });
   const exported = (format: 'csv' | 'json', words: string) => (
@@ -251,6 +271,7 @@ function DeletePanel({ database }: { database: SupportDatabase }) {
           onOpenChange={(next) => (remove.reset(), setOpen(next))}
           title={`Delete ${database.name}?`}
           confirmText={database.name}
+          blocked={!impact.data}
           pending={remove.isPending}
           onConfirm={() => remove.mutate()}
           description={

@@ -54,7 +54,7 @@ const SUPPORT_CONTENT_CHOICES: typeof CONTENT_CHOICES = [
   {
     value: 'link_only',
     label: 'Just a heads-up and a link',
-    note: 'The number of the conversation, where it comes from and its tags. Never who wrote, nor what.',
+    note: 'The number of the conversation, where it comes from, its tags and the account name of whoever it is assigned to. Never who wrote, nor what.',
   },
   {
     value: 'answers',

@@ -1314,7 +1314,9 @@ launch, said through `debug`.
 
 # Customer support
 
-**Call `setUserId(id)` at every sign-in, and `setUserId(null)` at every sign-out.** It is what keeps one
+**Call `setUserId(id)` at every start where somebody is already signed in, and at every sign-in, and `setUserId(null)` at every
+sign-out.** The user ID is kept in memory only: a person who is still signed in when the page or the application starts again counts as
+nobody until you say who they are, in `userId` of `init` or with `setUserId` as soon as you know. It is also what keeps one
 person's conversations from the next one who uses the same device, and with `getUserToken` no token is asked
 for until a user ID is set. Any module's `setUser` or `setUserId` will do: they set the same ID.
 Where the device's storage cannot be read during a run, or the run is closed before its first read ended, a sign-out that you do not report has one more effect:
@@ -1349,7 +1351,7 @@ and becomes `sent` or `failed`.
 Without a token, whoever wrote is known by a secret kept on the device, and can read the answers on
 that device alone. With `getUserToken`, a person finds their conversations on every device, and your team
 knows who they are. The function asks **your backend**, which knows who is signed in, and which alone
-holds a secret key:
+holds a secret key, created under API keys of the project:
 
 ```ts
 // Your backend, with Express. The user comes from your session, never from the request.
@@ -1358,7 +1360,7 @@ app.post('/support-token', requireSignIn, async (request, response) => {
     const answer = await fetch(`https://inlet.example.com/v1/projects/${process.env.INLET_PROJECT_ID}/user-tokens`, {
       method: 'POST',
       headers: { authorization: `Bearer ${process.env.INLET_SECRET_KEY}`, 'content-type': 'application/json' }, // isk_…
-      body: JSON.stringify({ userId: request.user.id, email: request.user.email, name: request.user.name }),
+      body: JSON.stringify({ userId: String(request.user.id), email: request.user.email, name: request.user.name?.slice(0, 100) }),
     });
     if (!answer.ok) throw new Error(`Inlet answered ${answer.status}.`);
     const { token } = await answer.json();
@@ -1383,8 +1385,11 @@ const client = support.init({
   },
 });
 
-function onSignedIn(user: { id: string }) {
-  client.setUserId(user.id); // the ID the token is made for
+// At every start where somebody is still signed in, as soon as you know it.
+if (currentUser) onSignedIn(currentUser);
+
+function onSignedIn(user: { id: string | number }) {
+  client.setUserId(String(user.id)); // the ID the token is made for
 }
 function onSignedOut() {
   client.setUserId(null);
@@ -1535,7 +1540,8 @@ import { installElectronMain } from 'inlet-sdk/support/electron';
 
 app.whenReady().then(async () => {
   const support = await installElectronMain({ baseUrl, publishableKey: 'ipk_…', databaseId: 'sup_…', getUserToken });
-  // Signing in and out is main's: support.setUserId(user.id), support.setUserId(null).
+  // Signing in and out is main's: support.setUserId(String(user.id)), support.setUserId(null).
+  if (currentUser) support.setUserId(String(currentUser.id)); // still signed in at this start
   createWindow();
 });
 ```
@@ -1580,6 +1586,7 @@ import { AppState, Platform } from 'react-native';
 import * as support from 'inlet-sdk/support/react-native';
 
 const client = support.init({ baseUrl, publishableKey: 'ipk_…', databaseId: 'sup_…', app: { version: '1.4.2' }, Platform, AppState, store: AsyncStorage });
+// With getUserToken, once your session is read, at every start: if (currentUser) client.setUserId(String(currentUser.id));
 client.openConversation({ text, images: [{ uri: asset.uri, name: 'photo.jpg', type: 'image/jpeg' }] });
 ```
 

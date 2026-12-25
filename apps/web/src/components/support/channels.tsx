@@ -68,7 +68,15 @@ export default function ChannelsPanel({ database }: SupportPanelProps) {
               <CardHeader>
                 <CardTitle>1. Add a route to your backend</CardTitle>
                 <CardDescription>
-                  Your app asks it for a user token, and it asks Inlet, with a secret server key that never leaves it. Give a token only for the person who is signed in: whoever holds it can read their conversations.
+                  Your app asks it for a user token, and it asks Inlet, with a secret server key that never leaves it. Give a token only for the person who is signed in: whoever holds it can read their conversations. The secret key is created in{' '}
+                  {credentials.data ? (
+                    <Link className="font-medium text-foreground underline underline-offset-4" to={`/projects/${database.projectId}?tab=keys`}>
+                      the project’s API keys
+                    </Link>
+                  ) : (
+                    'the project’s API keys, by an Admin of the project'
+                  )}
+                  .
                 </CardDescription>
               </CardHeader>
               <CardContent>

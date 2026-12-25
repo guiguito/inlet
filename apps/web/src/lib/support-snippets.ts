@@ -19,15 +19,20 @@ const SAME_ORIGIN = "'/support-token', { method: 'POST' }";
 /** Outside a page there is no cookie: the application says who it is as it does in its other requests. */
 const ELSEWHERE = "'https://app.example.com/support-token', { method: 'POST', headers: sessionHeaders() }";
 
-const signing = (client: string) => `
-// At every sign-in and at every sign-out, or the next person on this device could read what the last one wrote.
-function onSignedIn(user: { id: string }) {
-  ${client}.setUserId(user.id); // the ID the token is made for
+const signing = (indent = '') =>
+  `
+// The module keeps who is signed in in memory only. Say it at every start where somebody still is, as soon as your
+// app knows, or they count as nobody and do not find their conversations.
+if (currentUser) onSignedIn(currentUser);
+
+// Say it at every sign-in and every sign-out too, or the next person on this device could read what the last one wrote.
+function onSignedIn(user: { id: string | number }) {
+  client.setUserId(String(user.id)); // the ID the token is made for
 }
 function onSignedOut() {
-  ${client}.setUserId(null);
+  client.setUserId(null);
 }
-`;
+`.replace(/^(?=.)/gm, indent);
 
 const WRITE = `
 // Your "Write to us" screen. The module draws nothing: draw the entries with your own components.
@@ -50,7 +55,7 @@ export function supportSnippets(options: { baseUrl: string; publishableKey: stri
 ${signIn ? `${getUserToken(from)}\n` : ''}const client = support.init({
 ${config(lines)}
 });
-${signIn ? signing('client') : ''}${WRITE}`;
+${signIn ? signing() : ''}${WRITE}`;
 
   return [
     {
@@ -78,16 +83,8 @@ ${signIn ? `${getUserToken(ELSEWHERE)}\n` : ''}app.whenReady().then(async () => 
   const client = await installElectronMain({
 ${config([], '    ')}
   });
-  createWindow();${
-    signIn
-      ? `
-
-  // At every sign-in and at every sign-out, or the next person on this device could read what the last one wrote.
-  const onSignedIn = (user: { id: string }) => client.setUserId(user.id); // the ID the token is made for
-  const onSignedOut = () => client.setUserId(null);`
-      : ''
-  }
-});`,
+  createWindow();
+${signIn ? signing('  ') : ''}});`,
     },
     {
       runtime: 'Electron renderer',
@@ -130,13 +127,13 @@ export function userTokenRoute({ baseUrl, projectId }: { baseUrl: string; projec
   return [
     {
       runtime: 'Node',
-      note: 'With Express, where server is your application. The user comes from your session, never from the request.',
+      note: 'With Express, where server is your application. The user comes from your session, never from the request. The user ID is a text, and a name has at most 100 characters.',
       code: `server.post('/support-token', requireSignIn, async (request, response) => {
   try {
     const answer = await fetch('${address}', {
       method: 'POST',
       headers: { authorization: \`Bearer \${process.env.INLET_SECRET_KEY}\`, 'content-type': 'application/json' },
-      body: JSON.stringify({ userId: request.user.id, email: request.user.email, name: request.user.name }),
+      body: JSON.stringify({ userId: String(request.user.id), email: request.user.email, name: request.user.name?.slice(0, 100) }),
     });
     if (!answer.ok) throw new Error(\`Inlet answered \${answer.status}.\`);
     const { token } = await answer.json();

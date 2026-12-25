@@ -1,11 +1,11 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ShieldOffIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { api, type SupportBlock } from '@/lib/api';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { EmptyState } from '@/components/empty-state';
-import { Failed, errorText, useAct } from '@/components/email/parts';
+import { Failed, errorText, focusNext, useAct } from '@/components/email/parts';
 import { Problem } from '@/components/page-parts';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -22,11 +22,13 @@ export default function BlockedSettings({ database, role, members }: SupportPane
   const queryClient = useQueryClient();
   const blocks = useQuery({ queryKey: ['support-blocks', database.id], queryFn: () => api.listSupportBlocks(database.id) });
   const [lifting, setLifting] = useState<SupportBlock | null>(null);
+  const head = useRef<HTMLParagraphElement>(null);
   const lift = useAct({
     mutationFn: (block: SupportBlock) => api.liftSupportBlock(database.id, block.id),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ['support-blocks', database.id] });
       setLifting(null);
+      focusNext(head);
       toast.success('The block is lifted.');
     },
   });
@@ -36,7 +38,7 @@ export default function BlockedSettings({ database, role, members }: SupportPane
   if (!blocks.data) return <Skeleton className="h-64" />;
   return (
     <div className="space-y-4">
-      <p className="max-w-[84ch] text-sm text-muted-foreground">Somebody who is blocked can no longer write from your app, and still reads the answers they have. Your app is told, so that it can say so.</p>
+      <p ref={head} tabIndex={-1} className="max-w-[84ch] text-sm text-muted-foreground">Somebody who is blocked can no longer write from your app, and still reads the answers they have. Your app is told, so that it can say so.</p>
       {blocks.data.length === 0 ? (
         <EmptyState icon={<ShieldOffIcon />} title="Nobody is blocked" description="You block somebody from one of their conversations." />
       ) : (

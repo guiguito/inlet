@@ -66,6 +66,8 @@
   --series-other: color-mix(in oklch, var(--muted-foreground) 60%, transparent);
 
   --ring: var(--primary);
+  /* The thumb of a switch that is on. */
+  --switch-on: white;
   /* On the mark's ink block, so lighter than the accent on paper. */
   --logo-dot: oklch(from var(--primary) 0.79 c h);
   --shadow-color: 215 30% 20%;
@@ -136,6 +138,10 @@
 }
 [data-module='support'] {
   --primary: var(--support);
+}
+/* The dark theme's moss is so pale that white is lost on it. */
+.dark[data-module='support'] {
+  --switch-on: var(--primary-foreground);
 }
 
 @theme inline {

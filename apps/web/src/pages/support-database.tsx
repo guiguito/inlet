@@ -44,12 +44,13 @@ export function SupportDatabasePage({ user }: { user: CurrentUser }) {
   const { databaseId = '' } = useParams();
   const [params, setParams] = useSearchParams();
   const tab = TABS.find(({ value }) => value === params.get('tab'))?.value ?? 'inbox';
-  const panel = PANELS.find(({ value }) => value === params.get('panel'))?.value ?? 'general';
-  const show = (nextTab: string, nextPanel?: string) => setParams({ tab: nextTab, ...(nextPanel ? { panel: nextPanel } : {}) });
   // The caller's effective role decides which controls are offered; the API enforces it either way.
   const members = useQuery({ queryKey: ['members', 'supportDatabase', databaseId], queryFn: () => api.listDatabaseMembers(databaseId) });
   const role = members.data?.find((member) => member.userId === user.id)?.effectiveRole;
-
+  // What Slack is told is a Creator's to read and to change (7.3).
+  const panels = PANELS.filter(({ value }) => value !== 'notifications' || role !== 'viewer');
+  const panel = panels.find(({ value }) => value === params.get('panel'))?.value ?? 'general';
+  const show = (nextTab: string, nextPanel?: string) => setParams({ tab: nextTab, ...(nextPanel ? { panel: nextPanel } : {}) });
   const database = useQuery({ queryKey: ['support-database', databaseId], queryFn: () => api.getSupportDatabase(databaseId) });
   const project = useQuery({ queryKey: ['project', database.data?.projectId], queryFn: () => api.getProject(database.data!.projectId), enabled: Boolean(database.data) });
 
@@ -117,7 +118,7 @@ export function SupportDatabasePage({ user }: { user: CurrentUser }) {
             <TabsContent value="settings">
               <Tabs orientation="vertical" className={SETTINGS_LAYOUT} value={panel} onValueChange={(next) => show('settings', next)}>
                 <TabsList look="side">
-                  {PANELS.map(({ value, label }) => (
+                  {panels.map(({ value, label }) => (
                     <TabsTrigger key={value} value={value} onClick={() => value === panel && params.has('open') && show('settings', value)}>
                       {label}
                     </TabsTrigger>

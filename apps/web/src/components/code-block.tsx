@@ -17,11 +17,12 @@ export function CodeBlock({ code, label, testId, className }: { code: string; la
     }
   };
   return (
-    <div className={cn('relative', className)}>
-      <pre data-testid={testId} tabIndex={0} className="overflow-x-auto rounded-md border bg-rail p-4 pr-14 max-sm:pt-13 font-mono text-[12.5px] leading-relaxed">
+    // The button stands beside the code, which scrolls under nothing.
+    <div className={cn('flex items-start rounded-md border bg-rail', className)}>
+      <pre data-testid={testId} tabIndex={0} className="min-w-0 flex-1 overflow-x-auto rounded-md p-4 font-mono text-[12.5px] leading-relaxed">
         {code}
       </pre>
-      <Button type="button" variant="outline" size="icon-sm" className="absolute right-2 top-2" onClick={copy} aria-label={copied ? 'Copied' : `Copy ${label}`}>
+      <Button type="button" variant="outline" size="icon-sm" className="m-2 shrink-0" onClick={copy} aria-label={copied ? 'Copied' : `Copy ${label}`}>
         {copied ? <CheckIcon className="text-success" /> : <CopyIcon />}
       </Button>
     </div>

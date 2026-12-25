@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { PlusIcon, TrashIcon } from 'lucide-react';
 import { toast } from 'sonner';
@@ -6,7 +6,7 @@ import type { Role } from '@inlet/shared';
 import { SUPPORT_LIMITS, fillSavedReply, savedReplyGaps } from '@inlet/shared/support-core';
 import { api, type SupportDatabase, type SupportSavedReply, type SupportSavedReplyInput, type SupportTag } from '@/lib/api';
 import { ConfirmDialog } from '@/components/confirm-dialog';
-import { Choice, Field, ViewHeader, errorText, useAct, usePlace } from '@/components/email/parts';
+import { Choice, Field, ViewHeader, editsOf, errorText, useAct, useEdits, usePlace } from '@/components/email/parts';
 import { Problem } from '@/components/page-parts';
 import { AskBeforeLeaving } from '@/components/unsaved';
 import { Button } from '@/components/ui/button';
@@ -34,16 +34,28 @@ export function SavedReplyEditor({ database, role, reply, tags, agent }: { datab
   const { go } = usePlace();
   const queryClient = useQueryClient();
   const stored: SupportSavedReplyInput = reply ?? { name: '', shortcut: '', tagIds: [], texts: { [database.defaultLanguage]: '' } };
-  const [draft, setDraft] = useState<SupportSavedReplyInput>({ name: stored.name, shortcut: stored.shortcut, tagIds: stored.tagIds, texts: stored.texts });
+  // The list may be minutes old: what a colleague wrote since is shown wherever nothing was typed here.
+  useEffect(() => void queryClient.invalidateQueries({ queryKey: ['support-saved-replies', database.id] }), []);
+  const fields = useEdits<Omit<SupportSavedReplyInput, 'texts'>>({ name: stored.name, shortcut: stored.shortcut, tagIds: stored.tagIds });
+  /** Language by language, undefined for one that is removed. */
+  const written = useEdits<Record<string, string | undefined>>(stored.texts);
+  const texts = Object.fromEntries(Object.entries(written.draft).filter((entry): entry is [string, string] => entry[1] !== undefined));
+  const draft = { ...fields.draft, texts };
   const [language, setLanguage] = useState('');
   const [shown, setShown] = useState(() => Object.keys(stored.texts)[0]!);
   const [known, setKnown] = useState(true);
   const [deleting, setDeleting] = useState(false);
   const ids = useId();
   const editable = canEdit(role);
-  const edit = (patch: Partial<typeof draft>) => setDraft((before) => ({ ...before, ...patch }));
+  const { edit } = fields;
   /** Only what changed is sent, so that a colleague's change to the rest stays. */
-  const change = Object.fromEntries(Object.entries(draft).filter(([field, value]) => JSON.stringify(value) !== JSON.stringify(stored[field as keyof typeof draft])));
+  const changedTexts = editsOf(written.draft, stored.texts);
+  const change = { ...editsOf(fields.draft, stored), ...(Object.keys(changedTexts).length > 0 ? { texts } : {}) };
+  /** The API replaces `texts` whole, so the languages left alone here are taken as they are by now. */
+  const update = async (id: string) => {
+    const now = change.texts && (await api.listSupportSavedReplies(database.id)).find((one) => one.id === id);
+    return api.updateSupportSavedReply(database.id, id, now ? { ...change, texts: JSON.parse(JSON.stringify({ ...now.texts, ...changedTexts })) } : change);
+  };
   const dirty = Object.keys(change).length > 0;
 
   const leave = async () => {
@@ -51,7 +63,7 @@ export function SavedReplyEditor({ database, role, reply, tags, agent }: { datab
     go({ open: null }, { settled: true });
   };
   const save = useAct({
-    mutationFn: () => (reply ? api.updateSupportSavedReply(database.id, reply.id, change) : api.createSupportSavedReply(database.id, draft)),
+    mutationFn: () => (reply ? update(reply.id) : api.createSupportSavedReply(database.id, draft)),
     onSuccess: async () => {
       toast.success(`${draft.name.trim()} is saved.`);
       await leave();
@@ -139,7 +151,7 @@ export function SavedReplyEditor({ database, role, reply, tags, agent }: { datab
                 <div key={code} className="space-y-1.5">
                   <Field label={`Text in ${wording(code)}`}>
                     {(id) => (
-                      <Textarea id={id} rows={6} value={draft.texts[code]} maxLength={SUPPORT_LIMITS.replyMax} lang={code} disabled={!editable} onFocus={() => setShown(code)} onChange={(event) => (setShown(code), edit({ texts: { ...draft.texts, [code]: event.target.value } }))} />
+                      <Textarea id={id} rows={6} value={draft.texts[code]} maxLength={SUPPORT_LIMITS.replyMax} lang={code} disabled={!editable} onFocus={() => setShown(code)} onChange={(event) => (setShown(code), written.edit({ [code]: event.target.value }))} />
                     )}
                   </Field>
                   {editable && codes.length > 1 ? (
@@ -148,9 +160,8 @@ export function SavedReplyEditor({ database, role, reply, tags, agent }: { datab
                       size="sm"
                       className="-ml-2 text-muted-foreground"
                       onClick={() => {
-                        const { [code]: _, ...texts } = draft.texts;
-                        edit({ texts });
-                        setShown(Object.keys(texts)[0]!);
+                        written.edit({ [code]: undefined });
+                        setShown(codes.find((one) => one !== code)!);
                       }}
                       type="button"
                     >
@@ -171,7 +182,7 @@ export function SavedReplyEditor({ database, role, reply, tags, agent }: { datab
                         disabled={!adds}
                         onClick={() => {
                           const code = Intl.getCanonicalLocales(language.trim())[0]!;
-                          edit({ texts: { ...draft.texts, [code]: '' } });
+                          written.edit({ [code]: '' });
                           setShown(code);
                           setLanguage('');
                         }}

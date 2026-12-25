@@ -37,7 +37,7 @@ async function write(browser: Browser, s: Seeded, text: string, userId?: string)
 }
 
 /** Somebody of the team with this role, signed in. */
-async function memberPage(browser: Browser, request: APIRequestContext, s: Seeded, role: 'viewer' | 'creator') {
+async function memberPage(browser: Browser, request: APIRequestContext, s: Seeded, role: 'viewer' | 'creator' | 'admin') {
   const { token } = (await (await request.post(`${s.base}/invitations`, { data: { role } })).json()) as { token: string };
   const context = await browser.newContext({ baseURL: E2E.baseUrl });
   const redeemed = await context.request.post(`/v1/invitations/${token}/redeem`, { data: { email: `support-${role}-${Date.now()}@example.com`, password: 'a-long-enough-password' } });
@@ -99,7 +99,11 @@ test('the general settings are saved, bounds are said, and deletion takes the ex
   await expect(page.getByText('What people see is saved.')).toBeVisible();
   await expect(page.getByLabel('Default language')).toHaveValue('pt-BR');
 
+  // It cuts off every version that sends none, so it is asked about.
   await page.getByRole('switch', { name: 'Refuse whoever has no user token' }).click();
+  await expect(page.getByRole('dialog')).toContainText('sends no user token');
+  expect((await read()).userTokensRequired).toBe(false);
+  await page.getByRole('dialog').getByRole('button', { name: 'Require user tokens' }).click();
   await expect(page.getByText('User tokens are required.')).toBeVisible();
 
   const solving = page.getByRole('switch', { name: 'Solve them after some days' });
@@ -109,7 +113,9 @@ test('the general settings are saved, bounds are said, and deletion takes the ex
   await expect(days).toHaveValue('7');
   await days.fill('91');
   await page.getByRole('button', { name: 'Save automatic solving' }).click();
-  await expect(page.getByRole('alert')).toContainText('1 to 90 days');
+  // The browser says the bounds, and nothing is sent.
+  expect(await days.evaluate((input: HTMLInputElement) => input.validity.rangeOverflow)).toBe(true);
+  expect((await read()).autoSolveDays).toBeNull();
   await days.fill('14');
   await page.getByRole('button', { name: 'Save automatic solving' }).click();
   await expect(page.getByText('Automatic solving is saved.')).toBeVisible();
@@ -129,8 +135,15 @@ test('the general settings are saved, bounds are said, and deletion takes the ex
   await expect(page.getByTestId('activity-row').first()).toContainText('retention from 6 months to without limit');
 
   await page.getByRole('tab', { name: 'General' }).click();
+  // Nothing is deleted before what goes with it could be said.
+  await page.route('**/deletion-impact', (route) => route.abort());
   await page.getByRole('button', { name: 'Delete', exact: true }).click();
   const dialog = page.getByRole('dialog');
+  await dialog.getByLabel(/to confirm/).fill('Mobile support');
+  await expect(dialog.getByRole('button', { name: 'Delete', exact: true })).toBeDisabled();
+  await page.unroute('**/deletion-impact');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await page.getByRole('button', { name: 'Delete', exact: true }).click();
   await expect(dialog).toContainText('This deletes 1 conversation');
   await expect(dialog).toContainText('1 waits for your team');
   await expect(dialog.getByRole('link', { name: 'as JSON' })).toHaveAttribute('href', `${s.base}/export?view=all&format=json`);
@@ -239,6 +252,8 @@ test('a block is listed and lifted, and an erased person is called one', async (
   await erased.getByRole('button', { name: 'Lift' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Lift the block' }).click();
   await expect(page.getByText('Nobody is blocked')).toBeVisible();
+  // The button went with its row: the keyboard goes on from the panel.
+  await expect(page.getByText('can no longer write from your app')).toBeFocused();
 });
 
 test('Slack is told what the team chooses, at two levels of content', async ({ page, request }) => {
@@ -247,6 +262,7 @@ test('Slack is told what the team chooses, at two levels of content', async ({ p
   await page.goto(settings(s, 'notifications'));
   await expect(page.getByRole('radio')).toHaveCount(2);
   await expect(page.getByText('email address', { exact: false })).toHaveCount(0);
+  await expect(page.getByText('the account name of whoever it is assigned to')).toBeVisible();
   for (const kind of ['A new conversation', 'A new message', 'A conversation is assigned', 'Conversations lose their assignee', 'Proposed replies wait', 'Conversations are held']) await expect(page.getByRole('switch', { name: kind })).toBeChecked();
   await page.getByRole('switch', { name: 'A new message' }).click();
   await expect(page.getByRole('switch', { name: 'A new message' })).not.toBeChecked();
@@ -268,7 +284,8 @@ test('a Viewer reads the settings and changes none; a Creator changes what is th
     await expect(page.getByLabel('Name', { exact: true })).toBeEnabled({ enabled: canEdit });
     await expect(page.getByLabel('Name people see')).toBeDisabled();
     for (const name of ['Refuse whoever has no user token', 'Solve them after some days', 'Delete old conversations']) await expect(page.getByRole('switch', { name })).toBeDisabled();
-    await expect(page.getByText('Only an Admin can change')).toBeVisible();
+    await expect(page.getByText(canEdit ? 'You can rename it. Only an Admin can change the rest.' : 'Only an Admin can change these settings.')).toBeVisible();
+    await expect(page.getByRole('tab', { name: 'Notifications' })).toHaveCount(canEdit ? 1 : 0);
     await expect(page.getByRole('button', { name: 'Delete', exact: true })).toHaveCount(0);
 
     await page.goto(settings(s, 'replies'));
@@ -289,6 +306,81 @@ test('a Viewer reads the settings and changes none; a Creator changes what is th
     await expect(page.getByText('managed by a project Admin')).toBeVisible();
     expect(refused.filter((one) => !one.endsWith('/credentials') && !one.startsWith('GET /v1/projects/'))).toEqual([]);
     await page.context().close();
+  }
+});
+
+test('an Admin of the support database alone goes back to the projects once it is deleted', async ({ request, browser }) => {
+  const s = await seed(request, 'alone');
+  const page = await memberPage(browser, request, s, 'admin');
+  await page.goto(settings(s, 'general'));
+  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  await page.getByRole('dialog').getByLabel(/to confirm/).fill('Mobile support');
+  await page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(page).toHaveURL(`${E2E.baseUrl}/`);
+  await page.context().close();
+});
+
+test('a saved reply keeps what a colleague wrote meanwhile', async ({ page, request }) => {
+  const s = await seed(request, 'colleague');
+  const reply = (await (await request.post(`${s.base}/saved-replies`, { data: { name: 'Refund', shortcut: 'refund', texts: { en: 'Old', fr: 'Ancien' } } })).json()).id as string;
+  await signIn(page);
+  await page.goto(`${settings(s, 'replies')}&open=${reply}`);
+  await expect(page.getByLabel('Text in English')).toHaveValue('Old');
+  await page.getByRole('tab', { name: 'Channels' }).click();
+  await request.patch(`${s.base}/saved-replies/${reply}`, { data: { texts: { en: 'New', fr: 'Ancien' } } });
+  // Past the five seconds a read is trusted for: the page opens on the old text, and reads again.
+  await page.waitForTimeout(5_500);
+  await page.goBack();
+  await expect(page.getByLabel('Text in English')).toHaveValue('New');
+  await page.getByLabel('Text in French').fill('Nouveau');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByRole('row').filter({ hasText: 'Refund' })).toBeVisible();
+  expect((await (await request.get(`${s.base}/saved-replies`)).json()).savedReplies[0].texts).toEqual({ en: 'New', fr: 'Nouveau' });
+
+  // Written while the reply is open: only the language that is changed here is replaced.
+  await page.getByRole('link', { name: 'Refund' }).click();
+  await page.getByLabel('Text in French').fill('Encore');
+  await request.patch(`${s.base}/saved-replies/${reply}`, { data: { name: 'Refunds', texts: { en: 'Newer', fr: 'Nouveau' } } });
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByRole('row').filter({ hasText: 'Refunds' })).toBeVisible();
+  expect((await (await request.get(`${s.base}/saved-replies`)).json()).savedReplies[0].texts).toEqual({ en: 'Newer', fr: 'Encore' });
+});
+
+test('a message shows in the inbox by itself', async ({ page, request, browser }) => {
+  const s = await seed(request, 'live');
+  await signIn(page);
+  await page.goto(`/support-databases/${s.databaseId}?tab=inbox`);
+  await expect(page.getByText('Nobody has written yet')).toBeVisible();
+  const { id } = await write(browser, s, 'Is anybody there?');
+  await expect(page.getByRole('row').filter({ hasText: 'Is anybody there?' })).toBeVisible({ timeout: 8_000 });
+  await page.getByRole('link', { name: 'Is anybody there?' }).click();
+  await request.post(`${s.base}/conversations/${id}/notes`, { data: { markdown: 'I take it.' } });
+  await expect(page.getByText('I take it.')).toBeVisible({ timeout: 8_000 });
+});
+
+test('a switch that is on, and code beside its copy button, can be read', async ({ page, request }) => {
+  const s = await seed(request, 'parts');
+  await signIn(page);
+  await page.evaluate(() => localStorage.setItem('inlet-theme', 'dark'));
+  await page.goto(settings(s, 'notifications'));
+  const parts = page.getByRole('switch', { name: 'A new message' });
+  await expect(parts).toBeChecked();
+  const [track, thumb] = await parts.evaluate((root) => {
+    const canvas = document.createElement('canvas').getContext('2d')!;
+    return [root, root.firstElementChild!].map((part) => {
+      canvas.fillStyle = getComputedStyle(part).backgroundColor;
+      canvas.fillRect(0, 0, 1, 1);
+      const [r, g, b] = [...canvas.getImageData(0, 0, 1, 1).data].map((value) => (value / 255 <= 0.04045 ? value / 255 / 12.92 : ((value / 255 + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+    });
+  });
+  expect((Math.max(track!, thumb!) + 0.05) / (Math.min(track!, thumb!) + 0.05)).toBeGreaterThan(3);
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(`/support-databases/${s.databaseId}?tab=channels`);
+    const code = (await page.getByTestId('support-snippet-Browser').boundingBox())!;
+    const copy = (await page.getByRole('button', { name: 'Copy the Browser snippet' }).boundingBox())!;
+    expect(code.x + code.width).toBeLessThanOrEqual(copy.x);
   }
 });
 
@@ -335,6 +427,11 @@ test('a project Admin ends every user token', async ({ page, request }) => {
   await page.goto(`/projects/${s.projectId}?tab=keys`);
   await page.getByRole('button', { name: 'End all tokens' }).click();
   await expect(page.getByRole('dialog')).toContainText('stops working at once');
+  // What fails is said in the dialog, which stays.
+  await page.route('**/user-tokens/revoke', (route) => route.fulfill({ status: 500, json: { error: { code: 'internal_error', message: 'Something went wrong.' } } }));
+  await page.getByRole('dialog').getByRole('button', { name: 'End all tokens' }).click();
+  await expect(page.getByRole('dialog').getByRole('alert')).toHaveText('Something went wrong.');
+  await page.unroute('**/user-tokens/revoke');
   await page.getByRole('dialog').getByRole('button', { name: 'End all tokens' }).click();
   await expect(page.getByText('Every user token has ended.')).toBeVisible();
   expect((await asAna()).status()).toBe(401);

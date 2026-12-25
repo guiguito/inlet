@@ -18,6 +18,7 @@ import { ConfirmDialog } from '@/components/confirm-dialog';
 import { CopyField } from '@/components/copy-field';
 import { EmptyState } from '@/components/empty-state';
 import { ErasePanel } from '@/components/erase-panel';
+import { Problem } from '@/components/page-parts';
 import { SupportWaiting } from '@/components/support/waiting';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -399,7 +400,6 @@ function UserTokensCard({ projectId }: { projectId: string }) {
       setEnding(false);
       toast.success('Every user token has ended.');
     },
-    onError: (error) => toast.error(error instanceof ApiError ? error.message : 'The tokens could not be ended.'),
   });
   return (
     <div className="settings">
@@ -417,7 +417,7 @@ function UserTokensCard({ projectId }: { projectId: string }) {
           </Button>
           <ConfirmDialog
             open={ending}
-            onOpenChange={setEnding}
+            onOpenChange={(open) => (end.reset(), setEnding(open))}
             title="End all user tokens?"
             confirmLabel="End all tokens"
             pendingLabel="Ending"
@@ -430,7 +430,9 @@ function UserTokensCard({ projectId }: { projectId: string }) {
                 <p>If a secret key has leaked, revoke it first: whoever holds it can obtain new tokens.</p>
               </>
             }
-          />
+          >
+            <Problem>{end.error ? (end.error instanceof ApiError ? end.error.message : 'The tokens could not be ended. Try again.') : null}</Problem>
+          </ConfirmDialog>
         </CardContent>
       </Card>
     </div>

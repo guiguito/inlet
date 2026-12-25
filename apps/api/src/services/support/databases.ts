@@ -96,10 +96,10 @@ export async function updateSupportDatabase(ctx: AppContext, databaseId: string,
     }
     const bounds = supportRetentionBounds(limits);
     if (typeof set.retentionMonths === 'number' && (set.retentionMonths < bounds.min || set.retentionMonths > bounds.max)) {
-      throw invalidField('retentionMonths', `Conversations are kept from ${bounds.min} to ${bounds.max} months on this deployment, or without limit (null).`);
+      throw invalidField('retentionMonths', `Conversations are kept from ${bounds.min} to ${bounds.max} months on this deployment.`);
     }
     if (typeof set.autoSolveDays === 'number' && (set.autoSolveDays < AUTO_SOLVE_DAYS.min || set.autoSolveDays > AUTO_SOLVE_DAYS.max)) {
-      throw invalidField('autoSolveDays', `A waiting conversation is solved by itself after ${AUTO_SOLVE_DAYS.min} to ${AUTO_SOLVE_DAYS.max} days, or never (null).`);
+      throw invalidField('autoSolveDays', `A waiting conversation is solved by itself after ${AUTO_SOLVE_DAYS.min} to ${AUTO_SOLVE_DAYS.max} days.`);
     }
 
     const values = VALUES.filter((field) => set[field] !== undefined);
