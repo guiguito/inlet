@@ -17,8 +17,10 @@ import {
   configActivity,
   configDatabases,
   configVersions,
+  emailActivity,
   emailDatabases,
   emailIncidents,
+  emailSendings,
   formVersions,
   notificationDeliveries,
   crashGroups,
@@ -33,7 +35,8 @@ import { submissionUrl } from './export.js';
 import { buildCrashSlackMessage, buildSlackMessage, type SlackMessage } from './slack-message.js';
 import { buildAnalyticsSlackMessage, type IncidentFigures } from './analytics-slack-message.js';
 import { buildConfigSlackMessage } from './config-slack-message.js';
-import { buildEmailSlackMessage } from './email-slack-message.js';
+import { countsOf } from './email/reports.js';
+import { buildEmailSlackMessage, buildSendingEndedMessage } from './email-slack-message.js';
 
 /**
  * Slack notifications (FR-155 to FR-172).
@@ -357,7 +360,7 @@ export async function runNotificationBatch(
         limit ${BATCH_SIZE}
         for update skip locked
      )
-    returning id, kind, submission_id, crash_group_id, analytics_incident_id, email_incident_id, analytics_resolution as resolution, config_activity_id, feedback_database_id, attempts
+    returning id, kind, submission_id, crash_group_id, analytics_incident_id, email_incident_id, email_activity_id, analytics_resolution as resolution, config_activity_id, feedback_database_id, attempts
   `);
 
   // `returning` promises no order, and an incident is announced before its end.
@@ -388,6 +391,7 @@ type DeliveryClaim = {
   crash_group_id: string | null;
   analytics_incident_id: number | null;
   email_incident_id: string | null;
+  email_activity_id: number | null;
   resolution: boolean;
   config_activity_id: number | null;
   feedback_database_id: string;
@@ -480,6 +484,7 @@ async function render(
   if (claim.kind === 'analytics_data_health') return renderAnalytics(ctx, claim);
   if (claim.kind === 'config_published' || claim.kind === 'config_rolled_back' || claim.kind === 'config_unpublished') return renderConfig(ctx, claim);
   if (claim.email_incident_id !== null) return renderEmail(ctx, claim.kind as EmailNotificationKind, claim.email_incident_id, claim.resolution);
+  if (claim.email_activity_id !== null) return renderSendingEnd(ctx, claim.kind as EmailNotificationKind, claim.email_activity_id);
   if (!claim.submission_id) return 'nothing';
   const rows = await ctx.db
     .select({
@@ -662,7 +667,7 @@ async function renderConfig(ctx: AppContext, claim: DeliveryClaim): Promise<'not
 /** Email EM-121 to EM-123: from the incident as it stands. A kind switched off since is not sent, as when all are. */
 async function renderEmail(ctx: AppContext, kind: EmailNotificationKind, incidentId: string, resolution: boolean): Promise<'nothing' | { url: string; message: SlackMessage }> {
   const [found] = await ctx.db
-    .select({ incident: emailIncidents, settings: slackNotifications, databaseName: emailDatabases.name, keyLabel: projectCredentials.label, endedBy: users.displayName })
+    .select({ incident: emailIncidents, settings: slackNotifications, databaseName: emailDatabases.name, keyLabel: projectCredentials.label, endedBy: users.displayName, openedBy: sql<string | null>`(select display_name from users where id = ${emailIncidents.figures} ->> 'openedBy')` })
     .from(emailIncidents)
     .innerJoin(emailDatabases, eq(emailDatabases.id, emailIncidents.emailDatabaseId))
     .innerJoin(slackNotifications, eq(slackNotifications.feedbackDatabaseId, emailIncidents.emailDatabaseId))
@@ -670,11 +675,27 @@ async function renderEmail(ctx: AppContext, kind: EmailNotificationKind, inciden
     .leftJoin(users, sql`${users.id} = ${emailIncidents.figures} ->> 'endedBy'`)
     .where(eq(emailIncidents.id, incidentId));
   if (!found || !found.settings.enabled || !found.settings.webhookUrl || found.settings.mutedKinds.includes(kind)) return 'nothing';
-  const { incident, settings, databaseName, keyLabel, endedBy } = found;
+  const { incident, settings, databaseName, keyLabel, endedBy, openedBy } = found;
   return {
     url: settings.webhookUrl!,
-    message: buildEmailSlackMessage(kind, { databaseName, databaseUrl: `${ctx.env.INLET_PUBLIC_URL.replace(/\/$/, '')}/email-databases/${incident.emailDatabaseId}`, incident, resolution, keyLabel, endedBy, settings }),
+    message: buildEmailSlackMessage(kind, { databaseName, databaseUrl: emailUrl(ctx, incident.emailDatabaseId), incident, resolution, keyLabel, endedBy, openedBy, settings }),
   };
+}
+const emailUrl = (ctx: AppContext, databaseId: string): string => `${ctx.env.INLET_PUBLIC_URL.replace(/\/$/, '')}/email-databases/${databaseId}`;
+
+/** Of an issue or a campaign that is over, from the entry that says so. One deleted since is not told. */
+async function renderSendingEnd(ctx: AppContext, kind: EmailNotificationKind, activityId: number): Promise<'nothing' | { url: string; message: SlackMessage }> {
+  const [found] = await ctx.db
+    .select({ sending: emailSendings, settings: slackNotifications, databaseName: emailDatabases.name })
+    .from(emailActivity)
+    .innerJoin(emailSendings, eq(emailSendings.id, emailActivity.subjectId))
+    .innerJoin(emailDatabases, eq(emailDatabases.id, emailActivity.emailDatabaseId))
+    .innerJoin(slackNotifications, eq(slackNotifications.feedbackDatabaseId, emailActivity.emailDatabaseId))
+    .where(eq(emailActivity.id, activityId));
+  if (!found || !found.settings.enabled || !found.settings.webhookUrl || found.settings.mutedKinds.includes(kind)) return 'nothing';
+  const { sending, settings, databaseName } = found;
+  const { bouncedHard, bouncedSoft, bouncedSuppressed, ...end } = await countsOf(ctx.db, sending);
+  return { url: settings.webhookUrl!, message: buildSendingEndedMessage(kind, { databaseName, databaseUrl: emailUrl(ctx, sending.emailDatabaseId), settings, sending, end: { ...end, state: sending.state, bounced: bouncedHard + bouncedSoft + bouncedSuppressed } }) };
 }
 
 /** How the submission arrived, for the metadata line. Never respondent-authored. */
@@ -817,7 +838,7 @@ function emailTestMessage(ctx: AppContext, databaseId: string, databaseName: str
   const name = escapeSlackText(databaseName);
   const heading = settings.messageTitle?.trim() || `Test message from Inlet · ${name}`;
   const url = `${ctx.env.INLET_PUBLIC_URL.replace(/\/$/, '')}/email-databases/${databaseId}`;
-  const text = `*${heading}*\n${name}: messages arrive here when a mail connection, a domain or a webhook needs attention, or a key nears its daily limit. Never for one message or one contact.\n<${url}|Open in Inlet>`;
+  const text = `*${heading}*\n${name}: messages arrive here when an issue or a campaign is sent, paused, held or fails, when a mail connection, a domain or a webhook needs attention, or when a key nears its daily limit. Never for one message or one contact.\n<${url}|Open in Inlet>`;
   return {
     text: heading,
     blocks: [{ type: 'section', text: { type: 'mrkdwn', text } }],

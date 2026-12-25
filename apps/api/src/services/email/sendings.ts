@@ -15,6 +15,7 @@ import { goalOf } from './goals.js';
 import { assertPage, freeSlug, issuePagesOf, type IssuePage } from './issue-pages.js';
 import { sumCounters } from './reports.js';
 import { guardLimitsOf } from './reputation.js';
+import { settleSending } from './notices.js';
 import { clearDraw, findSending, freezingOfSending, hasLeft, listNames, moveSending, startedByKey, stateConflict, withNewsletter, wordOf, writtenOf, type SendingRow } from './sending-states.js';
 import { guardOf, newsOf, strictest } from './sending-guard.js';
 import { assertMaySend } from './sending-to-many.js';
@@ -332,6 +333,7 @@ export async function deleteSending(ctx: AppContext, database: EmailDatabaseRow,
     const following = family.length === 0 ? [] : await tx.select().from(emailSendings).where(inArray(emailSendings.id, family)).orderBy(emailSendings.id).for('no key update');
     const open = following.filter(({ state, finishedAt }) => state !== 'draft' && finishedAt === null).length;
     if (open > 0) throw apiError('sending_state_conflict', `${open} of the ${family.length} follow-ups of this ${wordOf(row)} ${open === 1 ? 'is' : 'are'} not over. They are deleted with it: stop or unschedule what is under way first.`);
+    for (const one of [id, ...family]) await settleSending(tx, { databaseId: database.id, sendingId: one });
     await tx.delete(emailSendings).where(inArray(emailSendings.id, [id, ...family]));
     return family.length;
   });

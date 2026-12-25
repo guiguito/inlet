@@ -74,7 +74,7 @@ const overviewSchema = z.object({
   contacts: z.object({ total: n, added: n.describe('Created in the range and still there.'), lists: z.array(z.object({ id: z.string(), name: z.string(), subscribed: n.describe('Now.'), ...moved, before: z.object(moved) })) }),
   reputation: reputationSchema.describe('EM-270, over the last 30 days whatever the range.'),
   attention: z
-    .array(z.object({ about: z.enum(['hold', 'connection', 'domain', 'link_domain', 'events_missing', 'guard', 'key_ceiling', 'automatic_held', 'webhook']), subjectId: z.string(), name: z.string().nullable(), message: z.string(), since: z.date().nullable() }))
+    .array(z.object({ about: z.enum(['hold', 'connection', 'domain', 'link_domain', 'events_missing', 'guard', 'key_ceiling', 'automatic_held', 'webhook', 'sending']), subjectId: z.string(), name: z.string().nullable(), message: z.string(), since: z.date().nullable() }))
     .describe('What needs a person: an ID to open, and what is wrong.'),
   onTestConnection: z.array(z.enum(emailStreamEnum.enumValues)).describe('EM-202: the streams that deliver nothing, since they leave through the test connection. None of their messages is counted above.'),
 });

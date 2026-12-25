@@ -6,12 +6,13 @@ import { listAssignments } from './connections.js';
 import { isHeld } from './hold.js';
 import { readLists } from './lists.js';
 import { isSimulated } from './provider-clients.js';
+import { sendingAttention } from '../email-slack-message.js';
 import { ratesOf, sumCounters, trackedIn, trackedOf, within } from './reports.js';
 import { readIncidents, readReputation } from './reputation.js';
 
 /** The Overview (EM-104). Release 11 adds the sendings in progress, scheduled and last. The test connection is in none of it (EM-202). */
 
-export type Attention = { about: 'hold' | 'connection' | 'domain' | 'link_domain' | 'events_missing' | 'guard' | 'key_ceiling' | 'automatic_held' | 'webhook'; subjectId: string; name: string | null; message: string; since: Date | null };
+export type Attention = { about: 'hold' | 'connection' | 'domain' | 'link_domain' | 'events_missing' | 'guard' | 'key_ceiling' | 'automatic_held' | 'webhook' | 'sending'; subjectId: string; name: string | null; message: string; since: Date | null };
 
 /** What a person should look at: connections and domains as they stand, and the conditions that are open beside them. */
 async function readAttention(ctx: AppContext, database: EmailDatabaseRow): Promise<Attention[]> {
@@ -42,6 +43,7 @@ async function readAttention(ctx: AppContext, database: EmailDatabaseRow): Promi
         case 'key_ceiling': return say(kind, null, `An API key reached ${Number(figures.reached).toLocaleString('en-US')} of the ${Number(figures.ceiling).toLocaleString('en-US')} different people it may write to in a day.`);
         case 'automatic_held': return say(kind, null, 'Automatic messages that API keys caused wait for somebody to send them or drop them.');
         case 'webhook': return say(kind, text(figures.webhook), 'It failed for three days and is sent nothing more. Correct it, then resume it.');
+        case 'sending_paused': case 'sending_held': return say('sending', text(figures.sending), sendingAttention(kind, figures));
         // The others are told of the domains above. Here, one that works and whose mail a few receivers refused, and the host of the links (EM-246), which is no sending domain.
         case 'domain': return figures.about === 'authentication' || figures.about === 'link_domain' ? [{ about: figures.about === 'link_domain' ? 'link_domain' : 'domain', subjectId: id, name: text(figures.domain), message: text(figures.message) ?? '', since: openedAt }] : [];
         default: return [];
