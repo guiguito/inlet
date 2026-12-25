@@ -20,7 +20,7 @@ const SILENT_AFTER_MS = 2 * 3_600_000;
 export const strictest = (limits: GuardLimits, own: SendingDraft['guard'] | undefined): GuardLimits => ({ bouncePercent: Math.min(own?.bouncePercent ?? Infinity, limits.bouncePercent), complaintPercent: Math.min(own?.complaintPercent ?? Infinity, limits.complaintPercent) });
 
 type Judged = Pick<SendingRow, 'id' | 'emailDatabaseId' | 'guardSince' | 'version'>;
-type Account = { accepted: number; delivered: number; bouncedHard: number; complained: number; /** Delivered, bounced, or given up by the provider: something was heard. */ heard: number };
+type Account = { accepted: number; delivered: number; bouncedHard: number; complained: number; /** Delivered, bounced, or given up by the provider: something was heard. */ heard: number; /** When the last one was accepted, in milliseconds. */ lastAt: number | null };
 
 const totalsOf = async (db: Db, { id, emailDatabaseId }: Judged) => (await sumCounters(db, sql`c.email_database_id = ${emailDatabaseId} and c.sending_id = ${id} and c.dimension = 'total'`))[0]!;
 
@@ -34,42 +34,58 @@ const accepted = ({ id, guardSince }: Judged): SQL => sql`m.sending_id = ${id} a
  * ponytail: a tenth of a second for a hundred thousand messages, once a second at most, while the news of a wave that is due keeps coming.
  */
 const counted = new Lru<string, { moved: string; account: Account }>(500);
-async function accountOf(db: Db, sending: Judged, what: 'guard' | 'news', moved: string): Promise<Account> {
+async function accountOf(db: Db, sending: Judged, what: 'guard' | 'news', moved: string, fresh = false): Promise<Account> {
   const key = `${what} ${sending.id} ${sending.guardSince?.getTime() ?? ''}`;
   const known = counted.get(key);
-  if (known?.moved === moved) return known.account;
+  if (known?.moved === moved && !fresh) return known.account;
   const { rows: [account] } = await db.execute<Account>(sql`
     select count(*)::float8 as accepted, count(m.delivered_at)::float8 as delivered, count(*) filter (where ${BOUNCED})::float8 as "bouncedHard", count(m.complained_at)::float8 as complained,
-      count(*) filter (where m.delivered_at is not null or m.bounced_at is not null or m.state = 'failed')::float8 as heard from email_messages m where ${accepted(sending)}`);
+      count(*) filter (where m.delivered_at is not null or m.bounced_at is not null or m.state = 'failed')::float8 as heard,
+      extract(epoch from max(greatest(m.accepted_at, m.last_attempt_at)))::float8 * 1000 as "lastAt" from email_messages m where ${accepted(sending)}`);
   counted.set(key, { moved, account: account! });
   return account!;
 }
 
-/** What the guard finds now: by the counters or, once somebody resumed, by the messages accepted since. */
-export async function guardOf(db: Db, database: EmailDatabaseRow, sending: Judged): Promise<GuardVerdict> {
+/** What the guard finds now: by the counters or, once somebody resumed, by the messages accepted since. `fresh` for a page, which shows what cannot pass a limit too. */
+export async function guardOf(db: Db, database: EmailDatabaseRow, sending: Judged, fresh = false): Promise<GuardVerdict> {
   const limits = strictest(guardLimitsOf(database), sending.version?.guard);
   const totals = await totalsOf(db, sending);
   // Only another bounce, another complaint or another limit can pass one: what is accepted or delivered lowers both shares.
-  return judgeGuard(sending.guardSince === null ? totals : await accountOf(db, sending, 'guard', `${totals.bouncedHard} ${totals.complained} ${limits.bouncePercent} ${limits.complaintPercent}`), limits);
+  return judgeGuard(sending.guardSince === null ? totals : await accountOf(db, sending, 'guard', `${totals.bouncedHard} ${totals.complained} ${limits.bouncePercent} ${limits.complaintPercent}`, fresh), limits);
 }
 
 export const crossed = ({ bounces, complaints }: GuardVerdict): boolean => bounces.crossed || complaints.crossed;
 
+type News = { accepted: number; silent: number; lastAt: number | null };
 /** EM-262: how many of the messages accepted, since a person resumed or confirmed it, nothing was heard of. */
-export async function newsOf(db: Db, sending: Judged): Promise<{ accepted: number; silent: number }> {
+export async function newsOf(db: Db, sending: Judged): Promise<News> {
   const { accepted: taken, delivered, bouncedHard, bouncedSoft, bouncedSuppressed, failed, attempted } = await totalsOf(db, sending);
   const account = await accountOf(db, sending, 'news', [taken, delivered, bouncedHard, bouncedSoft, bouncedSuppressed, failed, attempted].join(' '));
-  return { accepted: account.accepted, silent: account.accepted - account.heard };
+  return { accepted: account.accepted, silent: account.accepted - account.heard, lastAt: account.lastAt };
+}
+
+/** Of those attempted since then too, what the provider refused, and what nobody knows of. */
+async function notAccepted(db: Db, { id, guardSince }: Judged): Promise<{ failed: number; unknown: number }> {
+  const { rows } = await db.execute<{ failed: number; unknown: number }>(sql`
+    select count(*) filter (where state = 'failed')::int as failed, count(*) filter (where state = 'unknown')::int as unknown from email_messages
+    where sending_id = ${id} and state in ('failed', 'unknown')${guardSince === null ? sql`` : sql` and coalesce(last_attempt_at, state_at) >= ${guardSince.toISOString()}::timestamptz`}`);
+  return rows[0]!;
 }
 
 /**
- * EM-262: whether a plan may go on by itself, once its last wave was handed over at `since`. `silent`: two hours later too few were heard of, and a guard
- * that hears nothing has not found nothing.
+ * EM-262: whether a plan may go on by itself, once its last wave was handed over at `since`. A guard that hears nothing has not found nothing. `silent`: two
+ * hours after the last message was accepted, too few were heard of. `refused`: none was accepted, and some should have been; where everybody
+ * was skipped there is nothing to hear, and it goes on.
  */
-export async function mayContinue(db: Db, sending: Judged, since: Date, now = new Date()): Promise<{ verdict: 'yes' | 'wait' | 'silent'; accepted: number; silent: number }> {
-  const news = await newsOf(db, sending);
+export async function mayContinue(db: Db, sending: Judged, since: Date, now = new Date()): Promise<{ verdict: 'yes' | 'wait' | 'silent' | 'refused'; accepted: number; silent: number; failed: number; unknown: number }> {
+  const { lastAt, ...news } = await newsOf(db, sending);
+  if (news.accepted === 0) {
+    const lost = await notAccepted(db, sending);
+    return { ...news, ...lost, verdict: lost.failed + lost.unknown > 0 ? 'refused' : 'yes' };
+  }
   const heard = news.accepted - news.silent >= news.accepted * HEARD_SHARE;
-  return { ...news, verdict: heard ? 'yes' : now.getTime() - since.getTime() >= SILENT_AFTER_MS ? 'silent' : 'wait' };
+  const from = Math.max(since.getTime(), sending.guardSince?.getTime() ?? 0, lastAt ?? 0);
+  return { ...news, failed: 0, unknown: 0, verdict: heard ? 'yes' : now.getTime() - from >= SILENT_AFTER_MS ? 'silent' : 'wait' };
 }
 
 const NAMED_MOST = 3;

@@ -43,7 +43,7 @@ type Rules = {
 };
 type Changed = { row: SendingRow | null; details?: Record<string, unknown> };
 
-async function act(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, id: string, rules: Rules, change: (tx: Db, sending: SendingRow, recipients: number, seen: SendingRow) => Promise<Changed>): Promise<SendingRow> {
+async function act(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, id: string, rules: Rules, change: (tx: Db, sending: SendingRow, recipients: number) => Promise<Changed>): Promise<SendingRow> {
   const { what: [verb, passive], from, sends, confirms, activity } = rules;
   const seen = await findSending(ctx.db, database.id, id);
   const what = `${verb} this ${wordOf(seen)}`;
@@ -62,7 +62,7 @@ async function act(ctx: AppContext, database: EmailDatabaseRow, principal: Princ
     if (confirms && (['state', 'versionRevision', 'contentVersionId', 'audienceSize'] as const).some((field) => sending[field] !== seen[field])) {
       throw apiError('sending_state_conflict', `Somebody changed this ${wordOf(sending)} meanwhile: it is now ${sending.state === 'draft' ? 'a draft' : sending.state}. Look at it again.`);
     }
-    const { row: moved, details } = await change(tx, sending, recipients, seen);
+    const { row: moved, details } = await change(tx, sending, recipients);
     if (!moved) throw stateConflict(await findSending(tx, database.id, id), passive);
     if (activity) await recordEmailActivity(tx, { databaseId: database.id, kind: activity, principal, subjectId: id, ...(details ? { details } : {}) });
     return moved;
@@ -165,12 +165,15 @@ export async function pause(ctx: AppContext, database: EmailDatabaseRow, princip
   }));
 }
 
-/** EM-229: where it stopped, waves already released included. Its number was confirmed when it started. After the guard's pause, it judges what is accepted from now on (EM-263). */
+/** EM-229: where it stopped, waves already released included. Its number was confirmed when it started. After the guard's pause, it judges what is accepted from now on (EM-263), and a next wave that a person had put on hold stays there: they said nothing of it. */
 export const resume = (ctx: AppContext, database: EmailDatabaseRow, principal: Principal, id: string, { promotesNothing }: { promotesNothing?: boolean | undefined } = {}): Promise<SendingRow> =>
-  act(ctx, database, principal, id, { what: ['resume', 'be resumed'], from: ['paused'], sends: { promotesNothing }, activity: 'sending_resumed' }, async (tx, { pausedBy }) => ({
-    row: await moveSending(tx, id, ['paused'], { state: 'sending', ...(pausedBy === 'guard' ? { guardSince: new Date() } : {}), ...startedBy(principal) }),
-    details: { by: pausedBy },
-  })).then(goesOn(ctx));
+  act(ctx, database, principal, id, { what: ['resume', 'be resumed'], from: ['paused'], sends: { promotesNothing }, activity: 'sending_resumed' }, async (tx, { pausedBy, pausedFigures }) => {
+    const row = await moveSending(tx, id, ['paused'], { state: 'sending', ...(pausedBy === 'guard' ? { guardSince: new Date() } : {}), ...startedBy(principal) });
+    const waveHeld = pausedFigures?.waveHeld === true;
+    return { row: row && waveHeld ? await moveSending(tx, id, ['sending'], WAVE_HELD()) : row, details: { by: pausedBy, ...(waveHeld ? { waveHeld } : {}) } };
+  }).then(goesOn(ctx));
+
+const WAVE_HELD = () => ({ state: 'held', heldReason: 'wave_held', heldAt: new Date(), heldDetails: {} }) as const;
 
 /** EM-229, EM-616: for good. The runner cancels what has not left, a batch after the other; the queue passes over it from now on. */
 export const stop = (ctx: AppContext, database: EmailDatabaseRow, principal: Principal, id: string): Promise<SendingRow> =>
@@ -180,8 +183,8 @@ export type Release = Pick<Confirmed, 'confirmRecipientCount' | 'promotesNothing
   /** One of the two (EM-613). */
   people?: number | undefined;
   percent?: number | undefined;
-  /** The number of the wave they saw coming: another one means that somebody released it first. */
-  wave?: number | undefined;
+  /** The number of the wave they saw coming: another one means that it was released, by somebody else or by the same request sent before. */
+  wave: number;
 };
 
 /**
@@ -189,13 +192,13 @@ export type Release = Pick<Confirmed, 'confirmRecipientCount' | 'promotesNothing
  * heard of the waves before, which its page shows them. One that is held for its next wave alone, or for want of news, goes on with it.
  */
 export const release = (ctx: AppContext, database: EmailDatabaseRow, principal: Principal, id: string, { people, percent, wave, confirmRecipientCount, promotesNothing }: Release): Promise<SendingRow> =>
-  act(ctx, database, principal, id, { what: ['release a wave of', 'release a wave'], from: ['sending', 'held'], sends: { promotesNothing }, activity: null }, async (tx, sending, _, seen) => {
+  act(ctx, database, principal, id, { what: ['release a wave of', 'release a wave'], from: ['sending', 'held'], sends: { promotesNothing }, activity: null }, async (tx, sending) => {
     if (sending.state === 'held' && !goesOnHeld(sending)) throw stateConflict(sending, 'release a wave until it is confirmed');
     if (sending.stagedAt === null) throw stateConflict(sending, 'release a wave yet: its messages are being made. Try again in a moment');
     const next = await nextWave(tx, sending);
     if (next === null) throw stateConflict(sending, 'release a wave: everybody was released');
-    // Who pressed at the same time, or on a page that was not read again, does not release the wave after it.
-    if (sending.releasedPlace !== seen.releasedPlace || (wave !== undefined && wave !== next.number)) throw apiError('sending_state_conflict', `The next wave is now wave ${next.number}: somebody released the one before, or the plan did. Look at it again.`, [{ path: 'wave', code: 'sending_state_conflict', message: String(next.number) }]);
+    // Whoever presses twice, or on a page that was not read again, does not release the wave after it.
+    if (wave !== next.number) throw apiError('sending_state_conflict', `The next wave is now wave ${next.number}: somebody released the one before, or the plan did. Look at it again.`, [{ path: 'wave', code: 'sending_state_conflict', message: String(next.number) }]);
     const size = waveSize(people === undefined ? { percent: percent! } : { people }, receiving(sending), next.left);
     assertRecipientCount(confirmRecipientCount, size);
     const going = await moveSending(tx, id, [sending.state], { state: 'sending', ...(sending.heldReason === 'events_missing' ? { guardSince: new Date() } : {}), ...startedBy(principal) });
@@ -207,7 +210,7 @@ export const release = (ctx: AppContext, database: EmailDatabaseRow, principal: 
 export const hold = (ctx: AppContext, database: EmailDatabaseRow, principal: Principal, id: string): Promise<SendingRow> =>
   act(ctx, database, principal, id, { what: ['hold', 'be held'], from: ['sending'], activity: 'sending_held' }, async (tx, sending) => {
     if (sending.audienceSize !== null && sending.releasedPlace >= sending.audienceSize) throw stateConflict(sending, 'be held: everybody was released. Pause it');
-    return { row: await moveSending(tx, id, ['sending'], { state: 'held', heldReason: 'wave_held', heldAt: new Date(), heldDetails: {} }), details: { reason: 'wave_held' } };
+    return { row: await moveSending(tx, id, ['sending'], WAVE_HELD()), details: { reason: 'wave_held' } };
   });
 
 const goesOn = (ctx: AppContext) => (row: SendingRow): SendingRow => {

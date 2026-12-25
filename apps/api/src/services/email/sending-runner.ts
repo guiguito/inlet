@@ -260,11 +260,13 @@ export class SendingRunner {
   private async guard({ sending, database }: Found): Promise<boolean> {
     const verdict = await guardOf(this.ctx.db, database, sending);
     if (!crossed(verdict)) return false;
-    const figures = await pauseOf(this.ctx.db, sending, verdict);
+    const found = await pauseOf(this.ctx.db, sending, verdict);
     await this.ctx.db.transaction(async (tx) => {
       await lockEmailDatabase(tx, database.id);
       const now = await findSending(tx, database.id, sending.id, true);
       if (!maySend(now) || now.guardSince?.getTime() !== sending.guardSince?.getTime()) return;
+      // Resumed, it goes back to the hold a person had put it on.
+      const figures = now.heldReason === 'wave_held' ? { ...found, waveHeld: true } : found;
       if (goesOnHeld(now)) await moveSending(tx, now.id, ['held'], { state: 'sending' });
       await moveSending(tx, now.id, ['sending'], { state: 'paused', pausedBy: 'guard', pausedFigures: figures });
       await recordEmailActivity(tx, { databaseId: database.id, kind: 'sending_paused', principal: null, subjectId: now.id, details: { by: 'guard', ...figures } });
@@ -274,9 +276,9 @@ export class SendingRunner {
 
   /**
    * EM-262, EM-612: whether the next wave leaves by itself now. The first does as soon as everybody has their message, when it is not for a person to release. The
-   * others wait for their time and for news of those before; without any, the numbers to hold it with.
+   * others wait for their time and for news of those before; without any, or when none of those was accepted, what to hold it with.
    */
-  private async due(db: Db, sending: SendingRow, releasing = false): Promise<{ people: number } | { silent: HeldDetails } | null> {
+  private async due(db: Db, sending: SendingRow, releasing = false): Promise<{ people: number } | { hold: HeldDetails } | null> {
     const next = await nextWave(db, sending, releasing);
     if (next === null || next.release === 'by_hand') return null;
     if (next.number === 1 || next.left === 0) return next;
@@ -285,9 +287,13 @@ export class SendingRunner {
     // Somebody released another since the sending was read.
     if (!last?.at) return null;
     const now = new Date();
-    const { verdict, accepted, silent } = await mayContinue(db, sending, last.at, now);
-    if (verdict === 'silent') return { silent: { accepted, silent, checks: [{ check: 'events', message: `No news of ${silent.toLocaleString('en-US')} of ${accepted.toLocaleString('en-US')} messages. Check that events arrive.` }] } };
-    return verdict === 'yes' && sending.nextWaveAt <= now ? next : null;
+    const { verdict, accepted, silent, failed, unknown } = await mayContinue(db, sending, last.at, now);
+    const told = (n: number) => n.toLocaleString('en-US');
+    if (verdict === 'silent') return { hold: { accepted, silent, checks: [{ check: 'events', message: `No news of ${told(silent)} of ${told(accepted)} messages. Check that events arrive.` }] } };
+    if (verdict === 'wait' || sending.nextWaveAt > now) return null;
+    // Until its time, an event may still tell of those nobody knows of.
+    if (verdict === 'refused') return { hold: { accepted, failed, unknown, checks: [{ check: 'events', message: `None of ${told(failed + unknown)} messages was accepted: ${told(failed)} failed, and nobody knows of ${told(unknown)}. See in the log what the provider answered.` }] } };
+    return next;
   }
 
   /** The next wave, by the plan as it now is. Looked at first without holding anything, since most of the time it is not due, and then again holding the sending. */
@@ -298,7 +304,7 @@ export class SendingRunner {
       const now = await findSending(tx, sending.emailDatabaseId, sending.id, true);
       const due = await this.due(tx, now, true);
       if (due === null) return;
-      if ('silent' in due) await holdSending(tx, now, 'events_missing', due.silent);
+      if ('hold' in due) await holdSending(tx, now, 'events_missing', due.hold);
       else await releaseWave(tx, now, due.people, null);
     });
     return true;

@@ -87,19 +87,21 @@ describe('waves', () => {
 
     it('says what comes next, and when, from the hand-over of the wave before', async () => {
       await people(20);
-      fake.answer = ({ messages }) => (messages[0]!.to.address === 'p1@example.com' ? every(messages, { outcome: 'retry', diagnostic: 'Busy' }) : undefined);
-      const id = await started(20, { plan: { ...plan(95), everyMinutes: 60 } });
-      // Whoever is asked to wait is in the first wave, but for one time in twenty.
-      const [late] = (await messagesOf(h.ctx, c.id)).filter(({ state }) => state === 'queued');
-      if (late) {
-        expect((await c.read(id)).nextWave).toMatchObject({ number: 2, people: 1, release: 'by_itself', at: null });
-        fake.answer = () => undefined;
-        await h.ctx.db.update(emailMessages).set({ notBefore: sql`now()` }).where(eq(emailMessages.id, late.id));
-        forward(20 * MINUTE);
-        await c.leave();
-      }
+      const { id } = await c.write({ plan: { ...plan(95), everyMinutes: 60 } });
+      await c.ok('POST', `/sendings/${id}/send`, { confirmRecipientCount: 20 });
+      await drainSendings(h.ctx);
+      const late = (await messagesOf(h.ctx, c.id)).find(({ place }) => place === 1)!;
+      fake.answer = ({ messages }) => (messages[0]!.to.address === late.address ? every(messages, { outcome: 'retry', diagnostic: 'Busy' }) : undefined);
+      await c.leave();
+      expect((await c.read(id)).nextWave).toMatchObject({ number: 2, people: 1, release: 'by_itself', at: null });
+      fake.answer = () => undefined;
+      await h.ctx.db.update(emailMessages).set({ notBefore: sql`now()` }).where(eq(emailMessages.id, late.id));
+      forward(20 * MINUTE);
+      const before = Date.now();
+      await c.leave();
       const { nextWave, waves } = await c.read(id);
       expect(nextWave).toMatchObject({ number: 2, people: 1 });
+      expect(Date.parse(waves[0].handedOverAt)).toBeGreaterThanOrEqual(before);
       expect(Date.parse(nextWave.at) - Date.parse(waves[0].handedOverAt)).toBe(HOUR);
     });
 
@@ -146,7 +148,7 @@ describe('waves', () => {
     it('everybody left is deleted before their wave: it ends, whoever was to release the next', async () => {
       const ids = await people(10);
       const id = await started(10, { plan: { ...plan(20), release: 'by_hand' } });
-      expect((await c.act(id, 'release', { percent: 20, confirmRecipientCount: 2 })).statusCode).toBe(200);
+      expect((await c.act(id, 'release', { percent: 20, wave: 1, confirmRecipientCount: 2 })).statusCode).toBe(200);
       await c.leave();
       const reached = new Set((await messagesOf(h.ctx, c.id)).filter(({ state }) => state === 'accepted').map(({ contactId }) => contactId));
       for (const contact of ids.filter((one) => !reached.has(one))) await c.ask('DELETE', `/contacts/${contact}`);
@@ -244,13 +246,13 @@ describe('waves', () => {
       await c.leave();
       once(0);
       expect((await c.read(id)).nextWave).toEqual({ number: 1, people: 2, release: 'by_hand', at: null });
-      const answer = await c.act(id, 'release', { percent: 20, confirmRecipientCount: 2 });
+      const answer = await c.act(id, 'release', { percent: 20, wave: 1, confirmRecipientCount: 2 });
       expect(answer.json()).toMatchObject({ waves: [{ number: 1, people: 2, releasedBy: { kind: 'user' } }] });
       await c.leave();
       once(2);
       // It has heard nothing, and a person decides all the same, with the figures.
       expect((await c.read(id)).news).toEqual({ accepted: 2, silent: 2 });
-      expect((await c.act(id, 'release', { people: 5, confirmRecipientCount: 5 })).statusCode).toBe(200);
+      expect((await c.act(id, 'release', { people: 5, wave: 2, confirmRecipientCount: 5 })).statusCode).toBe(200);
       await c.leave();
       once(7);
     });
@@ -262,9 +264,9 @@ describe('waves', () => {
         const answer = await c.act(id, 'release', body);
         expect([errorCode(answer), errorDetails(answer)], JSON.stringify(body)).toMatchObject([code, detail ? [detail] : []]);
       };
-      for (const body of [{}, { confirmRecipientCount: 2 }, { people: 0 }, { percent: 101 }, { percent: 20, people: 2 }]) expect(errorCode(await c.act(id, 'release', body)), JSON.stringify(body)).toBe('validation_failed');
-      await refused({ percent: 20 }, 'recipient_count_mismatch', { path: 'confirmRecipientCount', message: '2' });
-      await refused({ people: 50, confirmRecipientCount: 50 }, 'recipient_count_mismatch', { message: '10' });
+      for (const body of [{ wave: 1 }, { wave: 1, confirmRecipientCount: 2 }, { wave: 1, people: 0 }, { wave: 1, percent: 101 }, { wave: 1, percent: 20, people: 2 }, { people: 2, confirmRecipientCount: 2 }]) expect(errorCode(await c.act(id, 'release', body)), JSON.stringify(body)).toBe('validation_failed');
+      await refused({ wave: 1, percent: 20 }, 'recipient_count_mismatch', { path: 'confirmRecipientCount', message: '2' });
+      await refused({ wave: 1, people: 50, confirmRecipientCount: 50 }, 'recipient_count_mismatch', { message: '10' });
       await c.leave();
       expect(await wavesOf(id)).toEqual([]);
     });
@@ -282,13 +284,13 @@ describe('waves', () => {
       once(5);
     });
 
-    it('somebody releases between what another read and their release: theirs is refused, with no number of the wave given', async () => {
+    it('somebody releases between what another read and their release: theirs is refused, also inside it', async () => {
       await people(20);
       const id = await started(20, { plan: byHand });
       const principal = { kind: 'user', userId: (await h.ctx.db.execute<{ id: string }>(sql`select id from users limit 1`)).rows[0]!.id } as never;
-      const other = interrupted(h.ctx, 1, () => c.ok('POST', `/sendings/${id}/release`, { people: 5, confirmRecipientCount: 5 }));
+      const other = interrupted(h.ctx, 1, () => c.ok('POST', `/sendings/${id}/release`, { people: 5, wave: 1, confirmRecipientCount: 5 }));
       const [database] = await h.ctx.db.select().from(emailDatabases).where(eq(emailDatabases.id, c.id));
-      await expect(release(other.ctx, database!, principal, id, { people: 5, confirmRecipientCount: 5 })).rejects.toMatchObject({ code: 'sending_state_conflict' });
+      await expect(release(other.ctx, database!, principal, id, { people: 5, wave: 1, confirmRecipientCount: 5 })).rejects.toMatchObject({ code: 'sending_state_conflict' });
       await c.leave();
       expect(await wavesOf(id)).toEqual([5]);
     });
@@ -337,7 +339,7 @@ describe('waves', () => {
       await people(10);
       const id = await started(10, { plan: { ...plan(20, 30), everyMinutes: 60 } });
       await c.ok('POST', `/sendings/${id}/hold`);
-      expect((await c.act(id, 'release', { people: 1, confirmRecipientCount: 1 })).json()).toMatchObject({ state: 'sending', held: null });
+      expect((await c.act(id, 'release', { people: 1, wave: 2, confirmRecipientCount: 1 })).json()).toMatchObject({ state: 'sending', held: null });
       await c.leave();
       expect(await wavesOf(id)).toEqual([2, 1]);
       await c.heard(id);
@@ -349,7 +351,7 @@ describe('waves', () => {
     it('releases now what would leave by itself, and the plan counts from there', async () => {
       await people(100);
       const id = await started(100, { plan: plan(10, 20) });
-      await c.act(id, 'release', { percent: 20, confirmRecipientCount: 20 });
+      await c.act(id, 'release', { percent: 20, wave: 2, confirmRecipientCount: 20 });
       await c.leave();
       await c.heard(id);
       forward(4 * HOUR - MINUTE);
@@ -363,7 +365,7 @@ describe('waves', () => {
     it('is refused before it is ready, while it is paused, held for another reason, or with nothing left', async () => {
       await people(4);
       const { id } = await c.write({ plan: byHand });
-      const press = () => c.act(id, 'release', { people: 1, confirmRecipientCount: 1 });
+      const press = () => c.act(id, 'release', { people: 1, wave: 1, confirmRecipientCount: 1 });
       expect(errorCode(await press())).toBe('sending_state_conflict');
       await c.ok('POST', `/sendings/${id}/send`, { confirmRecipientCount: 4 });
       expect(errorCode(await press())).toBe('sending_state_conflict');
@@ -374,14 +376,14 @@ describe('waves', () => {
       await h.ctx.db.update(emailSendings).set({ state: 'held', heldReason: 'key_sending_off', heldAt: new Date() }).where(eq(emailSendings.id, id));
       expect(errorCode(await press())).toBe('sending_state_conflict');
       await h.ctx.db.update(emailSendings).set({ state: 'sending', heldReason: null, heldAt: null }).where(eq(emailSendings.id, id));
-      expect((await c.act(id, 'release', { percent: 100, confirmRecipientCount: 4 })).statusCode).toBe(200);
+      expect((await c.act(id, 'release', { percent: 100, wave: 1, confirmRecipientCount: 4 })).statusCode).toBe(200);
       expect(errorCode(await press())).toBe('sending_state_conflict');
     });
 
     it('a key releases while key sending is on, and holds always (EM-150)', async () => {
       await people(4);
       const id = await started(4, { plan: byHand });
-      const release = () => c.byKey('POST', `/sendings/${id}/release`, { people: 1, confirmRecipientCount: 1 });
+      const release = () => c.byKey('POST', `/sendings/${id}/release`, { people: 1, wave: 1, confirmRecipientCount: 1 });
       expect(errorCode(await release())).toBe('key_sending_disabled');
       expect((await c.byKey('POST', `/sendings/${id}/hold`)).statusCode).toBe(200);
       await c.ok('PATCH', '', { keySending: true });

@@ -531,8 +531,9 @@ Each task appends what the next ones build on.
 - **`handedOver`** sets aside `wait_reason = 'quiet_hours'` (Task 8). The cap skips with `state_reason = 'frequency_cap'` on the message: `capped` reads it there, so those over the cap must be drawn, and skipped at their attempt (Task 8).
 - **`audienceSql` and `countAudience` take `follows`**, the row of the sending or `FOLLOWS_NOBODY`. Any new reader passes the row. `audience.exclude` has `imports` and `domains`: the editor (Task 17) shows them.
 - **A follow-up copies the version**, `test` and `goal` included, and takes the holdout out. **Task 7**: give it the winner's content and no test.
+- **Deleting a sending deletes its follow-ups** (`deleteSending` answers how many, `followUps` of a read says it before): the dialog of Tasks 17 and 18 names the number.
 - **`copyOf` keeps `follows_id` and `follows_what`**, for a duplicate and for "(changes)" too.
 - **Announcing (Task 15)**: the guard pauses in `guard` of the runner, with a `GuardPause` in the columns and in the activity; silence holds in `release`. `sending_retried` is a kind of its own. Slack and `sending.*` can be sourced from these entries.
 - **A restored sending (Task 15)**: a key cannot send again, nor follow up, what is `unknown` with the reason `restored_from_backup` (`assertMayRepeat`).
-- **The interface and MCP always send `wave`** with a release. `news` and `guard` go beside the button, since a release by hand waits for neither.
+- **`/release` requires `wave`**, `nextWave.number` as it was read. Resuming may answer `held`: the guard had paused a sending whose next wave was on hold. `news` and `guard` go beside the button, since a release by hand waits for neither.
 - **Tests**: `c.heard(campaign, {bounced, most})` posts the news of what was accepted. The model test plays releases, holds, plans, retries, follow-ups and news.

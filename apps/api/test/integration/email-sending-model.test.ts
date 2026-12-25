@@ -151,7 +151,8 @@ describe('sendings against a model', () => {
       }],
       [3, async (id) => {
         const size = pick([{ percent: 10 }, { percent: 50 }, { people: 4 }]);
-        if (await confirming(id, (n) => c.act(id, 'release', { ...size, confirmRecipientCount: n }))) done.add('release');
+        const wave = (await c.read(id)).nextWave?.number ?? 1;
+        if (await confirming(id, (n) => c.act(id, 'release', { ...size, wave, confirmRecipientCount: n }))) done.add('release');
       }],
       [2, async (id) => void ((await told(c.act(id, 'hold'))) && done.add('hold'))],
       [3, async (id) => {
@@ -224,7 +225,8 @@ describe('sendings against a model', () => {
         for (const { id, state } of await states()) {
           if (state === 'paused') await told(c.act(id, 'resume'));
           // What is for a person to release.
-          if (state === 'sending') await confirming(id, (count) => c.act(id, 'release', { percent: 100, confirmRecipientCount: count }));
+          const wave = (await c.read(id)).nextWave?.number ?? 1;
+          if (state === 'sending') await confirming(id, (count) => c.act(id, 'release', { percent: 100, wave, confirmRecipientCount: count }));
           if (state === 'held' && !(await confirming(id, (count) => c.act(id, 'confirm', { confirmRecipientCount: count })))) await told(c.ask('DELETE', `/sendings/${id}/schedule`));
         }
         await drainSendings(h.ctx);

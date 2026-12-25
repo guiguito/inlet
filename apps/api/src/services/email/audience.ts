@@ -36,9 +36,9 @@ async function listNamed(db: Db, databaseId: string, listId: string, path: strin
   return list.id;
 }
 
-/** EM-218: the sending that a follow-up takes its audience from, and whom of it. Both null for any other. */
-export type Follows = Pick<typeof emailSendings.$inferSelect, 'followsId' | 'followsWhat'>;
-export const FOLLOWS_NOBODY: Follows = { followsId: null, followsWhat: null };
+/** EM-218: a sending, with the one that it takes its audience from when it follows one, and whom of it. */
+export type Follows = Pick<typeof emailSendings.$inferSelect, 'id' | 'followsId' | 'followsWhat'>;
+export const FOLLOWS_NOBODY: Follows = { id: '', followsId: null, followsWhat: null };
 
 /** A sending and those it follows, the nearest first. */
 async function ancestry(db: Db, databaseId: string, id: string): Promise<string[]> {
@@ -51,15 +51,15 @@ async function ancestry(db: Db, databaseId: string, id: string): Promise<string[
 }
 
 /**
- * EM-218: those a sending left, by the message each has or has not of it. Never whom it reached, nor whom one that it follows did; nor anybody drawn for another follow-up of
- * the same first one, whatever became of their message: that is for a follow-up of that one. So two of one kind share nobody. When what it
- * follows is gone nobody can be told apart, and it is refused.
+ * EM-218: those a sending left, by the message each has or has not of it. Never whom one that it follows reached; nor anybody drawn for another follow-up of
+ * the same first one, whatever became of their message: that is for a follow-up of that one. So two of one kind share nobody. `own` is the sending
+ * asked about, which may be drawn already. When what it follows is gone nobody can be told apart, and it is refused.
  */
-async function leftBySql(db: Db, databaseId: string, followsId: string, what: NonNullable<Follows['followsWhat']>): Promise<SQL> {
+async function leftBySql(db: Db, databaseId: string, own: string, followsId: string, what: NonNullable<Follows['followsWhat']>): Promise<SQL> {
   const [first] = await db.select().from(emailSendings).where(and(eq(emailSendings.id, followsId), eq(emailSendings.emailDatabaseId, databaseId)));
   if (!first || first.startedAt === null || first.audienceSize === null) throw refused('not_found', 'followsId', 'The issue or campaign that this one follows does not exist any more, so nobody can tell whom it left.');
   const above = await ancestry(db, databaseId, followsId);
-  const others = (await withFollowUps(db, databaseId, [above.at(-1)!])).filter((id) => !above.includes(id));
+  const others = (await withFollowUps(db, databaseId, [above.at(-1)!])).filter((id) => id !== own && !above.includes(id));
   const drawn = (ids: readonly string[], more = sql``) => sql`exists (select 1 from email_audience a where a.contact_id = ${emailContacts.id} and a.sending_id = any(${sql.param([...ids])}::text[])${more})`;
   const message = (is: SQL) => sql`exists (select 1 from email_messages m where m.sending_id = ${followsId} and m.contact_id = ${emailContacts.id} and m.sending_kind in ('issue', 'campaign') and ${is})`;
   const since = sql`${first.startedAt.toISOString()}::timestamptz`;
@@ -70,13 +70,13 @@ async function leftBySql(db: Db, databaseId: string, followsId: string, what: No
     not_released: () => sql`(${message(sql`m.state = 'canceled'`)} or ${drawn([followsId], sql` and not a.held_out and a.place > ${first.stagedPlace}`)})`,
     not_received: () => message(sql`m.state in ('failed', 'unknown')`),
   }[what]();
-  // One that the provider took and gave up is among the recipients of its own sending, and did not receive it.
-  const reached = above.filter((id) => what !== 'not_received' || id !== followsId);
+  // Of the one it follows the message itself says it: whoever the provider took it for and gave up is among its recipients, and did not receive it.
+  const reached = above.filter((id) => id !== followsId);
   return sql`(${left} and not exists (select 1 from email_recipients r where r.contact_id = ${emailContacts.id} and r.sending_id = any(${sql.param(reached)}::text[])) and not ${drawn(others)})`;
 }
 
 /** These sendings, those that follow them, and so on (EM-218). */
-async function withFollowUps(db: Db, databaseId: string, sendingIds: readonly string[]): Promise<string[]> {
+export async function withFollowUps(db: Db, databaseId: string, sendingIds: readonly string[]): Promise<string[]> {
   const known = new Set((await db.select({ id: emailSendings.id }).from(emailSendings).where(and(eq(emailSendings.emailDatabaseId, databaseId), inArray(emailSendings.id, [...sendingIds])))).map(({ id }) => id));
   const gone = sendingIds.findIndex((id) => !known.has(id));
   if (gone !== -1) throw refused('not_found', `audience.exclude.sendings.${gone}`, `The issue or campaign ${sendingIds[gone]} does not exist in this email database. Take it out of what is excluded, or choose another one.`);
@@ -95,7 +95,7 @@ const subscribedTo = (listId: string): SQL => sql`exists (select 1 from email_su
  * another database's, is refused with its place in the draft: nothing here is ever left out of the condition, since
  * each part that is would make the audience wider (EM-037, EM-603). `follows` is asked of every caller for the same reason.
  */
-export async function audienceSql(ctx: AppContext, db: Db, database: EmailDatabaseRow, draft: Pick<SendingDraft, 'stream' | 'listId' | 'audience'>, { followsId, followsWhat }: Follows, now: Date): Promise<SQL> {
+export async function audienceSql(ctx: AppContext, db: Db, database: EmailDatabaseRow, draft: Pick<SendingDraft, 'stream' | 'listId' | 'audience'>, { id: own, followsId, followsWhat }: Follows, now: Date): Promise<SQL> {
   const { stream, listId, audience } = draft;
   const { limits } = ctx.env;
   const saved = (path: string, segmentId: string) => at(path, () => savedSegmentSql(db, limits, database, segmentId, now));
@@ -115,7 +115,7 @@ export async function audienceSql(ctx: AppContext, db: Db, database: EmailDataba
   if (audience.rules !== undefined) parts.push(segmentSql(await at('audience.rules', () => checkSegment(db, limits, database, audience.rules)), { databaseId: database.id, now }));
   if (audience.tags.length > 0) parts.push(carries(audience.tags));
 
-  if (followsId !== null && followsWhat !== null) parts.push(await leftBySql(db, database.id, followsId, followsWhat));
+  if (followsId !== null && followsWhat !== null) parts.push(await leftBySql(db, database.id, own, followsId, followsWhat));
 
   const { exclude } = audience;
   const out: SQL[] = [];

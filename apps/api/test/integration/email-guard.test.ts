@@ -85,7 +85,7 @@ describe('the guard on a sending', () => {
     await drainSendings(h.ctx);
     expect((await c.read(id)).state).toBe('sending');
     const other = await started(591, { plan: { ...steps(98), release: 'by_hand' }, guard: { bouncePercent: 1, complaintPercent: 0.3 } });
-    expect((await c.act(other, 'release', { people: 580, confirmRecipientCount: 580 })).statusCode).toBe(200);
+    expect((await c.act(other, 'release', { people: 580, wave: 1, confirmRecipientCount: 580 })).statusCode).toBe(200);
     await c.leave();
     expect((await c.read(other)).guard).toMatchObject({ bounces: { limitPercent: 1 }, complaints: { limitPercent: 0.1 } });
     // 1.7%, under the 2% of the database.
@@ -121,10 +121,15 @@ describe('the guard on a sending', () => {
     await c.ok('POST', `/sendings/${id}/resume`, {});
     await c.leave();
     expect(fake.accepted).toHaveLength(300);
+    expect((await c.read(id)).guard.complaints.of).toBe(0);
     // Of the hundred: nine, and then a tenth.
     await c.heard(id, { bounced: 9, most: 40 });
     await drainSendings(h.ctx);
     expect((await c.read(id)).state).toBe('sending');
+    // What its page shows moves with every delivery, though none of them can pass a limit.
+    const before = (await c.read(id)).guard.complaints.of;
+    await c.heard(id, { most: 10 });
+    expect([before, (await c.read(id)).guard.complaints.of]).toEqual([31, 41]);
     await c.heard(id, { bounced: 1, most: 1 });
     await drainSendings(h.ctx);
     expect(await c.read(id)).toMatchObject({ state: 'paused', paused: { by: 'guard', figures: { bounces: { count: 10, of: 100 } } } });
@@ -150,7 +155,16 @@ describe('the guard on a sending', () => {
     await c.ok('POST', `/sendings/${id}/hold`);
     await c.heard(id, { bounced: 10 });
     await c.leave();
-    expect(await c.read(id)).toMatchObject({ state: 'paused', held: null, paused: { by: 'guard' } });
+    expect(await c.read(id)).toMatchObject({ state: 'paused', held: null, paused: { by: 'guard', figures: { waveHeld: true } } });
+    // The person who held it did not say that it may go.
+    expect((await c.act(id, 'resume', {})).json()).toMatchObject({ state: 'held', held: { reason: 'wave_held' }, paused: null });
+    expect((await sendingRow(h.ctx, id)).guardSince).not.toBeNull();
+    forward(5 * HOUR);
+    await c.leave();
+    expect([(await c.read(id)).state, fake.accepted.length]).toEqual(['held', 50]);
+    await c.ok('POST', `/sendings/${id}/confirm`, { confirmRecipientCount: 50 });
+    await c.leave();
+    expect(fake.accepted).toHaveLength(100);
   });
 
   it('paused by another runner and resumed before any transaction of this one: it is not paused again for the same bounces', async () => {
@@ -180,7 +194,7 @@ describe('the guard on a sending', () => {
     await h.ctx.db.insert(emailConsentRecords).values(imported.map((contactId) => ({ contactId, listId: c.listId, state: 'subscribed' as const, source: 'import' as const, importId: file })));
     await h.ctx.db.execute(sql`update email_contacts set address = replace(address, '@example.com', '@old.example'), address_normalized = replace(address_normalized, '@example.com', '@old.example') where id = any(${sql.param(ids.slice(0, 20))}::text[])`);
     const id = await started(200, { plan: { ...steps(50), release: 'by_hand' } });
-    await c.ok('POST', `/sendings/${id}/release`, { people: 199, confirmRecipientCount: 199 });
+    await c.ok('POST', `/sendings/${id}/release`, { people: 199, wave: 1, confirmRecipientCount: 199 });
     await c.leave();
     const sent = await h.ctx.db.select({ id: emailMessages.id, contactId: emailMessages.contactId }).from(emailMessages).where(and(eq(emailMessages.sendingId, id), eq(emailMessages.state, 'accepted')));
     const bad = imported.flatMap((contact) => sent.filter(({ contactId }) => contactId === contact)).slice(0, 25);
@@ -255,10 +269,65 @@ describe('the guard on a sending', () => {
       expect(fake.accepted).toHaveLength(20);
     });
 
+    it('two hours without news count from the last message accepted, and not from a hand-over long before', async () => {
+      const ids = await people(10);
+      const refused = new Set<string>();
+      fake.answer = ({ messages }) => ({ outcomes: messages.map(({ to }, i) => (i < 2 ? (refused.add(to.address), { outcome: 'rejected' as const, diagnostic: 'No' }) : { outcome: 'accepted' as const, providerMessageId: `p-${to.address}` })) });
+      await h.ctx.db.execute(sql`update email_connections set capabilities = ${JSON.stringify({ ...fake.capabilities, batch: { ...fake.capabilities.batch, refusedWhole: false } })}::jsonb`);
+      const id = await started(ids.length, { plan: steps(50) });
+      expect(refused.size).toBe(2);
+      await c.heard(id);
+      await c.ok('POST', `/sendings/${id}/pause`, {});
+      forward(3 * HOUR);
+      fake.answer = () => undefined;
+      await c.ok('POST', `/sendings/${id}/retry-failures`, { confirmRecipientCount: 2 });
+      await c.ok('POST', `/sendings/${id}/resume`, {});
+      await c.leave();
+      // Three of five are heard of, and the other two left a moment ago.
+      expect(await c.read(id)).toMatchObject({ state: 'sending', news: { accepted: 5, silent: 2 } });
+      forward(HOUR + 59 * MINUTE);
+      await c.leave();
+      expect((await c.read(id)).state).toBe('sending');
+      forward(2 * MINUTE);
+      await c.leave();
+      expect(await c.read(id)).toMatchObject({ state: 'held', held: { reason: 'events_missing', details: { accepted: 5, silent: 2 } } });
+    });
+
+    it('nothing accepted is not good news: the next wave waits for a person, with what became of the first', async () => {
+      await people(20);
+      let n = 0;
+      await h.ctx.db.execute(sql`update email_connections set capabilities = ${JSON.stringify({ ...fake.capabilities, idempotency: null, batch: { ...fake.capabilities.batch, messages: 1 } })}::jsonb`);
+      fake.answer = ({ messages }) => ({ outcomes: messages.map(() => ((n += 1) <= 3 ? { outcome: 'unknown', diagnostic: 'Lost' } : { outcome: 'rejected', diagnostic: 'No' })) });
+      const id = await started(20, { plan: { ...steps(50), everyMinutes: 30 } });
+      fake.answer = () => undefined;
+      forward(31 * MINUTE);
+      await c.leave();
+      expect(await c.read(id)).toMatchObject({ state: 'held', held: { reason: 'events_missing', details: { accepted: 0, failed: 7, unknown: 3, checks: [{ message: 'None of 10 messages was accepted: 7 failed, and nobody knows of 3. See in the log what the provider answered.' }] } } });
+      expect(fake.accepted).toHaveLength(0);
+      // Gone past by a person, it is not asked again.
+      await c.ok('POST', `/sendings/${id}/confirm`, { confirmRecipientCount: 10 });
+      await c.leave();
+      expect(fake.accepted).toHaveLength(10);
+    });
+
+    it('a wave whose people had all left the list lets the next one go', async () => {
+      await people(10);
+      const { id } = await c.write({ plan: { ...steps(50), everyMinutes: 30 } });
+      await c.ok('POST', `/sendings/${id}/send`, { confirmRecipientCount: 10 });
+      await drainSendings(h.ctx);
+      const first = (await h.ctx.db.select().from(emailMessages).where(and(eq(emailMessages.sendingId, id), eq(emailMessages.wave, 1))));
+      for (const { contactId } of first) await c.ask('POST', `/lists/${c.listId}/subscriptions`, { contactId, state: 'unsubscribed' });
+      await c.leave();
+      expect(fake.accepted).toHaveLength(0);
+      forward(31 * MINUTE);
+      await c.leave();
+      expect(fake.accepted).toHaveLength(5);
+    });
+
     it('a plan by hand is not held by silence, and a person sees how much there is', async () => {
       await people(10);
       const id = await started(10, { plan: { ...steps(50), release: 'by_hand' } });
-      await c.act(id, 'release', { percent: 50, confirmRecipientCount: 5 });
+      await c.act(id, 'release', { percent: 50, wave: 1, confirmRecipientCount: 5 });
       await c.leave();
       forward(12 * HOUR);
       await c.leave();

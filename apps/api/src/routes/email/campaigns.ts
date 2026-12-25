@@ -93,12 +93,11 @@ export function emailCampaignRoutes(ctx: AppContext): FastifyPluginAsyncZod {
 
     app.delete(
       `${base}/:campaignId`,
-      { schema: { tags, summary: 'Delete a campaign', description: 'EM-605. Creator or Admin while none of its messages has left. Once it is over, an Admin, with its report; its messages stay in the log. `sending_state_conflict` while it is under way.', params, response: { 200: z.object({ deleted: z.literal(true) }), ...errorsFor(401, 403, 404, 409) } } },
+      { schema: { tags, summary: 'Delete a campaign', description: 'EM-605. Creator or Admin while none of its messages has left. Once it is over, an Admin, with its report; its messages stay in the log. All that follows it is deleted with it (EM-218), and the answer says how many: `followUps` of the campaign says it before. `sending_state_conflict` while it or one of them is under way, and for a follow-up that was sent, which is deleted with the first one.', params, response: { 200: z.object({ deleted: z.literal(true), followUps: z.int() }), ...errorsFor(401, 403, 404, 409) } } },
       async (request) => {
         const { principal, database } = await access(request);
         const { id } = await findCampaign(ctx, database.id, request.params.campaignId);
-        await deleteSending(ctx, database, principal, id);
-        return { deleted: true as const };
+        return { deleted: true as const, followUps: await deleteSending(ctx, database, principal, id) };
       },
     );
 

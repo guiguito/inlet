@@ -72,7 +72,7 @@ export async function followUp(ctx: AppContext, database: EmailDatabaseRow, prin
     await lockEmailDatabase(tx, database.id, 'no key update');
     // Deleted meanwhile, there is nobody to follow.
     await findSending(tx, database.id, id);
-    return copyOf(tx, row, draft, `${row.name.slice(0, 188)} (follow-up)`, actorOf(principal), { followsId: id, followsWhat: what });
+    return copyOf(tx, row, draft, `${row.name.slice(0, 188)} (follow-up)`, actorOf(principal), { id, followsId: id, followsWhat: what });
   });
 }
 
@@ -115,7 +115,8 @@ export async function retryFailures(ctx: AppContext, database: EmailDatabaseRow,
   assertMayRepeat(principal, chosen.some(({ restored }) => restored));
   assertRecipientCount(confirmRecipientCount, chosen.length);
 
-  let queued = 0;
+  let [queued, doubtfulQueued] = [0, 0];
+  let entry: number | null = null;
   for (let from = 0; from < chosen.length; from += BATCH) {
     const batch = new Map(chosen.slice(from, from + BATCH).map((one) => [one.id, one]));
     const goesOn = await ctx.db.transaction(async (tx) => {
@@ -126,16 +127,23 @@ export async function retryFailures(ctx: AppContext, database: EmailDatabaseRow,
       const [sending] = await tx.select().from(emailSendings).where(eq(emailSendings.id, id)).for('share');
       if (!sending || !RETRIED_IN.includes(sending.state)) {
         if (from === 0) throw conflict(sending ?? seen);
-        return false;
+        return null;
       }
       const at = new Date();
       // Read as PostgreSQL has it, to the microsecond.
       const { rows: same } = await tx.execute<{ id: string }>(sql`select m.id from email_messages m join jsonb_to_recordset(${JSON.stringify([...batch.values()])}::jsonb) r (id text, state text, at timestamptz) on r.id = m.id and r.state = m.state::text and r.at = m.state_at order by m.id for update of m`);
-      queued += (await changeMessages(tx, same.map((one) => one.id), (message) => (message.contentRemovedAt !== null || message.addressRemoved ? null : again(message, at)))).length;
-      if (from === 0) await recordEmailActivity(tx, { databaseId: database.id, kind: 'sending_retried', principal, subjectId: id, details: { recipients: chosen.length, unknown: unknown ? doubtful.length : 0 } });
-      return true;
+      const written = await changeMessages(tx, same.map((one) => one.id), (message) => (message.contentRemovedAt !== null || message.addressRemoved ? null : again(message, at)));
+      const doubts = written.filter(({ repeatedAt }) => repeatedAt?.getTime() === at.getTime()).length;
+      // One entry, of what went: a crash between two batches leaves it true.
+      const details = { recipients: queued + written.length, unknown: doubtfulQueued + doubts };
+      const told = entry;
+      if (told !== null) await tx.update(emailActivity).set({ details }).where(eq(emailActivity.id, told));
+      return { written: written.length, doubts, entry: told ?? (written.length === 0 ? null : await recordEmailActivity(tx, { databaseId: database.id, kind: 'sending_retried', principal, subjectId: id, details })) };
     });
-    if (!goesOn) break;
+    if (goesOn === null) break;
+    queued += goesOn.written;
+    doubtfulQueued += goesOn.doubts;
+    entry = goesOn.entry;
   }
   releasedMore(ctx);
   nudgeSendings(ctx);

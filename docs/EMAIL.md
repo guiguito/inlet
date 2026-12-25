@@ -884,7 +884,7 @@ curl -s -X POST "$API/sendings/cmp_…/release" -H "$AUTH" -H "$JSON" -d '{"perc
 - **A step** is a `percent` of everybody it was drawn for, or a number of `people`. `release` is `by_itself` or `by_hand`, for the plan or for one step. A first step by hand waits for you too: nothing leaves when you press Send.
 - **Sent at once, more than 2,000 people begin with a tenth**, 500 at least, and the rest follows 30 minutes after the last of them was attempted. `skipFirstTenth: true` sends to everybody.
 - **`{"warmup": true}` follows the [warm-up](#warming-up-a-domain) of the domain**: each day a wave of what is left of its volume. Where none runs, it leaves at once.
-- **A wave leaves by itself only when the guard found nothing and at least 80% of the messages accepted so far were reported delivered or bounced.** When they were not two hours after the last one was attempted, the campaign is held: "No news of 412 of 500 messages. Check that events arrive." Confirm it to go on all the same.
+- **A wave leaves by itself only when the guard found nothing and at least 80% of the messages accepted so far were reported delivered or bounced.** When they were not two hours after the last one was accepted, the campaign is held: "No news of 412 of 500 messages. Check that events arrive." Confirm it to go on all the same. It is held too when none was accepted because they failed.
 - **You may release it now, or hold it** (`/hold`), which stops nothing that was released. A wave you release waits for no news: look at `guard` and `news` first.
 - **Edit the plan at any time**: wave 3 takes step 3 of the plan as it is when it leaves.
 
@@ -893,7 +893,7 @@ curl -s -X POST "$API/sendings/cmp_…/release" -H "$AUTH" -H "$JSON" -d '{"perc
 It watches each campaign, and pauses it when at least 10 messages and more than 2% of those accepted bounced for good, or at least 5 and more than 0.1% of those delivered were reported as spam. The limits are those of the email database, or the campaign's own `guard`, which may only be
 stricter. `paused.figures` says which was passed, by how much, and names up to three domains and three imports whose own share passes the limit.
 
-Then **resume** it, and the guard judges only what is accepted from then on; **stop** it; or stop it and write to those it had not reached, without those sources: `/follow-up` with `{"what": "not_released", "excludeCause": true}`. `audience.exclude` takes `imports` and `domains` in any campaign.
+Then **resume** it, and the guard judges only what is accepted from then on (a next wave you had put on hold stays on hold); **stop** it; or stop it and write to those it had not reached, without those sources: `/follow-up` with `{"what": "not_released", "excludeCause": true}`. `audience.exclude` takes `imports` and `domains` in any campaign.
 
 ### Whoever it left
 
@@ -901,7 +901,7 @@ Then **resume** it, and the guard judges only what is accepted from then on; **s
 `mayReceiveTwice: true`: their people may receive it twice.
 
 **Once it is over** it is never started again. `/follow-up` writes a draft with the same content for those over the frequency cap (`capped`), those who joined the list since (`joined_since`), those it was stopped before (`not_released`) or those whose message failed or is unknown (`not_received`). You
-check, count and send it as any other. Two follow-ups of one campaign never write to the same person. What a follow-up left is reached by following it up. One that was sent cannot be deleted before the campaign it follows: archive it.
+check, count and send it as any other. Two follow-ups of one campaign never write to the same person. What a follow-up left is reached by following it up. Deleting a campaign deletes all that follows it, drafts included, once none of it is under way: `followUps` says how many. A follow-up that was sent is not deleted alone: archive it.
 
 ## Connections, streams and senders
 

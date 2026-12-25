@@ -84713,10 +84713,20 @@
                                         "type": "integer",
                                         "minimum": -9007199254740991,
                                         "maximum": 9007199254740991
+                                      },
+                                      "failed": {
+                                        "type": "integer",
+                                        "minimum": -9007199254740991,
+                                        "maximum": 9007199254740991
+                                      },
+                                      "unknown": {
+                                        "type": "integer",
+                                        "minimum": -9007199254740991,
+                                        "maximum": 9007199254740991
                                       }
                                     },
                                     "additionalProperties": false,
-                                    "description": "The checks that failed, the number that was confirmed and the one there is, or of how many of the messages accepted nothing was heard."
+                                    "description": "The checks that failed, the number that was confirmed and the one there is, of how many of the messages accepted nothing was heard, or how many failed or are unknown when none was accepted."
                                   }
                                 },
                                 "required": [
@@ -84876,6 +84886,10 @@
                                               ],
                                               "additionalProperties": false
                                             }
+                                          },
+                                          "waveHeld": {
+                                            "description": "Its next wave was on hold, and is again once it is resumed.",
+                                            "type": "boolean"
                                           }
                                         },
                                         "required": [
@@ -88276,10 +88290,20 @@
                                   "type": "integer",
                                   "minimum": -9007199254740991,
                                   "maximum": 9007199254740991
+                                },
+                                "failed": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "unknown": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
                                 }
                               },
                               "additionalProperties": false,
-                              "description": "The checks that failed, the number that was confirmed and the one there is, or of how many of the messages accepted nothing was heard."
+                              "description": "The checks that failed, the number that was confirmed and the one there is, of how many of the messages accepted nothing was heard, or how many failed or are unknown when none was accepted."
                             }
                           },
                           "required": [
@@ -88439,6 +88463,10 @@
                                         ],
                                         "additionalProperties": false
                                       }
+                                    },
+                                    "waveHeld": {
+                                      "description": "Its next wave was on hold, and is again once it is resumed.",
+                                      "type": "boolean"
                                     }
                                   },
                                   "required": [
@@ -88730,6 +88758,12 @@
                     "updateAvailable": {
                       "type": "boolean",
                       "description": "EM-453: the brand, the sender or the layout changed since it was scheduled. It leaves as it was until it is updated."
+                    },
+                    "followUps": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991,
+                      "description": "EM-218: how many follow it, those that follow these included. They are deleted with it."
                     },
                     "waves": {
                       "type": "array",
@@ -89055,6 +89089,7 @@
                     "updatedAt",
                     "draft",
                     "updateAvailable",
+                    "followUps",
                     "waves",
                     "nextWave",
                     "guard",
@@ -89326,10 +89361,20 @@
                                   "type": "integer",
                                   "minimum": -9007199254740991,
                                   "maximum": 9007199254740991
+                                },
+                                "failed": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "unknown": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
                                 }
                               },
                               "additionalProperties": false,
-                              "description": "The checks that failed, the number that was confirmed and the one there is, or of how many of the messages accepted nothing was heard."
+                              "description": "The checks that failed, the number that was confirmed and the one there is, of how many of the messages accepted nothing was heard, or how many failed or are unknown when none was accepted."
                             }
                           },
                           "required": [
@@ -89489,6 +89534,10 @@
                                         ],
                                         "additionalProperties": false
                                       }
+                                    },
+                                    "waveHeld": {
+                                      "description": "Its next wave was on hold, and is again once it is resumed.",
+                                      "type": "boolean"
                                     }
                                   },
                                   "required": [
@@ -89780,6 +89829,12 @@
                     "updateAvailable": {
                       "type": "boolean",
                       "description": "EM-453: the brand, the sender or the layout changed since it was scheduled. It leaves as it was until it is updated."
+                    },
+                    "followUps": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991,
+                      "description": "EM-218: how many follow it, those that follow these included. They are deleted with it."
                     },
                     "waves": {
                       "type": "array",
@@ -90105,6 +90160,7 @@
                     "updatedAt",
                     "draft",
                     "updateAvailable",
+                    "followUps",
                     "waves",
                     "nextWave",
                     "guard",
@@ -93271,10 +93327,20 @@
                                   "type": "integer",
                                   "minimum": -9007199254740991,
                                   "maximum": 9007199254740991
+                                },
+                                "failed": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "unknown": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
                                 }
                               },
                               "additionalProperties": false,
-                              "description": "The checks that failed, the number that was confirmed and the one there is, or of how many of the messages accepted nothing was heard."
+                              "description": "The checks that failed, the number that was confirmed and the one there is, of how many of the messages accepted nothing was heard, or how many failed or are unknown when none was accepted."
                             }
                           },
                           "required": [
@@ -93434,6 +93500,10 @@
                                         ],
                                         "additionalProperties": false
                                       }
+                                    },
+                                    "waveHeld": {
+                                      "description": "Its next wave was on hold, and is again once it is resumed.",
+                                      "type": "boolean"
                                     }
                                   },
                                   "required": [
@@ -93725,6 +93795,12 @@
                     "updateAvailable": {
                       "type": "boolean",
                       "description": "EM-453: the brand, the sender or the layout changed since it was scheduled. It leaves as it was until it is updated."
+                    },
+                    "followUps": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991,
+                      "description": "EM-218: how many follow it, those that follow these included. They are deleted with it."
                     },
                     "waves": {
                       "type": "array",
@@ -94050,6 +94126,7 @@
                     "updatedAt",
                     "draft",
                     "updateAvailable",
+                    "followUps",
                     "waves",
                     "nextWave",
                     "guard",
@@ -94127,7 +94204,7 @@
         "tags": [
           "Email issues and campaigns"
         ],
-        "description": "EM-605. Creator or Admin while none of its messages has left. Once it is over, an Admin, with its report; its messages stay in the log. `sending_state_conflict` while it is under way.",
+        "description": "EM-605. Creator or Admin while none of its messages has left. Once it is over, an Admin, with its report; its messages stay in the log. All that follows it is deleted with it (EM-218), and the answer says how many: `followUps` of the campaign says it before. `sending_state_conflict` while it or one of them is under way, and for a follow-up that was sent, which is deleted with the first one.",
         "parameters": [
           {
             "schema": {
@@ -94162,10 +94239,16 @@
                       "enum": [
                         true
                       ]
+                    },
+                    "followUps": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
                     }
                   },
                   "required": [
-                    "deleted"
+                    "deleted",
+                    "followUps"
                   ],
                   "additionalProperties": false
                 }
@@ -96768,10 +96851,20 @@
                                   "type": "integer",
                                   "minimum": -9007199254740991,
                                   "maximum": 9007199254740991
+                                },
+                                "failed": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "unknown": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
                                 }
                               },
                               "additionalProperties": false,
-                              "description": "The checks that failed, the number that was confirmed and the one there is, or of how many of the messages accepted nothing was heard."
+                              "description": "The checks that failed, the number that was confirmed and the one there is, of how many of the messages accepted nothing was heard, or how many failed or are unknown when none was accepted."
                             }
                           },
                           "required": [
@@ -96931,6 +97024,10 @@
                                         ],
                                         "additionalProperties": false
                                       }
+                                    },
+                                    "waveHeld": {
+                                      "description": "Its next wave was on hold, and is again once it is resumed.",
+                                      "type": "boolean"
                                     }
                                   },
                                   "required": [
@@ -97222,6 +97319,12 @@
                     "updateAvailable": {
                       "type": "boolean",
                       "description": "EM-453: the brand, the sender or the layout changed since it was scheduled. It leaves as it was until it is updated."
+                    },
+                    "followUps": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991,
+                      "description": "EM-218: how many follow it, those that follow these included. They are deleted with it."
                     },
                     "waves": {
                       "type": "array",
@@ -97547,6 +97650,7 @@
                     "updatedAt",
                     "draft",
                     "updateAvailable",
+                    "followUps",
                     "waves",
                     "nextWave",
                     "guard",
@@ -97800,10 +97904,20 @@
                                   "type": "integer",
                                   "minimum": -9007199254740991,
                                   "maximum": 9007199254740991
+                                },
+                                "failed": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "unknown": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
                                 }
                               },
                               "additionalProperties": false,
-                              "description": "The checks that failed, the number that was confirmed and the one there is, or of how many of the messages accepted nothing was heard."
+                              "description": "The checks that failed, the number that was confirmed and the one there is, of how many of the messages accepted nothing was heard, or how many failed or are unknown when none was accepted."
                             }
                           },
                           "required": [
@@ -97963,6 +98077,10 @@
                                         ],
                                         "additionalProperties": false
                                       }
+                                    },
+                                    "waveHeld": {
+                                      "description": "Its next wave was on hold, and is again once it is resumed.",
+                                      "type": "boolean"
                                     }
                                   },
                                   "required": [
@@ -98254,6 +98372,12 @@
                     "updateAvailable": {
                       "type": "boolean",
                       "description": "EM-453: the brand, the sender or the layout changed since it was scheduled. It leaves as it was until it is updated."
+                    },
+                    "followUps": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991,
+                      "description": "EM-218: how many follow it, those that follow these included. They are deleted with it."
                     },
                     "waves": {
                       "type": "array",
@@ -98579,6 +98703,7 @@
                     "updatedAt",
                     "draft",
                     "updateAvailable",
+                    "followUps",
                     "waves",
                     "nextWave",
                     "guard",
@@ -99329,10 +99454,20 @@
                                   "type": "integer",
                                   "minimum": -9007199254740991,
                                   "maximum": 9007199254740991
+                                },
+                                "failed": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "unknown": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
                                 }
                               },
                               "additionalProperties": false,
-                              "description": "The checks that failed, the number that was confirmed and the one there is, or of how many of the messages accepted nothing was heard."
+                              "description": "The checks that failed, the number that was confirmed and the one there is, of how many of the messages accepted nothing was heard, or how many failed or are unknown when none was accepted."
                             }
                           },
                           "required": [
@@ -99492,6 +99627,10 @@
                                         ],
                                         "additionalProperties": false
                                       }
+                                    },
+                                    "waveHeld": {
+                                      "description": "Its next wave was on hold, and is again once it is resumed.",
+                                      "type": "boolean"
                                     }
                                   },
                                   "required": [
@@ -99783,6 +99922,12 @@
                     "updateAvailable": {
                       "type": "boolean",
                       "description": "EM-453: the brand, the sender or the layout changed since it was scheduled. It leaves as it was until it is updated."
+                    },
+                    "followUps": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991,
+                      "description": "EM-218: how many follow it, those that follow these included. They are deleted with it."
                     },
                     "waves": {
                       "type": "array",
@@ -100108,6 +100253,7 @@
                     "updatedAt",
                     "draft",
                     "updateAvailable",
+                    "followUps",
                     "waves",
                     "nextWave",
                     "guard",
@@ -100416,10 +100562,20 @@
                                   "type": "integer",
                                   "minimum": -9007199254740991,
                                   "maximum": 9007199254740991
+                                },
+                                "failed": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "unknown": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
                                 }
                               },
                               "additionalProperties": false,
-                              "description": "The checks that failed, the number that was confirmed and the one there is, or of how many of the messages accepted nothing was heard."
+                              "description": "The checks that failed, the number that was confirmed and the one there is, of how many of the messages accepted nothing was heard, or how many failed or are unknown when none was accepted."
                             }
                           },
                           "required": [
@@ -100579,6 +100735,10 @@
                                         ],
                                         "additionalProperties": false
                                       }
+                                    },
+                                    "waveHeld": {
+                                      "description": "Its next wave was on hold, and is again once it is resumed.",
+                                      "type": "boolean"
                                     }
                                   },
                                   "required": [
@@ -100870,6 +101030,12 @@
                     "updateAvailable": {
                       "type": "boolean",
                       "description": "EM-453: the brand, the sender or the layout changed since it was scheduled. It leaves as it was until it is updated."
+                    },
+                    "followUps": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991,
+                      "description": "EM-218: how many follow it, those that follow these included. They are deleted with it."
                     },
                     "waves": {
                       "type": "array",
@@ -101195,6 +101361,7 @@
                     "updatedAt",
                     "draft",
                     "updateAvailable",
+                    "followUps",
                     "waves",
                     "nextWave",
                     "guard",
@@ -101461,10 +101628,20 @@
                                   "type": "integer",
                                   "minimum": -9007199254740991,
                                   "maximum": 9007199254740991
+                                },
+                                "failed": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "unknown": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
                                 }
                               },
                               "additionalProperties": false,
-                              "description": "The checks that failed, the number that was confirmed and the one there is, or of how many of the messages accepted nothing was heard."
+                              "description": "The checks that failed, the number that was confirmed and the one there is, of how many of the messages accepted nothing was heard, or how many failed or are unknown when none was accepted."
                             }
                           },
                           "required": [
@@ -101624,6 +101801,10 @@
                                         ],
                                         "additionalProperties": false
                                       }
+                                    },
+                                    "waveHeld": {
+                                      "description": "Its next wave was on hold, and is again once it is resumed.",
+                                      "type": "boolean"
                                     }
                                   },
                                   "required": [
@@ -101915,6 +102096,12 @@
                     "updateAvailable": {
                       "type": "boolean",
                       "description": "EM-453: the brand, the sender or the layout changed since it was scheduled. It leaves as it was until it is updated."
+                    },
+                    "followUps": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991,
+                      "description": "EM-218: how many follow it, those that follow these included. They are deleted with it."
                     },
                     "waves": {
                       "type": "array",
@@ -102240,6 +102427,7 @@
                     "updatedAt",
                     "draft",
                     "updateAvailable",
+                    "followUps",
                     "waves",
                     "nextWave",
                     "guard",
@@ -102536,10 +102724,20 @@
                                   "type": "integer",
                                   "minimum": -9007199254740991,
                                   "maximum": 9007199254740991
+                                },
+                                "failed": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "unknown": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
                                 }
                               },
                               "additionalProperties": false,
-                              "description": "The checks that failed, the number that was confirmed and the one there is, or of how many of the messages accepted nothing was heard."
+                              "description": "The checks that failed, the number that was confirmed and the one there is, of how many of the messages accepted nothing was heard, or how many failed or are unknown when none was accepted."
                             }
                           },
                           "required": [
@@ -102699,6 +102897,10 @@
                                         ],
                                         "additionalProperties": false
                                       }
+                                    },
+                                    "waveHeld": {
+                                      "description": "Its next wave was on hold, and is again once it is resumed.",
+                                      "type": "boolean"
                                     }
                                   },
                                   "required": [
@@ -102990,6 +103192,12 @@
                     "updateAvailable": {
                       "type": "boolean",
                       "description": "EM-453: the brand, the sender or the layout changed since it was scheduled. It leaves as it was until it is updated."
+                    },
+                    "followUps": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991,
+                      "description": "EM-218: how many follow it, those that follow these included. They are deleted with it."
                     },
                     "waves": {
                       "type": "array",
@@ -103315,6 +103523,7 @@
                     "updatedAt",
                     "draft",
                     "updateAvailable",
+                    "followUps",
                     "waves",
                     "nextWave",
                     "guard",
@@ -103611,10 +103820,20 @@
                                   "type": "integer",
                                   "minimum": -9007199254740991,
                                   "maximum": 9007199254740991
+                                },
+                                "failed": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "unknown": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
                                 }
                               },
                               "additionalProperties": false,
-                              "description": "The checks that failed, the number that was confirmed and the one there is, or of how many of the messages accepted nothing was heard."
+                              "description": "The checks that failed, the number that was confirmed and the one there is, of how many of the messages accepted nothing was heard, or how many failed or are unknown when none was accepted."
                             }
                           },
                           "required": [
@@ -103774,6 +103993,10 @@
                                         ],
                                         "additionalProperties": false
                                       }
+                                    },
+                                    "waveHeld": {
+                                      "description": "Its next wave was on hold, and is again once it is resumed.",
+                                      "type": "boolean"
                                     }
                                   },
                                   "required": [
@@ -104065,6 +104288,12 @@
                     "updateAvailable": {
                       "type": "boolean",
                       "description": "EM-453: the brand, the sender or the layout changed since it was scheduled. It leaves as it was until it is updated."
+                    },
+                    "followUps": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991,
+                      "description": "EM-218: how many follow it, those that follow these included. They are deleted with it."
                     },
                     "waves": {
                       "type": "array",
@@ -104390,6 +104619,7 @@
                     "updatedAt",
                     "draft",
                     "updateAvailable",
+                    "followUps",
                     "waves",
                     "nextWave",
                     "guard",
@@ -104469,7 +104699,7 @@
         "tags": [
           "Email issues and campaigns"
         ],
-        "description": "EM-613. Creator or Admin; a key only while key sending is on (`key_sending_disabled`), and a service campaign by a signed-in Admin alone, with `promotesNothing: true`. `recipient_count_mismatch` gives the present number, and `preflight_failed` the checks that failed. Of a size, in people or in percent of everybody it was drawn for, without those held out; and `confirmRecipientCount`, the number of people that is, which is never more than remain. With `wave`, the number of the wave you saw coming, it is refused when somebody released it first: always send it. The news of the waves before does not hold it back: look at `guard` and `news` first.",
+        "description": "EM-613. Creator or Admin; a key only while key sending is on (`key_sending_disabled`), and a service campaign by a signed-in Admin alone, with `promotesNothing: true`. `recipient_count_mismatch` gives the present number, and `preflight_failed` the checks that failed. Of a size, in people or in percent of everybody it was drawn for, without those held out; and `confirmRecipientCount`, the number of people that is, which is never more than remain. `wave` is the number of the wave you saw coming: once it is released, by somebody else or by the same request, `sending_state_conflict`. The news of the waves before does not hold it back: look at `guard` and `news` first.",
         "requestBody": {
           "required": true,
           "content": {
@@ -104490,7 +104720,8 @@
                   "wave": {
                     "type": "integer",
                     "minimum": 1,
-                    "maximum": 9007199254740991
+                    "maximum": 9007199254740991,
+                    "description": "`nextWave.number` as you read it."
                   },
                   "confirmRecipientCount": {
                     "description": "EM-151: the exact number of people it is meant for now, as pre-flight gives it.",
@@ -104503,6 +104734,9 @@
                     "type": "boolean"
                   }
                 },
+                "required": [
+                  "wave"
+                ],
                 "additionalProperties": false
               }
             }
@@ -104696,10 +104930,20 @@
                                   "type": "integer",
                                   "minimum": -9007199254740991,
                                   "maximum": 9007199254740991
+                                },
+                                "failed": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "unknown": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
                                 }
                               },
                               "additionalProperties": false,
-                              "description": "The checks that failed, the number that was confirmed and the one there is, or of how many of the messages accepted nothing was heard."
+                              "description": "The checks that failed, the number that was confirmed and the one there is, of how many of the messages accepted nothing was heard, or how many failed or are unknown when none was accepted."
                             }
                           },
                           "required": [
@@ -104859,6 +105103,10 @@
                                         ],
                                         "additionalProperties": false
                                       }
+                                    },
+                                    "waveHeld": {
+                                      "description": "Its next wave was on hold, and is again once it is resumed.",
+                                      "type": "boolean"
                                     }
                                   },
                                   "required": [
@@ -105150,6 +105398,12 @@
                     "updateAvailable": {
                       "type": "boolean",
                       "description": "EM-453: the brand, the sender or the layout changed since it was scheduled. It leaves as it was until it is updated."
+                    },
+                    "followUps": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991,
+                      "description": "EM-218: how many follow it, those that follow these included. They are deleted with it."
                     },
                     "waves": {
                       "type": "array",
@@ -105475,6 +105729,7 @@
                     "updatedAt",
                     "draft",
                     "updateAvailable",
+                    "followUps",
                     "waves",
                     "nextWave",
                     "guard",
@@ -105743,10 +105998,20 @@
                                   "type": "integer",
                                   "minimum": -9007199254740991,
                                   "maximum": 9007199254740991
+                                },
+                                "failed": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "unknown": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
                                 }
                               },
                               "additionalProperties": false,
-                              "description": "The checks that failed, the number that was confirmed and the one there is, or of how many of the messages accepted nothing was heard."
+                              "description": "The checks that failed, the number that was confirmed and the one there is, of how many of the messages accepted nothing was heard, or how many failed or are unknown when none was accepted."
                             }
                           },
                           "required": [
@@ -105906,6 +106171,10 @@
                                         ],
                                         "additionalProperties": false
                                       }
+                                    },
+                                    "waveHeld": {
+                                      "description": "Its next wave was on hold, and is again once it is resumed.",
+                                      "type": "boolean"
                                     }
                                   },
                                   "required": [
@@ -106197,6 +106466,12 @@
                     "updateAvailable": {
                       "type": "boolean",
                       "description": "EM-453: the brand, the sender or the layout changed since it was scheduled. It leaves as it was until it is updated."
+                    },
+                    "followUps": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991,
+                      "description": "EM-218: how many follow it, those that follow these included. They are deleted with it."
                     },
                     "waves": {
                       "type": "array",
@@ -106522,6 +106797,7 @@
                     "updatedAt",
                     "draft",
                     "updateAvailable",
+                    "followUps",
                     "waves",
                     "nextWave",
                     "guard",
@@ -106815,10 +107091,20 @@
                                   "type": "integer",
                                   "minimum": -9007199254740991,
                                   "maximum": 9007199254740991
+                                },
+                                "failed": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "unknown": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
                                 }
                               },
                               "additionalProperties": false,
-                              "description": "The checks that failed, the number that was confirmed and the one there is, or of how many of the messages accepted nothing was heard."
+                              "description": "The checks that failed, the number that was confirmed and the one there is, of how many of the messages accepted nothing was heard, or how many failed or are unknown when none was accepted."
                             }
                           },
                           "required": [
@@ -106978,6 +107264,10 @@
                                         ],
                                         "additionalProperties": false
                                       }
+                                    },
+                                    "waveHeld": {
+                                      "description": "Its next wave was on hold, and is again once it is resumed.",
+                                      "type": "boolean"
                                     }
                                   },
                                   "required": [
@@ -107269,6 +107559,12 @@
                     "updateAvailable": {
                       "type": "boolean",
                       "description": "EM-453: the brand, the sender or the layout changed since it was scheduled. It leaves as it was until it is updated."
+                    },
+                    "followUps": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991,
+                      "description": "EM-218: how many follow it, those that follow these included. They are deleted with it."
                     },
                     "waves": {
                       "type": "array",
@@ -107629,6 +107925,7 @@
                     "updatedAt",
                     "draft",
                     "updateAvailable",
+                    "followUps",
                     "waves",
                     "nextWave",
                     "guard",
@@ -107928,10 +108225,20 @@
                                   "type": "integer",
                                   "minimum": -9007199254740991,
                                   "maximum": 9007199254740991
+                                },
+                                "failed": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "unknown": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
                                 }
                               },
                               "additionalProperties": false,
-                              "description": "The checks that failed, the number that was confirmed and the one there is, or of how many of the messages accepted nothing was heard."
+                              "description": "The checks that failed, the number that was confirmed and the one there is, of how many of the messages accepted nothing was heard, or how many failed or are unknown when none was accepted."
                             }
                           },
                           "required": [
@@ -108091,6 +108398,10 @@
                                         ],
                                         "additionalProperties": false
                                       }
+                                    },
+                                    "waveHeld": {
+                                      "description": "Its next wave was on hold, and is again once it is resumed.",
+                                      "type": "boolean"
                                     }
                                   },
                                   "required": [
@@ -108382,6 +108693,12 @@
                     "updateAvailable": {
                       "type": "boolean",
                       "description": "EM-453: the brand, the sender or the layout changed since it was scheduled. It leaves as it was until it is updated."
+                    },
+                    "followUps": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991,
+                      "description": "EM-218: how many follow it, those that follow these included. They are deleted with it."
                     },
                     "waves": {
                       "type": "array",
@@ -108707,6 +109024,7 @@
                     "updatedAt",
                     "draft",
                     "updateAvailable",
+                    "followUps",
                     "waves",
                     "nextWave",
                     "guard",
@@ -108995,10 +109313,20 @@
                                   "type": "integer",
                                   "minimum": -9007199254740991,
                                   "maximum": 9007199254740991
+                                },
+                                "failed": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "unknown": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
                                 }
                               },
                               "additionalProperties": false,
-                              "description": "The checks that failed, the number that was confirmed and the one there is, or of how many of the messages accepted nothing was heard."
+                              "description": "The checks that failed, the number that was confirmed and the one there is, of how many of the messages accepted nothing was heard, or how many failed or are unknown when none was accepted."
                             }
                           },
                           "required": [
@@ -109158,6 +109486,10 @@
                                         ],
                                         "additionalProperties": false
                                       }
+                                    },
+                                    "waveHeld": {
+                                      "description": "Its next wave was on hold, and is again once it is resumed.",
+                                      "type": "boolean"
                                     }
                                   },
                                   "required": [
@@ -109449,6 +109781,12 @@
                     "updateAvailable": {
                       "type": "boolean",
                       "description": "EM-453: the brand, the sender or the layout changed since it was scheduled. It leaves as it was until it is updated."
+                    },
+                    "followUps": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991,
+                      "description": "EM-218: how many follow it, those that follow these included. They are deleted with it."
                     },
                     "waves": {
                       "type": "array",
@@ -109774,6 +110112,7 @@
                     "updatedAt",
                     "draft",
                     "updateAvailable",
+                    "followUps",
                     "waves",
                     "nextWave",
                     "guard",
@@ -109853,7 +110192,7 @@
         "tags": [
           "Email issues and campaigns"
         ],
-        "description": "EM-229. Creator or Admin; a key only while key sending is on, and a service campaign by a signed-in Admin alone, with `promotesNothing: true`. It goes on where it stopped.",
+        "description": "EM-229. Creator or Admin; a key only while key sending is on, and a service campaign by a signed-in Admin alone, with `promotesNothing: true`. It goes on where it stopped; when the guard paused it while its next wave was on hold, it is held again.",
         "requestBody": {
           "required": true,
           "content": {
@@ -110058,10 +110397,20 @@
                                   "type": "integer",
                                   "minimum": -9007199254740991,
                                   "maximum": 9007199254740991
+                                },
+                                "failed": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "unknown": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
                                 }
                               },
                               "additionalProperties": false,
-                              "description": "The checks that failed, the number that was confirmed and the one there is, or of how many of the messages accepted nothing was heard."
+                              "description": "The checks that failed, the number that was confirmed and the one there is, of how many of the messages accepted nothing was heard, or how many failed or are unknown when none was accepted."
                             }
                           },
                           "required": [
@@ -110221,6 +110570,10 @@
                                         ],
                                         "additionalProperties": false
                                       }
+                                    },
+                                    "waveHeld": {
+                                      "description": "Its next wave was on hold, and is again once it is resumed.",
+                                      "type": "boolean"
                                     }
                                   },
                                   "required": [
@@ -110512,6 +110865,12 @@
                     "updateAvailable": {
                       "type": "boolean",
                       "description": "EM-453: the brand, the sender or the layout changed since it was scheduled. It leaves as it was until it is updated."
+                    },
+                    "followUps": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991,
+                      "description": "EM-218: how many follow it, those that follow these included. They are deleted with it."
                     },
                     "waves": {
                       "type": "array",
@@ -110837,6 +111196,7 @@
                     "updatedAt",
                     "draft",
                     "updateAvailable",
+                    "followUps",
                     "waves",
                     "nextWave",
                     "guard",
@@ -111105,10 +111465,20 @@
                                   "type": "integer",
                                   "minimum": -9007199254740991,
                                   "maximum": 9007199254740991
+                                },
+                                "failed": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "unknown": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
                                 }
                               },
                               "additionalProperties": false,
-                              "description": "The checks that failed, the number that was confirmed and the one there is, or of how many of the messages accepted nothing was heard."
+                              "description": "The checks that failed, the number that was confirmed and the one there is, of how many of the messages accepted nothing was heard, or how many failed or are unknown when none was accepted."
                             }
                           },
                           "required": [
@@ -111268,6 +111638,10 @@
                                         ],
                                         "additionalProperties": false
                                       }
+                                    },
+                                    "waveHeld": {
+                                      "description": "Its next wave was on hold, and is again once it is resumed.",
+                                      "type": "boolean"
                                     }
                                   },
                                   "required": [
@@ -111559,6 +111933,12 @@
                     "updateAvailable": {
                       "type": "boolean",
                       "description": "EM-453: the brand, the sender or the layout changed since it was scheduled. It leaves as it was until it is updated."
+                    },
+                    "followUps": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991,
+                      "description": "EM-218: how many follow it, those that follow these included. They are deleted with it."
                     },
                     "waves": {
                       "type": "array",
@@ -111884,6 +112264,7 @@
                     "updatedAt",
                     "draft",
                     "updateAvailable",
+                    "followUps",
                     "waves",
                     "nextWave",
                     "guard",

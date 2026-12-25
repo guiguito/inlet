@@ -21,13 +21,15 @@ export type SendingState = (typeof SENDING_STATES)[number];
 export const HELD_REASONS = ['audience_grew', 'preflight_failed', 'events_missing', 'key_sending_off', 'restored_from_backup', 'wave_held'] as const;
 export type HeldReason = (typeof HELD_REASONS)[number];
 
-/** What is kept beside the reason: the checks that failed, the number confirmed and the one there is now, or how many of the messages accepted nothing was heard of. */
-export type HeldDetails = { checks?: { check: string; message: string }[]; confirmed?: number; recipients?: number; accepted?: number; silent?: number };
+/** What is kept beside the reason: the checks that failed, the number confirmed and the one there is now, or what is known of its messages. */
+export type HeldDetails = { checks?: { check: string; message: string }[]; confirmed?: number; recipients?: number; accepted?: number; silent?: number; failed?: number; unknown?: number };
 
 /** EM-263: why the guard paused a sending: what passed which limit, and where most of it came from. A source is named when its own share passes the limit. */
 export type GuardPause = Record<GuardMeasure, { crossed: boolean; count: number; of: number; limitPercent: number }> & {
   domains: { domain: string; count: number; of: number }[];
   imports: { importId: string; count: number; of: number }[];
+  /** EM-612: a person had put its next wave on hold, and it goes back to that when it is resumed. */
+  waveHeld?: boolean;
 };
 
 /** EM-217's table. A change of state is conditional on the one it leaves. */

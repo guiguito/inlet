@@ -314,7 +314,7 @@ describe('email databases', () => {
         ['PUT', `/v1/email-databases/${id}/sendings/cmp_1/schedule`, { local: '2030-01-01T09:00', timezone: 'UTC' }],
         ['DELETE', `/v1/email-databases/${id}/sendings/cmp_1/schedule`],
         ...['preflight', 'send', 'update-scheduled', 'confirm', 'pause', 'resume', 'stop', 'hold', 'retry-failures'].map((act): [Method, string, unknown] => ['POST', `/v1/email-databases/${id}/sendings/cmp_1/${act}`, {}]),
-        ['POST', `/v1/email-databases/${id}/sendings/cmp_1/release`, { people: 1 }],
+        ['POST', `/v1/email-databases/${id}/sendings/cmp_1/release`, { people: 1, wave: 1 }],
         ['POST', `/v1/email-databases/${id}/sendings/cmp_1/follow-up`, { what: 'capped' }],
         ['GET', `/v1/email-databases/${id}/templates`],
         ['POST', `/v1/email-databases/${id}/templates`, { name: 'x', purpose: 'campaign' }],

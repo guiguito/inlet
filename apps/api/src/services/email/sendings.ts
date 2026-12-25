@@ -1,4 +1,4 @@
-import { and, desc, eq, isNotNull, isNull, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, isNull, sql, type SQL } from 'drizzle-orm';
 import { newId } from '@inlet/shared';
 import { instantOf, slugOf, type SendingDraft, type SendingPatch, type SendingState } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
@@ -8,7 +8,7 @@ import { canonicalJson } from '../../lib/crypto.js';
 import { ApiError, apiError, errors } from '../../lib/errors.js';
 import { emailDatabaseRoleOf, type Principal } from '../access.js';
 import { actorOf } from '../config-databases.js';
-import { at, type Follows } from './audience.js';
+import { at, withFollowUps, type Follows } from './audience.js';
 import { compileForFreezing, stampContent } from './content.js';
 import { lockEmailDatabase } from './databases.js';
 import { sumCounters } from './reports.js';
@@ -76,6 +76,14 @@ const summary = (row: SendingRow) => ({
   updatedAt: row.updatedAt,
 });
 
+/** EM-218: how many follow it, those that follow these included: they are deleted with it. */
+async function followUpsOf(db: Db, id: string): Promise<number> {
+  const { rows } = await db.execute<{ n: number }>(sql`
+    with recursive family as (select id from email_sendings where follows_id = ${id} union select s.id from email_sendings s join family f on s.follows_id = f.id)
+    select count(*)::int as n from family`);
+  return rows[0]!.n;
+}
+
 /** EM-615. A click is of the messages tracked one by one. */
 const WAVE_FIGURES = ['accepted', 'delivered', 'bouncedHard', 'bouncedSoft', 'complained', 'failed', 'unknown', 'trackedClicked', 'goalReached'] as const;
 
@@ -94,7 +102,8 @@ export async function readSending(ctx: AppContext, database: EmailDatabaseRow, r
     updateAvailable: await updateAvailable(ctx, database, row),
     waves: waves.map(({ number, people, releasedByUserId, releasedByCredentialId, createdAt, handedOverAt }) => ({ number, people, releasedBy: actorView(releasedByUserId, releasedByCredentialId), releasedAt: createdAt, handedOverAt, figures: figuresOf(number) })),
     nextWave: under && { number: under.number, people: under.people, release: under.release, at: row.nextWaveAt },
-    guard: row.audienceSize === null ? null : await guardOf(ctx.db, database, row),
+    guard: row.audienceSize === null ? null : await guardOf(ctx.db, database, row, true),
+    followUps: await followUpsOf(ctx.db, row.id),
     news: row.audienceSize === null ? null : await newsOf(ctx.db, row),
   };
 }
@@ -271,9 +280,13 @@ export async function keepChanges(tx: Db, row: SendingRow): Promise<Partial<type
 
 // --- Removing ----------------------------------------------------------------------
 
-/** EM-477, EM-605: while nothing has left, by who may write one. Once it is over, with its report, by an Admin. Its messages stay in the log, and in the figures of the days they left. */
-export async function deleteSending(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, id: string): Promise<void> {
-  await ctx.db.transaction(async (tx) => {
+/**
+ * EM-477, EM-605: while nothing has left, by who may write one. Once it is over, with its report, by an Admin. Its messages stay in the log, and in the figures of the days they left.
+ * What follows it goes with it, once none of that is under way: each says whom it reached, and without one of them another would write to the same people (EM-218).
+ * Answers how many those were.
+ */
+export async function deleteSending(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, id: string): Promise<number> {
+  return ctx.db.transaction(async (tx) => {
     await lockEmailDatabase(tx, database.id, 'no key update');
     const row = await findSending(tx, database.id, id, true);
     const unsent = ['draft', 'scheduled', 'held', 'failed'].includes(row.state) && !(await hasLeft(tx, id));
@@ -282,11 +295,16 @@ export async function deleteSending(ctx: AppContext, database: EmailDatabaseRow,
       if (!OVER.includes(row.state)) throw stateConflict(row, 'be deleted. Stop it first');
       if (row.finishedAt === null) throw stateConflict(row, 'be deleted until its last messages are canceled. Try again in a moment');
       if ((await emailDatabaseRoleOf(tx, principal, database)) !== 'admin') throw errors.forbidden(`Only an Admin can delete ${wordOf(row) === 'issue' ? 'an issue' : 'a campaign'} that was sent, with its report. Archive it.`);
-      // It alone says whom it reached: without it, another follow-up of the same one would write to them again (EM-218).
+      // One that left goes with the first, and not alone.
       const [first] = row.followsId === null ? [] : await tx.select({ id: emailSendings.id }).from(emailSendings).where(eq(emailSendings.id, row.followsId));
-      if (first) throw stateConflict(row, 'be deleted while the one it follows is there. Delete that one first, or archive this one');
+      if (first) throw stateConflict(row, 'be deleted without the one it follows. Delete that one, with all that follows it, or archive this one');
     }
-    await tx.delete(emailSendings).where(eq(emailSendings.id, id));
+    const family = (await withFollowUps(tx, database.id, [id])).filter((one) => one !== id);
+    const following = family.length === 0 ? [] : await tx.select().from(emailSendings).where(inArray(emailSendings.id, family)).orderBy(emailSendings.id).for('no key update');
+    const open = following.filter(({ state, finishedAt }) => state !== 'draft' && finishedAt === null).length;
+    if (open > 0) throw apiError('sending_state_conflict', `${open} of the ${family.length} follow-ups of this ${wordOf(row)} ${open === 1 ? 'is' : 'are'} not over. They are deleted with it: stop or unschedule what is under way first.`);
+    await tx.delete(emailSendings).where(inArray(emailSendings.id, [id, ...family]));
+    return family.length;
   });
 }
 

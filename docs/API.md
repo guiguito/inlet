@@ -3185,7 +3185,7 @@ GET    …/campaigns                             ?state=&listId=&search=&archive
 POST   …/campaigns                             {name, content? | templateId?, stream?, listId?, audience?, …} → 201 the campaign, a draft
 GET    …/campaigns/{campaignId}                ?body=markdown
 PATCH  …/campaigns/{campaignId}                {revision, …what changes}
-DELETE …/campaigns/{campaignId}                while nothing has left; afterwards an Admin, once it is over
+DELETE …/campaigns/{campaignId}                while nothing has left; afterwards an Admin, once it is over → {deleted, followUps}, how many were deleted with it
 POST   …/campaigns/{campaignId}/audience       {audience?, listId?, stream?, holdoutPercent?}, not saved → {recipients, matched, leftOut, languages, emptyValues, contacts}
 POST   …/campaigns/{campaignId}/duplicate      → 201 a draft
 POST   …/campaigns/{campaignId}/archive        {archived?: false to bring it back}
@@ -3200,7 +3200,7 @@ POST   …/sendings/{sendingId}/confirm          {confirmRecipientCount}: a held
 POST   …/sendings/{sendingId}/pause            {until?}
 POST   …/sendings/{sendingId}/resume           {}
 POST   …/sendings/{sendingId}/stop
-POST   …/sendings/{sendingId}/release          {people | percent, confirmRecipientCount, wave?}: the next wave now
+POST   …/sendings/{sendingId}/release          {people | percent, wave, confirmRecipientCount}: the next wave now
 POST   …/sendings/{sendingId}/hold             the next wave waits for a person
 POST   …/sendings/{sendingId}/retry-failures   {confirmRecipientCount, mayReceiveTwice?} → the campaign, with retried: {queued, contentRemoved, unknown, beingRepeated}
 POST   …/sendings/{sendingId}/follow-up        {what: "capped" | "joined_since" | "not_released" | "not_received", mayReceiveTwice?, excludeCause?} → 201 a draft
@@ -3222,7 +3222,7 @@ with `validation_failed` when the campaign is sent: they cannot be followed yet.
 
 **A plan** is `{steps, release, everyMinutes}`, whose steps are `{percent}`, `{people}` and last `{rest: true}`, each with a `release` of its own when it has one; or `{warmup: true}`.
 Once people are drawn, the campaign has `waves` with their figures, `nextWave` (`number`, `people`, `release`, `at`), `guard`, what the guard sees beside its limits, and `news`, of how many of the messages accepted nothing was heard.
-Always send `wave`, the `nextWave.number` you read, with a release: when somebody released it first, yours is `409 sending_state_conflict` and not the wave after it. `held.reason` `events_missing` has `accepted` and `silent` in its `details`; `paused.figures` has what the
+`wave` is the `nextWave.number` you read: once it is released, by somebody else or by the same request sent before, a release is `409 sending_state_conflict` and not the wave after it. `held.reason` `events_missing` has `accepted` and `silent` in its `details`, or `failed` and `unknown` when none was accepted; `paused.figures` has what the
 guard found. A plan that follows by itself is not a promise of a time: `nextWave.at` passes while too little was heard.
 
 ### Public pages and tracked links

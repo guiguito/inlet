@@ -24,6 +24,7 @@ const measured = { crossed: z.boolean(), count: z.int(), of: z.int(), limitPerce
 const guardPause = z.object({
   bounces: z.object(measured), complaints: z.object(measured),
   domains: z.array(z.object({ domain: z.string(), count: z.int(), of: z.int() })), imports: z.array(z.object({ importId: z.string(), count: z.int(), of: z.int() })),
+  waveHeld: z.boolean().optional().describe('Its next wave was on hold, and is again once it is resumed.'),
 });
 const judged = z.object({ ...measured, minimum: z.int().describe('Fewer pause nothing.') });
 export const sendingStateSchema = z.enum(SENDING_STATES);
@@ -37,7 +38,7 @@ const summaryShape = {
   revision: z.int().describe('EM-405: send it back with a save.'),
   changesNotInVersion: z.boolean().describe('EM-472: what is written differs from the version that is scheduled or held.'),
   schedule: z.object({ at: z.date(), local: z.string(), timezone: z.string(), resolved: z.enum(['exact', 'skipped', 'repeated']).describe('A time that a clock change skips is the first valid one after it; one it repeats is the first of the two.') }).nullable(),
-  held: z.object({ reason: z.enum(HELD_REASONS).nullable(), at: z.date().nullable(), details: z.object({ checks: z.array(z.object({ check: z.string(), message: z.string() })).optional(), confirmed: z.int().optional(), recipients: z.int().optional(), accepted: z.int().optional(), silent: z.int().optional() }).describe('The checks that failed, the number that was confirmed and the one there is, or of how many of the messages accepted nothing was heard.') }).nullable(),
+  held: z.object({ reason: z.enum(HELD_REASONS).nullable(), at: z.date().nullable(), details: z.object({ checks: z.array(z.object({ check: z.string(), message: z.string() })).optional(), confirmed: z.int().optional(), recipients: z.int().optional(), accepted: z.int().optional(), silent: z.int().optional(), failed: z.int().optional(), unknown: z.int().optional() }).describe('The checks that failed, the number that was confirmed and the one there is, of how many of the messages accepted nothing was heard, or how many failed or are unknown when none was accepted.') }).nullable(),
   paused: z.object({ by: z.enum(['person', 'guard']).nullable(), until: z.date().nullable().describe('When it resumes by itself.'), figures: guardPause.nullable().describe('EM-263: what the guard found, and the domains and imports whose own share passes the limit.') }).nullable(),
   confirmedCount: z.int().nullable(),
   startedBy: actor.describe('Whose act makes it leave.'),
@@ -56,6 +57,7 @@ export const sendingSchema = z.object({
   ...summaryShape,
   draft: z.looseObject({ name: z.string(), content: contentSchemaOut, stream: z.enum(['marketing', 'service']), listId: z.string().nullable(), senderId: z.string().nullable(), brandId: z.string().nullable() }).describe('What is written, in the shape that a save takes.'),
   updateAvailable: z.boolean().describe('EM-453: the brand, the sender or the layout changed since it was scheduled. It leaves as it was until it is updated.'),
+  followUps: z.int().describe('EM-218: how many follow it, those that follow these included. They are deleted with it.'),
   waves: z.array(z.object({ number: z.int(), people: z.int(), releasedBy: actor.describe('Null: by itself.'), releasedAt: z.date(), handedOverAt: z.date().nullable().describe('When its last message was attempted.'),
     figures: z.object({ accepted: z.int(), delivered: z.int(), bouncedHard: z.int(), bouncedSoft: z.int(), complained: z.int(), failed: z.int(), unknown: z.int(), trackedClicked: z.int().describe('People, of those tracked one by one.'), goalReached: z.int() }),
   })),
@@ -211,9 +213,9 @@ export function emailSendingRoutes(ctx: AppContext): FastifyPluginAsyncZod {
       {
         schema: {
           tags, summary: 'Release the next wave now',
-          description: `EM-613. ${TO_MANY} Of a size, in people or in percent of everybody it was drawn for, without those held out; and \`confirmRecipientCount\`, the number of people that is, which is never more than remain. With \`wave\`, the number of the wave you saw coming, it is refused when somebody released it first: always send it. The news of the waves before does not hold it back: look at \`guard\` and \`news\` first.`,
+          description: `EM-613. ${TO_MANY} Of a size, in people or in percent of everybody it was drawn for, without those held out; and \`confirmRecipientCount\`, the number of people that is, which is never more than remain. \`wave\` is the number of the wave you saw coming: once it is released, by somebody else or by the same request, \`sending_state_conflict\`. The news of the waves before does not hold it back: look at \`guard\` and \`news\` first.`,
           params,
-          body: z.strictObject({ people: z.int().min(1).optional(), percent: z.int().min(1).max(100).optional(), wave: z.int().min(1).optional(), confirmRecipientCount: confirmedFields.confirmRecipientCount, promotesNothing })
+          body: z.strictObject({ people: z.int().min(1).optional(), percent: z.int().min(1).max(100).optional(), wave: z.int().min(1).describe('`nextWave.number` as you read it.'), confirmRecipientCount: confirmedFields.confirmRecipientCount, promotesNothing })
             .refine(({ people, percent }) => (people === undefined) !== (percent === undefined), { path: ['people'], message: 'Give the size of the wave, in people or in percent.' }),
           response: answers,
         },
@@ -286,7 +288,7 @@ export function emailSendingRoutes(ctx: AppContext): FastifyPluginAsyncZod {
 
     app.post(
       `${base}/resume`,
-      { schema: { tags, summary: 'Resume', description: 'EM-229. Creator or Admin; a key only while key sending is on, and a service campaign by a signed-in Admin alone, with `promotesNothing: true`. It goes on where it stopped.', params, body: z.object({ promotesNothing }), response: answers } },
+      { schema: { tags, summary: 'Resume', description: 'EM-229. Creator or Admin; a key only while key sending is on, and a service campaign by a signed-in Admin alone, with `promotesNothing: true`. It goes on where it stopped; when the guard paused it while its next wave was on hold, it is held again.', params, body: z.object({ promotesNothing }), response: answers } },
       async (request) => {
         const { principal, database } = await access(request);
         return presentSending(ctx, database, await resume(ctx, database, principal, request.params.sendingId, request.body));

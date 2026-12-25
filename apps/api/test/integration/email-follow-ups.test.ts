@@ -44,7 +44,8 @@ describe('follow-ups and retries', () => {
     return id;
   };
   const release = async (id: string, n: number) => {
-    await c.ok('POST', `/sendings/${id}/release`, { people: n, confirmRecipientCount: n });
+    const { nextWave: { number: wave } } = await c.read(id);
+    await c.ok('POST', `/sendings/${id}/release`, { people: n, wave, confirmRecipientCount: n });
     await c.leave();
   };
   const follow = (id: string, what: string, more: object = {}) => c.act(id, 'follow-up', { what, ...more });
@@ -196,19 +197,81 @@ describe('follow-ups and retries', () => {
       expect(await reach(await followed(id, 'not_released'))).toBe(6);
     });
 
-    it('when the first is deleted nobody can be found, and it is never everybody', async () => {
+    it('a family is deleted together, once every one of it is over, so that none is left to write twice', async () => {
+      // B and D follow the first, and C follows B.
+      const { id, at } = await leaves();
+      const b = await followed(id, 'capped');
+      refusing(at(7));
+      await send(b, 2);
+      await c.leave();
+      fake.answer = () => undefined;
+      const d = await followed(id, 'capped');
+      const third = await followed(b, 'not_received');
+      await c.ok('PUT', `/sendings/${third}/schedule`, { local: '2030-01-01T09:00', timezone: 'UTC', confirmRecipientCount: 1 });
+      // One that left says alone whom it reached.
+      conflict(await c.ask('DELETE', `/campaigns/${b}`));
+      expect((await c.read(id)).followUps).toBe(3);
+      const waiting = await c.ask('DELETE', `/campaigns/${id}`);
+      conflict(waiting);
+      expect(waiting.body).toContain('1 of the 3');
+      expect(await h.ctx.db.select().from(emailSendings)).toHaveLength(4);
+      await c.ok('DELETE', `/sendings/${third}/schedule`);
+      expect(await c.ok('DELETE', `/campaigns/${id}`)).toEqual({ deleted: true, followUps: 3 });
+      expect(await h.ctx.db.select().from(emailSendings)).toEqual([]);
+      for (const gone of [b, d, third]) expect((await c.ask('GET', `/campaigns/${gone}`)).statusCode).toBe(404);
+      expect(await c.leave()).toBeUndefined();
+      expect(new Set(got()).size).toBe(got().length);
+    });
+
+    it('a draft that follows is deleted alone, and the first stays', async () => {
+      const { id } = await leaves();
+      expect(await c.ok('DELETE', `/campaigns/${await followed(id, 'capped')}`)).toEqual({ deleted: true, followUps: 0 });
+      expect((await c.read(id)).followUps).toBe(0);
+    });
+
+    it('one whose first is gone all the same is for nobody, and never for everybody', async () => {
       const { id } = await leaves();
       const one = await followed(id, 'joined_since');
-      const sent = await followed(id, 'capped');
-      await send(sent, 2);
-      await c.leave();
-      // Deleted alone, nobody would know whom it reached, and another could write to them.
-      const refused = await c.ask('DELETE', `/campaigns/${sent}`);
-      conflict(refused);
-      expect((await c.ask('DELETE', `/campaigns/${id}`)).statusCode).toBe(200);
+      await h.ctx.db.delete(emailSendings).where(eq(emailSendings.id, id));
       const { sendable, checks, recipients } = await c.ok('POST', `/sendings/${one}/preflight`, {});
       expect([sendable, recipients, checks.find(({ check }: { check: string }) => check === 'audience').status]).toEqual([false, null, 'failure']);
-      expect((await c.ask('DELETE', `/campaigns/${sent}`)).statusCode).toBe(200);
+    });
+
+    it('drawn and then held, it is updated: those it was drawn for are its own to draw again', async () => {
+      const { id } = await leaves();
+      const one = (await follow(id, 'not_released')).json().id;
+      await send(one, 4);
+      await drainSendings(h.ctx);
+      expect((await c.act(one, 'hold')).statusCode).toBe(200);
+      expect((await c.ok('POST', `/campaigns/${one}/audience`, {})).recipients).toBe(4);
+      expect((await c.act(one, 'update-scheduled', { confirmRecipientCount: 4 })).json()).toMatchObject({ state: 'held', audience: null });
+      await c.ok('POST', `/sendings/${one}/confirm`, { confirmRecipientCount: 4 });
+      await c.leave();
+      await release(one, 4);
+      expect(got()).toHaveLength(8);
+      expect(new Set(got()).size).toBe(8);
+    });
+
+    it('accepted, given up by the provider, sent again and stopped before that: a follow-up reaches them, once', async () => {
+      await people(4);
+      const { id } = await c.write({ plan: byHand(50) });
+      await send(id, 4);
+      await drainSendings(h.ctx);
+      await release(id, 2);
+      const [one, other] = (await messagesOf(h.ctx, c.id)).filter(({ state }) => state === 'accepted');
+      await provider.happens(provider.event('failed', one!.id), provider.event('delivered', other!.id));
+      await c.ok('POST', `/sendings/${id}/pause`, {});
+      await c.ok('POST', `/sendings/${id}/retry-failures`, { confirmRecipientCount: 1 });
+      await over(id);
+      const [a, b] = [await followed(id, 'not_released'), await followed(id, 'not_received')];
+      expect([await reach(a), await reach(b)]).toEqual([3, 0]);
+      await send(a, 3);
+      await c.leave();
+      const all = got();
+      // The provider took the first one, and gave it up.
+      expect(all.filter((address) => address === one!.address)).toHaveLength(2);
+      expect([all.length, new Set(all).size]).toEqual([5, 4]);
+      expect(await reach(await followed(id, 'not_released'))).toBe(0);
     });
 
     it('to exclude who received the first excludes who its follow-ups reached', async () => {
@@ -388,6 +451,22 @@ describe('follow-ups and retries', () => {
       const { retried } = await retryFailures(other.ctx, await databaseRow(h.ctx, c.id), principal, id, { unknown: true, confirmRecipientCount: 1 });
       await c.leave();
       expect([retried.queued, got().length]).toEqual([0, 2]);
+    });
+
+    it('that sends nothing again is not said to have', async () => {
+      await people(3);
+      const id = await started(3, { plan: byHand(50) });
+      await release(id, 1);
+      const entries = async () => (await h.ctx.db.select().from(emailActivity).where(eq(emailActivity.kind, 'sending_retried'))).map(({ details }) => details);
+      await retry(id, { confirmRecipientCount: 0 });
+      expect(await entries()).toEqual([]);
+      refusing('p1@example.com', 'p2@example.com', 'p3@example.com');
+      await release(id, 1);
+      const principal = { kind: 'user', userId: (await h.ctx.db.execute<{ id: string }>(sql`select id from users limit 1`)).rows[0]!.id } as never;
+      // Two at once: whoever comes second finds nothing to do.
+      const other = interrupted(h.ctx, 1, () => retry(id, { confirmRecipientCount: 1 }));
+      expect((await retryFailures(other.ctx, await databaseRow(h.ctx, c.id), principal, id, { confirmRecipientCount: 1 })).retried.queued).toBe(0);
+      expect(await entries()).toEqual([{ recipients: 1, unknown: 0 }]);
     });
 
     it('has a day of attempts of its own, and whoever left the list meanwhile is skipped', async () => {
