@@ -10,6 +10,7 @@ import {
   projectColumns,
   projects,
   submissions,
+  supportDatabases,
   type FeedbackDatabaseRow,
   type ProjectRow,
 } from '../db/schema.js';
@@ -21,6 +22,7 @@ import { recordEmailRemoval } from './email/removals.js';
 import { forgetTrackedLinks } from './email/tracked-links.js';
 import { assertNoEmailSendingInProgress } from './email/sendings.js';
 import { countProjectAdmins, type Principal } from './access.js';
+import { forgetSupportDatabase } from './support/proof.js';
 
 /**
  * Projects and feedback databases (FR-010 to FR-027).
@@ -130,13 +132,15 @@ export async function deleteProject(
     ...(await attachmentKeysForProject(ctx, projectId)),
     ...(await logoKeysForProject(ctx, projectId)),
   ];
-  await ctx.db.transaction(async (tx) => {
+  let supportIds: { id: string }[] = [];
+  const deletion = ctx.db.transaction(async (tx) => {
     // The project row first, FOR UPDATE: an analytics database being created holds a key-share
     // lock on it until it commits, so this waits for that creation and the removals below then
     // see its row; a creation that starts after waits here and finds no project (release 8
     // hardening: a database created in that instant went by cascade with no removal record).
     const locked = await tx.execute(sql`select id from projects where id = ${projectId} for update`);
     if (locked.rows.length === 0) throw errors.projectNotFound();
+    supportIds = await tx.select({ id: supportDatabases.id }).from(supportDatabases).where(eq(supportDatabases.projectId, projectId));
     await deleteNotificationRows(tx, sql`
       select id from feedback_databases where project_id = ${projectId}
       union all select id from crash_databases where project_id = ${projectId}
@@ -163,6 +167,8 @@ export async function deleteProject(
     if (!deleted[0]) throw errors.projectNotFound();
     await enqueuePurge(tx, keys);
   });
+  // SU-004: people stop reading at once, and after a failure too, since it may have been done.
+  await deletion.finally(() => supportIds.forEach(({ id }) => forgetSupportDatabase(id)));
   forgetTrackedLinks();
   return { purgedKeys: keys.length };
 }

@@ -12,7 +12,13 @@ import { Lru } from '../../lib/lru.js';
  * ponytail: one API instance (Foundations §4). A second one would need a signal through PostgreSQL.
  */
 const ANSWERS_MAX = 200_000;
-const answers = new Lru<string, { cursor: string | null }>(ANSWERS_MAX);
+/**
+ * A write whose transaction failed for its caller and stands all the same may be forgotten before it is
+ * visible: a read in between remembers what was before. So nothing is believed longer than this, which
+ * also bounds what time alone changes (SU-013). It costs one read every ten minutes for each follower.
+ */
+const BELIEVED_MS = 600_000;
+const answers = new Lru<string, { cursor: string | null; until: number }>(ANSWERS_MAX);
 
 /** Who a client request is: a device that has a secret, or a verified user ID. */
 export type Owner = { databaseId: string; kind: 'device' | 'user'; id: string };
@@ -23,16 +29,24 @@ export const conversationKey = (owner: Owner, conversationId: string): string =>
 
 /** Whether nothing the person may see has changed since the answer that gave this cursor. */
 export function isCurrent(key: string, cursor: string): boolean {
-  return answers.get(key)?.cursor === cursor;
+  const answer = answers.get(key);
+  return answer !== undefined && answer.cursor === cursor && answer.until > Date.now();
 }
 
 /** Runs `load`, and remembers its cursor unless something changed meanwhile. */
 export async function remember<T>(key: string, load: () => Promise<{ cursor: string; value: T }>): Promise<{ cursor: string; value: T }> {
   let entry = answers.get(key);
-  if (!entry) answers.set(key, (entry = { cursor: null }));
-  const answer = await load();
-  if (answers.get(key) === entry) entry.cursor = answer.cursor;
-  return answer;
+  if (!entry) answers.set(key, (entry = { cursor: null, until: 0 }));
+  const until = Date.now() + BELIEVED_MS;
+  try {
+    const answer = await load();
+    if (answers.get(key) === entry) Object.assign(entry, { cursor: answer.cursor, until });
+    return answer;
+  } catch (error) {
+    // Asking for what is not there leaves nothing in memory, or it would push out those who follow something.
+    if (answers.get(key) === entry) answers.delete(key);
+    throw error;
+  }
 }
 
 /**

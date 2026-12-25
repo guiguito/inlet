@@ -8126,3 +8126,34 @@ touch it.
   memory only while that entry is still the one held. A change or an eviction drops the entry, so a late read finds
   another or none, and an old cursor cannot come back.
 - **They are forgotten in a `finally` around the transaction**: a commit whose answer is lost throws, and stands.
+
+### 38.6 The client routes and the proofs
+
+- **The key alone is shown an empty list**, without a query, and finds no conversation: `conversation_not_found`, and
+  not a refusal of its own. A proof that is sent is judged, even an empty header; it never counts as none.
+- **A stranger is refused before any lock**, by one query that asks for the conversation and its owner together. After
+  the lock alone, they could make its owner wait, and learn from their own wait that it exists. The answers are equal in
+  status, body and headers, whatever is wrong with the ID.
+- **What the person sees is ordered and numbered by what they can see.** `last_entry_at` and `position` move with a
+  note, so the list is sorted by the last visible entry, a reply is dated from its release, and the cursor hashes the
+  answer and nothing else.
+- **A device's first use of its secret is written before the request goes on**, under the hash it presented. The retry
+  of a first message whose answer was lost locks the same row, so either the secret has been used or it is replaced.
+- **The same retry may come with a user token**, when the person signed in meanwhile. It then claims the device that
+  never received its secret; otherwise the message would be stored twice, and one copy be out of everybody's reach.
+- **The unique index of message IDs begins with the ID, then the author**, because that retry knows no author.
+- **What makes a repeat the same message** is the conversation it was sent to, the text, and the subject, address and
+  name of an opening. The context, the attributes and the IDs may differ: a retry may come from a later run.
+- **A claim waits for what the device is writing** (`for share` on its row) and hands that over too. A message whose ID
+  the user has used already keeps the device's key, or the claim would fail for ever on the unique index.
+- **An address and a name in a token win over those typed** (SU-035 says so of the user ID): vouched is surer than claimed.
+- **`subject`, `email` and `name` are unknown fields after opening** (section 9.1). A text of blanks alone is refused.
+- **Section 9.2 at the bounds of analytics**, and refused beyond them, not cut: an application's own values are wrong
+  for all its users at once, and its developer sees it. A placeholder user ID is dropped (AN-016).
+- **A read cursor is `<epoch>.<position>.<etag>`.** A merge gives positions again and raises the epoch; the client then
+  receives everything anew with `restart: true`. Nothing is remembered under the ID of a merged conversation, since
+  a change to the other would not reach it.
+- **A remembered answer is believed for ten minutes** from the start of its read. A commit whose answer was lost may
+  become visible after it was announced, and a read in between would otherwise hold the old state without end.
+- **The list holds the latest 200 conversations**, without pages. Every client answer is `no-store`, because one address
+  answers each person differently.

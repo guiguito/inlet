@@ -1,0 +1,439 @@
+import { and, asc, desc, eq, gt, isNull, lte, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { ANALYTICS_LIMITS, ANALYTICS_PLATFORMS, canonicalLocale, CONFIG_ATTRIBUTE_KEY_PATTERN, CONFIG_CONTEXT_LIMITS, identityUuidSchema, isId, isPlaceholderUserId, sanitizeText } from '@inlet/shared';
+import { emailAddressSchema, normalizeAddress } from '@inlet/shared/email';
+import { clientState, subjectFrom, SUPPORT_LIMITS, type ClientConversation, type ClientEntry, type ClientList, type ClientRead, type NotModified } from '@inlet/shared/support-core';
+import type { AppContext } from '../../context.js';
+import type { Db } from '../../db/index.js';
+import { supportConversations, supportDevices, supportEntries, supportParticipants, type SupportConversationRow, type SupportEntryRow, type SupportParticipantRow } from '../../db/schema.js';
+import { payloadHash } from '../../lib/crypto.js';
+import { apiError } from '../../lib/errors.js';
+import { conversationKey, isCurrent, listKey, personSees, remember, type Owner } from './live.js';
+import { authorKey, claimDevice, deviceOwner, holdDevice, newDevice, replaceSecret, type SupportProof } from './proof.js';
+import { appendEntry, applyCause, createConversation, endOf, lockConversation, type NewConversation } from './timeline.js';
+
+/**
+ * What a person does from the application (SU-030 to SU-040): open, list, read, send, mark as read.
+ *
+ * Everything here starts from the owner of the request (`proofOf`), and a conversation that is not
+ * theirs is `conversation_not_found`, as one that does not exist: found by one query that asks for both
+ * at once, before any lock, so that a stranger neither waits for it nor makes anybody wait.
+ *
+ * What is returned is chosen column by column, and ordered and numbered by what the person can see: the
+ * time or the position of a note would tell of it as well as its text (SU-039).
+ */
+
+// --- What a client sends (sections 9.1 and 9.2) ------------------------------------------------
+
+const short = (max: number) => z.string().overwrite(sanitizeText).max(max).nullish();
+const line = (max: number) =>
+  z
+    .string()
+    .overwrite((value) => sanitizeText(value).replace(/[\p{Cc}\u2028\u2029]+/gu, ' ').trim())
+    .max(max)
+    .nullish();
+const A = ANALYTICS_LIMITS;
+
+/** Section 9.2, at the bounds of UX Analytics 9.1. No address, country, page or user agent: a field that is not here is refused. */
+const contextSchema = z.strictObject({
+  platform: z.enum(ANALYTICS_PLATFORMS).nullish(),
+  os: z.strictObject({ name: short(A.osNameMaxLength), version: short(A.osVersionMaxLength) }).nullish(),
+  app: z.strictObject({ version: short(A.appVersionMaxLength), build: short(A.appBuildMaxLength), id: short(A.appIdMaxLength) }).nullish(),
+  runtime: z.strictObject({ name: short(A.runtimeNameMaxLength), version: short(A.runtimeVersionMaxLength) }).nullish(),
+  locale: z.string().max(A.localeMaxLength).refine((value) => canonicalLocale(value) !== null, 'A BCP 47 language tag, like en-GB.').nullish(),
+  sdk: z.strictObject({ name: short(A.sdkNameMaxLength), version: short(A.sdkVersionMaxLength) }).nullish(),
+});
+
+/** Remote Config 9.2. */
+const attributesSchema = z
+  .record(z.string().regex(CONFIG_ATTRIBUTE_KEY_PATTERN), z.union([z.string().overwrite(sanitizeText).max(CONFIG_CONTEXT_LIMITS.attributeValueMaxLength), z.number(), z.boolean()]))
+  .refine((attributes) => Object.keys(attributes).length <= CONFIG_CONTEXT_LIMITS.attributesMax, `At most ${CONFIG_CONTEXT_LIMITS.attributesMax} attributes.`);
+
+/** Section 9.1. A null in an optional field is its absence, as in every envelope the SDK sends. */
+export const openingBodySchema = z.strictObject({
+  messageId: identityUuidSchema.describe('SU-037: made by the client. The same ID with the same content returns the first result.'),
+  text: z.string().overwrite(sanitizeText).min(1).max(SUPPORT_LIMITS.textMax).refine((value) => value.trim() !== '', 'Write something.'),
+  subject: line(SUPPORT_LIMITS.subjectMax).describe('The first line of the text when left out.'),
+  email: z.string().max(254).pipe(emailAddressSchema).transform((value) => normalizeAddress(value)!.address).nullish().describe('Typed by the person: claimed, and used to send them replies.'),
+  name: line(100),
+  context: contextSchema.nullish(),
+  attributes: attributesSchema.nullish(),
+  userId: z
+    .string()
+    .overwrite(sanitizeText)
+    .max(A.userIdMaxLength)
+    .transform((value) => (isPlaceholderUserId(value) ? null : value))
+    .nullish()
+    .describe('SU-035: claimed, and gives access to nothing. Dropped when a user token is sent.'),
+  sessionId: identityUuidSchema.nullish(),
+  installationId: identityUuidSchema.nullish(),
+});
+/** What section 9.1 takes on opening only is an unknown field afterwards. */
+export const messageBodySchema = openingBodySchema.omit({ subject: true, email: true, name: true });
+
+export type ClientMessageBody = z.output<typeof messageBodySchema> & Partial<Pick<z.output<typeof openingBodySchema>, 'subject' | 'email' | 'name'>>;
+
+// --- What a client is told (SU-039) ---------------------------------------------------------------
+
+const POLLS = { shownSeconds: SUPPORT_LIMITS.pollShownSeconds, foregroundSeconds: SUPPORT_LIMITS.pollForegroundSeconds };
+const NOT_MODIFIED: NotModified = { notModified: true, polls: POLLS };
+const PAGE = 500;
+/** ponytail: the latest ones only, without a page after them; a cursor of pages if somebody ever has more. */
+const LISTED = 200;
+const REOPEN_MS = SUPPORT_LIMITS.reopenDays * 86_400_000;
+
+const c = supportConversations;
+const p = supportParticipants;
+const e = supportEntries;
+
+const notFound = () => apiError('conversation_not_found', 'That conversation does not exist.');
+/** Also what keeps a long path out of the memory of answers. */
+const isConversationId = (id: string) => id.length <= 64 && isId('conversation', id);
+
+/** A requester is theirs by its device, or by a user ID that was proven: never by one that is claimed (SU-035). */
+const isOwn = (owner: Owner) =>
+  and(eq(p.supportDatabaseId, owner.databaseId), eq(p.isRequester, true), owner.kind === 'device' ? eq(p.deviceId, owner.id) : and(eq(p.userId, owner.id), eq(p.userIdVerified, true)));
+
+const seenColumns = {
+  id: e.id,
+  kind: e.kind,
+  clientPosition: e.clientPosition,
+  createdAt: e.createdAt,
+  releasedAt: e.releasedAt,
+  text: e.text,
+  markdown: e.markdown,
+  authorName: e.authorName,
+  authorKey: e.authorKey,
+  clientMessageId: e.clientMessageId,
+};
+type Seen = Pick<SupportEntryRow, keyof typeof seenColumns>;
+
+function clientEntry(row: Seen, owner: Owner): ClientEntry {
+  const reply = row.kind === 'reply';
+  return {
+    id: row.id,
+    position: row.clientPosition!,
+    kind: reply ? 'reply' : 'message',
+    // A reply is of the moment it reached them, not of the one it was written.
+    at: (row.releasedAt ?? row.createdAt).toISOString(),
+    text: row.text!,
+    markdown: reply ? row.markdown : null,
+    author: reply ? (row.authorName ?? 'Support') : null,
+    // Theirs only: a key's own idempotency key is the team's.
+    messageId: row.authorKey === authorKey(owner) ? row.clientMessageId : null,
+    attachments: [],
+  };
+}
+
+/** SU-013. */
+const closed = (row: Pick<SupportConversationRow, 'state' | 'solvedAt'>, now: number) => row.state === 'solved' && row.solvedAt !== null && now - row.solvedAt.getTime() > REOPEN_MS;
+
+type View = { conversation: ClientConversation; epoch: number; last: number };
+
+/** The owner's conversations, the one that `conversationId` leads to or the latest of all. */
+async function views(tx: Db, owner: Owner, now: number, conversationId?: string): Promise<View[]> {
+  const rows = await tx
+    .select({
+      id: c.id,
+      number: c.number,
+      subject: c.subject,
+      state: c.state,
+      solvedAt: c.solvedAt,
+      createdAt: c.createdAt,
+      continues: c.continues,
+      epoch: c.clientEpoch,
+      last: c.lastClientPosition,
+      unread: sql<number>`(select count(*)::int from support_entries r where r.conversation_id = ${c.id} and r.kind = 'reply' and r.client_position > ${p.readClientPosition})`,
+      entry: seenColumns,
+    })
+    .from(p)
+    .innerJoin(c, eq(c.id, p.conversationId))
+    .leftJoin(e, and(eq(e.conversationId, c.id), eq(e.clientPosition, c.lastClientPosition)))
+    .where(and(isOwn(owner), conversationId === undefined ? isNull(c.mergedInto) : eq(c.id, endOf(owner.databaseId, conversationId))))
+    // By what the person saw last. `last_entry_at` moves with a note.
+    .orderBy(desc(sql`coalesce(${e.releasedAt}, ${e.createdAt}, ${c.createdAt})`), desc(c.number))
+    .limit(LISTED);
+  return rows.map(({ epoch, last, entry, solvedAt, ...row }) => ({
+    epoch,
+    last,
+    conversation: {
+      id: row.id,
+      number: row.number,
+      subject: row.subject,
+      state: clientState(row.state),
+      writable: !closed({ state: row.state, solvedAt }, now),
+      createdAt: row.createdAt.toISOString(),
+      unread: row.unread,
+      continues: row.continues,
+      lastEntry: entry && clientEntry(entry, owner),
+    },
+  }));
+}
+
+async function viewOf(tx: Db, owner: Owner, now: number, conversationId: string): Promise<View> {
+  const [view] = await views(tx, owner, now, conversationId);
+  if (!view) throw notFound();
+  return view;
+}
+
+const etagOf = (value: unknown) => payloadHash(value).slice(0, 20);
+
+/** SU-040. The key alone owns nothing, and is told so without a query. */
+export async function listOwn(ctx: AppContext, proof: SupportProof, cursor?: string): Promise<ClientList | NotModified> {
+  const { owner } = proof;
+  if (owner && cursor && isCurrent(listKey(owner), cursor)) return NOT_MODIFIED;
+  const load = async () => {
+    const conversations = owner ? (await views(ctx.db, owner, ctx.now())).map((view) => view.conversation) : [];
+    const list = { canWrite: true, unread: conversations.reduce((sum, { unread }) => sum + unread, 0), conversations };
+    return { cursor: etagOf(list), value: list };
+  };
+  const answer = owner ? await remember(listKey(owner), load) : await load();
+  return cursor === answer.cursor ? NOT_MODIFIED : { cursor: answer.cursor, polls: POLLS, ...answer.value };
+}
+
+const CURSOR = /^(\d{1,9})\.(\d{1,9})\.[\w-]+$/;
+
+/**
+ * SU-039, SU-040: the entries after the cursor, `<epoch>.<last client position>.<etag>`. The ETag is of
+ * the conversation as the person sees it, whose last entry, state and unread count it covers. A cursor
+ * of another epoch, or one that cannot be of this conversation, starts over (`restart`).
+ */
+export async function readOwn(ctx: AppContext, proof: SupportProof, conversationId: string, cursor?: string): Promise<ClientRead | NotModified> {
+  const { owner } = proof;
+  if (!owner || !isConversationId(conversationId)) throw notFound();
+  const key = conversationKey(owner, conversationId);
+  if (cursor && isCurrent(key, cursor)) return NOT_MODIFIED;
+  const load = () =>
+    // One state of the database for both queries: a merge between them would mix two numberings.
+    ctx.db.transaction(
+      async (tx) => {
+        const { conversation, epoch, last } = await viewOf(tx, owner, ctx.now(), conversationId);
+        const at = (position: number) => `${epoch}.${position}.${etagOf(conversation)}`;
+        // Under the ID of a conversation that was merged nothing is remembered: what happens to the other is not told to that key.
+        const current = { cursor: conversation.id === conversationId ? at(last) : '' };
+        if (cursor === at(last)) return { ...current, value: NOT_MODIFIED };
+
+        const [, ofEpoch, position] = CURSOR.exec(cursor ?? '') ?? [];
+        const restart = Number(ofEpoch ?? -1) !== epoch || Number(position) > last;
+        const rows = await tx
+          .select(seenColumns)
+          .from(e)
+          .where(and(eq(e.conversationId, conversation.id), gt(e.clientPosition, restart ? 0 : Number(position)), lte(e.clientPosition, last)))
+          .orderBy(asc(e.clientPosition))
+          .limit(PAGE);
+        const entries = rows.map((row) => clientEntry(row, owner));
+        const end = entries.at(-1)?.position ?? last;
+        const more = entries.length === PAGE && end < last;
+        return { ...current, value: { cursor: at(more ? end : last), restart, polls: POLLS, conversation, entries, more } };
+      },
+      { isolationLevel: 'repeatable read', accessMode: 'read only' },
+    );
+  return (await remember<ClientRead | NotModified>(key, load)).value;
+}
+
+// --- What a client writes ---------------------------------------------------------------------------
+
+/**
+ * One request at a time for a message ID, whoever sends it: a retry may arrive while the first attempt
+ * is under way, and without a proof nothing else ties the two. The first lock of its transaction.
+ */
+const lockMessage = (tx: Db, databaseId: string, messageId: string) => tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`inlet.support.message ${databaseId} ${messageId}`}, 0))`);
+
+/**
+ * SU-037: what makes a repeat the same message, with the conversation it was sent to, null on opening. The
+ * context, the attributes and the IDs are left out: a repeat may come from a later run of the application, or after signing in.
+ */
+const contentOf = (body: ClientMessageBody, conversationId: string | null) =>
+  payloadHash({ to: conversationId, text: body.text, subject: body.subject ?? null, email: body.email ?? null, name: body.name ?? null });
+
+/** The first result of a message this owner sent already, or null. */
+async function repeated(tx: Db, owner: Owner, now: number, messageId: string, hash: string): Promise<{ conversation: ClientConversation; entry: ClientEntry } | null> {
+  const [row] = await tx
+    .select({ ...seenColumns, conversationId: e.conversationId, hash: e.clientPayloadHash })
+    .from(e)
+    .where(and(eq(e.supportDatabaseId, owner.databaseId), eq(e.clientMessageId, messageId), eq(e.authorKey, authorKey(owner))));
+  if (!row) return null;
+  if (row.hash !== hash) throw apiError('message_id_reused', 'That messageId was used for another message. Make a new one for each message.');
+  return { conversation: (await viewOf(tx, owner, now, row.conversationId)).conversation, entry: clientEntry(row, owner) };
+}
+
+/**
+ * The device whose very first answer was lost (Review Focus 1): it never used its secret, and wrote this
+ * same message. Its row stays locked, so that its secret cannot be used meanwhile. Whoever repeats a
+ * random ID with its whole content is the one who wrote it; anybody else learns nothing.
+ */
+async function lostDevice(tx: Db, databaseId: string, messageId: string, hash: string): Promise<string | null> {
+  const d = supportDevices;
+  const [row] = await tx
+    .select({ id: d.id })
+    .from(d)
+    .innerJoin(e, eq(e.authorKey, sql`'d:' || ${d.id}`))
+    .where(and(eq(e.supportDatabaseId, databaseId), eq(e.clientMessageId, messageId), eq(e.clientPayloadHash, hash), eq(d.supportDatabaseId, databaseId), isNull(d.lastUsedAt), isNull(d.claimedAt)))
+    .limit(1)
+    .for('update', { of: d });
+  return row?.id ?? null;
+}
+
+type Requester = NewConversation['requester'];
+
+/**
+ * What the request says of the person. A token's user ID is proven and its address and name are vouched
+ * for, and those of the body are dropped. Without one, everything is claimed; the certainty goes with
+ * the ID in one write, so that a claimed ID can never take the place of a proven one and be believed.
+ */
+function said({ user }: SupportProof, body: ClientMessageBody): Requester {
+  const userId = user?.userId ?? body.userId;
+  const email = user?.email ?? body.email;
+  const name = user?.name ?? body.name;
+  return {
+    ...(userId ? { userId, userIdVerified: user !== null } : {}),
+    ...(email ? { email, emailCertainty: user?.email ? ('vouched' as const) : ('claimed' as const) } : {}),
+    ...(name ? { name } : {}),
+    ...(body.installationId ? { installationId: body.installationId } : {}),
+    ...(body.sessionId ? { sessionId: body.sessionId } : {}),
+  };
+}
+
+/** A conversation and the message it begins with. */
+async function begin(ctx: AppContext, tx: Db, owner: Owner, body: ClientMessageBody, hash: string, requester: Requester, earlier?: SupportConversationRow) {
+  const { limits } = ctx.env;
+  const opened = await createConversation(tx, owner.databaseId, {
+    source: 'app',
+    subject: body.subject || subjectFrom(body.text),
+    language: body.context?.locale ? canonicalLocale(body.context.locale) : (earlier?.language ?? null),
+    context: body.context ?? null,
+    appVersion: body.context?.app?.version ?? null,
+    attributes: body.attributes ?? earlier?.attributes ?? {},
+    continues: earlier?.id ?? null,
+    requester,
+    limit: limits.supportConversationsMax,
+  });
+  const entry = await write(ctx, tx, opened.conversation, opened.requester, owner, body, hash);
+  return { conversationId: opened.conversation.id, entry };
+}
+
+const write = (ctx: AppContext, tx: Db, conversation: SupportConversationRow, requester: SupportParticipantRow, owner: Owner, body: ClientMessageBody, hash: string) =>
+  appendEntry(tx, conversation, {
+    kind: 'message',
+    participantId: requester.id,
+    text: body.text,
+    sent: { authorKey: authorKey(owner), clientMessageId: body.messageId, clientPayloadHash: hash },
+    limit: ctx.env.limits.supportEntriesMax,
+  });
+
+/** SU-030, SU-031. The one thing the key alone does, and then the answer holds the secret of the device it made. */
+export async function openConversation(ctx: AppContext, proof: SupportProof, body: ClientMessageBody): Promise<{ conversation: ClientConversation; entry: ClientEntry; participantSecret: string | null }> {
+  const databaseId = proof.database.id;
+  const hash = contentOf(body, null);
+  const now = ctx.now();
+  const owners: Owner[] = proof.owner ? [proof.owner] : [];
+  const touched: string[] = [''];
+  try {
+    return await ctx.db.transaction(async (tx) => {
+      await lockMessage(tx, databaseId, body.messageId);
+      let { owner } = proof;
+      if (owner?.kind === 'device') await holdDevice(tx, owner.id);
+      let first = owner && (await repeated(tx, owner, now, body.messageId, hash));
+      let participantSecret: string | null = null;
+
+      if (!first && owner?.kind !== 'device') {
+        const lost = await lostDevice(tx, databaseId, body.messageId, hash);
+        if (lost && owner) {
+          // They signed in before the retry: as a claim with the secret they never received.
+          owners.push(deviceOwner(databaseId, lost));
+          touched.push(...(await claimDevice(tx, databaseId, lost, owner.id)));
+        } else if (lost) {
+          owner = deviceOwner(databaseId, lost);
+          participantSecret = await replaceSecret(tx, lost);
+        }
+        if (lost && owner) first = await repeated(tx, owner, now, body.messageId, hash);
+      }
+      if (first) return { ...first, participantSecret };
+
+      if (!owner) {
+        const device = await newDevice(tx, databaseId);
+        owner = deviceOwner(databaseId, device.id);
+        participantSecret = device.secret;
+      }
+      const { conversationId, entry } = await begin(ctx, tx, owner, body, hash, { ...said(proof, body), deviceId: owner.kind === 'device' ? owner.id : null });
+      const { conversation } = await viewOf(tx, owner, now, conversationId);
+      return { conversation, entry: clientEntry(entry, owner), participantSecret };
+    });
+  } finally {
+    for (const id of touched) personSees(owners, id);
+  }
+}
+
+/** The owner's place in the conversation `conversationId` leads to, or nothing. */
+async function requesterOf(tx: Db, owner: Owner, conversationId: string): Promise<SupportParticipantRow | undefined> {
+  const [row] = await tx
+    .select()
+    .from(p)
+    .where(and(isOwn(owner), eq(p.conversationId, endOf(owner.databaseId, conversationId))));
+  return row;
+}
+
+/** Locks a conversation for its owner. Asked before the lock, for a stranger's sake, and after it: it may have been merged or claimed meanwhile. */
+async function lockOwn(tx: Db, owner: Owner, conversationId: string): Promise<{ conversation: SupportConversationRow; requester: SupportParticipantRow }> {
+  if (!(await requesterOf(tx, owner, conversationId))) throw notFound();
+  const conversation = await lockConversation(tx, owner.databaseId, conversationId);
+  const requester = await requesterOf(tx, owner, conversation.id);
+  if (!requester) throw notFound();
+  return { conversation, requester };
+}
+
+/** SU-012, SU-013, SU-005. `continues`: the conversation it was sent to, when the message had to open another. */
+export async function sendMessage(ctx: AppContext, proof: SupportProof, conversationId: string, body: ClientMessageBody): Promise<{ conversation: ClientConversation; entry: ClientEntry; continues: string | null }> {
+  const { owner } = proof;
+  if (!owner || !isConversationId(conversationId)) throw notFound();
+  const hash = contentOf(body, conversationId);
+  const now = ctx.now();
+  const touched = [conversationId];
+  try {
+    return await ctx.db.transaction(async (tx) => {
+      await lockMessage(tx, owner.databaseId, body.messageId);
+      if (owner.kind === 'device') await holdDevice(tx, owner.id);
+      const first = await repeated(tx, owner, now, body.messageId, hash);
+      // The message that opened a conversation is its first, and was not sent to it.
+      if (first) return { ...first, continues: first.entry.position === 1 && first.conversation.id !== conversationId ? first.conversation.continues : null };
+
+      const { conversation, requester } = await lockOwn(tx, owner, conversationId);
+      touched.push(conversation.id);
+      const news = said(proof, body);
+      if (closed(conversation, now) || conversation.lastPosition >= ctx.env.limits.supportEntriesMax) {
+        const { deviceId, userId, userIdVerified, email, emailCertainty, name, installationId, sessionId } = requester;
+        const next = await begin(ctx, tx, owner, body, hash, { deviceId, userId, userIdVerified, email, emailCertainty, name, installationId, sessionId, ...news }, conversation);
+        return { conversation: (await viewOf(tx, owner, now, next.conversationId)).conversation, entry: clientEntry(next.entry, owner), continues: conversation.id };
+      }
+
+      const entry = await write(ctx, tx, conversation, requester, owner, body, hash);
+      await applyCause(tx, conversation, 'person_message', { kind: 'person', participantId: requester.id });
+      if (Object.keys(news).length > 0) await tx.update(p).set(news).where(eq(p.id, requester.id));
+      const latest = {
+        ...(body.context ? { latestContext: body.context, ...(body.context.app?.version ? { appVersion: body.context.app.version } : {}) } : {}),
+        ...(body.attributes ? { attributes: body.attributes } : {}),
+      };
+      if (Object.keys(latest).length > 0) await tx.update(c).set(latest).where(eq(c.id, conversation.id));
+      return { conversation: (await viewOf(tx, owner, now, conversation.id)).conversation, entry: clientEntry(entry, owner), continues: null };
+    });
+  } finally {
+    for (const id of touched) personSees([owner], id);
+  }
+}
+
+/** Up to a client position, never back, and never past what there is to see. */
+export async function markRead(ctx: AppContext, proof: SupportProof, conversationId: string, position: number): Promise<void> {
+  const { owner } = proof;
+  if (!owner || !isConversationId(conversationId)) throw notFound();
+  const touched = [conversationId];
+  try {
+    await ctx.db.transaction(async (tx) => {
+      const { conversation, requester } = await lockOwn(tx, owner, conversationId);
+      touched.push(conversation.id);
+      const read = Math.min(position, conversation.lastClientPosition);
+      if (read > requester.readClientPosition) await tx.update(p).set({ readClientPosition: read }).where(eq(p.id, requester.id));
+    });
+  } finally {
+    for (const id of touched) personSees([owner], id);
+  }
+}

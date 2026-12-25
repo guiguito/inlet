@@ -39,6 +39,7 @@ CREATE TABLE "support_conversations" (
 	"last_entry_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"last_position" integer DEFAULT 0 NOT NULL,
 	"last_client_position" integer DEFAULT 0 NOT NULL,
+	"client_epoch" integer DEFAULT 0 NOT NULL,
 	"filtered_reason" text,
 	"filtered_at" timestamp with time zone,
 	"merged_into" text,
@@ -163,7 +164,7 @@ CREATE INDEX "support_databases_project_idx" ON "support_databases" USING btree 
 CREATE INDEX "support_devices_db_idx" ON "support_devices" USING btree ("support_database_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "support_entries_position_idx" ON "support_entries" USING btree ("conversation_id","position");--> statement-breakpoint
 CREATE UNIQUE INDEX "support_entries_client_position_idx" ON "support_entries" USING btree ("conversation_id","client_position") WHERE "support_entries"."client_position" is not null;--> statement-breakpoint
-CREATE UNIQUE INDEX "support_entries_client_message_idx" ON "support_entries" USING btree ("support_database_id","author_key","client_message_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "support_entries_client_message_idx" ON "support_entries" USING btree ("support_database_id","client_message_id","author_key");--> statement-breakpoint
 CREATE INDEX "support_entries_search_idx" ON "support_entries" USING gin ("search");--> statement-breakpoint
 CREATE INDEX "support_entries_due_idx" ON "support_entries" USING btree ("leaves_at") WHERE "support_entries"."kind" = 'reply' and "support_entries"."released_at" is null;--> statement-breakpoint
 CREATE INDEX "support_participants_conversation_idx" ON "support_participants" USING btree ("conversation_id");--> statement-breakpoint

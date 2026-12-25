@@ -11,6 +11,7 @@ import { actorOf } from '../config-databases.js';
 import { invalidField, personOnly, readLanguage } from '../email/databases.js';
 import { deleteNotificationRows } from '../projects.js';
 import { recordSupportActivity } from './activity.js';
+import { forgetSupportDatabase } from './proof.js';
 
 /**
  * Support databases (SU-001 to SU-005): creation, the settings a read reports and a change checks,
@@ -79,7 +80,7 @@ const VALUES = ['defaultLanguage', 'userTokensRequired', 'autoSolveDays', 'reten
 export async function updateSupportDatabase(ctx: AppContext, databaseId: string, principal: Principal, patch: SupportDatabasePatch): Promise<SupportDatabaseRow> {
   const limits = ctx.env.limits;
   const byKey = principal.kind === 'credential';
-  return ctx.db.transaction(async (tx) => {
+  const change = ctx.db.transaction(async (tx) => {
     const [row] = await tx.select().from(supportDatabases).where(eq(supportDatabases.id, databaseId)).for('no key update').limit(1);
     if (!row) throw notFound();
     const current = { ...row, retentionMonths: effectiveSupportRetention(row, limits) };
@@ -111,6 +112,8 @@ export async function updateSupportDatabase(ctx: AppContext, databaseId: string,
     const [updated] = await tx.update(supportDatabases).set({ ...set, updatedAt: new Date() }).where(eq(supportDatabases.id, databaseId)).returning();
     return updated!;
   });
+  // In force for the next client request, and after a failure too: it may have been done.
+  return change.finally(() => forgetSupportDatabase(databaseId));
 }
 
 export const SUPPORT_DELETION_NOTICE =
@@ -132,9 +135,13 @@ export async function supportDeletionImpact(db: Db, databaseId: string) {
 /** SU-004: the row takes everything with it by cascade but the notification rows. */
 export async function deleteSupportDatabase(ctx: AppContext, database: SupportDatabaseRow, confirm: string): Promise<void> {
   if (confirm.trim() !== database.name) throw apiError('confirmation_mismatch', 'Repeat the exact name of the support database as `confirm` to delete it.');
-  await ctx.db.transaction(async (tx) => {
-    await deleteNotificationRows(tx, sql`select ${database.id}`);
-    const deleted = await tx.delete(supportDatabases).where(eq(supportDatabases.id, database.id)).returning({ id: supportDatabases.id });
-    if (!deleted[0]) throw notFound();
-  });
+  try {
+    await ctx.db.transaction(async (tx) => {
+      await deleteNotificationRows(tx, sql`select ${database.id}`);
+      const deleted = await tx.delete(supportDatabases).where(eq(supportDatabases.id, database.id)).returning({ id: supportDatabases.id });
+      if (!deleted[0]) throw notFound();
+    });
+  } finally {
+    forgetSupportDatabase(database.id);
+  }
 }

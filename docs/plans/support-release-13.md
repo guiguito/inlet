@@ -93,7 +93,7 @@ Recorded in `docs/DECISIONS.md` section 38 by the task that carries them out. An
 | 3 | User tokens (FD-036) | 1 | |
 | 4 | States, limits, Markdown | — | Built |
 | 5 | The timeline and remembered answers | 2, 4 | Built |
-| 6 | Client routes and proofs | 3, 5 | |
+| 6 | Client routes and proofs | 3, 5 | Built |
 | 7 | Images | 6 | |
 | 8 | Limits, holding, blocks | 6, 7 | |
 | 9 | Replies, notes, drafts | 5, 7 | |
@@ -445,7 +445,7 @@ Rules an implementer cannot guess:
 - `userId` in the body is dropped when a token is present, and stored unverified otherwise.
 - Cached ten seconds: credential, database with settings, device by secret hash, token secret. No client route passes through the per-key request ceiling (`config: { rateLimit: false }`), and its log line has the route's pattern only.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
 
 ```ts
 it('opens with the key alone, returns the secret once and stores a hash (SU-031)', async () => {
@@ -481,10 +481,10 @@ it('stores no address and no user agent, and logs neither them nor a proof', …
 
 In `cors.test.ts`: the seven routes answer a preflight for their own method with `inlet-participant, inlet-user-token` allowed; `GET /v1/support-databases/{id}/conversations` does not.
 
-- [ ] **Step 2: Run both.** Expected: FAIL, 404.
-- [ ] **Step 3: Implement**, and add `support` to `/v1/health`.
-- [ ] **Step 4: Run both, and** `openapi`, `config-fetch`. Expected: PASS.
-- [ ] **Step 5: Commit** `People write from the application, and read only what is theirs`.
+- [x] **Step 2: Run both.** Expected: FAIL, 404.
+- [x] **Step 3: Implement**, and add `support` to `/v1/health`.
+- [x] **Step 4: Run both, and** `openapi`, `config-fetch`. Expected: PASS.
+- [x] **Step 5: Commit** `People write from the application, and read only what is theirs`.
 
 ### Task 7: Images
 
@@ -880,4 +880,13 @@ What later stages stand on. Each task adds what it leaves: modules, functions, t
 - A merge (Task 10) begins with `lockForMerge(tx, databaseId, fromId, intoId)`, as the first lock of its transaction. `from.id === into.id` means that both are already one: write no link then. Otherwise it sets `merged_into` of `from` alone, never the links of conversations merged earlier, which `lockConversation` follows to the end. It leaves the source neither `new` nor `open`, or it is counted as waiting for the team.
 - One transaction locks one conversation, or the two of a merge: a bulk action, a retention batch or an erasure takes one transaction for each. One that opens a conversation locks no existing one afterwards; to lock, then open (SU-013), is fine.
 - A new activity kind goes in `ConversationActivityKind`. Activities are never refused for the entries limit. Select `supportEntryColumns`, never `supportEntries`: the row holds its search index.
-- **Remembered answers.** Call `personSees` in a `finally` around the transaction, never inside it, with every owner who can read the conversation; `forgetDatabaseAnswers` on a deletion (of the project too) and on a setting that shows in the answers. What changes with time alone (the 30 days of SU-013) forgets nothing.
+- **Remembered answers.** Call `personSees` in a `finally` around the transaction, never inside it, with every owner who can read the conversation. An answer is believed for ten minutes at most, which covers what changes with time alone (the 30 days of SU-013).
+- **The client routes (Task 6, DECISIONS 38.6).** `proofOf` says who asks; `proof.owner` is null for the key alone, and `proof.deviceId` is set whenever a secret came, also with a token. A new client route goes in `routes/support/client.ts` (its hook sets `no-store`, its error handler makes `unknown_field`), takes `config: { rateLimit: false }`, and has its line in `CROSS_ORIGIN_BY_METHOD`, in `cors.test.ts` and in `everyClientAnswer`. Only the five routes that exist are open: Task 7 adds those of the images.
+- Whoever changes what a client sees goes through `requesterOf` or `lockOwn` first: ownership is asked before the lock, and again after it. A write by a device calls `holdDevice` before it locks a conversation.
+- `everyClientAnswer` of `test/setup/support.ts` calls every client route as the owner. Tasks 10 and 13 add tags, a draft and a proposal to the conversation of the SU-039 test, and their texts and IDs to its `hidden` list. `asTeam` there writes as the team does.
+- A setting or a deletion calls `forgetSupportDatabase`, which forgets the answers too. A block (Task 8) calls `forgetDevice` and `personSees`, and sets `canWrite` and `writable`, which are of the owner. A conversation that `sendMessage` opens because the earlier one was closed or full counts as an opening for its limits.
+- The body of `/messages` refuses `subject`, `email` and `name`, taken on opening only: the SDK (Task 17) must not send them there. Task 7 adds `attachmentIds` to `openingBodySchema` and to `contentOf`. A device that never used its secret is one whose answer was lost: an upload that makes a device must not set `last_used_at`.
+- **What the person sees during a reply's ten seconds (Task 9).** `clientState` reads `state`, so a conversation set to `waiting` when the reply is sent says `answered` before the reply can be read, and `open` again if it is taken back. Task 9 must show the state from before while a reply waits.
+- **A merge (Task 10)** leaves one requester on the target, sets its `client_epoch` to one more than the higher of the two (a cursor of the source must not be read as one of the target), brings `read_client_position` to the new numbering, and calls `personSees` for both conversations.
+- **Deleting (Tasks 10 and 15).** A merged row is never deleted for itself: it goes with the conversation at the end of its chain. `lockConversation` of a merged ID returns that end, so never delete what it returned without comparing IDs.
+- Attaching a conversation to a verified user ID (stage C) clears the participant's `device_id`, as a claim does. Otherwise the device's next message, with a claimed ID, would replace the proven one.

@@ -70,6 +70,7 @@ import { emailProviderEventRoutes } from './routes/email/provider-events.js';
 import { emailWebhookRoutes } from './routes/email/webhooks.js';
 import { emailReportRoutes } from './routes/email/reports.js';
 import { emailDeliverabilityRoutes } from './routes/email/deliverability.js';
+import { supportClientRoutes } from './routes/support/client.js';
 import { supportDatabaseRoutes } from './routes/support/databases.js';
 import { publicEmailRoutes } from './public-email/routes.js';
 import { linkDomainAnswerRoute, onlyLinksOnLinkDomains } from './public-email/link-domain.js';
@@ -148,8 +149,8 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
         // UX Analytics 9.4), and still through a later outage: failing or shrinking the probe then
         // would restart the container, or make an SDK think the deployment lost the capability.
         // 'config' unconditionally: Remote Config needs no optional service (RC-049, FD-009).
-        // 'email' likewise: an email database works on PostgreSQL alone (Email EM-002).
-        const capabilities = ['feedback', 'crash', 'mcp', 'config', 'email'];
+        // 'email' likewise: an email database works on PostgreSQL alone (Email EM-002). And 'support' (Customer Support SU-002, SU-042).
+        const capabilities = ['feedback', 'crash', 'mcp', 'config', 'email', 'support'];
         if (ctx.eventStore?.readySinceStart) capabilities.push('analytics');
         // Email PRD section 11: a restored deployment that nobody has released sends nothing, which a monitor should say.
         const held = await heldDatabases(ctx);
@@ -257,6 +258,8 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
       );
       // Customer Support, Release 13: support databases (SU-001 to SU-005).
       await v1.register(supportDatabaseRoutes(ctx));
+      // What an application calls, with its public key and the proof of a person (SU-030 to SU-042).
+      await v1.register(supportClientRoutes(ctx));
       // And a sixth time for support databases (Customer Support 6.10).
       await v1.register(
         slackNotificationRoutes(ctx, async (principal, databaseId) => {
@@ -340,7 +343,8 @@ async function registerDocs(app: FastifyInstance, ctx: AppContext): Promise<void
  * Everything else in Inlet stays same-origin, which is what section 13 of DECISIONS.md
  * describes and why there is no CORS plugin here. This is the one exception, and FD-015
  * enumerates it in this one place: the health probe, crash ingest, the four feedback
- * collection routes, and analytics ingest and the config fetch for `POST` only (`CROSS_ORIGIN_BY_METHOD`). The
+ * collection routes, and, each for its own method (`CROSS_ORIGIN_BY_METHOD`), analytics ingest, the
+ * config fetch and the client routes of support databases. The
  * browser adapters of `inlet-sdk` run on the integrator's own origin by definition, and send
  * an `authorization` header, which forces a preflight. Without this the preflight 404s and
  * the browser never sends anything at all.
@@ -385,6 +389,10 @@ const CROSS_ORIGIN_BY_METHOD: { path: RegExp; method: string }[] = [
   { path: /^\/v1\/analytics-databases\/[^/]+\/batch$/, method: 'POST' },
   // Remote Config RC-049, section 7.1: the fetch, and nothing else under /config-databases.
   { path: /^\/v1\/config-databases\/[^/]+\/fetch$/, method: 'POST' },
+  // Customer Support SU-042, section 7.1: the client routes, and nothing else under /support-databases.
+  { path: /^\/v1\/support-databases\/[^/]+\/client\/conversations$/, method: 'POST' },
+  { path: /^\/v1\/support-databases\/[^/]+\/client\/conversations(\/[^/]+)?$/, method: 'GET' },
+  { path: /^\/v1\/support-databases\/[^/]+\/client\/conversations\/[^/]+\/(messages|read)$/, method: 'POST' },
 ];
 
 /** The methods a preflight may be told, or null when the request is not cross-origin at all. */
@@ -423,11 +431,11 @@ function registerCrossOriginCollection(app: FastifyInstance): void {
 
     reply
       .header('access-control-allow-methods', methods)
-      // Exactly what the two modules send, and no more. A static list rather than an
+      // Exactly what the modules send, and no more. A static list rather than an
       // echo of `access-control-request-headers`, so a client that adds a header gets a
       // clean preflight failure instead of a silently widened surface. The intent token
-      // is the feedback module's; the crash routes never needed it.
-      .header('access-control-allow-headers', 'authorization, content-type, x-inlet-intent-token')
+      // is the feedback module's, and the last two are the support module's proofs (SU-030).
+      .header('access-control-allow-headers', 'authorization, content-type, x-inlet-intent-token, inlet-participant, inlet-user-token')
       .header('access-control-max-age', '86400')
       .code(204)
       .send();

@@ -1,0 +1,177 @@
+import { z } from 'zod';
+import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
+import { hasZodFastifySchemaValidationErrors } from 'fastify-type-provider-zod';
+import type { AppContext } from '../../context.js';
+import { apiError } from '../../lib/errors.js';
+import { listOwn, markRead, messageBodySchema, openConversation, openingBodySchema, readOwn, sendMessage } from '../../services/support/client.js';
+import { proofOf } from '../../services/support/proof.js';
+import { databaseIdParam, errorsFor } from '../schemas.js';
+
+/**
+ * The client routes of a support database (Customer Support SU-030 to SU-042, 7.1): what an
+ * application calls with its public key and the proof of a person. Open to other origins, each for its
+ * own method (`CROSS_ORIGIN_BY_METHOD` in app.ts).
+ */
+
+const attachmentSchema = z.object({ id: z.string(), name: z.string(), width: z.int(), height: z.int() });
+const entrySchema = z.object({
+  id: z.string(),
+  position: z.int().describe('Its place among what the person sees, from 1.'),
+  kind: z.enum(['message', 'reply']),
+  at: z.iso.datetime(),
+  text: z.string(),
+  markdown: z.string().nullable().describe('Of a reply: what `text` says, with its marks.'),
+  author: z.string().nullable().describe('Of a reply: the name its author shows to people.'),
+  messageId: z.string().nullable().describe('Of a message: the ID the client gave it.'),
+  attachments: z.array(attachmentSchema),
+});
+const conversationSchema = z.object({
+  id: z.string(),
+  number: z.int(),
+  subject: z.string(),
+  state: z.enum(['open', 'answered', 'solved']),
+  writable: z.boolean().describe('False once it has been solved for more than 30 days: a message sent to it opens another.'),
+  createdAt: z.iso.datetime(),
+  unread: z.int(),
+  continues: z.string().nullable().describe('The ID of the conversation this one follows.'),
+  lastEntry: entrySchema.nullable(),
+});
+const pollsSchema = z.object({ shownSeconds: z.int(), foregroundSeconds: z.int() }).describe('SU-040: how often to ask, while a conversation is shown and while the application is in the foreground with one not solved.');
+const notModifiedSchema = z.object({ notModified: z.literal(true), polls: pollsSchema }).describe('Nothing has changed since `cursor`.');
+const listSchema = z.object({ cursor: z.string(), polls: pollsSchema, canWrite: z.boolean(), unread: z.int(), conversations: z.array(conversationSchema).describe('The latest 200, the last written to first.') });
+const readSchema = z.object({
+  cursor: z.string(),
+  restart: z.boolean().describe('True when `entries` begin at the first one and replace all that the client holds: no cursor was given, or a merge changed the positions.'),
+  polls: pollsSchema,
+  conversation: conversationSchema.describe('The one asked for, or the one it was merged into: go on with its ID.'),
+  entries: z.array(entrySchema).describe('Those after the cursor, at most 500.'),
+  more: z.boolean().describe('Ask again at once with the new cursor.'),
+});
+
+const cursorQuery = z.object({ cursor: z.string().max(100).optional().describe('The `cursor` of the last answer.') });
+const conversationParams = databaseIdParam.extend({ conversationId: z.string().min(1) });
+
+const PROOF = 'Send the project’s publishable or secret key as the bearer token, and who is asking: the participant secret as `Inlet-Participant`, or a user token as `Inlet-User-Token`. Both together hand the device’s conversations to the user and end the secret (SU-033).';
+
+export function supportClientRoutes(ctx: AppContext): FastifyPluginAsyncZod {
+  return async (app) => {
+    const tags = ['Support client'];
+    const security = [{ projectKey: [] }];
+    // FD-030, SU-041: every installation shares one key, so its ceiling would refuse everybody for one.
+    const config = { rateLimit: false as const };
+    /** The longest text with everything else at its bounds, escaped, is under it. */
+    const bodyLimit = 192 * 1024;
+
+    // One address answers each person with what is theirs, by headers no cache knows to tell apart.
+    app.addHook('onRequest', async (_request, reply) => {
+      reply.header('cache-control', 'no-store');
+    });
+
+    /** Section 9.1: an unknown field is refused by its name. Everything else goes to the handler of the whole API. */
+    app.setErrorHandler((error, _request, _reply) => {
+      const unknown = hasZodFastifySchemaValidationErrors(error) ? error.validation.find((issue) => issue.keyword === 'unrecognized_keys') : undefined;
+      if (!unknown) throw error;
+      const under = unknown.instancePath.split('/').filter(Boolean);
+      const paths = (unknown.params as { keys: string[] }).keys.map((key) => [...under, key].join('.'));
+      throw apiError(
+        'unknown_field',
+        'The request carries a field Inlet does not accept here.',
+        paths.map((path) => ({ path, code: 'unknown_field', message: 'Not a field of this request (Customer Support 9.1).' })),
+      );
+    });
+
+    app.post(
+      '/support-databases/:databaseId/client/conversations',
+      {
+        config,
+        bodyLimit,
+        schema: {
+          tags,
+          summary: 'Open a conversation',
+          description: `SU-030, SU-031. ${PROOF} With the key alone it makes a device participant and returns its secret, this once: keep it, for it is what reads the answer. Sent again with the same \`messageId\` and content, it returns the first result, with a secret that works if the first was never used.`,
+          security,
+          params: databaseIdParam,
+          body: openingBodySchema,
+          response: {
+            201: z.object({ conversation: conversationSchema, entry: entrySchema, participantSecret: z.string().nullable().describe('Prefixed isp_. Null when a proof was sent.') }),
+            ...errorsFor(400, 401, 403, 409, 413),
+          },
+        },
+      },
+      async (request, reply) => reply.code(201).send(await openConversation(ctx, await proofOf(ctx, request, request.params.databaseId), request.body)),
+    );
+
+    app.get(
+      '/support-databases/:databaseId/client/conversations',
+      {
+        config,
+        schema: {
+          tags,
+          summary: 'List one’s own conversations',
+          description: `SU-040. ${PROOF} With the key alone the list is empty.`,
+          security,
+          params: databaseIdParam,
+          querystring: cursorQuery,
+          response: { 200: z.union([listSchema, notModifiedSchema]), ...errorsFor(400, 401, 403) },
+        },
+      },
+      async (request) => listOwn(ctx, await proofOf(ctx, request, request.params.databaseId), request.query.cursor),
+    );
+
+    app.get(
+      '/support-databases/:databaseId/client/conversations/:conversationId',
+      {
+        config,
+        schema: {
+          tags,
+          summary: 'Read one of one’s own conversations',
+          description: `SU-039, SU-040. ${PROOF} Messages and replies since the cursor. A conversation of somebody else is \`conversation_not_found\`, as one that does not exist.`,
+          security,
+          params: conversationParams,
+          querystring: cursorQuery,
+          response: { 200: z.union([readSchema, notModifiedSchema]), ...errorsFor(400, 401, 403, 404) },
+        },
+      },
+      async (request) => readOwn(ctx, await proofOf(ctx, request, request.params.databaseId), request.params.conversationId, request.query.cursor),
+    );
+
+    app.post(
+      '/support-databases/:databaseId/client/conversations/:conversationId/messages',
+      {
+        config,
+        bodyLimit,
+        schema: {
+          tags,
+          summary: 'Send a message',
+          description: `SU-012, SU-013, SU-037. ${PROOF} It opens the conversation again when it was answered or solved. One solved for more than 30 days, or full, is left as it is: the message opens another, returned as \`conversation\`, and \`continues\` names the earlier one.`,
+          security,
+          params: conversationParams,
+          body: messageBodySchema,
+          response: { 201: z.object({ conversation: conversationSchema, entry: entrySchema, continues: z.string().nullable() }), ...errorsFor(400, 401, 403, 404, 409, 413) },
+        },
+      },
+      async (request, reply) => reply.code(201).send(await sendMessage(ctx, await proofOf(ctx, request, request.params.databaseId), request.params.conversationId, request.body)),
+    );
+
+    app.post(
+      '/support-databases/:databaseId/client/conversations/:conversationId/read',
+      {
+        config,
+        bodyLimit,
+        schema: {
+          tags,
+          summary: 'Mark a conversation as read',
+          description: `${PROOF} Up to the \`position\` of an entry. It never goes back.`,
+          security,
+          params: conversationParams,
+          body: z.strictObject({ position: z.int().min(0).describe('The `position` of the last entry the person saw.') }),
+          response: { 204: z.undefined().describe('Noted.'), ...errorsFor(400, 401, 403, 404) },
+        },
+      },
+      async (request, reply) => {
+        await markRead(ctx, await proofOf(ctx, request, request.params.databaseId), request.params.conversationId, request.body.position);
+        return reply.code(204).send();
+      },
+    );
+  };
+}

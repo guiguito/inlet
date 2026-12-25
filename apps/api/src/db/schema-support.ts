@@ -147,6 +147,8 @@ export const supportConversations = pgTable(
     /** The highest position given, and the highest the person may see. */
     lastPosition: integer('last_position').notNull().default(0),
     lastClientPosition: integer('last_client_position').notNull().default(0),
+    /** Raised when a merge gives client positions again (SU-017): a cursor of an earlier one starts over. */
+    clientEpoch: integer('client_epoch').notNull().default(0),
     /** SU-063. Null: in the inbox. Text, because every piece that filters adds its own. */
     filteredReason: text('filtered_reason'),
     filteredAt: timestamp('filtered_at', { withTimezone: true }),
@@ -252,7 +254,8 @@ export const supportEntries = pgTable(
   (table) => [
     uniqueIndex('support_entries_position_idx').on(table.conversationId, table.position),
     uniqueIndex('support_entries_client_position_idx').on(table.conversationId, table.clientPosition).where(sql`${table.clientPosition} is not null`),
-    uniqueIndex('support_entries_client_message_idx').on(table.supportDatabaseId, table.authorKey, table.clientMessageId),
+    // The message ID before its author: a first message sent again without a proof is found by it alone.
+    uniqueIndex('support_entries_client_message_idx').on(table.supportDatabaseId, table.clientMessageId, table.authorKey),
     index('support_entries_search_idx').using('gin', table.search),
     index('support_entries_due_idx').on(table.leavesAt).where(sql`${table.kind} = 'reply' and ${table.releasedAt} is null`),
     check('support_entries_one_author', sql`num_nonnulls(${table.participantId}, ${table.userId}, ${table.credentialId}) <= 1`),

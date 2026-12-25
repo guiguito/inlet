@@ -72,5 +72,6 @@ export type ClientEntry = { id: string; position: number; kind: 'message' | 'rep
 export type ClientConversation = { id: string; number: number; subject: string; state: ClientState; writable: boolean; createdAt: string; unread: number; continues: string | null; lastEntry: ClientEntry | null };
 export type Polls = { shownSeconds: number; foregroundSeconds: number };
 export type ClientList = { cursor: string; polls: Polls; canWrite: boolean; unread: number; conversations: ClientConversation[] };
-export type ClientRead = { cursor: string; polls: Polls; conversation: ClientConversation; entries: ClientEntry[]; more: boolean };
+/** `restart`: the entries begin at the first one and replace all that the client holds, because it gave no cursor or because a merge renumbered them (SU-017). */
+export type ClientRead = { cursor: string; restart: boolean; polls: Polls; conversation: ClientConversation; entries: ClientEntry[]; more: boolean };
 export type NotModified = { notModified: true; polls: Polls };

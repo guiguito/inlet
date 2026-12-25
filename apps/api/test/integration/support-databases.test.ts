@@ -391,11 +391,6 @@ describe('support databases', () => {
     });
   });
 
-  /** Until the client routes exist (section 7.1), an application must not be told that it can use them. */
-  it('is not listed by the health probe yet (FD-015)', async () => {
-    expect((await h.app.inject({ method: 'GET', url: '/v1/health' })).json().capabilities).not.toContain('support');
-  });
-
   /** Going back is starting the older image (DECISIONS 38.1): what it writes names only the columns it knows. */
   it('runs the schema of the release before on the migrated database', async () => {
     await h.ctx.db.execute(sql`insert into projects (id, name, created_by) values ('prj_before', 'Before', null)`);

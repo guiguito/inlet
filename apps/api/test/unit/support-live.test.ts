@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { conversationKey, forgetDatabaseAnswers, isCurrent, listKey, personSees, remember, resetSupportState, type Owner } from '../../src/services/support/live.js';
 
 /** The answers remembered so that a poll with nothing new reads no database (Customer Support SU-040, section 9.4). */
@@ -14,6 +14,22 @@ describe('remembered answers', () => {
   };
 
   beforeEach(resetSupportState);
+  afterEach(() => void vi.useRealTimers());
+
+  // A change whose signal never came, because its commit was taken for a failure, is found by then.
+  it('believes an answer for ten minutes from the start of its read, and no longer', async () => {
+    vi.useFakeTimers();
+    const reading = slowly(key, 'a');
+    vi.advanceTimersByTime(60_000);
+    reading.finish();
+    await reading.done;
+    vi.advanceTimersByTime(9 * 60_000 - 1);
+    expect(isCurrent(key, 'a')).toBe(true);
+    vi.advanceTimersByTime(1);
+    expect(isCurrent(key, 'a')).toBe(false);
+    await remember(key, answer('a'));
+    expect(isCurrent(key, 'a')).toBe(true);
+  });
 
   // Review Focus 3.
   it('does not remember an answer that a write made old while it was read', async () => {

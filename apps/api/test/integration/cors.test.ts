@@ -238,6 +238,46 @@ describe('cross-origin collection', () => {
     expect(refused.headers['access-control-allow-origin']).toBe('*');
   });
 
+  /** Customer Support SU-042, 7.1: each client route for its own method, with the two headers of a proof. */
+  it('answers the preflight of the client routes of support databases, and nothing else under /support-databases', async () => {
+    const id = (await asAdmin(h, 'POST', `/v1/projects/${projectId}/support-databases`, { name: 'Support' })).json().id;
+    const base = `/v1/support-databases/${id}`;
+    const routes: [string, string][] = [
+      [`${base}/client/conversations`, 'POST'],
+      [`${base}/client/conversations`, 'GET'],
+      [`${base}/client/conversations/cnv_x`, 'GET'],
+      [`${base}/client/conversations/cnv_x/messages`, 'POST'],
+      [`${base}/client/conversations/cnv_x/read`, 'POST'],
+    ];
+    for (const [url, method] of routes) {
+      const open = await preflight(url, method, 'authorization,content-type,inlet-participant,inlet-user-token');
+      expect(open.statusCode, `${method} ${url}`).toBe(204);
+      expect(open.headers['access-control-allow-origin']).toBe('*');
+      expect(open.headers['access-control-allow-methods']).toBe(`${method}, OPTIONS`);
+      expect(open.headers['access-control-allow-headers']).toContain('inlet-participant, inlet-user-token');
+      expect(open.headers['access-control-allow-credentials']).toBeUndefined();
+    }
+    const closed: [string, string][] = [
+      [`${base}/conversations`, 'GET'],
+      [`${base}/conversations/cnv_x`, 'GET'],
+      [`${base}/client/conversations`, 'DELETE'],
+      [`${base}/client/conversations/cnv_x`, 'POST'],
+      [`${base}/client/conversations/cnv_x/messages`, 'GET'],
+      [`${base}/client`, 'GET'],
+      [base, 'GET'],
+      [base, 'DELETE'],
+      [`/v1/projects/${projectId}/user-tokens`, 'POST'],
+    ];
+    for (const [url, method] of closed) {
+      const shut = await preflight(url, method);
+      expect(shut.statusCode, `${method} ${url}`).toBe(404);
+      expect(shut.headers['access-control-allow-origin'], url).toBeUndefined();
+    }
+    // A refusal carries the origin too, or the application could not read it.
+    const refused = await withKey(h.app, publishable, 'GET', `${base}/client/conversations`, undefined, { 'inlet-participant': 'isp_no' });
+    expect([refused.statusCode, refused.headers['access-control-allow-origin']]).toEqual([401, '*']);
+  });
+
   it('leaves every other route same-origin', async () => {
     const closed = [
       `/v1/crash-databases/${crashDatabaseId}`,

@@ -1,4 +1,4 @@
-import { and, eq, isNull, lte, sql, type SQL } from 'drizzle-orm';
+import { and, eq, inArray, isNull, lte, sql, type SQL } from 'drizzle-orm';
 import type { PgUpdateSetSource } from 'drizzle-orm/pg-core';
 import { newId } from '@inlet/shared';
 import { nextState, type SupportCause } from '@inlet/shared/support-core';
@@ -124,7 +124,7 @@ export async function createConversation(
 const shareDatabase = (tx: Db, databaseId: string) => tx.execute(sql`select id from support_databases where id = ${databaseId} for key share`);
 
 /** The conversation at the end of the merges `conversationId` went through: itself, when it was not merged. */
-const endOf = (databaseId: string, conversationId: string) => sql`(
+export const endOf = (databaseId: string, conversationId: string) => sql`(
   with recursive chain as (
     select id, merged_into from support_conversations where id = ${conversationId} and support_database_id = ${databaseId}
     union
@@ -287,6 +287,25 @@ export async function applyCause(tx: Db, conversation: SupportConversationRow, c
   await appendActivity(tx, conversation, actor, 'state_changed', { from, to, cause });
   if (to === 'solved') await endSnooze(tx, conversation, actor);
   return conversation;
+}
+
+/**
+ * SU-033: the messages of a device become the user's, so that one repeated after signing in is found.
+ * One whose ID the user has used already keeps its key: the user's own is the one a repeat finds.
+ * It changes no position and nothing anybody sees, and takes no conversation's lock.
+ */
+export async function rekeyMessages(tx: Db, databaseId: string, conversationIds: string[], fromKey: string, toKey: string): Promise<void> {
+  if (conversationIds.length === 0) return;
+  await tx
+    .update(supportEntries)
+    .set({ authorKey: toKey })
+    .where(
+      and(
+        inArray(supportEntries.conversationId, conversationIds),
+        eq(supportEntries.authorKey, fromKey),
+        sql`not exists (select 1 from support_entries own where own.support_database_id = ${databaseId} and own.client_message_id = ${supportEntries.clientMessageId} and own.author_key = ${toKey})`,
+      ),
+    );
 }
 
 /**

@@ -1,5 +1,5 @@
 {
-  "id": "a48a681f-9fc6-492e-a346-d5d6851c9b7c",
+  "id": "41929694-6c5f-41fd-a71a-c6af39612adc",
   "prevId": "3dd5663b-6722-48ce-afb8-73b20e2d8a05",
   "version": "7",
   "dialect": "postgresql",
@@ -12569,6 +12569,13 @@
           "notNull": true,
           "default": 0
         },
+        "client_epoch": {
+          "name": "client_epoch",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
         "filtered_reason": {
           "name": "filtered_reason",
           "type": "text",
@@ -13353,13 +13360,13 @@
               "nulls": "last"
             },
             {
-              "expression": "author_key",
+              "expression": "client_message_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
             },
             {
-              "expression": "client_message_id",
+              "expression": "author_key",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
