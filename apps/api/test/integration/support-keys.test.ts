@@ -60,6 +60,9 @@ describe('keys, proposals and conversations the team opens', () => {
   const start = (call: Call, over: object = {}) => call('POST', '/conversations', { from: 'team', userId: 'person-42', subject: 'Your invoice', markdown: 'Here it **is**', ...over });
   const onBehalf = (over: object = {}, key?: string) => withKey(h.app, s.secretKey, 'POST', `${s.base}/conversations`, { from: 'person', text: 'From the forum', userId: 'person-42', ...over }, key === undefined ? {} : { 'idempotency-key': key });
   const addOnBehalf = (text = 'More from the forum', of = id, key?: string) => withKey(h.app, s.secretKey, 'POST', `${s.base}/conversations/${of}/messages`, { text }, key === undefined ? {} : { 'idempotency-key': key });
+  /** A client route, with the secret key in the place of the publishable one. */
+  const asSecret = (path: string, text: string, as: Proof = {}) =>
+    withKey(h.app, s.secretKey, 'POST', `${s.base}/client${path}`, message(text), { ...(as.secret && { 'inlet-participant': as.secret }), ...(as.token && { 'inlet-user-token': as.token }) });
   const requester = async (of: string) => (await h.ctx.db.select().from(supportParticipants).where(eq(supportParticipants.conversationId, of)))[0]!;
   /** Until `count` transactions wait for a lock. */
   const blocked = async (count = 1) => {
@@ -161,6 +164,11 @@ describe('keys, proposals and conversations the team opens', () => {
       // What a key may do under another shape of the same route.
       for (const body of [{ publicName: markdown }, { keyReplyName: markdown }]) expect(errorCode(await byKey('PATCH', '', body))).toBe('insufficient_scope');
       await ok(onBehalf({ text: 'ON-BEHALF', name: 'ON-BEHALF', source: markdown, tags: [markdown], attributes: { plan: markdown } }));
+
+      // With a token it mints, a key speaks in the person's name through the client routes too: theirs to read, and the team is told (R25).
+      const minted = (await withKey(h.app, s.secretKey, 'POST', `/v1/projects/${s.projectId}/user-tokens`, { userId: 'person-42' })).json().token as string;
+      const { entry } = await ok(asSecret(`/conversations/${theirs}/messages`, 'ON-BEHALF', { token: minted }));
+      expect((await view(theirs)).entries.find((one: { id: string }) => one.id === entry.id)).toMatchObject({ preparedByLabel: 'secret' });
 
       h.ctx.now = () => Date.now() + 60 * SECOND;
       expect(await release()).toBe(1);
@@ -280,6 +288,30 @@ describe('keys, proposals and conversations the team opens', () => {
       expect(errorCode(await reply(byKey, {}, conversationId))).toBe('key_reply_limit');
     });
 
+    it('gains nothing by writing through the client routes, whatever proof it brings (R25)', async () => {
+      const as = { token: await s.token('person-42') };
+      const opened = (await ok(asSecret('/conversations', 'Mine', as))) as { conversation: { id: string }; entry: { id: string } };
+      const of = opened.conversation.id;
+      await ok(asSecret(`/conversations/${of}/messages`, 'Mine again', as));
+      expect((await view(of)).entries.map((entry: { preparedByLabel: string; author: { kind: string } }) => [entry.preparedByLabel, entry.author.kind])).toEqual([['secret', 'person'], ['secret', 'person']]);
+      expect(errorCode(await reply(byKey, {}, of))).toBe('key_reply_limit');
+      // The client is told of a message like another.
+      expect(JSON.stringify([opened, await read(of, as)])).not.toMatch(/prepared|cred_/);
+      // Alone, with the secret of a device, and where the message has to open another (SU-013).
+      const alone = (await ok(asSecret('/conversations', 'Alone'))) as { conversation: { id: string } };
+      expect(errorCode(await reply(byKey, {}, alone.conversation.id))).toBe('key_reply_limit');
+      await ok(reply());
+      await ok(asSecret(`/conversations/${id}/messages`, 'As the device', proof));
+      expect(errorCode(await reply())).toBe('key_reply_limit');
+      await h.ctx.db.update(supportConversations).set({ state: 'solved', solvedAt: new Date(Date.now() - 31 * 24 * HOUR) }).where(eq(supportConversations.id, of));
+      const next = (await ok(asSecret(`/conversations/${of}/messages`, 'Later', as))) as { conversation: { id: string } };
+      expect(next.conversation.id).not.toBe(of);
+      expect(errorCode(await reply(byKey, {}, next.conversation.id))).toBe('key_reply_limit');
+      // Their own, with the publishable key, allows one.
+      await write('Me', next.conversation.id, as);
+      await ok(reply(byKey, {}, next.conversation.id));
+    });
+
     it('may take its own back, and then reply again', async () => {
       const { id: entryId } = await ok(reply());
       expect(errorCode(await undo(entryId, ana.call))).toBe('forbidden');
@@ -318,6 +350,17 @@ describe('keys, proposals and conversations the team opens', () => {
     it('may change the subject, which the person reads', async () => {
       expect((await byKey('PATCH', `/conversations/${id}`, { subject: 'Crash on Pay' })).statusCode).toBe(204);
       expect((await read()).conversation.subject).toBe('Crash on Pay');
+    });
+
+    it('changes no subject once they are turned off, though it asked before', async () => {
+      let changing: ReturnType<Call> | undefined;
+      await h.ctx.db.transaction(async (tx) => {
+        await tx.update(supportDatabases).set({ keyReplies: false }).where(eq(supportDatabases.id, s.databaseId));
+        changing = byKey('PATCH', `/conversations/${id}`, { subject: 'Click here' });
+        await Promise.race([changing, blocked()]);
+      });
+      expect(errorCode(await changing!)).toBe('key_replies_disabled');
+      expect((await row()).subject).toBe('It crashes');
     });
 
     it('opens a conversation, and says no more in it until the person answers', async () => {
@@ -400,6 +443,28 @@ describe('keys, proposals and conversations the team opens', () => {
       await ok(undo(sent.id, ana.call));
       expect((await view()).draft).toMatchObject({ kind: 'reply', markdown: 'Try **2.2**' });
       expect(await proposals()).toEqual([]);
+    });
+
+    it('assigns the conversation to who sends it, unless they say not to (SU-014)', async () => {
+      await ok(propose());
+      await ok(sendProposal(ana.call, { assign: false }));
+      expect((await row()).assigneeId).toBeNull();
+      await ok(propose());
+      await ok(sendProposal(ben.call));
+      expect((await row()).assigneeId).toBe(ben.id);
+    });
+
+    it('is seen from the list and from a search, with whether it is stale (journey 5.6)', async () => {
+      const [other] = [(await s.openAs()).conversation.id];
+      const shown = async () => {
+        const { conversations } = await ok(byKey('GET', '/conversations?view=all'));
+        return Object.fromEntries(conversations.map((one: { id: string; proposal: unknown }) => [one.id, one.proposal]));
+      };
+      await ok(propose());
+      expect(await shown()).toEqual({ [id]: { stale: false }, [other]: null });
+      await write('Still unwell');
+      expect(await shown()).toEqual({ [id]: { stale: true }, [other]: null });
+      expect((await ok(byKey('POST', '/conversations/search', { query: 'unwell' }))).conversations).toMatchObject([{ id, proposal: { stale: true } }]);
     });
 
     it('meets every rule of a reply, and stays when it is refused', async () => {
@@ -505,9 +570,33 @@ describe('keys, proposals and conversations the team opens', () => {
       await ok(ben.call('POST', `/conversations/${second.conversationId}/notes`, { markdown: 'Wait' }));
       await ok(undo(second.entryId, ana.call, second.conversationId));
       expect(await view(second.conversationId)).toMatchObject({ state: 'new', assignee: null, entries: [{ kind: 'note' }], draft: { markdown: 'Here it **is**' } });
+      const proposed = await ok(start(ana.call));
+      await ok(propose('Or this', {}, byKey, proposed.conversationId));
+      await ok(undo(proposed.entryId, ana.call, proposed.conversationId));
+      expect(await view(proposed.conversationId)).toMatchObject({ state: 'new', entries: [], proposal: { markdown: 'Or this' } });
       const third = await ok(start(ana.call));
       await release();
       expect(errorCode(await undo(third.entryId, ana.call, third.conversationId))).toBe('reply_already_sent');
+    });
+
+    it('is opened once for an idempotency key, repeated or twice at once, until it is taken back', async () => {
+      const open = async (key: string, over: object = {}) => {
+        const cookie = { cookie: h.cookie, 'idempotency-key': key };
+        return h.app.inject({ method: 'POST', url: `${s.base}/conversations`, headers: cookie, payload: { from: 'team', userId: 'person-42', subject: 'Your invoice', markdown: 'Here it **is**', ...over } });
+      };
+      const answers = [...(await Promise.all([open('t1'), open('t1'), open('t1')])), await open('t1')];
+      expect(answers.map(({ statusCode }) => statusCode)).toEqual([201, 201, 201, 201]);
+      expect(new Set(answers.map(({ body }) => body)).size).toBe(1);
+      expect(errorCode(await open('t1', { subject: 'Another' }))).toBe('idempotency_key_reused');
+      const first = answers[0]!.json();
+      expect(await h.ctx.db.$count(supportConversations)).toBe(2);
+      await ok(undo(first.entryId, byAdmin, first.conversationId));
+      const second = (await open('t1')).json();
+      expect(second.conversationId).not.toBe(first.conversationId);
+      // Also when a note keeps the conversation: the reply it answered with is gone.
+      await ok(ana.call('POST', `/conversations/${second.conversationId}/notes`, { markdown: 'Hm' }));
+      await ok(undo(second.entryId, byAdmin, second.conversationId));
+      expect((await open('t1')).json().entryId).not.toBe(second.entryId);
     });
 
     it('has one outcome when taking it back meets the release', async () => {
@@ -566,6 +655,9 @@ describe('keys, proposals and conversations the team opens', () => {
       expect(added).toMatchObject({ number: 2, continues: id });
       expect(await row(added.conversationId)).toMatchObject({ continues: id, source: 'backend', state: 'new' });
       expect((await list()).conversations.map((one) => one.id)).toEqual([added.conversationId, id]);
+      const forum = await ok(onBehalf({ source: 'Forum' }));
+      await h.ctx.db.update(supportConversations).set({ state: 'solved', solvedAt: new Date(Date.now() - 31 * 24 * HOUR) }).where(eq(supportConversations.id, forum.conversationId));
+      expect(await row((await ok(addOnBehalf('Again', forum.conversationId))).conversationId)).toMatchObject({ sourceLabel: 'Forum' });
     });
 
     it('leaves nothing with a device that is claimed as it opens another', async () => {
@@ -602,9 +694,16 @@ describe('keys, proposals and conversations the team opens', () => {
       expect(JSON.stringify(await h.ctx.db.select().from(supportIdempotencyKeys))).not.toMatch(/person-42|forum|Once/);
       await h.ctx.db.update(supportIdempotencyKeys).set({ expiresAt: new Date(Date.now() - 1) });
       expect((await ok(onBehalf({}, 'k1'))).conversationId).not.toBe(answers[0]!.json().conversationId);
-      // So with one the team opens.
-      const twice = await Promise.all([1, 2].map(() => withKey(h.app, s.secretKey, 'POST', `${s.base}/conversations`, { from: 'person', text: 'x', email: 'zoe@example.com' }, { 'idempotency-key': 'k4' })));
-      expect(twice[0]!.body).toBe(twice[1]!.body);
+    });
+
+    it('is done again under its key once what it made is gone', async () => {
+      const first = await ok(onBehalf({}, 'k1'));
+      const added = await ok(addOnBehalf('Once', first.conversationId, 'k2'));
+      await ok(byKey('DELETE', `/conversations/${first.conversationId}`, { confirm: String(first.number) }));
+      expect(await h.ctx.db.$count(supportIdempotencyKeys)).toBe(0);
+      const again = await ok(onBehalf({}, 'k1'));
+      expect(again.conversationId).not.toBe(first.conversationId);
+      expect((await ok(addOnBehalf('Once', again.conversationId, 'k2'))).entryId).not.toBe(added.entryId);
     });
 
     it('is refused past the limits of SU-005, and not by those of a person', async () => {
@@ -613,13 +712,17 @@ describe('keys, proposals and conversations the team opens', () => {
       try {
         for (let i = 0; i < 7; i += 1) await ok(onBehalf());
         for (let i = 0; i < 31; i += 1) await ok(addOnBehalf());
+        // One that is full opens another, as the person's own message does.
         h.ctx.env.limits = { ...limits, supportEntriesMax: 32 };
-        expect(errorCode(await addOnBehalf())).toBe('support_limit_reached');
-        h.ctx.env.limits = { ...limits, supportConversationsMax: 8 };
+        const next = await ok(addOnBehalf());
+        expect(next).toMatchObject({ number: 9, continues: id });
+        expect(await row(next.conversationId)).toMatchObject({ continues: id, source: 'backend' });
+        h.ctx.env.limits = { ...limits, supportEntriesMax: 32, supportConversationsMax: 9 };
         expect(errorCode(await onBehalf())).toBe('support_limit_reached');
+        expect(errorCode(await addOnBehalf())).toBe('support_limit_reached');
         h.ctx.env.limits = { ...limits, supportTagsMax: 0 };
         expect(errorCode(await onBehalf({ tags: ['x'] }))).toBe('support_limit_reached');
-        expect(await h.ctx.db.$count(supportConversations)).toBe(8);
+        expect(await h.ctx.db.$count(supportConversations)).toBe(9);
       } finally {
         h.ctx.env.limits = limits;
         h.ctx.env.INLET_DISABLE_RATE_LIMITS = true;

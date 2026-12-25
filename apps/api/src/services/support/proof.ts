@@ -32,6 +32,8 @@ export type SupportClientDatabase = Pick<SupportDatabaseRow, 'id' | 'projectId' 
 export type SupportProof = {
   database: SupportClientDatabase;
   credentialId: string;
+  /** The key, when it is a secret one: what it writes, whatever proof stands beside it, is added by that key and not by the person (SU-151). */
+  secretKeyId: string | null;
   /** Null: the key alone, which opens a conversation and does nothing else. */
   owner: Owner | null;
   /** The device whose secret came, also when a token came with it and it is the user's now. */
@@ -233,6 +235,7 @@ export async function proofOf(ctx: AppContext, request: FastifyRequest, database
   return {
     database,
     credentialId: credential.id,
+    secretKeyId: credential.type === 'secret' ? credential.id : null,
     owner: user ? userOwner(database.id, user.userId) : device ? deviceOwner(database.id, device.id) : null,
     deviceId: device?.id ?? null,
     user,

@@ -12,7 +12,7 @@ import { readCursor, writeCursor } from '../email/suppressions.js';
 import { tagKey } from './library.js';
 import { COUNTED_LIVE, rememberCount } from './live.js';
 import { presenceOf } from './presence.js';
-import { proposalOf, type ProposalView } from './proposals.js';
+import { proposalOf, staleSql, type ProposalView } from './proposals.js';
 import { entryViews, findConversation, type EntryView } from './replies.js';
 
 /**
@@ -151,6 +151,8 @@ export type ConversationRowView = Pick<
   tags: { id: string; name: string; color: TagColor }[];
   /** The first line of the last message or reply. `leaving`: a reply its author can still take back. */
   lastMessage: { kind: 'message' | 'reply'; line: string; leaving: boolean } | null;
+  /** SU-152: one waits for a member. */
+  proposal: Pick<ProposalView, 'stale'> | null;
   /** SU-112: whether somebody else wrote after the reader's marker. Null for a key. */
   unread: boolean | null;
   presence: { userId: string; writing: boolean }[];
@@ -187,21 +189,25 @@ const rowColumns = (reader: string | null) => ({
   lastMessage: sql<ConversationRowView['lastMessage']>`(
     select json_build_object('kind', l.kind, 'line', left(split_part(btrim(l.text, E' \\t\\r\\n'), E'\\n', 1), 200), 'leaving', l.kind = 'reply' and l.released_at is null)
       from support_entries l where l.conversation_id = ${c.id} and l.kind in ('message', 'reply') order by l.position desc limit 1)`,
+  proposal: sql<ConversationRowView['proposal']>`(select json_build_object('stale', ${staleSql(sql`q.conversation_id`, sql`q.last_seen`)}) from support_proposals q where q.conversation_id = ${c.id})`,
   unread:
     reader === null
       ? sql<null>`null`
       : sql<boolean>`exists (select 1 from support_entries n where n.conversation_id = ${c.id} and n.position > ${markerOf(reader)} and n.kind <> 'activity' and n.user_id is distinct from ${reader})`,
 });
 
-/** The conversations of these IDs, in their order. One deleted since is left out. */
-async function rowViews(ctx: AppContext, db: Db, reader: string | null, ids: string[]): Promise<ConversationRowView[]> {
-  if (ids.length === 0) return [];
-  const rows = await db
+export const rowsQuery = (db: Db, reader: string | null, ids: string[]) =>
+  db
     .select(rowColumns(reader))
     .from(c)
     .innerJoin(p, and(eq(p.conversationId, c.id), eq(p.isRequester, true)))
     .leftJoin(users, eq(users.id, c.assigneeId))
     .where(inArray(c.id, ids));
+
+/** The conversations of these IDs, in their order. One deleted since is left out. */
+async function rowViews(ctx: AppContext, db: Db, reader: string | null, ids: string[]): Promise<ConversationRowView[]> {
+  if (ids.length === 0) return [];
+  const rows = await rowsQuery(db, reader, ids);
   const found = new Map(rows.map((row) => [row.id, { ...row, presence: reader === null ? [] : presenceOf(row.id, ctx.now()) }]));
   return ids.flatMap((id) => found.get(id) ?? []);
 }
@@ -285,7 +291,7 @@ const ENTRIES = 200;
 /** What an integer column holds. */
 const INT_MAX = 2_147_483_647;
 
-export type ConversationView = Omit<ConversationRowView, 'requester'> &
+export type ConversationView = Omit<ConversationRowView, 'requester' | 'proposal'> &
   Pick<SupportConversationRow, 'continues' | 'timesReopened' | 'firstRepliedAt' | 'firstContext' | 'latestContext' | 'attributes'> & {
     /** The conversation asked for, when it was merged into this one (SU-017). */
     mergedFrom: { id: string; number: number } | null;

@@ -271,7 +271,7 @@ export const supportEntries = pgTable(
     participantId: text('participant_id'),
     userId: text('user_id'),
     credentialId: text('credential_id'),
-    /** SU-150: the key that proposed what a member sent. Of a message, the key that added it on the person's behalf (SU-074): null, they wrote it themselves. */
+    /** SU-150: the key that proposed what a member sent. Of a message, the secret key that added it in the person's name, on their behalf (SU-074) or through a client route: null, it came from the application. */
     preparedByCredentialId: text('prepared_by_credential_id'),
     /** The name shown to the person when it was written (SU-083). */
     authorName: text('author_name'),
@@ -440,7 +440,10 @@ export const supportProposals = pgTable(
  */
 export const supportKeyReplies = pgTable('support_key_replies', { entryId: text('entry_id').primaryKey(), supportDatabaseId: databaseId(), createdAt }, (table) => [index('support_key_replies_db_idx').on(table.supportDatabaseId, table.createdAt)]);
 
-/** The first answer to a request that opens a conversation or adds a message, for 24 hours. It holds IDs, and nothing of the person. */
+/**
+ * The first answer to a request that opens a conversation or adds a message, for 24 hours. It holds IDs, and
+ * nothing of the person, and goes with the conversation it names: null while that one is being written.
+ */
 export const supportIdempotencyKeys = pgTable(
   'support_idempotency_keys',
   {
@@ -448,9 +451,10 @@ export const supportIdempotencyKeys = pgTable(
     key: text('key').notNull(),
     requestHash: text('request_hash').notNull(),
     answer: jsonb('answer').$type<unknown>().notNull(),
+    conversationId: text('conversation_id').references((): AnyPgColumn => supportConversations.id, { onDelete: 'cascade' }),
     expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
   },
-  (table) => [primaryKey({ columns: [table.supportDatabaseId, table.key] }), index('support_idempotency_keys_expiry_idx').on(table.expiresAt)],
+  (table) => [primaryKey({ columns: [table.supportDatabaseId, table.key] }), index('support_idempotency_keys_expiry_idx').on(table.expiresAt), index('support_idempotency_keys_conversation_idx').on(table.conversationId)],
 );
 
 /** SU-085: the members a note names, and when each saw it. */

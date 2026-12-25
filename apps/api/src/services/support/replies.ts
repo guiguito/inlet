@@ -9,7 +9,7 @@ import { projectCredentials, supportAttachments, supportConversations, supportDr
 import { ApiError, apiError, errors } from '../../lib/errors.js';
 import { supportDatabaseRoleOf, type Principal, type SupportDatabaseAccess } from '../access.js';
 import { invalidField } from '../email/databases.js';
-import { once, type Opened } from './idempotency.js';
+import { forgetAnswer, once, type Opened } from './idempotency.js';
 import { assertKeyMayReply, countKeyReply, keysMayReply, refuseKey, uncountKeyReply } from './key-replies.js';
 import { replyName } from './library.js';
 import { personSees } from './live.js';
@@ -242,15 +242,12 @@ export async function startConversation(ctx: AppContext, { database }: SupportDa
   if (userId === undefined) throw apiError('recipient_unreachable', 'This support database cannot write to an address. Give the user ID of the person, who then finds the conversation in the application.');
   let id = '';
   try {
-    return await ctx.db.transaction(async (tx) => {
-      await requireReplier(tx, database, principal);
-      return once(tx, database.id, idempotencyKey, { start: input, by: teamOwner(principal) }, async () => {
-        const { conversation } = await createConversation(tx, database.id, { source: 'team', subject, requester: { userId, userIdVerified: true }, limit: ctx.env.limits.supportConversationsMax });
-        id = conversation.id;
-        const entry = await writeReply(ctx, tx, database, principal, conversation, reply);
-        return { conversationId: id, number: conversation.number, entryId: entry.id, continues: null };
-      });
-    });
+    return await once(ctx, database.id, idempotencyKey, { start: input, by: teamOwner(principal) }, async (tx) => {
+      const { conversation } = await createConversation(tx, database.id, { source: 'team', subject, requester: { userId, userIdVerified: true }, limit: ctx.env.limits.supportConversationsMax });
+      id = conversation.id;
+      const entry = await writeReply(ctx, tx, database, principal, conversation, reply);
+      return { conversationId: id, number: conversation.number, entryId: entry.id, continues: null };
+    }, (tx) => requireReplier(tx, database, principal));
   } finally {
     personSees([userOwner(database.id, userId)], id);
   }
@@ -326,6 +323,7 @@ async function takeBack(tx: Db, conversation: SupportConversationRow, reply: Lea
   const handed = inPlace ? await handOver(tx, conversation, reply, later, heirs) : [];
   const images = await removeReply(tx, conversation, reply.id, undo.activities.filter((id) => !handed.includes(id)));
   await uncountKeyReply(tx, reply.id);
+  await forgetAnswer(tx, undo.conversationId, reply.id);
   if (!inPlace && later.length === 0 && undo.before.awaitingSince !== null) {
     // Merged since (SU-017): what it was is of another conversation, but the person waits again, in this one.
     const wait = earlier(undo.before.awaitingSince, situationOf(conversation).awaitingSince)!;
@@ -349,6 +347,8 @@ async function undoOpening(ctx: AppContext, databaseId: string, principal: Princ
     const written = await tx.select({ kind: e.kind, ...replyColumns }).from(e).where(and(eq(e.conversationId, conversation.id), ne(e.kind, 'activity'))).limit(2);
     if (written.length !== 1 || written[0]!.kind !== 'reply' || written[0]!.id !== entryId) return false;
     const reply = requireTakable(principal, written[0]);
+    // Somebody's work, which would be lost with it.
+    if ((await tx.$count(supportProposals, eq(supportProposals.conversationId, conversation.id))) > 0) return false;
     // Before the rows go: the images are their author's, and not to be deleted with them.
     const images = await removeReply(tx, conversation, reply.id, []);
     await uncountKeyReply(tx, reply.id);

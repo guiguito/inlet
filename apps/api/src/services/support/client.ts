@@ -326,7 +326,7 @@ function said({ user }: SupportProof, body: ClientMessageBody): Requester {
 }
 
 /** Who opens, and from where: the address is null unless the deployment names its trusted proxy, and is never stored (SU-042). */
-type Opener = { owner: Owner; proven: boolean; address: string | null; counted: Undo[] };
+type Opener = { owner: Owner; proven: boolean; secretKeyId: string | null; address: string | null; counted: Undo[] };
 
 /**
  * A transaction whose counts stand only if it does: a message that cannot be stored, such as one whose
@@ -347,7 +347,7 @@ async function counting<T>(ctx: AppContext, work: (tx: Db, counted: Undo[]) => P
  * A conversation and the message it begins with. Without a user token it may be held (SU-041), and the
  * answer is then the same as for any other, but for its images: `entry.attachments` is empty.
  */
-async function begin(ctx: AppContext, tx: Db, { owner, proven, address, counted }: Opener, body: ClientMessageBody, hash: string, requester: Requester, earlier?: SupportConversationRow) {
+async function begin(ctx: AppContext, tx: Db, { owner, proven, secretKeyId, address, counted }: Opener, body: ClientMessageBody, hash: string, requester: Requester, earlier?: SupportConversationRow) {
   const { limits } = ctx.env;
   counted.push(spend(ctx, listKey(owner), 'open'));
   const shared = !proven && !ctx.env.INLET_DISABLE_RATE_LIMITS;
@@ -366,17 +366,19 @@ async function begin(ctx: AppContext, tx: Db, { owner, proven, address, counted 
     requester,
     limit: limits.supportConversationsMax,
   });
-  await write(ctx, tx, opened.conversation, opened.requester, { owner, proven }, body, hash, earlier?.id);
+  await write(ctx, tx, opened.conversation, opened.requester, { owner, proven, secretKeyId }, body, hash, earlier?.id);
   return { id: opened.conversation.id, held };
 }
 
-const write = (ctx: AppContext, tx: Db, conversation: SupportConversationRow, requester: SupportParticipantRow, { owner, proven }: Pick<Opener, 'owner' | 'proven'>, body: ClientMessageBody, hash: string, continues?: string) =>
+const write = (ctx: AppContext, tx: Db, conversation: SupportConversationRow, requester: SupportParticipantRow, { owner, proven, secretKeyId }: Pick<Opener, 'owner' | 'proven' | 'secretKeyId'>, body: ClientMessageBody, hash: string, continues?: string) =>
   appendEntry(tx, conversation, {
     kind: 'message',
     participantId: requester.id,
     text: body.text,
     sent: { authorKey: authorKey(owner), clientMessageId: body.messageId, clientPayloadHash: hash },
     continues: continues ?? null,
+    // A secret key mints tokens, and with one it would otherwise pass for the person, to the team and to its own limit (SU-151).
+    ...(secretKeyId !== null && { preparedByCredentialId: secretKeyId }),
     // SU-041: one that is held keeps no image. They stay unsent, and go within the hour (`pruneUploads`).
     attachments: { ownerKey: authorKey(owner), ids: conversation.filteredReason === 'held' && !proven ? [] : (body.attachmentIds ?? []) },
     limit: ctx.env.limits.supportEntriesMax,
@@ -424,7 +426,7 @@ export async function openConversation(ctx: AppContext, proof: SupportProof, bod
         owner = deviceOwner(databaseId, device.id);
         participantSecret = device.secret;
       }
-      const opened = await begin(ctx, tx, { owner, proven: proof.user !== null, address, counted }, body, hash, { ...said(proof, body), deviceId: owner.kind === 'device' ? owner.id : null });
+      const opened = await begin(ctx, tx, { owner, proven: proof.user !== null, secretKeyId: proof.secretKeyId, address, counted }, body, hash, { ...said(proof, body), deviceId: owner.kind === 'device' ? owner.id : null });
       held = opened.held;
       return { ...(await written(tx, owner, now, opened.id)), participantSecret };
     });
@@ -455,7 +457,7 @@ async function lockOwn(tx: Db, owner: Owner, conversationId: string): Promise<{ 
 
 /** SU-012, SU-013, SU-005. `continues`: the conversation it was sent to, when the message had to open another. */
 export async function sendMessage(ctx: AppContext, proof: SupportProof, conversationId: string, body: ClientMessageBody, address: string | null): Promise<{ conversation: ClientConversation; entry: ClientEntry; continues: string | null }> {
-  const { owner } = proof;
+  const { owner, secretKeyId } = proof;
   if (!owner || !isConversationId(conversationId)) throw notFound();
   const hash = contentOf(body, false);
   const now = ctx.now();
@@ -475,13 +477,13 @@ export async function sendMessage(ctx: AppContext, proof: SupportProof, conversa
       touched.push(conversation.id);
       const news = said(proof, body);
       if (isClosed(stateToTell(conversation, await leavingOf(tx, conversation.id)), now) || (await isFull(tx, conversation, ctx.env.limits.supportEntriesMax))) {
-        const next = await begin(ctx, tx, { owner, proven, address, counted }, body, hash, { ...asRequester(requester), ...news }, conversation);
+        const next = await begin(ctx, tx, { owner, proven, secretKeyId, address, counted }, body, hash, { ...asRequester(requester), ...news }, conversation);
         held = next.held;
         return { ...(await written(tx, owner, now, next.id)), continues: conversation.id };
       }
 
       counted.push(spend(ctx, listKey(owner), 'message'));
-      await write(ctx, tx, conversation, requester, { owner, proven }, body, hash);
+      await write(ctx, tx, conversation, requester, { owner, proven, secretKeyId }, body, hash);
       await applyCause(tx, conversation, 'person_message', { kind: 'person', participantId: requester.id });
       if (Object.keys(news).length > 0) await tx.update(p).set(news).where(eq(p.id, requester.id));
       const latest = {

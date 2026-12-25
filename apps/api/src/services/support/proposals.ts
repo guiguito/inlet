@@ -1,4 +1,4 @@
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, sql, type SQLWrapper } from 'drizzle-orm';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
 import { projectCredentials, supportProposals, users } from '../../db/schema.js';
@@ -26,6 +26,9 @@ export type ProposalView = {
   stale: boolean;
 };
 
+/** The person has written after the position a proposal was written at. By the index of the positions. */
+export const staleSql = (conversationId: SQLWrapper, lastSeen: SQLWrapper) => sql<boolean>`exists (select 1 from support_entries w where w.conversation_id = ${conversationId} and w.kind = 'message' and w.position > ${lastSeen})`;
+
 export async function proposalOf(db: Db, conversationId: string): Promise<ProposalView | null> {
   const [row] = await db
     .select({
@@ -35,7 +38,7 @@ export async function proposalOf(db: Db, conversationId: string): Promise<Propos
       credentialId: q.credentialId,
       name: sql<string | null>`coalesce(${users.displayName}, ${projectCredentials.label})`,
       createdAt: q.createdAt,
-      stale: sql<boolean>`exists (select 1 from support_entries m where m.conversation_id = ${q.conversationId} and m.kind = 'message' and m.position > ${q.lastSeen})`,
+      stale: staleSql(q.conversationId, q.lastSeen),
     })
     .from(q)
     .leftJoin(users, eq(users.id, q.userId))
@@ -81,11 +84,11 @@ export async function discardProposal(ctx: AppContext, { database }: SupportData
  * `createdAt` is of the proposal they read. A key may replace it at any moment, and what nobody read must not
  * leave under a member's name: another one there by now is refused, as anything written since is.
  */
-export async function sendProposal(ctx: AppContext, access: SupportDatabaseAccess, userId: string, conversationId: string, input: Pick<ReplyInput, 'then' | 'lastSeen'> & { markdown?: string | undefined; createdAt: Date }): Promise<EntryView> {
-  const { createdAt, then, lastSeen } = input;
+export async function sendProposal(ctx: AppContext, access: SupportDatabaseAccess, userId: string, conversationId: string, input: Pick<ReplyInput, 'then' | 'lastSeen' | 'assign'> & { markdown?: string | undefined; createdAt: Date }): Promise<EntryView> {
+  const { createdAt, then, lastSeen, assign } = input;
   const [proposal] = await ctx.db.select().from(q).where(eq(q.conversationId, conversationId));
   if (!proposal) throw notFound();
-  const reply = { markdown: input.markdown ?? proposal.markdown, attachmentIds: [], then, lastSeen, assign: true };
+  const reply = { markdown: input.markdown ?? proposal.markdown, attachmentIds: [], then, lastSeen, assign };
   return sendReply(ctx, access, { kind: 'user', userId, email: '' }, conversationId, reply, proposal.credentialId ?? undefined, async (tx, { id }) => {
     const taken = await tx.delete(q).where(and(eq(q.conversationId, id), eq(q.createdAt, createdAt))).returning({ id: q.conversationId });
     if (taken.length === 0) throw new ConversationChanged({ conversationId: id, entries: [] }, 'This proposal was replaced since you read it. Read the new one, then send it.');

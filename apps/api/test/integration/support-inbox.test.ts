@@ -2,7 +2,7 @@ import { eq, sql, type SQL } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { SupportState } from '@inlet/shared/support-core';
 import { supportConversations, supportEntries, supportMentions, supportParticipants, supportReadMarkers } from '../../src/db/schema.js';
-import { COUNTED_LIVE, countsSql, listConversations, pageSql, searchConversations, SUPPORT_VIEWS, type ConversationRowView, type ConversationView, type InboxFilter, type SupportView } from '../../src/services/support/inbox.js';
+import { COUNTED_LIVE, countsSql, rowsQuery, listConversations, pageSql, searchConversations, SUPPORT_VIEWS, type ConversationRowView, type ConversationView, type InboxFilter, type SupportView } from '../../src/services/support/inbox.js';
 import { solveSilent } from '../../src/services/support/changes.js';
 import { releaseDueReplies } from '../../src/services/support/replies.js';
 import { requireSupportDatabase } from '../../src/services/access.js';
@@ -547,6 +547,13 @@ describe('reading the inbox', () => {
         expect(text, view).not.toMatch(/"Node Type":"Seq Scan"/);
         expect(readRows(text), view).toBeLessThanOrEqual(view === 'mine' || view === 'unassigned' ? 2_000 : 120);
       }
+      // And a page of rows reads the proposals of its own conversations alone.
+      await h.ctx.db.execute(sql`insert into support_proposals (conversation_id, markdown, credential_id, last_seen) select 'cnv_p' || i, 'x', 'cred_1', 0 from generate_series(1, 20000) i`);
+      await h.ctx.db.execute(sql`vacuum analyze support_proposals`);
+      const rows = await plan(rowsQuery(h.ctx.db, ana.id, Array.from({ length: 50 }, (_, i) => `cnv_p${i + 1}`)).getSQL());
+      expect(rows).toMatch(/support_proposals_pkey/);
+      expect(rows).toMatch(/support_entries_position_idx/);
+      expect(rows).not.toMatch(/"Node Type":"Seq Scan"[^{}]*"Relation Name":"support_(proposals|entries|conversations)"/);
       // The largest may be read in any order: what counts is that it stops.
       expect(readRows(await plan(countsSql(s.databaseId, ana.id)))).toBeLessThanOrEqual(SUPPORT_VIEWS.length * (COUNTED_LIVE + 1) * 1.5);
     });

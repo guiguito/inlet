@@ -5,7 +5,7 @@ import { supportConversations, supportConversationTags, supportTags, type Suppor
 import { ApiError } from '../../lib/errors.js';
 import type { Principal, SupportDatabaseAccess } from '../access.js';
 import { invalidField } from '../email/databases.js';
-import { refuseKey } from './key-replies.js';
+import { refuseKey, requireKeyReplies } from './key-replies.js';
 import { tagKey, tagsNamed } from './library.js';
 import { mayBeAssigned } from './members.js';
 import { appendActivity, applyCause, endSnooze, updateConversation, type Actor } from './timeline.js';
@@ -88,13 +88,17 @@ async function applyPatch(tx: Db, conversation: SupportConversationRow, actor: A
 
 export async function changeConversation(ctx: AppContext, access: SupportDatabaseAccess, principal: Principal, conversationId: string, patch: ConversationPatch): Promise<void> {
   // SU-151: the person reads the subject, and two hundred characters are enough for a link.
-  if (patch.subject !== undefined) refuseKey(access.database, principal, 'change the subject, which the person reads,');
+  const what = 'change the subject, which the person reads,';
+  if (patch.subject !== undefined) refuseKey(access.database, principal, what);
   requireFuture(ctx, patch);
   await changing(
     ctx,
     access.database.id,
     conversationId,
-    (tx, conversation) => applyPatch(tx, conversation, conversationActor(principal), patch, ctx.env.limits.supportTagsMax),
+    async (tx, conversation) => {
+      if (patch.subject !== undefined && principal.kind === 'credential') await requireKeyReplies(tx, access.database.id, what);
+      await applyPatch(tx, conversation, conversationActor(principal), patch, ctx.env.limits.supportTagsMax);
+    },
     (tx) => requireAssignable(tx, access, patch),
   );
 }

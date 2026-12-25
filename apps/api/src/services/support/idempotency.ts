@@ -1,34 +1,64 @@
 import { and, eq, sql } from 'drizzle-orm';
+import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
 import { supportIdempotencyKeys } from '../../db/schema.js';
 import { payloadHash } from '../../lib/crypto.js';
 import { apiError } from '../../lib/errors.js';
 import { shareDatabase } from './timeline.js';
 
-/** SU-074: a request that may be sent again for 24 hours, as Email's (services/email/idempotency.ts), and in the caller's transaction. */
+/**
+ * SU-074: a request that may be sent again for 24 hours, as Email's (services/email/idempotency.ts).
+ *
+ * A key goes with the conversation it answered with, and with the reply that opened one, when that is taken
+ * back: an ID that leads nowhere is no answer. So no request holds a key somebody else wrote while it waits
+ * for a conversation, or a deletion of that one would wait for the key in turn: a key past its time is
+ * deleted before the transaction, and one that is there is read without a lock.
+ */
+
+const k = supportIdempotencyKeys;
+const HOURS = 24;
 
 /** What a request that opens a conversation, or adds a message, is answered: IDs alone, since it is kept. */
 export type Opened = { conversationId: string; number: number; entryId: string; continues: string | null };
 
 /**
- * Does `work` once for a key. The key is taken first: a second request with it waits until the first has
- * committed, and gets its answer. A `work` that throws leaves no trace of the key.
+ * Does `work` once for a key, in one transaction with it. A second request with the key waits until the first
+ * has committed, and gets its answer. A `work` that throws leaves no trace of the key. `first` is what must be
+ * held before anything else.
  */
-export async function once(tx: Db, databaseId: string, key: string | null, request: object, work: () => Promise<Opened>): Promise<Opened> {
-  if (key === null) return work();
-  await shareDatabase(tx, databaseId);
-  const k = supportIdempotencyKeys;
-  const its = and(eq(k.supportDatabaseId, databaseId), eq(k.key, key));
-  const row = { requestHash: payloadHash(request), answer: {}, expiresAt: sql`now() + interval '24 hours'` };
-  const [taken] = await tx.insert(k).values({ supportDatabaseId: databaseId, key, ...row }).onConflictDoUpdate({ target: [k.supportDatabaseId, k.key], set: row, setWhere: sql`${k.expiresAt} <= now()` }).returning({ key: k.key });
-  if (!taken) {
-    const [first] = await tx.select({ requestHash: k.requestHash, answer: k.answer }).from(k).where(its);
-    if (first?.requestHash !== row.requestHash) throw apiError('idempotency_key_reused', 'This Idempotency-Key was used in the last 24 hours with another request. Use a new key for each request.');
-    return first.answer as Opened;
+export async function once(ctx: AppContext, databaseId: string, key: string | null, request: object, work: (tx: Db) => Promise<Opened>, first?: (tx: Db) => Promise<void>): Promise<Opened> {
+  if (key === null) {
+    return ctx.db.transaction(async (tx) => {
+      await first?.(tx);
+      return work(tx);
+    });
   }
-  const answer = await work();
-  await tx.update(k).set({ answer }).where(its);
-  return answer;
+  const its = and(eq(k.supportDatabaseId, databaseId), eq(k.key, key));
+  await ctx.db.delete(k).where(and(its, sql`${k.expiresAt} <= now()`));
+  const requestHash = payloadHash(request);
+  return ctx.db.transaction(async (tx) => {
+    await first?.(tx);
+    await shareDatabase(tx, databaseId);
+    for (;;) {
+      const [taken] = await tx.insert(k).values({ supportDatabaseId: databaseId, key, requestHash, answer: {}, expiresAt: sql`now() + make_interval(hours => ${HOURS})` }).onConflictDoNothing().returning({ key: k.key });
+      if (taken) break;
+      const [there] = await tx.select({ requestHash: k.requestHash, answer: k.answer }).from(k).where(its);
+      // Gone since, with its conversation: this one is the first.
+      if (!there) continue;
+      if (there.requestHash !== requestHash) throw apiError('idempotency_key_reused', `This Idempotency-Key was used in the last ${HOURS} hours with another request. Use a new key for each request.`);
+      return there.answer as Opened;
+    }
+    const answer = await work(tx);
+    await tx.update(k).set({ answer, conversationId: answer.conversationId }).where(its);
+    return answer;
+  });
 }
 
-export const forgetOldKeys = (db: Db) => db.delete(supportIdempotencyKeys).where(sql`${supportIdempotencyKeys.expiresAt} <= now()`);
+/** The reply that opened the conversation was taken back, and something else keeps it. */
+export const forgetAnswer = (tx: Db, conversationId: string, entryId: string) => tx.delete(k).where(and(eq(k.conversationId, conversationId), sql`${k.answer} ->> 'entryId' = ${entryId}`));
+
+/** One that somebody is deleting is left to them, so that this never waits with others in hand. */
+export const forgetOldKeys = (db: Db) =>
+  db.execute(sql`
+    with old as materialized (select support_database_id, key from support_idempotency_keys where expires_at <= now() for update skip locked)
+    delete from support_idempotency_keys i using old where i.support_database_id = old.support_database_id and i.key = old.key`);

@@ -22,19 +22,23 @@ export function refuseKey({ keyReplies }: Pick<SupportDatabaseRow, 'keyReplies'>
   if (principal.kind === 'credential' && !keyReplies) throw disabled(what);
 }
 
+/** The same under the conversation's lock: they may have been turned off since. The database's row stays locked until the commit. */
+export async function requireKeyReplies(tx: Db, databaseId: string, what = 'reply to people'): Promise<void> {
+  const [row] = await tx.select({ keyReplies: supportDatabases.keyReplies }).from(supportDatabases).where(eq(supportDatabases.id, databaseId)).for('no key update');
+  if (!row?.keyReplies) throw disabled(what);
+}
+
 /**
- * Under the conversation's lock, before the reply is written and `countKeyReply` counts it. The database's row stays
- * locked until the commit, so that two replies in two conversations are counted one after the other.
+ * Under the conversation's lock, before the reply is written and `countKeyReply` counts it. The database's row is
+ * locked by then, so that two replies in two conversations are counted one after the other.
  *
  * Whichever the key: neither limit is of one key, or a second one would be a way around it. A conversation
  * without an entry is being opened (SU-073), and only the hour counts.
  */
 export async function assertKeyMayReply(ctx: AppContext, tx: Db, { database }: Pick<SupportDatabaseAccess, 'database'>, conversation: SupportConversationRow): Promise<void> {
-  const [row] = await tx.select({ keyReplies: supportDatabases.keyReplies }).from(supportDatabases).where(eq(supportDatabases.id, database.id)).for('no key update');
-  if (!row?.keyReplies) throw disabled('reply to people');
-
+  await requireKeyReplies(tx, database.id);
   if (conversation.lastPosition > 0) {
-    // One a key added on their behalf does not count, or an agent could answer itself (SU-074).
+    // One a key added in their name does not count, on their behalf (SU-074) or through a client route, or an agent could answer itself.
     const lastKeyReply = sql`(select coalesce(max(r.position), 0) from support_entries r where r.conversation_id = ${conversation.id} and r.kind = 'reply' and r.credential_id is not null)`;
     const e = supportEntries;
     const since = await tx.$count(e, and(eq(e.conversationId, conversation.id), eq(e.kind, 'message'), sql`${e.preparedByCredentialId} is null`, gt(e.position, lastKeyReply)));

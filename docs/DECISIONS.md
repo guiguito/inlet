@@ -8367,9 +8367,15 @@ percentile, of 40 calls for a view or a conversation, of 10 when narrowed, and t
   setting locked until the reply has left, so nothing leaves after the answer that turned it off. The reply is taken back and
   its text becomes the proposal, unless a later one is there. A key may still take back its own: that writes to nobody.
 - **Neither limit is of one key**, or a second key would be a way around it. One reply after each message is told by the
-  timeline: a message the person wrote themselves has no key on it. The hundred an hour are rows of their own, without a link
+  timeline: a message that came from the application has no key on it. The hundred an hour are rows of their own, without a link
   to the entry: a key may delete a conversation, and must not make room by it. They are counted under the lock of the
   database's row, so two at once are not both the hundredth, and a restart forgets nothing. What was taken back is not counted.
+- **What a secret key writes through a client route is added by that key**, whatever proof stands beside it. A secret key
+  mints user tokens (FD-036), and with one it would answer its own messages and pass for the person in the inbox. The team sees
+  which key it was, the client does not, and it allows no key reply.
+  **What remains:** the same minted token sent with the publishable key is what the application itself sends, and nothing tells
+  the two apart. An agent that holds a secret key and calls the HTTP API can do it. One that works over MCP cannot: MCP offers
+  neither the token nor the client routes (SU-153). The hundred replies an hour hold in any case.
 - **An opening by a key counts toward the hour alone.** It answers no message, and the next one in that conversation needs one.
 - **Whoever sends a proposal says which one they read**, by its time. A key may replace it between the reading and the press
   of the button, and what nobody read must not leave under a member's name. The plan did not have it. The refusal is
@@ -8382,9 +8388,13 @@ percentile, of 40 calls for a view or a conversation, of 10 when narrowed, and t
 - **A sent proposal that is taken back is a draft of the member**, and no proposal again.
 - **A conversation the team opens does not exist for the person until its reply leaves**: not in the list, and
   `conversation_not_found` otherwise. An empty one with its subject would announce what may be taken back. Taking the reply back
-  deletes it, unless a member, a key or the person has written something in it.
+  deletes it, unless a member, a key or the person has written something in it, a proposal included.
 - **Which key added a message is in `prepared_by_credential_id`**, the column that names the key behind a member's reply. The
   author of the message stays the person.
-- **A message on a person's behalf opens another conversation where the first is closed** (SU-013), and is refused where it is
-  full: a backend can read the refusal and open another. Both take a user ID or an address, or nobody could be answered.
-- **An idempotency key keeps IDs alone**, and a hash of the request. It serves an opening by the team as well.
+- **A message on a person's behalf opens another conversation where the first is closed or full** (SU-005, SU-013), as their
+  own would. An opening takes a user ID or an address, or nobody could be answered.
+- **An idempotency key keeps IDs alone**, and a hash of the request. It serves an opening by the team as well. It goes with the
+  conversation it names, or with the reply that opened one and was taken back: the same request then does its work again,
+  rather than answer with an ID that leads nowhere.
+- **The list says which conversations have a proposal, and whether it is stale** (journey 5.6). It is read for the rows of a page
+  alone, by the key of the proposals and the index of the positions.

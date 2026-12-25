@@ -65,7 +65,7 @@ export const entryViewSchema = z.object({
   createdAt: z.date(),
   author: z.object({ kind: z.enum(['person', 'user', 'key', 'inlet']), id: z.string().nullable(), name: z.string().nullable() }),
   shownName: z.string().nullable().describe('Of a reply: the name the person sees.'),
-  preparedByCredentialId: z.string().nullable().describe('The key that proposed what a member sent, or that added a message on the person’s behalf. Null on a message: they wrote it themselves.'),
+  preparedByCredentialId: z.string().nullable().describe('The key that proposed what a member sent, or the secret key that added a message in the person’s name. Null on a message: it came from the application.'),
   preparedByLabel: z.string().nullable().describe('The name of that key.'),
   text: z.string().nullable(),
   markdown: z.string().nullable(),
@@ -110,6 +110,7 @@ const conversationRowSchema = z.object({
   requester: requesterSchema,
   tags: z.array(z.object({ id: z.string(), name: z.string(), color: z.enum(TAG_COLORS) })),
   lastMessage: z.object({ kind: z.enum(['message', 'reply']), line: z.string(), leaving: z.boolean() }).nullable().describe('The first line of the last message or reply. `leaving`: its author can still take it back.'),
+  proposal: z.object({ stale: z.boolean() }).nullable().describe('SU-152: a reply waits there for a member to send it. `stale`: the person has written since what its author had read.'),
   unread: z.boolean().nullable().describe('SU-112: somebody else wrote since the reader’s own marker. Null for an API key.'),
   presence: z.array(z.object({ userId: z.string(), writing: z.boolean() })).describe('SU-084: the members looking at it now. Always empty for an API key.'),
 });
@@ -197,6 +198,7 @@ const sendProposalBodySchema = z.strictObject({
   markdown: markdown.optional().describe('Edited. As it was proposed when left out.'),
   then: replyBodySchema.shape.then,
   lastSeen: replyBodySchema.shape.lastSeen,
+  assign: replyBodySchema.shape.assign,
   createdAt: z.coerce.date().describe('The `createdAt` of the proposal that was read. `conversation_changed` when another has replaced it.'),
 });
 
@@ -230,7 +232,7 @@ const openedSchema = z.object({
   conversationId: z.string(),
   number: z.int(),
   entryId: z.string(),
-  continues: z.string().nullable().describe('SU-013: the conversation the message was sent to, which was closed.'),
+  continues: z.string().nullable().describe('SU-013: the conversation the message was sent to, which was closed or full.'),
 });
 const idempotencyHeaders = z.looseObject({ 'idempotency-key': z.string().optional().describe('1 to 256 characters. The same request with the same key, within 24 hours, is answered as the first and does nothing more; another request is refused with `idempotency_key_reused`.') });
 
@@ -518,7 +520,7 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
           tags,
           summary: 'Add a message on the person’s behalf',
           description:
-            'SU-074. A secret key only. To the person it is a message of theirs like another; the team sees which key added it, and it gives a key no right to reply. It opens the conversation again as their own would, and opens another, which `continues` names, where this one was solved for more than 30 days. `support_limit_reached` when the conversation is full, `support_blocked` when the person is blocked.',
+            'SU-074. A secret key only. To the person it is a message of theirs like another; the team sees which key added it, and it gives a key no right to reply. It opens the conversation again as their own would, and opens another, which `continues` names, where this one is full or was solved for more than 30 days. `support_blocked` when the person is blocked.',
           params: conversationParams,
           headers: idempotencyHeaders,
           body: z.strictObject({ text }),
