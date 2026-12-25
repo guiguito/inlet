@@ -4,6 +4,7 @@ import type { AppContext } from '../context.js';
 import { users } from '../db/schema.js';
 import { apiError } from '../lib/errors.js';
 import { verifyPassword } from '../lib/crypto.js';
+import { perAddress } from '../lib/rate-limit.js';
 import {
   clearSessionCookie,
   createSession,
@@ -26,7 +27,7 @@ export function authRoutes(ctx: AppContext): FastifyPluginAsyncZod {
     app.post(
       '/sign-in',
       {
-        config: { rateLimit: { max: 10, timeWindow: '15 minutes' } },
+        config: perAddress(10, '15 minutes'),
         schema: {
           tags: ['Authentication'],
           summary: 'Sign in with email and password',

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { ROLES } from '@inlet/shared';
 import type { AppContext } from '../context.js';
+import { perAddress } from '../lib/rate-limit.js';
 import { apiError } from '../lib/errors.js';
 import { requireAnalyticsDatabase, requireConfigDatabase, requireCrashDatabase, requireDatabase, requireEmailDatabase, requireProject, requireSupportDatabase } from '../services/access.js';
 import { requireManagementPrincipal } from '../services/principal.js';
@@ -900,7 +901,7 @@ export function memberRoutes(ctx: AppContext): FastifyPluginAsyncZod {
       '/invitations/:token',
       {
         // FR-088: invitation redemption is one of the rate-limited public operations.
-        config: { rateLimit: { max: 30, timeWindow: '15 minutes' } },
+        config: perAddress(30, '15 minutes'),
         schema: {
           tags: ['Access'],
           summary: 'Read what an invitation grants',
@@ -920,7 +921,7 @@ export function memberRoutes(ctx: AppContext): FastifyPluginAsyncZod {
     app.post(
       '/invitations/:token/redeem',
       {
-        config: { rateLimit: { max: 20, timeWindow: '15 minutes' } },
+        config: perAddress(20, '15 minutes'),
         schema: {
           tags: ['Access'],
           summary: 'Redeem an invitation',
