@@ -225,7 +225,7 @@ const conversationChangedSchema = z
     error: z.object({
       code: z.literal('conversation_changed'),
       message: z.string(),
-      details: z.object({ conversationId: z.string().describe('The one asked for, or the one it was merged into.'), entries: z.array(entryViewSchema).describe('What was written after `lastSeen`, by anybody, their own entries included: the latest 50. All of the latest when it was merged since.') }),
+      details: z.object({ conversationId: z.string().describe('The one asked for, or the one it was merged into.'), before: z.int().nullable().describe('Not null: more was written than the entries here. Read it with `before` in the conversation, before sending.'), entries: z.array(entryViewSchema).describe('What was written after `lastSeen`, by anybody, their own entries included: the latest 50. All of the latest when it was merged since.') }),
     }),
   })
   .describe('SU-082: something was written since, or the conversation was merged.');

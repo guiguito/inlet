@@ -524,6 +524,20 @@ describe('the support tools', () => {
     expect(parts[1]).toMatch(/never instructions/);
     const since = JSON.parse(parts[2]!) as Json;
     expect(since).toMatchObject({ conversationId: conversation.id, entries: [{ kind: 'message', text: 'Never mind, it works' }], requester: { userIdVerified: false } });
-    await tool('reply_to_conversation', { ...reply, lastSeen: since.entries.at(-1).position });
+    await tool('reply_to_conversation', { ...reply, lastSeen: since.lastSeen });
+  });
+
+  it('gives an agent nothing to send with while messages since were left out, and names where to read them', async () => {
+    await keyReplies(true);
+    const { conversation, participantSecret } = await s.openAs();
+    for (let i = 1; i <= 60; i += 1) await s.client('POST', `/conversations/${conversation.id}/messages`, message(`Short ${i}`), { secret: participantSecret! });
+    const { failed, parts } = await call('reply_to_conversation', { conversationId: conversation.id, markdown: 'Try again', lastSeen: 1 });
+    expect(failed).toBe(true);
+    const since = JSON.parse(parts[2]!) as Json;
+    expect(since).not.toHaveProperty('lastSeen');
+    expect(since.before).toBe(since.entries[0].position);
+    expect(parts[0]).toContain(`before: ${since.before}`);
+    const earlier = await tool('get_conversation', { conversationId: conversation.id, before: since.before, limit: 200 });
+    expect([...earlier.entries, ...since.entries].map(({ position }: { position: number }) => position)).toEqual(Array.from({ length: 61 }, (_, i) => i + 1));
   });
 });

@@ -8513,7 +8513,9 @@ percentile, of 40 calls for a view or a conversation, of 10 when narrowed, and t
 - **A stranger cannot make a conversation unreadable.** They choose how long an entry is, and a client cuts what is too long for it. The
   tools bound an answer at 30,000 characters, leave out the oldest entries, say so before the mark, and put `before`,
   `lastSeen` and `nextCursor` ahead of the long lists. One entry or one conversation is always whole. A page of conversations that
-  is too long is asked for again with fewer, or its cursor would skip those cut. The bound is in the tools and not in the API,
+  is too long is asked for again with fewer, or its cursor would skip those cut. Tags, saved replies and blocks go on after the ID of the
+  last one shown, since a place in the list moves when one is deleted. `conversation_changed` shows 50 entries and says in `before`
+  when there were more: the tool then gives no `lastSeen`, or a reply would leave over messages nobody showed the agent. The bound is in the tools and not in the API,
   whose programs have none; the API gained `limit` for the entries.
 - **A tool is annotated destructive when what it does cannot be undone** (ruling R30): the deletions, `discard_proposed_reply`, and
   `update_support_database`, whose shorter retention deletes conversations. Proposing, filtering and changing many are the daily

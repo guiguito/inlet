@@ -127,7 +127,26 @@ describe('replies, notes and drafts', () => {
       const other = (await s.openAs({ secret }, message('Other'))).conversation.id;
       await set({ mergedInto: other });
       const refused = await reply(ana, { lastSeen: 1 });
-      expect(refused.json().error).toMatchObject({ code: 'conversation_changed', details: { conversationId: other, entries: [{ text: 'Other' }] } });
+      expect(refused.json().error).toMatchObject({ code: 'conversation_changed', details: { conversationId: other, before: null, entries: [{ text: 'Other' }] } });
+    });
+
+    it('says when more was written since than the 50 entries it shows, after a merge too', async () => {
+      const seen = await lastSeen();
+      const details = async (over: Partial<ReplyInput>, of = id) => (await reply(ana, over, of)).json().error.details as { before: number | null; entries: { position: number }[] };
+      for (let i = 0; i < 50; i += 1) await write(`More ${i}`);
+      expect(await details({ lastSeen: seen })).toMatchObject({ before: null, entries: { length: 50 } });
+      await write('One too many');
+      const many = await details({ lastSeen: seen });
+      expect(many.entries).toHaveLength(50);
+      expect(many.before).toBe(many.entries[0]!.position);
+      const { entries: rest } = (await ana.call('GET', `/conversations/${id}?before=${many.before}`)).json();
+      expect(rest.at(-1).text).toBe('More 0');
+      // Of the whole conversation it is in now, since nothing there was read under these positions.
+      const other = (await s.openAs({ secret }, message('Other'))).conversation.id;
+      expect((await ana.call('POST', `/conversations/${other}/merge`, { into: id })).statusCode).toBe(204);
+      const merged = await details({ lastSeen: 1 }, other);
+      expect(merged).toMatchObject({ conversationId: id, entries: { length: 50 } });
+      expect(merged.before).toBe(merged.entries[0]!.position);
     });
 
     it.each([['wait', 'waiting'], ['solve', 'solved'], ['open', 'open']] as const)('with %s makes the conversation %s, and ends the wait (SU-012, SU-124)', async (then, state) => {

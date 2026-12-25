@@ -143,7 +143,8 @@ const CHANGES_SHOWN = 50;
 /** SU-082. Its details are the entries themselves, and the conversation they are in now. */
 export class ConversationChanged extends ApiError {
   constructor(
-    private readonly changes: { conversationId: string; entries: EntryView[] },
+    /** `before`: where earlier ones that are not shown can be read. */
+    private readonly changes: { conversationId: string; before: number | null; entries: EntryView[] },
     message = 'Something was written in this conversation since you last looked. Read it, then send again or change your reply.',
   ) {
     super('conversation_changed', message);
@@ -156,8 +157,10 @@ export class ConversationChanged extends ApiError {
 /** One's own entries count too, or a second press, or a retry after a lost answer, would send a reply twice (section 10). Activities do not: nobody answers them. Of a conversation merged since, the position is of another numbering, and says nothing. */
 async function requireSeen(tx: Db, conversation: SupportConversationRow, asked: string, lastSeen: number): Promise<void> {
   const merged = conversation.id !== asked;
-  const entries = await entryViews(tx, conversation.id, and(merged ? undefined : gt(e.position, lastSeen), ne(e.kind, 'activity')), CHANGES_SHOWN);
-  if (merged || entries.length > 0) throw new ConversationChanged({ conversationId: conversation.id, entries });
+  const entries = await entryViews(tx, conversation.id, and(merged ? undefined : gt(e.position, lastSeen), ne(e.kind, 'activity')), CHANGES_SHOWN + 1);
+  const shown = entries.slice(-CHANGES_SHOWN);
+  const before = entries.length > shown.length ? shown[0]!.position : null;
+  if (merged || entries.length > 0) throw new ConversationChanged({ conversationId: conversation.id, before, entries: shown });
 }
 
 /** SU-065: they read it in the application, by a proven user ID or a device whose secret still works. */

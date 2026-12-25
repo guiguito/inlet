@@ -966,3 +966,4 @@ What later stages stand on. Each task adds what it leaves: modules, functions, t
 - An answer that may hold a word of a person goes through `data` of `support-tools.ts`, never `json`, with `userIdVerified` in it. `data` gives each image under `attachments` its address: received files (stage C) come under that name. A list that can grow goes through `latest`, `conversations` or `pageOf` there.
 - Another type listed only where it is used is a `ListingGate` in `app.ts`. Release 11 adds prompts of Email: those with `email` or `newsletter` in their name follow its gate, others need it to know them.
 - For Task 21: `docs/MCP.md` has the support tools; `docs/API.md` lacks `POST …/export`.
+- `details` of `conversation_changed` has `before`: not null when more was written than the 50 entries it holds. The interface shows it, and reads them before it sends (Task 20).

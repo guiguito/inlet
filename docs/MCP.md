@@ -502,7 +502,7 @@ not close Email: any secret key may send a transactional message to one person a
 
 | Tool | What it does |
 | --- | --- |
-| `reply_to_conversation` | Leaves ten seconds later. `conversation_changed` when something was written after `lastSeen`: nothing was sent, and the answer holds the entries since, marked as data, and `requester`. |
+| `reply_to_conversation` | Leaves ten seconds later. `conversation_changed` when something was written after `lastSeen`: nothing was sent, and the answer holds the entries since, marked as data, `requester`, and the `lastSeen` to send again with. When more was written than it holds there is no `lastSeen`, and `before` says where to read. |
 | `start_conversation` | Writes first to a user ID, who finds it in the application. With an `idempotencyKey` the call can be repeated. |
 | `take_back_reply` | One of this key's, within its ten seconds (`reply_already_sent` afterwards). |
 
@@ -515,7 +515,7 @@ not close Email: any secret key may send a transactional message to one person a
 | `delete_support_tag` | Its exact name as `confirm`. |
 
 Each answers `confirmation_mismatch` otherwise. These are annotated destructive too, and ask for no
-confirmation: `update_support_database` (a shorter retention deletes conversations for good),
+confirmation: `update_support_database` (a shorter retention deletes old conversations, solved or waiting for the person, for good),
 `discard_proposed_reply` and `delete_saved_reply`. The daily work is not: a proposal exists to be
 replaced, and what was marked as spam can be brought back for 30 days.
 

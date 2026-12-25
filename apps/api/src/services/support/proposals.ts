@@ -93,6 +93,6 @@ export async function sendProposal(ctx: AppContext, access: SupportDatabaseAcces
   const reply = { markdown: input.markdown ?? proposal.markdown, attachmentIds: [], then, lastSeen, assign };
   return sendReply(ctx, access, { kind: 'user', userId, email: '' }, conversationId, reply, proposal.credentialId ?? undefined, async (tx, { id }) => {
     const taken = await tx.delete(q).where(and(eq(q.conversationId, id), eq(q.createdAt, createdAt))).returning({ id: q.conversationId });
-    if (taken.length === 0) throw new ConversationChanged({ conversationId: id, entries: [] }, 'This proposal was replaced since you read it. Read the new one, then send it.');
+    if (taken.length === 0) throw new ConversationChanged({ conversationId: id, before: null, entries: [] }, 'This proposal was replaced since you read it. Read the new one, then send it.');
   });
 }

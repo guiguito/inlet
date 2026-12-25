@@ -26,7 +26,7 @@ const conversation = {
   id: 'cnv_1', number: 7, subject: HOSTILE, requester, attributes: { id: 'sat_no', plan: 'pro' }, proposal: { markdown: HOSTILE, stale: true },
   entries: [{ id: 'ent_1', position: 1, kind: 'message', author: { kind: 'person', name: HOSTILE }, text: HOSTILE, attachments: [{ id: 'sat_1', name: HOSTILE }] }],
 };
-const changed = { error: { code: 'conversation_changed', message: 'Something was written.', details: { conversationId: 'cnv_2', entries: [{ id: 'ent_9', position: 9, kind: 'message', text: HOSTILE, attachments: [] }] } } };
+const changed = { error: { code: 'conversation_changed', message: 'Something was written.', details: { conversationId: 'cnv_2', before: null, entries: [{ id: 'ent_9', position: 9, kind: 'message', text: HOSTILE, attachments: [] }] } } };
 
 let close: (() => Promise<void>) | undefined;
 afterEach(() => close?.());
@@ -219,14 +219,15 @@ describe('data and instructions (SU-153)', () => {
     });
 
     it('bounds what was written since, in a refusal', async () => {
-      const details = { conversationId: 'cnv_2', entries: Array.from({ length: 50 }, (_, i) => entry(i + 1)) };
+      const details = { conversationId: 'cnv_2', before: null, entries: Array.from({ length: 50 }, (_, i) => entry(i + 1)) };
       const { call } = await connect({ support: [{}], answers: { [`POST ${B}/conversations/cnv_1/replies`]: () => Response.json({ error: { ...changed.error, details } }, { status: 409 }) } });
       const { parts } = await call('reply_to_conversation', { conversationId: 'cnv_1', markdown: 'x', lastSeen: 1 });
       expect(parts[2]!.length).toBeLessThan(MAX);
       const since = JSON.parse(parts[2]!);
-      expect(since).toMatchObject({ conversationId: 'cnv_2', lastSeen: 50 });
-      expect(parts[0]).toContain('get_conversation');
-      expect(parts[0]).toContain(`before: ${since.entries[0].position}`);
+      expect(since).toMatchObject({ conversationId: 'cnv_2', before: since.entries[0].position });
+      // Nothing to send with, while something it would cover was left out.
+      expect(since).not.toHaveProperty('lastSeen');
+      expect(parts[0]).toMatch(new RegExp(`get_conversation[^]*before: ${since.entries[0].position}`));
     });
 
     it('asks for fewer conversations when a page would be too long, so that the cursor goes on after the last shown', async () => {
@@ -253,13 +254,17 @@ describe('data and instructions (SU-153)', () => {
       const ids: string[] = [];
       for (let cursor: string | null | undefined; cursor !== null; ) {
         const { text, parts } = await call(name, cursor === undefined ? {} : { cursor });
+        // One already given is deleted meanwhile, and none is passed over.
+        if (cursor === undefined) all.shift();
         expect(text.length).toBeLessThan(MAX);
         const { nextCursor, total, ...rest } = JSON.parse(parts.at(-1)!);
-        expect(total).toBe(50);
+        expect(total).toBe(cursor === undefined ? 50 : 49);
         ids.push(...(Object.values(rest)[0] as { id: string }[]).map(({ id }) => id));
         cursor = nextCursor as string | null;
       }
-      expect(ids).toEqual(all.map(({ id }) => id));
+      expect(ids).toEqual(['x_0', ...all.map(({ id }) => id)]);
+      const gone = await call(name, { cursor: 'x_0' });
+      expect([gone.isError, gone.text]).toEqual([true, expect.stringContaining('without a cursor')]);
     });
   });
 
