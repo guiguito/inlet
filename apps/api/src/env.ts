@@ -326,6 +326,9 @@ export const OPERATOR_LIMITS = {
 /** The days in a number of average months: 1 is 30, 13 are 395. How EM-140's months and days compare. */
 export const daysInMonths = (months: number): number => Math.floor((months * 365) / 12);
 
+/** The fewest days that so many months of the calendar in a row may have: 1 has 28, 2 have 59, 3 have 89. What is deleted by the calendar is there for as long, and no longer. */
+export const leastDaysInMonths = (months: number): number => Math.min(...Array.from({ length: 12 }, (_, from) => (Date.UTC(2026, from + months, 1) - Date.UTC(2026, from, 1)) / 86_400_000));
+
 export type OperatorLimits = { -readonly [K in keyof typeof OPERATOR_LIMITS]: number };
 
 /** The values of `OPERATOR_LIMITS`, from the environment or their defaults. Throws on a value outside its hard limits. */

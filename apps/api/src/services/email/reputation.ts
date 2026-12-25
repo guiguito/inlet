@@ -5,7 +5,7 @@ import {
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
 import { emailDatabases, emailDomains, emailIncidents, type EmailDatabaseRow } from '../../db/schema.js';
-import { daysInMonths } from '../../env.js';
+import { leastDaysInMonths } from '../../env.js';
 import { apiError } from '../../lib/errors.js';
 import type { Principal } from '../access.js';
 import { addDays } from '../analytics-query.js';
@@ -225,9 +225,9 @@ export async function updateLimits(ctx: AppContext, databaseId: string, principa
     if (cap !== undefined && (cap?.messages !== capped?.messages || cap?.days !== capped?.days)) {
       if (byKey && !capKept(capped, cap)) throw looser('the frequency cap');
       // EM-140: what has been deleted is not counted.
-      const kept = daysInMonths(effectiveEmailRetention(database, ctx.env.limits).messageMonths);
+      const kept = leastDaysInMonths(effectiveEmailRetention(database, ctx.env.limits).messageMonths);
       if (cap !== null && cap.days > kept) {
-        const message = `Messages are kept ${kept} days, and the cap counts those it can still see. Look back ${kept} days at most, or keep messages longer first.`;
+        const message = `Messages are kept ${kept} days at the least, and the cap counts those it can still see. Look back ${kept} days at most, or keep messages longer first.`;
         throw apiError('setting_out_of_bounds', message, [{ path: 'frequencyCap.days', code: 'setting_out_of_bounds', message }]);
       }
       Object.assign(set, { capMessages: cap?.messages ?? null, capDays: cap?.days ?? null });

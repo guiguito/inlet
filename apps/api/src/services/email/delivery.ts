@@ -541,11 +541,12 @@ export class Delivery {
     for (const { row } of tracked) if (!granted.has(row.contactId!)) giveBack(row.id);
     if (bulk) {
       const asked = new Set<string>();
-      for (const { row } of mine().filter(({ row }) => row.countsTowardCap)) {
+      for (const { row } of mine()) {
         if (over.has(row.id) && sendings.get(row.sendingId ?? '')?.capExempt !== true) {
           changes.push({ before: facts.get(row.id)!, patch: { state: 'skipped', stateReason: 'frequency_cap', leaseExpiresAt: null } });
           refused.add(row.id);
-        } else if (capOf(database) !== null && asked.has(row.contactId!)) giveBack(row.id); // Another one for the same person goes first, and counts for this one if it leaves.
+        } else if (!row.countsTowardCap || capOf(database) === null) continue;
+        else if (asked.has(row.contactId!)) giveBack(row.id); // Another one for the same person goes first, and counts for this one if it leaves.
         else asked.add(row.contactId!);
       }
       // EM-621: by the clock of this moment, for the night may have begun since the claim.

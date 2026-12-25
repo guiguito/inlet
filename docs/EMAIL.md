@@ -906,9 +906,10 @@ curl -s -X PATCH "$API/limits" -H "$AUTH" -H "$JSON" -d '{"frequencyCap": {"mess
 - **The frequency cap** is the most messages one person receives in so many days, to the second. Every campaign counts, and the issues of the newsletters that choose it. A message counts once, from the moment it is handed to the provider, also when nobody knows whether it arrived; one the provider refused does not, nor one through the test connection.
 - **Whoever is over it is skipped**, and told apart: `leftOut.frequency_cap` before you send, `skippedFrequencyCap` for each wave afterwards. Write to them later with `/follow-up` and `{"what": "capped"}`.
 - **The number you confirm leaves them out.** They are looked at again at their turn, and those the cap has freed by then receive it, up to a tenth or ten people more than you confirmed. The others stay for the follow-up. For a campaign you schedule, the number is of who the cap leaves at that time, as far as is known now.
-- **An Admin may exempt a campaign** (`capExempt`), before it starts. It still counts for the next one.
-- **In quiet hours a message waits** until they end, to the minute, on the clocks of its recipient, or of the email database when the contact has no timezone. It is never dropped. The next wave does not wait for them. What already waits when you change the hours leaves when it was going to.
-- **A key may only make them stricter**: no more messages, in no fewer days; a night that holds all of the present one; and switching either on.
+- **An Admin may exempt a campaign** (`capExempt`), before it starts. It still counts for the next one. When somebody else, or a key, changes its content, test, audience or list, the exemption goes.
+- **In quiet hours a message waits** until they end, to the minute, on the clocks of its recipient, or of the email database when the contact has no timezone. It is never dropped. The next wave does not wait for them, unless nobody at all was reached yet: then it waits for the news of the first ones. What already waits when you change the hours leaves when it was going to.
+- **A key may only make them stricter**: no more messages, in no fewer days; a night that holds all of the present one; and switching either on. While quiet hours are on it cannot change the timezone of the email database.
+- **Messages must be kept for as long as the cap looks back**: 28 days for one month of retention, 59 for two, 89 for three.
 - **A contact you delete takes their count along.** Added again, they are somebody new.
 
 ### Whoever it left

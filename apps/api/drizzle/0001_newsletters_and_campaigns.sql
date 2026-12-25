@@ -211,5 +211,5 @@ CREATE INDEX "notification_deliveries_email_activity_idx" ON "notification_deliv
 CREATE INDEX "email_databases_analytics_idx" ON "email_databases" USING btree ("analytics_database_id");--> statement-breakpoint
 CREATE INDEX "email_message_events_analytics_idx" ON "email_message_events" USING btree ("recorded_at") WHERE "email_message_events"."copied_to_analytics" = false;--> statement-breakpoint
 CREATE INDEX "email_messages_wave_idx" ON "email_messages" USING btree ("sending_id","wave") WHERE "email_messages"."state" in ('queued', 'sending') and "email_messages"."sending_kind" in ('issue', 'campaign');--> statement-breakpoint
-CREATE INDEX "email_messages_cap_idx" ON "email_messages" USING btree ("contact_id","last_attempt_at") WHERE "email_messages"."counts_toward_cap";--> statement-breakpoint
+CREATE INDEX "email_messages_cap_idx" ON "email_messages" USING btree ("contact_id",coalesce("last_attempt_at", "state_at")) WHERE "email_messages"."counts_toward_cap";--> statement-breakpoint
 CREATE INDEX "email_messages_goal_idx" ON "email_messages" USING btree ("contact_id","goal_reached_at") WHERE "email_messages"."goal_reached_at" is not null;

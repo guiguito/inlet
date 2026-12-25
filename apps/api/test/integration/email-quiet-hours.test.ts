@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { and, eq, sql } from 'drizzle-orm';
 import { newId } from '@inlet/shared';
+import { WAVE_PLANS } from '@inlet/shared/email';
 import { emailActivity, emailContacts, emailMessages } from '../../src/db/schema.js';
 import { quietEnds } from '../../src/services/email/cap.js';
 import { drainSendings } from '../../src/services/email/sending-runner.js';
@@ -101,6 +102,58 @@ describe('quiet hours', () => {
     expect((await c.read(id)).state).toBe('sent');
   });
 
+  describe('a plan that goes on by itself, begun in the night (EM-262, EM-612)', () => {
+    const wavesOf = async (id: string) => ((await c.read(id)).waves as { people: number }[]).map((wave) => wave.people);
+    const asleep = async (n: number) => {
+      await c.ok('PATCH', '', { timezone: 'Asia/Tokyo' });
+      await addPeople(h.ctx, c.id, n, { lists: [c.listId] });
+      await quiet();
+      clock(tomorrow('13:30:00'));
+    };
+
+    it.each([
+      ['the default plan', 100, { plan: WAVE_PLANS[0] }, [5, 15, 30, 50]],
+      ['the first tenth', 2_001, {}, [500, 1_501]],
+    ])('%s: with everybody asleep the first wave leaves in the morning, and the next only after news', async (_, n, more, sizes) => {
+      await asleep(n);
+      const id = await send(n, more);
+      for (const time of ['14:30:00', '18:00:00', '22:30:00']) {
+        clock(tomorrow(time));
+        await c.leave();
+        expect([await wavesOf(id), to().length], time).toEqual([[sizes[0]], 0]);
+      }
+      await wake(tomorrow('23:00:00'));
+      await c.leave();
+      expect([await wavesOf(id), to().length]).toEqual([[sizes[0]], sizes[0]]);
+      let left = sizes[0]!;
+      let now = tomorrow('23:00:00').getTime();
+      for (const size of sizes.slice(1)) {
+        await c.heard(id);
+        clock((now += 4 * HOUR + 60_000));
+        await c.leave();
+        expect(to()).toHaveLength((left += size));
+      }
+      expect((await c.read(id)).state).toBe('sent');
+    }, 60_000);
+
+    it('with one person awake, their news is enough, and it ends in the morning', async () => {
+      await asleep(20);
+      const { id } = await c.write({ plan: WAVE_PLANS[2] });
+      await c.ok('POST', `/sendings/${id}/send`, { confirmRecipientCount: 20 });
+      await drainSendings(h.ctx);
+      await h.ctx.db.execute(sql`update email_contacts set timezone = 'Europe/Paris' where id = (select contact_id from email_audience where sending_id = ${id} and place = 1)`);
+      await c.leave();
+      expect([await wavesOf(id), to().length]).toEqual([[4], 1]);
+      await c.heard(id);
+      clock(tomorrow('17:31:00'));
+      await c.leave();
+      expect([await wavesOf(id), to().length]).toEqual([[4, 16], 1]);
+      await wake(tomorrow('23:00:00'));
+      await c.leave();
+      expect([to().length, (await c.read(id)).state]).toEqual([20, 'sent']);
+    });
+  });
+
   it('a night that begins between the claim and the attempt holds the message', async () => {
     await people(1, 'utc', 'UTC');
     await quiet();
@@ -169,11 +222,13 @@ describe('quiet hours', () => {
     clock(tomorrow('23:00:00'));
     const service = await c.write({ stream: 'service', listId: null });
     await c.ok('POST', `/sendings/${service.id}/send`, { confirmRecipientCount: 1, promotesNothing: true });
+    const { id: other } = await c.ok('POST', '/lists', { name: 'Other', key: 'other', doubleOptIn: true });
+    expect((await c.ok('POST', '/contacts', { address: 'p1@example.com', subscriptions: [{ list: other }] })).subscriptions).toContainEqual(expect.objectContaining({ state: 'pending' }));
     await c.act(service.id, 'test', { to: ['p1@example.com'] });
     await c.ok('POST', '/messages', { to: 'p1@example.com', content: { en: { format: 'html', subject: 'Receipt', html: '<p>Paid</p>', text: 'Paid' } } });
     await wake(tomorrow('23:00:00'));
     await c.leave();
-    expect((await messagesOf(h.ctx, c.id)).map(({ state }) => state)).toEqual(['accepted', 'accepted', 'accepted']);
+    expect((await messagesOf(h.ctx, c.id)).map(({ sendingKind, state }) => `${sendingKind} ${state}`).toSorted()).toEqual(['campaign accepted', 'confirmation accepted', 'test accepted', 'transactional accepted']);
 
     for (const [n, chose] of [[1, false], [2, true]] as const) {
       const [list] = (await h.ctx.db.execute<{ id: string }>(sql`insert into email_lists (id, email_database_id, key, name) values (${newId('emailList')}, ${c.id}, ${`l${n}`}, 'L') returning id`)).rows;
@@ -254,6 +309,15 @@ describe('quiet hours', () => {
       expect(entries.map(({ details }) => details)).toEqual([{ before: null, after: { from: '22:30', to: '07:15' } }]);
       for (const bad of [{ from: '24:00', to: '08:00' }, { from: '22:00', to: '22:00' }, { from: '22:00' }, { from: 22, to: 8 }]) expect((await c.ask('PATCH', '/limits', { quietHours: bad })).statusCode, JSON.stringify(bad)).toBe(400);
       expect((await c.ok('PATCH', '/limits', { quietHours: null })).quietHours).toBeNull();
+    });
+
+    it('a key does not move it by the timezone of the email database', async () => {
+      const zone = (timezone: string) => c.byKey('PATCH', '', { timezone });
+      expect((await zone('Europe/Paris')).statusCode).toBe(200);
+      await quiet();
+      expect(errorCode(await zone('Asia/Tokyo'))).toBe('insufficient_scope');
+      expect((await zone('Europe/Paris')).statusCode).toBe(200);
+      expect((await c.ok('PATCH', '', { timezone: 'Asia/Tokyo' })).timezone).toBe('Asia/Tokyo');
     });
 
     it('a key may make the night longer, around the one there is, and nothing else', async () => {

@@ -1,5 +1,5 @@
 {
-  "id": "e327f629-8c14-447b-a0a3-df40300c5afc",
+  "id": "5b157334-ba1a-4d04-a727-015e6b1895cc",
   "prevId": "3dd5663b-6722-48ce-afb8-73b20e2d8a05",
   "version": "7",
   "dialect": "postgresql",
@@ -10833,9 +10833,9 @@
               "nulls": "last"
             },
             {
-              "expression": "last_attempt_at",
-              "isExpression": false,
+              "expression": "coalesce(\"last_attempt_at\", \"state_at\")",
               "asc": true,
+              "isExpression": true,
               "nulls": "last"
             }
           ],

@@ -79,7 +79,7 @@ export function emailCampaignRoutes(ctx: AppContext): FastifyPluginAsyncZod {
         bodyLimit: BODY_LIMIT,
         schema: {
           tags, summary: 'Save a campaign',
-          description: 'EM-405, EM-472, EM-604. Creator or Admin. Send only what changes, each field whole, with the `revision` you read. A draft with problems is saved, and pre-flight names them. `stale_revision` when somebody saved since: nothing is changed. One that is scheduled or held keeps the version it has until it is updated. One that has started takes `plan`, `guard` and `pausedUntil`, and the rest is refused by name.',
+          description: 'EM-405, EM-472, EM-604. Creator or Admin. Send only what changes, each field whole, with the `revision` you read. A draft with problems is saved, and pre-flight names them. `stale_revision` when somebody saved since: nothing is changed. One that is scheduled or held keeps the version it has until it is updated. One that has started takes `plan`, `guard` and `pausedUntil`, and the rest is refused by name. An exemption from the frequency cap (`capExempt`) goes when anybody but a signed-in Admin changes `content`, `test`, `audience` or `listId`.',
           params, querystring: bodyAsSchema, body: sendingFieldsSchema.extend({ revision: z.int().min(0), name: nameSchema.optional(), pausedUntil: pausedUntilSchema.optional() }), response: { 200: sendingSchema, ...errorsFor(400, 401, 403, 404, 409, 413) },
         },
       },

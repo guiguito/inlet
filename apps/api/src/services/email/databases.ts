@@ -14,14 +14,14 @@ import {
   emailStreamEnum,
   type EmailDatabaseRow,
 } from '../../db/schema.js';
-import { daysInMonths, type OperatorLimits } from '../../env.js';
+import { daysInMonths, leastDaysInMonths, type OperatorLimits } from '../../env.js';
 import { randomToken } from '../../lib/crypto.js';
 import { apiError, errors } from '../../lib/errors.js';
 import type { Principal } from '../access.js';
 import { actorOf } from '../config-databases.js';
 import { deleteNotificationRows } from '../projects.js';
 import { recordEmailActivity } from './activity.js';
-import { capOf } from './cap.js';
+import { capOf, nightOf } from './cap.js';
 import { here } from './hold.js';
 import { recordEmailRemoval } from './removals.js';
 import { forgetTrackedLinks } from './tracked-links.js';
@@ -211,6 +211,8 @@ export async function updateEmailDatabase(ctx: AppContext, databaseId: string, p
 
     if (patch.name !== undefined) set.name = patch.name;
     if (patch.timezone !== undefined) set.timezone = readTimezone(patch.timezone);
+    // It moves the night of everybody without a timezone of their own, which is not for a key to do (the matrix of 7.2).
+    if (byKey && set.timezone !== undefined && set.timezone !== database.timezone && nightOf(database) !== null) throw personOnly('change the timezone while quiet hours are on, since the night moves with it');
     // The days counted so far stay those of the zone they were counted in. A second later, so that who counts before this commits, and reads the old zone, finds the same day again when it corrects a figure. ponytail: twenty changes are remembered.
     if (set.timezone !== undefined && set.timezone !== database.timezone) set.previousTimezones = [...database.previousTimezones, { timezone: database.timezone, until: new Date(Date.now() + 1_000).toISOString() }].slice(-20);
     if (patch.defaultLanguage !== undefined) set.defaultLanguage = readLanguage(patch.defaultLanguage);
@@ -241,7 +243,7 @@ export async function updateEmailDatabase(ctx: AppContext, databaseId: string, p
       }
       // Of the operator's bounds alone it may be shorter already, which nobody here can help.
       const cap = capOf(database);
-      if (cap !== null && retention.messageMonths < kept.messageMonths && daysInMonths(retention.messageMonths) < cap.days) {
+      if (cap !== null && retention.messageMonths < kept.messageMonths && leastDaysInMonths(retention.messageMonths) < cap.days) {
         throw outOfBounds('retention.messageMonths', `The frequency cap counts the messages of ${cap.days} days, so they cannot be kept for less. Keep them longer, or have the cap look back less.`);
       }
       Object.assign(set, { messageRetentionMonths: retention.messageMonths, contentRetentionDays: retention.contentDays, eventRetentionDays: retention.eventDays });

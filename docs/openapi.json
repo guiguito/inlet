@@ -71358,7 +71358,7 @@
                             ]
                           },
                           "reason": {
-                            "description": "Why it was skipped (`suppressed`, `not_subscribed`, `marketing_paused`, `frequency_cap`, `contact_deleted`), canceled or failed.",
+                            "description": "Why it was skipped (`suppressed`, `not_subscribed`, `marketing_paused`, `frequency_cap`, `contact_deleted`), canceled or failed; or, of an `unknown` one that was to be sent again, that the frequency cap kept it (`frequency_cap`).",
                             "type": [
                               "string",
                               "null"
@@ -71882,7 +71882,7 @@
                       ]
                     },
                     "reason": {
-                      "description": "Why it was skipped (`suppressed`, `not_subscribed`, `marketing_paused`, `frequency_cap`, `contact_deleted`), canceled or failed.",
+                      "description": "Why it was skipped (`suppressed`, `not_subscribed`, `marketing_paused`, `frequency_cap`, `contact_deleted`), canceled or failed; or, of an `unknown` one that was to be sent again, that the frequency cap kept it (`frequency_cap`).",
                       "type": [
                         "string",
                         "null"
@@ -90553,7 +90553,7 @@
         "tags": [
           "Email issues and campaigns"
         ],
-        "description": "EM-405, EM-472, EM-604. Creator or Admin. Send only what changes, each field whole, with the `revision` you read. A draft with problems is saved, and pre-flight names them. `stale_revision` when somebody saved since: nothing is changed. One that is scheduled or held keeps the version it has until it is updated. One that has started takes `plan`, `guard` and `pausedUntil`, and the rest is refused by name.",
+        "description": "EM-405, EM-472, EM-604. Creator or Admin. Send only what changes, each field whole, with the `revision` you read. A draft with problems is saved, and pre-flight names them. `stale_revision` when somebody saved since: nothing is changed. One that is scheduled or held keeps the version it has until it is updated. One that has started takes `plan`, `guard` and `pausedUntil`, and the rest is refused by name. An exemption from the frequency cap (`capExempt`) goes when anybody but a signed-in Admin changes `content`, `test`, `audience` or `listId`.",
         "requestBody": {
           "required": true,
           "content": {

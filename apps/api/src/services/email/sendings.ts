@@ -197,6 +197,7 @@ export async function saveSending(ctx: AppContext, database: EmailDatabaseRow, p
     }
     const { pausedUntil, ...patch } = change;
     const draft = { ...row.draft, ...(Object.fromEntries(Object.entries(await readDraft(ctx, tx, database, patch, row.draft)).filter(([, value]) => value !== undefined)) as Partial<SendingDraft>) };
+    if (row.draft.capExempt && REWRITTEN.some((field) => !same(draft[field], row.draft[field])) && !(await mayExempt(tx, database, principal))) draft.capExempt = false;
     if (pausedUntil !== undefined && (row.state !== 'paused' || row.pausedBy !== 'person')) throw stateConflict(row, row.state === 'paused' ? 'end by itself: the guard paused it' : 'have an end of its pause');
     assertLater(pausedUntil);
 
@@ -236,10 +237,14 @@ async function assertMayAdjust(ctx: AppContext, tx: Db, database: EmailDatabaseR
   if ((await emailDatabaseRoleOf(tx, principal, database)) !== 'admin') throw errors.forbidden('Only an Admin can loosen the guard of what is being sent.');
 }
 
-/** EM-620, the matrix of 7.2. The exemption is of one sending: whoever may write it keeps it, and `copyOf` leaves it out. */
+/** EM-620: what an Admin exempted is what it says and whom it is for. Rewritten by somebody who could not exempt it, it is no longer. */
+const REWRITTEN = ['content', 'test', 'audience', 'listId'] as const satisfies readonly (keyof SendingDraft)[];
+const mayExempt = async (tx: Db, database: EmailDatabaseRow, principal: Principal): Promise<boolean> => principal.kind !== 'credential' && (await emailDatabaseRoleOf(tx, principal, database)) === 'admin';
+
+/** EM-620, the matrix of 7.2. The exemption is of one sending, and `copyOf` leaves it out. */
 export async function assertMayExempt(tx: Db, database: EmailDatabaseRow, principal: Principal): Promise<void> {
   if (principal.kind === 'credential') throw apiError('insufficient_scope', 'Only a signed-in Admin can exempt a sending from the frequency cap. An API key cannot.');
-  if ((await emailDatabaseRoleOf(tx, principal, database)) !== 'admin') throw errors.forbidden('Only an Admin can exempt a sending from the frequency cap.');
+  if (!(await mayExempt(tx, database, principal))) throw errors.forbidden('Only an Admin can exempt a sending from the frequency cap.');
 }
 
 // --- Copies -----------------------------------------------------------------------

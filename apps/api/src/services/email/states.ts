@@ -77,13 +77,13 @@ const mayHaveLeft = ({ repeatedAt }: Pick<MessageFacts, 'repeatedAt'>): boolean 
 
 /**
  * What holds for every change, whoever decides it. A message that may have left is not said to be skipped
- * or canceled, which mean that nobody received it and would leave its events unread: it stays in doubt. And
+ * or canceled, which mean that nobody received it and would leave its events unread: it stays in doubt, and says when it is the cap that kept it from going again. And
  * a provider's words are not kept for a recipient who was deleted, since they often quote the address (EM-057). They are cut to a
  * length, perhaps through a character of two halves, and half of one is refused by PostgreSQL with the state of the message.
  */
 const truthful = (before: MessageFacts, patch: MessagePatch): MessagePatch => ({
   ...patch,
-  ...((patch.state === 'skipped' || patch.state === 'canceled') && mayHaveLeft(before) ? { state: 'unknown' as const, stateReason: null } : {}),
+  ...((patch.state === 'skipped' || patch.state === 'canceled') && mayHaveLeft(before) ? { state: 'unknown' as const, stateReason: patch.stateReason === 'frequency_cap' ? patch.stateReason : null } : {}),
   ...(patch.diagnostic ? { diagnostic: before.addressRemoved ? null : sanitizeText(patch.diagnostic) } : {}),
 });
 

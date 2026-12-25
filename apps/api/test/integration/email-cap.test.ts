@@ -11,7 +11,7 @@ import { BATCHES_WITH_KEYS, every, FAKE_CAPABILITIES, installFakeProvider, type 
 import { createHarness, signIn, type Harness } from '../setup/harness.js';
 import { interrupted } from '../setup/interrupted.js';
 import { countersAndTruth, databaseRow, deliver, messagesOf } from '../setup/mail.js';
-import { addPeople, audienceOf, draw, stagedOf, startedSending } from '../setup/sendings.js';
+import { addPeople, audienceOf, CONTENT, draw, stagedOf, startedSending } from '../setup/sendings.js';
 
 /** The frequency cap (EM-620, EM-622, EM-623): two sendings cannot pass it together, and nobody is passed over in silence. */
 describe('the frequency cap', () => {
@@ -126,11 +126,13 @@ describe('the frequency cap', () => {
       expect(await states(await send())).toEqual({ accepted: 1 });
       const service = await c.write({ stream: 'service', listId: null });
       await c.ok('POST', `/sendings/${service.id}/send`, { confirmRecipientCount: 1, promotesNothing: true });
+      const { id: other } = await c.ok('POST', '/lists', { name: 'Other', key: 'other', doubleOptIn: true });
+      expect((await c.ok('POST', '/contacts', { address: 'p1@example.com', subscriptions: [{ list: other }] })).subscriptions).toContainEqual(expect.objectContaining({ state: 'pending' }));
       await c.act(service.id, 'test', { to: ['p1@example.com'] });
       await c.ok('POST', '/messages', { to: 'p1@example.com', content: { en: { format: 'html', subject: 'Receipt', html: '<p>Paid</p>', text: 'Paid' } } });
       await c.leave();
       const all = await messagesOf(h.ctx, c.id);
-      expect(all.map(({ sendingKind, stream, state }) => `${sendingKind} ${stream} ${state}`).toSorted()).toEqual(['campaign marketing accepted', 'campaign service accepted', 'test transactional accepted', 'transactional transactional accepted']);
+      expect(all.map(({ sendingKind, stream, state }) => `${sendingKind} ${stream} ${state}`).toSorted()).toEqual(['campaign marketing accepted', 'campaign service accepted', 'confirmation transactional accepted', 'test transactional accepted', 'transactional transactional accepted']);
       // None of them counts: with room for one more, the next campaign passes.
       await cap(2);
       expect(await states(await send())).toEqual({ accepted: 1 });
@@ -151,6 +153,8 @@ describe('the frequency cap', () => {
         ['put off, then skipped', false, { state: 'skipped' }],
         ['unknown, and waiting to go again', true, { state: 'queued', repeatedAt: new Date() }],
         ['unknown, sent again and refused', true, { state: 'failed', repeatedAt: new Date() }],
+        ['nobody knows since a backup, before any attempt', true, { state: 'unknown', lastAttemptAt: null, attempts: 0, stateAt: new Date() }],
+        ['the same, eight days ago', false, { state: 'unknown', lastAttemptAt: null, attempts: 0, stateAt: new Date(Date.now() - 8 * DAY) }],
         ['never attempted', false, { state: 'pending', lastAttemptAt: null, attempts: 0 }],
         ['attempted a week ago, less a minute', true, { state: 'accepted', lastAttemptAt: new Date(Date.now() - 7 * DAY + 60_000) }],
         ['attempted a week and a minute ago', false, { state: 'accepted', lastAttemptAt: new Date(Date.now() - 7 * DAY - 60_000) }],
@@ -199,6 +203,30 @@ describe('the frequency cap', () => {
       expect(to().filter((one) => one === address)).toHaveLength(2);
       await send({ name: 'Third' });
       expect(to().filter((one) => one === address)).toHaveLength(2);
+    });
+
+    it('one nobody knew of, sent again when others have filled the cap, stays unknown and says why', async () => {
+      await people(2);
+      await cap(1);
+      fake.answer = ({ messages }) => every(messages, { outcome: 'unknown', diagnostic: 'No answer' });
+      const id = await send({ plan: { steps: [{ people: 1 }, { rest: true, release: 'by_hand' }] } });
+      fake.answer = () => undefined;
+      await send({ capExempt: true });
+      await c.ok('POST', `/sendings/${id}/retry-failures`, { mayReceiveTwice: true, confirmRecipientCount: 1 });
+      await c.leave();
+      const [again] = (await stagedOf(h.ctx, id)).filter(({ place }) => place === 1);
+      expect(again).toMatchObject({ state: 'unknown', stateReason: 'frequency_cap' });
+      expect(to()).toHaveLength(2);
+    });
+
+    it('whoever was marked at the draw is skipped, whatever the message counts for', async () => {
+      await people(1);
+      const id = await startedSending(h.ctx, c.id, { listId: c.listId, senderId: c.senderId }, { confirmedCount: 1 });
+      await drainSendings(h.ctx);
+      await h.ctx.db.execute(sql`update email_audience set capped = true where sending_id = ${id}`);
+      await h.ctx.db.execute(sql`update email_messages set counts_toward_cap = false where sending_id = ${id}`);
+      await c.leave();
+      expect(await states(id)).toEqual({ frequency_cap: 1 });
     });
 
     it('nothing is counted of a contact that was deleted: added again, they are somebody else', async () => {
@@ -383,12 +411,21 @@ describe('the frequency cap', () => {
 
     it('messages are kept for as long as it looks back (EM-140)', async () => {
       const retention = (messageMonths: number) => c.ask('PATCH', '', { retention: { messageMonths, contentDays: 20 } });
-      await cap(2, 60);
+      // A month is deleted by the calendar: two of them may be 59 days, and three 89.
+      await cap(2, 59);
       expect(errorCode(await retention(1))).toBe('setting_out_of_bounds');
       expect((await retention(2)).statusCode).toBe(200);
-      const refused = await c.ask('PATCH', '/limits', { frequencyCap: { messages: 2, days: 61 } });
-      expect([errorCode(refused), refused.body]).toEqual(['setting_out_of_bounds', expect.stringContaining('60 days') as string]);
-      await cap(2, 30);
+      const refused = await c.ask('PATCH', '/limits', { frequencyCap: { messages: 2, days: 60 } });
+      expect([errorCode(refused), refused.body]).toEqual(['setting_out_of_bounds', expect.stringContaining('59 days') as string]);
+      expect((await retention(3)).statusCode).toBe(200);
+      expect(errorCode(await c.ask('PATCH', '/limits', { frequencyCap: { messages: 2, days: 90 } }))).toBe('setting_out_of_bounds');
+      await cap(2, 89);
+      expect(errorCode(await retention(2))).toBe('setting_out_of_bounds');
+      expect((await retention(4)).statusCode).toBe(200);
+      await cap(2, 90);
+      await cap(2, 29);
+      expect(errorCode(await retention(1))).toBe('setting_out_of_bounds');
+      await cap(2, 28);
       expect((await retention(1)).statusCode).toBe(200);
     });
   });
@@ -409,12 +446,46 @@ describe('the frequency cap', () => {
       expect(errorCode(await asCreator('POST', '/campaigns', written))).toBe('forbidden');
       expect((await c.ok('PATCH', `/campaigns/${id}`, exempt)).draft.capExempt).toBe(true);
       // Theirs to edit and to send as it is, and to take the exemption away.
-      expect((await asCreator('PATCH', `/campaigns/${id}`, { revision: 1, name: 'Spring tides', capExempt: true })).statusCode).toBe(200);
+      expect((await asCreator('PATCH', `/campaigns/${id}`, { revision: 1, name: 'Spring tides', capExempt: true })).json().draft.capExempt).toBe(true);
       expect((await c.byKey('PATCH', `/campaigns/${id}`, { revision: 2, capExempt: false })).statusCode).toBe(200);
       expect(errorCode(await asCreator('PATCH', `/campaigns/${id}`, { revision: 3, capExempt: true }))).toBe('forbidden');
 
       await c.ok('POST', `/sendings/${id}/send`, { confirmRecipientCount: 1 });
       expect(errorCode(await c.ask('PATCH', `/campaigns/${id}`, { revision: 3, capExempt: true }))).toBe('sending_state_conflict');
+    });
+
+    it('goes when anybody else rewrites what an Admin exempted, and the answer says so', async () => {
+      const exempted = async () => (await c.write({ capExempt: true })).id as string;
+      const { id: other } = await c.ok('POST', '/lists', { name: 'Other', key: 'other' });
+      const save = async (id: string, revision: number, body: object) => {
+        const answer = await c.byKey('PATCH', `/campaigns/${id}`, { revision, ...body });
+        expect(answer.statusCode, answer.body).toBe(200);
+        return answer.json().draft.capExempt as boolean;
+      };
+      const content = { en: { ...CONTENT.en, subject: 'Something else' } };
+      for (const change of [{ content }, { content, capExempt: true }, { test: { what: 'subject', b: { subjects: { en: 'B' } } } }, { audience: { tags: ['vip'] } }, { listId: other }]) {
+        expect(await save(await exempted(), 0, change), JSON.stringify(change)).toBe(false);
+      }
+      // Its name is not what it says, and the same again is no change.
+      const id = await exempted();
+      expect(await save(id, 0, { name: 'Summer', listId: c.listId })).toBe(true);
+      expect(await save(id, 1, { content })).toBe(false);
+      // The same save, sent again because its answer was lost.
+      expect(await save(id, 1, { content })).toBe(false);
+      const own = await exempted();
+      expect((await c.ok('PATCH', `/campaigns/${own}`, { revision: 0, content })).draft.capExempt).toBe(true);
+    });
+
+    it('a scheduled one keeps it in the version that was scheduled, and loses it with a rewrite', async () => {
+      await people(1);
+      const { id } = await c.write({ capExempt: true });
+      const at = new Date(Math.ceil(Date.now() / 60_000) * 60_000 + DAY);
+      await c.ok('PUT', `/sendings/${id}/schedule`, { local: at.toISOString().slice(0, 16), timezone: 'UTC', confirmRecipientCount: 1 });
+      expect((await c.byKey('PATCH', `/campaigns/${id}`, { revision: 0, content: { en: { ...CONTENT.en, subject: 'Something else' } } })).json().draft.capExempt).toBe(false);
+      const versionOf = async () => (await h.ctx.db.select().from(emailSendings).where(eq(emailSendings.id, id)))[0]!.version!.capExempt;
+      expect(await versionOf()).toBe(true);
+      await c.ok('POST', `/sendings/${id}/update-scheduled`, { confirmRecipientCount: 1 });
+      expect(await versionOf()).toBe(false);
     });
 
     it('is of one campaign: no copy of it has it', async () => {

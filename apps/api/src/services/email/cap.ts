@@ -27,11 +27,11 @@ export const nightKept = (before: QuietHours | null, after: QuietHours | null): 
 
 /**
  * EM-620: whether a contact has received as many messages as the cap allows, at `at`: now, or when a sending that is scheduled will leave. A message counts once,
- * at its last attempt, from the moment that attempt is recorded, and whenever it may have left: also one that was unknown and waits to be sent again.
+ * at its last attempt, or when a backup was found to have left it in doubt without one, from the moment that attempt is recorded, and whenever it may have left: also one that was unknown and waits to be sent again.
  * What the provider refused does not, nor what left through the test connection, where nobody received anything (EM-202). `own`: a message that is asked about, which does not count for itself.
  */
 export const overCapSql = ({ messages, days }: FrequencyCap, contactId: SQL, at: Date, own: SQL = sql`null::text`): SQL<boolean> => sql<boolean>`exists (
-  select 1 from email_messages counted where counted.contact_id = ${contactId} and counted.counts_toward_cap and counted.last_attempt_at > ${new Date(at.getTime() - days * DAY_MS).toISOString()}::timestamptz
+  select 1 from email_messages counted where counted.contact_id = ${contactId} and counted.counts_toward_cap and coalesce(counted.last_attempt_at, counted.state_at) > ${new Date(at.getTime() - days * DAY_MS).toISOString()}::timestamptz
     and (counted.state in ('accepted', 'delivered', 'bounced', 'unknown') or (counted.state = 'sending' and counted.batch_id is not null) or counted.repeated_at is not null)
     and not counted.on_test_connection and counted.id is distinct from ${own} offset ${messages - 1})`;
 
@@ -52,14 +52,15 @@ export async function cappedSql(db: Db, database: EmailDatabaseRow, { stream, ca
  * asked about together do not see each other: only one of them may be attempted. Whether the sending is exempt is for the caller to know.
  */
 export async function overCap(tx: Db, database: EmailDatabaseRow, messages: readonly Pick<EmailMessageRow, 'id' | 'contactId' | 'sendingId' | 'countsTowardCap'>[]): Promise<Set<string>> {
-  const counting = messages.filter(({ countsTowardCap, contactId }) => countsTowardCap && contactId !== null);
-  if (counting.length === 0) return new Set();
+  const asked = messages.filter(({ contactId, sendingId }) => contactId !== null && sendingId !== null);
+  if (asked.length === 0) return new Set();
   const cap = capOf(database);
-  if (cap !== null) await tx.execute(sql`select 1 from email_contacts where id = any(${sql.param([...new Set(counting.map(({ contactId }) => contactId))])}::text[]) order by id for no key update`);
-  // A statement of its own, which sees what was committed while the first one waited. `capped`: decided when they were drawn (EM-151).
+  const counting = asked.filter(({ countsTowardCap }) => countsTowardCap);
+  if (cap !== null && counting.length > 0) await tx.execute(sql`select 1 from email_contacts where id = any(${sql.param([...new Set(counting.map(({ contactId }) => contactId))])}::text[]) order by id for no key update`);
+  // A statement of its own, which sees what was committed while the first one waited. `capped`: decided when they were drawn (EM-151), whatever the message counts for.
   const { rows } = await tx.execute<{ id: string }>(sql`
-    select r.id from jsonb_to_recordset(${JSON.stringify(counting.map(({ id, contactId, sendingId }) => ({ id, contact: contactId, sending: sendingId })))}::jsonb) r (id text, contact text, sending text)
-    where exists (select 1 from email_audience a where a.sending_id = r.sending and a.contact_id = r.contact and a.capped)${cap === null ? sql`` : sql` or ${overCapSql(cap, sql`r.contact`, new Date(), sql`r.id`)}`}`);
+    select r.id from jsonb_to_recordset(${JSON.stringify(asked.map(({ id, contactId, sendingId, countsTowardCap }) => ({ id, contact: contactId, sending: sendingId, counts: countsTowardCap })))}::jsonb) r (id text, contact text, sending text, counts boolean)
+    where exists (select 1 from email_audience a where a.sending_id = r.sending and a.contact_id = r.contact and a.capped)${cap === null ? sql`` : sql` or (r.counts and ${overCapSql(cap, sql`r.contact`, new Date(), sql`r.id`)})`}`);
   return new Set(rows.map(({ id }) => id));
 }
 

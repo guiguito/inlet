@@ -102,7 +102,7 @@ const messageShape = {
   resendOf: z.string().nullable().describe('The message this one sends again.'),
   connectionId: z.string().nullable(),
   state,
-  reason: z.string().nullable().describe('Why it was skipped (`suppressed`, `not_subscribed`, `marketing_paused`, `frequency_cap`, `contact_deleted`), canceled or failed.'),
+  reason: z.string().nullable().describe('Why it was skipped (`suppressed`, `not_subscribed`, `marketing_paused`, `frequency_cap`, `contact_deleted`), canceled or failed; or, of an `unknown` one that was to be sent again, that the frequency cap kept it (`frequency_cap`).'),
   stateAt: z.date(),
   waitingFor: z.object({ reason: z.enum(['hold', 'schedule', 'retry', 'warmup', 'connection', 'domain', 'quota', 'turn', 'person', 'sending', 'wave', 'quiet_hours']), until: time }).nullable().describe('What a message that has not left waits for. `sending`: its issue or campaign is paused or held. `wave`: its wave is not released.'),
   scheduledAt: time,
