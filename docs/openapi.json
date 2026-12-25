@@ -93940,6 +93940,36 @@
                       ],
                       "description": "EM-260: what the guard sees, since a person resumed it if it paused."
                     },
+                    "guardCause": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "imports": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "domains": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "imports",
+                            "domains"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before it was over. Null otherwise."
+                    },
                     "goal": {
                       "anyOf": [
                         {
@@ -94717,6 +94747,7 @@
                     "waves",
                     "nextWave",
                     "guard",
+                    "guardCause",
                     "goal",
                     "test",
                     "news"
@@ -95859,6 +95890,36 @@
                       ],
                       "description": "EM-260: what the guard sees, since a person resumed it if it paused."
                     },
+                    "guardCause": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "imports": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "domains": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "imports",
+                            "domains"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before it was over. Null otherwise."
+                    },
                     "goal": {
                       "anyOf": [
                         {
@@ -96636,6 +96697,7 @@
                     "waves",
                     "nextWave",
                     "guard",
+                    "guardCause",
                     "goal",
                     "test",
                     "news"
@@ -100724,6 +100786,36 @@
                       ],
                       "description": "EM-260: what the guard sees, since a person resumed it if it paused."
                     },
+                    "guardCause": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "imports": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "domains": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "imports",
+                            "domains"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before it was over. Null otherwise."
+                    },
                     "goal": {
                       "anyOf": [
                         {
@@ -101501,6 +101593,7 @@
                     "waves",
                     "nextWave",
                     "guard",
+                    "guardCause",
                     "goal",
                     "test",
                     "news"
@@ -105201,6 +105294,36 @@
                       ],
                       "description": "EM-260: what the guard sees, since a person resumed it if it paused."
                     },
+                    "guardCause": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "imports": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "domains": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "imports",
+                            "domains"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before it was over. Null otherwise."
+                    },
                     "goal": {
                       "anyOf": [
                         {
@@ -105978,6 +106101,7 @@
                     "waves",
                     "nextWave",
                     "guard",
+                    "guardCause",
                     "goal",
                     "test",
                     "news"
@@ -107102,6 +107226,36 @@
                       ],
                       "description": "EM-260: what the guard sees, since a person resumed it if it paused."
                     },
+                    "guardCause": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "imports": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "domains": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "imports",
+                            "domains"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before it was over. Null otherwise."
+                    },
                     "goal": {
                       "anyOf": [
                         {
@@ -107879,6 +108033,7 @@
                     "waves",
                     "nextWave",
                     "guard",
+                    "guardCause",
                     "goal",
                     "test",
                     "news"
@@ -109754,6 +109909,36 @@
                       ],
                       "description": "EM-260: what the guard sees, since a person resumed it if it paused."
                     },
+                    "guardCause": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "imports": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "domains": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "imports",
+                            "domains"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before it was over. Null otherwise."
+                    },
                     "goal": {
                       "anyOf": [
                         {
@@ -110531,6 +110716,7 @@
                     "waves",
                     "nextWave",
                     "guard",
+                    "guardCause",
                     "goal",
                     "test",
                     "news"
@@ -111714,6 +111900,36 @@
                       ],
                       "description": "EM-260: what the guard sees, since a person resumed it if it paused."
                     },
+                    "guardCause": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "imports": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "domains": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "imports",
+                            "domains"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before it was over. Null otherwise."
+                    },
                     "goal": {
                       "anyOf": [
                         {
@@ -112491,6 +112707,7 @@
                     "waves",
                     "nextWave",
                     "guard",
+                    "guardCause",
                     "goal",
                     "test",
                     "news"
@@ -113641,6 +113858,36 @@
                       ],
                       "description": "EM-260: what the guard sees, since a person resumed it if it paused."
                     },
+                    "guardCause": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "imports": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "domains": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "imports",
+                            "domains"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before it was over. Null otherwise."
+                    },
                     "goal": {
                       "anyOf": [
                         {
@@ -114418,6 +114665,7 @@
                     "waves",
                     "nextWave",
                     "guard",
+                    "guardCause",
                     "goal",
                     "test",
                     "news"
@@ -115585,6 +115833,36 @@
                       ],
                       "description": "EM-260: what the guard sees, since a person resumed it if it paused."
                     },
+                    "guardCause": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "imports": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "domains": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "imports",
+                            "domains"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before it was over. Null otherwise."
+                    },
                     "goal": {
                       "anyOf": [
                         {
@@ -116362,6 +116640,7 @@
                     "waves",
                     "nextWave",
                     "guard",
+                    "guardCause",
                     "goal",
                     "test",
                     "news"
@@ -117533,6 +117812,36 @@
                       ],
                       "description": "EM-260: what the guard sees, since a person resumed it if it paused."
                     },
+                    "guardCause": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "imports": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "domains": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "imports",
+                            "domains"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before it was over. Null otherwise."
+                    },
                     "goal": {
                       "anyOf": [
                         {
@@ -118310,6 +118619,7 @@
                     "waves",
                     "nextWave",
                     "guard",
+                    "guardCause",
                     "goal",
                     "test",
                     "news"
@@ -119491,6 +119801,36 @@
                       ],
                       "description": "EM-260: what the guard sees, since a person resumed it if it paused."
                     },
+                    "guardCause": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "imports": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "domains": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "imports",
+                            "domains"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before it was over. Null otherwise."
+                    },
                     "goal": {
                       "anyOf": [
                         {
@@ -120268,6 +120608,7 @@
                     "waves",
                     "nextWave",
                     "guard",
+                    "guardCause",
                     "goal",
                     "test",
                     "news"
@@ -121433,6 +121774,36 @@
                       ],
                       "description": "EM-260: what the guard sees, since a person resumed it if it paused."
                     },
+                    "guardCause": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "imports": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "domains": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "imports",
+                            "domains"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before it was over. Null otherwise."
+                    },
                     "goal": {
                       "anyOf": [
                         {
@@ -122210,6 +122581,7 @@
                     "waves",
                     "nextWave",
                     "guard",
+                    "guardCause",
                     "goal",
                     "test",
                     "news"
@@ -123382,6 +123754,36 @@
                       ],
                       "description": "EM-260: what the guard sees, since a person resumed it if it paused."
                     },
+                    "guardCause": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "imports": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "domains": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "imports",
+                            "domains"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before it was over. Null otherwise."
+                    },
                     "goal": {
                       "anyOf": [
                         {
@@ -124159,6 +124561,7 @@
                     "waves",
                     "nextWave",
                     "guard",
+                    "guardCause",
                     "goal",
                     "test",
                     "news"
@@ -125323,6 +125726,36 @@
                       ],
                       "description": "EM-260: what the guard sees, since a person resumed it if it paused."
                     },
+                    "guardCause": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "imports": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "domains": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "imports",
+                            "domains"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before it was over. Null otherwise."
+                    },
                     "goal": {
                       "anyOf": [
                         {
@@ -126135,6 +126568,7 @@
                     "waves",
                     "nextWave",
                     "guard",
+                    "guardCause",
                     "goal",
                     "test",
                     "news",
@@ -127305,6 +127739,36 @@
                       ],
                       "description": "EM-260: what the guard sees, since a person resumed it if it paused."
                     },
+                    "guardCause": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "imports": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "domains": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "imports",
+                            "domains"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before it was over. Null otherwise."
+                    },
                     "goal": {
                       "anyOf": [
                         {
@@ -128082,6 +128546,7 @@
                     "waves",
                     "nextWave",
                     "guard",
+                    "guardCause",
                     "goal",
                     "test",
                     "news"
@@ -129241,6 +129706,36 @@
                       ],
                       "description": "EM-260: what the guard sees, since a person resumed it if it paused."
                     },
+                    "guardCause": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "imports": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "domains": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "imports",
+                            "domains"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before it was over. Null otherwise."
+                    },
                     "goal": {
                       "anyOf": [
                         {
@@ -130018,6 +130513,7 @@
                     "waves",
                     "nextWave",
                     "guard",
+                    "guardCause",
                     "goal",
                     "test",
                     "news"
@@ -131173,6 +131669,36 @@
                       ],
                       "description": "EM-260: what the guard sees, since a person resumed it if it paused."
                     },
+                    "guardCause": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "imports": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "domains": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "imports",
+                            "domains"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before it was over. Null otherwise."
+                    },
                     "goal": {
                       "anyOf": [
                         {
@@ -131950,6 +132476,7 @@
                     "waves",
                     "nextWave",
                     "guard",
+                    "guardCause",
                     "goal",
                     "test",
                     "news"
@@ -133089,6 +133616,36 @@
                       ],
                       "description": "EM-260: what the guard sees, since a person resumed it if it paused."
                     },
+                    "guardCause": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "imports": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "domains": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "imports",
+                            "domains"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before it was over. Null otherwise."
+                    },
                     "goal": {
                       "anyOf": [
                         {
@@ -133866,6 +134423,7 @@
                     "waves",
                     "nextWave",
                     "guard",
+                    "guardCause",
                     "goal",
                     "test",
                     "news"
@@ -141916,6 +142474,36 @@
                       ],
                       "description": "EM-260: what the guard sees, since a person resumed it if it paused."
                     },
+                    "guardCause": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "imports": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "domains": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "imports",
+                            "domains"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before it was over. Null otherwise."
+                    },
                     "goal": {
                       "anyOf": [
                         {
@@ -142693,6 +143281,7 @@
                     "waves",
                     "nextWave",
                     "guard",
+                    "guardCause",
                     "goal",
                     "test",
                     "news"
@@ -143845,6 +144434,36 @@
                       ],
                       "description": "EM-260: what the guard sees, since a person resumed it if it paused."
                     },
+                    "guardCause": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "imports": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "domains": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "imports",
+                            "domains"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before it was over. Null otherwise."
+                    },
                     "goal": {
                       "anyOf": [
                         {
@@ -144622,6 +145241,7 @@
                     "waves",
                     "nextWave",
                     "guard",
+                    "guardCause",
                     "goal",
                     "test",
                     "news"
@@ -148662,6 +149282,36 @@
                       ],
                       "description": "EM-260: what the guard sees, since a person resumed it if it paused."
                     },
+                    "guardCause": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "imports": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "domains": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "imports",
+                            "domains"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before it was over. Null otherwise."
+                    },
                     "goal": {
                       "anyOf": [
                         {
@@ -149439,6 +150089,7 @@
                     "waves",
                     "nextWave",
                     "guard",
+                    "guardCause",
                     "goal",
                     "test",
                     "news"
@@ -150697,6 +151348,36 @@
                       ],
                       "description": "EM-260: what the guard sees, since a person resumed it if it paused."
                     },
+                    "guardCause": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "imports": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "domains": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "imports",
+                            "domains"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before it was over. Null otherwise."
+                    },
                     "goal": {
                       "anyOf": [
                         {
@@ -151474,6 +152155,7 @@
                     "waves",
                     "nextWave",
                     "guard",
+                    "guardCause",
                     "goal",
                     "test",
                     "news"
@@ -152603,6 +153285,36 @@
                       ],
                       "description": "EM-260: what the guard sees, since a person resumed it if it paused."
                     },
+                    "guardCause": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "imports": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "domains": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "imports",
+                            "domains"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before it was over. Null otherwise."
+                    },
                     "goal": {
                       "anyOf": [
                         {
@@ -153380,6 +154092,7 @@
                     "waves",
                     "nextWave",
                     "guard",
+                    "guardCause",
                     "goal",
                     "test",
                     "news"
@@ -154654,6 +155367,36 @@
                       ],
                       "description": "EM-260: what the guard sees, since a person resumed it if it paused."
                     },
+                    "guardCause": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "imports": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "domains": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "imports",
+                            "domains"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before it was over. Null otherwise."
+                    },
                     "goal": {
                       "anyOf": [
                         {
@@ -155431,6 +156174,7 @@
                     "waves",
                     "nextWave",
                     "guard",
+                    "guardCause",
                     "goal",
                     "test",
                     "news"

@@ -15,7 +15,7 @@ import { preflightSending, type SendingPreflight } from './preflight.js';
 import { assertSameAnswer, isRestored, putBack, recordAsLeft, takeAnswer, untriedSql } from './restored-sendings.js';
 import { sendingMoved } from './sending-notices.js';
 import { alreadyLeft, backToDraft, clearDraw, findSending, freezeSending, goesOnHeld, hasLeft, listNames, moveSending, startedBy, startedByKey, stateConflict, versionOf, withNewsletter, wordOf, type SendingRow } from './sending-states.js';
-import { assertMaySend, assertMaySendToMany, assertRecipientCount, SENDINGS_PAGE } from './sending-to-many.js';
+import { assertMaySend, assertMaySendToMany, assertRecipientCount, sendingPage } from './sending-to-many.js';
 import { nudgeSendings } from './sending-runner.js';
 import { assertLater, keepChanges, same, staleRevision } from './sendings.js';
 import { setWinner, type Variant } from './variants.js';
@@ -78,7 +78,7 @@ async function act(ctx: AppContext, database: EmailDatabaseRow, principal: Princ
     await lockEmailDatabase(tx, database.id, 'no key update');
     const [now] = await tx.select().from(emailDatabases).where(eq(emailDatabases.id, database.id));
     // An Admin may have turned key sending off meanwhile.
-    if (sends) assertMaySendToMany(ctx, now!, principal, what, SENDINGS_PAGE);
+    if (sends) assertMaySendToMany(ctx, now!, principal, what, sendingPage(seen));
     const sending = await findSending(tx, database.id, id, true);
     if (activity !== 'sending_stopped') assertPersonEnds(principal, sending, what);
     if (!from.includes(sending.state)) throw stateConflict(sending, passive);

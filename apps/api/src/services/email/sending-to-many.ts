@@ -5,6 +5,7 @@ import type { SendingDraft } from '@inlet/shared/email';
 import type { EmailDatabaseRow } from '../../db/schema.js';
 import { apiError, errors } from '../../lib/errors.js';
 import { emailDatabaseRoleOf, type Principal } from '../access.js';
+import { pageOf } from '../email-slack-message.js';
 import { effectiveEmailKeyLimits } from './databases.js';
 import { askedLatelySql } from './subscriptions-confirmation.js';
 import { addressHash } from './suppressions.js';
@@ -22,8 +23,8 @@ export function assertMaySendToMany(ctx: AppContext, database: Pick<EmailDatabas
   throw apiError('key_sending_disabled', `A key cannot ${what} while key sending is off in this email database. A person can do it at ${page}, and a signed-in Admin can turn key sending on in Settings, Keys and agents.`, [{ path: 'url', code: 'key_sending_disabled', message: page }]);
 }
 
-/** Where a person does it. */
-export const SENDINGS_PAGE = '?tab=messages';
+/** Where a person does it: the page of that issue or campaign. */
+export const sendingPage = ({ id, kind }: { id: string; kind: string }): string => `?${pageOf(kind, id)}`;
 
 /** EM-602: what a person states before a service message goes to many. */
 export const PROMOTES_NOTHING = 'This message concerns how these people use the product and promotes nothing.';
@@ -32,14 +33,14 @@ export const PROMOTES_NOTHING = 'This message concerns how these people use the 
  * EM-150, EM-602: whether this caller may make this issue or campaign leave. One on the service stream is a signed-in Admin's
  * alone, whatever key sending allows, once they have stated what it is.
  */
-export async function assertMaySend(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, sending: { id: string; version: SendingDraft | null; draft: SendingDraft }, what: string, promotesNothing?: boolean): Promise<void> {
+export async function assertMaySend(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, sending: { id: string; kind: string; version: SendingDraft | null; draft: SendingDraft }, what: string, promotesNothing?: boolean): Promise<void> {
   // Either may be what leaves: the version that was frozen, or the draft that takes its place.
   if (sending.draft.stream === 'service' || sending.version?.stream === 'service') {
     if (principal.kind === 'credential') throw apiError('insufficient_scope', 'Only a signed-in Admin sends a service campaign, whether key sending is on or off. An API key cannot.');
     if ((await emailDatabaseRoleOf(ctx.db, principal, database)) !== 'admin') throw errors.forbidden('Only an Admin can send a service campaign: it reaches people whatever they subscribed to.');
     if (promotesNothing !== true) throw apiError('validation_failed', `Confirm this with promotesNothing: true. "${PROMOTES_NOTHING}"`, [{ path: 'promotesNothing', code: 'required', message: PROMOTES_NOTHING }]);
   }
-  assertMaySendToMany(ctx, database, principal, what, SENDINGS_PAGE);
+  assertMaySendToMany(ctx, database, principal, what, sendingPage(sending));
 }
 
 /** EM-151: the exact number of people it is meant for now, repeated by whoever asks. */

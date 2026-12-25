@@ -538,7 +538,7 @@ describe('Release 10 acceptance', () => {
     const confirmed = { sendingId: campaignId, revision, confirmRecipientCount: recipients };
     for (const [name, args] of [['send_email_sending', confirmed], ['schedule_email_sending', { ...confirmed, local: '2030-01-01T09:00' }]] as [string, Json][]) {
       const text = await refusal(name, args);
-      expect([text.includes('key_sending_disabled'), text.includes(`https://inlet.example.com/email-databases/${id}?tab=messages`), text.includes('Nothing was sent.')], name).toEqual([true, true, true]);
+      expect([text.includes('key_sending_disabled'), text.includes(`https://inlet.example.com/email-databases/${id}?tab=messages&panel=campaigns&open=${campaignId}`), text.includes('Nothing was sent.')], name).toEqual([true, true, true]);
     }
     expect(await h.ctx.db.$count(emailMessages, sql`sending_id = ${campaignId} and sending_kind = 'campaign'`)).toBe(0);
     expect(await tool('get_email_campaign', { campaignId })).toMatchObject({ state: 'draft', revision });

@@ -18,7 +18,7 @@ import { sumCounters, trackedIn, trackedOf } from './reports.js';
 import { guardLimitsOf } from './reputation.js';
 import { settleSending } from './notices.js';
 import { clearDraw, findSending, freezingOfSending, hasLeft, listNames, moveSending, startedByKey, stateConflict, withNewsletter, wordOf, writtenOf, type SendingRow } from './sending-states.js';
-import { guardOf, newsOf, strictest } from './sending-guard.js';
+import { causeOf, guardOf, newsOf, strictest } from './sending-guard.js';
 import { assertMaySend } from './sending-to-many.js';
 import { checkSegment } from './segment-sql.js';
 import { likePattern, readCursor, writeCursor } from './suppressions.js';
@@ -107,6 +107,7 @@ export async function readSending(ctx: AppContext, database: EmailDatabaseRow, r
     waves: waves.map(({ number, people, releasedByUserId, releasedByCredentialId, createdAt, handedOverAt }) => ({ number, people, releasedBy: actorView(releasedByUserId, releasedByCredentialId), releasedAt: createdAt, handedOverAt, figures: figuresOf(number) })),
     nextWave: under && { number: under.number, people: under.people, release: under.release, at: await nextWaveAt(ctx.db, row, under) },
     guard: row.audienceSize === null ? null : await guardOf(ctx.db, database, row, true),
+    guardCause: row.pausedBy === 'guard' || OVER.includes(row.state) ? await causeOf(ctx.db, row) : null,
     followUps: await followUpsOf(ctx.db, row.id),
     goal,
     test: await testOf(ctx.db, database, row, under, goal),

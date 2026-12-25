@@ -49,7 +49,7 @@ const sentence = (words: string): string => (words === '' || /[.!?]$/.test(words
 
 /** An issue or a campaign, by the name a team gave it, and where its page is. */
 const titled = (what: unknown, name: unknown): string => `the ${what === 'issue' ? 'issue' : 'campaign'} ${said(name) || 'without a name'}`;
-const pageOf = (what: unknown, id: string): string => `tab=messages&panel=${what === 'issue' ? 'newsletters' : 'campaigns'}&open=${encodeURIComponent(id)}`;
+export const pageOf = (what: unknown, id: string): string => `tab=messages&panel=${what === 'issue' ? 'newsletters' : 'campaigns'}&open=${encodeURIComponent(id)}`;
 
 /** EM-217: what a held one waits for. */
 function waitsFor({ code, confirmed, recipients }: Record<string, unknown>, why: string): string {

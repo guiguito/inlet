@@ -1,5 +1,5 @@
-import { and, desc, eq, sql } from 'drizzle-orm';
-import type { GuardPause, SendingDraft, SendingState } from '@inlet/shared/email';
+import { eq, sql } from 'drizzle-orm';
+import type { SendingDraft, SendingState } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import { emailActivity, emailDatabases, emailSendings, type EmailDatabaseRow } from '../../db/schema.js';
 import { apiError } from '../../lib/errors.js';
@@ -9,8 +9,9 @@ import { recordEmailActivity } from './activity.js';
 import { lockEmailDatabase } from './databases.js';
 import { releasedMore } from './delivery.js';
 import { answeredSinceBackup, fromBackupSql } from './restored-sendings.js';
+import { causeOf } from './sending-guard.js';
 import { findSending, hasLeft, moveSending, startedByKey, stateConflict, versionOf, wordOf, type SendingRow } from './sending-states.js';
-import { assertMaySend, assertMaySendToMany, assertRecipientCount, SENDINGS_PAGE } from './sending-to-many.js';
+import { assertMaySend, assertMaySendToMany, assertRecipientCount, sendingPage } from './sending-to-many.js';
 import { nudgeSendings } from './sending-runner.js';
 import { copyOf } from './sendings.js';
 import { backToQueue, changeMessages, type MessageFacts, type MessagePatch } from './states.js';
@@ -29,22 +30,11 @@ function assertMayRepeat(principal: Principal, restored: boolean): void {
   if (restored && principal.kind === 'credential') throw apiError('insufficient_scope', 'What was here when the backup was taken that this email database was restored from may have left since, or have been followed up. Only a signed-in person can send it again.');
 }
 
-/**
- * EM-263: what a copy leaves out so as not to be paused for the same reason: the imports the guard named when at least half of what it found came
- * from them, and otherwise the domains with them. From the activity, which keeps what each pause found.
- */
+/** EM-263: what the guard named, with what is left out already. */
 async function excludeCause(ctx: AppContext, sending: SendingRow, exclude: SendingDraft['audience']['exclude']): Promise<SendingDraft['audience']['exclude']> {
-  const pauses = await ctx.db.select({ details: emailActivity.details }).from(emailActivity)
-    .where(and(eq(emailActivity.emailDatabaseId, sending.emailDatabaseId), eq(emailActivity.kind, 'sending_paused'), eq(emailActivity.subjectId, sending.id), sql`${emailActivity.details} ->> 'by' = 'guard'`)).orderBy(desc(emailActivity.id));
-  if (pauses.length === 0) throw apiError('validation_failed', `The guard did not pause this ${wordOf(sending)}, so it named nobody to leave out.`, [{ path: 'excludeCause', code: 'invalid', message: 'Take this out.' }]);
-  const [imports, domains] = [new Set(exclude.imports), new Set(exclude.domains)];
-  for (const { details } of pauses) {
-    const found = details as unknown as GuardPause;
-    for (const { importId } of found.imports) imports.add(importId);
-    const all = (found.bounces.crossed ? found.bounces : found.complaints).count;
-    if (found.imports.reduce((sum, { count }) => sum + count, 0) * 2 < all) for (const { domain } of found.domains) domains.add(domain);
-  }
-  return { ...exclude, imports: [...imports], domains: [...domains] };
+  const cause = await causeOf(ctx.db, sending);
+  if (cause === null) throw apiError('validation_failed', `The guard did not pause this ${wordOf(sending)}, so it named nobody to leave out.`, [{ path: 'excludeCause', code: 'invalid', message: 'Take this out.' }]);
+  return { ...exclude, imports: [...new Set([...exclude.imports, ...cause.imports])], domains: [...new Set([...exclude.domains, ...cause.domains])] };
 }
 
 /**
@@ -132,7 +122,7 @@ export async function retryFailures(ctx: AppContext, database: EmailDatabaseRow,
       // Against the switch of key sending.
       await lockEmailDatabase(tx, database.id, 'no key update');
       const [now] = await tx.select().from(emailDatabases).where(eq(emailDatabases.id, database.id));
-      assertMaySendToMany(ctx, now!, principal, what, SENDINGS_PAGE);
+      assertMaySendToMany(ctx, now!, principal, what, sendingPage(seen));
       // Its end comes after, and waits for these, or came before.
       const [sending] = await tx.select().from(emailSendings).where(eq(emailSendings.id, id)).for('no key update');
       if (!sending || !RETRIED_IN.includes(sending.state)) {

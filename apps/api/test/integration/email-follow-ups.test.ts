@@ -367,6 +367,7 @@ describe('follow-ups and retries', () => {
       };
       const imported = new Set(ids.slice(0, 40));
       const one = await stoppedBy((contact) => imported.has(contact));
+      expect((await c.read(one)).guardCause).toEqual({ imports: ['imp_old'], domains: [] });
       const [whole, without] = [await followed(one, 'not_released'), await followed(one, 'not_released', { excludeCause: true })];
       expect((await c.read(without)).draft.audience.exclude).toMatchObject({ imports: ['imp_old'], domains: [] });
       const left = (await h.ctx.db.select({ contactId: emailMessages.contactId }).from(emailMessages).where(and(eq(emailMessages.sendingId, one), eq(emailMessages.state, 'canceled')))).map(({ contactId }) => contactId!);
@@ -376,6 +377,7 @@ describe('follow-ups and retries', () => {
       // One that no guard paused names no cause.
       const quiet = await started(await reach((await c.write()).id), { plan: byHand(50) });
       await over(quiet);
+      expect((await c.read(quiet)).guardCause).toBeNull();
       expect(errorCode(await follow(quiet, 'not_released', { excludeCause: true }))).toBe('validation_failed');
       // An import that is not there is refused, and never left out of what is excluded.
       const typo = await c.write({ audience: { exclude: { imports: ['imp_none'] } } });

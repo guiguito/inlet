@@ -81,6 +81,7 @@ export const sendingSchema = z.object({
   })),
   nextWave: z.object({ number: z.int(), people: z.int(), release: z.enum(['by_hand', 'by_itself']), at: z.date().nullable().describe('When it leaves by itself, if the guard finds nothing and at least 80% of the messages accepted were heard of. Null: once the wave before was handed over, when a person releases it, or while it waits for the winner of the test (`test.waiting`).') }).nullable(),
   guard: z.object({ bounces: judged, complaints: judged }).nullable().describe('EM-260: what the guard sees, since a person resumed it if it paused.'),
+  guardCause: z.object({ imports: z.array(z.string()), domains: z.array(z.string()) }).nullable().describe('EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before it was over. Null otherwise.'),
   goal: z.object({
     reached: z.int().describe('People who did it after their message was accepted, within the window. After, and not because of it: the comparison says that.'),
     delivered: z.int(), share: z.number().nullable().describe('Of those delivered, who did it.'), medianMinutes: z.number().nullable().describe('From the acceptance of the message to the event, for half of them.'),
