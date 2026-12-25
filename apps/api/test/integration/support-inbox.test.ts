@@ -3,6 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { SupportState } from '@inlet/shared/support-core';
 import { supportConversations, supportEntries, supportMentions, supportParticipants, supportReadMarkers } from '../../src/db/schema.js';
 import { COUNTED_LIVE, countsSql, listConversations, pageSql, searchConversations, SUPPORT_VIEWS, type ConversationRowView, type ConversationView, type InboxFilter, type SupportView } from '../../src/services/support/inbox.js';
+import { solveSilent } from '../../src/services/support/changes.js';
 import { releaseDueReplies } from '../../src/services/support/replies.js';
 import { requireSupportDatabase } from '../../src/services/access.js';
 import { asAdmin, errorCode, withKey } from '../setup/api.js';
@@ -114,7 +115,10 @@ describe('reading the inbox', () => {
     it('lose and repeat nothing from page to page while conversations arrive', async () => {
       const same = new Date(Date.now() - MINUTE);
       await insert(Array.from({ length: 23 }, (_, i) => ({ awaitingSince: i % 4 === 0 ? null : i % 3 === 0 ? same : new Date(Date.now() - i * MINUTE), ...(i % 5 === 0 ? { lastEntryAt: same } : {}) })));
-      for (const view of ['to_answer', 'all', 'unassigned']) {
+      const soon = new Date(Date.now() + 60 * MINUTE);
+      await insert(Array.from({ length: 17 }, (_, i) => (i % 3 === 0 ? { snoozedUntilReply: true } : { snoozedUntil: i % 3 === 1 ? soon : new Date(Date.now() + (90 - i) * MINUTE) })));
+      expect((await list('view=snoozed')).conversations.slice(-6).map(({ snoozedUntil }) => snoozedUntil)).toEqual(Array(6).fill(null));
+      for (const view of ['to_answer', 'all', 'unassigned', 'snoozed']) {
         const before = await ids(`view=${view}&limit=100`);
         const seen: string[] = [];
         let cursor: string | null = null;
@@ -122,7 +126,7 @@ describe('reading the inbox', () => {
           const page: Listed = await list(`view=${view}&limit=5${cursor ? `&cursor=${cursor}` : ''}`);
           seen.push(...page.conversations.map(({ id }) => id));
           cursor = page.nextCursor;
-          await insert([{ awaitingSince: new Date(), lastEntryAt: new Date() }]);
+          await insert([{ awaitingSince: new Date(), lastEntryAt: new Date() }, { snoozedUntil: new Date(Date.now() + MINUTE) }]);
         } while (cursor);
         expect(seen.filter((id) => before.includes(id)), view).toEqual(before);
         expect(new Set(seen).size, view).toBe(seen.length);
@@ -161,6 +165,20 @@ describe('reading the inbox', () => {
         expect(counts.all, query).toBe(3);
       }
       for (const query of ['view=none', 'channel=fax', 'state=closed', 'from=yesterday', 'limit=0', 'limit=101', 'language=%25']) expect(errorCode(await ana.call('GET', `/conversations?${query}`)), query).toBe('validation_failed');
+    });
+
+    it('take any instant of a sensible year, whatever its offset, and refuse the others', async () => {
+      await insert([{}]);
+      const cases: [string, number][] = [['from=0000-01-01T00:00:00Z', 400], ['to=9999-12-31T23:59:59Z', 400], ['from=1999-12-31T23:59:59Z', 400], ['from=2026-01-01T00:00:00%2B20:00', 200], ['to=2026-01-01T00:00:00-23:59', 200]];
+      for (const [query, status] of cases) {
+        const answer = await ana.call('GET', `/conversations?view=all&${query}`);
+        expect(answer.statusCode, `${query} ${answer.body}`).toBe(status);
+        if (status === 400) expect(errorCode(answer)).toBe('validation_failed');
+      }
+      for (const at of ['0000-01-01 00:00:00+00', '2026-01-01 00:00:00+19']) {
+        const cursor = Buffer.from(JSON.stringify([at, 'cnv_x'])).toString('base64url');
+        expect(errorCode(await ana.call('GET', `/conversations?view=all&cursor=${cursor}`)), at).toBe('validation_failed');
+      }
     });
 
     it('show what a row needs, and never whose claim is taken for a proof (SU-103)', async () => {
@@ -351,6 +369,29 @@ describe('reading the inbox', () => {
       expect((await read(b.id, vic.call)).readTo).toBe(0);
     });
 
+    it('is not, after a merge, what follows their marker without being news: an activity, or an entry of their own', async () => {
+      const a = await open('Alpha');
+      const b = await open('Bravo', {}, a.proof);
+      const unseen = async (call: Call) => {
+        const { entries, readTo, unread } = await read(b.id, call);
+        return [unread, entries.filter(({ kind, position }) => kind !== 'activity' && position > readTo!).map(({ text }) => text)];
+      };
+      await markRead(a.id, 1);
+      await markRead(a.id, 1, ben.call);
+      await change(a.id, { priority: 'urgent' });
+      await note(a.id, 'Of Ana');
+      // Solved by itself, in the name of nobody.
+      await change(a.id, { state: 'waiting' }, byKey);
+      await h.ctx.db.execute(sql`update support_databases set auto_solve_days = 1`);
+      await h.ctx.db.execute(sql`update support_conversations set state_since = now() - interval '2 days' where id = ${a.id}`);
+      expect(await solveSilent(h.ctx)).toBe(1);
+      await s.client('POST', `/conversations/${b.id}/messages`, message('Later'), a.proof);
+      for (const call of [ana.call, ben.call]) await markRead(b.id, 2, call);
+      await ok(ana.call('POST', `/conversations/${a.id}/merge`, { into: b.id }), 204);
+      expect(await unseen(ana.call)).toEqual([false, []]);
+      expect(await unseen(ben.call)).toEqual([true, ['Of Ana', 'Later']]);
+    });
+
     it('is a mention until its note is read, by who may still read the database', async () => {
       const { id } = await open();
       const other = await open('Other');
@@ -429,6 +470,19 @@ describe('reading the inbox', () => {
       const other = await setupSupport(h);
       await other.openAs({}, message('Pangolin', { subject: 'Pangolin', email: 'spam@example.com', name: 'Pangolin', userId: 'pangolin' }));
       for (const query of ['pangolin', 'spam@example.com', '1']) expect(await search(query), query).toEqual([]);
+    });
+
+    it('looks in Filtered alone when asked, so that a person filtered by mistake is found (SU-063)', async () => {
+      const spam = await open('Pangolin offer', { email: 'zoe@example.com' });
+      const kept = await open('Pangolin too', { email: 'zoe@example.com' });
+      await ok(ana.call('POST', `/conversations/${spam.id}/spam`));
+      const within = async (place: string, query: string) => (await ok<Listed>(ana.call('POST', '/conversations/search', { query, in: place }))).conversations.map(({ id }) => id);
+      for (const query of ['pangolin', 'zoe@example.com']) {
+        expect(await within('filtered', query), query).toEqual([spam.id]);
+        expect(await within('inbox', query), query).toEqual([kept.id]);
+      }
+      expect([await within('filtered', String(spam.number)), await within('filtered', String(kept.number))]).toEqual([[spam.id], []]);
+      expect(errorCode(await ana.call('POST', '/conversations/search', { query: 'x', in: 'all' }))).toBe('validation_failed');
     });
 
     // One word may be in most of what there is: the two ways of looking must find the same.

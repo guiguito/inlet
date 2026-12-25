@@ -53,6 +53,7 @@ type Page = { cursor?: string | undefined; limit: number };
 
 /** What the inbox holds: neither filtered (SU-063) nor merged into another (SU-017). As the indexes have it. */
 const held = sql`${c.filteredReason} is null and ${c.mergedInto} is null`;
+const filtered = sql`${c.filteredReason} is not null and ${c.mergedInto} is null`;
 /** SU-015: a snoozed one leaves the team's views. */
 const awake = sql`${c.snoozedUntil} is null and not ${c.snoozedUntilReply}`;
 const unsolved = sql`${c.state} in ('new', 'open', 'waiting')`;
@@ -74,7 +75,7 @@ const VIEWS: Record<SupportView, View> = {
   // The next to come back first.
   snoozed: { where: () => sql`${held} and (${c.snoozedUntil} is not null or ${c.snoozedUntilReply})`, at: c.snoozedUntil, longest: true },
   solved: { where: () => sql`${held} and ${c.state} = 'solved'`, at: c.lastEntryAt },
-  filtered: { where: () => sql`${c.filteredReason} is not null and ${c.mergedInto} is null`, at: c.filteredAt },
+  filtered: { where: () => filtered, at: c.filteredAt },
   all: { where: () => held, at: c.lastEntryAt },
 };
 
@@ -234,10 +235,11 @@ async function named(db: Db, databaseId: string, idOrNumber: string): Promise<{ 
   return row ? { ...row, end: await findConversation(db, databaseId, row.id) } : null;
 }
 
-export async function searchConversations(ctx: AppContext, { database }: SupportDatabaseAccess, reader: string | null, query: string, page: Page): Promise<{ conversations: ConversationRowView[]; nextCursor: string | null }> {
+/** In the inbox, or in Filtered and nowhere else (SU-063). */
+export async function searchConversations(ctx: AppContext, { database }: SupportDatabaseAccess, reader: string | null, query: string, page: Page, place: 'inbox' | 'filtered' = 'inbox'): Promise<{ conversations: ConversationRowView[]; nextCursor: string | null }> {
   const text = sanitizeText(query).trim();
   if (text === '') throw invalidField('query', 'Write what to look for.');
-  return shown(ctx, reader, await searchSql(ctx.db, database.id, text, page), page.limit);
+  return shown(ctx, reader, await searchSql(ctx.db, database.id, text, page, place), page.limit);
 }
 
 /** Past this many hits, looking from the latest conversation back is the shorter way. */
@@ -248,7 +250,7 @@ const HITS_FEW = 5_000;
  * then put in order. One in most of them would take seconds that way, as it is read whole to show fifty:
  * the conversations are read instead, the latest first, until there are enough.
  */
-async function searchSql(db: Db, databaseId: string, text: string, page: Page): Promise<SQL> {
+async function searchSql(db: Db, databaseId: string, text: string, page: Page, place: 'inbox' | 'filtered'): Promise<SQL> {
   const cursor = readCursor(page.cursor, 2);
   const words = sql`websearch_to_tsquery('simple', ${text})`;
   const number = /^#?(\d{1,9})$/.exec(text)?.[1];
@@ -274,7 +276,7 @@ async function searchSql(db: Db, databaseId: string, text: string, page: Page): 
       : sql`${c.id} in (${says ? sql`${inEntries} union ${inSubjects} union` : sql``} ${inPeople} union select ${numbered}::text)`;
   return sql`
     select ${c.id} as id, ${c.lastEntryAt}::text as at from ${c}
-     where ${and(sql`${c.supportDatabaseId} = ${databaseId} and ${held}`, found, cursor && sql`(${c.lastEntryAt}, ${c.id}) < (${cursor[0]}::timestamptz, ${cursor[1]})`)}
+     where ${and(sql`${c.supportDatabaseId} = ${databaseId} and ${place === 'filtered' ? filtered : held}`, found, cursor && sql`(${c.lastEntryAt}, ${c.id}) < (${cursor[0]}::timestamptz, ${cursor[1]})`)}
      order by ${c.lastEntryAt} desc, ${c.id} desc limit ${page.limit + 1}`;
 }
 

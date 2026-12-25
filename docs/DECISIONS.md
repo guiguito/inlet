@@ -8305,9 +8305,11 @@ touch it.
 - **Search has two ways to the same answer.** Up to 5,000 hits, they are found by their index and then put in order. Past
   that, conversations are read from the latest back until the page is full: a word in half of 1,500,000 entries took 0.7 to
   2.9 s the first way, on a busy machine, and 6 ms this one. A test holds both to the same pages.
+- **Search leaves Filtered out, and looks there alone when asked** (`in: 'filtered'`), so that a person filtered by
+  mistake is found and spam is not in every answer.
 - **A search made only of words to leave out finds nothing by its text**: it would be nearly everything.
 - **What is new to a member is what somebody else wrote after their marker**, activities left out. The marker goes forward
-  only. A merge moves it to just before the first entry they had not seen in either conversation.
+  only. A merge moves it to just before the first entry that is new to them in either conversation.
 - **`GET` marks nothing as read**, so that an agent, or a page loaded ahead, hides nothing from anybody.
 - **A Viewer may say that they are present**, where matrix 7.3 asked for a Creator: they read too, and who reads is what is
   shown. They are never shown as writing.

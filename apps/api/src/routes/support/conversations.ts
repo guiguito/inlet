@@ -124,7 +124,12 @@ const conversationViewSchema = conversationRowSchema.extend({
 });
 const pageLimit = z.coerce.number().int().min(1).max(100).default(50);
 const pageCursor = z.string().max(200).optional().describe('The `nextCursor` of the page before.');
-const instant = z.iso.datetime({ offset: true }).optional();
+/** In UTC from here on: PostgreSQL takes neither every year nor every offset that this format does. */
+const instant = z.iso
+  .datetime({ offset: true })
+  .refine((value) => Date.parse(value) >= Date.UTC(2000) && Date.parse(value) < Date.UTC(2100), 'An instant from the year 2000 to 2099.')
+  .transform((value) => new Date(value).toISOString())
+  .optional();
 const listQuery = z.object({
   view: z.enum(SUPPORT_VIEWS).default('to_answer').describe('SU-110. `mine`, `unassigned`, `to_answer` and `waiting` leave out what is solved or snoozed. `to_answer` has the longest wait first, `snoozed` the next to come back, and the others the latest first.'),
   tag: z.string().min(1).max(64).optional().describe('Its ID, or its name whatever its case.'),
@@ -246,17 +251,17 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
           tags,
           summary: 'Search the conversations',
           description:
-            'SU-111. Viewer or above. Whole words of messages, replies, notes and subjects, without stemming: `"exact words"`, `or`, and `-word` beside another. Also a whole address or user ID, the beginning of a name, and a number. The latest first, those in Filtered left out. A `POST`, since a search may hold an address.',
+            'SU-111. Viewer or above. Whole words of messages, replies, notes and subjects, without stemming: `"exact words"`, `or`, and `-word` beside another. Also a whole address or user ID, the beginning of a name, and a number. The latest first. What is in Filtered is found with `in` alone. A `POST`, since a search may hold an address.',
           params: databaseIdParam,
-          body: z.strictObject({ query: z.string().overwrite((value) => sanitizeText(value).trim()).min(1).max(500), cursor: pageCursor, limit: pageLimit }),
+          body: z.strictObject({ query: z.string().overwrite((value) => sanitizeText(value).trim()).min(1).max(500), in: z.enum(['inbox', 'filtered']).default('inbox').describe('SU-063: `filtered` looks there and nowhere else, for a person filtered by mistake.'), cursor: pageCursor, limit: pageLimit }),
           response: { 200: z.object({ conversations: z.array(conversationRowSchema), nextCursor: z.string().nullable() }), ...errorsFor(400, 401, 403, 404) },
         },
       },
       async (request) => {
         const principal = await requireManagementPrincipal(ctx, request);
         const access = await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'viewer');
-        const { query, cursor, limit } = request.body;
-        return searchConversations(ctx, access, readerOf(principal), query, { cursor, limit });
+        const { query, in: place, cursor, limit } = request.body;
+        return searchConversations(ctx, access, readerOf(principal), query, { cursor, limit }, place);
       },
     );
 

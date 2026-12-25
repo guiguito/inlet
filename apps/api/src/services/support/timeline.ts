@@ -484,15 +484,16 @@ export async function joinEntries(tx: Db, from: SupportConversationRow, into: Su
   const base = Math.max(from.lastPosition, into.lastPosition);
   const clientBase = Math.max(from.lastClientPosition, into.lastClientPosition);
   const byTime = sql`(order by e.created_at, e.conversation_id, e.position)`;
-  // SU-112: each member's marker goes to the last entry before the first they had not seen, of either.
+  // SU-112: each member's marker goes to the last entry before the first that is new to them, of either: as
+  // `unread` has it (inbox.ts), neither an activity nor what they wrote themselves.
   await tx.execute(sql`
     with placed as (
-      select e.conversation_id, e.position as was, ${base}::int + row_number() over ${byTime} as position from support_entries e where e.conversation_id in (${from.id}, ${into.id})
+      select e.conversation_id, e.kind, e.user_id as author, e.position as was, ${base}::int + row_number() over ${byTime} as position from support_entries e where e.conversation_id in (${from.id}, ${into.id})
     ), member as (
       select distinct user_id from support_read_markers where conversation_id in (${from.id}, ${into.id})
     )
     insert into support_read_markers (conversation_id, user_id, position)
-    select ${into.id}, member.user_id, coalesce(min(placed.position) filter (where placed.was > coalesce(m.position, 0)), max(placed.position) + 1) - 1
+    select ${into.id}, member.user_id, coalesce(min(placed.position) filter (where placed.was > coalesce(m.position, 0) and placed.kind <> 'activity' and placed.author is distinct from member.user_id), max(placed.position) + 1) - 1
       from member cross join placed left join support_read_markers m on m.conversation_id = placed.conversation_id and m.user_id = member.user_id
      group by member.user_id
     on conflict (conversation_id, user_id) do update set position = excluded.position`);
