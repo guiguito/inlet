@@ -30,7 +30,7 @@ export type CrashLinkView = { groupId: string; linkedAt: Date } & (
 /** One answer whatever is wrong, or whoever links would learn which crash databases and groups exist. */
 const groupNotFound = () => apiError('crash_group_not_found', 'No crash group that you can read in this project has that ID.');
 
-const notAwaitable = () => invalidField('snooze.crashGroupId', 'This is not a crash group that the conversation is linked to and that you can read.');
+export const notAwaitable = () => invalidField('snooze.crashGroupId', 'This is not a crash group that the conversation is linked to and that you can read.');
 
 async function requireReadableGroup(ctx: AppContext, principal: Principal, projectId: string, crashDatabaseId: string, groupId: string): Promise<void> {
   const { database } = await requireCrashDatabase(ctx.db, principal, crashDatabaseId, 'viewer').catch((error: unknown) => {
@@ -76,10 +76,10 @@ export async function requireAwaitable(ctx: AppContext, principal: Principal, gr
   if (group.state !== 'open') throw invalidField('snooze.crashGroupId', 'That crash group is not open: there is nothing to wait for.');
 }
 
-/** Under the conversation's lock. A new wait begins: a regression from before it is no news. */
-export async function awaitGroup(tx: Db, conversationId: string, groupId: string): Promise<void> {
+/** Under the conversation's lock. A new wait begins, or one begins again: a regression from before it is no news. False when it is not linked to the group. */
+export async function startWait(tx: Db, conversationId: string, groupId: string): Promise<boolean> {
   const { rowCount } = await tx.update(l).set({ wokenAt: null }).where(and(eq(l.conversationId, conversationId), eq(l.crashGroupId, groupId)));
-  if (!rowCount) throw notAwaitable();
+  return Boolean(rowCount);
 }
 
 /** In the order they were linked. `conversationId` is that of `findConversation`, and the caller has checked that they may read it. */

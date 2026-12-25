@@ -7,10 +7,10 @@ import type { Principal, SupportDatabaseAccess } from '../access.js';
 import { invalidField } from '../email/databases.js';
 import { refuseKey, requireKeyReplies } from './key-replies.js';
 import { tagKey, tagsNamed } from './library.js';
-import { awaitGroup, requireAwaitable } from './links.js';
+import { notAwaitable, requireAwaitable, startWait } from './links.js';
 import { mayBeAssigned } from './members.js';
 import { announceConversation, announceSelection } from './notices.js';
-import { appendActivity, applyCause, endSnooze, updateConversation, type Actor } from './timeline.js';
+import { appendActivity, applyCause, endSnooze, endWait, updateConversation, type Actor } from './timeline.js';
 import { changing, conversationActor, filterConversation } from './triage.js';
 
 /** What a member changes in a conversation, alone or in two hundred at once (SU-010 to SU-016, SU-087, SU-088), and what time changes by itself (SU-015, SU-019). */
@@ -88,7 +88,8 @@ async function applyPatch(tx: Db, conversation: SupportConversationRow, actor: A
     const groupId = 'crashGroupId' in snooze ? snooze.crashGroupId : null;
     const untilReply = 'untilReply' in snooze;
     if (conversation.snoozedUntil?.getTime() === until?.getTime() && conversation.snoozedUntilReply === untilReply && conversation.snoozedGroup === groupId) return given;
-    if (groupId) await awaitGroup(tx, conversation.id, groupId);
+    await endWait(tx, conversation);
+    if (groupId && !(await startWait(tx, conversation.id, groupId))) throw notAwaitable();
     await updateConversation(tx, conversation, { snoozedUntil: until, snoozedUntilReply: untilReply, snoozedGroup: groupId });
     await appendActivity(tx, conversation, actor, 'snoozed', until ? { until: until.toISOString() } : groupId ? { groupId } : { untilReply });
   }
@@ -197,8 +198,6 @@ export const wakeForCrashGroups = (ctx: AppContext): Promise<number> =>
     if (group?.state === 'open') return;
     await endSnooze(tx, conversation, INLET, { reason: group ? `group_${group.state}` : 'group_deleted', groupId });
     await applyCause(tx, conversation, 'snooze_ended', INLET);
-    const l = supportCrashLinks;
-    if (group?.state === 'resolved') await tx.update(l).set({ wokenAt: new Date() }).where(and(eq(l.conversationId, conversation.id), eq(l.crashGroupId, groupId)));
   });
 
 /** CR-028: resolving a group clears `regressed`, so one that is open and has it came back since. */

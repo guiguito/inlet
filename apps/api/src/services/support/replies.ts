@@ -5,13 +5,14 @@ import { savedReplyGaps, SUPPORT_LIMITS, type ClientAttachment, type SupportCaus
 import { replyText } from '@inlet/shared/support-markdown';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { projectCredentials, supportAttachments, supportConversations, supportCrashLinks, supportDrafts, supportEntries, supportMentions, supportParticipants, supportProposals, users, type ReplySituation, type ReplyUndo, type SupportConversationRow, type SupportDatabaseRow, type SupportEntryRow } from '../../db/schema.js';
+import { projectCredentials, supportAttachments, supportConversations, supportDrafts, supportEntries, supportMentions, supportParticipants, supportProposals, users, type ReplySituation, type ReplyUndo, type SupportConversationRow, type SupportDatabaseRow, type SupportEntryRow } from '../../db/schema.js';
 import { ApiError, apiError, errors } from '../../lib/errors.js';
 import { supportDatabaseRoleOf, type Principal, type SupportDatabaseAccess } from '../access.js';
 import { invalidField } from '../email/databases.js';
 import { forgetReply, once, takenBack, type Opened } from './idempotency.js';
 import { assertKeyMayReply, countKeyReply, keysMayReply, refuseKey, uncountKeyReply } from './key-replies.js';
 import { replyName } from './library.js';
+import { startWait } from './links.js';
 import { personSees } from './live.js';
 import { departureNow, mayBeAssigned } from './members.js';
 import { announceProposal } from './notices.js';
@@ -304,9 +305,8 @@ async function handOver(tx: Db, conversation: SupportConversationRow, reply: Sen
   const since = { answered: others.length > 0, inherited: next !== undefined && inherits(next.undo, undo), wrote };
 
   const now = without(situationOf(conversation), undo, since);
-  // SU-015: the link was removed meanwhile, which ends the wait for that group.
-  const l = supportCrashLinks;
-  if (now.snoozedGroup && (await tx.$count(l, and(eq(l.conversationId, conversation.id), eq(l.crashGroupId, now.snoozedGroup)))) === 0) now.snoozedGroup = null;
+  // SU-015: the wait begins again, unless the link was removed meanwhile.
+  if (now.snoozedGroup && now.snoozedGroup !== conversation.snoozedGroup && !(await startWait(tx, conversation.id, now.snoozedGroup))) now.snoozedGroup = null;
   const reason = now.state !== 'solved' && now.assigneeId !== null ? await departureNow(tx, conversation.supportDatabaseId, now.assigneeId) : null;
   const departed = reason && now.assigneeId;
   const nobodys = (of: ReplySituation): ReplySituation => (departed && of.state !== 'solved' && of.assigneeId === departed ? { ...of, assigneeId: null } : of);

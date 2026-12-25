@@ -1,13 +1,13 @@
-import { and, eq, isNull, lt, sql } from 'drizzle-orm';
+import { and, eq, lt, sql } from 'drizzle-orm';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { supportConversations, supportConversationTags, supportCrashLinks, supportDrafts, supportEntries, supportParticipants, supportProposals, type ReplySituation, type SupportConversationRow, type SupportParticipantRow } from '../../db/schema.js';
+import { supportConversations, supportConversationTags, supportCrashLinks, supportDrafts, supportParticipants, supportProposals, type SupportConversationRow, type SupportParticipantRow } from '../../db/schema.js';
 import { apiError } from '../../lib/errors.js';
 import type { Principal, SupportDatabaseAccess } from '../access.js';
 import { invalidField } from '../email/databases.js';
 import { leavingOf } from './client.js';
 import { personSees } from './live.js';
-import { appendActivity, applyCause, endOf, endSnooze, joinEntries, keepUndo, lockForMerge, updateConversation } from './timeline.js';
+import { appendActivity, applyCause, endOf, endSnooze, endWait, forgetSnooze, joinEntries, lockForMerge, updateConversation } from './timeline.js';
 import { conversationActor, readersOf } from './triage.js';
 import { stateToTell } from './undo.js';
 
@@ -107,6 +107,7 @@ export async function mergeConversation(ctx: AppContext, { database }: SupportDa
         insert into support_conversation_tags (conversation_id, tag_id)
         select ${into.id}, g.id from support_tags g where g.id in (select tag_id from support_conversation_tags where conversation_id = ${from.id}) order by g.id for key share on conflict do nothing`);
       await tx.delete(t).where(eq(t.conversationId, from.id));
+      await endWait(tx, from);
       await joinCrashLinks(tx, from.id, into.id);
       await joinDrafts(tx, from.id, into.id);
       await joinProposals(tx, from.id, into.id);
@@ -140,14 +141,10 @@ export async function mergeConversation(ctx: AppContext, { database }: SupportDa
 
 /**
  * SU-012: `open`, without a snooze. So would it be without the replies of its own that are on their way:
- * to take one back must not give it the state or the snooze from before the merge (SU-082).
+ * to take one back must not give it the state (`applyCause`) or the snooze from before the merge (SU-082).
  */
 async function openForTeam(tx: Db, into: SupportConversationRow, actor: ReturnType<typeof conversationActor>): Promise<void> {
   await applyCause(tx, into, 'merged_for_team', actor);
   await endSnooze(tx, into, actor);
-  const opened = (of: ReplySituation): ReplySituation => ({ ...of, state: into.state, stateSince: into.stateSince.toISOString(), snoozedUntil: null, snoozedUntilReply: false, snoozedGroup: null });
-  const e = supportEntries;
-  for (const { id, undo } of await tx.select({ id: e.id, undo: e.undo }).from(e).where(and(eq(e.conversationId, into.id), eq(e.kind, 'reply'), isNull(e.releasedAt)))) {
-    if (undo?.conversationId === into.id) await keepUndo(tx, id, { ...undo, before: opened(undo.before), after: opened(undo.after) });
-  }
+  await forgetSnooze(tx, into.id);
 }

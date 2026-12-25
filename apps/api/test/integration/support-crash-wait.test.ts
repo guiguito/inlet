@@ -290,6 +290,137 @@ describe('waiting for a crash to be fixed', () => {
     expect(await told()).toHaveLength(1);
   });
 
+  describe('what opens it while a reply is in its ten seconds (SU-012, SU-082)', () => {
+    /** Each `then`, taken back after the event: the state is that of a conversation in which the reply never was. */
+    it.each(['open', 'wait', 'solve'] as const)('the group is resolved, then the reply sent with %s is taken back', async (then) => {
+      const one = await group();
+      await good(change({ state: 'waiting' }));
+      await waitFor(one);
+      const entryId = await reply({ then });
+      await crashState(one, 'resolved');
+      // Solving ended the wait: undo restores it, and the next pass ends it.
+      expect(await wakeForCrashGroups(h.ctx)).toBe(then === 'solve' ? 0 : 1);
+      await undo(entryId);
+      expect(await wakeForCrashGroups(h.ctx)).toBe(then === 'solve' ? 1 : 0);
+      expect(await row()).toMatchObject({ state: 'open', snoozedGroup: null });
+      expect(await inView('to_answer')).toContain(id);
+      expect(await wokenAt()).toEqual([expect.any(Date)]);
+    });
+
+    it.each(['open', 'wait', 'solve'] as const)('the crash comes back, then the reply sent with %s is taken back', async (then) => {
+      const one = await report('1.0.0');
+      await good(change({ state: 'waiting' }));
+      await waitFor(one);
+      await crashState(one, 'resolved', '1.0.0');
+      await wakeForCrashGroups(h.ctx);
+      await good(change({ state: 'solved' }));
+      const { solvedAt } = await row();
+      const entryId = await reply({ then });
+      await report('1.1.0');
+      expect(await tellRegressions(h.ctx)).toBe(1);
+      expect((await row()).state).toBe('open');
+      await undo(entryId);
+      expect(await row()).toMatchObject({ state: 'open', solvedAt, timesReopened: 1 });
+      expect(await told()).toHaveLength(1);
+    });
+
+    it.each(['open', 'wait', 'solve'] as const)('the person writes, then the reply sent with %s is taken back', async (then) => {
+      await good(change({ state: 'waiting' }));
+      const entryId = await reply({ then });
+      await good(s.client('POST', `/conversations/${id}/messages`, message('Still there?'), proof));
+      // They wrote, so it is theirs to know that it is open, and not `answered` by a reply they cannot read.
+      expect((await read()).conversation.state).toBe('open');
+      await undo(entryId);
+      expect(await row()).toMatchObject({ state: 'open', awaitingSince: expect.any(Date) });
+      expect((await read()).conversation.state).toBe('open');
+    });
+
+    it('two replies are taken back, in either order', async () => {
+      for (const first of [0, 1]) {
+        const of = await open();
+        await good(change({ state: 'waiting' }, of));
+        const sent = [await reply({ then: 'solve' }, of), await reply({ then: 'open' }, of)];
+        await good(s.client('POST', `/conversations/${of}/messages`, message('Still there?'), proof));
+        await undo(sent[first]!, of);
+        expect((await row(of)).state).toBe('open');
+        await undo(sent[1 - first]!, of);
+        expect(await row(of)).toMatchObject({ state: 'open', solvedAt: null, timesReopened: 0 });
+      }
+    });
+
+    it('a new conversation is still new, and one that nothing opened waits again', async () => {
+      const entryId = await reply({ then: 'open' });
+      await good(s.client('POST', `/conversations/${id}/messages`, message('Still there?'), proof));
+      await undo(entryId);
+      expect((await row()).state).toBe('new');
+      // Assigning opens a new one, also while a reply has it open already.
+      const other = await open();
+      const opening = await reply({ then: 'open' }, other);
+      await good(change({ assigneeId: ben.id }, other));
+      await undo(opening, other);
+      expect(await row(other)).toMatchObject({ state: 'open', assigneeId: ben.id });
+      await good(change({ state: 'waiting' }));
+      const [one, two] = [await reply({ then: 'open' }), await reply({ then: 'open' })];
+      await undo(two);
+      await undo(one);
+      expect((await row()).state).toBe('waiting');
+    });
+
+    it('a wait that ended is not restored, whoever ended it', async () => {
+      const one = await group();
+      await waitFor(one);
+      for (const end of ['group', 'member'] as const) {
+        const solving = await reply({ then: 'solve' });
+        await good(change({ state: 'open', snooze: { crashGroupId: one } }));
+        if (end === 'group') {
+          await crashState(one, 'resolved');
+          expect(await wakeForCrashGroups(h.ctx)).toBe(1);
+        } else await good(change({ snooze: null }));
+        await undo(solving);
+        expect((await row()).snoozedGroup).toBeNull();
+        await crashState(one, 'open');
+        await good(change({ snooze: { crashGroupId: one } }));
+      }
+    });
+  });
+
+  it('tells a regression to whoever stopped waiting between the resolution and the pass, and not before it', async () => {
+    const one = await report('1.0.0');
+    const soon = new Date(Date.now() + DAY).toISOString();
+    const write = (of: string) => good(s.client('POST', `/conversations/${of}/messages`, message('Still there?'), proof));
+    const mine = await open();
+    const ends: ((of: string) => Promise<unknown>)[] = [
+      write,
+      (of) => reply({ then: 'solve' }, of),
+      (of) => good(change({ state: 'solved' }, of)),
+      (of) => good(change({ snooze: null }, of)),
+      (of) => good(change({ snooze: { until: soon } }, of)),
+      (of) => good(ana.call('POST', `/conversations/${of}/merge`, { into: mine })),
+    ];
+    const waiting = async () => {
+      const ids = [];
+      for (const _ of ends) {
+        const of = await open();
+        await good(change({ state: 'waiting' }, of));
+        await waitFor(one, of);
+        ids.push(of);
+      }
+      return ids;
+    };
+    // Ruling B-R5: these stopped waiting while the group was open. One that is merged is in the other from then on.
+    const early = await waiting();
+    for (const [i, of] of early.entries()) await ends[i]!(of);
+    const late = await waiting();
+    await crashState(one, 'resolved', '1.0.0');
+    for (const [i, of] of late.entries()) await ends[i]!(of);
+    // Nobody waits any more.
+    expect(await wakeForCrashGroups(h.ctx)).toBe(0);
+    await report('1.1.0');
+    expect(await tellRegressions(h.ctx)).toBe(ends.length);
+    for (const of of [...late.slice(0, 5), mine]) expect(await told(of)).toHaveLength(1);
+    for (const of of early.slice(0, 5)) expect(await told(of)).toEqual([]);
+  });
+
   it('tells no regression to a conversation that did not wait', async () => {
     const one = await report('1.0.0');
     const [linkedOnly, gaveUp, again] = [id, await open(), await open()];
