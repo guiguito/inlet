@@ -17,7 +17,7 @@ export const EMAIL_ACTIVITY_KINDS = [
   'domain_added', 'domain_changed', 'domain_paused', 'domain_resumed', 'domain_deleted', 'link_domain_changed', 'provider_suppressions_read',
   'guard_limits_changed', 'warmup_started', 'warmup_changed', 'warmup_ended',
   'restore_released',
-  'sending_sent', 'sending_scheduled', 'sending_unscheduled', 'sending_updated', 'sending_confirmed', 'sending_paused', 'sending_resumed', 'sending_stopped', 'sending_finished', 'sending_failed', 'sending_held', 'wave_released',
+  'sending_sent', 'sending_scheduled', 'sending_unscheduled', 'sending_updated', 'sending_confirmed', 'sending_paused', 'sending_resumed', 'sending_stopped', 'sending_finished', 'sending_failed', 'sending_held', 'sending_retried', 'wave_released',
 ] as const;
 
 export type EmailActivityKind = (typeof EMAIL_ACTIVITY_KINDS)[number];

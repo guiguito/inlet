@@ -4,7 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { groupSizes, planSteps, WAVE_PLANS } from '@inlet/shared/email';
 import type { AppContext } from '../../src/context.js';
 import { emailContacts, emailLists, emailMessages, emailSendings } from '../../src/db/schema.js';
-import { audienceSql, countAudience, drawAudience, SendingChanged, waveEnd } from '../../src/services/email/audience.js';
+import { audienceSql, countAudience, drawAudience, FOLLOWS_NOBODY, SendingChanged, waveEnd } from '../../src/services/email/audience.js';
 import { figuresOf } from '../../src/services/email/counters.js';
 import { deleteContact } from '../../src/services/email/contacts.js';
 import { stageMessages } from '../../src/services/email/staging.js';
@@ -23,12 +23,12 @@ describe('the audience of a sending', () => {
   let news: string;
   let beta: string;
   const call = (method: 'GET' | 'POST' | 'DELETE', path: string, body?: unknown) => asAdmin(h, method, `/v1/email-databases/${id}${path}`, body);
-  const count = async (draft: Parameters<typeof draftOf>[0]) => countAudience(h.ctx, await databaseRow(h.ctx, id), draftOf(draft));
+  const count = async (draft: Parameters<typeof draftOf>[0]) => countAudience(h.ctx, await databaseRow(h.ctx, id), draftOf(draft), FOLLOWS_NOBODY);
   const createDatabase = async (name: string) => (await asAdmin(h, 'POST', `/v1/projects/${await createProject(h, name)}/email-databases`, { name })).json().id as string;
   const createList = async (name: string) => (await call('POST', '/lists', { name, doubleOptIn: false })).json().id as string;
   const segment = async (rule: unknown) => (await call('POST', '/segments', { name: 'S', definition: { groups: [{ rules: [rule] }] } })).json().id as string;
   const addressesOf = async (draft: Parameters<typeof draftOf>[0]) => {
-    const condition = await audienceSql(h.ctx, h.ctx.db, await databaseRow(h.ctx, id), draftOf(draft), new Date());
+    const condition = await audienceSql(h.ctx, h.ctx.db, await databaseRow(h.ctx, id), draftOf(draft), FOLLOWS_NOBODY, new Date());
     return (await h.ctx.db.select({ key: emailContacts.addressNormalized }).from(emailContacts).where(condition).orderBy(emailContacts.addressNormalized)).map(({ key }) => key);
   };
   const refusal = async (draft: Parameters<typeof draftOf>[0]) => {
@@ -121,7 +121,7 @@ describe('the audience of a sending', () => {
       expect(await refusal({ listId: null, stream: 'service' })).toBeNull();
       expect(await refusal({ listId: news, stream: 'service' })).toEqual(['validation_failed', 'listId']);
       const empty = { ...draftOf({ listId: news }), audience: { ...draftOf().audience, rules: { match: 'all', groups: [] } } };
-      await expect(countAudience(h.ctx, await databaseRow(h.ctx, id), empty as never)).rejects.toMatchObject({ code: 'segment_invalid', details: [{ path: 'audience.rules.groups' }] });
+      await expect(countAudience(h.ctx, await databaseRow(h.ctx, id), empty as never, FOLLOWS_NOBODY)).rejects.toMatchObject({ code: 'segment_invalid', details: [{ path: 'audience.rules.groups' }] });
 
       // The list named inside a segment, and one made again under its key.
       await call('DELETE', `/lists/${beta}?confirm=Beta`);

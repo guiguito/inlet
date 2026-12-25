@@ -96,6 +96,15 @@ const counts = (details: Facts) => (['created', 'updated', 'unchanged', 'refused
 
 const HELD: Record<string, string> = { audience_grew: 'more people would receive it than were confirmed', preflight_failed: 'a check failed', events_missing: 'no news of its messages arrives', key_sending_off: 'key sending was turned off', restored_from_backup: 'the database was restored from a backup', wave_held: 'its next wave was put on hold' };
 
+/** EM-263: which limit was passed, and by how much. */
+function passed(d: Record<string, unknown>): string {
+  for (const [measure, words] of [['bounces', 'bounced for good'], ['complaints', 'were reported as spam']] as const) {
+    const { crossed, count, of, limitPercent } = (d[measure] ?? {}) as Record<string, unknown>;
+    if (crossed === true) return `: ${n(count).toLocaleString()} of ${n(of).toLocaleString()} messages ${words}, and the limit is ${n(limitPercent)}%`;
+  }
+  return '';
+}
+
 /** `subject`: the name of the connection or the sender, while it exists and whoever reads may see it. */
 function sentence({ kind, details: d }: ActivityEntry, subject?: string): string {
   const name = t(d.name, t(d.label, t(d.domain)));
@@ -158,7 +167,8 @@ function sentence({ kind, details: d }: ActivityEntry, subject?: string): string
     case 'sending_unscheduled': return d.heldDays ? `${titled} was held for ${pluralize(n(d.heldDays), 'day')} and is a draft again.` : `${titled} is a draft again.`;
     case 'sending_updated': return `The scheduled version of ${subject ?? 'a sending'} was updated, for ${pluralize(n(d.recipients), 'person', 'people')}.`;
     case 'sending_confirmed': return `${titled} was held, and goes on for ${pluralize(n(d.recipients), 'person', 'people')}.`;
-    case 'sending_paused': return `${titled} was paused${d.by === 'guard' ? ' by the guard' : ''}${d.until ? ` until ${formatDateTime(t(d.until))}` : ''}.`;
+    case 'sending_retried': return `The failed messages of ${subject ?? 'a sending'} were sent again, to ${pluralize(n(d.recipients), 'person', 'people')}.`;
+    case 'sending_paused': return `${titled} was paused${d.by === 'guard' ? ` by the guard${passed(d)}` : ''}${d.until ? ` until ${formatDateTime(t(d.until))}` : ''}.`;
     case 'sending_resumed': return `${titled} was resumed.`;
     case 'sending_stopped': return `${titled} was stopped for good.`;
     case 'sending_finished': return `${titled} is over: ${pluralize(n(d.accepted), 'message')} accepted${n(d.unknown) > 0 ? `, ${n(d.unknown).toLocaleString()} unknown` : ''}.`;

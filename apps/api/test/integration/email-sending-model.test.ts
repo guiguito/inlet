@@ -10,16 +10,17 @@ import { TEST_ENCRYPTION_KEYS } from '../setup/config.js';
 import { BATCHES_WITH_KEYS, every, FAKE_CAPABILITIES, installFakeProvider } from '../setup/fake-provider.js';
 import { createHarness, type Harness } from '../setup/harness.js';
 import { mortal } from '../setup/interrupted.js';
+import { fakeEvents } from '../setup/mail-events.js';
 import { countersAndTruth, messagesOf } from '../setup/mail.js';
 import { addPeople, audienceOf, edition } from '../setup/sendings.js';
 
 /**
- * Random histories of campaigns (EM-217, EM-221, EM-229, EM-604): people write, send, schedule, move, update, pause, stop and confirm them, two at a
- * time and while the runner and the queue work; both die at any transaction; people join, leave and are deleted; the provider refuses, asks to wait
- * and loses answers; hours pass. Whatever happened:
+ * Random histories of campaigns (EM-217, EM-218, EM-221, EM-226, EM-229, EM-262, EM-604, EM-612): people write, send, schedule, move, update, pause, stop and confirm
+ * them, release and hold their waves, edit their plan, send again what failed and follow up what they left, two at a time and while the runner and the queue work; both die at any transaction; people join, leave and are deleted; the provider refuses, asks to wait
+ * and loses answers, and tells of deliveries, bounces and complaints, or not; hours pass. Whatever happened:
  *
  * - a state changes only as `NEXT_SENDING_STATE` says, which `unit/email-sendings.test.ts` compares with EM-217;
- * - nobody receives a campaign twice, also when it went back to being a draft in between;
+ * - nobody receives a campaign and what follows it twice, also when it went back to being a draft in between, but for each time a person accepted that they might;
  * - every campaign that nobody holds ends, everybody drawn has one message, and none is left waiting;
  * - the counters equal the messages.
  *
@@ -48,23 +49,30 @@ describe('sendings against a model', () => {
     h = await createHarness({ INLET_ENCRYPTION_KEY: TEST_ENCRYPTION_KEYS[0], INLET_CLICKHOUSE_URL: '', INLET_PUBLIC_URL: 'https://inlet.example.com' });
     await h.ctx.db.execute(sql`create table if not exists model_sending_moves (id text, before text, after text)`);
     await h.ctx.db.execute(sql`create or replace function model_sending_move() returns trigger language plpgsql as $$ begin insert into model_sending_moves values (new.id, old.state::text, new.state::text); return null; end $$`);
+    // Each message that nobody knew of, and each time one of them was sent again all the same.
+    await h.ctx.db.execute(sql`create table if not exists model_doubts (id text, repeated boolean)`);
+    await h.ctx.db.execute(sql`create or replace function model_doubt() returns trigger language plpgsql as $$ begin insert into model_doubts values (new.id, old.state = 'unknown'); return null; end $$`);
+    await h.ctx.db.execute(sql`create or replace trigger model_doubt after update on email_messages for each row when (old.state <> new.state and (new.state = 'unknown' or (old.state = 'unknown' and new.state = 'queued'))) execute function model_doubt()`);
     await h.ctx.db.execute(sql`create or replace trigger model_sending_move after update on email_sendings for each row when (old.state is distinct from new.state) execute function model_sending_move()`);
   });
   afterAll(async () => {
     await h.ctx.db.execute(sql`drop trigger if exists model_sending_move on email_sendings`);
     await h.ctx.db.execute(sql`drop function if exists model_sending_move`);
     await h.ctx.db.execute(sql`drop table if exists model_sending_moves`);
+    await h.ctx.db.execute(sql`drop trigger if exists model_doubt on email_messages`);
+    await h.ctx.db.execute(sql`drop function if exists model_doubt`);
+    await h.ctx.db.execute(sql`drop table if exists model_doubts`);
     await h.close();
   });
 
-  async function play(seed: number): Promise<{ wrong: string[]; moves: string[] }> {
+  async function play(seed: number): Promise<{ wrong: string[]; moves: string[]; done: string[] }> {
     const random = randomOf(seed);
     const below = (n: number) => Math.floor(random() * n);
     const pick = <T>(from: readonly T[]): T => from[below(from.length)]!;
     const chance = (p: number) => random() < p;
     const wrong: string[] = [];
     await h.reset();
-    await h.ctx.db.execute(sql`truncate model_sending_moves`);
+    await h.ctx.db.execute(sql`truncate model_sending_moves, model_doubts`);
     const capabilities = PROVIDERS[seed % PROVIDERS.length]!;
     const fake = installFakeProvider().use(capabilities);
     const c = await campaigns(h);
@@ -76,20 +84,22 @@ describe('sendings against a model', () => {
     };
     await join(12);
     const ids: string[] = [];
-    for (const holdoutPercent of [0, 25]) ids.push((await c.write({ holdoutPercent })).id);
+    const plan = () => pick([null, { steps: [{ percent: 30 }, { rest: true }], everyMinutes: 60 }, { steps: [{ percent: 20 }, { people: 3 }, { percent: 30, release: 'by_hand' }, { rest: true }], everyMinutes: 30 }, { steps: [{ rest: true }], release: 'by_hand' }]);
+    for (const holdoutPercent of [0, 25]) ids.push((await c.write({ holdoutPercent, plan: plan() })).id);
+    /** What people asked for and got, to know that it happened. */
+    const done = new Set<string>();
+    const provider = fakeEvents(() => h, () => c.connectionId);
 
     // --- The provider, which remembers whom it took each campaign for ---
     let calm = false;
-    const taken = new Map<string, number>();
+    const taken: { sendingId: string; address: string; id: string }[] = [];
     const byKey = new Map<string, SendResult>();
     const take = async (messages: { reference: string; to: { address: string } }[], key: string | null): Promise<SendResult> => {
       const known = key === null ? undefined : byKey.get(key);
       if (known) return known;
       for (const { reference, to } of messages) {
         const [row] = await h.ctx.db.select({ sendingId: emailMessages.sendingId }).from(emailMessages).where(eq(emailMessages.id, reference));
-        const who = `${row?.sendingId ?? 'gone'} ${to.address}`;
-        taken.set(who, (taken.get(who) ?? 0) + 1);
-        if (taken.get(who)! > 1) wrong.push(`${who} received it twice`);
+        taken.push({ sendingId: row?.sendingId ?? 'gone', address: to.address, id: reference });
       }
       const result = every(messages, { outcome: 'accepted', providerMessageId: 'p' });
       if (key !== null) byKey.set(key, result);
@@ -109,7 +119,7 @@ describe('sendings against a model', () => {
     const refusals: Record<string, number> = {};
     const told = async (answer: Promise<{ statusCode: number; body: string }>) => {
       const { statusCode, body } = await answer;
-      if (statusCode === 200) return true;
+      if (statusCode === 200 || statusCode === 201) return true;
       const { code } = (JSON.parse(body) as { error: { code: string } }).error;
       refusals[code] = (refusals[code] ?? 0) + 1;
       if (!['sending_state_conflict', 'recipient_count_mismatch', 'preflight_failed', 'stale_revision'].includes(code)) wrong.push(`answered ${statusCode} ${body}`);
@@ -139,7 +149,30 @@ describe('sendings against a model', () => {
         const { revision } = await c.read(id);
         return told(c.ask('PATCH', `/campaigns/${id}`, { revision, content: { en: edition(`Typed ${below(1_000)}`, 'x') } }));
       }],
+      [3, async (id) => {
+        const size = pick([{ percent: 10 }, { percent: 50 }, { people: 4 }]);
+        if (await confirming(id, (n) => c.act(id, 'release', { ...size, confirmRecipientCount: n }))) done.add('release');
+      }],
+      [2, async (id) => void ((await told(c.act(id, 'hold'))) && done.add('hold'))],
+      [3, async (id) => {
+        const mayReceiveTwice = chance(0.5);
+        if (await confirming(id, (n) => c.act(id, 'retry-failures', { mayReceiveTwice, confirmRecipientCount: n }))) done.add(mayReceiveTwice ? 'retry unknown' : 'retry');
+      }],
+      [2, async (id) => {
+        const { revision } = await c.read(id);
+        return told(c.ask('PATCH', `/campaigns/${id}`, { revision, plan: plan() }));
+      }],
+      [2, (id) => follow(id)],
     ];
+    const follow = async (id: string): Promise<void> => {
+      if (ids.length >= 9) return;
+      const what = pick(['joined_since', 'not_released', 'not_received'] as const);
+      const answer = await c.act(id, 'follow-up', { what, mayReceiveTwice: true });
+      if (!(await told(Promise.resolve(answer)))) return;
+      const next = answer.json().id as string;
+      ids.push(next);
+      if (await confirming(next, (n) => c.act(next, 'send', { confirmRecipientCount: n }))) done.add(what);
+    };
     const weighted = <T>(from: [number, T][]): T => {
       let at = below(from.reduce((sum, [weight]) => sum + weight, 0));
       return from.find(([weight]) => (at -= weight) < 0)![1];
@@ -154,7 +187,8 @@ describe('sendings against a model', () => {
     ];
     const later = async (ms: number) => {
       const by = sql.raw(`interval '${ms} milliseconds'`);
-      await h.ctx.db.execute(sql`update email_sendings set scheduled_at = scheduled_at - ${by}, paused_until = paused_until - ${by}, held_at = held_at - ${by}`);
+      await h.ctx.db.execute(sql`update email_sendings set scheduled_at = scheduled_at - ${by}, paused_until = paused_until - ${by}, held_at = held_at - ${by}, next_wave_at = next_wave_at - ${by}`);
+      await h.ctx.db.execute(sql`update email_waves set handed_over_at = handed_over_at - ${by}`);
       await h.ctx.db.execute(sql`update email_messages set not_before = not_before - ${by}, lease_expires_at = lease_expires_at - ${by}, first_attempt_at = first_attempt_at - ${by}, last_attempt_at = last_attempt_at - ${by}`);
       await h.ctx.db.execute(sql`update email_send_batches set resolve_at = resolve_at - ${by}, first_attempt_at = first_attempt_at - ${by}, last_attempt_at = last_attempt_at - ${by}`);
       await h.ctx.db.execute(sql`update email_connections set paused_until = paused_until - ${by}`);
@@ -167,6 +201,11 @@ describe('sendings against a model', () => {
       [2, () => Promise.all([weighted(works)(), weighted(works)()])],
       [4, () => later(pick([20 * 60_000, HOUR, 2 * HOUR]))],
       [1, () => later(8 * 24 * HOUR)],
+      [4, async () => {
+        const { rows } = await h.ctx.db.execute<{ id: string }>(sql`select id from email_messages where state in ('accepted', 'unknown', 'failed') and attempts > 0 order by md5(id || ${String(below(1_000))}) limit ${1 + below(12)}`);
+        const bad = pick([0, 0.1, 0.9]);
+        await provider.happens(...rows.map(({ id }) => (taken.some((one) => one.id === id) ? (chance(bad) ? provider.event('bounced', id, { bounceClass: 'hard' }) : chance(bad / 2) ? provider.event('complained', id) : provider.event('delivered', id)) : provider.event('informational', id))));
+      }],
       [1, () => join(pick([1, 15]))],
       [1, async () => {
         const [someone] = await h.ctx.db.select({ id: emailContacts.id }).from(emailContacts).orderBy(sql`md5(id || ${String(below(1_000))})`).limit(1);
@@ -177,27 +216,50 @@ describe('sendings against a model', () => {
     for (let step = 0; step < 30; step += 1) await weighted(acts)();
 
     // --- Nobody holds anything any more, and the provider is well ---
-    calm = true;
-    await h.ctx.db.execute(sql`update email_connections set state = 'ready', paused_by = null, paused_until = null, consecutive_failures = 0 where provider = 'fake'`);
     const states = async () => h.ctx.db.select().from(emailSendings).orderBy(emailSendings.id);
-    for (let n = 0; n < 40; n += 1) {
-      for (const { id, state } of await states()) {
-        if (state === 'paused') await told(c.act(id, 'resume'));
-        if (state === 'held' && !(await confirming(id, (count) => c.act(id, 'confirm', { confirmRecipientCount: count })))) await told(c.ask('DELETE', `/sendings/${id}/schedule`));
+    const settle = async () => {
+      calm = true;
+      await h.ctx.db.execute(sql`update email_connections set state = 'ready', paused_by = null, paused_until = null, consecutive_failures = 0 where provider = 'fake'`);
+      for (let n = 0; n < 40; n += 1) {
+        for (const { id, state } of await states()) {
+          if (state === 'paused') await told(c.act(id, 'resume'));
+          // What is for a person to release.
+          if (state === 'sending') await confirming(id, (count) => c.act(id, 'release', { percent: 100, confirmRecipientCount: count }));
+          if (state === 'held' && !(await confirming(id, (count) => c.act(id, 'confirm', { confirmRecipientCount: count })))) await told(c.ask('DELETE', `/sendings/${id}/schedule`));
+        }
+        await drainSendings(h.ctx);
+        await new Delivery(h.ctx).drain();
+        await drainSendings(h.ctx);
+        const open = (await states()).filter(({ state, finishedAt }) => state !== 'draft' && finishedAt === null);
+        if (open.length === 0) break;
+        if (n === 39) wrong.push(`never over: ${open.map(({ id, state }) => `${id} ${state}`).join(', ')}`);
+        await later(2 * HOUR);
       }
-      await drainSendings(h.ctx);
-      await new Delivery(h.ctx).drain();
-      await drainSendings(h.ctx);
-      const open = (await states()).filter(({ state, finishedAt }) => state !== 'draft' && finishedAt === null);
-      if (open.length === 0) break;
-      if (n === 39) wrong.push(`never over: ${open.map(({ id, state }) => `${id} ${state}`).join(', ')}`);
-      await later(2 * HOUR);
+    };
+    if (chance(0.5)) await told(c.act(pick(ids), 'stop'));
+    await settle();
+    // What they left is followed up, several times and at once, while the provider is unwell again.
+    calm = false;
+    for (let n = 0; n < 4; n += 1) {
+      if (chance(0.5)) await join(2);
+      await Promise.all([follow(pick(ids)), follow(pick(ids)), weighted(works)()]);
+      await weighted(acts)();
     }
+    await settle();
 
     // --- What must hold ---
     const { rows: moves } = await h.ctx.db.execute<{ before: SendingState; after: SendingState }>(sql`select distinct before, after from model_sending_moves`);
     for (const { before, after } of moves) if (!NEXT_SENDING_STATE[before].includes(after)) wrong.push(`went from ${before} to ${after}`);
     const messages = await messagesOf(h.ctx, c.id);
+    const follows = new Map((await states()).map(({ id, followsId, followsWhat }) => [id, { followsId, followsWhat }]));
+    const rootOf = (id: string): string => (follows.get(id)?.followsId ? rootOf(follows.get(id)!.followsId!) : id);
+    const { rows: doubts } = await h.ctx.db.execute<{ id: string; repeated: boolean }>(sql`select id, repeated from model_doubts`);
+    for (const copies of Map.groupBy(taken, ({ sendingId, address }) => `${rootOf(sendingId)} ${address}`).values()) {
+      const own = [...new Set(copies.map(({ id }) => id))];
+      const accepted = doubts.filter(({ id, repeated }) => repeated && own.includes(id)).length;
+      const followed = own.filter((id) => doubts.some((doubt) => doubt.id === id && !doubt.repeated)).length > 0 ? new Set(copies.filter(({ sendingId }) => follows.get(sendingId)?.followsWhat === 'not_received').map(({ sendingId }) => sendingId)).size : 0;
+      if (copies.length > 1 + accepted + followed) wrong.push(`${copies[0]!.address} received ${copies.map(({ sendingId }) => sendingId).join(', ')}`);
+    }
     for (const { id, state, audienceSize } of await states()) {
       const own = messages.filter(({ sendingId }) => sendingId === id);
       if (state === 'draft' && (own.length > 0 || audienceSize !== null)) wrong.push(`${id} is a draft with ${own.length} messages`);
@@ -214,7 +276,7 @@ describe('sendings against a model', () => {
     }
     const { counted, truth } = await countersAndTruth(h.ctx, c.id);
     if (JSON.stringify(Object.entries(counted).sort()) !== JSON.stringify(Object.entries(truth).sort())) wrong.push(`counters ${JSON.stringify(counted)} for ${JSON.stringify(truth)}`);
-    return { wrong, moves: moves.map(({ before, after }) => `${before} ${after}`) };
+    return { wrong, moves: moves.map(({ before, after }) => `${before} ${after}`), done: [...done] };
   }
 
   it(`holds over ${SEQUENCES} random histories`, async () => {
@@ -222,13 +284,14 @@ describe('sendings against a model', () => {
     const seen = new Set<string>();
     for (let n = 0; n < SEQUENCES && failures.length < 5; n += 1) {
       const seed = SEED * 1_000 + n;
-      const { wrong, moves } = await play(seed);
-      for (const move of moves) seen.add(move);
+      const { wrong, moves, done } = await play(seed);
+      for (const move of [...moves, ...done]) seen.add(move);
       if (wrong.length > 0) failures.push(`seed ${seed}: ${wrong.slice(0, 4).join('; ')}`);
     }
     if (process.env.INLET_MODEL_SEQUENCES) console.log([...seen].sort());
     expect(failures).toEqual([]);
     // Not a history in which nothing happened.
-    for (const move of ['draft scheduled', 'draft sending', 'scheduled sending', 'scheduled held', 'held sending', 'sending paused', 'paused sending', 'sending stopped', 'sending sent']) expect([...seen]).toContain(move);
+    for (const move of ['draft scheduled', 'draft sending', 'scheduled sending', 'scheduled held', 'held sending', 'sending paused', 'paused sending', 'sending stopped', 'sending sent', 'sending held', 'release', 'hold', 'retry', 'retry unknown']) expect([...seen]).toContain(move);
+    expect(['not_received', 'not_released', 'joined_since'].some((what) => seen.has(what))).toBe(true);
   }, 1_200_000);
 });

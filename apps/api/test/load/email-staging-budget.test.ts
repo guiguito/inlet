@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { sql } from 'drizzle-orm';
-import { countAudience } from '../../src/services/email/audience.js';
+import { countAudience, FOLLOWS_NOBODY } from '../../src/services/email/audience.js';
 import { stageMessages } from '../../src/services/email/staging.js';
 import { asAdmin, createProject } from '../setup/api.js';
 import { TEST_ENCRYPTION_KEYS } from '../setup/config.js';
@@ -49,7 +49,7 @@ describe.runIf(process.env.INLET_LOAD === '1')('the pace of staging', () => {
       await work();
       return Math.round(performance.now() - began);
     };
-    const countMs = await took(async () => expect((await countAudience(h.ctx, await databaseRow(h.ctx, id), draftOf(draft))).recipients).toBe(RECIPIENTS));
+    const countMs = await took(async () => expect((await countAudience(h.ctx, await databaseRow(h.ctx, id), draftOf(draft), FOLLOWS_NOBODY)).recipients).toBe(RECIPIENTS));
     const sending = await startedSending(h.ctx, id, draft);
     const drawMs = await took(() => draw(h.ctx, sending));
     const stageMs = await took(() => stageMessages(h.ctx, sending));

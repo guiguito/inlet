@@ -42,9 +42,9 @@ const PREVIEW = 25;
 /** EM-601: how many it would reach with these changes, saved or not, who is left out and why, the languages they read, and the newest of them. */
 export async function previewAudience(ctx: AppContext, database: EmailDatabaseRow, campaign: SendingRow, changes: SendingPatch) {
   const draft = { ...campaign.draft, ...(await readDraft(ctx, ctx.db, database, changes, campaign.draft)) } as SendingRow['draft'];
-  const counted = await countAudience(ctx, database, draft);
+  const counted = await countAudience(ctx, database, draft, campaign);
   const contacts = await boundedRead(ctx, async (tx) => {
-    const matching = await audienceSql(ctx, tx, database, draft, new Date(ctx.now()));
+    const matching = await audienceSql(ctx, tx, database, draft, campaign, new Date(ctx.now()));
     return withTags(tx, database.id, await tx.select().from(emailContacts).where(matching).orderBy(sql`${emailContacts.createdAt} desc, ${emailContacts.id} desc`).limit(PREVIEW));
   });
   return { ...counted, contacts };

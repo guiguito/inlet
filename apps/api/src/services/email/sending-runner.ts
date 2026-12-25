@@ -357,7 +357,8 @@ export class SendingRunner {
         return false;
       }
       const left = rows.filter(({ attempted }) => !attempted);
-      await changeMessages(tx, left.map((message) => message.id), (message) => cancelation(message, 'sending_stopped'));
+      // One sent again after it was unknown may have reached somebody the first time (EM-226).
+      await changeMessages(tx, left.map((message) => message.id), (message) => cancelation(message, 'sending_stopped') ?? (message.state === 'queued' || (message.state === 'sending' && message.batchId === null) ? { state: 'unknown', leaseExpiresAt: null } : null));
       return left.length > 0;
     });
   }

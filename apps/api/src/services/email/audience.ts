@@ -3,7 +3,7 @@ import { and, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { completeLanguages, compileContent, groupSizes, resolveLanguage, tagKey, type CompiledTemplate, type SendingDraft } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { emailContacts, emailContentVersions, emailDatabases, emailLists, emailSendings, type EmailContentVersionRow, type EmailDatabaseRow } from '../../db/schema.js';
+import { emailContacts, emailContentVersions, emailDatabases, emailImports, emailLists, emailSendings, type EmailContentVersionRow, type EmailDatabaseRow } from '../../db/schema.js';
 import { ApiError, apiError } from '../../lib/errors.js';
 import { compileContext, variantsOf } from './content.js';
 import { editionFor } from './outgoing.js';
@@ -36,6 +36,45 @@ async function listNamed(db: Db, databaseId: string, listId: string, path: strin
   return list.id;
 }
 
+/** EM-218: the sending that a follow-up takes its audience from, and whom of it. Both null for any other. */
+export type Follows = Pick<typeof emailSendings.$inferSelect, 'followsId' | 'followsWhat'>;
+export const FOLLOWS_NOBODY: Follows = { followsId: null, followsWhat: null };
+
+/** A sending and those it follows, the nearest first. */
+async function ancestry(db: Db, databaseId: string, id: string): Promise<string[]> {
+  const { rows } = await db.execute<{ id: string }>(sql`
+    with recursive above as (
+      select id, follows_id, 0 as depth from email_sendings where id = ${id} and email_database_id = ${databaseId}
+      union all select s.id, s.follows_id, a.depth + 1 from email_sendings s join above a on s.id = a.follows_id where s.email_database_id = ${databaseId}
+    ) select id from above order by depth`);
+  return rows.map((row) => row.id);
+}
+
+/**
+ * EM-218: those a sending left, by the message each has or has not of it. Never whom it reached, nor whom one that it follows did; nor anybody drawn for another follow-up of
+ * the same first one, whatever became of their message: that is for a follow-up of that one. So two of one kind share nobody. When what it
+ * follows is gone nobody can be told apart, and it is refused.
+ */
+async function leftBySql(db: Db, databaseId: string, followsId: string, what: NonNullable<Follows['followsWhat']>): Promise<SQL> {
+  const [first] = await db.select().from(emailSendings).where(and(eq(emailSendings.id, followsId), eq(emailSendings.emailDatabaseId, databaseId)));
+  if (!first || first.startedAt === null || first.audienceSize === null) throw refused('not_found', 'followsId', 'The issue or campaign that this one follows does not exist any more, so nobody can tell whom it left.');
+  const above = await ancestry(db, databaseId, followsId);
+  const others = (await withFollowUps(db, databaseId, [above.at(-1)!])).filter((id) => !above.includes(id));
+  const drawn = (ids: readonly string[], more = sql``) => sql`exists (select 1 from email_audience a where a.contact_id = ${emailContacts.id} and a.sending_id = any(${sql.param([...ids])}::text[])${more})`;
+  const message = (is: SQL) => sql`exists (select 1 from email_messages m where m.sending_id = ${followsId} and m.contact_id = ${emailContacts.id} and m.sending_kind in ('issue', 'campaign') and ${is})`;
+  const since = sql`${first.startedAt.toISOString()}::timestamptz`;
+  const left = {
+    capped: () => message(sql`m.state = 'skipped' and m.state_reason = 'frequency_cap'`),
+    joined_since: () => sql`${first.listId === null ? sql`${emailContacts.createdAt} > ${since}` : sql`exists (select 1 from email_subscriptions s where s.contact_id = ${emailContacts.id} and s.list_id = ${first.listId} and s.state = 'subscribed' and s.since > ${since})`} and not ${drawn([followsId])}`,
+    // Canceled, or not made yet when it was stopped.
+    not_released: () => sql`(${message(sql`m.state = 'canceled'`)} or ${drawn([followsId], sql` and not a.held_out and a.place > ${first.stagedPlace}`)})`,
+    not_received: () => message(sql`m.state in ('failed', 'unknown')`),
+  }[what]();
+  // One that the provider took and gave up is among the recipients of its own sending, and did not receive it.
+  const reached = above.filter((id) => what !== 'not_received' || id !== followsId);
+  return sql`(${left} and not exists (select 1 from email_recipients r where r.contact_id = ${emailContacts.id} and r.sending_id = any(${sql.param(reached)}::text[])) and not ${drawn(others)})`;
+}
+
 /** These sendings, those that follow them, and so on (EM-218). */
 async function withFollowUps(db: Db, databaseId: string, sendingIds: readonly string[]): Promise<string[]> {
   const known = new Set((await db.select({ id: emailSendings.id }).from(emailSendings).where(and(eq(emailSendings.emailDatabaseId, databaseId), inArray(emailSendings.id, [...sendingIds])))).map(({ id }) => id));
@@ -54,9 +93,9 @@ const subscribedTo = (listId: string): SQL => sql`exists (select 1 from email_su
 /**
  * EM-601, EM-602: the condition over `email_contacts`, before any suppression. Whatever it names that has gone, or is
  * another database's, is refused with its place in the draft: nothing here is ever left out of the condition, since
- * each part that is would make the audience wider (EM-037, EM-603).
+ * each part that is would make the audience wider (EM-037, EM-603). `follows` is asked of every caller for the same reason.
  */
-export async function audienceSql(ctx: AppContext, db: Db, database: EmailDatabaseRow, draft: Pick<SendingDraft, 'stream' | 'listId' | 'audience'>, now: Date): Promise<SQL> {
+export async function audienceSql(ctx: AppContext, db: Db, database: EmailDatabaseRow, draft: Pick<SendingDraft, 'stream' | 'listId' | 'audience'>, { followsId, followsWhat }: Follows, now: Date): Promise<SQL> {
   const { stream, listId, audience } = draft;
   const { limits } = ctx.env;
   const saved = (path: string, segmentId: string) => at(path, () => savedSegmentSql(db, limits, database, segmentId, now));
@@ -76,6 +115,8 @@ export async function audienceSql(ctx: AppContext, db: Db, database: EmailDataba
   if (audience.rules !== undefined) parts.push(segmentSql(await at('audience.rules', () => checkSegment(db, limits, database, audience.rules)), { databaseId: database.id, now }));
   if (audience.tags.length > 0) parts.push(carries(audience.tags));
 
+  if (followsId !== null && followsWhat !== null) parts.push(await leftBySql(db, database.id, followsId, followsWhat));
+
   const { exclude } = audience;
   const out: SQL[] = [];
   for (const [i, id] of exclude.lists.entries()) out.push(subscribedTo(await listNamed(db, database.id, id, `audience.exclude.lists.${i}`)));
@@ -85,6 +126,13 @@ export async function audienceSql(ctx: AppContext, db: Db, database: EmailDataba
     // From the recipients, which outlive the messages (EM-142).
     out.push(sql`exists (select 1 from email_recipients r where r.contact_id = ${emailContacts.id} and r.sending_id = any(${sql.param(await withFollowUps(db, database.id, exclude.sendings))}::text[]))`);
   }
+  if (exclude.imports.length > 0) {
+    const known = new Set((await db.select({ id: emailImports.id }).from(emailImports).where(and(eq(emailImports.emailDatabaseId, database.id), inArray(emailImports.id, exclude.imports)))).map(({ id }) => id));
+    const gone = exclude.imports.findIndex((id) => !known.has(id));
+    if (gone !== -1) throw refused('not_found', `audience.exclude.imports.${gone}`, `The import ${exclude.imports[gone]} does not exist in this email database. Take it out of what is excluded, or choose another one.`);
+    out.push(sql`exists (select 1 from email_consent_records r where r.contact_id = ${emailContacts.id} and r.import_id = any(${sql.param(exclude.imports)}::text[]))`);
+  }
+  if (exclude.domains.length > 0) out.push(sql`split_part(${emailContacts.addressNormalized}, '@', 2) = any(${sql.param(exclude.domains)}::text[])`);
   // A rule may be neither true nor false of somebody (`segment-sql.ts`): it does not hold then, and they are not left out.
   parts.push(...out.map((condition) => sql`not coalesce(${condition}, false)`));
   return sql`(${sql.join(parts, sql` and `)})`;
@@ -136,9 +184,9 @@ async function unprotected(ctx: AppContext, db: Db, database: EmailDatabaseRow, 
  * EM-601, EM-151: how many people a draft, saved or not, would reach now, who is left out and why, and what they read.
  * The one function that computes the number a person confirms.
  */
-export async function countAudience(ctx: AppContext, database: EmailDatabaseRow, draft: SendingDraft): Promise<AudienceCount> {
+export async function countAudience(ctx: AppContext, database: EmailDatabaseRow, draft: SendingDraft, follows: Follows): Promise<AudienceCount> {
   return boundedRead(ctx, async (tx) => {
-    const condition = await audienceSql(ctx, tx, database, draft, new Date(ctx.now()));
+    const condition = await audienceSql(ctx, tx, database, draft, follows, new Date(ctx.now()));
     const editions = await unprotected(ctx, tx, database, draft);
     const refs = [...new Set([...editions.values()].flatMap((all) => [...all]))].flatMap((ref) => (columnOf(ref) ? [{ ref, column: columnOf(ref)! }] : []));
     const { rows } = await tx.execute<{ language: string; refusal: string | null; people: number; empty: number[] }>(sql`
@@ -220,8 +268,10 @@ function editionsOf(version: Pick<EmailContentVersionRow, 'compiled' | 'defaultL
  * reaches them, so that it ends at one place, `test_size`, that has the same meaning for both groups.
  */
 export async function drawAudience(ctx: AppContext, tx: Db, sending: Pick<Sending, 'id'>, now: Date): Promise<number> {
-  // One at a time, by a lock that is in nobody's order.
-  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${sending.id}, 0))`);
+  // One at a time, by a lock that is in nobody's order: of it and of all that follow the same first one, so that the second finds whom the other drew.
+  const [asked] = await tx.select({ databaseId: emailSendings.emailDatabaseId }).from(emailSendings).where(eq(emailSendings.id, sending.id));
+  const first = asked ? (await ancestry(tx, asked.databaseId, sending.id)).at(-1)! : sending.id;
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${first}, 0))`);
   const [row] = await tx.select({ sending: emailSendings, database: emailDatabases }).from(emailSendings).innerJoin(emailDatabases, eq(emailDatabases.id, emailSendings.emailDatabaseId)).where(eq(emailSendings.id, sending.id)).for('key share', { of: emailDatabases });
   if (!row) throw apiError('not_found', 'That sending does not exist.');
   const { database, sending: read } = row;
@@ -230,7 +280,7 @@ export async function drawAudience(ctx: AppContext, tx: Db, sending: Pick<Sendin
   const [content] = contentVersionId === null ? [] : await tx.select({ compiled: emailContentVersions.compiled, defaultLanguage: emailContentVersions.defaultLanguage }).from(emailContentVersions).where(eq(emailContentVersions.id, contentVersionId));
   if (version === null || !content) throw new Error(`The sending ${sending.id} is drawn before its version is frozen.`);
 
-  const condition = await audienceSql(ctx, tx, database, version, now);
+  const condition = await audienceSql(ctx, tx, database, version, read, now);
   const spoken = await tx.execute<{ language: string }>(sql`select distinct language from email_contacts where email_database_id = ${database.id} and language is not null`);
   const editions = editionsOf(content, ['', ...spoken.rows.map(({ language }) => language)]);
   const [byDefault] = editions;

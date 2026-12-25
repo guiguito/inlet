@@ -104,7 +104,7 @@ export async function freezeSending(ctx: AppContext, tx: Db, database: EmailData
   const listIds = [...new Set([...(draft.listId === null ? [] : [draft.listId]), ...audience.exclude.lists, ...[...(audience.rules ? [audience.rules] : []), ...segments.map(({ definition }) => definition)].flatMap(listsIn)])].sort();
   if (listIds.length > 0) await tx.select({ id: emailLists.id }).from(emailLists).where(and(eq(emailLists.emailDatabaseId, database.id), inArray(emailLists.id, listIds))).orderBy(emailLists.id).for('key share');
   // Read again now that nothing of it can go: whatever has gone is refused.
-  await audienceSql(ctx, tx, database, draft, new Date());
+  await audienceSql(ctx, tx, database, draft, sending, new Date());
   const contentVersionId = await freezeContent(ctx, tx, database, freezingOfSending(sending, draft));
   return { version: draft, versionRevision: sending.revision, contentVersionId, stream: draft.stream, listId: draft.listId, segmentIds };
 }
@@ -124,7 +124,7 @@ export async function holdSending(tx: Db, sending: SendingRow, reason: HeldReaso
 /** EM-217, EM-605: whether one of its messages left, or may have. By the contacts it reached too, which outlive its messages (EM-142): an event may have proved it late, of a sending that had failed. */
 export async function hasLeft(db: Db, sendingId: string): Promise<boolean> {
   const { rows } = await db.execute<{ left: boolean }>(sql`
-    select exists (select 1 from email_messages where sending_id = ${sendingId} and (state in ('accepted', 'delivered', 'bounced', 'unknown') or coalesce(accepted_at, delivered_at, bounced_at) is not null or (state = 'sending' and batch_id is not null)))
+    select exists (select 1 from email_messages where sending_id = ${sendingId} and (state in ('accepted', 'delivered', 'bounced', 'unknown') or coalesce(accepted_at, delivered_at, bounced_at, repeated_at) is not null or (state = 'sending' and batch_id is not null)))
       or exists (select 1 from email_recipients where sending_id = ${sendingId}) as left`);
   return rows[0]!.left;
 }

@@ -177,6 +177,11 @@ describe('Release 10 acceptance', () => {
       await h.ctx.db.execute(sql`insert into email_audience (sending_id, contact_id, place) select ${sendingId}, id, 1 from email_contacts where address = 'reader@example.com' and email_database_id = ${id}`);
       await h.ctx.db.execute(sql`update email_sendings set audience_size = 1, staged_place = 1, staged_at = now() where id = ${sendingId}`);
     };
+    const over = async () => {
+      const made = await campaign('sent');
+      await h.ctx.db.execute(sql`update email_sendings set audience_size = 0, started_at = now() where id = ${made.sendingId}`);
+      return made;
+    };
     const working = () => h.ctx.db.execute(sql`update email_connections set state = 'ready', paused_by = null, paused_until = null, state_reasons = '[]'`);
     return [
       // The email database, its settings, the shared routes.
@@ -220,9 +225,9 @@ describe('Release 10 acceptance', () => {
       ['vkca', 'GET /campaigns'], ['-kca', 'POST /campaigns', { name: 'C' }], ['vkca', 'GET /campaigns/{campaignId}'], ['-kca', 'PATCH /campaigns/{campaignId}', { revision: 0, name: 'D' }, { path: campaign }], ['-kca', 'DELETE /campaigns/{campaignId}', undefined, { path: campaign, as: 'a draft' }],
       ['-k-a', 'DELETE /campaigns/{campaignId}', undefined, { path: () => campaign('sent'), as: 'one that was sent' }], ['vkca', 'POST /campaigns/{campaignId}/audience', {}], ['-kca', 'POST /campaigns/{campaignId}/duplicate'], ['-kca', 'POST /campaigns/{campaignId}/archive', {}, { path: () => campaign('sent') }],
       ['vkca', 'POST /sendings/{sendingId}/preflight', {}, { path: campaign }], ['-kca', 'POST /sendings/{sendingId}/test', { to: ['admin@inlet.test'] }, { path: campaign, before: working, as: 'to a member' }], ['--ca', 'POST /sendings/{sendingId}/test', { to: ['stranger@example.com'] }, { path: campaign, before: working, as: 'to a stranger' }],
-      ...([['POST', 'send', 'draft', {}], ['PUT', 'schedule', 'draft', { local: '2030-01-01T09:00', timezone: 'UTC' }], ['PUT', 'schedule', 'scheduled', { local: '2030-01-02T09:00', timezone: 'UTC' }], ['POST', 'update-scheduled', 'scheduled', {}], ['POST', 'confirm', 'held', {}], ['POST', 'resume', 'paused', {}], ['POST', 'release', 'sending', { people: 1 }]] as const).flatMap(([method, act, state, body]): Row[] => {
+      ...([['POST', 'send', 'draft', {}], ['PUT', 'schedule', 'draft', { local: '2030-01-01T09:00', timezone: 'UTC' }], ['PUT', 'schedule', 'scheduled', { local: '2030-01-02T09:00', timezone: 'UTC' }], ['POST', 'update-scheduled', 'scheduled', {}], ['POST', 'confirm', 'held', {}], ['POST', 'resume', 'paused', {}], ['POST', 'release', 'sending', { people: 1 }], ['POST', 'retry-failures', 'sending', {}]] as const).flatMap(([method, act, state, body]): Row[] => {
         const route = `${method} /sendings/{sendingId}/${act}`;
-        const sent = act === 'resume' ? body : { ...body, confirmRecipientCount: 1 };
+        const sent = act === 'resume' ? body : { ...body, confirmRecipientCount: act === 'retry-failures' ? 0 : 1 };
         const ready = async (stream?: string) => {
           const made = await campaign(state, stream);
           if (act === 'release') await waiting(made.sendingId);
@@ -236,7 +241,7 @@ describe('Release 10 acceptance', () => {
         ];
       }),
       ['-kca', 'DELETE /sendings/{sendingId}/schedule', undefined, { path: () => campaign('scheduled') }], ['-kca', 'POST /sendings/{sendingId}/pause', {}, { path: () => campaign('sending') }], ['--ca', 'POST /sendings/{sendingId}/pause', { until: '2030-01-01T09:00:00Z' }, { path: () => campaign('sending'), as: 'with an end' }],
-      ['-kca', 'POST /sendings/{sendingId}/stop', undefined, { path: () => campaign('sending') }], ['-kca', 'POST /sendings/{sendingId}/hold', undefined, { path: () => campaign('sending') }],
+      ['-kca', 'POST /sendings/{sendingId}/stop', undefined, { path: () => campaign('sending') }], ['-kca', 'POST /sendings/{sendingId}/follow-up', { what: 'capped' }, { path: over }], ['-kca', 'POST /sendings/{sendingId}/hold', undefined, { path: () => campaign('sending') }],
       // Reports.
       ['vkca', 'GET /overview'], ['vkca', 'GET /reports/{kind}'], ['vkca', 'GET /reports/{kind}/{sendingId}'], ['vkca', 'GET /reports/{kind}/{sendingId}/hours'], ['vkca', 'GET /reports/{kind}/{sendingId}/time-to-click'], ['vkca', 'GET /history/sendings'], ['vkca', 'GET /history/recipient-domains'],
       // Delivery.
@@ -274,7 +279,7 @@ describe('Release 10 acceptance', () => {
     expect(served.toSorted()).toEqual(own.toSorted());
     expect(served.filter((route) => /newsletter|issue|flow|calendar|\/held|\/events$|replies|welcome/.test(route))).toEqual(['GET /messages/{messageId}/events']);
     // What a sending of Release 11 or 12 would be asked for is no route: a program that tries it is told so.
-    for (const path of ['/newsletters', '/flows', '/calendar', '/held', '/events', '/sendings/x/follow-up', '/replies']) for (const method of ['GET', 'POST'] as const) expect((await admin(method, `${base}${path}`, method === 'POST' ? {} : undefined)).statusCode, `${method} ${path}`).toBe(404);
+    for (const path of ['/newsletters', '/flows', '/calendar', '/held', '/events', '/replies']) for (const method of ['GET', 'POST'] as const) expect((await admin(method, `${base}${path}`, method === 'POST' ? {} : undefined)).statusCode, `${method} ${path}`).toBe(404);
   });
 
   it('answers every route for each role, at each scope, and each credential exactly as 7.2 says', { timeout: 240_000 }, async () => {
@@ -467,7 +472,7 @@ describe('Release 10 acceptance', () => {
     'GET /warmups/{warmupId}': 'get_email_deliverability holds each whole.',
     ...Object.fromEntries(['GET /campaigns', 'POST /campaigns', 'GET /campaigns/{campaignId}', 'PATCH /campaigns/{campaignId}', 'DELETE /campaigns/{campaignId}', 'POST /campaigns/{campaignId}/audience', 'POST /campaigns/{campaignId}/duplicate', 'POST /campaigns/{campaignId}/archive',
       'POST /sendings/{sendingId}/preflight', 'POST /sendings/{sendingId}/test', 'POST /sendings/{sendingId}/send', 'PUT /sendings/{sendingId}/schedule', 'DELETE /sendings/{sendingId}/schedule', 'POST /sendings/{sendingId}/update-scheduled',
-      'POST /sendings/{sendingId}/confirm', 'POST /sendings/{sendingId}/pause', 'POST /sendings/{sendingId}/resume', 'POST /sendings/{sendingId}/release', 'POST /sendings/{sendingId}/hold', 'POST /sendings/{sendingId}/stop'].map((route) => [route, 'Task 16'])),
+      'POST /sendings/{sendingId}/confirm', 'POST /sendings/{sendingId}/pause', 'POST /sendings/{sendingId}/resume', 'POST /sendings/{sendingId}/release', 'POST /sendings/{sendingId}/hold', 'POST /sendings/{sendingId}/follow-up', 'POST /sendings/{sendingId}/retry-failures', 'POST /sendings/{sendingId}/stop'].map((route) => [route, 'Task 16'])),
   };
 
   it('lists the tools of 8.3 that are due and no other, an agent calls each of them, and together they reach every route a key may call (EM-154, FD-021)', async () => {

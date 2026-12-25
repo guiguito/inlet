@@ -8,7 +8,7 @@ import { canonicalJson } from '../../lib/crypto.js';
 import { ApiError, apiError, errors } from '../../lib/errors.js';
 import { emailDatabaseRoleOf, type Principal } from '../access.js';
 import { actorOf } from '../config-databases.js';
-import { at } from './audience.js';
+import { at, type Follows } from './audience.js';
 import { compileForFreezing, stampContent } from './content.js';
 import { lockEmailDatabase } from './databases.js';
 import { sumCounters } from './reports.js';
@@ -67,6 +67,7 @@ const summary = (row: SendingRow) => ({
   startedBy: actorView(row.startedByUserId, row.startedByCredentialId),
   audience: row.audienceSize === null ? null : { size: row.audienceSize, heldOut: row.heldOut, testSize: row.testSize, leftOut: row.leftOut, released: row.releasedPlace },
   followsId: row.followsId,
+  followsWhat: row.followsWhat,
   startedAt: row.startedAt,
   finishedAt: row.finishedAt,
   archivedAt: row.archivedAt,
@@ -236,12 +237,12 @@ export async function freeKey(tx: Db, databaseId: string, name: string): Promise
   return key;
 }
 
-/** A draft of its own with this content. An issue gets the address of its page when it is given one (Task 11). */
-async function copyOf(tx: Db, row: SendingRow, draft: SendingDraft, name: string, by: ReturnType<typeof actorOf>): Promise<SendingRow> {
+/** A draft of its own with this content. An issue gets the address of its page when it is given one (Task 11). That of a follow-up follows too: its audience is nothing without it. */
+export async function copyOf(tx: Db, row: SendingRow, draft: SendingDraft, name: string, by: ReturnType<typeof actorOf>, follows: Follows = row): Promise<SendingRow> {
   const [copy] = await tx
     .insert(emailSendings)
     .values({
-      id: newId(row.kind === 'issue' ? 'emailIssue' : 'emailCampaign'), emailDatabaseId: row.emailDatabaseId, kind: row.kind, newsletterId: row.newsletterId, name, public: draft.public, draft: { ...draft, name },
+      id: newId(row.kind === 'issue' ? 'emailIssue' : 'emailCampaign'), emailDatabaseId: row.emailDatabaseId, kind: row.kind, newsletterId: row.newsletterId, name, public: draft.public, draft: { ...draft, name }, followsId: follows.followsId, followsWhat: follows.followsWhat,
       key: row.key === null ? null : await freeKey(tx, row.emailDatabaseId, name), updatedByUserId: by.userId, updatedByCredentialId: by.credentialId,
     })
     .returning();
@@ -281,6 +282,9 @@ export async function deleteSending(ctx: AppContext, database: EmailDatabaseRow,
       if (!OVER.includes(row.state)) throw stateConflict(row, 'be deleted. Stop it first');
       if (row.finishedAt === null) throw stateConflict(row, 'be deleted until its last messages are canceled. Try again in a moment');
       if ((await emailDatabaseRoleOf(tx, principal, database)) !== 'admin') throw errors.forbidden(`Only an Admin can delete ${wordOf(row) === 'issue' ? 'an issue' : 'a campaign'} that was sent, with its report. Archive it.`);
+      // It alone says whom it reached: without it, another follow-up of the same one would write to them again (EM-218).
+      const [first] = row.followsId === null ? [] : await tx.select({ id: emailSendings.id }).from(emailSendings).where(eq(emailSendings.id, row.followsId));
+      if (first) throw stateConflict(row, 'be deleted while the one it follows is there. Delete that one first, or archive this one');
     }
     await tx.delete(emailSendings).where(eq(emailSendings.id, id));
   });

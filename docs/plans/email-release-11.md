@@ -261,9 +261,9 @@ When its time comes: held if pre-flight fails or the audience grew (`audienceGre
 - Routes `/release` (`{people}` or `{percent}`, or `validation_failed`; always the number it reaches), `/hold`, `/retry-failures`, `/follow-up`.
 - The plan that follows the warm-up: steps from `warmupVolumes` of the sender's domain, one a day.
 
-- [ ] **Red:** "releases 50, 150, 300 and 500 of 1,000, four hours apart, with nobody there" (clock by `vi.useFakeTimers({toFake: ['Date']})`); "three people and a plan of four waves: three waves, each person once"; "two people press Release: one wave"; "a release without a size is refused"; "a person holds the next wave, or releases it now"; "10,000 stop after the first tenth when 3% bounce for good"; "resumed, late news of the earlier ones does not pause it again, and new bounces do"; "with the events cut off it is held after two hours and goes on when a person says so"; "on day 3 of a warm-up its volume leaves and no more, and a receipt still does"; "each way forward writes to nobody twice" (every `followUp` kind, then one of the follow-up); "a plan edited after the second wave applies to the third".
-- [ ] **Green**, **Whole**, **Record**
-- [ ] **Commit** `Waves that release themselves, a guard on each sending, and a way forward for whoever was left`
+- [x] **Red:** "releases 50, 150, 300 and 500 of 1,000, four hours apart, with nobody there" (clock by `vi.useFakeTimers({toFake: ['Date']})`); "three people and a plan of four waves: three waves, each person once"; "two people press Release: one wave"; "a release without a size is refused"; "a person holds the next wave, or releases it now"; "10,000 stop after the first tenth when 3% bounce for good"; "resumed, late news of the earlier ones does not pause it again, and new bounces do"; "with the events cut off it is held after two hours and goes on when a person says so"; "on day 3 of a warm-up its volume leaves and no more, and a receipt still does"; "each way forward writes to nobody twice" (every `followUp` kind, then one of the follow-up); "a plan edited after the second wave applies to the third".
+- [x] **Green**, **Whole**, **Record**
+- [x] **Commit** `Waves that release themselves, a guard on each sending, and a way forward for whoever was left`
 
 ### Task 7: Tests of two versions
 
@@ -522,3 +522,17 @@ Each task appends what the next ones build on.
 - **Any message of kind `issue` or `campaign` needs its row in `email_sendings`**, or it is canceled at the attempt. `stageBulk` writes one, whose waves are all released.
 - **`waitingFor`** gained `sending` (paused or held) and `wave` (not released).
 - **Tests**: `test/setup/campaigns.ts` (`campaigns(h)`: `write`, `act`, `leave`, `byKey`) and `interrupted.ts` (`interrupted`: somebody acts before the nth transaction; `mortal`: the process dies at it). A clock faked with `toFake: ['Date']` works for the runner; staged messages carry PostgreSQL's time, so they leave.
+
+### From task 6
+
+- **`nextWave(db, sending, releasing?)`** (`waves.ts`) is what the plan makes of who is left: number, people, `by_hand` or `by_itself`. `nextWaveAt(tx, sending)` is what to write in `next_wave_at` whenever the plan or the last wave changes. **Task 7**: until there is a winner, both and `releaseWave` go no further than `test_size` (`upTo` of `waveEnd`), and a null means "waits for the choice" as well; after the choice, write `next_wave_at` anew.
+- **`due` of the runner** says whether the next wave leaves now. A new condition of a wave goes there: it is asked twice, the second time holding the sending.
+- **`guard_since`** begins the guard and the news again. Set it for whatever a person has explicitly gone past, and for nothing else.
+- **`handedOver`** sets aside `wait_reason = 'quiet_hours'` (Task 8). The cap skips with `state_reason = 'frequency_cap'` on the message: `capped` reads it there, so those over the cap must be drawn, and skipped at their attempt (Task 8).
+- **`audienceSql` and `countAudience` take `follows`**, the row of the sending or `FOLLOWS_NOBODY`. Any new reader passes the row. `audience.exclude` has `imports` and `domains`: the editor (Task 17) shows them.
+- **A follow-up copies the version**, `test` and `goal` included, and takes the holdout out. **Task 7**: give it the winner's content and no test.
+- **`copyOf` keeps `follows_id` and `follows_what`**, for a duplicate and for "(changes)" too.
+- **Announcing (Task 15)**: the guard pauses in `guard` of the runner, with a `GuardPause` in the columns and in the activity; silence holds in `release`. `sending_retried` is a kind of its own. Slack and `sending.*` can be sourced from these entries.
+- **A restored sending (Task 15)**: a key cannot send again, nor follow up, what is `unknown` with the reason `restored_from_backup` (`assertMayRepeat`).
+- **The interface and MCP always send `wave`** with a release. `news` and `guard` go beside the button, since a release by hand waits for neither.
+- **Tests**: `c.heard(campaign, {bounced, most})` posts the news of what was accepted. The model test plays releases, holds, plans, retries, follow-ups and news.

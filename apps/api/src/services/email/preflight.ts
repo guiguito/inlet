@@ -100,12 +100,12 @@ const LEFT_OUT: Partial<Record<keyof AudienceCount['leftOut'], (n: number) => st
  * decides on the quota and DMARC. One already drawn is given `left`, those who are still to receive it, and is not counted again (EM-604).
  * What the draft names that has gone is a failure to read, not an error.
  */
-export async function preflightSending(ctx: AppContext, database: EmailDatabaseRow, sending: Pick<SendingRow, 'id' | 'key' | 'slug' | 'draft'>, draft: SendingDraft = sending.draft, left?: number): Promise<SendingPreflight> {
+export async function preflightSending(ctx: AppContext, database: EmailDatabaseRow, sending: Pick<SendingRow, 'id' | 'key' | 'slug' | 'draft' | 'followsId' | 'followsWhat'>, draft: SendingDraft = sending.draft, left?: number): Promise<SendingPreflight> {
   let audience: AudienceCount | null = null;
   const findings: Finding[] = [];
   if (left === undefined) {
     try {
-      audience = await countAudience(ctx, database, draft);
+      audience = await countAudience(ctx, database, draft, sending);
     } catch (error) {
       if (!(error instanceof ApiError)) throw error;
       findings.push(...problemsOf(error, 'audience').map(({ message }): Finding => ({ status: 'failure', message })));

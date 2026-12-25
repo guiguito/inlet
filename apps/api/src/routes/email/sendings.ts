@@ -6,6 +6,7 @@ import { CONTENT_CHECKS, HELD_REASONS, languageSchema, localTimeSchema, sendingP
 import type { AppContext } from '../../context.js';
 import { requireEmailDatabase } from '../../services/access.js';
 import { readMarkdown } from '../../services/email/content.js';
+import { FOLLOW_UPS, followUp, retryFailures } from '../../services/email/follow-ups.js';
 import { DELIVERY_CHECKS } from '../../services/email/preflight.js';
 import { confirmHeld, hold, pause, preflightOf, release, resume, schedule, sendNow, stop, unschedule, updateScheduled, versionCounted } from '../../services/email/sending-acts.js';
 import { findSending, type SendingRow } from '../../services/email/sending-states.js';
@@ -41,7 +42,8 @@ const summaryShape = {
   confirmedCount: z.int().nullable(),
   startedBy: actor.describe('Whose act makes it leave.'),
   audience: z.object({ size: z.int(), heldOut: z.int(), testSize: z.int(), leftOut: z.record(z.string(), z.int()), released: z.int().describe('The last place released.') }).nullable().describe('Who was drawn, once it has started.'),
-  followsId: z.string().nullable(),
+  followsId: z.string().nullable().describe('EM-218: the one it follows, from which its audience is taken.'),
+  followsWhat: z.enum(FOLLOW_UPS).nullable(),
   startedAt: z.date().nullable(),
   finishedAt: z.date().nullable(),
   archivedAt: z.date().nullable(),
@@ -228,6 +230,48 @@ export function emailSendingRoutes(ctx: AppContext): FastifyPluginAsyncZod {
       async (request) => {
         const { principal, database } = await access(request);
         return presentSending(ctx, database, await hold(ctx, database, principal, request.params.sendingId));
+      },
+    );
+
+    app.post(
+      `${base}/retry-failures`,
+      {
+        schema: {
+          tags, summary: 'Send the failed messages again',
+          description: `EM-226. ${TO_MANY} While it is in progress or paused; afterwards, follow it up. \`confirmRecipientCount\` is the number of messages that go again: those that failed and, with \`mayReceiveTwice: true\`, those that are \`unknown\`, whose people may then receive it twice. Consent, suppressions and limits are looked at as for a new message.`,
+          params, body: z.object({ mayReceiveTwice: z.boolean().optional(), confirmRecipientCount: confirmedFields.confirmRecipientCount, promotesNothing }),
+          response: {
+            ...answers,
+            200: sendingSchema.extend({
+              retried: z.object({
+                queued: z.int(), contentRemoved: z.int().describe('EM-141: their content is no longer kept, so they cannot be sent again.'),
+                unknown: z.int().describe('Nobody knows whether they left. They were left alone: `mayReceiveTwice` was not given.'), beingRepeated: z.int().describe('EM-224: nobody knows either, and Inlet asks the provider again without sending twice.'),
+              }),
+            }),
+          },
+        },
+      },
+      async (request) => {
+        const { principal, database } = await access(request);
+        const { mayReceiveTwice, ...confirmed } = request.body;
+        const { sending, retried } = await retryFailures(ctx, database, principal, request.params.sendingId, { ...confirmed, unknown: mayReceiveTwice });
+        return { ...(await presentSending(ctx, database, sending)), retried };
+      },
+    );
+
+    app.post(
+      `${base}/follow-up`,
+      {
+        schema: {
+          tags, summary: 'Write to whoever it left',
+          description: 'EM-218. Creator or Admin. Once it is over: a draft with the same content, linked to it, for `capped`, those over the frequency cap; `joined_since`, those who joined the list since; `not_released`, those it was stopped before; or `not_received`, those whose message failed or is `unknown`, the last with `mayReceiveTwice: true`. Nobody that it or another of its follow-ups was for is among them. It is checked, counted and sent as any other. `excludeCause` leaves out the imports and the domains that the guard named (EM-263).',
+          params, body: z.object({ what: z.enum(FOLLOW_UPS), mayReceiveTwice: z.boolean().optional(), excludeCause: z.boolean().optional() }), response: { 201: sendingSchema, ...errorsFor(400, 401, 403, 404, 409, 503) },
+        },
+      },
+      async (request, reply) => {
+        const { principal, database } = await access(request);
+        const { what, ...input } = request.body;
+        return reply.code(201).send(await presentSending(ctx, database, await followUp(ctx, database, principal, request.params.sendingId, what, input)));
       },
     );
 

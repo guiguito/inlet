@@ -847,10 +847,10 @@ nothing leaves. A key does none of these while key sending is off: a person does
 | `draft` | Being written | Send, schedule |
 | `scheduled` | It leaves at its time, as it was when you scheduled it | Move, update, unschedule |
 | `held` | It waits for you, and `held` says why | Confirm, schedule again or unschedule while nothing has left, stop |
-| `sending` | It has started | Pause, stop |
-| `paused` | No message leaves | Resume, stop |
-| `sent` | Nothing is left to send, and at least one message was accepted | Duplicate, archive |
-| `stopped` | It was ended early, and what had not left is `canceled`; or nothing was accepted and some messages are `unknown` | Duplicate, archive |
+| `sending` | It has started; between two waves too | Release or hold a wave, send again what failed, pause, stop |
+| `paused` | No message leaves: you paused it, or the guard did | Resume, send again what failed, stop |
+| `sent` | Nothing is left to send, and at least one message was accepted | Follow up, duplicate, archive |
+| `stopped` | It was ended early, and what had not left is `canceled`; or nothing was accepted and some messages are `unknown` | Follow up, duplicate, archive |
 | `failed` | No message was accepted | Back to a draft, duplicate |
 
 **What is scheduled does not change while you type.** The campaign says `changesNotInVersion`, and `updateAvailable` when its brand or its sender changed. `update-scheduled` puts what is
@@ -867,7 +867,41 @@ larger (`audience_grew`). `held.details` has the checks, or both numbers. Confir
 
 **A holdout** (`holdoutPercent`, 1 to 50) keeps back a share of the audience, drawn at random, who receive nothing.
 
-Tests of two versions, goals and plans of several waves can be written and not sent yet. More than 2,000 people begin with a first tenth, which cannot be released yet either: send with `skipFirstTenth: true`.
+Tests of two versions and goals can be written and not sent yet.
+
+### Waves
+
+A campaign leaves at once, or in waves, by its `plan`:
+
+```bash
+# 5%, 15%, 30%, then everyone left, each four hours after the one before was handed over
+curl -s -X PATCH "$API/campaigns/cmp_…" -H "$AUTH" -H "$JSON" \
+  -d '{"revision": 3, "plan": {"steps": [{"percent": 5}, {"percent": 15}, {"percent": 30}, {"rest": true}], "release": "by_itself", "everyMinutes": 240}}'
+# the next wave now, of the size you say
+curl -s -X POST "$API/sendings/cmp_…/release" -H "$AUTH" -H "$JSON" -d '{"percent": 15, "wave": 2, "confirmRecipientCount": 180}'
+```
+
+- **A step** is a `percent` of everybody it was drawn for, or a number of `people`. `release` is `by_itself` or `by_hand`, for the plan or for one step. A first step by hand waits for you too: nothing leaves when you press Send.
+- **Sent at once, more than 2,000 people begin with a tenth**, 500 at least, and the rest follows 30 minutes after the last of them was attempted. `skipFirstTenth: true` sends to everybody.
+- **`{"warmup": true}` follows the [warm-up](#warming-up-a-domain) of the domain**: each day a wave of what is left of its volume. Where none runs, it leaves at once.
+- **A wave leaves by itself only when the guard found nothing and at least 80% of the messages accepted so far were reported delivered or bounced.** When they were not two hours after the last one was attempted, the campaign is held: "No news of 412 of 500 messages. Check that events arrive." Confirm it to go on all the same.
+- **You may release it now, or hold it** (`/hold`), which stops nothing that was released. A wave you release waits for no news: look at `guard` and `news` first.
+- **Edit the plan at any time**: wave 3 takes step 3 of the plan as it is when it leaves.
+
+### The guard
+
+It watches each campaign, and pauses it when at least 10 messages and more than 2% of those accepted bounced for good, or at least 5 and more than 0.1% of those delivered were reported as spam. The limits are those of the email database, or the campaign's own `guard`, which may only be
+stricter. `paused.figures` says which was passed, by how much, and names up to three domains and three imports whose own share passes the limit.
+
+Then **resume** it, and the guard judges only what is accepted from then on; **stop** it; or stop it and write to those it had not reached, without those sources: `/follow-up` with `{"what": "not_released", "excludeCause": true}`. `audience.exclude` takes `imports` and `domains` in any campaign.
+
+### Whoever it left
+
+**While it is under way or paused**, `/retry-failures` sends its `failed` messages again, once the cause is gone. Give the number of messages. One whose content is no longer kept cannot be sent again, and the answer counts it. Those that are `unknown` go again only with
+`mayReceiveTwice: true`: their people may receive it twice.
+
+**Once it is over** it is never started again. `/follow-up` writes a draft with the same content for those over the frequency cap (`capped`), those who joined the list since (`joined_since`), those it was stopped before (`not_released`) or those whose message failed or is unknown (`not_received`). You
+check, count and send it as any other. Two follow-ups of one campaign never write to the same person. What a follow-up left is reached by following it up. One that was sent cannot be deleted before the campaign it follows: archive it.
 
 ## Connections, streams and senders
 

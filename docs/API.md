@@ -3200,6 +3200,10 @@ POST   …/sendings/{sendingId}/confirm          {confirmRecipientCount}: a held
 POST   …/sendings/{sendingId}/pause            {until?}
 POST   …/sendings/{sendingId}/resume           {}
 POST   …/sendings/{sendingId}/stop
+POST   …/sendings/{sendingId}/release          {people | percent, confirmRecipientCount, wave?}: the next wave now
+POST   …/sendings/{sendingId}/hold             the next wave waits for a person
+POST   …/sendings/{sendingId}/retry-failures   {confirmRecipientCount, mayReceiveTwice?} → the campaign, with retried: {queued, contentRemoved, unknown, beingRepeated}
+POST   …/sendings/{sendingId}/follow-up        {what: "capped" | "joined_since" | "not_released" | "not_received", mayReceiveTwice?, excludeCause?} → 201 a draft
 ```
 
 A `sendingId` is the ID of a campaign. Every act answers the campaign as it now is. A draft has `name`, `content`, `test`, `stream`
@@ -3213,8 +3217,13 @@ key does it only while key sending is on (`403 key_sending_disabled`). One on th
 `403 insufficient_scope`.
 
 **`409 sending_state_conflict` names the state** when the act is not of it, such as sending one twice. A save to one that has started takes `plan`, `guard` and
-`pausedUntil`, and is refused with each other field in `details`. A test, a goal and a plan of several waves are saved, and refused
-with `validation_failed` when the campaign is sent: they cannot be followed yet. Nor can the first tenth of more than 2,000 people: send with `skipFirstTenth`.
+`pausedUntil`, and is refused with each other field in `details`. A test and a goal are saved, and refused
+with `validation_failed` when the campaign is sent: they cannot be followed yet.
+
+**A plan** is `{steps, release, everyMinutes}`, whose steps are `{percent}`, `{people}` and last `{rest: true}`, each with a `release` of its own when it has one; or `{warmup: true}`.
+Once people are drawn, the campaign has `waves` with their figures, `nextWave` (`number`, `people`, `release`, `at`), `guard`, what the guard sees beside its limits, and `news`, of how many of the messages accepted nothing was heard.
+Always send `wave`, the `nextWave.number` you read, with a release: when somebody released it first, yours is `409 sending_state_conflict` and not the wave after it. `held.reason` `events_missing` has `accepted` and `silent` in its `details`; `paused.figures` has what the
+guard found. A plan that follows by itself is not a promise of a time: `nextWave.at` passes while too little was heard.
 
 ### Public pages and tracked links
 
