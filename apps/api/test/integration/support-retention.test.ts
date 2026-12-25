@@ -262,7 +262,7 @@ describe('retention and exports of support', () => {
       expect((await withKey(h.app, s.secretKey, 'POST', `${s.base}/export`, {})).statusCode).toBe(200);
       expect((await withKey(h.app, s.key, 'POST', `${s.base}/export`, {})).statusCode).toBe(403);
       expect((await h.ctx.db.select().from(supportActivity)).filter(({ kind }) => kind === 'conversations_exported')).toHaveLength(4);
-      for (const body of [{ sate: 'solved' }, { cursor: 'x' }, { cursor: Buffer.from('["0000","x"]').toString('base64url') }, { cursor: Buffer.from('["2026-01-01 00:00:00+00","x"]').toString('base64url') }, { limit: 101 }]) expect((await page(body)).statusCode, JSON.stringify(body)).toBe(400);
+      for (const body of [{ sate: 'solved' }, { cursor: 'x' }, { cursor: Buffer.from('["0000","x"]').toString('base64url') }, { cursor: Buffer.from('["2026-01-01 00:00:00+00","x"]').toString('base64url') }, { cursor: Buffer.from('["2026-01-01 00:00:00+00:00:01","0"]').toString('base64url') }, { limit: 101 }]) expect((await page(body)).statusCode, JSON.stringify(body)).toBe(400);
     });
 
     it('loses nothing that is merged between two pages', async () => {
@@ -277,9 +277,12 @@ describe('retention and exports of support', () => {
 
     it('ends a page early when its conversations are long', async () => {
       for (const text of ['One', 'Two']) await open(text);
-      await h.ctx.db.execute(sql`insert into support_entries (id, conversation_id, support_database_id, position, kind, text, markdown) select 'ent_l' || i, (select id from support_conversations where number = 1), ${s.databaseId}, i + 1, 'note', 'n', 'n' from generate_series(1, 600) i`);
-      await h.ctx.db.execute(sql`update support_conversations set last_position = 601 where number = 1`);
-      expect((await pages({})).map(({ conversations }) => conversations.map(({ entries }) => entries.length))).toEqual([[601], [1]]);
+      await h.ctx.db.execute(sql`insert into support_entries (id, conversation_id, support_database_id, position, kind, text, markdown) select 'ent_l' || i, (select id from support_conversations where number = 1), ${s.databaseId}, i + 1, 'note', repeat('n', 10000), 'n' from generate_series(1, 21) i`);
+      await h.ctx.db.execute(sql`update support_conversations set last_position = 22 where number = 1`);
+      const all = await pages({});
+      expect(all.map(({ conversations }) => conversations.map(({ entries }) => entries.length))).toEqual([[22], [1]]);
+      // An answer cut short still says how to go on.
+      expect(Object.keys(all[0]!)[0]).toBe('nextCursor');
     });
   });
 

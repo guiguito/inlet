@@ -286,6 +286,12 @@ describe('reading the inbox', () => {
       expect((await read(String(number))).id).toBe(id);
       for (const none of ['cnv_none', '999', '99999999999999999999']) expect(errorCode(await ana.call('GET', `/conversations/${none}`)), none).toBe('conversation_not_found');
       expect((await read(id, ana.call, '?before=99999999999')).entries).toHaveLength(200);
+      // Fewer, for who cannot read them all at once: the same entries, page after page.
+      const few = await read(id, ana.call, '?limit=30');
+      expect([few.entries.length, few.entries.at(-1)!.position, few.before]).toEqual([30, 250, 221]);
+      const next = await read(id, ana.call, `?limit=30&before=${few.before}`);
+      expect([next.entries.length, next.entries.at(-1)!.position, next.before]).toEqual([30, 220, 191]);
+      for (const limit of ['0', '201', 'x']) expect((await ana.call('GET', `/conversations/${id}?limit=${limit}`)).statusCode, limit).toBe(400);
     });
 
     it('shows the team a reply on its way with the instant it leaves, and then that it left', async () => {

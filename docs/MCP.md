@@ -481,8 +481,8 @@ not close Email: any secret key may send a transactional message to one person a
 | `list_support_databases`, `get_support_database` | The support databases of a project; one of them with its settings in force and the bounds of its retention. |
 | `list_conversations` | A view, `to_answer` when left out, the longest wait first: `unassigned`, `waiting`, `snoozed`, `solved`, `filtered` or `all`. Narrowed by tag, assignee, priority, state, language, application version and date of creation. `counts` are of the whole views. |
 | `search_conversations` | Words of messages, replies, notes and subjects; a whole address or user ID, the beginning of a name, a number. `in: "filtered"` looks there and nowhere else, and an empty answer says where it did not look. |
-| `get_conversation` | By its ID or its number: what is known of the person, the latest 200 entries (`before` for earlier ones), and the proposed reply. The `position` of the last entry is what the tools that answer take as `lastSeen`. |
-| `export_conversations` | Whole conversations with their entries, a page at a time. With `person`, what is held of one person, to answer them when they ask. The activity log says that it was exported. |
+| `get_conversation` | By its ID or its number: what is known of the person, the proposed reply, and the latest entries: 30 unless `limit` (1 to 200) says otherwise, and fewer when they are long, one at least. `before` not null means that there are earlier ones. `lastSeen` is what the tools that answer take. |
+| `export_conversations` | Whole conversations with their entries, a page at a time. Nothing is left out, so one conversation alone can be very large: to read, use `get_conversation`. With `person`, what is held of one person, to answer them when they ask. The activity log says that it was exported. |
 | `list_support_tags`, `list_saved_replies`, `list_support_blocks` | The tags with how many conversations have each; the texts the team answers with; who is blocked. |
 | `list_support_activity` | What members, keys and Inlet did, newest first. It names nobody who writes. |
 
@@ -492,7 +492,7 @@ not close Email: any secret key may send a transactional message to one person a
 | --- | --- |
 | `create_support_database`, `update_support_database` | One per product. Rename it, change its language, automatic solving, retention and whether user tokens are required, turn key replies off. The public name and the name on key replies are a signed-in Admin's (`insufficient_scope`). |
 | `update_conversation`, `update_conversations` | State, assignee, tags and snooze, of one or of up to 200; for one, the priority too, and the subject with key replies on. |
-| `filter_conversation` | Mark one as spam, or bring it back. What is filtered is deleted after 30 days. |
+| `filter_conversation` | Mark one as spam, or bring it back. It is deleted for good 30 days after it was first filtered. |
 | `add_conversation_note` | For the team. The person never sees it. |
 | `propose_reply`, `discard_proposed_reply` | One proposal to a conversation, with a `reason` for the team; a later one replaces it. |
 | `save_saved_reply`, `delete_saved_reply`, `save_support_tag` | Create or change them. |
@@ -514,7 +514,16 @@ not close Email: any secret key may send a transactional message to one person a
 | `delete_conversation` | Its number as `confirm`. For a person who asks to be forgotten, use `preview_erasure`. |
 | `delete_support_tag` | Its exact name as `confirm`. |
 
-Each answers `confirmation_mismatch` otherwise. `delete_saved_reply` is annotated destructive too, and asks for no confirmation.
+Each answers `confirmation_mismatch` otherwise. These are annotated destructive too, and ask for no
+confirmation: `update_support_database` (a shorter retention deletes conversations for good),
+`filter_conversation` and `update_conversations` (what is spam is deleted after 30 days),
+`propose_reply`, `discard_proposed_reply` and `save_saved_reply` (they may replace or throw away
+somebody's text), `delete_saved_reply` and `unblock_support_sender`.
+
+**Long answers.** The people who write decide how long a message is. An answer that shows
+conversations, tags, saved replies or blocks ends at about 30,000 characters, says what it left
+out, and begins with what is needed to go on (`nextCursor`, `before`, `lastSeen`). One item is
+always whole. An export is the exception.
 
 **Without a tool**, on the HTTP API alone: obtaining a user token and adding a message on a person's
 behalf, which act as that person, and uploading an image. For a signed-in member alone: merging,

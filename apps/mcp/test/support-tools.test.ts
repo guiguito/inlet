@@ -46,7 +46,8 @@ async function connect(project: Project = { support: [{ id: 'sup_1' }] }) {
     if (method === 'GET' && path === '/v1/projects/prj_1/support-databases') return Response.json(project.support ?? []);
     if (method === 'GET' && path === '/v1/projects/prj_1/email-databases') return Response.json(project.email ?? []);
     if (method === 'GET' && /\/conversations\/(cnv_\d|7)(\?|$)/.test(path)) return Response.json(conversation);
-    if (path.endsWith('/conversations/search')) return Response.json({ conversations: [conversation], nextCursor: null });
+    if (method === 'GET' && path.endsWith('/blocks')) return Response.json([]);
+    if (/\/conversations(\/search|\?.*)$/.test(path)) return Response.json({ conversations: [conversation], nextCursor: null });
     if (path.endsWith('/tags') && method === 'GET') return Response.json({ tags: [{ id: 'tag_1', name: 'Billing' }] });
     return Response.json({ ok: true });
   };
@@ -83,8 +84,11 @@ describe('the list (SU-154)', () => {
     expect(tools.map(({ name }) => name).toSorted()).toEqual(ALL);
     expect([...SUPPORT_TOOL_NAMES].toSorted()).toEqual(ALL);
     for (const { name, annotations } of tools) expect([name, annotations?.readOnlyHint]).toEqual([name, READING.includes(name)]);
-    for (const { name, annotations } of tools.filter((tool) => DESTRUCTIVE.includes(tool.name))) expect([name, annotations?.destructiveHint]).toEqual([name, true]);
-    for (const { name, annotations } of tools.filter((tool) => SENDING.includes(tool.name))) expect([name, annotations?.openWorldHint]).toEqual([name, true]);
+    const having = (hint: 'destructiveHint' | 'openWorldHint') => tools.filter(({ annotations }) => annotations?.[hint]).map(({ name }) => name).toSorted();
+    // What is lost for good: a text that is replaced or thrown away, conversations by a shorter retention or 30 days after they are filtered, a block whose person was erased.
+    expect(having('destructiveHint')).toEqual([...DESTRUCTIVE, 'update_support_database', 'update_conversations', 'filter_conversation', 'propose_reply', 'discard_proposed_reply', 'save_saved_reply', 'delete_saved_reply', 'unblock_support_sender'].toSorted());
+    // What the person reads: a reply, a subject, the state.
+    expect(having('openWorldHint')).toEqual([...SENDING, 'update_conversation', 'update_conversations'].toSorted());
   });
 
   it('shows two and no prompt until the project has a support database, whatever it has of Email, and reads the projects once', async () => {
@@ -131,8 +135,8 @@ describe('data and instructions (SU-153)', () => {
   const B = '/v1/support-databases/sup_1';
   const page = () => Response.json({ conversations: [conversation], counts: {}, nextCursor: null });
   const reading: [string, Record<string, unknown>, string][] = [
-    ['get_conversation', { conversationId: 'cnv_1' }, `GET ${B}/conversations/cnv_1`],
-    ['list_conversations', {}, `GET ${B}/conversations`],
+    ['get_conversation', { conversationId: 'cnv_1' }, `GET ${B}/conversations/cnv_1?limit=30`],
+    ['list_conversations', {}, `GET ${B}/conversations?limit=20`],
     ['search_conversations', { query: 'x' }, `POST ${B}/conversations/search`],
     ['export_conversations', {}, `POST ${B}/export`],
     ['export_conversations', { person: { kind: 'user', id: 'u-1' } }, `POST ${B}/export/person`],
@@ -162,6 +166,7 @@ describe('data and instructions (SU-153)', () => {
     ['list_support_blocks', {}],
     ['list_support_activity', {}],
     ['list_support_tags', {}],
+    ['save_support_tag', { name: 'x' }],
   ])('%s: the mark stands before what may quote a person', async (name, args) => {
     const { call } = await connect();
     expect((await call(name, args)).parts[0]).toMatch(MARK);
@@ -174,12 +179,92 @@ describe('data and instructions (SU-153)', () => {
     expect(parts[0]).toContain('code: conversation_changed (HTTP 409)');
     expect(parts[0]).not.toContain('END OF DATA');
     expect(parts[1]).toMatch(MARK);
-    expect(JSON.parse(parts[2]!)).toEqual({ ...changed.error.details, requester });
-    expect(calls.at(-1)?.path).toBe(`${B}/conversations/cnv_2`);
+    expect(JSON.parse(parts[2]!)).toEqual({ ...changed.error.details, requester, lastSeen: 9 });
+    expect(calls.at(-1)?.path).toBe(`${B}/conversations/cnv_2?limit=1`);
+  });
+
+  describe('what a stranger writes at length', () => {
+    const LONG = 'x'.repeat(10_000);
+    const MAX = 45_000;
+    const entry = (position: number, text = LONG) => ({ id: `ent_${position}`, position, kind: 'message', author: { kind: 'person' }, text, attachments: [] });
+    const of = (count: number, before: number | null = null) => ({ ...conversation, proposal: null, entries: Array.from({ length: count }, (_, i) => entry(i + 11)), before });
+    const read = async (value: unknown, args: Record<string, unknown> = {}) => {
+      const { call } = await connect({ support: [{}], answers: { [`GET ${B}/conversations/cnv_1?limit=30${args.before ? `&before=${String(args.before)}` : ''}`]: () => Response.json(value) } });
+      return (await call('get_conversation', { conversationId: 'cnv_1', ...args })).parts;
+    };
+
+    it('leaves the latest entries of a conversation whole, says what was left out before them, and puts how to go on first', async () => {
+      const [mark, text] = await read(of(30));
+      expect(text!.length).toBeLessThan(MAX);
+      const answer = JSON.parse(text!);
+      const positions = answer.entries.map((one: { position: number }) => one.position);
+      expect(positions).toEqual([39, 40].slice(-positions.length));
+      expect(answer.entries.at(-1).text).toBe(LONG);
+      expect(answer).toMatchObject({ lastSeen: 40, before: positions[0] });
+      expect(Object.keys(answer).slice(0, 4)).toEqual(['id', 'number', 'lastSeen', 'before']);
+      expect(Object.keys(answer).at(-1)).toBe('entries');
+      expect(mark).toContain(`before: ${positions[0]}`);
+      expect(mark).toMatch(MARK);
+    });
+
+    it('always gives one entry whole, however long, and the `before` of the API when nothing was cut', async () => {
+      const long = await read({ ...of(0), entries: [entry(1), entry(2, 'x'.repeat(100_000))] });
+      expect(JSON.parse(long[1]!)).toMatchObject({ before: 2, entries: [{ text: 'x'.repeat(100_000) }] });
+      const short = await read({ ...of(0, 5), entries: [entry(5, 'a'), entry(6, 'b')] }, { before: 7 });
+      expect(short[0]).toContain('before: 5');
+      expect(JSON.parse(short[1]!)).toMatchObject({ before: 5, entries: [{}, {}] });
+      // Of an earlier page, the last position is not the last one there is.
+      expect(JSON.parse(short[1]!)).not.toHaveProperty('lastSeen');
+      expect((await read(of(1)))[0]).not.toContain('before:');
+    });
+
+    it('bounds what was written since, in a refusal', async () => {
+      const details = { conversationId: 'cnv_2', entries: Array.from({ length: 50 }, (_, i) => entry(i + 1)) };
+      const { call } = await connect({ support: [{}], answers: { [`POST ${B}/conversations/cnv_1/replies`]: () => Response.json({ error: { ...changed.error, details } }, { status: 409 }) } });
+      const { parts } = await call('reply_to_conversation', { conversationId: 'cnv_1', markdown: 'x', lastSeen: 1 });
+      expect(parts[2]!.length).toBeLessThan(MAX);
+      const since = JSON.parse(parts[2]!);
+      expect(since).toMatchObject({ conversationId: 'cnv_2', lastSeen: 50 });
+      expect(parts[0]).toContain('get_conversation');
+      expect(parts[0]).toContain(`before: ${since.entries[0].position}`);
+    });
+
+    it('asks for fewer conversations when a page would be too long, so that the cursor goes on after the last shown', async () => {
+      const row = { id: 'cnv_1', subject: 'x'.repeat(3_000) };
+      const some = (count: number) => () => Response.json({ conversations: Array(count).fill(row), counts: { all: 90 }, nextCursor: `after-${count}` });
+      const answers = { [`GET ${B}/conversations?limit=20`]: some(20), ...Object.fromEntries(Array.from({ length: 19 }, (_, i) => [`GET ${B}/conversations?limit=${i + 1}`, some(i + 1)])) };
+      const { call } = await connect({ support: [{}], answers });
+      const { parts } = await call('list_conversations');
+      expect(parts[1]!.length).toBeLessThan(MAX);
+      const answer = JSON.parse(parts[1]!);
+      expect(answer.conversations.length).toBeGreaterThan(1);
+      expect(answer.nextCursor).toBe(`after-${answer.conversations.length}`);
+      expect(Object.keys(answer)[0]).toBe('nextCursor');
+      expect(parts[0]).toContain('nextCursor');
+    });
+
+    it.each([
+      ['list_support_blocks', 'blocks', (all: unknown[]) => all],
+      ['list_support_tags', 'tags', (all: unknown[]) => ({ tags: all })],
+      ['list_saved_replies', 'saved-replies', (all: unknown[]) => ({ savedReplies: all })],
+    ])('%s: a page at a time, each item once', async (name, path, shape) => {
+      const all = Array.from({ length: 50 }, (_, i) => ({ id: `x_${i}`, note: 'x'.repeat(3_000) }));
+      const { call } = await connect({ support: [{}], answers: { [`GET ${B}/${path}`]: () => Response.json(shape(all)) } });
+      const ids: string[] = [];
+      for (let cursor: string | null | undefined; cursor !== null; ) {
+        const { text, parts } = await call(name, cursor === undefined ? {} : { cursor });
+        expect(text.length).toBeLessThan(MAX);
+        const { nextCursor, total, ...rest } = JSON.parse(parts.at(-1)!);
+        expect(total).toBe(50);
+        ids.push(...(Object.values(rest)[0] as { id: string }[]).map(({ id }) => id));
+        cursor = nextCursor as string | null;
+      }
+      expect(ids).toEqual(all.map(({ id }) => id));
+    });
   });
 
   it('says that a reply was refused even when the conversation is gone by then', async () => {
-    const answers = { [`POST ${B}/conversations/cnv_1/replies`]: () => Response.json(changed, { status: 409 }), [`GET ${B}/conversations/cnv_2`]: () => new Response('{"error":{"code":"conversation_not_found","message":"gone"}}', { status: 404 }) };
+    const answers = { [`POST ${B}/conversations/cnv_1/replies`]: () => Response.json(changed, { status: 409 }), [`GET ${B}/conversations/cnv_2?limit=1`]: () => new Response('{"error":{"code":"conversation_not_found","message":"gone"}}', { status: 404 }) };
     const { call } = await connect({ support: [{ id: 'sup_1' }], answers });
     const { parts } = await call('reply_to_conversation', { conversationId: 'cnv_1', markdown: 'x', lastSeen: 1 });
     expect(parts[0]).toContain('conversation_changed');
@@ -208,8 +293,8 @@ describe('the requests', () => {
   const conversationId = 'cnv_1';
   const cases: [string, Record<string, unknown>, Call][] = [
     ['list_conversations', { view: 'unassigned', tag: 'Billing', limit: 5 }, { method: 'GET', path: `${B}/conversations?view=unassigned&tag=Billing&limit=5` }],
-    ['search_conversations', { query: 'zoe@example.com', in: 'filtered' }, { method: 'POST', path: `${B}/conversations/search`, body: { query: 'zoe@example.com', in: 'filtered' } }],
-    ['get_conversation', { conversationId, before: 201 }, { method: 'GET', path: `${C}?before=201` }],
+    ['search_conversations', { query: 'zoe@example.com', in: 'filtered' }, { method: 'POST', path: `${B}/conversations/search`, body: { query: 'zoe@example.com', in: 'filtered', limit: 20 } }],
+    ['get_conversation', { conversationId, before: 201 }, { method: 'GET', path: `${C}?limit=30&before=201` }],
     ['list_support_activity', { cursor: '9' }, { method: 'GET', path: `${B}/activity?cursor=9` }],
     ['export_conversations', { view: 'solved', cursor: 'abc', limit: 10 }, { method: 'POST', path: `${B}/export`, body: { view: 'solved', cursor: 'abc', limit: 10 } }],
     ['export_conversations', { person: { kind: 'address', id: 'a@b.co' } }, { method: 'POST', path: `${B}/export/person`, body: { kind: 'address', id: 'a@b.co' } }],

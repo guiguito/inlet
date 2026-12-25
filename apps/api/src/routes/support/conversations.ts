@@ -17,7 +17,7 @@ import { addOnBehalf, openOnBehalf } from '../../services/support/behalf.js';
 import { attributesSchema, oneLine } from '../../services/support/client.js';
 import { BULK_MAX, changeConversation, changeMany } from '../../services/support/changes.js';
 import { exportConversations, exportConversationsPage, exportPerson } from '../../services/support/exports.js';
-import { listConversations, markReadByMember, readConversation, searchConversations } from '../../services/support/inbox.js';
+import { ENTRIES_MAX, listConversations, markReadByMember, readConversation, searchConversations } from '../../services/support/inbox.js';
 import { mergeConversation } from '../../services/support/merge.js';
 import { absent, present } from '../../services/support/presence.js';
 import { discardProposal, propose, readProposal, sendProposal } from '../../services/support/proposals.js';
@@ -133,7 +133,7 @@ const conversationViewSchema = conversationRowSchema.extend({
   latestContext: z.record(z.string(), z.unknown()).nullable(),
   attributes: z.record(z.string(), z.unknown()).describe('As the application sent them: claimed.'),
   requester: requesterSchema.extend({ deviceId: z.string().nullable().describe('What a block of kind `device` takes.'), installationId: z.string().nullable(), sessionId: z.string().nullable() }),
-  entries: z.array(entryViewSchema).describe('The latest 200, or the 200 before `before`, in their order.'),
+  entries: z.array(entryViewSchema).describe('The latest, or those before `before`, in their order: 200, or `limit`.'),
   before: z.int().nullable().describe('Pass it as `before` to read the entries before these. Null when there are none.'),
   readTo: z.int().nullable().describe('SU-112: the last position the reader marked as read. Null for an API key.'),
   proposal: proposalSchema.nullable().describe('SU-152: a reply that waits for a member to send it.'),
@@ -172,7 +172,7 @@ const exportQuery = listQuery
   .omit({ view: true, cursor: true, limit: true })
   .extend({ view: z.enum(SUPPORT_VIEWS).exclude(['mine', 'mentions']).default('all').describe('SU-110. `all` is the whole inbox, and `filtered` what is not in it.'), format: z.enum(['csv', 'json']).default('csv') })
   .strict();
-const exportPageBody = exportQuery.omit({ format: true }).extend({ cursor: pageCursor, limit: z.int().min(1).max(100).default(20).describe('A page also ends once its conversations hold 500 entries.') });
+const exportPageBody = exportQuery.omit({ format: true }).extend({ cursor: pageCursor, limit: z.int().min(1).max(100).default(20).describe('A page also ends before the conversation that would take it past 200,000 characters. It holds one at least, however long.') });
 const personBodySchema = z.strictObject({
   kind: z.enum(['user', 'installation', 'address']).describe('What `id` is, as for an erasure.'),
   id: z.string().min(1).max(1_000).describe('The user ID or the installation ID as the application sent it, or the address in any letter case.'),
@@ -394,7 +394,7 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
           summary: 'Read a conversation',
           description: 'SU-100, SU-016. Viewer or above. By its ID or its number. One that was merged leads to the conversation it is in now, and `mergedFrom` says which was asked for. Reading marks nothing as read.',
           params: conversationParams,
-          querystring: z.object({ before: z.coerce.number().int().min(0).optional().describe('The `before` of the last answer.') }),
+          querystring: z.object({ before: z.coerce.number().int().min(0).optional().describe('The `before` of the last answer.'), limit: z.coerce.number().int().min(1).max(ENTRIES_MAX).default(ENTRIES_MAX).describe('How many entries.') }),
           response: { 200: conversationViewSchema, ...errorsFor(400, 401, 403, 404) },
         },
       },
@@ -951,7 +951,7 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
             'SU-141. Viewer or above. The conversations of the JSON export with their entries, a page at a time, for MCP and for programs that follow `nextCursor`. A `POST` that changes nothing. One that is merged between two pages is given again as the conversation it is in now: keep the later. The activity log says once that it was exported.',
           params: databaseIdParam,
           body: exportPageBody,
-          response: { 200: z.object({ conversations: z.array(z.unknown()).describe('As in the JSON file.'), nextCursor: z.string().nullable() }), ...errorsFor(400, 401, 403, 404) },
+          response: { 200: z.object({ nextCursor: z.string().nullable(), conversations: z.array(z.unknown()).describe('As in the JSON file.') }), ...errorsFor(400, 401, 403, 404) },
         },
       },
       async (request, reply) => {

@@ -164,13 +164,13 @@ export async function* exportConversations(ctx: AppContext, { database }: Suppor
   yield* jsonText({ supportDatabaseId: databaseId, exportedAt: new Date() }, { conversations: conversations() });
 }
 
-/** What an agent reads at once: a conversation may hold two thousand entries. */
-const PAGE_ENTRIES = 500;
+/** In characters of JSON. The people who write decide how long a conversation is. */
+const PAGE_LENGTH = 200_000;
 
 /**
  * The conversations of the JSON export, a page at a time, for MCP and for programs that follow a cursor. It holds when the
  * export began, so that one merged between two pages is written as in the file, and the last number listed. A page ends before
- * its limit once it holds many entries, and always holds one conversation.
+ * its limit once it is long, and always holds one conversation.
  *
  * ponytail: the first conversation of the next page is read here too, to know that there is one.
  */
@@ -178,18 +178,21 @@ export async function exportConversationsPage(ctx: AppContext, { database }: Sup
   const [began, last] = readCursor(page.cursor, 2) ?? [null, '0'];
   if ((page.cursor !== undefined && began === null) || !/^\d{1,9}$/.test(last!)) throw badCursor();
   const since = began === null ? mergingSince() : new Date(began!);
+  // PostgreSQL takes an offset with seconds, which a cursor may hold, and JavaScript does not.
+  if (Number.isNaN(since.getTime())) throw badCursor();
   const chosen = { ...filter, tag: await tagIdOf(ctx.db, database.id, filter.tag) };
   const conversations = [];
-  let [after, entries] = [Number(last), 0];
+  let [after, length] = [Number(last), 0];
   for await (const { listed, one } of await exported(ctx, database.id, chosen, since, after)) {
-    if (conversations.length > 0 && (conversations.length >= page.limit || entries + one.entries.length > PAGE_ENTRIES)) {
-      return { conversations, nextCursor: writeCursor(since.toISOString().replace('T', ' ').replace('Z', '+00'), String(after)) };
+    const own = JSON.stringify(one).length;
+    if (conversations.length > 0 && (conversations.length >= page.limit || length + own > PAGE_LENGTH)) {
+      return { nextCursor: writeCursor(since.toISOString().replace('T', ' ').replace('Z', '+00'), String(after)), conversations };
     }
     conversations.push(one);
     after = listed;
-    entries += one.entries.length;
+    length += own;
   }
-  return { conversations, nextCursor: null };
+  return { nextCursor: null, conversations };
 }
 
 // --- One person's -------------------------------------------------------------------------------------------

@@ -387,7 +387,7 @@ describe('the support tools', () => {
     expect(await use('list_saved_replies')).toMatchObject({ savedReplies: [{ name: 'Hello again', tagIds: [tag.id] }] });
     await use('delete_saved_reply', { savedReplyId: saved.id });
     const block = await use('block_support_sender', { kind: 'device', value: read.requester.deviceId, note: 'abuse' });
-    expect(await tool('list_support_blocks')).toMatchObject([{ id: block.id }]);
+    expect(await tool('list_support_blocks')).toMatchObject({ total: 1, blocks: [{ id: block.id }] });
     await use('list_support_blocks');
     await use('unblock_support_sender', { blockId: block.id });
 
@@ -484,6 +484,32 @@ describe('the support tools', () => {
     }
     expect((await marked('export_conversations', {})).conversations).toMatchObject([{ participants: [{ userIdVerified: true }] }, { participants: [{ userIdVerified: false }] }]);
     expect(await marked('export_conversations', { person: { kind: 'user', id: 'person-42' } })).toMatchObject({ conversations: [{ person: [{ userIdVerified: true }] }], claimed: [{ person: [{ userIdVerified: false }] }] });
+  });
+
+  it('lets an agent read all of a conversation somebody made as long as they could, and of the lists', async () => {
+    const long = (n: number) => `${n} ${'"\\'.repeat(4_990)}`;
+    const { conversation, participantSecret } = await s.openAs({}, message(long(1)));
+    for (const n of [2, 3, 4, 5]) await s.client('POST', `/conversations/${conversation.id}/messages`, message(long(n)), { secret: participantSecret! });
+    const seen: string[] = [];
+    for (let before: number | null | undefined; before !== null; ) {
+      const { parts } = await call('get_conversation', { conversationId: conversation.id, ...(before === undefined ? {} : { before }) });
+      expect(parts.join('').length).toBeLessThan(45_000);
+      const answer = JSON.parse(parts[1]!) as Json;
+      if (before === undefined) expect(answer.lastSeen).toBe(5);
+      seen.unshift(...answer.entries.map(({ text }: { text: string }) => text));
+      before = answer.before;
+    }
+    expect(seen).toEqual([1, 2, 3, 4, 5].map(long));
+    for (let i = 0; i < 24; i += 1) await s.openAs({}, message('x', { subject: '"'.repeat(200), name: '"'.repeat(100), userId: '"'.repeat(100) }));
+    const numbers: number[] = [];
+    for (let cursor: string | null | undefined; cursor !== null; ) {
+      const { parts } = await call('list_conversations', { limit: 100, ...(cursor && { cursor }) });
+      expect(parts.join('').length).toBeLessThan(45_000);
+      const answer = JSON.parse(parts[1]!) as Json;
+      numbers.push(...answer.conversations.map(({ number }: { number: number }) => number));
+      cursor = answer.nextCursor;
+    }
+    expect(numbers.toSorted((a, b) => a - b)).toEqual(Array.from({ length: 25 }, (_, i) => i + 1));
   });
 
   it('says to an agent whose reply was refused what the person wrote since (SU-082)', async () => {

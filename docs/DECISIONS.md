@@ -8507,9 +8507,15 @@ percentile, of 40 calls for a view or a conversation, of 10 when narrowed, and t
 - **The listing goes by a set of names**, where Email goes by the word in the name: half of these tools do not say "support". One
   read of the projects serves both types. A type that cannot be read hides nothing, and says nothing of the other.
 - **The export has a route by pages**, `POST …/export`, as Email's. Its cursor holds when the export began, so that a conversation
-  merged between two pages comes again whole. A page ends at 500 entries, since a conversation may hold two thousand.
+  merged between two pages comes again whole. A page ends before the conversation that would take it past 200,000 characters, and holds one whole.
   The log has one line, at the first page. A cursor made by hand would leave none, which hides nothing that reading
   the conversations one by one, never logged, would not.
-- **`delete_saved_reply` is annotated destructive and asks for no confirmation**: 8.3 has it among the writing tools, and a client
-  should still be told that a text is lost.
+- **A stranger cannot make a conversation unreadable.** They choose how long an entry is, and a client cuts what is too long for it. The
+  tools bound an answer at 30,000 characters, leave out the oldest entries, say so before the mark, and put `before`,
+  `lastSeen` and `nextCursor` ahead of the long lists. One entry or one conversation is always whole. A page of conversations that
+  is too long is asked for again with fewer, or its cursor would skip those cut. The bound is in the tools and not in the API,
+  whose programs have none; the API gained `limit` for the entries.
+- **A tool is annotated destructive when something is lost for good**, also later by itself: a shorter retention, spam, a proposal or a
+  saved reply that is replaced or thrown away, a block that is lifted. Those ask for no confirmation, `delete_saved_reply`
+  included (ruling R29), since 8.3 has them among the writing tools. What a person reads, a subject or a state, is `openWorldHint`.
 - **The prompts do not name the tools that send**, not even to forbid them.

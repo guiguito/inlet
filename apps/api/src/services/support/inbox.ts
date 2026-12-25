@@ -293,7 +293,7 @@ async function searchSql(db: Db, databaseId: string, text: string, page: Page, p
 
 // --- One conversation -----------------------------------------------------------------------------------------------
 
-const ENTRIES = 200;
+export const ENTRIES_MAX = 200;
 /** What an integer column holds. */
 const INT_MAX = 2_147_483_647;
 
@@ -314,7 +314,7 @@ export type ConversationView = Omit<ConversationRowView, 'requester' | 'proposal
   };
 
 /** By its ID or its number. */
-export function readConversation(ctx: AppContext, { database }: SupportDatabaseAccess, reader: string | null, conversationId: string, page: { before?: number | undefined }): Promise<ConversationView> {
+export function readConversation(ctx: AppContext, { database }: SupportDatabaseAccess, reader: string | null, conversationId: string, { before: from, limit }: { before?: number | undefined; limit: number }): Promise<ConversationView> {
   // One state of the database for all of it: a merge between two queries would give the entries another numbering.
   return ctx.db.transaction(
     async (tx) => {
@@ -330,8 +330,8 @@ export function readConversation(ctx: AppContext, { database }: SupportDatabaseA
         .from(c)
         .innerJoin(p, and(eq(p.conversationId, c.id), eq(p.isRequester, true)))
         .where(eq(c.id, row.id));
-      const entries = await entryViews(tx, row.id, page.before === undefined ? undefined : lt(supportEntries.position, Math.min(page.before, INT_MAX)), ENTRIES + 1);
-      const before = entries.length > ENTRIES ? entries.at(-ENTRIES)!.position : null;
+      const entries = await entryViews(tx, row.id, from === undefined ? undefined : lt(supportEntries.position, Math.min(from, INT_MAX)), limit + 1);
+      const before = entries.length > limit ? entries.at(-limit)!.position : null;
       const d = supportDrafts;
       const [draft] = reader === null ? [] : await tx.select({ kind: d.kind, markdown: d.markdown, updatedAt: d.updatedAt }).from(d).where(and(eq(d.conversationId, row.id), eq(d.userId, reader)));
       return {
@@ -339,7 +339,7 @@ export function readConversation(ctx: AppContext, { database }: SupportDatabaseA
         ...more!.own,
         requester: more!.requester,
         mergedFrom: asked.id === row.id ? null : { id: asked.id, number: asked.number },
-        entries: entries.slice(-ENTRIES),
+        entries: entries.slice(-limit),
         before,
         readTo: more!.readTo,
         proposal: await proposalOf(tx, row.id),
