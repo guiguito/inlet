@@ -2,8 +2,7 @@ import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { SEGMENT_REFERENCE } from '@inlet/shared/email';
 import { InletError, type InletClient } from './client.js';
-import { data } from './email-people-tools.js';
-import { emailDatabaseId, guard, json } from './email-tools.js';
+import { data, emailDatabaseId, guard, json } from './email-tools.js';
 
 /**
  * Many contacts at once (Email PRD 8.3, piece 6): segments, bulk changes, imports and exports. Nothing here

@@ -4,9 +4,8 @@ import { EMBEDDING_MODES } from '@inlet/shared';
 import { newsletterAsksPatchSchema, newsletterPagesPatchSchema, newsletterWordsSchema, SENDING_STATES } from '@inlet/shared/email';
 import { InletError, type InletClient } from './client.js';
 import { content } from './email-content-tools.js';
-import { data } from './email-people-tools.js';
-import { assertNamed, assertPlanIsOfDraft, destroys, HELD, page, queryOf, reads, sendingFields, writes } from './email-sending-tools.js';
-import { emailDatabaseId, guard, json } from './email-tools.js';
+import { assertNamed, withPlanOfDraft, destroys, HELD, page, queryOf, reads, sendingFields, writes } from './email-sending-tools.js';
+import { data, emailDatabaseId, guard, json } from './email-tools.js';
 
 /** Newsletters, their issues and their public pages (Email PRD 8.3, Email Content and Newsletters EM-460 to EM-487). What is done with an issue is in `email-sending-tools.ts`. */
 
@@ -92,11 +91,11 @@ export function registerEmailNewsletterTools(server: McpServer, client: InletCli
     'list_newsletter_issues',
     {
       title: 'List the issues of a newsletter',
-      description: `Newest first, each with its state, its page and \`figures\` over its whole life, null until messages are made. \`archived\` true lists those that were deleted once sent, whose reports are kept. Follow nextCursor until it is null. ${HELD}`,
+      description: `Newest first, each with its state, its page and \`figures\` over its whole life, null until messages are made. \`archived\` true lists those that were deleted once sent, whose reports are kept. Follow nextCursor until it is null. \`held\` waits for somebody: read the one it is, which says for whom and what for.`,
       inputSchema: { emailDatabaseId, newsletterId, state: z.enum(SENDING_STATES).optional(), ...page },
       annotations: reads,
     },
-    async ({ emailDatabaseId: id, newsletterId: one, ...filter }) => guard(async () => json(await client.request('GET', at(id, `/newsletters/${one}/issues${queryOf(filter)}`)))),
+    async ({ emailDatabaseId: id, newsletterId: one, ...filter }) => guard(async () => data(await client.request('GET', at(id, `/newsletters/${one}/issues${queryOf(filter)}`)))),
   );
 
   server.registerTool(
@@ -107,7 +106,7 @@ export function registerEmailNewsletterTools(server: McpServer, client: InletCli
       inputSchema: { emailDatabaseId, issueId },
       annotations: reads,
     },
-    async ({ emailDatabaseId: id, issueId: one }) => guard(async () => json(await client.request('GET', at(id, `/issues/${one}?body=markdown`)))),
+    async ({ emailDatabaseId: id, issueId: one }) => guard(async () => data(await client.request('GET', at(id, `/issues/${one}?body=markdown`)))),
   );
 
   server.registerTool(
@@ -130,17 +129,16 @@ export function registerEmailNewsletterTools(server: McpServer, client: InletCli
     async ({ emailDatabaseId: id, newsletterId: newsletter, issueId: one, revision, ...fields }) =>
       guard(async () => {
         if ((newsletter === undefined) === (one === undefined)) throw new InletError(400, 'validation_failed', 'Pass newsletterId to write a new issue, or issueId to change one.');
-        if (one === undefined) return json(await client.request('POST', at(id, `/newsletters/${newsletter}/issues?body=markdown`), fields));
+        if (one === undefined) return data(await client.request('POST', at(id, `/newsletters/${newsletter}/issues?body=markdown`), fields));
         const path = at(id, `/issues/${one}?body=markdown`);
-        await assertPlanIsOfDraft(client, path, fields.plan);
-        return json(await client.request('PATCH', path, { revision, ...fields }));
+        return data(await client.request('PATCH', path, { revision, ...(await withPlanOfDraft(client, path, fields)) }));
       }),
   );
 
   server.registerTool(
     'duplicate_newsletter_issue',
     { title: 'Copy an issue', description: 'A draft with its editions and settings, an address of its own and none of its results, from any state.', inputSchema: { emailDatabaseId, issueId }, annotations: writes },
-    async ({ emailDatabaseId: id, issueId: one }) => guard(async () => json(await client.request('POST', at(id, `/issues/${one}/duplicate`)))),
+    async ({ emailDatabaseId: id, issueId: one }) => guard(async () => data(await client.request('POST', at(id, `/issues/${one}/duplicate`)))),
   );
 
   server.registerTool(
@@ -156,7 +154,7 @@ export function registerEmailNewsletterTools(server: McpServer, client: InletCli
     },
     async ({ emailDatabaseId: id, issueId: one, revision, ...correction }) =>
       guard(async () =>
-        json(Object.values(correction).some((value) => value !== undefined)
+        data(Object.values(correction).some((value) => value !== undefined)
           ? await client.request('PATCH', at(id, `/issues/${one}/web-page?body=markdown`), { revision, ...correction })
           : await client.request('POST', at(id, `/issues/${one}/publish-web`), { revision }))),
   );

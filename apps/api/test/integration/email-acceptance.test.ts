@@ -561,13 +561,16 @@ describe('Release 10 acceptance', () => {
     expect(await left()).toBe(recipients - 2);
     expect(await tool('confirm_email_sending', { sendingId: campaignId, revision, confirmRecipientCount: await left() })).toMatchObject({ state: 'sending' });
     expect(await refusal('save_email_campaign', { campaignId, revision, plan })).toContain('update_scheduled_email_sending');
+    // What the save sends when it starts between its reading and the request: the name with the plan.
+    expect(errorCode(await admin('PATCH', `${base}/campaigns/${campaignId}`, { revision, plan, name: 'Offline mode' }))).toBe('sending_state_conflict');
     const slower = { steps: [{ people: 1, release: 'by_itself' }, { people: 1 }, { people: 1 }, { people: 1 }, { rest: true }], release: 'by_hand' };
     expect(await refusal('update_scheduled_email_sending', { sendingId: campaignId, revision, confirmRecipientCount: recipients, plan: slower })).toContain('recipient_count_mismatch');
     const adjusted = await tool('update_scheduled_email_sending', { sendingId: campaignId, revision, confirmRecipientCount: await left(), plan: slower });
     expect(adjusted).toMatchObject({ state: 'sending', nextWave: { number: 3, people: 1 } });
     await tool('pause_email_sending', { sendingId: campaignId });
-    expect(await tool('resume_email_sending', { sendingId: campaignId, until: '2030-01-01T09:00:00Z', revision: adjusted.revision })).toMatchObject({ state: 'paused', paused: { by: 'person', until: '2030-01-01T09:00:00.000Z' } });
-    expect(await tool('resume_email_sending', { sendingId: campaignId })).toMatchObject({ state: 'sending' });
+    expect(await tool('resume_email_sending', { sendingId: campaignId, until: '2030-01-01T09:00:00Z', revision: adjusted.revision, confirmRecipientCount: await left() })).toMatchObject({ state: 'paused', paused: { by: 'person', until: '2030-01-01T09:00:00.000Z' } });
+    expect(await refusal('resume_email_sending', { sendingId: campaignId, confirmRecipientCount: recipients })).toContain('recipient_count_mismatch');
+    expect(await tool('resume_email_sending', { sendingId: campaignId, confirmRecipientCount: await left() })).toMatchObject({ state: 'sending' });
     expect(await tool('retry_email_sending_failures', { sendingId: campaignId, confirmRecipientCount: 0 })).toMatchObject({ retried: { queued: 0 } });
     expect(await tool('stop_email_sending', { sendingId: campaignId })).toMatchObject({ state: 'stopped' });
     await work();
@@ -606,7 +609,9 @@ describe('Release 10 acceptance', () => {
     await tool('send_email_sending', { sendingId: issue.id, revision: read.revision, confirmRecipientCount: readers });
     await work();
     expect((await tool('get_newsletter_issue', { issueId: issue.id })).test).toMatchObject({ size: 2, waiting: true });
-    expect((await tool('choose_email_variant', { sendingId: issue.id, winner: 'b' })).test).toMatchObject({ winner: 'b' });
+    // One of the test still waits for the next day of the warm-up, which `furnish` set at 10 a day.
+    const { recipients: others } = await tool('preflight_email_sending', { sendingId: issue.id, of: 'version' });
+    expect((await tool('choose_email_variant', { sendingId: issue.id, winner: 'b', confirmRecipientCount: others })).test).toMatchObject({ winner: 'b' });
     await work();
     await tool('get_newsletter_report', { newsletterId: own.id, days: 7 });
     expect((await tool('export_email_data', { what: 'issues', newsletter: own.id })).items).toHaveLength(2);

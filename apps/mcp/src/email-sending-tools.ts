@@ -3,7 +3,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { goalSchema, linkParamsSchema, planSchema } from '@inlet/shared/email';
 import { InletError, type InletClient } from './client.js';
 import { content } from './email-content-tools.js';
-import { emailDatabaseId, guard, json } from './email-tools.js';
+import { data, emailDatabaseId, guard } from './email-tools.js';
 
 /**
  * What is done with an issue or a campaign (Email PRD 8.3 "Sending", EM-150, EM-151). Whatever makes mail leave for many is here, is
@@ -76,22 +76,33 @@ export const sendingFields = {
   links: linkParamsSchema.optional().describe('The utm_ parameters of its links. On when left out.'),
 };
 
+type Read = { name: string; state: string; audience: unknown };
 /** Its people are drawn, or about to be: only its plan and its guard still change (EM-604). */
-async function isUnderWay(client: InletClient, path: string): Promise<boolean> {
-  const { state, audience: drawn } = await client.request<{ state: string; audience: unknown }>('GET', path);
-  return state === 'sending' || state === 'paused' || (state === 'held' && drawn !== null);
-}
-/** EM-150, EM-156: a plan given to one that is under way makes messages leave, which no save does. `update_scheduled_email_sending` takes it, with the number. */
-export async function assertPlanIsOfDraft(client: InletClient, path: string, plan: unknown): Promise<void> {
-  if (plan !== undefined && (await isUnderWay(client, path))) {
+const isUnderWay = ({ state, audience: drawn }: Read): boolean => state === 'sending' || state === 'paused' || (state === 'held' && drawn !== null);
+
+/**
+ * EM-150, EM-156: a plan given to one that is under way makes messages leave, which no save does: `update_scheduled_email_sending` takes it, with the number.
+ * One that starts between this reading and the save is refused by the API, for the name: it takes none once it has started.
+ */
+export async function withPlanOfDraft<Fields extends { plan?: unknown; name?: string | undefined }>(client: InletClient, path: string, fields: Fields): Promise<Fields> {
+  if (fields.plan === undefined) return fields;
+  const read = await client.request<Read>('GET', path);
+  if (isUnderWay(read)) {
     throw new InletError(409, 'sending_state_conflict', 'It is under way, so another plan makes messages leave. Nothing was saved. Change its plan with update_scheduled_email_sending, once a person has agreed to it.');
   }
+  return { ...fields, name: fields.name ?? read.name };
 }
 
 export function registerEmailSendingTools(server: McpServer, client: InletClient): void {
   const at = (id: string, sending: string, path = '') => `/v1/email-databases/${id}/sendings/${sending}${path}`;
   /** Where it is written, by its kind. */
   const written = (id: string, sending: string) => `/v1/email-databases/${id}/${sending.startsWith('iss_') ? 'issues' : 'campaigns'}/${sending}?body=markdown`;
+
+  /** EM-151, of what the API asks no number for: how many are still to receive the version that is under way. */
+  const assertStillToReceive = async (id: string, sending: string, confirmed: number) => {
+    const { recipients } = await client.request<{ recipients: number | null }>('POST', at(id, sending, '/preflight'), { of: 'version' });
+    if (recipients !== confirmed) throw new InletError(409, 'recipient_count_mismatch', `${recipients ?? 'An unknown number of'} people are still to receive it, not ${confirmed}. Nothing was changed.`);
+  };
 
   server.registerTool(
     'preflight_email_sending',
@@ -101,12 +112,12 @@ export function registerEmailSendingTools(server: McpServer, client: InletClient
         'Before any sending: the checks of every language and version, the connection, the domain and the sender, and `recipients`, the exact number to confirm. Sends nothing. Show a person that number, who is left out and why, and each failure and warning, and wait for their agreement. `sendable` false: it cannot be sent until the failures are corrected. For one you are about to schedule pass `at`, or the number may be refused.',
       inputSchema: {
         emailDatabaseId, sendingId,
-        of: z.enum(['draft', 'version']).optional().describe('`draft`, the default, is what is written; `version` is what is scheduled, held or under way: ask for that one before confirm_email_sending, or before a move to another time.'),
+        of: z.enum(['draft', 'version']).optional().describe('`draft`, the default, is what is written; `version` is what is scheduled, held or under way: ask for that one before confirm_email_sending, resume_email_sending and choose_email_variant, and before a move to another time.'),
         at: z.string().optional().describe('RFC 3339: when it is to leave.'),
       },
       annotations: reads,
     },
-    async ({ emailDatabaseId: id, sendingId: one, ...body }) => guard(async () => json(await client.request('POST', at(id, one, '/preflight'), body))),
+    async ({ emailDatabaseId: id, sendingId: one, ...body }) => guard(async () => data(await client.request('POST', at(id, one, '/preflight'), body))),
   );
 
   server.registerTool(
@@ -117,7 +128,7 @@ export function registerEmailSendingTools(server: McpServer, client: InletClient
       inputSchema: { emailDatabaseId, sendingId, revision, confirmRecipientCount },
       annotations: sendsToMany,
     },
-    async ({ emailDatabaseId: id, sendingId: one, ...body }) => guard(async () => json(await client.request('POST', at(id, one, '/send'), body))),
+    async ({ emailDatabaseId: id, sendingId: one, ...body }) => guard(async () => data(await client.request('POST', at(id, one, '/send'), body))),
   );
 
   server.registerTool(
@@ -132,7 +143,7 @@ export function registerEmailSendingTools(server: McpServer, client: InletClient
       },
       annotations: { ...sendsToMany, idempotentHint: true },
     },
-    async ({ emailDatabaseId: id, sendingId: one, ...body }) => guard(async () => json(await client.request('PUT', at(id, one, '/schedule'), body))),
+    async ({ emailDatabaseId: id, sendingId: one, ...body }) => guard(async () => data(await client.request('PUT', at(id, one, '/schedule'), body))),
   );
 
   server.registerTool(
@@ -145,12 +156,10 @@ export function registerEmailSendingTools(server: McpServer, client: InletClient
     },
     async ({ emailDatabaseId: id, sendingId: one, plan, ...confirmed }) =>
       guard(async () => {
-        if (plan === undefined) return json(await client.request('POST', at(id, one, '/update-scheduled'), confirmed));
-        if (!(await isUnderWay(client, written(id, one)))) throw new InletError(409, 'sending_state_conflict', 'It has not started: save its plan with the rest of it, and call this again without `plan` when it is scheduled. Nothing was changed.');
-        // The save of a plan asks for no number, so it is compared here.
-        const { recipients } = await client.request<{ recipients: number | null }>('POST', at(id, one, '/preflight'), { of: 'version' });
-        if (recipients !== confirmed.confirmRecipientCount) throw new InletError(409, 'recipient_count_mismatch', `${recipients ?? 'An unknown number of'} people are still to receive it, not ${confirmed.confirmRecipientCount}. Nothing was changed.`);
-        return json(await client.request('PATCH', written(id, one), { revision: confirmed.revision, plan }));
+        if (plan === undefined) return data(await client.request('POST', at(id, one, '/update-scheduled'), confirmed));
+        if (!isUnderWay(await client.request<Read>('GET', written(id, one)))) throw new InletError(409, 'sending_state_conflict', 'It has not started: save its plan with the rest of it, and call this again without `plan` when it is scheduled. Nothing was changed.');
+        await assertStillToReceive(id, one, confirmed.confirmRecipientCount);
+        return data(await client.request('PATCH', written(id, one), { revision: confirmed.revision, plan }));
       }),
   );
 
@@ -162,7 +171,7 @@ export function registerEmailSendingTools(server: McpServer, client: InletClient
       inputSchema: { emailDatabaseId, sendingId },
       annotations: { ...writes, idempotentHint: true },
     },
-    async ({ emailDatabaseId: id, sendingId: one }) => guard(async () => json(await client.request('DELETE', at(id, one, '/schedule')))),
+    async ({ emailDatabaseId: id, sendingId: one }) => guard(async () => data(await client.request('DELETE', at(id, one, '/schedule')))),
   );
 
   server.registerTool(
@@ -173,7 +182,7 @@ export function registerEmailSendingTools(server: McpServer, client: InletClient
       inputSchema: { emailDatabaseId, sendingId, revision, confirmRecipientCount },
       annotations: sendsToMany,
     },
-    async ({ emailDatabaseId: id, sendingId: one, ...body }) => guard(async () => json(await client.request('POST', at(id, one, '/confirm'), body))),
+    async ({ emailDatabaseId: id, sendingId: one, ...body }) => guard(async () => data(await client.request('POST', at(id, one, '/confirm'), body))),
   );
 
   server.registerTool(
@@ -190,7 +199,7 @@ export function registerEmailSendingTools(server: McpServer, client: InletClient
       },
       annotations: sendsToMany,
     },
-    async ({ emailDatabaseId: id, sendingId: one, ...body }) => guard(async () => json(await client.request('POST', at(id, one, '/release'), body))),
+    async ({ emailDatabaseId: id, sendingId: one, ...body }) => guard(async () => data(await client.request('POST', at(id, one, '/release'), body))),
   );
 
   server.registerTool(
@@ -201,12 +210,7 @@ export function registerEmailSendingTools(server: McpServer, client: InletClient
       inputSchema: { emailDatabaseId, sendingId, wave: z.int().min(1).nullable().describe('`nextWave.number` as you read it. Null when there was none yet.') },
       annotations: { ...writes, idempotentHint: true },
     },
-    async ({ emailDatabaseId: id, sendingId: one, wave }) =>
-      guard(async () => {
-        const { nextWave } = await client.request<{ nextWave: { number: number } | null }>('GET', written(id, one));
-        if ((nextWave?.number ?? null) !== wave) throw new InletError(409, 'sending_state_conflict', `The next wave is ${nextWave === null ? 'not known yet, or every wave has left' : `wave ${nextWave.number}`} by now. Nothing was held. Read it again; pause_email_sending stops all of it.`);
-        return json(await client.request('POST', at(id, one, '/hold')));
-      }),
+    async ({ emailDatabaseId: id, sendingId: one, wave }) => guard(async () => data(await client.request('POST', at(id, one, '/hold'), { wave }))),
   );
 
   server.registerTool(
@@ -217,23 +221,27 @@ export function registerEmailSendingTools(server: McpServer, client: InletClient
       inputSchema: { emailDatabaseId, sendingId },
       annotations: { ...writes, idempotentHint: true },
     },
-    async ({ emailDatabaseId: id, sendingId: one }) => guard(async () => json(await client.request('POST', at(id, one, '/pause'), {}))),
+    async ({ emailDatabaseId: id, sendingId: one }) => guard(async () => data(await client.request('POST', at(id, one, '/pause'), {}))),
   );
 
   server.registerTool(
     'resume_email_sending',
     {
       title: 'Resume a paused issue or campaign',
-      description: `Messages leave again where it stopped, to the people confirmed at its start. When \`paused.by\` is \`guard\`, show a person \`paused.figures\` and settle the cause first. The answer may be \`held\`: its next wave was on hold when the guard paused it (\`wave_held\`), and waits for release_email_wave or confirm_email_sending. With \`until\`, it stays paused and resumes by itself then. ${TO_MANY}`,
+      description: `Messages leave again where it stopped. Call preflight_email_sending with \`of: "version"\` first, and show a person its \`recipients\`, who are still to receive it: the number to confirm. When \`paused.by\` is \`guard\`, show a person \`paused.figures\` and settle the cause first. The answer may be \`held\`: its next wave was on hold when the guard paused it (\`wave_held\`), and waits for release_email_wave or confirm_email_sending. With \`until\`, it stays paused and resumes by itself then. ${TO_MANY}`,
       inputSchema: {
         emailDatabaseId, sendingId,
+        confirmRecipientCount,
         until: z.string().optional().describe('RFC 3339. Only for a pause that a person or a key made.'),
         revision: revision.optional().describe('Needed with `until`: the `revision` you read.'),
       },
       annotations: sendsToMany,
     },
-    async ({ emailDatabaseId: id, sendingId: one, until, revision: read }) =>
-      guard(async () => json(until === undefined ? await client.request('POST', at(id, one, '/resume'), {}) : await client.request('PATCH', written(id, one), { revision: read, pausedUntil: until }))),
+    async ({ emailDatabaseId: id, sendingId: one, confirmRecipientCount: confirmed, until, revision: read }) =>
+      guard(async () => {
+        await assertStillToReceive(id, one, confirmed);
+        return data(until === undefined ? await client.request('POST', at(id, one, '/resume'), {}) : await client.request('PATCH', written(id, one), { revision: read, pausedUntil: until }));
+      }),
   );
 
   server.registerTool(
@@ -244,7 +252,7 @@ export function registerEmailSendingTools(server: McpServer, client: InletClient
       inputSchema: { emailDatabaseId, sendingId },
       annotations: { ...destroys, idempotentHint: true },
     },
-    async ({ emailDatabaseId: id, sendingId: one }) => guard(async () => json(await client.request('POST', at(id, one, '/stop')))),
+    async ({ emailDatabaseId: id, sendingId: one }) => guard(async () => data(await client.request('POST', at(id, one, '/stop')))),
   );
 
   server.registerTool(
@@ -255,7 +263,7 @@ export function registerEmailSendingTools(server: McpServer, client: InletClient
       inputSchema: { emailDatabaseId, sendingId, confirmRecipientCount: z.int().min(0).describe('The exact number of messages that go again, that a person has agreed to.'), mayReceiveTwice: z.boolean().optional().describe('A person accepts that those in doubt may arrive twice.') },
       annotations: sendsToMany,
     },
-    async ({ emailDatabaseId: id, sendingId: one, ...body }) => guard(async () => json(await client.request('POST', at(id, one, '/retry-failures'), body))),
+    async ({ emailDatabaseId: id, sendingId: one, ...body }) => guard(async () => data(await client.request('POST', at(id, one, '/retry-failures'), body))),
   );
 
   server.registerTool(
@@ -271,17 +279,21 @@ export function registerEmailSendingTools(server: McpServer, client: InletClient
       },
       annotations: writes,
     },
-    async ({ emailDatabaseId: id, sendingId: one, ...body }) => guard(async () => json(await client.request('POST', at(id, one, '/follow-up'), body))),
+    async ({ emailDatabaseId: id, sendingId: one, ...body }) => guard(async () => data(await client.request('POST', at(id, one, '/follow-up'), body))),
   );
 
   server.registerTool(
     'choose_email_variant',
     {
       title: 'Choose the winner of a test of two versions',
-      description: `Everybody outside the test receives that version from then on, and the choice is final. Read \`test\` first: \`clear\` false means that there are not enough people to tell, so say it, and let a person choose. When the plan releases by itself, the others may leave at once. ${TO_MANY}`,
-      inputSchema: { emailDatabaseId, sendingId, winner: z.enum(['a', 'b']) },
+      description: `Everybody outside the test receives that version from then on, and the choice is final. Read \`test\` first: \`clear\` false means that there are not enough people to tell, so say it, and let a person choose. Call preflight_email_sending with \`of: "version"\` first, and show a person its \`recipients\`, who are still to receive it: the number to confirm, 0 once it is over. When the plan releases by itself, the others may leave at once. ${TO_MANY}`,
+      inputSchema: { emailDatabaseId, sendingId, winner: z.enum(['a', 'b']), confirmRecipientCount },
       annotations: sendsToMany,
     },
-    async ({ emailDatabaseId: id, sendingId: one, ...body }) => guard(async () => json(await client.request('POST', at(id, one, '/choose-variant'), body))),
+    async ({ emailDatabaseId: id, sendingId: one, winner, confirmRecipientCount: confirmed }) =>
+      guard(async () => {
+        await assertStillToReceive(id, one, confirmed);
+        return data(await client.request('POST', at(id, one, '/choose-variant'), { winner }));
+      }),
   );
 }

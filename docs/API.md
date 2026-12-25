@@ -3268,7 +3268,7 @@ POST   …/sendings/{sendingId}/pause            {until?}
 POST   …/sendings/{sendingId}/resume           {}
 POST   …/sendings/{sendingId}/stop
 POST   …/sendings/{sendingId}/release          {people | percent, wave, confirmRecipientCount}: the next wave now
-POST   …/sendings/{sendingId}/hold             the next wave waits for a person
+POST   …/sendings/{sendingId}/hold             {wave?}: the next wave waits for a person
 POST   …/sendings/{sendingId}/choose-variant   {winner: "a" | "b"}: of a test of two versions, once all of it was released
 POST   …/sendings/{sendingId}/retry-failures   {confirmRecipientCount, mayReceiveTwice?} → the campaign, with retried: {queued, contentRemoved, unknown, beingRepeated}
 POST   …/sendings/{sendingId}/follow-up        {what: "capped" | "joined_since" | "not_released" | "not_received", mayReceiveTwice?, excludeCause?} → 201 a draft
@@ -3300,7 +3300,7 @@ an event of an analytics database is saved, and refused with `validation_failed`
 
 **A plan** is `{steps, release, everyMinutes}`, whose steps are `{percent}`, `{people}` and last `{rest: true}`, each with a `release` of its own when it has one; or `{warmup: true}`.
 Once people are drawn, the campaign has `waves` with their figures, `nextWave` (`number`, `people`, `release`, `at`), `guard`, what the guard sees beside its limits, and `news`, of how many of the messages accepted nothing was heard.
-`wave` is the `nextWave.number` you read: once it is released, by somebody else or by the same request sent before, a release is `409 sending_state_conflict` and not the wave after it. `held.reason` `events_missing` has `accepted` and `silent` in its `details`, or `failed` and `unknown` when none was accepted. `key_sending_off`: key sending was turned off, and a key had made it leave. A signed-in person alone confirms it (`403 insufficient_scope` for a key, even once key sending is on again); `paused.figures` has what the
+`wave` is the `nextWave.number` you read: once it is released, by somebody else or by the same request sent before, a release is `409 sending_state_conflict` and not the wave after it. `/hold` takes it too, null when `nextWave` was null, and then holds no other; left out, it holds whichever is next. `held.reason` `events_missing` has `accepted` and `silent` in its `details`, or `failed` and `unknown` when none was accepted. `key_sending_off`: key sending was turned off, and a key had made it leave. A signed-in person alone confirms it (`403 insufficient_scope` for a key, even once key sending is on again); `paused.figures` has what the
 guard found. A plan that follows by itself is not a promise of a time: `nextWave.at` passes while too little was heard.
 
 **One that a backup brought back** is `held` with the reason `restored_from_backup`, whatever it was doing, and a week later too. Once the email database is [released](#messages-connections-and-senders), a signed-in person says whether it had left since the backup, in `hadLeft`. `/confirm` with `true` asks for no number: nothing leaves, whoever it was

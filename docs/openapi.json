@@ -122288,7 +122288,40 @@
         "tags": [
           "Email issues and campaigns"
         ],
-        "description": "EM-612. Creator or Admin. What was released goes on, and the next wave waits until somebody confirms the campaign or releases it.",
+        "description": "EM-612. Creator or Admin. What was released goes on, and the next wave waits until somebody confirms the campaign or releases it. With `wave`, only that one is held: `sending_state_conflict` when another one is next by now.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "wave": {
+                        "description": "`nextWave.number` as you read it, or null when `nextWave` was null. Left out: whichever is next.",
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 9007199254740991
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        },
         "parameters": [
           {
             "schema": {

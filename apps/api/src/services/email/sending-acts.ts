@@ -276,10 +276,12 @@ export const release = (ctx: AppContext, database: EmailDatabaseRow, principal: 
     return { row: await findSending(tx, database.id, id) };
   }).then(goesOn(ctx));
 
-/** EM-612, EM-217: its next wave waits for a person, who confirms it or releases it. What was released goes on. */
-export const hold = (ctx: AppContext, database: EmailDatabaseRow, principal: Principal, id: string): Promise<SendingRow> =>
+/** EM-612, EM-217: its next wave waits for a person, who confirms it or releases it. What was released goes on. `wave`: the number of the one they saw coming, null when there was none; left out, whichever is next. */
+export const hold = (ctx: AppContext, database: EmailDatabaseRow, principal: Principal, id: string, wave?: number | null): Promise<SendingRow> =>
   act(ctx, database, principal, id, { what: ['hold', 'be held'], from: ['sending'], activity: 'sending_held' }, async (tx, sending) => {
     if (sending.audienceSize !== null && sending.releasedPlace >= sending.audienceSize) throw stateConflict(sending, 'be held: everybody was released. Pause it');
+    const next = wave === undefined ? null : ((await nextWave(tx, sending))?.number ?? null);
+    if (wave !== undefined && wave !== next) throw apiError('sending_state_conflict', `${next === null ? 'There is no next wave yet: nobody is drawn' : `The next wave is now wave ${next}`}. Nothing was held. Look at it again, or pause it, which stops what was released too.`, [{ path: 'wave', code: 'sending_state_conflict', message: String(next) }]);
     return { row: await moveSending(tx, id, ['sending'], WAVE_HELD()), details: { reason: 'wave_held' } };
   });
 

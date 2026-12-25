@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { InletError, type InletClient } from './client.js';
-import { emailDatabaseId, guard, json } from './email-tools.js';
+import { data, emailDatabaseId, guard, json } from './email-tools.js';
 
 /**
  * Templates, brands, media and previews (Email PRD 8.3, EM-154; Email Content and Newsletters 3.1 to
@@ -54,7 +54,7 @@ export function registerEmailContentTools(server: McpServer, client: InletClient
       inputSchema: { emailDatabaseId, content, kind, ...look, delivery: z.boolean().optional(), values: z.array(z.string()).optional().describe('For transactional: the keys {{value.key}} may use. Left out: any.') },
       annotations: read,
     },
-    async ({ emailDatabaseId: id, delivery, ...body }) => guard(async () => json(await client.request('POST', path(id, delivery ? '/preflight' : '/content/check'), body))),
+    async ({ emailDatabaseId: id, delivery, ...body }) => guard(async () => (delivery ? data(await client.request('POST', path(id, '/preflight'), body)) : json(await client.request('POST', path(id, '/content/check'), body)))),
   );
 
   server.registerTool(

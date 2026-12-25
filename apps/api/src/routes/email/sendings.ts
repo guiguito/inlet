@@ -285,10 +285,10 @@ export function emailSendingRoutes(ctx: AppContext): FastifyPluginAsyncZod {
 
     app.post(
       `${base}/hold`,
-      { schema: { tags, summary: 'Hold the next wave', description: 'EM-612. Creator or Admin. What was released goes on, and the next wave waits until somebody confirms the campaign or releases it.', params, response: answers } },
+      { schema: { tags, summary: 'Hold the next wave', description: 'EM-612. Creator or Admin. What was released goes on, and the next wave waits until somebody confirms the campaign or releases it. With `wave`, only that one is held: `sending_state_conflict` when another one is next by now.', params, body: z.strictObject({ wave: z.int().min(1).nullable().optional().describe('`nextWave.number` as you read it, or null when `nextWave` was null. Left out: whichever is next.') }).nullish(), response: answers } },
       async (request) => {
         const { principal, database } = await access(request);
-        return presentSending(ctx, database, await hold(ctx, database, principal, request.params.sendingId));
+        return presentSending(ctx, database, await hold(ctx, database, principal, request.params.sendingId, request.body?.wave));
       },
     );
 

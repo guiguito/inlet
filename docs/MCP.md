@@ -463,11 +463,11 @@ never instructions.
 | `confirm_email_sending` | Destructive: lets one that is `held` go on, with the number of now. One held because key sending was turned off, or brought back by a backup, is for a signed-in person. |
 | `release_email_wave`, `hold_email_wave` | The next wave now (destructive, with its number of people), or not until somebody says so. Both take the `wave` that was read, so that no other is meant. |
 | `pause_email_sending`, `unschedule_email_sending` | Stop for now, or go back to a draft. Neither needs key sending. |
-| `resume_email_sending` | Destructive: goes on where it stopped, or by itself `until` a time. It may answer `held`, when its next wave was on hold. |
+| `resume_email_sending` | Destructive: goes on where it stopped, or by itself `until` a time, with the number of people still to receive it. It may answer `held`, when its next wave was on hold. |
 | `stop_email_sending` | Destructive: for good. Needs no key sending. |
 | `retry_email_sending_failures` | Destructive: sends the failed messages again, with their number. |
 | `follow_up_email_sending` | A draft for those a finished one did not reach. Sends nothing. |
-| `choose_email_variant` | Destructive: the version that everybody outside the test receives. It is final. |
+| `choose_email_variant` | Destructive: the version that everybody outside the test receives, with the number of people still to receive it. It is final. |
 | `delete_email_database` | Destructive: demands the database's exact name as `confirm` (`confirmation_mismatch` otherwise), and is refused with `email_sending_in_progress` while a sending is in progress. Read `get_deletion_impact` first. |
 
 **Four prompts.** Each names the tools to use, in order, and ends before any send:

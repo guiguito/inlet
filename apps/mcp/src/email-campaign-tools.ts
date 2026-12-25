@@ -2,9 +2,8 @@ import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { SENDING_STATES } from '@inlet/shared/email';
 import { InletError, type InletClient } from './client.js';
-import { data } from './email-people-tools.js';
-import { assertNamed, assertPlanIsOfDraft, audience, destroys, HELD, page, queryOf, reads, sendingFields, writes } from './email-sending-tools.js';
-import { emailDatabaseId, guard, json } from './email-tools.js';
+import { assertNamed, withPlanOfDraft, audience, destroys, HELD, page, queryOf, reads, sendingFields, writes } from './email-sending-tools.js';
+import { data, emailDatabaseId, guard, json } from './email-tools.js';
 
 /** Campaigns as they are written, who they are for, and the calendar (Email PRD 8.3, Email Campaigns 3.1). What is done with one is in `email-sending-tools.ts`. */
 
@@ -19,7 +18,7 @@ export function registerEmailCampaignTools(server: McpServer, client: InletClien
     'list_email_campaigns',
     {
       title: 'List the campaigns',
-      description: `Newest first, each with its state, its revision and \`figures\`, over its whole life: recipients, accepted, delivered, clicks, unsubscribed, goalReached. Null figures: no message was made yet; null clicks: nobody counts them. get_email_report has the rest. Follow nextCursor until it is null. ${HELD}`,
+      description: `Newest first, each with its state, its revision and \`figures\`, over its whole life: recipients, accepted, delivered, clicks, unsubscribed, goalReached. Null figures: no message was made yet; null clicks: nobody counts them. get_email_report has the rest. Follow nextCursor until it is null. \`held\` waits for somebody: read the one it is, which says for whom and what for.`,
       inputSchema: {
         emailDatabaseId, state: z.enum(SENDING_STATES).optional(), listId: z.string().optional(),
         from: z.string().optional().describe('YYYY-MM-DD, with `to`: those that began in these days, are to begin in them, or, of a draft, were made in them.'),
@@ -28,7 +27,7 @@ export function registerEmailCampaignTools(server: McpServer, client: InletClien
       },
       annotations: reads,
     },
-    async ({ emailDatabaseId: id, ...filter }) => guard(async () => json(await client.request('GET', at(id, `/campaigns${queryOf(filter)}`)))),
+    async ({ emailDatabaseId: id, ...filter }) => guard(async () => data(await client.request('GET', at(id, `/campaigns${queryOf(filter)}`)))),
   );
 
   server.registerTool(
@@ -39,7 +38,7 @@ export function registerEmailCampaignTools(server: McpServer, client: InletClien
       inputSchema: { emailDatabaseId, campaignId },
       annotations: reads,
     },
-    async ({ emailDatabaseId: id, campaignId: one }) => guard(async () => json(await client.request('GET', at(id, `/campaigns/${one}?body=markdown`)))),
+    async ({ emailDatabaseId: id, campaignId: one }) => guard(async () => data(await client.request('GET', at(id, `/campaigns/${one}?body=markdown`)))),
   );
 
   server.registerTool(
@@ -65,19 +64,18 @@ export function registerEmailCampaignTools(server: McpServer, client: InletClien
       guard(async () => {
         if (archived !== undefined) {
           if (one === undefined || Object.values(fields).some((value) => value !== undefined)) throw new InletError(400, 'validation_failed', 'Pass `archived` with campaignId, and nothing else to change.');
-          return json(await client.request('POST', at(id, `/campaigns/${one}/archive`), { archived }));
+          return data(await client.request('POST', at(id, `/campaigns/${one}/archive`), { archived }));
         }
-        if (one === undefined) return json(await client.request('POST', at(id, '/campaigns?body=markdown'), fields));
+        if (one === undefined) return data(await client.request('POST', at(id, '/campaigns?body=markdown'), fields));
         const path = at(id, `/campaigns/${one}?body=markdown`);
-        await assertPlanIsOfDraft(client, path, fields.plan);
-        return json(await client.request('PATCH', path, { revision, ...fields }));
+        return data(await client.request('PATCH', path, { revision, ...(await withPlanOfDraft(client, path, fields)) }));
       }),
   );
 
   server.registerTool(
     'duplicate_email_campaign',
     { title: 'Copy a campaign', description: 'A draft with all its settings and none of its results, from any state. It is for the same audience: to write only to those that a finished one did not reach, follow_up_email_sending.', inputSchema: { emailDatabaseId, campaignId }, annotations: writes },
-    async ({ emailDatabaseId: id, campaignId: one }) => guard(async () => json(await client.request('POST', at(id, `/campaigns/${one}/duplicate`)))),
+    async ({ emailDatabaseId: id, campaignId: one }) => guard(async () => data(await client.request('POST', at(id, `/campaigns/${one}/duplicate`)))),
   );
 
   server.registerTool(

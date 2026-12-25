@@ -659,6 +659,8 @@ Each task appends what the next ones build on.
 - **`WITHOUT_TOOL` has no line of a later task.** A new route that a key may call is reached by a tool or has its reason there. `LATER_TOOLS` holds flows, `get_email_reply_settings` and the two of receiving domains; Release 12 takes the first out of it.
 - **`describe` in `email-tools.ts` adds what an agent does next** to `key_sending_disabled` and `recipient_count_mismatch` (`NEXT`): every tool has it.
 - **`sendingFields`, `audience`, `HELD`** (`email-sending-tools.ts`) are what a save takes and what a reader is told. A new field of `sendingPatchSchema` is added there by hand. Release 12: a step of a flow has the same content and test.
+- **`data`** (`email-tools.ts`) answers whatever may hold words from outside, an issue and a campaign included: `held.details.checks` repeats a mail provider's. `QUOTES` are the refusals that do.
+- **`/hold` takes `wave`**, optional: the page may send what it shows.
 - **Task 17**: `key_sending_disabled` leads to `?tab=messages`, not to the campaign itself (`SENDINGS_PAGE`). Once the page opens at `panel=campaigns&open=…`, as Slack's links do, `assertMaySend` can give that address.
 - **Task 20**: 231 tools in MCP.md, README.md and USING-INLET.md.
 - **Tests**: `connectEmail` in `apps/mcp/test/email-harness.ts`; `agentSends` in `email-acceptance.test.ts` goes from a draft to a follow-up by tools alone.

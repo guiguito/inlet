@@ -335,6 +335,27 @@ describe('waves', () => {
       expect((await c.act(id, 'hold')).statusCode).toBe(409);
     });
 
+    it('holds the wave that was read, and no other: asked too late, nothing is held', async () => {
+      await people(20);
+      const id = await started(20, { plan: { ...plan(10, 10), release: 'by_hand' } });
+      expect((await c.act(id, 'release', { people: 2, wave: 1, confirmRecipientCount: 2 })).statusCode).toBe(200);
+      for (const wave of [1, 3, null]) {
+        const late = await c.act(id, 'hold', { wave });
+        expect([late.statusCode, errorCode(late), errorDetails(late)[0]!.path]).toEqual([409, 'sending_state_conflict', 'wave']);
+      }
+      expect((await c.read(id)).state).toBe('sending');
+      expect((await c.act(id, 'hold', { wave: 2 })).json()).toMatchObject({ state: 'held', held: { reason: 'wave_held' }, nextWave: { number: 2 } });
+    });
+
+    it('holds one of which nobody is drawn yet, whose next wave is read as null', async () => {
+      await people(5);
+      const { id } = await c.write({ plan: { ...plan(20), release: 'by_hand' } });
+      await c.ok('POST', `/sendings/${id}/send`, { confirmRecipientCount: 5 });
+      expect((await c.read(id)).nextWave).toBeNull();
+      expect((await c.act(id, 'hold', { wave: 1 })).statusCode).toBe(409);
+      expect((await c.act(id, 'hold', { wave: null })).statusCode).toBe(200);
+    });
+
     it('releases one that is held, and what was planned after it goes on', async () => {
       await people(10);
       const id = await started(10, { plan: { ...plan(20, 30), everyMinutes: 60 } });

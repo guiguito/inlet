@@ -3,6 +3,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { createServer } from '../src/app.js';
+import { connectEmail } from './email-harness.js';
 
 /** The tools for contacts, lists and suppressions (Email PRD 8.3, EM-154, EM-156). */
 
@@ -133,6 +134,12 @@ describe('the people tools', () => {
       expect(await call(name, args).then(({ isError }) => isError, () => true), name).toBe(true);
     }
     expect(calls).toHaveLength(9);
+  });
+
+  it('say that a welcome is published and still off when switching it on fails', async () => {
+    const { call } = await connectEmail({ 'PATCH …/lists/lst_1': { status: 400, body: { error: { code: 'content_invalid', message: 'The sender has no postal address.' } } } });
+    const { isError, text } = await call('publish_email_list_message', { listId: 'lst_1', message: 'welcome', revision: 1, switchOn: true });
+    expect([isError, text]).toEqual([true, expect.stringMatching(/is published, and still off.*The sender has no postal address\.[^]*content_invalid/)]);
   });
 
   it('report an event of one person, and show what waits for somebody (EM-630, EM-153)', async () => {
