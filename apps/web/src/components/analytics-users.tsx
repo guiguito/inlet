@@ -16,6 +16,7 @@ import {
 } from '@/lib/analytics-profiles';
 import { queryErrorSentence } from '@/components/analytics-events';
 import { CountryAttribution } from '@/components/country-attribution';
+import { SupportConversations } from '@/components/support-conversations';
 import { EmailContactLinks } from '@/components/usage-profile-link';
 import { EmptyState } from '@/components/empty-state';
 import { ERASE_PURPOSE, ErasePanel } from '@/components/erase-panel';
@@ -262,7 +263,9 @@ function ProfileView({ databaseId, subject, unreachable, projectId, eraseIn }: {
             <CountsCard profile={profile.data} />
           </div>
           {profile.data.kind === 'installation' ? <IdentityHistory profile={profile.data} databaseId={databaseId} /> : null}
-          <LinksCards links={profile.data.links} />
+          <LinksCards links={profile.data.links}>
+            <ProfileConversations projectId={projectId} profile={profile.data} />
+          </LinksCards>
           <EventFeed databaseId={databaseId} subject={subject} unreachable={unreachable} />
         </>
       ) : null}
@@ -494,7 +497,16 @@ function CountsCard({ profile }: { profile: InstallationProfile | UserProfile })
   );
 }
 
-function LinksCards({ links }: { links: ProfileLinks }) {
+/** AN-128: by the ID of the page first, then by those seen last with it, as the crash groups and submissions beside it. */
+function ProfileConversations({ projectId, profile }: { projectId: string; profile: InstallationProfile | UserProfile }) {
+  return profile.kind === 'installation' ? (
+    <SupportConversations projectId={projectId} installationIds={[profile.installation.installationId]} userIds={profile.identity.map(({ userId }) => userId)} />
+  ) : (
+    <SupportConversations projectId={projectId} userIds={[profile.user.userId]} installationIds={profile.identity.map(({ installationId }) => installationId)} />
+  );
+}
+
+function LinksCards({ links, children }: { links: ProfileLinks; children: ReactNode }) {
   return (
     <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-2">
       <Card data-testid="profile-crash-links">
@@ -545,6 +557,7 @@ function LinksCards({ links }: { links: ProfileLinks }) {
           {links.truncated.submissions ? <p className="mt-2 text-xs text-muted-foreground">The 100 most recent are listed.</p> : null}
         </CardContent>
       </Card>
+      {children}
     </div>
   );
 }

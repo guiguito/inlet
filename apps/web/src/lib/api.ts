@@ -773,6 +773,8 @@ export type CrashGroupDetail = Omit<CrashGroup, 'sparkline'> & {
   byRelease: { version: string; count: number }[];
   byOs: { os: string; count: number }[];
   timeline: CrashTimeline;
+  /** CR-122: by support database, for who can read it. Null: not known in time, which is not none. */
+  support: { supportDatabaseId: string; name: string; linked: number; waiting: number }[] | null;
 };
 
 export type CrashReport = {
