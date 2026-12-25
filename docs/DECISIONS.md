@@ -8049,8 +8049,8 @@ What the tables leave to say:
 
 `@inlet/shared/email` holds `sendings.ts`, `statistics.ts`, `schedule.ts` and `newsletter.ts`, read by the server, MCP and the interface.
 
-- **A plan is one of two forms**: `{steps, release, everyMinutes}`, or `{warmup: true, release, everyMinutes}`, whose waves are the domain's daily volumes, given to `planSteps`; after the last day the rest leaves at once. `release` and `everyMinutes` are of the plan, not of each step.
-- **`plan: null` is read by `planOf` alone**: at once, with the first tenth above 2,000 people unless `skipFirstTenth`. `holdoutPercent: 0` is no holdout.
+- **A plan is one of two forms**: `{steps, release, everyMinutes}`, or `{warmup: true, release, everyMinutes}`, whose waves are the domain's daily volumes, given to `planSteps`; after the last day the rest leaves at once. A step may have its own `release` (EM-612), read by `releaseOfWave`; `everyMinutes` is of the plan.
+- **`plan: null` is read by `planOf` alone**: at once, with the first tenth above 2,000 people unless `skipFirstTenth`, and a plan whose first step is everyone left is read the same. `holdoutPercent: 0` is no holdout.
 - **The test is a share of those not held out.** Every group is rounded to the nearest person and may be empty.
 - **A patch is `sendingPatchSchema`**, the fields without their defaults, each replaced whole.
 - **A reserved word as a title becomes `embed-issue`**; a title without a Latin letter takes the caller's fallback.

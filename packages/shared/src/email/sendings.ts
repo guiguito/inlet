@@ -34,7 +34,9 @@ export const NEXT_SENDING_STATE: Record<SendingState, readonly SendingState[]> =
 
 // --- Audience ---------------------------------------------------------------
 
-const reference = z.string().min(1).max(100);
+/** Without what `jsonb` would refuse. */
+const written = z.string().overwrite(sanitizeText);
+const reference = written.min(1).max(100);
 const references = z.array(reference).max(100).default([]);
 const tags = z.array(tagSchema).max(100).default([]);
 
@@ -49,16 +51,20 @@ export type Audience = z.infer<typeof audienceSchema>;
 
 // --- Plans ------------------------------------------------------------------
 
+const release = z.enum(['by_hand', 'by_itself']);
+/** EM-612: a step may be released otherwise than the rest of its plan. */
+const own = { release: release.optional() };
+
 const waveStep = z.union([
-  z.strictObject({ percent: z.int().min(1).max(100) }),
-  z.strictObject({ people: z.int().min(1) }),
-  z.strictObject({ rest: z.literal(true) }),
-], 'A wave is {percent: 1 to 100}, {people: 1 or more} or {rest: true}.');
+  z.strictObject({ percent: z.int().min(1).max(100), ...own }),
+  z.strictObject({ people: z.int().min(1), ...own }),
+  z.strictObject({ rest: z.literal(true), ...own }),
+], 'A wave is {percent: 1 to 100}, {people: 1 or more} or {rest: true}, with release "by_hand" or "by_itself" when it has its own.');
 export type WaveStep = z.infer<typeof waveStep>;
 
 /** EM-612: by hand, or by itself `everyMinutes` after the wave before was handed over. */
 const releaseShape = (everyMinutes: number) => ({
-  release: z.enum(['by_hand', 'by_itself']).default('by_itself'),
+  release: release.default('by_itself'),
   everyMinutes: z.int().min(1).max(10_080).default(everyMinutes),
 });
 
@@ -85,9 +91,21 @@ export function firstTenth(people: number): Plan | null {
   return people <= 2_000 ? null : planOfSteps([{ people: Math.max(500, Math.round(people / 10)) }, { rest: true }], 30);
 }
 
-/** The plan a sending leaves by: its own, or at once, with the first tenth where EM-262 asks and nobody skipped it. */
-export const planOf = (draft: Pick<SendingDraft, 'plan' | 'skipFirstTenth'>, people: number): Plan =>
-  draft.plan ?? (draft.skipFirstTenth ? null : firstTenth(people)) ?? AT_ONCE;
+/**
+ * The plan a sending leaves by: its own, or at once, with the first tenth where EM-262 asks and nobody skipped it.
+ * A plan whose first step is everyone left is at once too.
+ */
+export function planOf({ plan, skipFirstTenth }: Pick<SendingDraft, 'plan' | 'skipFirstTenth'>, people: number): Plan {
+  if (plan && !('steps' in plan && 'rest' in plan.steps[0]!)) return plan;
+  return (skipFirstTenth ? null : firstTenth(people)) ?? plan ?? AT_ONCE;
+}
+
+/**
+ * EM-612: how wave `wave` of a plan, counted from 1, is released. `planSteps` drops only waves at the end, when nobody
+ * remains, so a wave keeps the number of its step; one past the last step is part of everyone left.
+ */
+export const releaseOfWave = (plan: Plan, wave: number): 'by_hand' | 'by_itself' =>
+  ('steps' in plan ? plan.steps[Math.min(wave, plan.steps.length) - 1]!.release : undefined) ?? plan.release;
 
 /** EM-614: the people of one step when `left` of `people` remain. Rounded to the nearest person, at least one, never more than remain. */
 export function waveSize(step: WaveStep, people: number, left: number): number {
@@ -163,7 +181,7 @@ const goalShape = (event: RegExp, key: RegExp) => ({
   param: z.strictObject({
     key: z.string().regex(key, 'This is not the name of a parameter.'),
     operator: z.enum(['equals', 'not_equals', 'contains', 'greater', 'less']),
-    value: z.union([z.string().max(500), z.number(), z.boolean()]),
+    value: z.union([written.max(500), z.number(), z.boolean()]),
   }).refine(
     ({ operator, value }) => (operator === 'contains' ? typeof value === 'string' : operator === 'greater' || operator === 'less' ? typeof value === 'number' : true),
     { path: ['value'], message: 'contains takes a text; greater and less take a number.' },
@@ -180,7 +198,7 @@ export type Goal = z.infer<typeof goalSchema>;
 
 // --- Link parameters --------------------------------------------------------
 
-const utmValue = z.string().trim().min(1).max(100).overwrite(sanitizeText);
+const utmValue = written.trim().min(1).max(100);
 
 /** EM-606. `campaign` null: the sending's key. */
 export const linkParamsSchema = z.strictObject({
@@ -207,13 +225,14 @@ export function withLinkParams(address: string, params: Readonly<Record<string, 
   const names = Object.keys(params);
   if (names.length === 0 || !/^https?:\/\//i.test(address)) return address;
   // Same length, so that a position in one is a position in the other.
-  const bare = address.replace(TAG, (tag) => '_'.repeat(tag.length));
+  // An `&` written as an entity is masked too: the `#` of `&#38;` begins no fragment.
+  const bare = address.replace(TAG, (tag) => '_'.repeat(tag.length)).replace(/&(?:amp|#0*38|#x0*26);/gi, (entity) => `&${'_'.repeat(entity.length - 2)};`);
   const hash = bare.indexOf('#');
   const end = hash === -1 ? address.length : hash;
   const before = bare.slice(0, end);
-  // `;` so that the `&amp;` of an author's HTML is read as the `&` it is.
+  // `;` ends the entity that an author's HTML has for `&`.
   if (names.some((name) => new RegExp(`[?&;]${name}=`, 'i').test(before))) return address;
-  const separator = !before.includes('?') ? '?' : /(\?|&|&amp;)$/.test(before) ? '' : '&';
+  const separator = !before.includes('?') ? '?' : /(\?|&|&_+;)$/.test(before) ? '' : '&';
   const query = names.map((name) => `${name}=${encodeURIComponent(params[name]!).replace(/'/g, '%27')}`).join('&');
   return `${address.slice(0, end)}${separator}${query}${address.slice(end)}`;
 }

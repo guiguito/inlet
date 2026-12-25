@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   audienceGrew, audienceSchema, firstTenth, goalSchema, groupSizes, linkParamsSchema, NEXT_SENDING_STATE, planOf, planSchema, planSteps,
-  RESERVED_ISSUE_SLUGS, SENDING_STATES, sendingDraftSchema, sendingPatchSchema, slugOf, testSchema, utmOf, WAVE_PLANS, withLinkParams,
+  releaseOfWave, RESERVED_ISSUE_SLUGS, SENDING_STATES, sendingDraftSchema, sendingPatchSchema, slugOf, testSchema, utmOf, WAVE_PLANS, withLinkParams,
 } from '@inlet/shared/email';
 
 /** The rules of sendings (Email Delivery EM-217, EM-262; Email Campaigns EM-600 to EM-619). */
@@ -13,6 +13,23 @@ describe('plans (EM-611, EM-614)', () => {
   it('a plan of 5, 15, 30 and the rest gives 1,000 people 50, 150, 300 and 500', () => {
     expect(planSteps(five!, 1_000)).toEqual([50, 150, 300, 500]);
     expect(five).toMatchObject({ release: 'by_itself', everyMinutes: 240 });
+  });
+
+  it('the four offered', () => {
+    expect(WAVE_PLANS).toEqual([[5, 15, 30], [10, 25], [20], [2, 8, 20, 35]].map((percents) => (
+      { steps: [...percents.map((percent) => ({ percent })), { rest: true }], release: 'by_itself', everyMinutes: 240 }
+    )));
+  });
+
+  it('each step is released as the plan says, unless it says otherwise (EM-612)', () => {
+    const plan = planSchema.parse({ steps: [{ percent: 5 }, { percent: 15, release: 'by_hand' }, { people: 10 }, { rest: true, release: 'by_hand' }] });
+    expect([1, 2, 3, 4].map((wave) => releaseOfWave(plan, wave))).toEqual(['by_itself', 'by_hand', 'by_itself', 'by_hand']);
+    // Waves of a size a person chose may outnumber the steps: they are part of everyone left.
+    expect(releaseOfWave(plan, 9)).toBe('by_hand');
+    // Too few for every step: those dropped are the last, so each wave keeps the number of its step.
+    expect(planSteps(plan, 2)).toEqual([1, 1]);
+    expect(releaseOfWave(planSchema.parse({ warmup: true, release: 'by_hand' }), 3)).toBe('by_hand');
+    expect(planSchema.safeParse({ steps: [{ rest: true, release: 'never' }] }).success).toBe(false);
   });
 
   it('every plan releases everybody once, whatever the size', () => {
@@ -64,6 +81,11 @@ describe('plans (EM-611, EM-614)', () => {
     expect(planSteps(planOf({ ...draft, skipFirstTenth: true }, 40_000), 40_000)).toEqual([40_000]);
     expect(planSteps(planOf(draft, 100), 100)).toEqual([100]);
     expect(planOf({ ...draft, plan: five! }, 40_000)).toBe(five);
+    // A plan that is everyone at once is at once: only skipFirstTenth opts out of the first tenth.
+    const atOnce = planSchema.parse({ steps: [{ rest: true }] });
+    expect(planSteps(planOf({ ...draft, plan: atOnce }, 40_000), 40_000)).toEqual([4_000, 36_000]);
+    expect(planOf({ plan: atOnce, skipFirstTenth: true }, 40_000)).toBe(atOnce);
+    expect(planOf({ ...draft, plan: atOnce }, 2_000)).toBe(atOnce);
   });
 });
 
@@ -140,6 +162,13 @@ describe('the draft of a sending', () => {
     expect(audienceSchema.safeParse({ segment: 'seg_1' }).success).toBe(false);
   });
 
+  it('holds no character the database refuses', () => {
+    expect(linkParamsSchema.safeParse({ source: '\u0000\u0000' }).success).toBe(false);
+    expect(audienceSchema.parse({ segmentId: 'seg\u0000_1', exclude: { lists: ['lst\u0000_1'] } })).toMatchObject({ segmentId: 'seg_1', exclude: { lists: ['lst_1'] } });
+    expect(audienceSchema.safeParse({ segmentId: '\u0000' }).success).toBe(false);
+    expect(goalSchema.parse({ source: 'custom', event: 'paid', param: { key: 'plan', operator: 'equals', value: 'p\u0000ro' } }).param!.value).toBe('pro');
+  });
+
   it('a test of two versions (EM-617, EM-618)', () => {
     expect(testSchema.parse({ what: 'subject' })).toEqual({ what: 'subject', b: { subjects: {} }, sharePercent: 20, splitPercent: 50, choose: 'person' });
     expect(testSchema.safeParse({ what: 'content', b: { senderName: 'Ada' } }).success).toBe(false);
@@ -178,7 +207,13 @@ describe('link parameters (EM-606)', () => {
     ['https://a.com/{{attr.page | "#?"}}', `https://a.com/{{attr.page | "#?"}}?${query}`],
   ])('%s', (address, expected) => expect(withLinkParams(address, utm)).toBe(expected));
 
-  it.each(['https://a.com/?utm_source=x', 'https://a.com/?a=1&amp;utm_campaign=x', 'mailto:ada@a.com', 'tel:+33100000000', '{{unsubscribe_url}}', '{{attr.url | "https://a.com"}}', ''])(
+  it.each([
+    ['https://a.com/?a=1&#38;b=2', `https://a.com/?a=1&#38;b=2&${query}`],
+    ['https://a.com/?a=1&#x26;b=2#part', `https://a.com/?a=1&#x26;b=2&${query}#part`],
+    ['https://a.com/?a=1&#38;', `https://a.com/?a=1&#38;${query}`],
+  ])('reads a numeric entity as the & it is: %s', (address, expected) => expect(withLinkParams(address, utm)).toBe(expected));
+
+  it.each(['https://a.com/?a=1&#38;utm_source=x', 'https://a.com/?utm_source=x', 'https://a.com/?a=1&amp;utm_campaign=x', 'mailto:ada@a.com', 'tel:+33100000000', '{{unsubscribe_url}}', '{{attr.url | "https://a.com"}}', ''])(
     'leaves %s',
     (address) => expect(withLinkParams(address, utm)).toBe(address),
   );
@@ -188,6 +223,8 @@ describe('the address of an issue', () => {
   it('slugOf', () => {
     expect(slugOf('Winter tides!', 'issue')).toBe('winter-tides');
     expect(slugOf('Été à Brest', 'issue')).toBe('ete-a-brest');
+    expect(slugOf('Œuvre à la Straße', 'issue')).toBe('oeuvre-a-la-strasse');
+    expect(slugOf('Ærø, Łódź, Đà', 'issue')).toBe('aero-lodz-da');
     expect(slugOf('冬の潮', 'issue-3')).toBe('issue-3');
     expect(slugOf('a'.repeat(63) + ' b', 'issue')).toBe('a'.repeat(63));
     for (const word of RESERVED_ISSUE_SLUGS) expect(RESERVED_ISSUE_SLUGS).not.toContain(slugOf(word, 'issue'));
