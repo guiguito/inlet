@@ -13,7 +13,10 @@ import { forgetWebhookDeliveries } from '../../src/services/email/webhook-events
 import { claimSql, forgetOldDeliveries, RETRY_AFTER_MINUTES, WebhookSender, webhookTimings } from '../../src/services/email/webhook-sender.js';
 import { asAdmin, createCredential, createProject, errorCode, withKey } from '../setup/api.js';
 import { TEST_DATABASE, TEST_ENCRYPTION_KEYS } from '../setup/config.js';
-import { installFakeProvider, signFakeEvent, type FakeEvent } from '../setup/fake-provider.js';
+import { every, installFakeProvider, signFakeEvent, type FakeEvent } from '../setup/fake-provider.js';
+import { campaigns } from '../setup/campaigns.js';
+import { drainSendings } from '../../src/services/email/sending-runner.js';
+import { addPeople } from '../setup/sendings.js';
 import { createHarness, signIn, type Harness } from '../setup/harness.js';
 import { connectFake, databaseRow, deliver, FAKE_SECRET, marketingVersion, settleEvents, stageBulk } from '../setup/mail.js';
 import { linkOf, press, visit } from '../setup/public.js';
@@ -27,6 +30,7 @@ describe('outbound webhooks', () => {
   let h: Harness;
   let id: string;
   let projectId: string;
+  let fake: ReturnType<typeof installFakeProvider>;
   const near = new Receiver();
   const far = new Receiver();
   const times = { ...webhookTimings };
@@ -44,7 +48,7 @@ describe('outbound webhooks', () => {
     await h.reset();
     near.reset();
     far.reset();
-    installFakeProvider();
+    fake = installFakeProvider();
     projectId = await createProject(h, 'Shop');
     id = (await asAdmin(h, 'POST', `/v1/projects/${projectId}/email-databases`, { name: 'Harbour' })).json().id;
   });
@@ -112,7 +116,7 @@ describe('outbound webhooks', () => {
       };
       for (const url of ['https://hooks.example.com.evil.test/x', 'https://hooks.example.com:8443/x', 'https://sub.hooks.example.com/x', 'https://169.254.169.254/latest']) expect((await refusal({ url })).code, url).toBe('origin_not_allowed');
       for (const url of ['http://hooks.example.com/x', 'https://a:b@hooks.example.com/x', 'https://hooks.example.com/x#y', 'ftp://hooks.example.com', 'javascript:1', 'x']) expect((await refusal({ url })).code, url).toBe('invalid_url');
-      expect(await refusal({ events: ['contact.created', 'sending.finished'] })).toMatchObject({ path: 'events.1', code: 'not_available_yet', message: expect.stringContaining('campaigns') });
+      expect(await refusal({ events: ['contact.created', 'flow.completed'] })).toMatchObject({ path: 'events.1', code: 'not_available_yet', message: expect.stringContaining('flows') });
       expect((await refusal({ events: ['flow.completed'] })).message).toContain('flows');
       expect((await refusal({ events: ['contact.updated'] })).code).toBe('unknown_event');
       expect(await refusal({ filters: { listIds: ['lst_nobody'] } })).toMatchObject({ path: 'filters.listIds.0', code: 'not_found' });
@@ -295,6 +299,52 @@ describe('outbound webhooks', () => {
       await ok('POST', `/webhooks/${made}/resume`);
       await send();
       expect(near.received.map(({ body }) => [body.event, body.data.address]).sort()).toEqual([['contact.suppressed', 'p1@example.com'], ['message.clicked', 'p2@example.com']]);
+    });
+
+    it('an issue or a campaign that is paused, held, over or failed, once each with two workers, with figures and nobody in it (EM-131)', async () => {
+      const c = await campaigns(h);
+      id = c.id;
+      const all = await webhook();
+      const other = (await ok('POST', '/lists', { name: 'Other' })).id;
+      // A limit by list or stream holds for them as for messages.
+      const filters = { labels: [], streams: ['marketing'], listIds: [other] };
+      const elsewhere = await webhook({ url: `${far.origin}/crm`, events: ['sending.finished', 'sending.paused', 'sending.held', 'sending.failed'], filters });
+      await addPeople(h.ctx, id, 40, { lists: [c.listId] });
+      const told = async (webhookId = all.id) => (await rows()).filter(({ event, endpointId }) => event.startsWith('sending.') && endpointId === webhookId).map(({ event, data, contactId, addressHash }) => [event, data, contactId, addressHash] as const);
+      const twice = () => Promise.all([drainSendings(h.ctx), drainSendings(h.ctx)]);
+      const { id: campaign, key } = await c.write({ name: 'Offline mode', plan: { steps: [{ percent: 50 }, { rest: true }], release: 'by_itself' } });
+      await c.ok('POST', `/sendings/${campaign}/send`, { confirmRecipientCount: 40 });
+      await c.leave();
+      const about = { sendingId: campaign, sendingKind: 'campaign', name: 'Offline mode', key, newsletterId: null, stream: 'marketing', listId: c.listId };
+      await c.ok('POST', `/sendings/${campaign}/pause`, {});
+      await c.ok('POST', `/sendings/${campaign}/resume`, {});
+      await c.ok('POST', `/sendings/${campaign}/hold`);
+      await c.ok('POST', `/sendings/${campaign}/confirm`, { confirmRecipientCount: 20 });
+      await c.heard(campaign, { bounced: 12 });
+      await twice();
+      const guard = { by: 'guard', until: null, bounces: { crossed: true, count: 12, of: 20, limitPercent: 2 }, complaints: { crossed: false, count: 0, of: 8, limitPercent: 0.1 } };
+      expect(await told()).toEqual([
+        ['sending.paused', { ...about, state: 'paused', by: 'person', until: null }, null, null], ['sending.held', { ...about, state: 'held', reason: 'wave_held' }, null, null], ['sending.paused', { ...about, state: 'paused', ...guard }, null, null],
+      ]);
+      // Stopped by a person, it is over once the last message is canceled.
+      await c.ok('POST', `/sendings/${campaign}/stop`);
+      await twice();
+      await twice();
+      const figures = { recipients: 40, accepted: 20, delivered: 8, bouncedHard: 12, bouncedSoft: 0, complained: 0, unsubscribed: 0, failed: 0, unknown: 0, canceled: 20, skipped: 0 };
+      expect((await told()).slice(3)).toEqual([['sending.finished', { ...about, state: 'stopped', figures }, null, null]]);
+
+      const { id: second } = await c.write({ name: 'Second' });
+      const { recipients } = await c.ok('POST', `/sendings/${second}/preflight`, {});
+      fake.answer = ({ messages }) => every(messages, { outcome: 'rejected', diagnostic: 'No p1@example.com.' });
+      await c.ok('POST', `/sendings/${second}/send`, { confirmRecipientCount: recipients });
+      await drainSendings(h.ctx);
+      await deliver(h.ctx);
+      await twice();
+      expect((await told()).slice(4).map(([event, data]) => [event, data.state, (data.figures as Record<string, number>).failed])).toEqual([['sending.failed', 'failed', recipients]]);
+      expect(JSON.stringify(await told())).not.toMatch(/@|Ada|ctc_/);
+      expect(await told(elsewhere.id)).toEqual([]);
+      await send();
+      expect(near.received.filter(({ body }) => body.event.startsWith('sending.'))).toHaveLength(5);
     });
 
     it('only what each endpoint asked for, by event, list, stream and label', async () => {

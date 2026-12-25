@@ -162,6 +162,24 @@ describe('reports of issues and campaigns', () => {
     expect(Object.fromEntries((await c.ok('GET', '/deliverability')).ledger.map((one: Json) => [one.sendingId, one.sendingName]))).toEqual({ [kept]: 'Kept', [gone]: null });
   });
 
+  it('the list of campaigns compares them, by a period too (EM-672)', async () => {
+    await people(3);
+    const id = await send({ name: 'Sent' }, 3);
+    await c.leave();
+    await c.heard(id, { bounced: 1 });
+    const old = await send({ name: 'Old' }, 2);
+    await h.ctx.db.execute(sql`update email_sendings set started_at = started_at - interval '40 days' where id = ${old}`);
+    await c.write({ name: 'Draft' });
+    const figures = { recipients: 3, accepted: 3, delivered: 2, clicks: 0, unsubscribed: 0, goalReached: 0 };
+    const listed = (await c.ok('GET', '/campaigns')).campaigns as Json[];
+    expect(listed.map(({ name, figures: found }) => [name, found && { ...found }])).toEqual([['Draft', null], ['Old', { ...figures, recipients: 2, accepted: 0, delivered: 0 }], ['Sent', figures]]);
+    const day = (ago: number) => new Date(Date.now() - ago * 86_400_000).toISOString().slice(0, 10);
+    const named = async (query: string) => ((await c.ok('GET', `/campaigns?${query}`)).campaigns as Json[]).map(({ name }) => name);
+    expect(await named(`from=${day(50)}&to=${day(30)}`)).toEqual(['Old']);
+    expect(await named(`from=${day(3)}&to=${day(-1)}&state=sent`)).toEqual(['Sent']);
+    expect((await c.ask('GET', `/campaigns?from=${day(3)}`)).statusCode).toBe(400);
+  });
+
   it('has the report of what follows it beside its own, and of an issue as of a campaign', async () => {
     const { id: newsletterId, listId } = await c.ok('POST', '/newsletters', { name: 'Harbour Notes', senderId: c.senderId });
     await addPeople(h.ctx, c.id, 3, { lists: [listId] });

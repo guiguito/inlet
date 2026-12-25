@@ -11,9 +11,10 @@ import { actorOf } from '../config-databases.js';
 import { at, withFollowUps, type Follows } from './audience.js';
 import { compileForFreezing, readIn, stampContent } from './content.js';
 import { lockEmailDatabase } from './databases.js';
+import { instantsOf, type DayRange } from './days.js';
 import { goalOf } from './goals.js';
 import { assertPage, freeSlug, issuePagesOf, type IssuePage } from './issue-pages.js';
-import { sumCounters } from './reports.js';
+import { sumCounters, trackedIn, trackedOf } from './reports.js';
 import { guardLimitsOf } from './reputation.js';
 import { settleSending } from './notices.js';
 import { clearDraw, findSending, freezingOfSending, hasLeft, listNames, moveSending, startedByKey, stateConflict, withNewsletter, wordOf, writtenOf, type SendingRow } from './sending-states.js';
@@ -128,12 +129,25 @@ async function updateAvailable(ctx: AppContext, database: EmailDatabaseRow, send
   }
 }
 
-export type SendingFilter = { state?: SendingState | undefined; listId?: string | undefined; newsletterId?: string | undefined; search?: string | undefined; archived: boolean };
+export type SendingFilter = { state?: SendingState | undefined; listId?: string | undefined; newsletterId?: string | undefined; search?: string | undefined; /** Both days included: when it began, else when it is to, else when it was made. */ period?: DayRange | undefined; archived: boolean };
 
-/** Newest first, a page at a time, without what is written of each. */
+/** EM-478, EM-672: what each did over its whole life, to compare them. Null until messages are made; clicks are null where nobody counts them. */
+async function figuresOf(db: Db, database: EmailDatabaseRow, ids: readonly string[]) {
+  if (ids.length === 0) return new Map<string, never>();
+  const [rows, tracked] = await Promise.all([sumCounters(db, sql`c.email_database_id = ${database.id} and c.dimension = 'total' and c.sending_id = any(${sql.param([...ids])}::text[])`, { sending: sql`c.sending_id` }), trackedIn(db, database, ids)]);
+  return new Map(rows.map((row) => {
+    const { recipients, accepted, delivered, clicks, unsubscribed, goalReached } = row;
+    const counts = trackedOf(row, tracked.has(row.sending) ? [tracked.get(row.sending)!] : []);
+    return [row.sending, { recipients, accepted, delivered, clicks: counts.clicks ? clicks : null, unsubscribed, goalReached }];
+  }));
+}
+
+/** Newest first, a page at a time, with its figures and without what is written of each. */
 export async function listSendings(ctx: AppContext, database: EmailDatabaseRow, kind: 'issue' | 'campaign', filter: SendingFilter, page: { cursor?: string | undefined; limit: number }) {
   const s = emailSendings;
   const after = readCursor(page.cursor, 2);
+  const period = filter.period && instantsOf(filter.period, database.timezone);
+  const when = sql`coalesce(${s.startedAt}, ${s.scheduledAt}, ${s.createdAt})`;
   const rows = await ctx.db
     .select({ row: s, at: sql<string>`${s.createdAt}::text` })
     .from(s)
@@ -143,14 +157,15 @@ export async function listSendings(ctx: AppContext, database: EmailDatabaseRow, 
       filter.listId === undefined ? undefined : sql`${s.draft} ->> 'listId' = ${filter.listId}`,
       filter.newsletterId === undefined ? undefined : eq(s.newsletterId, filter.newsletterId),
       filter.search === undefined ? undefined : sql`lower(${s.name}) like ${likePattern(filter.search)}`,
+      period && sql`${when} >= ${period.from.toISOString()}::timestamptz and ${when} < ${period.to.toISOString()}::timestamptz`,
       after ? sql`(${s.createdAt}, ${s.id}) < (${after[0]}::timestamptz, ${after[1]})` : undefined,
     ))
     .orderBy(desc(s.createdAt), desc(s.id))
     .limit(page.limit + 1);
   const shown = rows.slice(0, page.limit);
   const last = shown.at(-1);
-  const pages = await issuePagesOf(ctx, database, shown.map(({ row }) => row));
-  return { sendings: shown.map(({ row }) => summary(row, pages.get(row.id) ?? null)), nextCursor: rows.length > page.limit && last ? writeCursor(last.at, last.row.id) : null };
+  const [pages, figures] = await Promise.all([issuePagesOf(ctx, database, shown.map(({ row }) => row)), figuresOf(ctx.db, database, shown.map(({ row }) => row.id))]);
+  return { sendings: shown.map(({ row }) => ({ ...summary(row, pages.get(row.id) ?? null), figures: figures.get(row.id) ?? null })), nextCursor: rows.length > page.limit && last ? writeCursor(last.at, last.row.id) : null };
 }
 
 // --- Writing ----------------------------------------------------------------------

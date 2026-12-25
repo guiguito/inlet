@@ -11,7 +11,7 @@ import { duplicateSending, saveSending } from '../../services/email/sendings.js'
 import { requireManagementPrincipal } from '../../services/principal.js';
 import { databaseIdParam, errorsFor } from '../schemas.js';
 import { bodyAsSchema, contentBodySchema } from './content.js';
-import { pausedUntilSchema, presentSending, sendingFieldsSchema, sendingSchema, sendingStateSchema, sendingSummarySchema } from './sendings.js';
+import { pausedUntilSchema, presentSending, sendingFieldsSchema, sendingSchema, sendingStateSchema, sendingListedSchema } from './sendings.js';
 
 /** Issues as they are written and published (Email Content and Newsletters 4). What is done with one is in `sendings.ts`, as for a campaign. */
 
@@ -42,7 +42,7 @@ export function emailIssueRoutes(ctx: AppContext): FastifyPluginAsyncZod {
           querystring: z.object({ state: sendingStateSchema.optional(), search: z.string().max(200).optional().describe('In the title.'), archived: z.enum(['true', 'false']).default('false').transform((text) => text === 'true'), cursor: z.string().max(2_000).optional(), limit: z.coerce.number().int().min(1).max(200).default(50) }),
           response: {
             200: z.object({
-              issues: z.array(sendingSummarySchema.extend({ figures: z.object({ recipients: z.int(), delivered: z.int(), clicks: z.int().nullable().describe('Null: nobody counts them.'), unsubscribed: z.int() }).nullable().describe('Null until messages are made.') })),
+              issues: z.array(sendingListedSchema),
               nextCursor: z.string().nullable(),
             }),
             ...errorsFor(400, 401, 403, 404),

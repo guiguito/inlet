@@ -67,6 +67,10 @@ const summaryShape = {
   updatedAt: z.date(),
 };
 export const sendingSummarySchema = z.object(summaryShape);
+/** EM-478, EM-672: one of a list, with what it did. */
+export const sendingListedSchema = sendingSummarySchema.extend({
+  figures: z.object({ recipients: z.int(), accepted: z.int(), delivered: z.int(), clicks: z.int().nullable().describe('Null: nobody counts them.'), unsubscribed: z.int(), goalReached: z.int() }).nullable().describe('Over its whole life. Null until messages are made.'),
+});
 export const sendingSchema = z.object({
   ...summaryShape,
   draft: z.looseObject({ name: z.string(), content: contentSchemaOut, stream: z.enum(['marketing', 'service']), listId: z.string().nullable(), senderId: z.string().nullable(), senderName: z.string().nullable().optional().describe('In place of the name of the sender.'), brandId: z.string().nullable() }).describe('What is written, in the shape that a save takes. An issue shows the list, the sender and the brand of its newsletter, and its `newsletter` choices, none of which a save takes.'),

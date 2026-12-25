@@ -10,7 +10,6 @@ import { actorOf } from '../config-databases.js';
 import { compileContext, contentInvalid, emptyContent } from './content.js';
 import { lockEmailDatabase } from './databases.js';
 import { assertSlugFree, freeSlug, onWebSql, pageFacts, pageOf, publishedAtOf, reachedSql, type ShownPage } from './issue-pages.js';
-import { sumCounters, trackedIn, trackedOf } from './reports.js';
 import { findNewsletter, findSending, hasLeft, moveSending, stateConflict, type SendingRow } from './sending-states.js';
 import { assertMayExempt, deleteSending, listSendings, readDraft, same, staleRevision, type SendingFilter } from './sendings.js';
 import { contentOfTemplate } from './templates.js';
@@ -45,20 +44,11 @@ export async function createIssue(ctx: AppContext, database: EmailDatabaseRow, p
   });
 }
 
-/** EM-478: those of a newsletter, newest first, with what each did. Clicks are null where nobody counts them. */
+/** EM-478: those of a newsletter, newest first, with what each did. */
 export async function listIssues(ctx: AppContext, database: EmailDatabaseRow, newsletterId: string, filter: Omit<SendingFilter, 'listId' | 'newsletterId'>, page: { cursor?: string | undefined; limit: number }) {
   await findNewsletter(ctx.db, database.id, newsletterId);
   const { sendings, nextCursor } = await listSendings(ctx, database, 'issue', { ...filter, newsletterId }, page);
-  const ids = sendings.map(({ id }) => id);
-  const counted = new Map((ids.length === 0 ? [] : await sumCounters(ctx.db, sql`c.email_database_id = ${database.id} and c.dimension = 'total' and c.sending_id = any(${sql.param(ids)}::text[])`, { sending: sql`c.sending_id` })).map((row) => [row.sending, row]));
-  const tracked = await trackedIn(ctx.db, database, ids);
-  return {
-    issues: sendings.map((one) => {
-      const row = counted.get(one.id);
-      return { ...one, figures: row ? { recipients: row.recipients, delivered: row.delivered, clicks: trackedOf(row, [...(tracked.has(one.id) ? [tracked.get(one.id)!] : [])]).clicks ? row.clicks : null, unsubscribed: row.unsubscribed } : null };
-    }),
-    nextCursor,
-  };
+  return { issues: sendings, nextCursor };
 }
 
 // --- Its page ----------------------------------------------------------------------

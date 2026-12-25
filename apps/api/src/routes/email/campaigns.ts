@@ -5,13 +5,14 @@ import { sanitizeText } from '@inlet/shared';
 import type { AppContext } from '../../context.js';
 import { requireEmailDatabase } from '../../services/access.js';
 import { createCampaign, findCampaign, previewAudience } from '../../services/email/campaigns.js';
+import { rangeFields, readRange } from '../../services/email/days.js';
 import { CONTENT_BODY_LIMIT } from '../../services/email/content.js';
 import { archiveSending, deleteSending, duplicateSending, listSendings, saveSending } from '../../services/email/sendings.js';
 import { requireManagementPrincipal } from '../../services/principal.js';
 import { databaseIdParam, errorsFor } from '../schemas.js';
 import { contactSchema } from './contacts.js';
 import { bodyAsSchema } from './content.js';
-import { audienceCountSchema, pausedUntilSchema, presentSending, sendingFieldsSchema, sendingSchema, sendingStateSchema, sendingSummarySchema } from './sendings.js';
+import { audienceCountSchema, pausedUntilSchema, presentSending, sendingFieldsSchema, sendingSchema, sendingStateSchema, sendingListedSchema } from './sendings.js';
 
 /** Campaigns as they are written (Email Campaigns 4). What is done with one is in `sendings.ts`, for issues too. */
 
@@ -34,15 +35,16 @@ export function emailCampaignRoutes(ctx: AppContext): FastifyPluginAsyncZod {
       base,
       {
         schema: {
-          tags, summary: 'List campaigns', description: 'EM-672. Viewer or above. Newest first, without what is written of each. Those that are archived are listed apart.', params: databaseIdParam,
-          querystring: z.object({ state: sendingStateSchema.optional(), listId: z.string().max(64).optional(), search: z.string().max(200).optional().describe('In the name.'), archived: z.enum(['true', 'false']).default('false').transform((text) => text === 'true'), cursor: z.string().max(2_000).optional(), limit: z.coerce.number().int().min(1).max(200).default(50) }),
-          response: { 200: z.object({ campaigns: z.array(sendingSummarySchema), nextCursor: z.string().nullable() }), ...errorsFor(400, 401, 403, 404) },
+          tags, summary: 'List campaigns', description: 'EM-672. Viewer or above. Newest first, with what each did and without what is written of it. Those that are archived are listed apart.', params: databaseIdParam,
+          querystring: z.object({ state: sendingStateSchema.optional(), listId: z.string().max(64).optional(), search: z.string().max(200).optional().describe('In the name.'), archived: z.enum(['true', 'false']).default('false').transform((text) => text === 'true'), from: rangeFields.from.describe('With `to`: those that began in these days, are to begin in them, or, of a draft, were made in them. In the timezone of the email database.'), to: rangeFields.to, cursor: z.string().max(2_000).optional(), limit: z.coerce.number().int().min(1).max(200).default(50) }),
+          response: { 200: z.object({ campaigns: z.array(sendingListedSchema), nextCursor: z.string().nullable() }), ...errorsFor(400, 401, 403, 404) },
         },
       },
       async (request) => {
         const { database } = await access(request, 'viewer');
-        const { cursor, limit, ...filter } = request.query;
-        const { sendings, nextCursor } = await listSendings(ctx, database, 'campaign', filter, { cursor, limit });
+        const { cursor, limit, from, to, ...filter } = request.query;
+        const period = from === undefined && to === undefined ? undefined : readRange({ from, to }, database, ctx.now());
+        const { sendings, nextCursor } = await listSendings(ctx, database, 'campaign', { ...filter, period }, { cursor, limit });
         return { campaigns: sendings, nextCursor };
       },
     );
