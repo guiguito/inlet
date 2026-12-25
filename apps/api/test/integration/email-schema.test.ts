@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { sql, type SQL } from 'drizzle-orm';
+import type { Db } from '../../src/db/index.js';
 import { waitingByConnectionSql, WAITING_COUNTED } from '../../src/services/email/connections.js';
 import { dueLanesSql } from '../../src/services/email/delivery.js';
 import { dueSendingsSql } from '../../src/services/email/sending-runner.js';
@@ -82,9 +83,29 @@ describe('the indexes of the email tables', () => {
   });
   afterAll(() => h.close());
 
+  /**
+   * Every table as if it were new, for this transaction alone. PostgreSQL plans by the figures of its last look, which outlive the rows: those that the tests
+   * before left behind, and those of a vacuum that passed by a moment ago, of a table then empty. On nothing, two plans cost the same and any of them is right.
+   * A table that has just been truncated is one never looked at, without a page left by rows that are gone, and held against a vacuum.
+   */
+  const asNew = async <T>(work: (tx: Db) => Promise<T>): Promise<T> => {
+    const undone = new Error('undone');
+    let found: { answer: T } | undefined;
+    await h.ctx.db.transaction(async (tx) => {
+      const { rows } = await tx.execute<{ all: string }>(sql`select string_agg(quote_ident(relname), ', ') as all from pg_class where relnamespace = 'public'::regnamespace and relkind in ('r', 'p')`);
+      await tx.execute(sql.raw(`truncate table ${rows[0]!.all}`));
+      await tx.execute(sql`delete from pg_statistic where starelid in (select oid from pg_class where relnamespace = 'public'::regnamespace)`);
+      found = { answer: await work(tx) };
+      throw undone;
+    }).catch((error: unknown) => {
+      if (error !== undone) throw error;
+    });
+    return found!.answer;
+  };
+
   /** The plan PostgreSQL has when a scan of the table is not cheaper, as it is on an empty one. */
   const plan = (query: SQL) =>
-    h.ctx.db.transaction(async (tx) => {
+    asNew(async (tx) => {
       await tx.execute(sql`set local enable_seqscan = off`);
       await tx.execute(sql`set local enable_bitmapscan = off`);
       return JSON.stringify((await tx.execute(sql`explain (format json) ${query}`)).rows[0]);
@@ -97,12 +118,11 @@ describe('the indexes of the email tables', () => {
   });
 
   it.each(LOOKUPS)('find %s through %s', async (_, index, query) => {
-    const text = await h.ctx.db.transaction(async (tx) => {
+    const text = await asNew(async (tx) => {
       // On an empty table reading an index in order costs nothing. With rows, the hash is what is chosen.
       await tx.execute(sql`insert into email_messages (id, email_database_id, address, address_normalized, provider_message_id, recipient_domain, sending_kind, stream, sender_domain, priority, state, created_at) select 'm' || i, ${D}, 'u' || i, 'u' || i, 'p' || i, 'd', 'transactional', 'transactional', 's', 1, 'delivered', now() - i * interval '1 minute' from generate_series(1, 5000) i`);
       await tx.execute(sql`analyze email_messages`);
       const found = JSON.stringify((await tx.execute(sql`explain (format json) ${query}`)).rows[0]);
-      await tx.execute(sql`delete from email_messages`);
       return found;
     });
     expect(text).toContain(`"Index Name":"${index}"`);
@@ -113,7 +133,7 @@ describe('the indexes of the email tables', () => {
   });
 
   it('tell that nothing is due for a connection without a stream, without reading the queue of the others', async () => {
-    const text = await h.ctx.db.transaction(async (tx) => {
+    const text = await asNew(async (tx) => {
       await tx.execute(sql`insert into projects (id, name) values ('prj_due', 'P')`);
       await tx.execute(sql`insert into email_databases (id, project_id, name, timezone, default_language, signing_secret, message_retention_months, content_retention_days, event_retention_days) values (${D}, 'prj_due', 'E', 'UTC', 'en', 's', 13, 30, 90)`);
       await tx.execute(sql`insert into email_connections (id, email_database_id, name, provider, state) values ('ecn_1', ${D}, 'Test', 'test', 'ready')`);
@@ -122,8 +142,6 @@ describe('the indexes of the email tables', () => {
       const plan = JSON.stringify((await tx.execute(sql`explain (analyze, format json) ${dueLanesSql()}`)).rows[0]);
       const claim = JSON.stringify((await tx.execute(sql`explain (format json) ${dueSql({ databaseId: D, connectionId: 'ecn_1', priority: 3, assigned: false, pausedDomains: [], heldSendings: [] })} limit 10`)).rows[0]);
       expect(claim).toContain('"Index Name":"email_messages_bound_idx"');
-      await tx.execute(sql`delete from email_messages`);
-      await tx.execute(sql`delete from projects`);
       return plan;
     });
     const scans = [...text.matchAll(/"Relation Name":"email_messages".*?"Actual Rows":([\d.]+),"Actual Loops":(\d+)/g)].map(([, rows, loops]) => Number(rows) * Number(loops));
@@ -133,7 +151,7 @@ describe('the indexes of the email tables', () => {
   });
 
   it('count what waits for a connection by the queue’s index, and stop (EM-203)', async () => {
-    const text = await h.ctx.db.transaction(async (tx) => {
+    const text = await asNew(async (tx) => {
       await tx.execute(sql`insert into projects (id, name) values ('prj_wait', 'P')`);
       await tx.execute(sql`insert into email_databases (id, project_id, name, timezone, default_language, signing_secret, message_retention_months, content_retention_days, event_retention_days) values (${D}, 'prj_wait', 'E', 'UTC', 'en', 's', 13, 30, 90)`);
       await tx.execute(sql`insert into email_connections (id, email_database_id, name, provider, state) values ('ecn_1', ${D}, 'Test', 'test', 'ready')`);
@@ -143,8 +161,6 @@ describe('the indexes of the email tables', () => {
       await tx.execute(sql`analyze email_messages`);
       expect((await tx.execute(waitingByConnectionSql(D))).rows).toEqual([{ id: 'ecn_1', waiting: WAITING_COUNTED + 1 }]);
       const plan = JSON.stringify((await tx.execute(sql`explain (analyze, format json) ${waitingByConnectionSql(D)}`)).rows[0]);
-      await tx.execute(sql`delete from email_messages`);
-      await tx.execute(sql`delete from projects`);
       return plan;
     });
     const scans = [...text.matchAll(/"Relation Name":"email_messages".*?"Actual Rows":([\d.]+),"Actual Loops":(\d+)/g)].map(([, rows, loops]) => Number(rows) * Number(loops));
@@ -153,7 +169,7 @@ describe('the indexes of the email tables', () => {
   });
 
   it('give the oldest events to copy in order, with what their messages say, once many wait (EM-107)', async () => {
-    const text = await h.ctx.db.transaction(async (tx) => {
+    const text = await asNew(async (tx) => {
       await tx.execute(sql`insert into projects (id, name) values ('prj_copy', 'P')`);
       await tx.execute(sql`insert into email_databases (id, project_id, name, timezone, default_language, signing_secret, message_retention_months, content_retention_days, event_retention_days) values (${D}, 'prj_copy', 'E', 'UTC', 'en', 's', 13, 30, 90)`);
       await tx.execute(sql`insert into email_messages (id, email_database_id, address, address_normalized, recipient_domain, sending_kind, stream, sender_domain, priority, state) select 'm' || i, ${D}, 'u' || i, 'u' || i, 'd', 'transactional', 'transactional', 's', 1, 'delivered' from generate_series(1, 20000) i`);
@@ -161,9 +177,6 @@ describe('the indexes of the email tables', () => {
       await tx.execute(sql`analyze email_messages`);
       await tx.execute(sql`analyze email_message_events`);
       const found = JSON.stringify((await tx.execute(sql`explain (format json) ${waitingSql(1_000)}`)).rows[0]);
-      await tx.execute(sql`delete from email_message_events`);
-      await tx.execute(sql`delete from email_messages`);
-      await tx.execute(sql`delete from projects`);
       return found;
     });
     expect(text).toMatch(/"Index Name":"email_message_events_\w+_recorded_at_idx"/);
