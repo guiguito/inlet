@@ -8733,4 +8733,8 @@ left after the lease of a minute.
 
 **The version before runs on the migrated database, and does not know support.** Checked with the image of `main` (Release 10) on data of every capability, then this version, then `main`, then this version. What to avoid meanwhile is in `docs/DEPLOYMENT.md`, "Going back from it": a member
 removed from a project keeps the access given to a support database, an erasure does not reach the conversations, and the deletion of a project leaves its images and its Slack address. Nothing is lost otherwise. **The migration takes 0.24 to 0.32 s** with a million announcements, 100,000
-users and as many invitations, and holds `projects`, `invitations`, `notification_deliveries` and `analytics_pending_erasures` for itself, and `users` against writes. It has no limit on how long it waits for them, unlike the upgrade to Email (37.20).
+users and as many invitations, and holds `projects`, `invitations`, `notification_deliveries` and `analytics_pending_erasures` for itself, and `users` against writes.
+
+**A migration does not wait for a lock without a limit** (`migrate.ts`; every one of them, also those to come). With a reader holding `projects`, such as a backup, it waited behind it, and every later read of `projects` waited behind the migration: six seconds in the trial, the length of a backup in life, and
+for the version before too, where a host starts the new container first. It now gives up a lock after five seconds, as the upgrade to Email does, leaves the others two, and begins again, ten times. Then Inlet does not start, says what holds the tables, and has changed nothing. The limit is set in the
+transaction of the migration, since a pooler shares connections. *Rejected*: leaving the second try to the next start, as 37.20 does, which is slower for a query that ends in ten seconds and stops a host that does not start a failed container again.
