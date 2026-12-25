@@ -57,6 +57,9 @@ export async function guardOf(db: Db, database: EmailDatabaseRow, sending: Judge
 export const crossed = ({ bounces, complaints }: GuardVerdict): boolean => bounces.crossed || complaints.crossed;
 
 type News = { accepted: number; silent: number; lastAt: number | null };
+/** EM-262: whether some were accepted, and enough of them heard of. */
+export const heardEnough = ({ accepted: taken, silent }: Pick<News, 'accepted' | 'silent'>): boolean => taken > 0 && taken - silent >= taken * HEARD_SHARE;
+
 /** EM-262: how many of the messages accepted, since a person resumed or confirmed it, nothing was heard of. */
 export async function newsOf(db: Db, sending: Judged): Promise<News> {
   const { accepted: taken, delivered, bouncedHard, bouncedSoft, bouncedSuppressed, failed, attempted } = await totalsOf(db, sending);
@@ -84,9 +87,8 @@ export async function mayContinue(db: Db, sending: Judged, since: Date, now = ne
     const { open, ...lost } = await notAccepted(db, sending);
     return { ...news, ...lost, verdict: open ? 'wait' : lost.failed + lost.unknown > 0 ? 'refused' : 'yes' };
   }
-  const heard = news.accepted - news.silent >= news.accepted * HEARD_SHARE;
   const from = Math.max(since.getTime(), sending.guardSince?.getTime() ?? 0, lastAt ?? 0);
-  return { ...news, failed: 0, unknown: 0, verdict: heard ? 'yes' : now.getTime() - from >= SILENT_AFTER_MS ? 'silent' : 'wait' };
+  return { ...news, failed: 0, unknown: 0, verdict: heardEnough(news) ? 'yes' : now.getTime() - from >= SILENT_AFTER_MS ? 'silent' : 'wait' };
 }
 
 const NAMED_MOST = 3;

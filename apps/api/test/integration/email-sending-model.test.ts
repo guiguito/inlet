@@ -218,6 +218,12 @@ describe('sendings against a model', () => {
         await provider.happens(...rows.map(({ id }) => (taken.some((one) => one.id === id) ? (chance(bad) ? provider.event('bounced', id, { bounceClass: 'hard' }) : chance(bad / 2) ? provider.event('complained', id) : provider.event('delivered', id)) : provider.event('informational', id))));
       }],
       [2, () => join(pick([1, 15]))],
+      // Everybody who waits for the winner of a test.
+      [2, async () => {
+        const { rows } = await h.ctx.db.execute<{ id: string }>(sql`select a.contact_id as id from email_audience a join email_sendings s on s.id = a.sending_id where s.id = ${pick(ids)} and s.test_size > 0 and s.winner is null and s.released_place >= s.test_size and a.place > s.test_size and a.variant is null and not a.held_out and not starts_with(a.contact_id, 'gone_')`);
+        for (const { id } of rows) await c.ask('DELETE', `/contacts/${id}`);
+        if (rows.length > 0) done.add('waiting deleted');
+      }],
       [1, async () => {
         const [someone] = await h.ctx.db.select({ id: emailContacts.id }).from(emailContacts).orderBy(sql`md5(id || ${String(below(1_000))})`).limit(1);
         if (chance(0.5)) await c.ask('DELETE', `/contacts/${someone!.id}`);
@@ -234,15 +240,18 @@ describe('sendings against a model', () => {
       for (let n = 0; n < 40; n += 1) {
         for (const { id, state } of await states()) {
           if (state === 'paused') await told(c.act(id, 'resume'));
-          if (state === 'sending' && (await c.read(id)).test?.waiting) await choose(id);
-          // What is for a person to release.
-          const wave = (await c.read(id)).nextWave?.number ?? 1;
-          if (state === 'sending') await confirming(id, (count) => c.act(id, 'release', { percent: 100, wave, confirmRecipientCount: count }));
+          // What is for a person to choose or to release, and nothing that is to go by itself.
+          const read = state === 'sending' ? await c.read(id) : null;
+          if (read?.test?.waiting && read.draft.test.choose === 'person') await choose(id);
+          const wave = read?.nextWave?.number ?? 1;
+          if (read?.nextWave?.release === 'by_hand') await confirming(id, (count) => c.act(id, 'release', { percent: 100, wave, confirmRecipientCount: count }));
           if (state === 'held' && !(await confirming(id, (count) => c.act(id, 'confirm', { confirmRecipientCount: count })))) await told(c.ask('DELETE', `/sendings/${id}/schedule`));
         }
         await drainSendings(h.ctx);
         await new Delivery(h.ctx).drain();
         await drainSendings(h.ctx);
+        const { rows: silent } = await h.ctx.db.execute<{ id: string }>(sql`select id from email_messages where state = 'accepted'`);
+        await provider.happens(...silent.map((message) => provider.event('delivered', message.id)));
         const open = (await states()).filter(({ state, finishedAt }) => state !== 'draft' && finishedAt === null);
         if (open.length === 0) break;
         if (n === 39) wrong.push(`never over: ${open.map(({ id, state }) => `${id} ${state}`).join(', ')}`);

@@ -4,6 +4,7 @@ import { emailActivity, emailMessages, emailWaves } from '../../src/db/schema.js
 import { freezeGoals } from '../../src/services/email/goals.js';
 import { drainSendings } from '../../src/services/email/sending-runner.js';
 import { changeMessages } from '../../src/services/email/states.js';
+import { dueWinner } from '../../src/services/email/variants.js';
 import { errorCode, errorDetails } from '../setup/api.js';
 import { campaigns, type Campaigns } from '../setup/campaigns.js';
 import { TEST_ENCRYPTION_KEYS } from '../setup/config.js';
@@ -189,6 +190,26 @@ describe('tests of two versions', () => {
       for (const { contactId } of waiting) await c.ok('DELETE', `/contacts/${contactId}`);
       await c.leave();
       expect((await c.read(id)).state).toBe('sent');
+    });
+
+    it.each([['a person', testing({ sharePercent: 80 })], ['a rule', byRule('goal', 24, { sharePercent: 80 })]])('and readers of a language of one version then receive it by the plan, where %s was to choose', async (_, test) => {
+      await people(10);
+      await people(5, { prefix: 'f', language: 'fr' });
+      const id = await send({ content: { ...CONTENT, fr: edition('Des nouvelles', 'Bonjour') }, goal: GOAL, test, plan: { ...plan(100), everyMinutes: 60 } });
+      once(8);
+      await c.heard(id);
+      const waiting = (await audienceOf(h.ctx, id)).filter(({ inTest, variant }) => !inTest && variant === null);
+      expect(waiting).toHaveLength(2);
+      for (const { contactId } of waiting) await c.ok('DELETE', `/contacts/${contactId}`);
+      // Not before the time of the plan, which its page says.
+      await c.leave();
+      once(8);
+      const { waves, nextWave } = await c.read(id);
+      expect(Date.parse(nextWave.at) - Date.parse(waves[0].handedOverAt)).toBe(HOUR);
+      forward(HOUR + MINUTE);
+      await c.leave();
+      once(13);
+      expect(await c.read(id)).toMatchObject({ state: 'sent', test: { waiting: false, winner: null } });
     });
 
     it('a test of 2 people', async () => {
@@ -501,6 +522,26 @@ describe('tests of two versions', () => {
       await c.ok('POST', `/sendings/${id}/confirm`, { confirmRecipientCount: 50 });
       await c.leave();
       once(100);
+    });
+
+    it('held for silence, it is looked at for the price of its counters, and decided once the news come', async () => {
+      const id = await waiting();
+      forward(3 * HOUR);
+      await c.leave();
+      const row = await sendingRow(h.ctx, id);
+      expect(row.heldReason).toBe('events_missing');
+      const asked = vi.spyOn(h.ctx.db, 'execute');
+      try {
+        expect(await dueWinner(h.ctx.db, row)).toBeNull();
+        // Its last wave, and the sums of its counters.
+        expect(asked.mock.calls).toHaveLength(2);
+      } finally {
+        asked.mockRestore();
+      }
+      await c.heard(id);
+      await c.leave();
+      expect(await c.read(id)).toMatchObject({ state: 'held', test: { winner: 'a', winnerBy: 'unclear' } });
+      once(50);
     });
 
     it('nothing accepted: it is held, and not decided', async () => {

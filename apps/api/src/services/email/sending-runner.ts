@@ -285,7 +285,11 @@ export class SendingRunner {
     const next = await nextWave(db, sending, releasing);
     if (next === null || next.release === 'by_hand') return null;
     if (!next.waits && (next.number === 1 || next.left === 0)) return next;
-    if (!next.waits && sending.nextWaveAt === null) return null;
+    if (!next.waits && sending.nextWaveAt === null) {
+      // Not handed over yet; or it was for a reason to wait that is gone and that no act ended, such as everybody who waited for the winner being deleted.
+      const at = await intervalEnd(db, sending, next);
+      return at && { later: at };
+    }
     const [last] = await db.select({ at: emailWaves.handedOverAt }).from(emailWaves).where(eq(emailWaves.sendingId, sending.id)).orderBy(desc(emailWaves.number)).limit(1);
     // Somebody released another since the sending was read.
     if (!last?.at) return null;

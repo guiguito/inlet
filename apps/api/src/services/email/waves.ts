@@ -95,8 +95,8 @@ export async function intervalEnd(db: Db, { id }: Pick<SendingRow, 'id'>, { numb
 }
 
 /** When the next wave may leave by itself. Null: a person releases it, the last one is not handed over yet, or it waits for the winner of the test. */
-export async function nextWaveAt(db: Db, sending: SendingRow): Promise<Date | null> {
-  const next = await nextWave(db, sending);
+export async function nextWaveAt(db: Db, sending: SendingRow, known?: NextWave | null): Promise<Date | null> {
+  const next = known === undefined ? await nextWave(db, sending) : known;
   return next?.release === 'by_itself' && !next.waits ? intervalEnd(db, sending, next) : null;
 }
 

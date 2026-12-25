@@ -3,9 +3,9 @@ import { completeLanguages, type SendingDraft, type SendingState } from '@inlet/
 import type { Db } from '../../db/index.js';
 import { emailSendings } from '../../db/schema.js';
 import { variantsOf } from './content.js';
-import { comparedShares, readGoal, type ComparedShares, type Group } from './goals.js';
+import { comparedShares, readGoal, type ComparedShares, type GoalFigures, type Group } from './goals.js';
 import { sumCounters } from './reports.js';
-import { mayContinue } from './sending-guard.js';
+import { heardEnough, mayContinue, newsOf } from './sending-guard.js';
 import { maySend, moveSending, type SendingRow } from './sending-states.js';
 import { lastLeft, nextWave, nextWaveAt, WAVE_FIGURES, type NextWave } from './waves.js';
 
@@ -30,7 +30,7 @@ const compare = (a: Group, b: Group): Comparison => ({ a, b, ...comparedShares(b
  * EM-619: each version over the waves that hold the test, which none shares with the others, so that what leaves after the choice is not in them. `clicks` are of the people tracked individually, and
  * `goal` of those delivered, by their message: "after", as the report shows it. Null without a goal.
  */
-export async function testFigures(db: Db, sending: SendingRow): Promise<{ figures: Record<Variant, Figures>; clicks: Comparison; goal: Comparison | null }> {
+export async function testFigures(db: Db, sending: SendingRow, goal?: GoalFigures | null): Promise<{ figures: Record<Variant, Figures>; clicks: Comparison; goal: Comparison | null }> {
   const { id, emailDatabaseId, testSize } = sending;
   const rows = await sumCounters(db, sql`c.email_database_id = ${emailDatabaseId} and c.sending_id = ${id} and c.dimension = 'total' and c.wave in (select number from email_waves where sending_id = ${id} and to_place <= ${testSize})`, { variant: sql`c.variant` });
   const of = (variant: Variant) => {
@@ -39,7 +39,7 @@ export async function testFigures(db: Db, sending: SendingRow): Promise<{ figure
   };
   const figures = { a: of('a'), b: of('b') };
   const clicked = ({ trackedClicked: count, trackedDelivered }: Figures): Group => ({ count, of: trackedDelivered });
-  const reached = (await readGoal(db, sending))?.variants;
+  const reached = (goal === undefined ? await readGoal(db, sending) : goal)?.variants;
   return { figures, clicks: compare(clicked(figures.a), clicked(figures.b)), goal: reached ? compare(reached.a, reached.b) : null };
 }
 
@@ -65,6 +65,8 @@ export async function dueWinner(db: Db, sending: SendingRow): Promise<(Winner & 
   const { rows: [last] } = await db.execute<{ early: boolean }>(sql`
     select handed_over_at is null or handed_over_at > ${new Date(now - rule.afterHours * HOUR_MS).toISOString()}::timestamptz as early from email_waves where sending_id = ${sending.id} order by number desc limit 1`);
   if (last?.early !== false) return null;
+  // Held for silence, perhaps for days: its counters say whether something was heard since.
+  if (sending.heldReason === 'events_missing' && !heardEnough(await newsOf(db, sending))) return null;
   const next = await nextWave(db, sending);
   if (!next?.waits) return null;
   const time = await decidesAt(db, sending, next);
@@ -87,7 +89,7 @@ export async function setWinner(tx: Db, sending: SendingRow, { winner, by }: Win
 }
 
 /** On the page of a sending: null without a test, and until people are drawn. */
-export async function testOf(db: Db, sending: SendingRow, next: NextWave | null) {
+export async function testOf(db: Db, sending: SendingRow, next: NextWave | null, goal: GoalFigures | null) {
   const { version, audienceSize, testSize: size, winner, winnerBy, winnerAt } = sending;
   if (!version?.test || audienceSize === null) return null;
   const waiting = next?.waits ?? false;
@@ -95,7 +97,7 @@ export async function testOf(db: Db, sending: SendingRow, next: NextWave | null)
     size, waiting, winner, winnerBy, winnerAt,
     decidesAt: waiting && ruleOf(sending) ? ((await decidesAt(db, sending, next!))?.at ?? null) : null,
     note: winnerBy === 'unclear' ? 'Not enough people to tell the versions apart, so version A leaves.' : null,
-    ...(await testFigures(db, sending)),
+    ...(await testFigures(db, sending, goal)),
   };
 }
 
