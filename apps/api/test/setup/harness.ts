@@ -41,6 +41,8 @@ const TABLES = [
   'notification_deliveries',
   'support_conversation_tags',
   'support_tags',
+  'support_saved_replies',
+  'support_members',
   'support_drafts',
   'support_read_markers',
   'support_mentions',

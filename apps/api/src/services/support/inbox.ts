@@ -9,8 +9,8 @@ import { apiError } from '../../lib/errors.js';
 import type { SupportDatabaseAccess } from '../access.js';
 import { invalidField } from '../email/databases.js';
 import { readCursor, writeCursor } from '../email/suppressions.js';
-import { tagKey } from './changes.js';
-import { rememberCount } from './live.js';
+import { tagKey } from './library.js';
+import { COUNTED_LIVE, rememberCount } from './live.js';
 import { presenceOf } from './presence.js';
 import { entryViews, findConversation, type EntryView } from './replies.js';
 
@@ -26,7 +26,7 @@ import { entryViews, findConversation, type EntryView } from './replies.js';
  * is also what keeps a mention from somebody who lost access since.
  */
 
-export { SUPPORT_VIEWS, type SupportView };
+export { COUNTED_LIVE, SUPPORT_VIEWS, type SupportView };
 
 const c = supportConversations;
 const p = supportParticipants;
@@ -116,9 +116,6 @@ export function pageSql(databaseId: string, reader: string | null, filter: Inbox
      where ${and(inView(filter.view, databaseId, reader), narrowed(filter), after)}
      order by ${longest ? sql`${at}, ${c.id}` : sql`${at} desc, ${c.id} desc`} limit ${page.limit + 1}`;
 }
-
-/** Up to here a count is exact and of this moment; what it reads of a larger view is this much and no more. */
-export const COUNTED_LIVE = 1_000;
 
 export const countsSql = (databaseId: string, reader: string | null): SQL =>
   sql`select ${sql.join(

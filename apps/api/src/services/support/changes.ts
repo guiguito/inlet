@@ -1,14 +1,13 @@
 import { and, asc, eq, inArray, isNull, lte, sql, type SQL } from 'drizzle-orm';
-import { newId } from '@inlet/shared';
-import { TAG_COLORS } from '@inlet/shared/support-core';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { supportConversations, supportConversationTags, supportDatabases, supportTags, type SupportConversationRow, type SupportTagRow } from '../../db/schema.js';
-import { ApiError, apiError } from '../../lib/errors.js';
+import { supportConversations, supportConversationTags, supportTags, type SupportConversationRow } from '../../db/schema.js';
+import { ApiError } from '../../lib/errors.js';
 import type { Principal, SupportDatabaseAccess } from '../access.js';
 import { invalidField } from '../email/databases.js';
+import { tagKey, tagsNamed } from './library.js';
 import { mayBeAssigned } from './members.js';
-import { appendActivity, applyCause, databaseNotFound, endSnooze, updateConversation, type Actor } from './timeline.js';
+import { appendActivity, applyCause, endSnooze, updateConversation, type Actor } from './timeline.js';
 import { changing, conversationActor, filterConversation } from './triage.js';
 
 /** What a member changes in a conversation, alone or in two hundred at once (SU-010 to SU-016, SU-087, SU-088), and what time changes by itself (SU-015, SU-019). */
@@ -27,32 +26,6 @@ export type ConversationPatch = {
 export type BulkPatch = Pick<ConversationPatch, 'state' | 'assigneeId' | 'tags' | 'snooze'> & { spam?: true | undefined };
 
 // --- Tags (SU-087) ---------------------------------------------------------------------------------
-
-/** What makes two names the same tag. */
-export const tagKey = (name: string): string => name.normalize('NFKC').toLowerCase();
-
-/** The tags of these keys there are, held so that a deletion of one waits. */
-const heldTags = (tx: Db, databaseId: string, keys: string[]): Promise<SupportTagRow[]> =>
-  tx.select().from(supportTags).where(and(eq(supportTags.supportDatabaseId, databaseId), inArray(supportTags.nameKey, keys))).orderBy(asc(supportTags.id)).for('key share');
-
-/** The tags of these names, those that are missing created one transaction at a time, for the count. */
-async function tagsNamed(tx: Db, databaseId: string, names: Map<string, string>, max: number): Promise<SupportTagRow[]> {
-  const keys = [...names.keys()];
-  const there = await heldTags(tx, databaseId, keys);
-  if (there.length === keys.length) return there;
-  const [database] = await tx.select({ id: supportDatabases.id }).from(supportDatabases).where(eq(supportDatabases.id, databaseId)).for('no key update');
-  if (!database) throw databaseNotFound();
-  const now = await heldTags(tx, databaseId, keys);
-  const missing = keys.filter((key) => !now.some(({ nameKey }) => nameKey === key));
-  if (missing.length === 0) return now;
-  const count = await tx.$count(supportTags, eq(supportTags.supportDatabaseId, databaseId));
-  if (count + missing.length > max) throw apiError('support_limit_reached', `This support database holds at most ${max.toLocaleString('en-US')} tags (INLET_SUPPORT_TAGS_MAX).`);
-  const made = await tx
-    .insert(supportTags)
-    .values(missing.map((nameKey, i) => ({ id: newId('supportTag'), supportDatabaseId: databaseId, name: names.get(nameKey)!, nameKey, color: TAG_COLORS[(count + i) % TAG_COLORS.length]! })))
-    .returning();
-  return [...now, ...made];
-}
 
 async function changeTags(tx: Db, conversation: SupportConversationRow, actor: Actor, { add = [], remove = [] }: NonNullable<ConversationPatch['tags']>, max: number): Promise<void> {
   const t = supportConversationTags;

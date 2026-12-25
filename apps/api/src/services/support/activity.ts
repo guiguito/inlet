@@ -1,10 +1,12 @@
+import { and, desc, eq, lt } from 'drizzle-orm';
+import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { supportActivity } from '../../db/schema.js';
+import { projectCredentials, supportActivity, users } from '../../db/schema.js';
 import type { Principal } from '../access.js';
 import { actorOf } from '../config-databases.js';
 
 /** The activity log of a support database (SU-134). Every piece adds the kinds of what it records. */
-export const SUPPORT_ACTIVITY_KINDS = ['settings_changed', 'key_replies_changed', 'member_invited', 'sender_blocked', 'sender_unblocked', 'conversation_deleted', 'conversations_unassigned'] as const;
+export const SUPPORT_ACTIVITY_KINDS = ['settings_changed', 'key_replies_changed', 'member_invited', 'sender_blocked', 'sender_unblocked', 'conversation_deleted', 'conversations_unassigned', 'tag_deleted', 'saved_reply_deleted'] as const;
 
 export type SupportActivityKind = (typeof SUPPORT_ACTIVITY_KINDS)[number];
 
@@ -29,4 +31,75 @@ export async function recordSupportActivity(
     })
     .returning({ id: supportActivity.id });
   return row!.id;
+}
+
+/** Newest first, a page at a time. An actor whose account or key is gone keeps its ID and has no name. */
+export async function listSupportActivity(ctx: AppContext, databaseId: string, page: { before?: number | undefined; limit: number }) {
+  const rows = await ctx.db
+    .select({ entry: supportActivity, userName: users.displayName, keyLabel: projectCredentials.label })
+    .from(supportActivity)
+    .leftJoin(users, eq(users.id, supportActivity.actorUserId))
+    .leftJoin(projectCredentials, eq(projectCredentials.id, supportActivity.actorCredentialId))
+    .where(and(eq(supportActivity.supportDatabaseId, databaseId), page.before === undefined ? undefined : lt(supportActivity.id, page.before)))
+    .orderBy(desc(supportActivity.id))
+    .limit(page.limit + 1);
+  const activity = rows.slice(0, page.limit).map(({ entry, userName, keyLabel }) => {
+    const kind = entry.kind as SupportActivityKind;
+    return {
+      id: entry.id,
+      kind,
+      summary: supportActivityWords(kind, entry.details),
+      actor: entry.actorUserId
+        ? { kind: 'user' as const, id: entry.actorUserId, name: userName }
+        : entry.actorCredentialId
+          ? { kind: 'key' as const, id: entry.actorCredentialId, name: keyLabel }
+          : null,
+      subjectId: entry.subjectId,
+      details: entry.details,
+      createdAt: entry.createdAt,
+    };
+  });
+  return { activity, nextCursor: rows.length > page.limit ? String(activity.at(-1)!.id) : null };
+}
+
+// --- Words -----------------------------------------------------------------------------------------
+
+type Facts = Record<string, unknown>;
+const facts = (value: unknown): Facts => (typeof value === 'object' && value !== null ? (value as Facts) : {});
+const some = (count: unknown, noun: string) => `${(typeof count === 'number' ? count : 0).toLocaleString('en-US')} ${noun}${count === 1 ? '' : 's'}`;
+
+/** The settings of a support database, and how the value of each is said. */
+const SETTINGS: Record<string, { name: string; say?: (value: unknown) => string }> = {
+  publicName: { name: 'public name' },
+  keyReplyName: { name: 'name shown on key replies' },
+  defaultLanguage: { name: 'default language', say: String },
+  userTokensRequired: { name: 'user tokens required', say: (value) => (value ? 'yes' : 'no') },
+  autoSolveDays: { name: 'automatic solving', say: (value) => (value === null ? 'off' : some(value, 'day')) },
+  retentionMonths: { name: 'retention', say: (value) => (value === null ? 'without limit' : some(value, 'month')) },
+};
+function settingsChanged({ changed, before, after }: Facts): string {
+  if (!Array.isArray(changed) || changed.length === 0) return 'Settings changed.';
+  const [was, is] = [facts(before), facts(after)];
+  const each = (changed as string[]).map((field) => {
+    const { name, say } = SETTINGS[field] ?? { name: field };
+    return say && field in is ? `${name} from ${say(was[field] ?? null)} to ${say(is[field])}` : name;
+  });
+  return `Settings changed: ${each.join(', ')}.`;
+}
+
+const who = (kind: unknown) => (kind === 'device' ? 'a device' : kind === 'user' ? 'a user' : 'a person');
+
+/** What an entry says to a person, here once for the interface and for MCP. The actor stands beside it. A new kind does not compile without its words. */
+export function supportActivityWords(kind: SupportActivityKind, details: Facts): string {
+  switch (kind) {
+    case 'settings_changed': return settingsChanged(details);
+    case 'key_replies_changed': return details.keyReplies ? 'Keys may reply to people.' : 'Keys may no longer reply to people.';
+    case 'member_invited': return `Somebody was invited${typeof details.role === 'string' ? ` as ${details.role}` : ''}${details.scope === 'project' ? ' of the project' : ''}.`;
+    case 'sender_blocked': return details.claimed ? 'A blocked device signed in, and its user is blocked now.' : `${who(details.kind).replace('a', 'A')} was blocked.`;
+    case 'sender_unblocked': return `The block of ${who(details.kind)} was lifted.`;
+    case 'conversation_deleted': return details.number === undefined ? 'A conversation was deleted.' : `Conversation ${String(details.number)} was deleted.`;
+    case 'conversations_unassigned': return `${some(details.count, 'conversation')} lost ${details.count === 1 ? 'its' : 'their'} assignee, who ${details.reason === 'access_removed' ? 'no longer has access' : 'may no longer reply'}.`;
+    case 'tag_deleted': return `A tag was deleted, and taken from ${some(details.conversations, 'conversation')}.`;
+    case 'saved_reply_deleted': return 'A saved reply was deleted.';
+  }
 }

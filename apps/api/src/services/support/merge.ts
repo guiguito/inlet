@@ -79,7 +79,10 @@ export async function mergeConversation(ctx: AppContext, { database }: SupportDa
       await tx.update(p).set({ conversationId: into.id, isRequester: false }).where(eq(p.conversationId, from.id));
       await tx.update(p).set({ readClientPosition: read }).where(eq(p.id, kept.id));
       const t = supportConversationTags;
-      await tx.execute(sql`insert into support_conversation_tags (conversation_id, tag_id) select ${into.id}, tag_id from support_conversation_tags where conversation_id = ${from.id} on conflict do nothing`);
+      // Of the tags that are there: one being deleted at this moment is waited for, and left out.
+      await tx.execute(sql`
+        insert into support_conversation_tags (conversation_id, tag_id)
+        select ${into.id}, g.id from support_tags g where g.id in (select tag_id from support_conversation_tags where conversation_id = ${from.id}) order by g.id for key share on conflict do nothing`);
       await tx.delete(t).where(eq(t.conversationId, from.id));
       await joinDrafts(tx, from.id, into.id);
 

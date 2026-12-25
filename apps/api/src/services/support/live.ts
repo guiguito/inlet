@@ -75,9 +75,12 @@ export function forgetDatabaseAnswers(databaseId: string): void {
   answers.deleteWhere((key) => key.startsWith(`${databaseId}\0`));
 }
 
+/** Up to here a count is exact and of this moment; what it reads of more is this much and no more. */
+export const COUNTED_LIVE = 1_000;
+
 /**
  * How many conversations a large view holds (SU-110), read once a minute whoever asks and however many
- * they are: counting 200,000 of them costs as much as everything else a poll does. `load` runs once for
+ * they are, and how many have a tag: counting 200,000 of them costs as much as everything else a poll does. `load` runs once for
  * those who ask at the same time.
  */
 const COUNT_BELIEVED_MS = 60_000;

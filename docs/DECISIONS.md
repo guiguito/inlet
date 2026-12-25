@@ -8327,3 +8327,28 @@ percentile, of 40 calls for a view or a conversation, of 10 when narrowed, and t
 | Twenty members at once, a list and a conversation each | 46 for all | |
 | Counting All whole, once a minute | 8 | |
 | Search: a rare word 17, one in half the entries 6, two common ones 162, a common one found in the oldest only 181 | | 1,000 |
+
+### 38.12 Tags, saved replies and the names people are shown
+
+- **A tag is deleted from conversations 5,000 at a time**, then for good in a last transaction with what was tagged since.
+  In one statement, whoever changed one of 100,000 conversations meanwhile would have waited for all of them. The price: a
+  deletion that fails half-way leaves the tag on fewer conversations, and is asked for again. From 100,000 conversations it
+  took 0.11 s on a laptop.
+- **The deletion writes one entry in the activity log and none in the conversations.** A hundred thousand entries would say
+  the same thing. The log has the tag's ID and the count, not its name, which is the team's text and may be about somebody.
+- **A renamed tag has its new name in the timeline too** ("renames it everywhere", SU-087). A deleted one keeps there the
+  name it had when it was put on or taken off.
+- **The count of a tag is live up to 1,000 conversations and at most a minute old above**, as the views are (38.11). It
+  includes Filtered, since a deletion does.
+- **Renaming needs no lock on the database.** The unique index decides. A tag created under that name at the same moment
+  is then found, and is the renamed one.
+- **A fallback is written as in Email**: between straight quotes, double or single, with a backslash before a quote or a
+  backslash. Anything else after the bar stays in the text as it was typed and is a gap. A saved reply is refused when it
+  is saved with one, because it would otherwise fail only in front of a person who gave no name.
+- **What a value brings is never filled, and is a gap.** A person named `{{agent}}` gets no agent's name, and the author
+  sees that something is left to correct.
+- **A shortcut is one word in lower case**, unique in the database.
+- **Names for strangers have one rule**, a member's and the one on key replies: one line of 60 characters at most, with
+  something to see, and without the marks that turn the direction of a text.
+- **Every entry of the activity log comes with a sentence**, written by the server, so that the interface and MCP do not
+  each have their own words. A kind without one does not compile.

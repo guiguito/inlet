@@ -369,6 +369,39 @@ export const supportConversationTags = pgTable(
   (table) => [primaryKey({ columns: [table.conversationId, table.tagId] }), index('support_conversation_tags_tag_idx').on(table.tagId)],
 );
 
+/**
+ * SU-086. `shortcut` is in lower case. `tag_ids` are of `support_tags`, without a foreign key: `deleteTag`
+ * takes a tag out of them. `texts` is what was typed, by canonical BCP 47 language.
+ */
+export const supportSavedReplies = pgTable(
+  'support_saved_replies',
+  {
+    id: text('id').primaryKey(),
+    supportDatabaseId: databaseId(),
+    name: text('name').notNull(),
+    shortcut: text('shortcut').notNull(),
+    tagIds: text('tag_ids').array().notNull(),
+    texts: jsonb('texts').$type<Record<string, string>>().notNull(),
+    createdAt,
+    updatedAt,
+  },
+  (table) => [uniqueIndex('support_saved_replies_shortcut_idx').on(table.supportDatabaseId, table.shortcut)],
+);
+
+/** SU-083: what a member chose for themselves in one database. Access is in the memberships, and may come from the project's. */
+export const supportMembers = pgTable(
+  'support_members',
+  {
+    supportDatabaseId: databaseId(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    /** Null: "Support". */
+    shownName: text('shown_name'),
+  },
+  (table) => [primaryKey({ columns: [table.supportDatabaseId, table.userId] }), index('support_members_user_idx').on(table.userId)],
+);
+
 /** SU-085: the unsent text of a member in one conversation. */
 export const supportDrafts = pgTable(
   'support_drafts',
@@ -419,6 +452,7 @@ export const supportEntryColumns = entryColumns;
 export type SupportDatabaseRow = typeof supportDatabases.$inferSelect;
 export type SupportBlockRow = typeof supportBlocks.$inferSelect;
 export type SupportTagRow = typeof supportTags.$inferSelect;
+export type SupportSavedReplyRow = typeof supportSavedReplies.$inferSelect;
 export type SupportDeviceRow = typeof supportDevices.$inferSelect;
 export type SupportConversationRow = typeof supportConversations.$inferSelect;
 export type SupportParticipantRow = typeof supportParticipants.$inferSelect;

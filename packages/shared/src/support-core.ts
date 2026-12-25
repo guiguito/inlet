@@ -59,9 +59,34 @@ export function subjectFrom(text: string): string {
   return Array.from(line).slice(0, 80).join('').trimEnd();
 }
 
-/** SU-086: the values a saved reply may hold that still stand in a text, each once, with a fallback or without. Other braces are what somebody wrote. */
-export function savedReplyGaps(text: string): string[] {
-  return [...new Set(Array.from(text.matchAll(/\{\{\s*(name|agent|number|appVersion)\s*(?:\|[^{}]*)?\}\}/g), (match) => match[1]!))];
+/**
+ * SU-086: the one reading of the values a saved reply may hold, `{{name}}` or `{{name | "there"}}`. Other
+ * braces are what somebody wrote.
+ *
+ * A fallback is written as in Email: between straight quotes, double or single, a backslash before a quote
+ * or a backslash standing for that character. The third group is one that is not, which is a gap like none
+ * at all, and stays as it was typed. No part can take what the next one looks for, so a long text is read once.
+ */
+const SAVED_REPLY_VALUE = /\{\{\s*(name|agent|number|appVersion)\s*(?:\|\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s*|(\|[^{}]*))?\}\}/gs;
+
+const each = (matches: Iterable<RegExpMatchArray>) => [...new Set(Array.from(matches, (match) => match[1]!))];
+
+/** The values that still stand in a text, each once, with a fallback or without: it cannot be sent (SU-086). */
+export const savedReplyGaps = (text: string): string[] => each(text.matchAll(SAVED_REPLY_VALUE));
+
+/** Those whose fallback is not between quotes, which would never be used. */
+export const unreadableFallbacks = (text: string): string[] => each(Array.from(text.matchAll(SAVED_REPLY_VALUE)).filter((match) => match[3] !== undefined));
+
+/**
+ * SU-086: each value, or its fallback where it is missing or blank. One without either stays as it was
+ * written, and is a gap. So is what a value itself brings, as a person named `{{agent}}` would: it is not filled.
+ */
+export function fillSavedReply(text: string, values: { name: string | null; agent: string; number: number; appVersion: string | null }): { text: string; gaps: string[] } {
+  const filled = text.replace(SAVED_REPLY_VALUE, (written, name: keyof typeof values, quoted?: string) => {
+    const value = String(values[name] ?? '');
+    return value.trim() !== '' ? value : (quoted?.slice(1, -1).replace(/\\(["'\\])/g, '$1') ?? written);
+  });
+  return { text: filled, gaps: savedReplyGaps(filled) };
 }
 
 /** SU-087: the fixed set. The interface gives each its value in both themes. */
@@ -75,6 +100,9 @@ export const SUPPORT_LIMITS = {
   imagesPerReply: 10,
   subjectMax: 200,
   tagNameMax: 50,
+  shownNameMax: 60,
+  savedReplyNameMax: 100,
+  shortcutMax: 32,
   undoSeconds: 10,
   reopenDays: 30,
   pollShownSeconds: 5,

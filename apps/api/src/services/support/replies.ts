@@ -8,6 +8,7 @@ import { projectCredentials, supportAttachments, supportConversations, supportDr
 import { ApiError, apiError, errors } from '../../lib/errors.js';
 import { supportDatabaseRoleOf, type Principal, type SupportDatabaseAccess } from '../access.js';
 import { invalidField } from '../email/databases.js';
+import { replyName } from './library.js';
 import { departureNow, mayBeAssigned } from './members.js';
 import { appendActivity, appendDeparture, appendEntry, applyCause, departuresOf, endOf, endSnooze, handActivities, keepUndo, lockConversation, releaseEntry, removeReply, updateConversation } from './timeline.js';
 import { changing, conversationActor } from './triage.js';
@@ -46,7 +47,9 @@ const viewColumns = {
   leavesAt: e.leavesAt,
   releasedAt: e.releasedAt,
   activityKind: e.activityKind,
-  details: e.details,
+  // SU-087: a tag is named as it is now, and one that was deleted as it was then.
+  details: sql<Record<string, unknown> | null>`case when ${e.activityKind} in ('tag_added', 'tag_removed')
+    then ${e.details} || coalesce((select jsonb_build_object('name', g.name) from support_tags g where g.id = ${e.details} ->> 'tagId'), '{}') else ${e.details} end`,
   readBeforeMerge: e.readBeforeMerge,
   readTo: sql<number>`(select coalesce(max(r.read_client_position), 0) from support_participants r where r.conversation_id = support_entries.conversation_id and r.is_requester)`,
   mentions: sql<string[]>`array(select m.user_id from support_mentions m where m.entry_id = support_entries.id order by m.user_id)`,
@@ -174,8 +177,8 @@ export async function sendReply(ctx: AppContext, { database }: SupportDatabaseAc
     const entry = await appendEntry(tx, conversation, {
       kind: 'reply',
       author: authorOf(principal),
-      // SU-083: the member's own name comes with the names people are shown.
-      authorName: 'Support',
+      // SU-083: copied, so that what was sent keeps it when they change it.
+      authorName: await replyName(tx, database, principal),
       text,
       markdown: input.markdown,
       preparedByCredentialId: preparedBy ?? null,

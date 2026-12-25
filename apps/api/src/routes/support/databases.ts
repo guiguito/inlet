@@ -14,6 +14,9 @@ import {
   supportRetentionBounds,
   updateSupportDatabase,
 } from '../../services/support/databases.js';
+import { listSupportActivity, SUPPORT_ACTIVITY_KINDS } from '../../services/support/activity.js';
+import { shownNameSchema } from '../../services/support/library.js';
+import { pageSchema } from '../email/databases.js';
 import { createDatabaseBodySchema, databaseIdParam, errorsFor, projectIdParam } from '../schemas.js';
 
 /**
@@ -53,7 +56,7 @@ const updateBodySchema = z
     userTokensRequired: z.boolean().optional(),
     autoSolveDays: z.int().nullable().optional().describe('1 to 90; null switches it off.'),
     keyReplies: z.boolean().optional().describe('A key may turn it off; only a signed-in Admin turns it on.'),
-    keyReplyName: z.string().trim().min(1).max(100).nullable().optional().describe('A signed-in Admin only.'),
+    keyReplyName: shownNameSchema.nullable().optional().describe('A signed-in Admin only.'),
     retentionMonths: z.int().nullable().optional().describe('Within `retentionBounds`; null keeps without limit.'),
   })
   .refine((body) => Object.values(body).some((value) => value !== undefined), 'Send at least one setting.');
@@ -63,6 +66,19 @@ const deletionImpactSchema = z.object({
   waitingForTeam: z.int().describe('Those among them that wait for the team: `new` or `open`.'),
   attachments: z.int(),
   notice: z.string(),
+});
+
+const activitySchema = z.object({
+  id: z.int(),
+  kind: z.enum(SUPPORT_ACTIVITY_KINDS),
+  summary: z.string().describe('What happened, in a sentence.'),
+  actor: z
+    .object({ kind: z.enum(['user', 'key']), id: z.string(), name: z.string().nullable().describe('Null once the account or the key is gone.') })
+    .nullable()
+    .describe('Null when Inlet itself acted.'),
+  subjectId: z.string().nullable().describe('The ID of what was acted on: a block, a tag, a saved reply, or the member who lost conversations.'),
+  details: z.record(z.string(), z.unknown()).describe('Counts, and settings before and after. Never who wrote, nor what.'),
+  createdAt: z.date(),
 });
 
 export function supportDatabaseRoutes(ctx: AppContext): FastifyPluginAsyncZod {
@@ -160,6 +176,27 @@ export function supportDatabaseRoutes(ctx: AppContext): FastifyPluginAsyncZod {
         const principal = await requireManagementPrincipal(ctx, request);
         const { database } = await requireSupportDatabase(ctx.db, principal, request.params.databaseId, changesSupportSettings(request.body) ? 'admin' : 'creator');
         return present(await updateSupportDatabase(ctx, database.id, principal, request.body));
+      },
+    );
+
+    app.get(
+      '/support-databases/:databaseId/activity',
+      {
+        schema: {
+          tags,
+          summary: 'List the activity',
+          description:
+            'SU-134. Viewer or above. What members, keys and Inlet did to the settings, the blocks and what was deleted, newest first, kept as long as the database. It names conversations by number, and the people who write not at all. 50 a page by default; pass `nextCursor` back as `cursor`.',
+          params: databaseIdParam,
+          querystring: pageSchema,
+          response: { 200: z.object({ activity: z.array(activitySchema), nextCursor: z.string().nullable() }), ...errorsFor(400, 401, 403, 404) },
+        },
+      },
+      async (request) => {
+        const principal = await requireManagementPrincipal(ctx, request);
+        const { database } = await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'viewer');
+        const { cursor, limit } = request.query;
+        return listSupportActivity(ctx, database.id, { before: cursor === undefined ? undefined : Number(cursor), limit });
       },
     );
 
