@@ -27,6 +27,8 @@ const NOBODY_MS = 60_000;
 const PAGES_MAX = 100;
 /** Section 9.1, as Remote Config 9.2 bounds them. Written out rather than imported, for the size of the browser entry; a test keeps them equal. */
 export const ATTRIBUTES = { key: /^[A-Za-z][A-Za-z0-9_]{0,39}$/, max: 20, valueMax: 256 };
+/** What the server takes for an address (EM-011). Written out: its own reader needs `URL.canParse`, which React Native has not. */
+export const ADDRESS = /^(?=.{1,254}$)[\w.!#$%&'*+/=?^`{|}~-]+@(?:[\p{L}\p{N}](?:[\p{L}\p{N}\p{M}-]{0,61}[\p{L}\p{N}\p{M}])?\.)+(?!\d+$)[\p{L}\p{N}](?:[\p{L}\p{N}\p{M}-]{0,61}[\p{L}\p{N}\p{M}])?$/u;
 const USER_ID_MAX = 128;
 /** Messages that were refused, and conversations that are not there, kept to be shown as such. */
 const FAILED_MAX = 50;
@@ -75,7 +77,7 @@ export type Device = { secret: string; owner: string | null };
 type Held = { conversation: ClientConversation | null; entries: ClientEntry[]; cursor?: string; loaded: boolean; missing?: boolean; readTo?: number; /** The last it took: section 9.1, "when they change". */ attributes?: string };
 type Written = { conversation: ClientConversation; entry: ClientEntry; participantSecret?: unknown; continues?: string | null };
 
-/** `wait`: tried again, after that many milliseconds or the backoff when it is null. Undefined: final. */
+/** Also what `loadImage` rejects with (`SupportError`). `wait`: tried again, after that many milliseconds or the backoff when it is null. Undefined: final. */
 class Failure extends Error {
   constructor(
     readonly reason: SupportErrorReason,
@@ -225,6 +227,8 @@ export class SupportClient {
   #sendTimer: ReturnType<typeof setTimeout> | null = null;
 
   #capable: boolean | null = null;
+  /** The last answer about the deployment was not one of Inlet, which lists something always. */
+  #strange = false;
   #healthAfter = 0;
 
   constructor(options: SupportInitOptions, adapter: SupportAdapter = {}) {
@@ -540,6 +544,19 @@ export class SupportClient {
     this.#changed();
   }
 
+  /** @internal SU-081: asked for each time, as whoever is there now, and held nowhere. */
+  async loadImage(by: SupportConversation, id: string): Promise<Blob> {
+    const turn = this.#turn;
+    try {
+      if (!this.#isHere(by) || !this.#held.get(by.key)?.entries.some(({ attachments }) => attachments?.some((one) => one.id === id))) throw LEFT;
+      const image = (await this.#call(turn, 'GET', `/attachments/${encodeURIComponent(id)}`, undefined, true)) as Blob;
+      this.#still(turn);
+      return image;
+    } catch (error) {
+      throw error === LEFT ? new Failure('not-found', 'That image is not of this conversation, or its person is not there any more.') : error;
+    }
+  }
+
   /** @internal */
   discard(by: SupportConversation, messageId: string): void {
     const item = this.#isHere(by) && this.#mine().find((one) => one.messageId === messageId && this.#failureOf(one));
@@ -780,8 +797,9 @@ export class SupportClient {
     if (this.#capable) return;
     const again = this.#capable === false;
     if (again && Date.now() < this.#healthAfter) throw new Failure('capability-missing', null, this.#healthAfter - Date.now(), undefined, true);
-    const listed = await capabilities(this.#base, this.#fetchImpl, this.#timeoutMs, again);
-    if (listed === null) throw new Failure('network', { health: 'unreachable' }, null);
+    const listed = await capabilities(this.#base, this.#fetchImpl, this.#timeoutMs, again || this.#strange);
+    this.#strange = listed?.length === 0;
+    if (!listed?.length) throw new Failure('network', { health: 'unreachable' }, null);
     const known = this.#capable === false && Date.now() < this.#healthAfter;
     this.#capable = listed.includes('support');
     if (this.#capable) return;
@@ -805,16 +823,16 @@ export class SupportClient {
   }
 
   /**
-   * One request as the person of `turn`, and the answer's body. A refusal of the proof is dealt with here:
+   * One request as the person of `turn`, and the answer's body, a `Blob` when it is to be an `image`. A refusal of the proof is dealt with here:
    * a secret that ended is dropped, a token is asked for once more.
    */
-  async #call(turn: number, method: string, path: string, body?: () => FormData | string): Promise<unknown> {
+  async #call(turn: number, method: string, path: string, body?: () => FormData | string, image?: boolean): Promise<unknown> {
     for (let again = false; ; again = true) {
       const { token, device } = await this.#authorize(turn);
       this.#still(turn);
       try {
         // Nothing between here and the request may wait, or it could leave as somebody else's.
-        const answer = await this.#exchange(method, path, body?.(), token, device);
+        const answer = await this.#exchange(method, path, body?.(), token, device, image);
         // SU-033: both together were a claim. The conversations are the user's now.
         if (token && device) this.#dropDevice(device.secret);
         if (turn === this.#turn && this.#status === 'waiting-for-token') this.#setStatus(this.#loaded ? 'ready' : 'loading');
@@ -843,11 +861,14 @@ export class SupportClient {
     }
   }
 
-  /** The body of the answer, or a `Failure`. */
-  async #exchange(method: string, path: string, body: FormData | string | undefined, token: string | null, device: Device | null): Promise<unknown> {
-    const timeout = timeoutSignal(this.#timeoutMs * (typeof body === 'object' ? 6 : 1));
+  /**
+   * The body of the answer, or a `Failure`. Inlet refuses with a code of its own. A refusal without one is of a proxy,
+   * as while the server is being replaced, and says nothing of the message: it is no answer, and asked again.
+   */
+  async #exchange(method: string, path: string, body: FormData | string | undefined, token: string | null, device: Device | null, image?: boolean): Promise<unknown> {
+    const timeout = timeoutSignal(this.#timeoutMs * (image || typeof body === 'object' ? 6 : 1));
     let response: Response;
-    let parsed: { error?: { code?: string; details?: unknown } } | null = null;
+    let parsed: { error?: { code?: unknown; details?: unknown } } | null = null;
     try {
       response = await this.#fetchImpl(`${this.#base}/v1/support-databases/${encodeURIComponent(this.#options.databaseId)}/client${path}`, {
         method,
@@ -860,27 +881,28 @@ export class SupportClient {
         ...(body && { body }),
         ...(timeout.signal && { signal: timeout.signal }),
       });
+      if (image && response.ok && /^image\//.test(response.headers.get('content-type')!)) return await response.blob();
       try {
         parsed = await response.json();
       } catch (error) {
-        // A 204, or a page of something in between: `malformed` where an answer was needed.
         if (timeout.signal?.aborted) throw error;
       }
-      if (response.ok) return parsed;
+      if (response.ok && !image && (parsed || response.status === 204)) return parsed;
     } catch (error) {
       throw new Failure(timeout.signal?.aborted ? 'timeout' : 'network', error, null);
     } finally {
       timeout.clear();
     }
     const { status } = response;
-    const code = parsed?.error?.code;
+    const given = parsed?.error?.code;
+    const code = typeof given === 'string' ? given : undefined;
     const failure = (reason: SupportErrorReason, wait?: number | null) => new Failure(reason, { status, code, details: parsed?.error?.details }, wait, code);
     if (status === 429) {
       const after = Number(response.headers.get('retry-after'));
       // Up to 10% more, so that they do not all return at once.
       throw failure('rate-limited', (after > 0 ? after * 1000 : 60_000) * (1 + Math.random() * 0.1));
     }
-    if (status < 400 || status >= 500) throw failure('network', null);
+    if (status < 400 || status >= 500 || !code) throw failure('network', null);
     throw failure(code === 'support_blocked' ? 'blocked' : status === 404 ? 'not-found' : 'refused');
   }
 
@@ -992,6 +1014,11 @@ export class SupportClient {
       if (typeof text !== 'string' || !text.trim() || text.length > CLIENT_LIMITS.textMax) throw new Error('The text is empty or too long.');
       if (taken.filter(({ image }) => opening || !image.left).length > CLIENT_LIMITS.imagesPerMessage) throw new Error('Too many images.');
       if (this.#mine().filter((other) => this.#failureOf(other) === undefined).length >= OUTBOX_MAX) throw new Error('Too many messages wait to be sent.');
+      // SU-035: typed by the person, and it may be half of one. The server would refuse the whole message for it.
+      if (checked.email !== undefined && !ADDRESS.test((checked.email = String(checked.email).trim()))) {
+        delete checked.email;
+        this.#debug('Address left out: it cannot be one.');
+      }
       item.body = checked;
     } catch (error) {
       item.reason = 'refused';

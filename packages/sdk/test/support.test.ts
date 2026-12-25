@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { init as initCrash } from '../src/crash/index.js';
 import { sharedIdentity } from '../src/identity.js';
 import { SupportClient, getClient, init, initWith, type OutgoingMessage, type SupportInitOptions } from '../src/support/index.js';
-import { ATTRIBUTES } from '../src/support/client.js';
+import { emailAddressSchema } from '@inlet/shared/email';
+import { ADDRESS, ATTRIBUTES } from '../src/support/client.js';
 import { json } from './analytics-helpers.js';
 import { DATABASE, DiskStore, FakeSupport, KEY, resetSupportSlots } from './support-helpers.js';
 
@@ -262,7 +263,7 @@ describe('messages', () => {
 
   it('takes a refusal as final, says why, and goes on with the next', async () => {
     const client = init(options());
-    const bad = client.openConversation({ text: 'x', email: 'nobody' });
+    const bad = client.openConversation({ text: 'x', name: 'n'.repeat(101) });
     const good = client.openConversation({ text: 'y' });
     const empty = client.openConversation({ text: '  ' });
     await settle(600_000);
@@ -285,6 +286,75 @@ describe('messages', () => {
     client.openConversation({ text: 'two' });
     await settle(1_000);
     expect(inlet.conversations.map((c) => c.subject)).toEqual(['one', 'two']);
+  });
+
+  const page = (status: number, body = '404 page not found', type = 'text/plain') => new Response(body, { status, headers: { 'content-type': type } });
+  it.each([
+    ['a 404 page', () => page(404)],
+    ['a 401 page', () => page(401, '<!doctype html>', 'text/html')],
+    ['a 403 that is JSON of somebody else', () => json(403, { error: 'forbidden' })],
+    ['a code that is a number', () => json(400, { error: { code: 1010 } })],
+    ['a 200 page', () => page(200, '<!doctype html>', 'text/html')],
+  ])('takes %s of a proxy for no answer: keeps the message, and goes on reading', async (_what, answer) => {
+    const client = init(options());
+    const c = client.openConversation({ text: 'one' });
+    c.subscribe(() => {});
+    client.subscribe(() => {});
+    await settle();
+    const id = c.getSnapshot().conversation!.id;
+    inlet.reply(id, 'Hello');
+    await settle(6_000);
+    inlet.respond = () => answer();
+    c.send({ text: 'two' });
+    c.markRead();
+    const opening = client.openConversation({ text: 'three' });
+    await settle(60_000);
+    expect(statuses(c)).toEqual(['sent', 'sent', 'sending']);
+    expect(statuses(opening)).toEqual(['sending']);
+    expect(client.getSnapshot().status).toBe('ready');
+    expect(new Set(reasons())).toEqual(new Set(['network']));
+    // Also for the next run.
+    const again = restart();
+    again.subscribe(() => {});
+    await settle();
+    inlet.respond = null;
+    await settle(700_000);
+    expect(inlet.conversations.map((one) => one.entries.map((entry) => entry.text))).toEqual([['one', 'Hello', 'two'], ['three']]);
+    expect(again.getSnapshot().conversations).toHaveLength(2);
+  });
+
+  it('asks again soon whether support is there, when a page answered for the deployment', async () => {
+    let proxied = true;
+    const fetchImpl: typeof fetch = async (input, more) => (proxied && String(input).endsWith('/health') ? page(200, '<!doctype html>', 'text/html') : inlet.fetch(input, more));
+    const c = init(options({ fetch: fetchImpl })).openConversation({ text: 'one' });
+    await settle();
+    expect(reasons()).toEqual(['network']);
+    proxied = false;
+    await settle(60_000);
+    expect(statuses(c)).toEqual(['sent']);
+  });
+
+  it('leaves out an address that cannot be one, says so, and sends the message', async () => {
+    const debug = vi.fn();
+    const client = init(options({ debug }));
+    for (const email of ['ana@', '', ' ana@example.com ']) client.openConversation({ text: `with ${email}`, email });
+    await settle();
+    expect(inlet.asked('POST', '/conversations').map(({ body }) => body.email)).toEqual([undefined, undefined, 'ana@example.com']);
+    expect(inlet.conversations).toHaveLength(3);
+    expect(debug.mock.calls.flat().filter((said) => /address/i.test(String(said)))).toHaveLength(2);
+    expect(JSON.stringify(debug.mock.calls)).not.toContain('ana@');
+    expect(errors).toEqual([]);
+  });
+
+  it('takes for an address what the server does (EM-011)', () => {
+    const some = ['a@b.co', 'ana.ruiz+x@mail.example.com', "o'neil@example.com", 'ana@bücher.example', 'ana@例え.jp', 'ANA@EXAMPLE.COM', 'a@b-c.co', 'a@xn--bcher-kva.example'];
+    const none = ['', 'ana', 'ana@', '@example.com', 'ana@example', 'ana@example.', 'ana@.com', 'ana@exa mple.com', 'a b@example.com', 'anä@example.com', 'a@b@c.co', 'ana@example..com', 'ana@-a.com', 'ana@a-.com', 'ana@1.2.3.4', 'ana@[1.2.3.4]', 'ana@a_b.com', 'ana@a.com/x', 'ana@a.com:25', `ana@${'a'.repeat(64)}.com`, `${'a'.repeat(250)}@a.com`, 'ana@example.123'];
+    for (const [list, is] of [[some, true], [none, false]] as const) {
+      for (const address of list) {
+        expect(emailAddressSchema.safeParse(address).success, address).toBe(is);
+        expect(ADDRESS.test(address), address).toBe(is);
+      }
+    }
   });
 
   it('holds at most 20, and says that the next one was not taken', async () => {
@@ -1232,7 +1302,7 @@ describe('found by the review of Task 17', () => {
     await settle();
     expect(inlet.messagesOf('B')).toEqual(['from B']);
 
-    inlet.respond = ({ method }) => (method === 'GET' ? json(403, {}) : undefined);
+    inlet.respond = ({ method }) => (method === 'GET' ? json(403, { error: { code: 'support_database_inaccessible' } }) : undefined);
     resetSupportSlots();
     client.close();
     client = init(signedIn({ userId: 'A', onError: () => ((inlet.respond = null), client!.setUserId('B')) }));
@@ -1290,7 +1360,7 @@ describe('found by the review of Task 17', () => {
     const [a, b] = [client.openConversation({ text: 'a' }), client.openConversation({ text: 'b' })];
     await settle();
     client.setAttributes({ plan: 'pro' });
-    inlet.respond = ({ path }) => (path.endsWith('/messages') ? json(400, {}) : undefined);
+    inlet.respond = ({ path }) => (path.endsWith('/messages') ? json(400, { error: { code: 'validation_failed' } }) : undefined);
     a.send({ text: 'refused' });
     await settle();
     inlet.respond = null;
@@ -1491,6 +1561,70 @@ describe('images', () => {
     c.send({ text: 'without' });
     await settle();
     expect(inlet.conversations.map((x) => x.subject)).toEqual(['without']);
+  });
+});
+
+describe('loadImage (SU-038, SU-081)', () => {
+  const shown = async (more: Partial<SupportInitOptions> = {}) => {
+    const client = init(options(more));
+    if (more.getUserToken) client.setUserId('A');
+    const c = client.openConversation({ text: 'one' });
+    c.subscribe(() => {});
+    await settle();
+    const image = inlet.replyWithImage(c.getSnapshot().conversation!.id, 'Look here');
+    await settle(7_000);
+    return { client, c, image };
+  };
+  const reasonOf = (work: Promise<unknown>) => work.then(() => 'loaded', (error: { reason?: string }) => (error instanceof Error ? error.reason : 'no error'));
+
+  it('gives the bytes of an image of the team, with the proof of that moment, and holds nothing', async () => {
+    const { c, image } = await shown();
+    const entry = c.getSnapshot().entries.at(-1) as { attachments: { id: string }[] };
+    expect(entry.attachments.map(({ id }) => id)).toEqual([image]);
+    const blob = await c.loadImage(image);
+    expect(blob.type).toBe('image/webp');
+    expect([...new Uint8Array(await blob.arrayBuffer())]).toEqual([82, 73, 70, 70]);
+    await c.loadImage(image);
+    const asked = inlet.asked('GET', `/attachments/${image}`);
+    expect(asked).toHaveLength(2);
+    expect(secretOf(asked[0]!)).toBe(inlet.devices[0]!.secret);
+    expect(store.dump()).not.toContain(image);
+  });
+
+  it('with a user token, and with another once it was refused', async () => {
+    const { c, image } = await shown({ getUserToken: async () => inlet.token(sharedIdentity().userId!) });
+    inlet.revokeTokens();
+    expect((await c.loadImage(image)).size).toBe(4);
+    const asked = inlet.asked('GET', `/attachments/${image}`);
+    expect(asked.map((one) => tokenOf(one) !== undefined)).toEqual([true, true]);
+  });
+
+  it('rejects with the reason: not one of this conversation, limited, a proxy, no network, somebody else', async () => {
+    const { client, c, image } = await shown({ getUserToken: async () => inlet.token(sharedIdentity().userId!) });
+    const before = inlet.requests.length;
+    expect(await reasonOf(c.loadImage('sat_other'))).toBe('not-found');
+    expect(inlet.requests).toHaveLength(before);
+    const asks = ({ path }: { path: string }) => path.startsWith('/attachments/');
+    inlet.respond = (asked) => (asks(asked) ? json(404, { error: { code: 'attachment_not_found' } }) : undefined);
+    expect(await reasonOf(c.loadImage(image))).toBe('not-found');
+    inlet.respond = (asked) => (asks(asked) ? json(429, {}, { 'retry-after': '5' }) : undefined);
+    expect(await reasonOf(c.loadImage(image))).toBe('rate-limited');
+    inlet.respond = (asked) => (asks(asked) ? new Response('<!doctype html>', { headers: { 'content-type': 'text/html' } }) : undefined);
+    expect(await reasonOf(c.loadImage(image))).toBe('network');
+    inlet.respond = null;
+    inlet.offline = true;
+    expect(await reasonOf(c.loadImage(image))).toBe('network');
+    inlet.offline = false;
+    // Its bytes come once somebody else is there: they are nobody's.
+    let go = () => {};
+    const held = new Promise<void>((resolve) => (go = resolve));
+    inlet.respond = async (asked) => (asks(asked) ? (await held, undefined) : undefined);
+    const late = reasonOf(c.loadImage(image));
+    await settle(10);
+    client.setUserId('B');
+    go();
+    expect(await late).toBe('not-found');
+    expect(await reasonOf(c.loadImage(image))).toBe('not-found');
   });
 });
 

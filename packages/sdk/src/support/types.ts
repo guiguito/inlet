@@ -14,6 +14,9 @@ export type { QueueStore } from '../store.js';
 /** SU-168: why something did not happen. */
 export type SupportErrorReason = 'network' | 'timeout' | 'rate-limited' | 'refused' | 'not-found' | 'capability-missing' | 'token-unavailable' | 'blocked';
 
+/** What `loadImage` rejects with. */
+export type SupportError = Error & { reason: SupportErrorReason; detail?: unknown };
+
 /** What `beforeSend` receives and returns (SU-166). `subject`, `email` and `name` are of an opening only. */
 export type OutgoingMessage = {
   text: string;

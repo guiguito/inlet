@@ -71,6 +71,15 @@ export class SupportConversation {
     return this.#client.addImage(this, image);
   }
 
+  /**
+   * SU-081: an image of an entry shown here, by the ID in its `attachments`. Its bytes need the proof of who is there, so
+   * no `<img>` can ask for them by an address. Asked for at each call, and held nowhere: keep what you show. Rejects with a
+   * `SupportError`.
+   */
+  loadImage(attachmentId: string): Promise<Blob> {
+    return this.#client.loadImage(this, attachmentId);
+  }
+
   removeImage(id: string): void {
     this.#client.removeImage(this, id);
   }

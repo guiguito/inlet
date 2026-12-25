@@ -6,11 +6,11 @@ import type { SupportConversation } from './conversation.js';
 import { SUPPORT_IPC_CHANNEL, SUPPORT_STATE_CHANNEL, type SupportState } from './electron-renderer.js';
 import { filesIn } from './files.js';
 import { initWith } from './index.js';
-import type { ConversationSnapshot, SupportImage, SupportInitOptions, SupportSnapshot } from './types.js';
+import type { ConversationSnapshot, SupportError, SupportImage, SupportInitOptions, SupportSnapshot } from './types.js';
 
 export * from './index.js';
 // The renderer half is `inlet-sdk/support/electron-renderer`, which is browser-safe.
-export { SUPPORT_IPC_CHANNEL, SUPPORT_STATE_CHANNEL, type RendererSupportMessage, type SupportState } from './electron-renderer.js';
+export { SUPPORT_IPC_CHANNEL, SUPPORT_STATE_CHANNEL, type RendererSupportMessage, type SupportReply, type SupportState } from './electron-renderer.js';
 
 /**
  * `inlet-sdk/support/electron`, the main process (Customer Support SU-165, SU-169; Crash Reports CR-111).
@@ -188,6 +188,22 @@ export async function installElectronMain(
       }
     }
     if (!isName(at)) return;
+    if (op === 'loadImage') {
+      const { request, id } = message;
+      if (!isName(request) || !isName(id)) return;
+      const conversation = window.held.get(at)?.conversation;
+      // The client gives those of the entries of that conversation alone.
+      void (async () => {
+        if (!conversation) return send(window, { reply: request, reason: 'not-found' });
+        try {
+          const image = await conversation.loadImage(id);
+          send(window, { reply: request, type: image.type, bytes: new Uint8Array(await image.arrayBuffer()) });
+        } catch (error) {
+          send(window, { reply: request, reason: (error as Partial<SupportError>).reason ?? 'network' });
+        }
+      })();
+      return;
+    }
     if (op === 'list') {
       window.lists.get(at)?.();
       window.lists.delete(at);

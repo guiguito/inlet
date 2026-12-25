@@ -108,6 +108,13 @@ export class FakeSupport {
     c.entries.push({ id: this.id('ent'), position: c.entries.length + 1, kind: 'reply', at: this.at(), text, markdown: text, author: 'Sam', messageId: null, attachments: [] });
     c.state = state;
   }
+  /** SU-081: with an image, whose ID it returns. */
+  replyWithImage(conversationId: string, text: string): string {
+    this.reply(conversationId, text);
+    const id = this.id('sat');
+    this.end(conversationId)!.entries.at(-1)!.attachments.push({ id, name: 'steps.png', width: 2, height: 2 });
+    return id;
+  }
   /** SU-017: the entries of both, renumbered, under the target. */
   merge(fromId: string, intoId: string): void {
     const [source, target] = [this.end(fromId)!, this.end(intoId)!];
@@ -136,6 +143,7 @@ export class FakeSupport {
     const custom = await this.respond?.(asked);
     if (custom) return custom;
     try {
+      if (asked.path.startsWith('/attachments/')) return this.image(asked);
       const answer = this.route(asked, url);
       if (asked.method === 'POST' && this.loseAnswers > 0) {
         this.loseAnswers -= 1;
@@ -147,6 +155,13 @@ export class FakeSupport {
       throw error;
     }
   };
+
+  private image({ path, headers }: Asked): Response {
+    const owner = this.proof(headers);
+    const there = this.conversations.some((c) => c.owner === owner && c.entries.some(({ attachments }) => attachments.some(({ id }) => path === `/attachments/${id}`)));
+    if (!there) throw new Refusal(404, 'attachment_not_found');
+    return new Response(new Uint8Array([82, 73, 70, 70]), { headers: { 'content-type': 'image/webp' } });
+  }
 
   private route(asked: Asked, url: URL): unknown {
     const owner = this.proof(asked.headers);

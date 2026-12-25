@@ -53,7 +53,7 @@ export const OUTBOX_MAX_AGE_MS = 7 * 86_400_000;
 const AGAIN_MS = 5_000;
 
 /** A timer that keeps no process alive. */
-export const unref = (timer: ReturnType<typeof setTimeout>) => ((timer as { unref?: () => void }).unref?.(), timer);
+export const unref = <T>(timer: T): T => ((timer as { unref?: () => void }).unref?.(), timer);
 
 /** Whether the server knows this conversation. */
 export const isOpened = (conversation: string): boolean => conversation.startsWith('cnv_');

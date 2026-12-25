@@ -416,11 +416,47 @@ describe('Electron (SU-169, CR-111)', () => {
     expect(main.getSnapshot().conversations.map((one) => one.subject)).toContain('Still works');
   }, 30_000);
 
+  it('a window loads an image of a conversation it shows, over main, and no other (SU-081)', async () => {
+    const { electron, window, raw, sent } = fakeElectron();
+    const main = await install(electron);
+    const one = window();
+    const c = one.openConversation({ text: 'Hello' });
+    c.subscribe(() => {});
+    await settle();
+    const image = inlet.replyWithImage(c.getSnapshot().conversation!.id, 'Look');
+    const elsewhere = one.openConversation({ text: 'Another' });
+    await settle(7_000);
+    const blob = await c.loadImage(image);
+    expect([blob.type, [...new Uint8Array(await blob.arrayBuffer())]]).toEqual(['image/webp', [82, 73, 70, 70]]);
+    const asked = () => inlet.requests.filter(({ path }) => path.startsWith('/attachments/')).length;
+    expect(asked()).toBe(1);
+    // Of the same person, and not of the conversation it names; of one that main does not hold; and what is no request.
+    await expect(elsewhere.loadImage(image)).rejects.toMatchObject({ reason: 'not-found' });
+    raw(one.contents, { op: 'loadImage', at: 'invented', id: image, request: 'r1' });
+    raw(one.contents, { op: 'loadImage', at: c.at, id: image, request: { a: 1 } });
+    raw(one.contents, { op: 'loadImage', at: c.at, id: 7, request: 'r2' });
+    await settle();
+    expect(asked()).toBe(1);
+    expect(one.contents.received).toContainEqual({ reply: 'r1', reason: 'not-found' });
+    inlet.offline = true;
+    await expect(c.loadImage(image)).rejects.toMatchObject({ reason: 'network' });
+    inlet.offline = false;
+    expect(JSON.stringify([sent, one.contents.received])).not.toContain(inlet.devices[0]!.secret);
+
+    // Main is installed again before it answered: nobody waits for ever.
+    main.uninstall();
+    const waits = c.loadImage(image);
+    void waits.catch(() => {});
+    await install(electron);
+    await expect(waits).rejects.toMatchObject({ reason: 'network' });
+  });
+
   it('a renderer without a bridge throws nothing', async () => {
     const debug = vi.fn();
     const client = createElectronRenderer({ debug });
     client.openConversation({ text: 'Hello' }).send({ text: 'x' });
     await client.refresh();
+    await expect(client.conversation('cnv_1').loadImage('sat_1')).rejects.toMatchObject({ reason: 'network' });
     expect(client.getSnapshot().status).toBe('idle');
     expect(debug).toHaveBeenCalled();
   });

@@ -1463,7 +1463,7 @@ export function useConversation(id: string) {
 
 | The client | |
 | --- | --- |
-| `openConversation({ text, images?, subject?, email?, name? })` | Writes a first message and returns its conversation. `email` is shown to your team as claimed. Nothing is sent to it in this version, and it gives access to nothing |
+| `openConversation({ text, images?, subject?, email?, name? })` | Writes a first message and returns its conversation. `email` is shown to your team as claimed. Nothing is sent to it in this version, and it gives access to nothing. One that cannot be an address, such as `ana@`, is left out and the message leaves without it; `debug` says so |
 | `conversation(id)` | One of the list. Keep the object while you show it |
 | `getSnapshot()`, `subscribe(listener)` | `{ conversations, unread, canWrite, status }`. `status` is `idle`, `loading`, `ready`, `waiting-for-token` or `unavailable`; `canWrite` is false for a person your team blocked |
 | `refresh()` | Asks now, and resolves when it is answered or could not be |
@@ -1475,6 +1475,7 @@ export function useConversation(id: string) {
 | `getSnapshot()`, `subscribe(listener)` | `{ conversation, entries, images, status }`. An entry is `sent`, `sending` or `failed` with a `reason`; a reply has its `author`, and `markdown` beside its plain `text`. **Subscribing is what makes it shown**, and asked for every five seconds |
 | `send({ text })` | At most 10,000 characters. It takes the images added before it |
 | `addImage(image)`, `removeImage(id)` | A `Blob` or `File`, a `Uint8Array`, or on React Native `{ uri, name, type }`; it is uploaded at once, for the next message. At most five a message |
+| `loadImage(attachmentId)` | The bytes of an image of an entry, as a `Blob`. See [Images your team sends](#images-your-team-sends) |
 | `discard(messageId)` | Takes a failed message away. To send it again, send its text again |
 | `markRead()` | What is shown was read. Your team then sees that the reply was read |
 | `release()` | No longer shown, and images that were not sent are taken back |
@@ -1484,6 +1485,39 @@ export function useConversation(id: string) {
 - At most 20 messages wait at a time; the next one fails, and says so.
 - Images are kept in memory only. A message whose images were lost before they left, as by a restart, is
   `failed` with the reason `images-lost`.
+
+### Images your team sends
+
+A message or a reply lists its images in `attachments`, `{ id, name, width, height }`. Their bytes are given only to who may read the
+conversation, so an `<img>` cannot name them by an address: `loadImage` asks for them, as whoever is there at that moment. Nothing is
+kept, so load an image once for as long as it is shown, and revoke its object URL afterwards:
+
+```tsx
+import { useEffect, useState } from 'react';
+import type { ClientAttachment, SupportConversation } from 'inlet-sdk/support/browser';
+
+export function TeamImage({ conversation, image }: { conversation: SupportConversation; image: ClientAttachment }) {
+  const [src, setSrc] = useState<string>();
+  useEffect(() => {
+    let url: string | undefined;
+    let shown = true;
+    conversation.loadImage(image.id).then(
+      (blob) => {
+        if (shown) setSrc((url = URL.createObjectURL(blob)));
+      },
+      () => {}, // an `Error` with a `reason` of the table under Errors
+    );
+    return () => {
+      shown = false;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [conversation, image.id]);
+  return <img src={src} alt={image.name} width={image.width} height={image.height} />;
+}
+```
+
+With a Content Security Policy, allow `blob:` in `img-src`. It works the same in an Electron window, whose main process asks. On React Native, see
+[below](#react-native-2).
 
 ## One entry per runtime
 
@@ -1496,7 +1530,7 @@ export function useConversation(id: string) {
 | `inlet-sdk/support/react-native` | React Native 0.74 or later | The AsyncStorage-compatible store you give it |
 | `inlet-sdk/support` | Any other runtime with `fetch` | Memory, or the `store` you give it |
 
-**The browser entry is 15.9 KB minified and gzipped**, and the build fails past 16 KB. The module asks for
+**The browser entry is 16.2 KB minified and gzipped**, and the build fails past 17 KB. The module asks for
 nothing until the person writes, or until you subscribe or call `refresh` for somebody who has written or
 is signed in. It then asks every 5 seconds for a conversation that is shown and every 60 for the list, and not
 at all in the background.
@@ -1574,7 +1608,7 @@ const conversation = client.openConversation({ text: 'The export stays empty.' }
 ```
 
 A window has `openConversation`, `conversation`, `getSnapshot`, `subscribe` and `refresh`, and conversations
-with every function above. Snapshots come from main, a moment after a call. It sends the text, the images, the subject, the address and the name, and
+with every function above. Snapshots come from main, a moment after a call. It sends the text, the images, the subject, the address and the name, asks for the images of a conversation it has, and
 **nothing else a window says is read**: not who the person is, nor attributes. Main checks the type and
 size of each. If your windows sign people in, tell main over your own channel, or through the analytics module's renderer entry, whose
 `setUserId` sets the same ID.
@@ -1594,6 +1628,23 @@ const client = support.init({ baseUrl, publishableKey: 'ipk_…', databaseId: 's
 client.openConversation({ text, images: [{ uri: asset.uri, name: 'photo.jpg', type: 'image/jpeg' }] });
 ```
 
+React Native's `Image` takes no `Blob`: give it a data URL of what `loadImage` resolves with, and the size that the entry says.
+
+```tsx
+const load = async (id: string) => {
+  const blob = await conversation.loadImage(id);
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+};
+// <Image source={{ uri }} style={{ width: 240, aspectRatio: image.width / image.height }} />
+```
+
+The images are WebP, which iOS shows from version 14.
+
 The entry imports nothing. Give it the store you give the other modules. What waits stays under 1 MB (`maxStoreBytes`), the
 oldest going first. AsyncStorage is not encrypted: where that matters, give a store that is, behind the same three methods.
 
@@ -1608,11 +1659,11 @@ before it is queued and may change it; null drops it, and a message for which it
 ## Errors
 
 `init` throws for a secret key, an empty app version and a database ID not prefixed `sup_`. After that nothing throws into your
-application: `onError(reason, detail)` says what failed.
+application: `onError(reason, detail)` says what failed. `loadImage` alone rejects, with an `Error` that has the same `reason`, and `onError` is not called for it.
 
 | Reason | When | What the client does |
 | --- | --- | --- |
-| `network`, `timeout` | The server is unreachable, answered 5xx, or took longer than `timeoutMs` | Tries again, from 10 seconds to 5 minutes apart, and at once when the page is shown or online again |
+| `network`, `timeout` | The server is unreachable, answered 5xx, or took longer than `timeoutMs`; or something in between answered in its place, as a proxy does while Inlet restarts | Tries again, from 10 seconds to 5 minutes apart, and at once when the page is shown or online again |
 | `rate-limited` | `429`; or an image was left out because too many people write | Waits for its `Retry-After`. The message left without the image, which `images` shows as `failed` |
 | `token-unavailable` | `getUserToken` failed, or gave a token that is refused or of another user ID | Messages wait. After two such tokens it asks again when the person writes, the application is shown, or you call `refresh` |
 | `refused` | A message, an image or the key is not accepted | The message is `failed` |

@@ -118,7 +118,7 @@ reactNativeSafe([
 // AN-240, RC-123, SU-169: the README states each size.
 await browserSize('src/analytics/browser.ts', 20);
 await browserSize('src/config/browser.ts', 8);
-await browserSize('src/support/browser.ts', 16);
+await browserSize('src/support/browser.ts', 17);
 metroShims();
 versionsAgree();
 

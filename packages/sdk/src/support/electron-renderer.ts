@@ -1,5 +1,5 @@
 import { uuidV4 } from '@inlet/shared/text';
-import type { ConversationSnapshot, OpenConversationInput, SupportImage, SupportSnapshot } from './types.js';
+import type { ConversationSnapshot, OpenConversationInput, SupportErrorReason, SupportImage, SupportSnapshot } from './types.js';
 
 /**
  * `inlet-sdk/support/electron-renderer` (Customer Support SU-169, Crash Reports CR-111), browser-safe (CR-109).
@@ -31,12 +31,15 @@ export type RendererSupportMessage =
   | { op: 'send'; at: string; text: string }
   | { op: 'image'; at: string; id: string; image: RendererImage }
   | { op: 'removeImage'; at: string; id: string }
+  | { op: 'loadImage'; at: string; id: string; request: string }
   | { op: 'discard'; at: string; messageId: string }
   | { op: 'read'; at: string }
   | { op: 'release'; at: string };
 
+/** The answer to a `request`: nothing for a `refresh`, and for a `loadImage` its bytes, or why there are none. */
+export type SupportReply = { reply: string; type?: string; bytes?: Uint8Array; reason?: SupportErrorReason };
 /** What main sends: the whole of what changed. `id`: what the conversation is taken by. `hello`: it has just been installed. */
-export type SupportState = { list: SupportSnapshot } | { at: string; id: string; conversation: ConversationSnapshot } | { reply: string } | { hello: true };
+export type SupportState = { list: SupportSnapshot } | { at: string; id: string; conversation: ConversationSnapshot } | SupportReply | { hello: true };
 
 export type ElectronSupportRendererOptions = {
   /** How to reach main. Defaults to `window.inletSupport.send` of the preload script. */
@@ -48,6 +51,8 @@ export type ElectronSupportRendererOptions = {
 
 type PageLike = { document?: { visibilityState: string }; addEventListener?(type: string, listener: () => void): void };
 type Post = (message: RendererSupportMessage) => boolean;
+/** Resolves with what main answered. Null when there is no main, or it was installed anew meanwhile. */
+type Ask = (message: (request: string) => RendererSupportMessage) => Promise<SupportReply | null>;
 
 const NOTHING_LISTED: SupportSnapshot = { conversations: [], unread: 0, canWrite: true, status: 'idle' };
 const NOTHING_SHOWN: ConversationSnapshot = { conversation: null, entries: [], images: [], status: 'idle' };
@@ -99,12 +104,14 @@ export class ElectronSupportConversation {
   /** @internal What main has it under, once it has said so. */
   id: string | undefined;
   readonly #post: Post;
+  readonly #ask: Ask;
   /** While an image is read, what comes after it waits, so that main hears everything in order. */
   #line: Promise<void> | null = null;
 
   /** @internal `openConversation` and `conversation` make them. */
-  constructor(post: Post) {
+  constructor(post: Post, ask: Ask) {
     this.#post = post;
+    this.#ask = ask;
     this.state = new Watched(NOTHING_SHOWN, (shown) => this.say({ op: 'show', at: this.at, shown }));
   }
 
@@ -125,6 +132,14 @@ export class ElectronSupportConversation {
     const id = uuidV4();
     this.say(crossing([image]).then(([read]) => ({ op: 'image', at: this.at, id, image: read! })));
     return id;
+  }
+
+  /** SU-081: an image of an entry shown here, which main asks for. Held nowhere: keep what you show. Rejects with a `SupportError`. */
+  async loadImage(attachmentId: string): Promise<Blob> {
+    const answer = await this.#ask((request) => ({ op: 'loadImage', at: this.at, id: attachmentId, request }));
+    if (answer?.bytes) return new Blob([answer.bytes as Uint8Array<ArrayBuffer>], { type: answer.type ?? '' });
+    const reason: SupportErrorReason = answer?.reason ?? 'network';
+    throw Object.assign(new Error(reason), { reason });
   }
 
   removeImage(id: string): void {
@@ -167,7 +182,7 @@ export class ElectronSupportRenderer {
   readonly #list: Watched<SupportSnapshot>;
   // ponytail: those released stay here for the life of the page, a few hundred bytes each.
   readonly #conversations = new Map<string, ElectronSupportConversation>();
-  readonly #requests = new Map<string, () => void>();
+  readonly #requests = new Map<string, (answer: SupportReply | null) => void>();
   readonly #introduce: () => void;
 
   constructor(options: ElectronSupportRendererOptions = {}, deps: { page?: PageLike } = {}) {
@@ -205,7 +220,7 @@ export class ElectronSupportRenderer {
       // Whoever waits for an answer of the one before.
       for (const [request, resolve] of this.#requests) {
         this.#requests.delete(request);
-        resolve();
+        resolve(null);
       }
     };
     for (const type of ['visibilitychange', 'online']) page.addEventListener?.(type, look);
@@ -230,7 +245,7 @@ export class ElectronSupportRenderer {
       }
     } else if ('hello' in payload) this.#introduce();
     else {
-      this.#requests.get(payload.reply)?.();
+      this.#requests.get(payload.reply)?.(payload);
       this.#requests.delete(payload.reply);
     }
   }
@@ -253,7 +268,7 @@ export class ElectronSupportRenderer {
   }
 
   #new(): { at: string; it: ElectronSupportConversation } {
-    const it = new ElectronSupportConversation(this.#post);
+    const it = new ElectronSupportConversation(this.#post, this.#ask);
     this.#conversations.set(it.at, it);
     return { at: it.at, it };
   }
@@ -267,15 +282,19 @@ export class ElectronSupportRenderer {
   }
 
   /** Main asks now. Resolves when it was answered, or could not be. */
-  refresh(): Promise<void> {
+  async refresh(): Promise<void> {
+    await this.#ask((request) => ({ op: 'refresh', request }));
+  }
+
+  readonly #ask: Ask = (message) => {
     const request = uuidV4();
     return new Promise((resolve) => {
       this.#requests.set(request, resolve);
-      if (this.#post({ op: 'refresh', request })) return;
+      if (this.#post(message(request))) return;
       this.#requests.delete(request);
-      resolve();
+      resolve(null);
     });
-  }
+  };
 }
 
 export function createElectronRenderer(options: ElectronSupportRendererOptions = {}, /** Tests pass a page of their own. */ deps: { page?: PageLike } = {}): ElectronSupportRenderer {
