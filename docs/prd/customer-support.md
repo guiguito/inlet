@@ -584,7 +584,7 @@ What the research changed: proof of identity on every client read, with an end; 
 ## Appendix C — Extension Points in the Current Code
 For the technical specification; paths as of commit `87c2e79`.
 - IDs: `packages/shared/src/ids.ts` gains `supportDatabase: 'sup'`, `conversation: 'cnv'`, `conversationEntry: 'ent'`, `conversationParticipant: 'prt'`.
-- Schema: `apps/api/src/db/schema.ts`; the baseline migration follows Foundations section 17.
+- Schema: `apps/api/src/db/schema.ts`; an added migration, as Foundations section 17 says.
 - Authorization: `apps/api/src/services/access.ts` gains the sixth type; the proof of SU-030 is resolved beside `apps/api/src/services/principal.ts`.
 - Cross-origin: the set of open routes pinned by a test (Foundations FD-015).
 - Email: replies enter the queue of `apps/api/src/services/email/`; `receive` joins the adapters in `apps/api/src/services/email/providers/`.
