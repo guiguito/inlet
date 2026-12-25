@@ -47,3 +47,22 @@ it('and for each route of a hosted form', async () => {
     submit: await refusedAfter('203.0.113.4', 'POST', `${form}/submission-intents/int_1/submit`, 12, {}),
   }).toEqual({ read: 60, logo: 60, begin: 10, upload: 10, submit: 10 });
 });
+
+const guess = (remoteAddress: string) => h.app.inject({ method: 'POST', url: '/v1/auth/sign-in', remoteAddress, payload: { email: ADMIN_EMAIL, password: 'a-wrong-guess' } });
+const statuses = async (addresses: string[]) => {
+  const answers: number[] = [];
+  for (const address of addresses) answers.push((await guess(address)).statusCode);
+  return answers;
+};
+
+it('counts an IPv6 address by its /64, which is one host’s, and leaves the next one alone', async () => {
+  const oneNetwork = Array.from({ length: 12 }, (_, i) => `2001:db8:0:7:${(i * 4_099).toString(16)}::${i + 1}`);
+  expect(await statuses(oneNetwork)).toEqual([...Array<number>(10).fill(401), 429, 429]);
+  expect(await statuses(['2001:db8:0:8::1'])).toEqual([401]);
+});
+
+it('counts an IPv4 address whole, and as one however it is written', async () => {
+  // As a listener on both families gives it, in the two ways it can be written.
+  expect(await statuses(Array.from({ length: 11 }, (_, i) => ['198.51.100.7', '::ffff:198.51.100.7', '::ffff:c633:6407'][i % 3]!))).toEqual([...Array<number>(10).fill(401), 429]);
+  expect(await statuses(['198.51.100.8', '::ffff:198.51.100.9'])).toEqual([401, 401]);
+});
