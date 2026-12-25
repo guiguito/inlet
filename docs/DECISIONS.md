@@ -8515,7 +8515,9 @@ percentile, of 40 calls for a view or a conversation, of 10 when narrowed, and t
   `lastSeen` and `nextCursor` ahead of the long lists. One entry or one conversation is always whole. A page of conversations that
   is too long is asked for again with fewer, or its cursor would skip those cut. The bound is in the tools and not in the API,
   whose programs have none; the API gained `limit` for the entries.
-- **A tool is annotated destructive when something is lost for good**, also later by itself: a shorter retention, spam, a proposal or a
-  saved reply that is replaced or thrown away, a block that is lifted. Those ask for no confirmation, `delete_saved_reply`
-  included (ruling R29), since 8.3 has them among the writing tools. What a person reads, a subject or a state, is `openWorldHint`.
+- **A tool is annotated destructive when what it does cannot be undone** (ruling R30): the deletions, `discard_proposed_reply`, and
+  `update_support_database`, whose shorter retention deletes conversations. Proposing, filtering and changing many are the daily
+  loop of journey 5.6: a proposal exists to be replaced, and spam is brought back for 30 days. Their descriptions say so,
+  and a client that asks before each destructive call does not stop at each of them. `delete_saved_reply` asks for no
+  confirmation (ruling R29), since 8.3 has it among the writing tools. What a person reads, a subject or a state, is `openWorldHint`.
 - **The prompts do not name the tools that send**, not even to forbid them.

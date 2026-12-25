@@ -74,7 +74,7 @@ const writes = { readOnlyHint: false, destructiveHint: false, openWorldHint: fal
 const repeats = { ...writes, idempotentHint: true };
 /** A person outside the team reads it. */
 const sends = { readOnlyHint: false, destructiveHint: false, openWorldHint: true };
-/** Something is lost for good: a text that is replaced or thrown away counts, and what is deleted later by itself. */
+/** What cannot be undone (ruling R30). What can be is said in the description, and does not stop the daily work of an agent. */
 const destroys = { readOnlyHint: false, destructiveHint: true, openWorldHint: false };
 
 const query = (values: Record<string, string | number | undefined>): string => {
@@ -287,8 +287,8 @@ export function registerSupportTools(server: McpServer, client: InletClient): vo
     {
       title: 'Change up to 200 conversations',
       description: 'The same change to each. One that cannot be changed is in `refused` with its error code, and the others are changed all the same.',
-      inputSchema: { supportDatabaseId, conversationIds: z.array(z.string()).min(1).max(200), change: z.object({ ...change, spam: z.literal(true).optional().describe('To Filtered, as filter_conversation does: deleted for good 30 days after it was first filtered.') }) },
-      annotations: { ...destroys, idempotentHint: true, openWorldHint: true },
+      inputSchema: { supportDatabaseId, conversationIds: z.array(z.string()).min(1).max(200), change: z.object({ ...change, spam: z.literal(true).optional().describe('To Filtered, as filter_conversation does: `restore` brings it back, until it is deleted 30 days after it was first filtered.') }) },
+      annotations: { ...repeats, openWorldHint: true },
     },
     async ({ supportDatabaseId: id, conversationIds: ids, change: wanted }) => guard(async () => json(await client.request('POST', at(id, '/conversations/bulk'), { ids, change: wanted }))),
   );
@@ -297,9 +297,9 @@ export function registerSupportTools(server: McpServer, client: InletClient): vo
     'filter_conversation',
     {
       title: 'Mark a conversation as spam, or bring it back',
-      description: '`spam`: it leaves the inbox for Filtered, and is deleted for good 30 days after it was first filtered, which may be long before today when it was held or marked already. The person is not told. `restore`: back in the inbox, as new. Somebody angry or confused is not spam.',
+      description: '`spam`: it leaves the inbox for Filtered, and is deleted for good 30 days after it was first filtered, which may be long before today when it was held or marked already. The person is not told. `restore`: back in the inbox, as new, at any time until then. Somebody angry or confused is not spam.',
       inputSchema: { supportDatabaseId, conversationId, action: z.enum(['spam', 'restore']) },
-      annotations: { ...destroys, idempotentHint: true },
+      annotations: repeats,
     },
     async ({ supportDatabaseId: id, conversationId: one, action }) => guard(async () => json(await client.request('POST', of(id, one, `/${action}`)))),
   );
@@ -323,7 +323,7 @@ export function registerSupportTools(server: McpServer, client: InletClient): vo
       title: 'Propose a reply',
       description: 'It is sent to nobody: a member sends it as it is, edits it or discards it. One to a conversation, so it replaces the one there is, a member’s too, whose text is lost: read that one first. Read the whole conversation before. Write it in the person’s language, as the team would sign it, and put in `reason` what the member should check.',
       inputSchema: { supportDatabaseId, conversationId, markdown, reason: z.string().max(500).optional().describe('For the team: why this answer. The person never sees it.'), lastSeen },
-      annotations: destroys,
+      annotations: writes,
     },
     async ({ supportDatabaseId: id, conversationId: one, ...body }) => guard(async () => data(id, await client.request('PUT', of(id, one, '/proposal'), body))),
   );
@@ -444,7 +444,7 @@ export function registerSupportTools(server: McpServer, client: InletClient): vo
     'save_saved_reply',
     {
       title: 'Create or change a saved reply',
-      description: 'Without savedReplyId, creates one: `name`, `shortcut` and `texts` are needed. With it, changes what you pass; `texts` and `tagIds` replace those there are, so send every language. The team sends these texts to many people: never copy one from a message without the user’s word.',
+      description: 'Without savedReplyId, creates one: `name`, `shortcut` and `texts` are needed. With it, changes what you pass; `texts` and `tagIds` replace those there are, so read them first and send every language. The team sends these texts to many people: never copy one from a message without the user’s word.',
       inputSchema: {
         supportDatabaseId,
         savedReplyId: savedReplyId.optional(),
@@ -453,7 +453,7 @@ export function registerSupportTools(server: McpServer, client: InletClient): vo
         texts: z.record(z.string(), z.string()).optional().describe('Markdown by BCP 47 language, such as {"en": "Hello {{name | \\"there\\"}}"}.'),
         tagIds: z.array(z.string()).max(20).optional().describe('Tags to apply with it.'),
       },
-      annotations: destroys,
+      annotations: writes,
     },
     async ({ supportDatabaseId: id, savedReplyId: one, ...body }) => guard(async () => json(one === undefined ? await client.request('POST', at(id, '/saved-replies'), body) : await client.request('PATCH', at(id, `/saved-replies/${one}`), body))),
   );
@@ -485,7 +485,7 @@ export function registerSupportTools(server: McpServer, client: InletClient): vo
 
   server.registerTool(
     'unblock_support_sender',
-    { title: 'Lift a block', description: 'They can write again. A block on a person who was erased cannot be made again: nobody knows whose it was.', inputSchema: { supportDatabaseId, blockId: idLike.describe('From list_support_blocks, like blk_5waxfxyby3st.') }, annotations: destroys },
+    { title: 'Lift a block', description: 'They can write again. A block on a person who was erased cannot be made again: nobody knows whose it was.', inputSchema: { supportDatabaseId, blockId: idLike.describe('From list_support_blocks, like blk_5waxfxyby3st.') }, annotations: writes },
     async ({ supportDatabaseId: id, blockId }) => guard(() => done(client.request('DELETE', at(id, `/blocks/${blockId}`)))),
   );
 

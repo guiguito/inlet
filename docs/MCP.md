@@ -516,9 +516,8 @@ not close Email: any secret key may send a transactional message to one person a
 
 Each answers `confirmation_mismatch` otherwise. These are annotated destructive too, and ask for no
 confirmation: `update_support_database` (a shorter retention deletes conversations for good),
-`filter_conversation` and `update_conversations` (what is spam is deleted after 30 days),
-`propose_reply`, `discard_proposed_reply` and `save_saved_reply` (they may replace or throw away
-somebody's text), `delete_saved_reply` and `unblock_support_sender`.
+`discard_proposed_reply` and `delete_saved_reply`. The daily work is not: a proposal exists to be
+replaced, and what was marked as spam can be brought back for 30 days.
 
 **Long answers.** The people who write decide how long a message is. An answer that shows
 conversations, tags, saved replies or blocks ends at about 30,000 characters, says what it left

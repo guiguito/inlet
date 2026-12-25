@@ -85,8 +85,8 @@ describe('the list (SU-154)', () => {
     expect([...SUPPORT_TOOL_NAMES].toSorted()).toEqual(ALL);
     for (const { name, annotations } of tools) expect([name, annotations?.readOnlyHint]).toEqual([name, READING.includes(name)]);
     const having = (hint: 'destructiveHint' | 'openWorldHint') => tools.filter(({ annotations }) => annotations?.[hint]).map(({ name }) => name).toSorted();
-    // What is lost for good: a text that is replaced or thrown away, conversations by a shorter retention or 30 days after they are filtered, a block whose person was erased.
-    expect(having('destructiveHint')).toEqual([...DESTRUCTIVE, 'update_support_database', 'update_conversations', 'filter_conversation', 'propose_reply', 'discard_proposed_reply', 'save_saved_reply', 'delete_saved_reply', 'unblock_support_sender'].toSorted());
+    // What cannot be undone (ruling R30), a shorter retention among it.
+    expect(having('destructiveHint')).toEqual([...DESTRUCTIVE, 'update_support_database', 'discard_proposed_reply', 'delete_saved_reply'].toSorted());
     // What the person reads: a reply, a subject, the state.
     expect(having('openWorldHint')).toEqual([...SENDING, 'update_conversation', 'update_conversations'].toSorted());
   });
