@@ -304,7 +304,7 @@ Under `/v1/support-databases/{id}` unless shown otherwise, with a secret key or 
 
 Opening a conversation, adding a message on a person's behalf, `/replies` and `/proposal/send` take an `Idempotency-Key`: for 24 hours the same request is answered with the first result, as it is by then, and another is refused with `idempotency_key_reused`. Once what it sent was taken back, or its conversation deleted, the key answers `already_taken_back` and nothing is sent.
 
-On the routes of `/conversations`, `/blocks`, `/uploads`, `/attachments` and `/export`, `Inlet-As` is read, and the interface sends it on those of conversations with the ID of the member whose page it is. Under another member's session the request is refused with `signed_in_as_another`. The header only ever refuses; a request without it is judged as any other.
+On the routes of `/conversations`, `/blocks`, `/uploads`, `/attachments` and `/export`, `Inlet-As` is read, and the interface sends it on those of conversations, on uploads and when it blocks somebody, with the ID of the member whose page it is. Under another member's session the request is refused with `signed_in_as_another`. The header only ever refuses; a request without it is judged as any other.
 
 ### 7.3 Resource, Action and Credential Matrix — Support Rows
 | Resource | Action | Publishable key | Secret server key / MCP | User role required |
@@ -516,7 +516,7 @@ The server keeps in memory, for the conversations being followed, the position o
 - **Integrators who skip the token.** Mitigation: without it the module still works, privately, on one device; Channels asks the question first; the token is one server call with a key the backend already has.
 - **Forged email that reads history.** A helpdesk leaked tickets in 2024 because an email could add a copy recipient (CVE-2024-49193). Mitigation: SU-056 to SU-058, and replies that carry no history.
 - **An agent told what to do by a customer.** Mitigation: SU-151 to SU-153. The residual risk is an agent with an Admin key that does something other than reply; the documentation recommends a project key used for nothing else and reviewing tool calls.
-- **A secret key that invites.** Whoever holds one can invite an address they control, act as a member, and make further keys, which outlive that member. Mitigation: the documentation says who should hold a key and, after a leak, to revoke the key, then the members and invitations nobody recognises, then every key not made by oneself; the activity names invitations made by a key.
+- **A secret key that invites.** Whoever holds one can invite an address they control, act as a member, and make further keys, which outlive that member. Mitigation: the documentation says who should hold a key and, after a leak, to revoke the key, remove the members and invitations nobody recognises, replace every secret key, since a member can also change the value of one, look at the members again, end the user tokens, and check the Slack and webhook addresses; the activity names invitations made by a key.
 - **Mail loops and backscatter.** Mitigation: SU-061, SU-062, and the fixed subject of SU-066.
 - **An agent that writes by another way.** Key replies close the support database, not the transactional route of Email. Mitigation: the ceilings of Email EM-079, the log, and a project key kept for the agent alone, whose tool calls are reviewed.
 - **Expectations of live chat.** Mitigation: no presence is shown to the person; the documentation proposes the words "We usually answer within a day".
