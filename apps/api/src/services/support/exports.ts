@@ -1,5 +1,6 @@
-import { and, asc, eq, gt, inArray, lte, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, gte, inArray, isNotNull, lte, or, sql, type SQL } from 'drizzle-orm';
 import type { AppContext } from '../../context.js';
+import type { Db } from '../../db/index.js';
 import { supportConversations, supportEntries, supportParticipants, users } from '../../db/schema.js';
 import type { SupportDatabaseAccess } from '../access.js';
 import { csvText, jsonText } from '../email/exports.js';
@@ -8,6 +9,7 @@ import { normalizeSubject, type ErasureSubject } from '../erasure.js';
 import { conversationsWith } from './erasure.js';
 import { selected, tagIdOf, type InboxFilter } from './inbox.js';
 import { entryViews } from './replies.js';
+import { endOf } from './timeline.js';
 
 /**
  * Exports (SU-141): the conversations a filter selects, for the team, and those of one person, for that person. An image is
@@ -60,18 +62,26 @@ const participantColumns = {
   name: p.name, email: p.email, emailCertainty: p.emailCertainty, userId: p.userId, userIdVerified: p.userIdVerified, deviceId: p.deviceId, installationId: p.installationId, sessionId: p.sessionId, createdAt: p.createdAt,
 };
 
-/** By number, which never changes: a conversation that moves in the inbox meanwhile is neither missed nor given twice. */
-async function pageAfter(ctx: AppContext, databaseId: string, filter: InboxFilter, number: number) {
-  const rows = await ctx.db.select(columns).from(c).leftJoin(users, eq(users.id, c.assigneeId)).where(and(selected(databaseId, null, filter), gt(c.number, number))).orderBy(asc(c.number)).limit(PAGE);
+/** Whole rows with their people. In one state of the database, or a merge between the two queries would take the people away. */
+async function rowsOf(tx: Db, where: SQL | undefined, limit = 1) {
+  const rows = await tx.select(columns).from(c).leftJoin(users, eq(users.id, c.assigneeId)).where(where).orderBy(asc(c.number)).limit(limit);
   const ids = rows.map(({ id }) => id);
-  const people = ids.length === 0 ? [] : await ctx.db.select({ conversationId: p.conversationId, isRequester: p.isRequester, ...participantColumns }).from(p).where(inArray(p.conversationId, ids)).orderBy(sql`${p.isRequester} desc`, asc(p.createdAt), asc(p.id));
+  const people = ids.length === 0 ? [] : await tx.select({ conversationId: p.conversationId, isRequester: p.isRequester, ...participantColumns }).from(p).where(inArray(p.conversationId, ids)).orderBy(sql`${p.isRequester} desc`, asc(p.createdAt), asc(p.id));
   const of = grouped(people, ({ conversationId }) => conversationId);
   return rows.map((row) => ({ ...row, participants: (of.get(row.id) ?? []).map(({ conversationId: _, ...one }) => one) }));
 }
-type Exported = Awaited<ReturnType<typeof pageAfter>>[number];
+type Exported = Awaited<ReturnType<typeof rowsOf>>[number];
+
+/** One state of the database for a few queries, and over before anything is written out. */
+const atOnce = <T>(ctx: AppContext, work: (tx: Db) => Promise<T>): Promise<T> => ctx.db.transaction(work, { isolationLevel: 'repeatable read', accessMode: 'read only' });
+
+/** Pages by number, which never changes: a conversation that moves in the inbox meanwhile is neither missed nor given twice. The first is read already. */
+async function* byNumber<T extends { number: number }>(first: T[], read: (after: number) => Promise<T[]>): AsyncGenerator<T[]> {
+  for (let page = first; page.length > 0; page = page.length < PAGE ? [] : await read(page.at(-1)!.number)) yield page;
+}
 
 /** All of them: there are never more entries than the last position says. */
-const entriesUpTo = (ctx: AppContext, conversationId: string, last: number) => entryViews(ctx.db, conversationId, lte(supportEntries.position, last), last);
+const entriesUpTo = (db: Db, conversationId: string, last: number) => entryViews(db, conversationId, lte(supportEntries.position, last), last);
 const names = (attachments: { name: string }[]) => attachments.map(({ name }) => name);
 
 const HEADER = [
@@ -89,6 +99,37 @@ function lineOf(one: Exported): (string | null)[] {
   ];
 }
 
+/** A merge that had begun when the export did may have committed after it. */
+const MERGING_MS = 60_000;
+
+/**
+ * The conversations of a JSON export with their entries, each read whole at the moment it is written out.
+ *
+ * **What is merged meanwhile is not lost.** One that was listed, or that was merged since the export began, is written as the
+ * conversation it is in now, in its own place: that one may be in the file already, from before the merge, and the later of the
+ * two is the whole of it. When its own turn is still to come, it is passed over then.
+ */
+async function* wholeConversations(ctx: AppContext, databaseId: string, filter: InboxFilter, first: Listed[], list: (after: number) => Promise<Listed[]>) {
+  const early = new Set<string>();
+  for await (const page of byNumber(first, list)) {
+    for (const { id, merged } of page) {
+      if (early.has(id)) continue;
+      const one = await atOnce(ctx, async (tx) => {
+        const [row] = await rowsOf(tx, and(sql`${c.id} = ${endOf(databaseId, id)}`, merged ? selected(databaseId, null, filter) : undefined));
+        if (!row) return null;
+        const { lastPosition, ...rest } = row;
+        const entries = await entriesUpTo(tx, row.id, lastPosition);
+        return { ...rest, entries: entries.map((entry) => ({ ...entry, attachments: names(entry.attachments) })) };
+      });
+      // Deleted since, or merged into one the filter does not select.
+      if (!one) continue;
+      if (one.id !== id) early.add(one.id);
+      yield [one];
+    }
+  }
+}
+type Listed = { id: string; number: number; /** When it was listed already. */ merged: boolean };
+
 /**
  * The text of the file, a page at a time, or a conversation at a time with its entries: notes and activities among them, since
  * it is the team's. What waits to be sent is left out: drafts, which are a member's own, and proposals. Nothing is held between
@@ -96,29 +137,34 @@ function lineOf(one: Exported): (string | null)[] {
  *
  * The first page is read before the first part, so that what fails then is an answer and not a file cut short.
  *
- * ponytail: one query for the entries of each conversation, some minutes for 200,000. By pages of entries if that is too long.
+ * ponytail: a transaction for each conversation in JSON, some minutes for 200,000. By pages of entries if that is too long.
  */
 export async function* exportConversations(ctx: AppContext, { database }: SupportDatabaseAccess, { filter, format }: { filter: ExportFilter; format: 'json' | 'csv' }): AsyncGenerator<string> {
-  const chosen = { ...filter, tag: await tagIdOf(ctx.db, database.id, filter.tag) };
-  const first = await pageAfter(ctx, database.id, chosen, 0);
-  const pages = async function* () {
-    for (let page = first; page.length > 0; page = page.length < PAGE ? [] : await pageAfter(ctx, database.id, chosen, page.at(-1)!.number)) yield page;
-  };
-  if (format === 'csv') return yield* csvText(HEADER, pages(), (one) => [lineOf(one)]);
-  const whole = async function* () {
-    for await (const page of pages()) {
-      for (const { lastPosition, ...one } of page) {
-        const entries = await entriesUpTo(ctx, one.id, lastPosition);
-        yield [{ ...one, entries: entries.map((entry) => ({ ...entry, attachments: names(entry.attachments) })) }];
-      }
-    }
-  };
-  yield* jsonText({ supportDatabaseId: database.id, exportedAt: new Date() }, { conversations: whole() });
+  const databaseId = database.id;
+  const chosen = { ...filter, tag: await tagIdOf(ctx.db, databaseId, filter.tag) };
+  const inFile = selected(databaseId, null, chosen);
+  if (format === 'csv') {
+    const read = (after: number) => atOnce(ctx, (tx) => rowsOf(tx, and(inFile, gt(c.number, after)), PAGE));
+    return yield* csvText(HEADER, byNumber(await read(0), read), (one) => [lineOf(one)]);
+  }
+  const since = new Date(Date.now() - MERGING_MS);
+  const merged = sql<boolean>`${c.mergedInto} is not null`;
+  // A merge writes `state_since`, and nothing after it writes to the row.
+  const list = (after: number): Promise<Listed[]> =>
+    ctx.db.select({ id: c.id, number: c.number, merged }).from(c).where(and(eq(c.supportDatabaseId, databaseId), gt(c.number, after), or(inFile, and(isNotNull(c.mergedInto), gte(c.stateSince, since))))).orderBy(asc(c.number)).limit(PAGE);
+  yield* jsonText({ supportDatabaseId: databaseId, exportedAt: new Date() }, { conversations: wholeConversations(ctx, databaseId, chosen, await list(0), list) });
 }
 
 // --- One person's -------------------------------------------------------------------------------------------
 
-type PersonConversation = Pick<Exported, 'id' | 'number' | 'subject' | 'createdAt' | 'source' | 'language' | 'appVersion' | 'firstContext' | 'latestContext' | 'attributes'> & {
+const { id, number, subject, createdAt, source, sourceLabel, language, appVersion, firstContext, latestContext, attributes } = columns;
+/** What a conversation holds of a person beside its entries. A merged one keeps its own (SU-017). */
+const heldColumns = { id, number, subject, createdAt, source, sourceLabel, language, appVersion, firstContext, latestContext, attributes };
+type Held = Pick<Exported, keyof typeof heldColumns>;
+
+type PersonConversation = Held & {
+  /** Those that were merged into it, however many merges ago. Their entries are among its own. */
+  merged: Held[];
   /** What is held of them there. Several after a merge. */
   person: Omit<Exported['participants'][number], 'isRequester'>[];
   entries: { kind: 'message' | 'reply'; at: Date; author: string | null; text: string; attachments: string[] }[];
@@ -143,22 +189,27 @@ const NOTES =
  * and gives a reply only once it was sent. Held whole in memory: it is what one person wrote.
  */
 export async function exportPerson(ctx: AppContext, { database }: SupportDatabaseAccess, asked: ErasureSubject): Promise<PersonExport> {
-  const subject = normalizeSubject(asked);
-  const found = new Map((await conversationsWith(ctx.db, database.id, subject)).map(({ id, claimed }) => [id, claimed]));
-  const answer: PersonExport = { supportDatabaseId: database.id, exportedAt: new Date(ctx.now()), subject, about: ABOUT, conversations: [], claimed: [], notes: { why: NOTES, notes: [] } };
-  if (found.size === 0) return answer;
-  const { id, number, subject: title, createdAt, source, language, appVersion, firstContext, latestContext, attributes, lastPosition } = columns;
-  const rows = await ctx.db.select({ id, number, subject: title, createdAt, source, language, appVersion, firstContext, latestContext, attributes, lastPosition }).from(c).where(inArray(c.id, [...found.keys()])).orderBy(asc(c.number));
-  for (const { lastPosition: last, ...row } of rows) {
-    const person = await ctx.db.select(participantColumns).from(p).where(eq(p.conversationId, row.id)).orderBy(sql`${p.isRequester} desc`, asc(p.createdAt), asc(p.id));
-    const entries = await entriesUpTo(ctx, row.id, last);
-    const told = entries.flatMap((entry) => {
-      const { kind } = entry;
-      if ((kind !== 'message' && kind !== 'reply') || entry.status === 'leaving') return [];
-      return [{ kind, at: entry.releasedAt ?? entry.createdAt, author: kind === 'reply' ? (entry.shownName ?? 'Support') : null, text: entry.text!, attachments: names(entry.attachments) }];
-    });
-    answer[found.get(row.id) ? 'claimed' : 'conversations'].push({ ...row, person, entries: told });
-    answer.notes.notes.push(...entries.flatMap((entry) => (entry.kind === 'note' ? [{ conversation: row.number, at: entry.createdAt, text: entry.text!, attachments: names(entry.attachments) }] : [])));
-  }
-  return answer;
+  const wanted = normalizeSubject(asked);
+  const answer: PersonExport = { supportDatabaseId: database.id, exportedAt: new Date(ctx.now()), subject: wanted, about: ABOUT, conversations: [], claimed: [], notes: { why: NOTES, notes: [] } };
+  return atOnce(ctx, async (tx) => {
+    const found = new Map((await conversationsWith(tx, database.id, wanted)).map((one) => [one.id, one.how]));
+    const rows = await tx.select({ ...heldColumns, lastPosition: c.lastPosition }).from(c).where(inArray(c.id, [...found.keys()])).orderBy(asc(c.number));
+    for (const { lastPosition, ...row } of rows) {
+      const into = sql`(
+        with recursive whole as (
+          select m.id from support_conversations m where m.merged_into = ${row.id} union select m.id from support_conversations m join whole on m.merged_into = whole.id
+        ) select id from whole)`;
+      const merged = await tx.select(heldColumns).from(c).where(sql`${c.id} in ${into}`).orderBy(asc(c.number));
+      const person = await tx.select(participantColumns).from(p).where(eq(p.conversationId, row.id)).orderBy(sql`${p.isRequester} desc`, asc(p.createdAt), asc(p.id));
+      const entries = await entriesUpTo(tx, row.id, lastPosition);
+      const told = entries.flatMap((entry) => {
+        const { kind } = entry;
+        if ((kind !== 'message' && kind !== 'reply') || entry.status === 'leaving') return [];
+        return [{ kind, at: entry.releasedAt ?? entry.createdAt, author: kind === 'reply' ? (entry.shownName ?? 'Support') : null, text: entry.text!, attachments: names(entry.attachments) }];
+      });
+      answer[found.get(row.id) === 'claimed' ? 'claimed' : 'conversations'].push({ ...row, merged, person, entries: told });
+      answer.notes.notes.push(...entries.flatMap((entry) => (entry.kind === 'note' ? [{ conversation: row.number, at: entry.createdAt, text: entry.text!, attachments: names(entry.attachments) }] : [])));
+    }
+    return answer;
+  });
 }

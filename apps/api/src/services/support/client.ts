@@ -288,20 +288,26 @@ async function repeated(tx: Db, owner: Owner, now: number, messageId: string, ha
  * The device whose very first answer was lost (Review Focus 1): it never used its secret, and wrote this
  * same message. Its row stays locked, so that its secret cannot be used meanwhile. Whoever repeats a
  * random ID with its whole content is the one who wrote it; anybody else learns nothing.
+ *
+ * It is looked for before it is locked. The lock may wait for an erasure that takes the device, and this message, written
+ * as a new one then, would bring back what was erased (SU-142): it is refused.
  */
 async function lostDevice(tx: Db, databaseId: string, messageId: string, hash: string): Promise<string | null> {
   const d = supportDevices;
   // A deletion of the database takes it before its devices.
   await shareDatabase(tx, databaseId);
-  const [row] = await tx
+  const [found] = await tx
     .select({ id: d.id })
     .from(d)
     // From the entry to its device, by the device's primary key. The prefix too: a user may be called as a device is.
     .innerJoin(e, eq(d.id, sql`substr(${e.authorKey}, 3)`))
     .where(and(sql`left(${e.authorKey}, 2) = 'd:'`, eq(e.supportDatabaseId, databaseId), eq(e.clientMessageId, messageId), eq(e.clientPayloadHash, hash), eq(d.supportDatabaseId, databaseId), isNull(d.lastUsedAt), isNull(d.claimedAt)))
-    .limit(1)
-    .for('update', { of: d });
-  return row?.id ?? null;
+    .limit(1);
+  if (!found) return null;
+  const [row] = await tx.select({ lastUsedAt: d.lastUsedAt, claimedAt: d.claimedAt }).from(d).where(eq(d.id, found.id)).for('update');
+  if (!row) throw apiError('conversation_not_found', 'The conversation this message opened was deleted.');
+  // Its secret was used since, so its answer was not lost.
+  return row.lastUsedAt === null && row.claimedAt === null ? found.id : null;
 }
 
 type Requester = NewConversation['requester'];

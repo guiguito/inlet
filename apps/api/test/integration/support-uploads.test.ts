@@ -345,6 +345,10 @@ describe('images in a support conversation', () => {
       expect((await client('GET', '/conversations', undefined, writer.proof)).json().conversations).toHaveLength(1);
       // A claimed one is what tells its user's secret from an invented one.
       expect((await client('GET', '/conversations', undefined, { ...claimed.proof, token })).statusCode).toBe(200);
+      // For 30 days: its row holds a user ID (R28).
+      expect(await pruneUploads(h.ctx, later(29 * 24 * HOUR))).toBe(0);
+      expect(await pruneUploads(h.ctx, later(31 * 24 * HOUR))).toBe(1);
+      expect((await h.ctx.db.select().from(supportDevices)).map(({ claimedAt }) => claimedAt)).toEqual([null]);
       expect(errorCode(await s.upload(picture, idle.proof))).toBe('participant_invalid');
     });
 

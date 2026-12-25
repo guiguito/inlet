@@ -28,6 +28,7 @@ import { refuseBlocked } from './triage.js';
  */
 
 const DAY_MS = 86_400_000;
+const CLAIMED_MS = 30 * DAY_MS;
 const PRUNE_BATCH = 1_000;
 
 /** `support_attachments.owner_key` of what a member uploaded. A person's is their `authorKey`. */
@@ -176,7 +177,8 @@ export async function purgeSupportFiles(tx: Db, databaseIds: SQL): Promise<void>
  * Section 7.1: removes the images no entry took within the hour and queues their files, then the devices
  * of more than a day that opened nothing (SU-031). Returns how many rows went.
  *
- * A claimed device stays: it owns nothing any more, and its row is what lets its user repeat the claim.
+ * A claimed device goes after 30 days: it owns nothing any more, and its row holds a user ID. Until then it lets its user
+ * repeat the claim, with an application that does not know yet that the first one succeeded.
  *
  * ponytail: a thousand of each a run, and the devices that wrote are read again each time; a mark on the device if they become many.
  */
@@ -190,6 +192,9 @@ export async function pruneUploads(ctx: AppContext, now: Date): Promise<number> 
       delete from support_attachments where id in (select id from unused) returning storage_key
     )
     insert into storage_purge_queue (storage_key) select storage_key from gone`);
+
+  const { rowCount: claimed } = await ctx.db.execute(sql`
+    delete from support_devices where id in (select id from support_devices where claimed_at < ${before(CLAIMED_MS)} limit ${PRUNE_BATCH} for update skip locked)`);
 
   const d = supportDevices;
   const idle = sql`not exists (select 1 from support_participants p where p.support_database_id = support_devices.support_database_id and p.device_id = support_devices.id)
@@ -206,5 +211,5 @@ export async function pruneUploads(ctx: AppContext, now: Date): Promise<number> 
     const gone = await tx.delete(d).where(and(inArray(d.id, held.map(({ id }) => id)), idle)).returning({ id: d.id });
     return gone.length;
   });
-  return (rowCount ?? 0) + devices;
+  return (rowCount ?? 0) + (claimed ?? 0) + devices;
 }

@@ -959,3 +959,6 @@ What later stages stand on. Each task adds what it leaves: modules, functions, t
 - `selected(databaseId, reader, filter)` of `inbox.ts` is what a view and its filter select; `tagIdOf` first.
 - Measures (stage D) must be left behind by `deleteWholeIn`, which every deletion but that of the database goes through. SU-018's cleaning of the email log (stage C) belongs there too.
 - The preview does not name the conversations that lose their context (SU-142): the context panel comes with stage B, and names them then.
+- **The SDK drops its device secret once a claim has succeeded** (Task 17): the first answer to a request with both a secret and a token. A claimed device is deleted after 30 days, and its secret is then `participant_invalid`, with a good token too. On that code it sends again with the token alone.
+- A first message sent again may be answered `conversation_not_found`: what it opened was erased meanwhile. The SDK drops that message and does not send it as a new one (Task 17).
+- `analytics_pending_erasures.support_database_ids` is what the analytics worker erases conversations in once the event store answers. A type that comes later and follows AN-183 needs its own.

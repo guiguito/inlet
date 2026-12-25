@@ -13,6 +13,9 @@ import { shareDatabase } from './timeline.js';
  * back: an ID that leads nowhere is no answer. So no request holds a key somebody else wrote while it waits
  * for a conversation, or a deletion of that one would wait for the key in turn: a key past its time is
  * deleted before the transaction, and one that is there is read without a lock.
+ *
+ * It is read before one is written. To write first would wait for a deletion of the same key that is under way, and
+ * then do the work again: what an erasure has just taken would be back (SU-142).
  */
 
 const k = supportIdempotencyKeys;
@@ -23,7 +26,7 @@ export type Opened = { conversationId: string; number: number; entryId: string; 
 
 /**
  * Does `work` once for a key, in one transaction with it. A second request with the key waits until the first
- * has committed, and gets its answer. A `work` that throws leaves no trace of the key. `first` is what must be
+ * has ended, by an advisory lock, and gets its answer: so nobody writes a key that is there, or was a moment ago. A `work` that throws leaves no trace of the key. `first` is what must be
  * held before anything else.
  */
 export async function once(ctx: AppContext, databaseId: string, key: string | null, request: object, work: (tx: Db) => Promise<Opened>, first?: (tx: Db) => Promise<void>): Promise<Opened> {
@@ -39,15 +42,13 @@ export async function once(ctx: AppContext, databaseId: string, key: string | nu
   return ctx.db.transaction(async (tx) => {
     await first?.(tx);
     await shareDatabase(tx, databaseId);
-    for (;;) {
-      const [taken] = await tx.insert(k).values({ supportDatabaseId: databaseId, key, requestHash, answer: {}, expiresAt: sql`now() + make_interval(hours => ${HOURS})` }).onConflictDoNothing().returning({ key: k.key });
-      if (taken) break;
-      const [there] = await tx.select({ requestHash: k.requestHash, answer: k.answer }).from(k).where(its);
-      // Gone since, with its conversation: this one is the first.
-      if (!there) continue;
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`inlet.support.key ${databaseId} ${key}`}, 0))`);
+    const [there] = await tx.select({ requestHash: k.requestHash, answer: k.answer }).from(k).where(its);
+    if (there) {
       if (there.requestHash !== requestHash) throw apiError('idempotency_key_reused', `This Idempotency-Key was used in the last ${HOURS} hours with another request. Use a new key for each request.`);
       return there.answer as Opened;
     }
+    await tx.insert(k).values({ supportDatabaseId: databaseId, key, requestHash, answer: {}, expiresAt: sql`now() + make_interval(hours => ${HOURS})` });
     const answer = await work(tx);
     await tx.update(k).set({ answer, conversationId: answer.conversationId }).where(its);
     return answer;

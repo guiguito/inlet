@@ -8439,7 +8439,13 @@ percentile, of 40 calls for a view or a conversation, of 10 when narrowed, and t
   claims and deletions share. It runs last in the erasure of a project, so that people who write wait as little as possible.
 - **It looks again until nothing is left.** A message to a closed conversation opens another one with all that was known of the
   person (SU-013), and may do so while the erasure waits for the first. The last look is with the row of the database in hand,
-  which every opening and every block takes. What begins after that is of somebody new.
+  which every opening and every block takes. What begins after that is of somebody new. So is a claim, at that very moment, of
+  a device that said nothing of the person: the erasure could not know it, and it is a new sign-in. A device it knew is gone,
+  and its claim is refused.
+- **What is sent again while an erasure runs is never written anew.** A request with an idempotency key takes an advisory lock and
+  reads the key before it writes one, so a replay has its first answer without waiting for the erasure. The device of a first
+  message whose answer was lost is looked for before it is locked, and the message is refused with `conversation_not_found`
+  when it is gone by then. The same request made after the erasure is a new one.
 - **An image that is being uploaded with a user token while the erasure commits** is of that new person. No entry has it, so it
   goes within the hour.
 - **Every participant is asked, not the requester alone.** A merge leaves the other requester, who is the same person.
@@ -8447,6 +8453,15 @@ percentile, of 40 calls for a view or a conversation, of 10 when narrowed, and t
 - **A device ends when nothing of it is left.** SU-142 takes the conversations that carry the ID, and a device may have written
   others without it, before signing in for instance. Those stay readable to whoever wrote them. The preview gives their numbers,
   since they are most likely the same person's, and nothing proves it. Deleting them unasked was rejected.
+- **A user ID takes the conversations that carry only an installation that is that user's alone** (ruling R27), as crash reports
+  and submissions (AN-183), with the installations the same request resolved. One that gives another user ID is that one's and
+  stays. They are counted apart. While the event store does not answer, the analytics worker takes them later, by
+  `analytics_pending_erasures.support_database_ids`, and only those opened before the erasure: what came since is somebody new's.
+  It commits before it asks the event store anything else, since it holds the row that every opening needs.
+- **By an address or an installation, the user ID proven in the conversations is named, and not erased.** It is another
+  erasure, in every database. The preview offers it, the notes of the blocks on it go, since they may hold the address, and
+  so do the devices it claimed when it has no conversation left. The answer says that the block still names it.
+- **A claimed device goes 30 days after the claim** (ruling R28), with the unused images. It held a user ID for ever.
 - **A block that was erased is `erased:` and a hash under the secret of the database**, without its note, which may name the
   person. Blocking somebody again finds it. Lifting it makes the database forget every remembered answer, since whose it was is
   not known any more. No column was added: the prefix tells the two apart.
@@ -8457,9 +8472,12 @@ percentile, of 40 calls for a view or a conversation, of 10 when narrowed, and t
 - **Retention asks for the setting at each batch**, and for the state and the last entry again under the lock. A backlog may
   take minutes, and somebody may write, or an Admin lengthen it, meanwhile. An activity or a note is an entry, and counts.
 - **The team's export goes by number**, which never changes. By the last entry, a conversation written to during the download
-  would be missed. Nothing is held between two pages. Mine and Mentions cannot be exported: they are a member's own.
+  would be missed. Nothing is held between two pages. In JSON each conversation is read
+  with its entries, in one state of the database, as it is written out. One that is merged meanwhile is written as the
+  conversation it is in now, which may then be in the file twice, the later one whole. Mine and Mentions cannot be exported: they are a member's own.
 - **Drafts and proposals are in no export.** The first are a member's own, and neither was sent.
 - **One person's export is made to be handed over.** It holds messages and released replies, with the names people are shown,
   and no activity, tag or member. Conversations that only claim the ID or the address are apart, or a request for access would
-  give one person what another wrote. Notes are apart with the reason (SU-141).
+  give one person what another wrote. Notes are apart with the reason (SU-141). What merged conversations
+  kept of their own, such as their subject and context, is under `merged`.
 - **That export is a `POST`** under `/export/person`, since an address must not be in a path.

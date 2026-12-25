@@ -45,8 +45,7 @@ import { contactsRemoved } from './email/contacts.js';
 import { eraseFromEmail, prepareEmailErasure, previewEmailErasure, type EmailErasurePlan, type EmailErasureSubject } from './email/erasure.js';
 import { readAddress } from './email/suppressions.js';
 import { carrying, eraseCrashReports, eraseSubmissions } from './erasure-deletes.js';
-import { recordSupportActivity } from './support/activity.js';
-import { countForErasure, eraseFromSupport, forgetPerson } from './support/erasure.js';
+import { countForErasure, eraseFromSupport, forgetPerson, recordErasure, type SupportErasure } from './support/erasure.js';
 import type { Owner } from './support/live.js';
 
 /**
@@ -92,7 +91,14 @@ export const EMAIL_LIMITS_NOTE =
 
 /** SU-142: the same of a support database. */
 export const SUPPORT_LIMITS_NOTE =
-  'In a support database, whole conversations go, with their images, which leave the storage within minutes. A block on the person still holds, as a keyed hash that names nobody and without its note. A user token issued before stays valid for its time, 24 hours at most: whoever sends it is a new person with an empty list, and you can end the tokens of the project. It does not reach what other people wrote about the person in their own conversations, nor tags, saved replies and the notes of other blocks; nor messages already sent to Slack, past exports, or backups: after a restore, erase again.';
+  'In a support database, whole conversations go, with their images, which leave the storage within minutes. A user token issued before stays valid for its time, 24 hours at most: whoever sends it is a new person with an empty list, and you can end the tokens of the project. It does not reach what other people wrote about the person in their own conversations, nor tags, saved replies and the notes of other blocks; nor messages already sent to Slack, past exports, or backups: after a restore, erase again.';
+
+/** SU-142: what is left of a block, which depends on what was asked for. */
+const BLOCK_NOTES: Record<ErasureKind, string> = {
+  user: 'A block on the user ID still holds, as a keyed hash that names nobody, and so does one on a device that ends; one on a device that stays names that device. None keeps its note.',
+  address: 'A block on their user ID still holds and names it, and so does one on a device that stays; one on a device that ends is a keyed hash. None keeps its note. Erase the user ID too, and the block names nobody.',
+  installation: 'A block on their user ID still holds and names it, and so does one on a device that stays; one on a device that ends is a keyed hash. None keeps its note. Erase the user ID too, and the block names nobody.',
+};
 
 export type ErasureKind = 'installation' | 'user' | 'address';
 export type ErasureSubject = { kind: ErasureKind; id: string };
@@ -248,9 +254,12 @@ const notesFor = (subject: ErasureSubject, databases: readonly { type: ErasureDa
   const [email, support] = (['email', 'support'] as const).map((of) => databases.some(({ type }) => type === of));
   return {
     notice: subject.kind === 'address' ? ADDRESS_MATCHES_NOTE : ERASURE_MATCHES_NOTE,
-    limits: [...(subject.kind === 'address' ? [] : [ERASURE_LIMITS_NOTE]), ...(email || (subject.kind === 'address' && !support) ? [EMAIL_LIMITS_NOTE] : []), ...(support ? [SUPPORT_LIMITS_NOTE] : [])].join(' '),
+    limits: [...(subject.kind === 'address' ? [] : [ERASURE_LIMITS_NOTE]), ...(email || (subject.kind === 'address' && !support) ? [EMAIL_LIMITS_NOTE] : []), ...(support ? [SUPPORT_LIMITS_NOTE, BLOCK_NOTES[subject.kind]] : [])].join(' '),
   };
 };
+
+/** A user ID with the installations that are its alone, as crash reports and submissions are matched (AN-183). */
+const supportSubject = (subject: ErasureSubject, ids: { installationIds: string[] }): SupportErasure => (subject.kind === 'user' ? { ...subject, installationIds: ids.installationIds } : subject);
 
 /** RC-100: the rule attribute an erased ID is written under; the erased ID alone, not the installations a user ID resolves to. */
 const configAttribute = (subject: ErasureSubject): ConfigErasureAttribute => (subject.kind === 'installation' ? 'installationId' : 'userId');
@@ -294,14 +303,15 @@ export async function previewErasure(ctx: AppContext, principal: Principal, proj
       for (const id of carried) userIds.add(id);
       databases.push({ ...base, status: 'counted', counts, ...(note === null ? {} : { note }) });
     } else if (database.type === 'support') {
-      const { counts, note } = await countForErasure(ctx.db, database.id, subject);
+      const { counts, note, userIds: proven } = await countForErasure(ctx.db, database.id, supportSubject(subject, ids));
+      for (const id of proven) userIds.add(id);
       databases.push({ ...base, status: 'counted', counts, ...(note === null ? {} : { note }) });
     } else {
       const reached = reach.reached.get(database.id);
       databases.push(reached ? { ...base, status: 'counted', counts: reached.counts } : { ...base, status: 'unreachable', counts: null });
     }
   }
-  // EM-145: the other databases of the project know the contact of an address by its user ID.
+  // EM-145, SU-142: the other databases of the project know the person of an address by their user ID.
   return { kind: subject.kind, id: subject.id, databases, userIds: subject.kind === 'address' ? [...userIds] : [], ...notesFor(subject, databases) };
 }
 
@@ -349,7 +359,7 @@ export async function eraseIdentity(ctx: AppContext, principal: Principal, proje
   const work = contactTransaction(ctx, async (tx) => {
     [results, touched, rewrittenConfig] = [[], [], []];
     // The record first, so each pending erasure can name it: the worker adds to its counts what it
-    // erases later in the crash and feedback databases selected (FD-033, DECISIONS 33.10).
+    // erases later in the crash, feedback and support databases selected (FD-033, DECISIONS 33.10).
     const [record] = await tx
       .insert(erasures)
       .values({
@@ -386,6 +396,7 @@ export async function eraseIdentity(ctx: AppContext, principal: Principal, proje
           erasureId: record!.id,
           crashDatabaseIds: selectedOf('crash'),
           feedbackDatabaseIds: selectedOf('feedback'),
+          supportDatabaseIds: selectedOf('support'),
         });
         touched.push({ key: database.key, installationIds: subject.kind === 'installation' ? [subject.id] : installationIds });
         results.push(reached ? { ...base, status: 'erased', deleted: reached.counts } : { ...base, status: 'deferred', deleted: null });
@@ -394,10 +405,9 @@ export async function eraseIdentity(ctx: AppContext, principal: Principal, proje
     for (const plan of plans) results.push({ type: 'email', id: plan.database.id, name: plan.database.name, status: 'erased', deleted: await eraseFromEmail(ctx, tx, principal, plan) });
     // Last: people who write to the team wait for nothing else of an erasure.
     for (const row of support) {
-      const { counts, owners } = await eraseFromSupport(tx, row, subject);
+      const { counts, owners } = await eraseFromSupport(tx, row, supportSubject(subject, ids));
       people.push(...owners);
-      const conversations = counts.conversations! + (counts.claimedConversations ?? 0);
-      if (Object.values(counts).some((count) => count > 0)) await recordSupportActivity(tx, { databaseId: row.id, kind: 'person_erased', principal, details: { conversations } });
+      await recordErasure(tx, row.id, principal, counts);
       results.push({ type: 'support', id: row.id, name: row.name, status: 'erased', deleted: counts });
     }
     // AN-185: counts per database, never the ID; a deferred database has none to give.

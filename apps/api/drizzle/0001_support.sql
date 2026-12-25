@@ -258,6 +258,7 @@ CREATE TABLE "support_tags" (
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
+ALTER TABLE "analytics_pending_erasures" ADD COLUMN "support_database_ids" text[] DEFAULT '{}'::text[] NOT NULL;--> statement-breakpoint
 ALTER TABLE "invitations" ADD COLUMN "support_database_id" text;--> statement-breakpoint
 ALTER TABLE "notification_deliveries" ADD COLUMN "support_conversation_id" text;--> statement-breakpoint
 ALTER TABLE "notification_deliveries" ADD COLUMN "support_activity_id" integer;--> statement-breakpoint

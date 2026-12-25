@@ -176,17 +176,21 @@ const personBodySchema = z.strictObject({
   kind: z.enum(['user', 'installation', 'address']).describe('What `id` is, as for an erasure.'),
   id: z.string().min(1).max(1_000).describe('The user ID or the installation ID as the application sent it, or the address in any letter case.'),
 });
-const personConversationSchema = z.object({
+const personHeldSchema = z.object({
   id: z.string(),
   number: z.int(),
   subject: z.string(),
   createdAt: z.date(),
   source: z.enum(['app', 'team', 'backend']),
+  sourceLabel: z.string().nullable(),
   language: z.string().nullable(),
   appVersion: z.string().nullable(),
   firstContext: z.record(z.string(), z.unknown()).nullable(),
   latestContext: z.record(z.string(), z.unknown()).nullable(),
   attributes: z.record(z.string(), z.unknown()),
+});
+const personConversationSchema = personHeldSchema.extend({
+  merged: z.array(personHeldSchema).describe('SU-017: what the conversations merged into it still hold. Their entries are among its own.'),
   person: z
     .array(
       z.object({
@@ -907,7 +911,7 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
           tags,
           summary: 'Export conversations',
           description:
-            'SU-141. Viewer or above. A file, streamed: JSON with the entries of each conversation, notes included, or CSV with one row each. The filters are those of the list. Images are named and not contained. In CSV, a cell that a spreadsheet would run as a formula begins with an apostrophe. A conversation written to meanwhile is as it was when it was read. The activity log says that it was exported.',
+            'SU-141. Viewer or above. A file, streamed: JSON with the entries of each conversation, notes included, or CSV with one row each. The filters are those of the list. Images are named and not contained. In CSV, a cell that a spreadsheet would run as a formula begins with an apostrophe. A conversation written to meanwhile is as it was when it was read. In JSON, one that is merged meanwhile is written as the one it is in now, which may then be in the file twice: the later is whole. The activity log says that it was exported.',
           params: databaseIdParam,
           querystring: exportQuery,
           produces: ['text/csv', 'application/json'],

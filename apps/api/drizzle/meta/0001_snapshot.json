@@ -1,5 +1,5 @@
 {
-  "id": "7aece6f6-40be-46d5-a090-efe4601fb17c",
+  "id": "56c0aea1-d631-4336-a56c-341f1039e985",
   "prevId": "3dd5663b-6722-48ce-afb8-73b20e2d8a05",
   "version": "7",
   "dialect": "postgresql",
@@ -1238,6 +1238,13 @@
         },
         "feedback_database_ids": {
           "name": "feedback_database_ids",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::text[]"
+        },
+        "support_database_ids": {
+          "name": "support_database_ids",
           "type": "text[]",
           "primaryKey": false,
           "notNull": true,

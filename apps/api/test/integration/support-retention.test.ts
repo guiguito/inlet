@@ -184,6 +184,57 @@ describe('retention and exports of support', () => {
     }, 60_000);
   });
 
+  describe('the JSON export while conversations are merged', () => {
+    const seed = async () => {
+      const first = await s.openAs({}, message('Text one'));
+      const proof = { secret: first.participantSecret! };
+      const ids = [first.conversation.id];
+      for (const text of ['Text two', 'Text three', 'Text four']) ids.push(await open(text, proof));
+      return ids as [string, string, string, string];
+    };
+    /** The file, with `act` once `after` conversations were written. */
+    const exported = async (after: number, act: () => Promise<unknown>, filter: object = {}) => {
+      const access = await requireSupportDatabase(h.ctx.db, ana.principal, s.databaseId, 'viewer');
+      let [whole, seen] = ['', 0];
+      for await (const part of exportConversations(h.ctx, access, { filter: { view: 'all', ...filter }, format: 'json' })) {
+        whole += part;
+        if (part.includes('"number"') && (seen += 1) === after) await act();
+      }
+      return JSON.parse(whole).conversations as { number: number; entries: { text: string | null }[]; participants: unknown[] }[];
+    };
+    const merge = async (from: string, into: string) => expect((await ana.call('POST', `/conversations/${from}/merge`, { into })).statusCode).toBe(204);
+    const said = (of: Awaited<ReturnType<typeof exported>>) => of.map(({ number, entries }) => [number, entries.flatMap(({ text }) => text ?? [])]);
+
+    it('writes one merged into a later one with it, once', async () => {
+      const [, two, , four] = await seed();
+      const file = await exported(1, () => merge(two, four));
+      expect(said(file)).toEqual([[1, ['Text one']], [4, ['Text two', 'Text four']], [3, ['Text three']]]);
+      expect(file.every(({ participants }) => participants.length > 0)).toBe(true);
+    });
+
+    it('writes the target again when it was written without it', async () => {
+      const [one, two] = await seed();
+      expect(said(await exported(1, () => merge(two, one)))).toEqual([[1, ['Text one']], [1, ['Text one', 'Text two']], [3, ['Text three']], [4, ['Text four']]]);
+    });
+
+    it('also when it was not even listed yet', async () => {
+      const [one] = await seed();
+      await fill(120);
+      await h.ctx.db.execute(sql`update support_participants set device_id = (select device_id from support_participants where conversation_id = ${one}) where conversation_id = 'cnv_f120'`);
+      const file = await exported(1, () => merge('cnv_f120', one));
+      expect(said(file).filter(([number]) => number === 1)).toEqual([[1, ['Text one']], [1, ['Text one', 'Text 120']]]);
+      // One merged long before is in its target and nowhere else.
+      await h.ctx.db.update(c).set({ stateSince: new Date(Date.now() - 3_600_000) });
+      expect(said(await exported(0, async () => {})).filter(([number]) => number === 1)).toHaveLength(1);
+    });
+
+    it('leaves out one that was deleted meanwhile', async () => {
+      const [, two] = await seed();
+      const file = await exported(1, () => h.ctx.db.delete(c).where(eq(c.id, two)));
+      expect(said(file).map(([number]) => number)).toEqual([1, 3, 4]);
+    });
+  });
+
   describe('one person’s export (SU-141)', () => {
     const person = (kind: string, id: string, by = ana) => by.call('POST', '/export/person', { kind, id });
 
@@ -204,9 +255,29 @@ describe('retention and exports of support', () => {
       expect(notes).toMatchObject({ why: expect.stringContaining('law'), notes: [{ conversation: 1, text: 'Rude person' }] });
       expect(JSON.stringify([conversations, claimed])).not.toContain('Rude');
       expect(answer.body).not.toMatch(/Not sent yet|Somebody else|ana@|assigned/);
+      expect(conversations[0].merged).toEqual([]);
       expect((await person('address', 'ZOE@example.com')).json().conversations).toHaveLength(1);
       expect((await person('user', 'nobody')).json()).toMatchObject({ conversations: [], claimed: [], notes: { notes: [] } });
       expect(JSON.stringify((await h.ctx.db.select().from(supportActivity)).filter(({ kind }) => kind === 'person_exported'))).not.toMatch(/zoe/i);
+    });
+
+    it('holds what the conversations merged into it kept, and where a backend said it came from', async () => {
+      const token = await s.token('zoe-1');
+      const context = (version: string) => ({ app: { version }, locale: 'fr-FR' });
+      const one = await open('First', { token }, { subject: 'My first subject', context: context('1.0'), attributes: { plan: 'free' } });
+      const two = await open('Second', { token }, { subject: 'My second subject', context: context('2.0') });
+      const last = (await withKey(h.app, s.secretKey, 'POST', `${s.base}/conversations`, { from: 'person', text: 'Third', userId: 'zoe-1', source: 'Forum of Zoe' })).json().conversationId;
+      for (const [from, into] of [[one, two], [two, last]]) await ana.call('POST', `/conversations/${from}/merge`, { into });
+      const { conversations } = (await person('user', 'zoe-1')).json();
+      expect(conversations).toHaveLength(1);
+      expect(conversations[0]).toMatchObject({
+        number: 3,
+        sourceLabel: 'Forum of Zoe',
+        merged: [
+          { number: 1, subject: 'My first subject', language: 'fr-FR', appVersion: '1.0', firstContext: context('1.0'), latestContext: context('1.0'), attributes: { plan: 'free' }, sourceLabel: null },
+          { number: 2, subject: 'My second subject', appVersion: '2.0' },
+        ],
+      });
     });
   });
 });

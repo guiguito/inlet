@@ -37,6 +37,7 @@ const UNITS: Record<string, [string, string?]> = {
   importFiles: ['imported file'],
   conversations: ['conversation'],
   claimedConversations: ['conversation that only claims the ID', 'conversations that only claim the ID'],
+  installationConversations: ['conversation from before they signed in', 'conversations from before they signed in'],
   images: ['image'],
   devices: ['device'],
   blocks: ['block'],
@@ -126,7 +127,7 @@ export function ErasePanel({
   };
   const offer = (preview ?? result)?.kind === 'address' && userIds.length > 0 ? (
     <div className="space-y-2 rounded-md border px-3 py-2 text-sm">
-      <p>{result ? 'This address belonged to a contact with a user ID' : 'The contact of this address has a user ID'}, which other databases of the project may know them by. An address is not looked for there.</p>
+      <p>{result ? 'This address belonged to somebody with a user ID' : 'Somebody with this address has a user ID'}, which other databases of the project may know them by. An address is not looked for there.</p>
       {userIds.map((userId) => (
         <Button key={userId} type="button" variant="outline" size="sm" className="h-auto max-w-full whitespace-normal py-1 text-left" disabled={look.isPending} onClick={() => everywhere(userId)}>
           <SearchIcon /> <span className="min-w-0 break-all">Preview the erasure of {userId}</span>

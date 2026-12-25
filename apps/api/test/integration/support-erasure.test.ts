@@ -3,6 +3,7 @@ import { eq, sql } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { ClientList } from '@inlet/shared/support-core';
 import { supportActivity, supportBlocks, supportConversations, supportDevices, supportEntries } from '../../src/db/schema.js';
+import { runAnalyticsErasures } from '../../src/services/analytics-erasure.js';
 import { runPurgeBatch } from '../../src/services/purge.js';
 import { releaseDueReplies } from '../../src/services/support/replies.js';
 import { asAdmin, errorCode, withKey } from '../setup/api.js';
@@ -76,7 +77,7 @@ describe('erasing a person from support databases', () => {
     };
   };
 
-  it('leaves nothing of a person in any column of any table, nor in object storage', async () => {
+  it.each(['user', 'address', 'installation'] as const)('leaves nothing of a person in any column of any table, nor in object storage, by %s', async (kind) => {
     const [name, address, word, installation, session] = ['Augusta-Ada', 'Ada.Lovelace@example.com', 'zanzibar', randomUUID(), randomUUID()];
     const token = await s.token(USER, { email: address, name });
     const more = { subject: `${word} subject`, installationId: installation, sessionId: session, context: { os: { name: word, version: '1' } }, attributes: { plan: word } };
@@ -102,36 +103,49 @@ describe('erasing a person from support databases', () => {
     await ok(ana.call('POST', `/conversations/${third.id}/read`, { position: 1 }));
     await ok(withKey(h.app, s.secretKey, 'PUT', `${s.base}/conversations/${third.id}/proposal`, { markdown: `${word} proposal`, reason: `${name} is right`, lastSeen: 1 }));
     // From a backend, whose key names them, and what is only claimed.
-    await ok(withKey(h.app, s.secretKey, 'POST', `${s.base}/conversations`, { from: 'person', text: `${word} forum`, userId: USER, email: address, name, source: word, tags: ['Billing'] }, { 'idempotency-key': `import-${USER}` }));
-    const claimed = await open({}, { userId: USER }, `${word} claimed`);
-    await s.upload(await png(), claimed.proof, `${word} claimed.png`);
+    if (kind !== 'installation') await ok(withKey(h.app, s.secretKey, 'POST', `${s.base}/conversations`, { from: 'person', text: `${word} forum`, userId: USER, email: address, name, source: word, tags: ['Billing'] }, { 'idempotency-key': `import-${USER}` }));
+    const claimed = kind === 'user' ? await open({}, { userId: USER }, `${word} claimed`) : null;
+    if (claimed) await s.upload(await png(), claimed.proof, `${word} claimed.png`);
     await h.ctx.db.execute(sql`insert into notification_deliveries (kind, support_conversation_id, feedback_database_id) values ('support_person_replied', ${third.id}, ${s.databaseId})`);
-    await block('user', USER, `${name} was rude`);
+    await block('user', USER, `${name} was rude, from ${address} and ${installation}`);
     const others = await open({}, { userId: 'somebody-else', email: 'bob@example.com' }, 'Other');
 
-    const needles = [USER, name, address, word, installation, session, first.id, second.id, third.id, claimed.id, deviceId];
+    const needles = [USER, name, address, word, installation, session, first.id, second.id, third.id, deviceId, ...(claimed ? [claimed.id] : [])];
     const before = new Set((await findPerson(h, needles)).map((row) => row.split(':')[0]));
-    for (const table of ['conversations', 'entries', 'participants', 'attachments', 'devices', 'drafts', 'proposals', 'blocks', 'idempotency_keys', 'read_markers', 'conversation_tags']) expect([...before], table).toContain(`support_${table}`);
+    for (const table of ['conversations', 'entries', 'participants', 'attachments', 'devices', 'drafts', 'proposals', 'blocks', 'read_markers', 'conversation_tags', ...(kind === 'installation' ? [] : ['idempotency_keys'])]) expect([...before], table).toContain(`support_${table}`);
     expect([...before]).toContain('notification_deliveries');
     const files = (await h.ctx.db.execute<{ key: string }>(sql`select storage_key as key from support_attachments`)).rows.map(({ key }) => key);
-    expect(files).toHaveLength(4);
+    expect(files).toHaveLength(kind === 'user' ? 4 : 3);
 
-    const looked = await preview('user', USER);
+    const asked = { user: USER, address, installation }[kind];
+    const looked = await preview(kind, asked);
     expect(looked.limits).toContain('new person with an empty list');
-    expect(looked.databases).toEqual([
-      { type: 'support', id: s.databaseId, name: 'Support', status: 'counted', counts: { conversations: 2, claimedConversations: 1, images: 4, devices: 2, blocks: 1 }, note: expect.stringContaining('somebody else may have written') },
-    ]);
-    const answer = await erase('user', USER);
-    expect(answer.databases).toEqual([{ type: 'support', id: s.databaseId, name: 'Support', status: 'erased', deleted: looked.databases[0].counts }]);
+    const counts = {
+      user: { conversations: 2, claimedConversations: 1, installationConversations: 0, images: 4, devices: 2, blocks: 1 },
+      address: { conversations: 2, images: 3, devices: 1, blocks: 1 },
+      installation: { conversations: 1, images: 3, devices: 1, blocks: 1 },
+    }[kind];
+    expect(looked.databases).toMatchObject([{ type: 'support', id: s.databaseId, name: 'Support', status: 'counted' }]);
+    expect(looked.databases[0].counts).toEqual(counts);
+    // Whoever erases an address or an installation is told of the user ID, which is another erasure.
+    expect(looked.userIds).toEqual(kind === 'address' ? [USER] : []);
+    if (kind !== 'address') expect(looked.databases[0].note).toContain(kind === 'user' ? 'somebody else may have written' : USER);
+    const sentence = kind === 'user' ? 'A block on the user ID still holds, as a keyed hash that names nobody' : 'A block on their user ID still holds and names it';
+    expect(looked.limits).toContain(sentence);
+    const answer = await erase(kind, asked);
+    expect(answer.databases).toEqual([{ type: 'support', id: s.databaseId, name: 'Support', status: 'erased', deleted: counts }]);
+    expect(answer.limits).toContain(sentence);
     await runPurgeBatch(h.ctx);
 
-    expect(await findPerson(h, needles)).toEqual([]);
+    expect(await findPerson(h, needles.filter((needle) => kind === 'user' || needle !== USER))).toEqual([]);
+    // Of an address or an installation, their user ID stays in the block and nowhere else, until it is erased.
+    expect((await findPerson(h, [USER])).map((row) => row.split(':')[0])).toEqual(kind === 'user' ? [] : ['support_blocks']);
     for (const key of files) expect(await h.ctx.storage.get(key)).toBeNull();
     expect(await left()).toEqual([others.id]);
-    expect((await h.ctx.db.select().from(supportActivity)).filter(({ kind }) => kind === 'person_erased')).toMatchObject([{ subjectId: null, details: { conversations: 3 } }]);
-    expect((await preview('user', USER)).databases[0].counts).toEqual({ conversations: 0, claimedConversations: 0, images: 0, devices: 0, blocks: 0 });
+    expect((await h.ctx.db.select().from(supportActivity)).filter(({ kind: one }) => one === 'person_erased')).toMatchObject([{ subjectId: null, details: { conversations: { user: 3, address: 2, installation: 1 }[kind] } }]);
+    expect(Object.values((await preview(kind, asked)).databases[0].counts).every((count) => count === 0)).toBe(true);
     // Numbers are not given again.
-    expect((await s.openAs()).conversation.number).toBe(7);
+    expect((await s.openAs()).conversation.number).toBe({ user: 7, address: 6, installation: 5 }[kind]);
   }, 60_000);
 
   it('takes the conversations of an installation or an address, by that alone, and no address from a wider one', async () => {
@@ -173,6 +187,68 @@ describe('erasing a person from support databases', () => {
     // It is still theirs to read.
     expect((await list(plain.proof)).conversations.map(({ id }) => id)).toEqual([plain.id]);
     expect(errorCode(await s.client('GET', `/conversations/${claims.id}`, undefined, plain.proof))).toBe('conversation_not_found');
+  });
+
+  it('keeps the claimed device of a user who has another conversation, and the note of nobody it is about', async () => {
+    const mine = await open({}, { email: 'ada@example.com' });
+    const token = await s.token(USER);
+    await list({ ...mine.proof, token });
+    const other = await open({ token });
+    await block('user', USER, 'ada@example.com again');
+    await block('user', 'somebody-else', 'A friend');
+    expect((await preview('address', 'ada@example.com')).databases[0].counts).toMatchObject({ conversations: 1, devices: 0, blocks: 1 });
+    await erase('address', 'ada@example.com');
+    expect(await left()).toEqual([other.id]);
+    expect((await h.ctx.db.select().from(supportBlocks)).map(({ value, note }) => [value, note]).toSorted()).toEqual([['somebody-else', 'A friend'], [USER, null]]);
+    expect((await list({ ...mine.proof, token })).conversations).toHaveLength(1);
+  });
+
+  describe('with an analytics database (AN-183, R27)', () => {
+    const [mine, shared] = [randomUUID(), randomUUID()];
+    let analyticsId: string;
+    let before: Awaited<ReturnType<typeof open>>;
+    let kept: string[];
+    beforeEach(async () => {
+      analyticsId = (await asAdmin(h, 'POST', `/v1/projects/${s.projectId}/analytics-databases`, { name: 'App', timezone: 'UTC' })).json().id;
+      const event = (installationId: string, userId: string) => ({ eventId: randomUUID(), timestamp: new Date().toISOString(), name: 'opened', platform: 'web', app: { version: '1' }, sdk: { name: 'inlet-sdk', version: '0.5.0' }, installationId, userId });
+      const sent = await withKey(h.app, s.key, 'POST', `/v1/analytics-databases/${analyticsId}/batch`, { sentAt: new Date().toISOString(), events: [event(mine, USER), event(shared, USER), event(shared, 'another')] });
+      expect(sent.json().rejected).toEqual([]);
+      before = await open({}, { installationId: mine }, 'Before I signed in');
+      // Of an installation two people used, and of somebody else on theirs.
+      kept = [(await open({}, { installationId: shared })).id, (await open({}, { installationId: mine, userId: 'another' })).id];
+    });
+    const both = async () => ok(asAdmin(h, 'POST', `/v1/projects/${s.projectId}/erasures`, { kind: 'user', id: USER, confirm: USER, databases: [s.databaseId, analyticsId] }));
+
+    it('takes what they wrote before they signed in, on an installation that is theirs alone', async () => {
+      const looked = (await preview('user', USER)).databases.find(({ type }: { type: string }) => type === 'support');
+      expect(looked.counts).toMatchObject({ conversations: 0, claimedConversations: 0, installationConversations: 1, devices: 1 });
+      const { databases } = await erase('user', USER);
+      expect(databases[0].deleted).toEqual(looked.counts);
+      expect(await left()).toEqual(kept);
+      expect(errorCode(await s.client('GET', '/conversations', undefined, before.proof))).toBe('participant_invalid');
+    });
+
+    it('takes them once the event store answers, and nothing written since', async () => {
+      const ready = h.ctx.eventStore!;
+      h.ctx.eventStore = null;
+      const token = await s.token(USER);
+      try {
+        expect((await both()).databases).toMatchObject([{ status: 'deferred' }, { type: 'support', deleted: { installationConversations: 0 } }]);
+      } finally {
+        h.ctx.eventStore = ready;
+      }
+      const since = [(await open({ token }, { installationId: mine })).id, (await open({}, { installationId: mine })).id];
+      expect(await left()).toEqual([before.id, ...kept, ...since]);
+      await block('user', USER, 'Since');
+      await list(before.proof);
+      await runAnalyticsErasures(h.ctx, Date.now());
+      expect(await left()).toEqual([...kept, ...since]);
+      // Nor is what was said of the user since: their own went in the request.
+      expect(await h.ctx.db.select().from(supportBlocks)).toMatchObject([{ value: USER, note: 'Since' }]);
+      expect(errorCode(await s.client('GET', '/conversations', undefined, before.proof))).toBe('participant_invalid');
+      const { rows } = await h.ctx.db.execute<{ counts: Record<string, unknown> }>(sql`select counts from erasures`);
+      expect(rows[0]!.counts[s.databaseId]).toMatchObject({ installationConversations: 1, devices: 1 });
+    }, 60_000);
   });
 
   describe('afterwards', () => {
@@ -265,6 +341,50 @@ describe('erasing a person from support databases', () => {
       expect(await findPerson(h, [USER, 'Late'])).toEqual([]);
     });
 
+    /** The erasure with everything deleted but not committed, then what is sent meanwhile, `waiting` of which wait for it. */
+    const during = async <T>(waiting: number, send: () => Promise<T>[]): Promise<T[]> => {
+      const release = await holdDatabase();
+      const erased = erase('user', USER);
+      await blocked(1);
+      const sent = send();
+      await blocked(1 + waiting);
+      if (waiting === 0) await Promise.all(sent);
+      await release();
+      await erased;
+      return Promise.all(sent);
+    };
+
+    it('ends a device that is signing in or uploading, and keeps no image of it', async () => {
+      const [one, two] = [await open({}, { userId: USER }), await open({}, { userId: USER })];
+      await list(one.proof);
+      await list(two.proof);
+      const [token, file] = [await s.token(USER), await png()];
+      const answers = await during(2, () => [s.client('GET', '/conversations', undefined, { ...one.proof, token }), s.upload(file, two.proof, 'late.png')]);
+      expect(answers.map(errorCode)).toEqual(['participant_invalid', 'participant_invalid']);
+      expect(await h.ctx.db.$count(supportDevices)).toBe(0);
+      expect(await findPerson(h, [USER, 'late.png'])).toEqual([]);
+    });
+
+    it('refuses a first message sent again without the proof it never received', async () => {
+      const body = message('My secret', { userId: USER });
+      await s.openAs({}, body);
+      const [answer] = await during(1, () => [s.client('POST', '/conversations', body)]);
+      expect(errorCode(answer!)).toBe('conversation_not_found');
+      expect(await findPerson(h, [USER, 'My secret'])).toEqual([]);
+    });
+
+    it('gives a request sent again with its key the first answer, and writes nothing', async () => {
+      const send = (path: string, body: object, key: string) => withKey(h.app, s.secretKey, 'POST', `${s.base}/conversations${path}`, body, { 'idempotency-key': key });
+      const opening = () => send('', { from: 'person', text: 'My secret', userId: USER }, 'k1');
+      const first = await opening();
+      const adding = () => send(`/${first.json().conversationId}/messages`, { text: 'My secret too' }, 'k2');
+      const second = await adding();
+      const answers = await during(0, () => [opening(), adding()]);
+      expect(answers.map((answer) => answer.json())).toEqual([first.json(), second.json()]);
+      expect(await left()).toEqual([]);
+      expect(await findPerson(h, [USER, 'My secret'])).toEqual([]);
+    });
+
     it('answers two erasures of one person at once', async () => {
       await open({}, { userId: USER });
       const answers = await Promise.all([erase('user', USER), erase('user', USER)]);
@@ -280,6 +400,6 @@ describe('erasing a person from support databases', () => {
     await addMember(h, s, 'boss', 'admin');
     expect((await by('boss')).statusCode).toBe(200);
     const { rows } = await h.ctx.db.execute<{ counts: unknown }>(sql`select counts from erasures`);
-    expect(rows).toEqual([{ counts: { [s.databaseId]: { conversations: 1, claimedConversations: 0, images: 0, devices: 0, blocks: 0 } } }]);
+    expect(rows).toEqual([{ counts: { [s.databaseId]: { conversations: 1, claimedConversations: 0, installationConversations: 0, images: 0, devices: 0, blocks: 0 } } }]);
   });
 });

@@ -1115,6 +1115,8 @@ export const analyticsPendingErasures = pgTable(
     erasureId: integer('erasure_id'),
     crashDatabaseIds: text('crash_database_ids').array().notNull().default(sql`'{}'::text[]`),
     feedbackDatabaseIds: text('feedback_database_ids').array().notNull().default(sql`'{}'::text[]`),
+    /** The same of the support databases, for the conversations of these installations (SU-142). */
+    supportDatabaseIds: text('support_database_ids').array().notNull().default(sql`'{}'::text[]`),
   },
   (table) => [index('analytics_pending_erasures_key_idx').on(table.databaseKey)],
 );

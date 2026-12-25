@@ -1458,7 +1458,7 @@ not a member of the project.
    with what the erasure would delete in each: crash reports, the user's place in each crash group's
    affected users, submissions and their screenshots, analytics events and installations, and
    the config rules that name the ID in the draft and across the versions, in an email database the contact
-   and their messages, and in a support database their conversations. An address is looked for in email and support databases only: when its contact has a user ID, the panel
+   and their messages, and in a support database their conversations. An address is looked for in email and support databases only: when somebody with it has a user ID, the panel
    offers to preview that ID in the other databases.
 3. **Select** the databases to erase in, **type the ID** again, and choose **Erase**. The panel
    shows what each database lost.
@@ -1493,7 +1493,9 @@ What it does:
 - **In a support database** whole conversations go, with their images. By user ID, the preview counts apart those that
   only claim it: anybody can type an ID, so somebody else may have written them, and they go too. When the same device
   also wrote conversations without the ID, the preview gives their numbers, and they stay: delete by hand what is this
-  person's. Somebody you blocked stays blocked, by a code that names nobody.
+  person's. Conversations from before they signed in go too, when analytics knows the
+  installation as theirs alone. Somebody you blocked stays blocked, and the note of the block goes. The block names nobody once
+  their user ID is erased: after erasing an address or an installation, erase the user ID the preview gives.
 - **Each erasure is recorded** with who did it, when and what it deleted in each database, never
   the ID or the address itself.
 

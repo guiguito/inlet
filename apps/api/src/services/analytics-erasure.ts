@@ -3,12 +3,14 @@ import { normalizeUuid } from '@inlet/shared/analytics-core';
 import type { AppContext } from '../context.js';
 import type { EventStore, QuerySettings } from '../db/clickhouse.js';
 import type { Db } from '../db/index.js';
-import { analyticsDatabases, analyticsPendingErasures, erasures } from '../db/schema.js';
+import { analyticsDatabases, analyticsPendingErasures, erasures, supportDatabases } from '../db/schema.js';
 import { eventStoreTime, serverInstallationId } from './analytics-derive.js';
 import { evictInstallations, removeFromLiveFeed } from './analytics-ingest.js';
 import { SqlParams, invalidateReadSkip, readSkip, resolveEventNames, type ReadSkip, type ReadStore } from './analytics-query.js';
 import { mutationRunning } from './analytics-retention.js';
 import { eraseCrashReports, eraseSubmissions } from './erasure-deletes.js';
+import { eraseFromSupport, forgetPerson, recordErasure } from './support/erasure.js';
+import type { Owner } from './support/live.js';
 
 /**
  * The analytics half of the project's erasure (Foundations FD-033; UX Analytics AN-183 to
@@ -194,17 +196,20 @@ async function dropTargets(store: EventStore, erasures: readonly (string | numbe
 }
 
 /** What a step asks of the caches, and of the targets, once its transaction commits. */
-type After = { invalidate: boolean; evict: Set<string>; feed: { installationIds: string[]; userIds: string[] }; dropTargets: number[] };
+type After = { invalidate: boolean; evict: Set<string>; feed: { installationIds: string[]; userIds: string[] }; dropTargets: number[]; people: Owner[] };
 
 async function eraseInDatabase(ctx: AppContext, store: EventStore, databaseKey: number, nowMs: number): Promise<number> {
-  const after: After = { invalidate: false, evict: new Set(), feed: { installationIds: [], userIds: [] }, dropTargets: [] };
-  const finished = await ctx.db.transaction(async (tx) => {
+  const after: After = { invalidate: false, evict: new Set(), feed: { installationIds: [], userIds: [] }, dropTargets: [], people: [] };
+  const work = ctx.db.transaction(async (tx) => {
     const claimed = await tx.execute(sql`select id from analytics_pending_erasures where database_key = ${databaseKey} for update skip locked`);
     const ids = (claimed as unknown as { rows: { id: number }[] }).rows.map((row) => Number(row.id));
     if (ids.length === 0) return 0;
     let rows = await tx.select().from(analyticsPendingErasures).where(inArray(analyticsPendingErasures.id, ids)).orderBy(analyticsPendingErasures.createdAt);
     if (rows.some((row) => !row.resolved)) {
+      const holdsSupport = rows.some((row) => !row.resolved && row.supportDatabaseIds.length > 0);
       await resolveDeferred(tx, store, databaseKey, rows, after);
+      // Nobody can write to a support database until this commits: the event store is asked at the next tick.
+      if (holdsSupport) return 0;
       rows = await tx.select().from(analyticsPendingErasures).where(inArray(analyticsPendingErasures.id, ids)).orderBy(analyticsPendingErasures.createdAt);
     }
     await ensureTargets(store, databaseKey, rows.filter((row) => row.resolved));
@@ -212,6 +217,8 @@ async function eraseInDatabase(ctx: AppContext, store: EventStore, databaseKey: 
     if (active.length > 0) await deleteStep(ctx, tx, store, databaseKey, active, nowMs, after);
     return filesStep(ctx, tx, store, databaseKey, rows.filter((row) => row.deletedAt !== null), nowMs, after);
   });
+  // Also when it fails: a commit whose answer is lost stands all the same.
+  const finished = await work.finally(() => forgetPerson(after.people));
   if (after.invalidate || finished > 0) invalidateReadSkip(databaseKey);
   if (after.evict.size > 0) evictInstallations(databaseKey, [...after.evict]);
   if (after.feed.installationIds.length > 0) removeFromLiveFeed(databaseKey, after.feed);
@@ -280,17 +287,26 @@ async function resolveDeferred(tx: Db, store: EventStore, databaseKey: number, r
     after.invalidate = true;
     for (const id of installationIds) after.evict.add(id);
     after.feed.installationIds.push(...installationIds);
-    if (installationIds.length > 0) await eraseLinkedRecords(tx, row, installationIds);
+    if (installationIds.length > 0) await eraseLinkedRecords(tx, row, installationIds, after);
   }
 }
 
-/** The reports and submissions of installations resolved late, in the databases the erasure selected, added to its record. */
-async function eraseLinkedRecords(tx: Db, row: PendingRow, installationIds: string[]): Promise<void> {
+/** The reports, submissions and conversations of installations resolved late, in the databases the erasure selected, added to its record. */
+async function eraseLinkedRecords(tx: Db, row: PendingRow, installationIds: string[], after: After): Promise<void> {
   // The user ID's own reports, submissions and group associations went in the request.
   const ids = { installationIds, userIds: [] };
   const added: Record<string, Record<string, number>> = {};
   for (const id of row.crashDatabaseIds) added[id] = await eraseCrashReports(tx, id, ids);
   for (const id of row.feedbackDatabaseIds) added[id] = await eraseSubmissions(tx, id, ids);
+  // In the order of their IDs, as the request takes them. One that was deleted since holds nothing.
+  for (const id of row.supportDatabaseIds.toSorted()) {
+    const [database] = await tx.select().from(supportDatabases).where(eq(supportDatabases.id, id));
+    if (!database) continue;
+    const { counts, owners } = await eraseFromSupport(tx, database, { kind: 'user', id: row.erasedId, installationIds, before: row.createdAt });
+    after.people.push(...owners);
+    await recordErasure(tx, id, null, counts);
+    added[id] = counts;
+  }
   if (row.erasureId === null || Object.keys(added).length === 0) return;
   const [record] = await tx.select({ counts: erasures.counts }).from(erasures).where(eq(erasures.id, row.erasureId));
   if (!record) return;
