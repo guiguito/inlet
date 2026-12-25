@@ -8,7 +8,7 @@ import { analyticsDatabaseMemberships, configDatabaseMemberships, configReach, c
 import { querySlots } from '../../src/services/analytics-query.js';
 import { flushConfigReach } from '../../src/services/config-delivery.js';
 import { resetCrashRateLimits } from '../../src/services/crashes.js';
-import { conversationsPart, crashesPart, submissionsPart } from '../../src/services/support/context.js';
+import { conversationsPart, crashesPart, submissionsPart, usagePart } from '../../src/services/support/context.js';
 import { asAdmin, createDatabase, createIntent, errorCode, finalize, publish, saveDraft, withKey } from '../setup/api.js';
 import { TEST_CLICKHOUSE_DATABASE } from '../setup/config.js';
 import { createHarness, ids, referenceDefinition, type Harness } from '../setup/harness.js';
@@ -450,10 +450,11 @@ describe('the context of a conversation', () => {
       const { id } = await open({ installationId });
       await crash('OwnError', { installationId });
       await submit({ installationId });
-      const others = ['conversations', 'crashes', 'submissions', 'email'];
-      const all = () => Promise.all(others.map((name) => part(id, name)));
+      const others = ['conversations', 'crashes', 'submissions', 'email', 'config'];
+      // `config` says when it was computed.
+      const all = () => Promise.all(others.map(async (name) => ({ ...(await part(id, name)), computedAt: null })));
       const usual = await all();
-      expect(usual.map(({ items }) => items?.length)).toEqual([0, 1, 1, undefined]);
+      expect(usual.map(({ items }) => items?.length)).toEqual([0, 1, 1, undefined, undefined]);
       await whileStoreIs('silent', async () => {
         let over = false;
         const asked = usage(id).finally(() => (over = true));
@@ -498,9 +499,11 @@ describe('the context of a conversation', () => {
         return [claimed, databases[0]!.by, databases[0]!.events.map(({ name }) => name)];
       };
       const token = await s.token('zoe');
-      // Whose the installation is, only a crash says so far.
+      // Ruling B-R7: the profile itself says whose the installation is. The other parts do not ask the event store.
       const stranger = await open({ installationId: hers });
-      expect(await seen(stranger.id)).toEqual([[], [said('installation')], ['signed_out', 'by_zoe']]);
+      expect(await seen(stranger.id)).toEqual([['installation'], [said('installation')], ['signed_out', 'by_zoe']]);
+      await crash('SilentError', { installationId: hers });
+      expect((await part(stranger.id, 'crashes')).claimed).toEqual([]);
       expect((await usage(stranger.id)).databases[0]!.profile).toMatchObject({ userId: 'zoe', installations: 1 });
       await crash('ZoeError', { installationId: hers, user: { id: 'zoe' } });
       expect(await seen(stranger.id)).toEqual([['installation'], [said('installation')], ['signed_out', 'by_zoe']]);
@@ -511,6 +514,89 @@ describe('the context of a conversation', () => {
       expect(await seen((await open({ installationId: hers, userId: 'zoe' })).id)).toEqual([['installation'], [said('installation')], ['signed_out', 'by_zoe']]);
       expect(await seen((await open({ installationId: randomUUID(), userId: 'zoe' })).id)).toEqual([['user'], [user('claimed')], ['on_phone', 'by_zoe']]);
       expect(await seen((await open()).id)).toEqual([[], [], []]);
+
+      // An installation that says nothing of anybody is not warned of; one with the proven ID neither, where the ID alone is unknown.
+      const silent = randomUUID();
+      await track(app, [{ name: 'silent', installationId: silent }]);
+      expect((await seen((await open({ installationId: silent, userId: 'nobody' })).id))[0]).toEqual([]);
+      expect((await seen((await open({ installationId: silent }, { token: await s.token('max') })).id))[0]).toEqual([]);
+      // Max is unknown here, and what he writes from is Zoe's.
+      expect(await seen((await open({ installationId: phone }, { token: await s.token('max') })).id)).toEqual([['installation'], [said('installation')], ['on_phone']]);
+    });
+
+    it('keeps what the store has answered when only the older events hang, and the warning with it', async () => {
+      const app = await another('analytics', 'App');
+      const installationId = randomUUID();
+      await track(app, [{ name: 'latest', ago: 1_000, installationId, userId: 'zoe' }, { name: 'last_month', ago: 25 * 86_400_000, installationId }]);
+      const { id } = await open({ installationId });
+      const store = h.ctx.eventStore!;
+      const real = store.query.bind(store);
+      let asked = 0;
+      store.query = ((sql, params, settings, signal) => ((asked += 1) === 1 ? real(sql, params, settings, signal) : real('SELECT sum(sleepEachRow(0.5)) FROM numbers(60) SETTINGS max_block_size = 1', {}, settings, signal))) as typeof store.query;
+      try {
+        const from = performance.now();
+        expect(await usage(id)).toMatchObject({ claimed: ['installation'], databases: [{ answer: 'partial', profile: { installationId, userId: 'zoe' }, events: [{ name: 'latest' }], by: [said('installation')] }] });
+        expect(performance.now() - from).toBeLessThan(1_500);
+      } finally {
+        store.query = real;
+      }
+      expect((await usage(id)).databases[0]).toMatchObject({ answer: 'ok', events: [{ name: 'latest' }, { name: 'last_month' }] });
+    });
+
+    it('takes an event from before the message for one, though the clock of the device is 50 seconds ahead', async () => {
+      const app = await another('analytics', 'App');
+      const installationId = randomUUID();
+      await track(app, [{ name: 'ahead', ago: -50_000, installationId }]);
+      const { id } = await open({ installationId });
+      const names = async () => (await usage(id)).databases[0]!.events.map(({ name }) => name);
+      expect(await names()).toEqual(['ahead']);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      await track(app, [{ name: 'after_it', ago: -50_000, installationId }]);
+      expect(await names()).toEqual(['ahead']);
+    });
+
+    it('takes such an event for one on the other side of midnight too', async () => {
+      const app = await another('analytics', 'App');
+      const installationId = randomUUID();
+      await track(app, [{ name: 'ahead', installationId }]);
+      const { id } = await open({ installationId });
+      // The message was at 23:59:40 of the day before, and the event had arrived: what is stored is moved, not the clock.
+      const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Pacific/Auckland', dateStyle: 'short' }).format(new Date());
+      const midnight = (await h.ctx.db.execute<{ at: string }>(sql`select extract(epoch from ${today}::timestamp at time zone 'Pacific/Auckland') * 1000 as at`)).rows[0]!.at;
+      const [{ key }] = (await h.ctx.db.execute<{ key: number }>(sql`select key from analytics_databases where id = ${app}`)).rows as [{ key: number }];
+      const at = (ms: number) => new Date(Number(midnight) + ms).toISOString().replace('T', ' ').replace('Z', '');
+      await h.ctx.eventStore!.command(
+        `INSERT INTO events_ingest (database_key, local_day, effective_time, received_time, event_id, event_name_id, installation_id, installation_kind, user_id, platform)
+         SELECT database_key, {day:Date}, {effective:DateTime64(3, 'UTC')}, {received:DateTime64(3, 'UTC')}, generateUUIDv4(), event_name_id, installation_id, installation_kind, user_id, platform FROM events WHERE database_key = {key:UInt32} LIMIT 1`,
+        { key, day: today, effective: at(10_000), received: at(-40_000) },
+      );
+      await h.ctx.db.update(supportConversations).set({ lastPersonAt: new Date(Number(midnight) - 20_000) });
+      expect((await usage(id)).databases[0]!.events.map((event) => Date.parse(event.at) - Number(midnight))).toEqual([10_000]);
+    });
+
+    it('answers 20 members who open a panel at once, with two databases 50 ms away', async () => {
+      const apps = [await another('analytics', 'App'), await another('analytics', 'Site')];
+      const members = await Promise.all(Array.from({ length: 20 }, (_, n) => addMember(h, s, `member${n}`, 'viewer', 'project')));
+      const people = Array.from({ length: 20 }, () => randomUUID());
+      for (const app of apps) await track(app, people.flatMap((installationId) => Array.from({ length: 2 }, (_, n) => ({ name: `step_${n}`, ago: 1_000 * (n + 1), installationId }))));
+      const opened = await Promise.all(people.map((installationId) => open({ installationId })));
+      const store = h.ctx.eventStore!;
+      const real = store.query.bind(store);
+      let asked = 0;
+      store.query = (async (...args: Parameters<typeof real>) => {
+        asked += 1;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        return real(...args);
+      }) as typeof store.query;
+      try {
+        const database = { id: s.databaseId, projectId: s.projectId } as Parameters<typeof usagePart>[2];
+        const answers = (await Promise.all(members.map(({ principal }, n) => usagePart(h.ctx, principal, database, opened[n]!.id, { gone: new AbortController().signal })))).flatMap(({ databases }) => databases);
+        expect(answers.filter(({ answer }) => answer === 'unavailable')).toEqual([]);
+        expect(answers.map(({ profile, events }) => [profile?.installationId, events.length])).toEqual(people.flatMap((installationId) => [[installationId, 2], [installationId, 2]]));
+        expect(asked).toBeLessThanOrEqual(80);
+      } finally {
+        store.query = real;
+      }
     });
   });
 

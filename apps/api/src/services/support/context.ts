@@ -5,8 +5,7 @@ import type { AppContext } from '../../context.js';
 import { analyticsDatabases, configDatabases, crashReports, submissions, supportConversations, supportCrashLinks, supportParticipants, type AnalyticsDatabaseRow, type SupportConversationRow, type SupportDatabaseRow, type SupportParticipantRow } from '../../db/schema.js';
 import { ApiError, apiError } from '../../lib/errors.js';
 import { listAccessibleAnalyticsDatabaseIds, listAccessibleConfigDatabaseIds, type Principal } from '../access.js';
-import { localDay } from '../analytics-derive.js';
-import { knownProfile, profileEvents, type KnownProfile, type ProfileSubject } from '../analytics-profiles.js';
+import { knownProfile, olderEvents, type KnownEvent, type KnownProfile, type ProfileSubject } from '../analytics-profiles.js';
 import { BESIDE_SLOTS_MS, besideTheSlots } from '../analytics-query.js';
 import { previewActive, type PreviewedParameter } from '../config-preview.js';
 import { emailOfPerson } from '../email/contacts-read.js';
@@ -34,7 +33,6 @@ type Part<Name extends string, Item> = { part: Name; claimed: FoundBy['kind'][];
 export type Asked = { country?: string | undefined; gone: AbortSignal };
 
 const SHOWN = 20;
-const WEEK_MS = 7 * 86_400_000;
 const c = supportConversations;
 const p = supportParticipants;
 
@@ -161,35 +159,32 @@ export async function conversationsPart(ctx: AppContext, _principal: Principal, 
 
 // --- Usage, from the event store ------------------------------------------------------------------
 
-type UsageEvent = { name: string; at: string };
-type Usage = { id: string; name: string; answer: 'ok' | 'unavailable'; profile: KnownProfile | null; events: UsageEvent[]; by: LinkKind[] };
+/** `partial`: the profile and the events of the week they were last here, and no answer about the older ones. */
+type Usage = { id: string; name: string; answer: 'ok' | 'partial' | 'unavailable'; profile: KnownProfile | null; events: KnownEvent[]; by: LinkKind[] };
 
 /** The event store is down, slow or busy. Anything else is a defect, and is not told as an outage. */
 const NO_ANSWER: ReadonlySet<string> = new Set(['analytics_unavailable', 'analytics_busy', 'query_limit_exceeded']);
 
 /**
  * One analytics database: the first of the subjects that it knows, and what that one did last. It has a second for all of it.
- * When that is over, or the reader has gone, the connection is closed, on which ClickHouse cancels the statement.
+ * When that is over, or the reader has gone, the connection is closed, on which ClickHouse cancels the statement. What it had
+ * answered by then is kept.
  */
-async function usageIn(ctx: AppContext, principal: Principal, database: AnalyticsDatabaseRow, subjects: ProfileSubject[], before: Date | undefined, gone: AbortSignal): Promise<Usage> {
-  const { id, name } = database;
-  const nothing = { id, name, profile: null, events: [], by: [] };
+async function usageIn(ctx: AppContext, principal: Principal, database: AnalyticsDatabaseRow, subjects: ProfileSubject[], before: Date, gone: AbortSignal): Promise<Usage> {
   const signal = AbortSignal.any([AbortSignal.timeout(BESIDE_SLOTS_MS), gone]);
-  const run = besideTheSlots(id);
+  const run = besideTheSlots(database.id);
+  const usage: Usage = { id: database.id, name: database.name, answer: 'unavailable', profile: null, events: [], by: [] };
   try {
-    for (const subject of subjects) {
-      const profile = await knownProfile(ctx, database, principal, subject, signal, run);
-      if (!profile) continue;
-      const read = async (from?: string) => (await profileEvents(ctx, database, principal, subject, { from, before, limit: SHOWN }, signal, run)).events;
-      // Of the week they were last here, and of all that is kept only when that has too few: the store has a partition for each week.
-      const until = Math.min(before?.getTime() ?? Infinity, profile.lastSeen === null ? Infinity : Date.parse(profile.lastSeen), Date.now());
-      const latest = await read(localDay(until - WEEK_MS, database.timezone));
-      const events = latest.length === SHOWN ? latest : await read();
-      return { id, name, answer: 'ok', profile, events: events.map((event) => ({ name: event.name, at: event.time })), by: ['userId' in subject ? 'user' : 'installation'] };
+    const known = await knownProfile(ctx, database, principal, subjects, before, SHOWN, signal, run);
+    if (known) {
+      const { subject, profile, events, from } = known;
+      Object.assign(usage, { answer: 'partial', profile, events, by: ['userId' in subject ? 'user' : 'installation'] });
+      const missing = SHOWN - events.length;
+      if (missing > 0) usage.events = [...events, ...(await olderEvents(ctx, database, principal, subject, from, before, missing, signal, run))];
     }
-    return { ...nothing, answer: 'ok' };
+    return { ...usage, answer: 'ok' };
   } catch (error) {
-    if ((signal.aborted && error === signal.reason) || (error instanceof ApiError && NO_ANSWER.has(error.code))) return { ...nothing, answer: 'unavailable' };
+    if ((signal.aborted && error === signal.reason) || (error instanceof ApiError && NO_ANSWER.has(error.code))) return usage;
     throw error;
   }
 }
@@ -197,6 +192,9 @@ async function usageIn(ctx: AppContext, principal: Principal, database: Analytic
 /**
  * SU-101. A profile is of a user ID or of an installation, and each database shows one: what a proven and a claimed ID found is
  * never one list. That of the proven user ID; else that of the application they write from; else that of the ID they claim.
+ *
+ * It warns of an installation as the other parts do, and also when the profile it leads to has a user ID that is not proven here
+ * (ruling B-R7): that is on the screen already. The other parts do not ask the event store, which may not answer.
  */
 export async function usagePart(ctx: AppContext, principal: Principal, database: SupportDatabaseRow, conversationId: string, { gone }: Asked) {
   const requester = await requesterOf(ctx, database.id, conversationId);
@@ -211,11 +209,13 @@ export async function usagePart(ctx: AppContext, principal: Principal, database:
     .from(analyticsDatabases)
     .where(and(eq(analyticsDatabases.projectId, database.projectId), inArray(analyticsDatabases.id, ids)))
     .orderBy(asc(analyticsDatabases.name), asc(analyticsDatabases.id));
-  const [found, others] = await Promise.all([Promise.all(databases.map((one) => usageIn(ctx, principal, one, subjects, lastPersonAt ?? undefined, gone))), somebodyElses(ctx, principal, database, requester)]);
-  const by = (kind: LinkKind) => found.some((one) => one.by.includes(kind));
+  const [found, others] = await Promise.all([Promise.all(databases.map((one) => usageIn(ctx, principal, one, subjects, lastPersonAt ?? new Date(), gone))), somebodyElses(ctx, principal, database, requester)]);
+  const by = (kind: LinkKind) => found.filter((one) => one.by.includes(kind));
+  const proved = userIdVerified ? userId : null;
+  const another = by('installation').some(({ profile }) => profile!.userId !== null && profile!.userId !== proved);
   return {
     part: 'usage' as const,
-    claimed: [...(by('user') && !userIdVerified ? (['user'] as const) : []), ...(by('installation') && others.installationIds.length > 0 ? (['installation'] as const) : [])],
+    claimed: [...(by('user').length > 0 && !userIdVerified ? (['user'] as const) : []), ...(another || (by('installation').length > 0 && others.installationIds.length > 0) ? (['installation'] as const) : [])],
     databases: proven(requester, found),
   };
 }

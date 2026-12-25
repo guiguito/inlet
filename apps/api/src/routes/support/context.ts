@@ -84,7 +84,7 @@ const partSchema = z.discriminatedUnion('part', [
         z.object({
           id: z.string(),
           name: z.string(),
-          answer: z.enum(['ok', 'unavailable']).describe('`unavailable`: the event store did not answer within a second, or is busy. That there is no profile is said with `ok`.'),
+          answer: z.enum(['ok', 'partial', 'unavailable']).describe('`partial`: the older events were not read in time, and the rest is there. `unavailable`: the event store did not answer within a second, or is busy. That there is no profile is said with `ok`.'),
           profile: z
             .object({
               installationId: z.string().describe('Of a user ID: the installation seen last.'),

@@ -805,25 +805,28 @@ export async function runAnalyticsQuery<T>(
 
 /** The most a read beside the slots may take, in the event store too: a server that does not see the connection close stops by itself. */
 export const BESIDE_SLOTS_MS = 1_000;
-/** Of all readers together, so that a team going through its inbox cannot load the event store. */
-const besideSlots = new QuerySlots(() => 3);
+/**
+ * Of all readers together, so that a team going through its inbox cannot load the event store; and enough for twenty members who
+ * open two databases each at once, 50 ms away from it (DECISIONS 38.27).
+ */
+const besideSlots = new QuerySlots(() => 6);
+/** Fixed, and not the operator's, who sets those of a funnel. All six together take half of what one funnel may by default. */
+const BESIDE_SLOTS_SETTINGS: QuerySettings = { max_execution_time: BESIDE_SLOTS_MS / 1_000, max_memory_usage: String(64 * 1024 * 1024), max_threads: 1 };
 
 /**
  * Customer Support SU-101: runs as `runAnalyticsQuery` does, and takes none of its slots, which are the analytics pages'. While
  * those are all taken the store is busy, and this says so at once. Otherwise it waits for its own turn for as long as `signal` lets
- * it, one at a time for each reader and database, on one thread unless the operator says how many: asking the store for its own
- * number (`queryThreads`) would leave a question in a store that hangs, and the analytics pages waiting for its answer.
+ * it, one at a time for each reader and database. Its settings ask the store for nothing: the question of `queryThreads` would stay in
+ * a store that hangs, and the analytics pages wait for its answer.
  */
 export const besideTheSlots =
   (databaseId: string): typeof runAnalyticsQuery =>
   async (ctx, principal, kind, work, signal) => {
     const store = requireEventStore(ctx.eventStore);
-    const { limits } = ctx.env;
-    if (querySlots.inUse >= limits.analyticsQuerySlots) throw apiError('analytics_busy', 'Every analytics query slot is busy.');
-    const settings: QuerySettings = { max_execution_time: BESIDE_SLOTS_MS / 1_000, max_memory_usage: String(limits.analyticsQueryMemoryBytes), max_threads: limits.analyticsQueryThreads || 1 };
-    const bound: ReadStore = { query: (sql, params) => store.query(sql, params, settings, signal) };
+    if (querySlots.inUse >= ctx.env.limits.analyticsQuerySlots) throw apiError('analytics_busy', 'Every analytics query slot is busy.');
+    const bound: ReadStore = { query: (sql, params) => store.query(sql, params, BESIDE_SLOTS_SETTINGS, signal) };
     const caller = queryCaller(principal);
-    return besideSlots.run({ ...caller, id: `${caller.id}|${databaseId}` }, kind, () => work(bound, settings), signal);
+    return besideSlots.run({ ...caller, id: `${caller.id}|${databaseId}` }, kind, () => work(bound, BESIDE_SLOTS_SETTINGS), signal);
   };
 
 /** The in-memory state of the query layer, for the test harness and a simulated restart. */
