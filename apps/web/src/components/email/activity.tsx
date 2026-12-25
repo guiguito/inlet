@@ -176,6 +176,7 @@ function sentence({ kind, details: d }: ActivityEntry, subject?: string): string
     case 'sending_finished': return `${titled} is over: ${pluralize(n(d.accepted), 'message')} accepted${n(d.unknown) > 0 ? `, ${n(d.unknown).toLocaleString()} unknown` : ''}.`;
     case 'sending_failed': return `${titled} failed: no message was accepted.`;
     case 'sending_held': return `${titled} is held${HELD[t(d.reason)] ? `: ${HELD[t(d.reason)]}` : ''}.`;
+    case 'analytics_linked': return d.after ? 'What happens to messages is copied to an analytics database from now on.' : 'The link to the analytics database was taken away.';
     case 'variant_chosen': {
       const version = `Version ${t(d.winner).toUpperCase()}`;
       const of = subject ?? 'a sending';

@@ -106,6 +106,7 @@ describe('email databases', () => {
         keySending: false,
         keyLimits: { addressesPerDay: 10_000, criticalAddressesPerDay: 2_000, automaticPerHour: 100, automaticPerDay: 500 },
         keyLimitMaximums: { addressesPerDay: 1_000_000, criticalAddressesPerDay: 1_000_000, automaticPerHour: 100_000, automaticPerDay: 1_000_000 },
+        analyticsDatabaseId: null,
         hold: null,
         createdAt: expect.any(String),
         updatedAt: expect.any(String),
@@ -287,6 +288,8 @@ describe('email databases', () => {
         ['GET', `/v1/email-databases/${id}/activity`],
         ['GET', `/v1/email-databases/${id}/hold`],
         ['POST', `/v1/email-databases/${id}/hold/release`, { label: 'x' }],
+        ['GET', `/v1/email-databases/${id}/analytics-link`],
+        ['PUT', `/v1/email-databases/${id}/analytics-link`, { analyticsDatabaseId: null }],
         ['GET', `/v1/email-databases/${id}/deletion-impact`],
         ['DELETE', `/v1/email-databases/${id}`],
         ['GET', `/v1/email-databases/${id}/members`],
@@ -589,7 +592,7 @@ describe('email databases', () => {
       await h.ctx.db.insert(notificationDeliveries).values({ feedbackDatabaseId: id });
       // The seed covers the schema: a table a later piece adds is added to `fillEmailDatabase`.
       const full = await emailRowCounts(h.ctx.db);
-      const unfilled = Object.keys(full).filter((table) => full[table]! <= before[table]! && !['email_database_removals', 'email_pending_erasures'].includes(table));
+      const unfilled = Object.keys(full).filter((table) => full[table]! <= before[table]! && !['email_database_removals', 'email_pending_erasures', 'email_click_removals'].includes(table));
       expect(unfilled).toEqual([]);
       const [{ key } = { key: 0 }] = await h.ctx.db.select({ key: emailDatabases.key }).from(emailDatabases).where(eq(emailDatabases.id, id));
 

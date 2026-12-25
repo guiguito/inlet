@@ -31,6 +31,7 @@ import { findList } from './lists.js';
 import { assertConfirmations, wouldBeAsked } from './sending-to-many.js';
 import { personLeaves, subscribe, subscriptionChanged, takeBackOptOuts, takeOff, type SubscriptionState } from './subscriptions.js';
 import { requestConfirmation } from './subscriptions-confirmation.js';
+import { queueClickRemoval } from './analytics-link.js';
 import { followContact, forgetRecipient } from './states.js';
 import { addressHash, optOutsOf, putInForce, readAddress } from './suppressions.js';
 import { personOf } from './webhook-events.js';
@@ -179,6 +180,11 @@ export const upsertContact = (ctx: AppContext, database: EmailDatabaseRow, princ
 
 // --- Its changes ------------------------------------------------------------
 
+/** EM-251: under an ID they no longer have, the clicks copied to the linked analytics database would be found by no withdrawal. They go now. */
+const loseUserId = async (tx: Db, { emailDatabaseId, userId, trackingChoice }: EmailContactRow): Promise<void> => {
+  if (userId !== null && trackingChoice === 'granted') await queueClickRemoval(tx, emailDatabaseId, userId);
+};
+
 async function change(tx: Db, database: EmailDatabaseRow, before: EmailContactRow, next: NormalizedAddress | undefined, changes: Changes, by: WrittenBy, holder: EmailContactRow | undefined): Promise<WrittenContact> {
   let contact = before;
   const set: Partial<EmailContactRow> = {};
@@ -190,6 +196,7 @@ async function change(tx: Db, database: EmailDatabaseRow, before: EmailContactRo
       throw conflict('user_id_taken', 'userId', `That user ID belongs to the contact ${holder.id}. To take it from them, send \`moveUserId: true\`.`, [holder.id]);
     }
     await tx.update(emailContacts).set({ userId: null, updatedAt: new Date() }).where(eq(emailContacts.id, holder.id));
+    await loseUserId(tx, holder);
   }
   if (changes.attributes) {
     const attributes = await mergedAttributes(tx, database.id, contact.attributes, changes.attributes);
@@ -197,6 +204,8 @@ async function change(tx: Db, database: EmailDatabaseRow, before: EmailContactRo
   }
   // Capitals are no change of address, and EM-011 keeps them as last given for this contact.
   if (next && next.key === contact.addressNormalized && next.address !== contact.address) set.address = next.address;
+
+  if (set.userId !== undefined) await loseUserId(tx, before);
 
   let changed = Object.keys(set).length > 0;
   if (changed) [contact] = (await tx.update(emailContacts).set({ ...set, updatedAt: new Date() }).where(eq(emailContacts.id, contact.id)).returning()) as [EmailContactRow];

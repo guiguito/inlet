@@ -189,6 +189,7 @@ describe('Release 10 acceptance', () => {
       ['---a', 'PATCH /', { keySending: true }, { as: 'key sending on' }], ['-k-a', 'PATCH /', { keySending: false }, { as: 'key sending off' }], ['---a', 'PATCH /', { keyLimits: { addressesPerDay: 20_000 } }, { as: 'a ceiling raised' }],
       ['-k-a', 'DELETE /', undefined, { path: async () => ({ databaseId: (await make('POST', `/v1/projects/${projectId}/email-databases`, { name: 'Throwaway' })).id }) }],
       ['vkca', 'GET /activity'], ['-k-a', 'GET /deletion-impact'], ['vkca', 'GET /hold'], ['---a', 'POST /hold/release', { label: 'x' }, { ok: [409] }],
+      ['vkca', 'GET /analytics-link'], ['---a', 'PUT /analytics-link', { analyticsDatabaseId: null }],
       ['vkca', 'GET /members'], ['-k-a', 'PUT /members/{userId}', { role: 'viewer' }, { path: async () => ({ userId: targetId }) }], ['-k-a', 'DELETE /members/{userId}', undefined, { path: async () => ({ userId: (await make('PUT', `/members/${targetId}`, { role: 'viewer' })) && targetId }) }],
       ['-k-a', 'GET /invitations'], ['-k-a', 'POST /invitations', { role: 'viewer' }], ['-k-a', 'POST /invitations/{invitationId}/revoke', undefined, { path: async () => ({ invitationId: (await make('POST', '/invitations', { role: 'viewer' })).id }) }],
       ['-kca', 'GET /slack-notifications'], ['-kca', 'PATCH /slack-notifications', { channel: '#mail' }], ['-kca', 'POST /slack-notifications/test'],
@@ -475,7 +476,7 @@ describe('Release 10 acceptance', () => {
     'GET /connections/{connectionId}': 'list_email_connections holds each whole.',
     'GET /senders/{senderId}': 'list_email_senders holds each whole.',
     'GET /warmups/{warmupId}': 'get_email_deliverability holds each whole.',
-    ...Object.fromEntries(['POST /events', 'GET /event-names', 'GET /campaigns', 'POST /campaigns', 'GET /campaigns/{campaignId}', 'PATCH /campaigns/{campaignId}', 'DELETE /campaigns/{campaignId}', 'POST /campaigns/{campaignId}/audience', 'POST /campaigns/{campaignId}/duplicate', 'POST /campaigns/{campaignId}/archive',
+    ...Object.fromEntries(['GET /analytics-link', 'POST /events', 'GET /event-names', 'GET /campaigns', 'POST /campaigns', 'GET /campaigns/{campaignId}', 'PATCH /campaigns/{campaignId}', 'DELETE /campaigns/{campaignId}', 'POST /campaigns/{campaignId}/audience', 'POST /campaigns/{campaignId}/duplicate', 'POST /campaigns/{campaignId}/archive',
       'POST /sendings/{sendingId}/preflight', 'POST /sendings/{sendingId}/test', 'POST /sendings/{sendingId}/send', 'PUT /sendings/{sendingId}/schedule', 'DELETE /sendings/{sendingId}/schedule', 'POST /sendings/{sendingId}/update-scheduled',
       'POST /sendings/{sendingId}/confirm', 'POST /sendings/{sendingId}/pause', 'POST /sendings/{sendingId}/resume', 'POST /sendings/{sendingId}/release', 'POST /sendings/{sendingId}/hold', 'POST /sendings/{sendingId}/choose-variant', 'POST /sendings/{sendingId}/follow-up', 'POST /sendings/{sendingId}/retry-failures', 'POST /sendings/{sendingId}/stop'].map((route) => [route, 'Task 16'])),
   };

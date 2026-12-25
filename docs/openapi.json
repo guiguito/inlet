@@ -41789,6 +41789,13 @@
                         "additionalProperties": false,
                         "description": "FD-032: the most an Admin may set on this deployment."
                       },
+                      "analyticsDatabaseId": {
+                        "description": "EM-106: the analytics database it is linked to. See GET …/analytics-link.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
                       "hold": {
                         "anyOf": [
                           {
@@ -41843,6 +41850,7 @@
                       "keySending",
                       "keyLimits",
                       "keyLimitMaximums",
+                      "analyticsDatabaseId",
                       "hold",
                       "createdAt",
                       "updatedAt"
@@ -42202,6 +42210,13 @@
                       "additionalProperties": false,
                       "description": "FD-032: the most an Admin may set on this deployment."
                     },
+                    "analyticsDatabaseId": {
+                      "description": "EM-106: the analytics database it is linked to. See GET …/analytics-link.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
                     "hold": {
                       "anyOf": [
                         {
@@ -42256,6 +42271,7 @@
                     "keySending",
                     "keyLimits",
                     "keyLimitMaximums",
+                    "analyticsDatabaseId",
                     "hold",
                     "createdAt",
                     "updatedAt"
@@ -42594,6 +42610,13 @@
                       "additionalProperties": false,
                       "description": "FD-032: the most an Admin may set on this deployment."
                     },
+                    "analyticsDatabaseId": {
+                      "description": "EM-106: the analytics database it is linked to. See GET …/analytics-link.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
                     "hold": {
                       "anyOf": [
                         {
@@ -42648,6 +42671,7 @@
                     "keySending",
                     "keyLimits",
                     "keyLimitMaximums",
+                    "analyticsDatabaseId",
                     "hold",
                     "createdAt",
                     "updatedAt"
@@ -43110,6 +43134,13 @@
                       "additionalProperties": false,
                       "description": "FD-032: the most an Admin may set on this deployment."
                     },
+                    "analyticsDatabaseId": {
+                      "description": "EM-106: the analytics database it is linked to. See GET …/analytics-link.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
                     "hold": {
                       "anyOf": [
                         {
@@ -43164,6 +43195,7 @@
                     "keySending",
                     "keyLimits",
                     "keyLimitMaximums",
+                    "analyticsDatabaseId",
                     "hold",
                     "createdAt",
                     "updatedAt"
@@ -43286,6 +43318,357 @@
             }
           },
           "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/email-databases/{databaseId}/analytics-link": {
+      "get": {
+        "summary": "Read the link to an analytics database",
+        "tags": [
+          "Email databases"
+        ],
+        "description": "EM-106. Viewer or above. Which analytics database what happens to the messages is copied to, how far the copy is, and what was refused there.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "path",
+            "name": "databaseId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "linked": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "analyticsDatabaseId": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "description": "Null when the caller may not open it.",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "since": {
+                              "description": "Events recorded from then on are copied, and none before.",
+                              "type": "string",
+                              "format": "date-time"
+                            },
+                            "waiting": {
+                              "type": "object",
+                              "properties": {
+                                "events": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "since": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "format": "date-time"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "events",
+                                "since"
+                              ],
+                              "additionalProperties": false,
+                              "description": "Not copied yet. They wait while the event store is away, and nothing else does. A click rests fifteen seconds, in case a machine made it."
+                            },
+                            "refused": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "code": {
+                                    "type": "string",
+                                    "description": "`event_too_old`: older than that database accepts, when an outage ended. `event_name_limit`: it has no room for another event name. `event_blocked`: somebody blocked the name there. Otherwise as in the answer of analytics ingest."
+                                  },
+                                  "events": {
+                                    "type": "integer",
+                                    "minimum": -9007199254740991,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "lastAt": {
+                                    "type": "string",
+                                    "format": "date-time"
+                                  }
+                                },
+                                "required": [
+                                  "code",
+                                  "events",
+                                  "lastAt"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "description": "Refused for good since it was linked."
+                            }
+                          },
+                          "required": [
+                            "analyticsDatabaseId",
+                            "name",
+                            "since",
+                            "waiting",
+                            "refused"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "linked"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Link an analytics database, or take the link away",
+        "tags": [
+          "Email databases"
+        ],
+        "description": "EM-106. A signed-in Admin of this email database and of the analytics database, which is of the same project; never a key. From then on, each message accepted, delivered, clicked, bounced, complained of or unsubscribed from, of a contact with a user ID, is also a background event of that user there: `email_sent`, `email_delivered`, `email_clicked`, `email_bounced`, `email_complained`, `email_unsubscribed`, of the category `email`. Those names are then refused from any other source. Clicks only of people who agreed to individual tracking, never openings, and nothing from before the link. Changing it or taking it away (null) deletes the clicks that were copied, and ends the goals on events of that database: their figures stay as they are.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "analyticsDatabaseId": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 64
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "analyticsDatabaseId"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "path",
+            "name": "databaseId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "linked": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "analyticsDatabaseId": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "description": "Null when the caller may not open it.",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "since": {
+                              "description": "Events recorded from then on are copied, and none before.",
+                              "type": "string",
+                              "format": "date-time"
+                            },
+                            "waiting": {
+                              "type": "object",
+                              "properties": {
+                                "events": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "since": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "format": "date-time"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "events",
+                                "since"
+                              ],
+                              "additionalProperties": false,
+                              "description": "Not copied yet. They wait while the event store is away, and nothing else does. A click rests fifteen seconds, in case a machine made it."
+                            },
+                            "refused": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "code": {
+                                    "type": "string",
+                                    "description": "`event_too_old`: older than that database accepts, when an outage ended. `event_name_limit`: it has no room for another event name. `event_blocked`: somebody blocked the name there. Otherwise as in the answer of analytics ingest."
+                                  },
+                                  "events": {
+                                    "type": "integer",
+                                    "minimum": -9007199254740991,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "lastAt": {
+                                    "type": "string",
+                                    "format": "date-time"
+                                  }
+                                },
+                                "required": [
+                                  "code",
+                                  "events",
+                                  "lastAt"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "description": "Refused for good since it was linked."
+                            }
+                          },
+                          "required": [
+                            "analyticsDatabaseId",
+                            "name",
+                            "since",
+                            "waiting",
+                            "refused"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "linked"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
             "description": "Default Response",
             "content": {
               "application/json": {
@@ -43942,7 +44325,8 @@
                               "sending_held",
                               "sending_retried",
                               "wave_released",
-                              "variant_chosen"
+                              "variant_chosen",
+                              "analytics_linked"
                             ]
                           },
                           "actor": {

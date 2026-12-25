@@ -4,6 +4,7 @@ import { desc, eq } from 'drizzle-orm';
 import type { AppContext } from '../../context.js';
 import { emailDatabases, emailTrackingModeEnum, type EmailDatabaseRow } from '../../db/schema.js';
 import { listAccessibleEmailDatabaseIds, requireEmailDatabase, requireProject } from '../../services/access.js';
+import { linkAnalytics, readAnalyticsLink } from '../../services/email/analytics-link.js';
 import { EMAIL_ACTIVITY_KINDS, listEmailActivity } from '../../services/email/activity.js';
 import {
   changesEmailSettings,
@@ -56,6 +57,7 @@ export const emailDatabaseSchema = z.object({
   keySending: z.boolean().describe('EM-150: whether an API key, and so MCP, may cause mail to many people.'),
   keyLimits: keyLimitsSchema.describe('In force: the database’s own, or the deployment’s default.'),
   keyLimitMaximums: keyLimitsSchema.describe('FD-032: the most an Admin may set on this deployment.'),
+  analyticsDatabaseId: z.string().nullable().describe('EM-106: the analytics database it is linked to. See GET …/analytics-link.'),
   hold: z.object({ label: z.string(), since: z.date().nullable() }).nullable().describe('Section 11: this email database was restored from a backup, and sends nothing until a signed-in Admin releases it. See GET …/hold. Null otherwise.'),
   createdAt: z.date(),
   updatedAt: z.date(),
@@ -79,6 +81,18 @@ const holdSchema = z.object({
   suppressionLists: z.array(z.object({ connectionId: z.string(), name: z.string(), state: z.enum(['reading', 'read', 'failed']), readAt: time, problem: z.string().nullable() })).describe('The provider’s list of each real connection, read again since the hold began. The release waits for those that are `reading`.'),
   canRelease: z.boolean(),
   notice: z.string().nullable(),
+});
+
+const analyticsLinkSchema = z.object({
+  linked: z
+    .object({
+      analyticsDatabaseId: z.string(),
+      name: z.string().nullable().describe('Null when the caller may not open it.'),
+      since: z.date().describe('Events recorded from then on are copied, and none before.'),
+      waiting: z.object({ events: z.int(), since: time }).describe('Not copied yet. They wait while the event store is away, and nothing else does. A click rests fifteen seconds, in case a machine made it.'),
+      refused: z.array(z.object({ code: z.string().describe('`event_too_old`: older than that database accepts, when an outage ended. `event_name_limit`: it has no room for another event name. `event_blocked`: somebody blocked the name there. Otherwise as in the answer of analytics ingest.'), events: z.int(), lastAt: z.date() })).describe('Refused for good since it was linked.'),
+    })
+    .nullable(),
 });
 
 const createBodySchema = createDatabaseBodySchema.extend({
@@ -158,6 +172,7 @@ export function emailDatabaseRoutes(ctx: AppContext): FastifyPluginAsyncZod {
       keySending: row.keySending,
       keyLimits: effectiveEmailKeyLimits(row, ctx.env.limits),
       keyLimitMaximums: emailKeyLimitMaximums(ctx.env.limits),
+      analyticsDatabaseId: row.analyticsDatabaseId,
       hold: isHeld(ctx, row) ? { label: ctx.env.INLET_EMAIL_HOLD, since: row.holdSince } : null,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
@@ -238,6 +253,44 @@ export function emailDatabaseRoutes(ctx: AppContext): FastifyPluginAsyncZod {
         const principal = await requireManagementPrincipal(ctx, request);
         const { database } = await requireEmailDatabase(ctx.db, principal, request.params.databaseId, changesEmailSettings(request.body) ? 'admin' : 'creator');
         return present(await updateEmailDatabase(ctx, database.id, principal, request.body));
+      },
+    );
+
+    app.get(
+      '/email-databases/:databaseId/analytics-link',
+      {
+        schema: {
+          tags: ['Email databases'],
+          summary: 'Read the link to an analytics database',
+          description: 'EM-106. Viewer or above. Which analytics database what happens to the messages is copied to, how far the copy is, and what was refused there.',
+          params: databaseIdParam,
+          response: { 200: analyticsLinkSchema, ...errorsFor(401, 403, 404) },
+        },
+      },
+      async (request) => {
+        const principal = await requireManagementPrincipal(ctx, request);
+        const { database } = await requireEmailDatabase(ctx.db, principal, request.params.databaseId, 'viewer');
+        return readAnalyticsLink(ctx, principal, database);
+      },
+    );
+
+    app.put(
+      '/email-databases/:databaseId/analytics-link',
+      {
+        schema: {
+          tags: ['Email databases'],
+          summary: 'Link an analytics database, or take the link away',
+          description:
+            'EM-106. A signed-in Admin of this email database and of the analytics database, which is of the same project; never a key. From then on, each message accepted, delivered, clicked, bounced, complained of or unsubscribed from, of a contact with a user ID, is also a background event of that user there: `email_sent`, `email_delivered`, `email_clicked`, `email_bounced`, `email_complained`, `email_unsubscribed`, of the category `email`. Those names are then refused from any other source. Clicks only of people who agreed to individual tracking, never openings, and nothing from before the link. Changing it or taking it away (null) deletes the clicks that were copied, and ends the goals on events of that database: their figures stay as they are.',
+          params: databaseIdParam,
+          body: z.strictObject({ analyticsDatabaseId: z.string().max(64).nullable() }),
+          response: { 200: analyticsLinkSchema, ...errorsFor(400, 401, 403, 404) },
+        },
+      },
+      async (request) => {
+        const principal = await requireManagementPrincipal(ctx, request);
+        const { database } = await requireEmailDatabase(ctx.db, principal, request.params.databaseId, 'admin');
+        return readAnalyticsLink(ctx, principal, await linkAnalytics(ctx, database, principal, request.body.analyticsDatabaseId));
       },
     );
 

@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { waitingSql as waitingForAnalyticsSql } from '../../src/services/email/analytics-link.js';
 import { sql, type SQL } from 'drizzle-orm';
 import type { Db } from '../../src/db/index.js';
 import { overCapSql } from '../../src/services/email/cap.js';
@@ -73,7 +74,7 @@ const READS: [string, string, SQL][] = [
   ['the goals a contact reached (EM-064)', 'email_messages_goal_idx', sql`select 1 from email_messages where contact_id = 'ctc_1' and goal_reached_at is not null and goal_reached_at >= now() order by goal_reached_at limit 1`],
   ['the events of a contact (EM-631)', 'email_custom_events_contact_idx', sql`select id from email_custom_events where contact_id = 'ctc_1' order by occurred_at desc limit 50`],
   ['custom events past their months (EM-631)', 'email_custom_events_recorded_idx', sql`select id from email_custom_events where email_database_id = ${D} and recorded_at < now() order by recorded_at limit 5000`],
-  ['events to copy to the linked database (EM-106)', 'email_message_events_default_recorded_at_idx1', sql`select id from email_message_events where copied_to_analytics = false order by recorded_at limit 500`],
+  ['events to copy to the linked database (EM-106)', 'email_message_events_default_email_database_id_recorded_at_idx', waitingForAnalyticsSql(D, new Date(0))],
   ['events to copy (EM-107)', 'email_message_events_default_recorded_at_idx', sql`select id from email_message_events where not copied_to_event_store order by recorded_at limit 1000`],
 ];
 

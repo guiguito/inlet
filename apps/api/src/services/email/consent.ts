@@ -4,6 +4,7 @@ import { emailConsentRecords, emailContacts, type EmailContactRow } from '../../
 import { apiError } from '../../lib/errors.js';
 import type { Principal } from '../access.js';
 import { actorOf } from '../config-databases.js';
+import { queueClickRemoval } from './analytics-link.js';
 import { forgetTracking } from './states.js';
 import { forgetUntoldClicks } from './webhook-events.js';
 
@@ -54,10 +55,11 @@ export async function chooseTracking(tx: Db, contact: EmailContactRow, choice: '
 
 /**
  * EM-251: what a withdrawal deletes, in its transaction: the individual opens and clicks of the contact's messages
- * and their events, and the news of a click that no webhook has taken yet. Their copies in the event store go with a record that the worker of the copy reads.
+ * and their events, and the news of a click that no webhook has taken yet. Their copies in the event store and in the linked analytics database go with records that the workers of the copies read.
  */
 async function forgetIndividualTracking(tx: Db, contact: EmailContactRow): Promise<void> {
   await forgetTracking(tx, contact.id);
   await forgetUntoldClicks(tx, contact);
+  if (contact.userId !== null) await queueClickRemoval(tx, contact.emailDatabaseId, contact.userId);
   await tx.execute(sql`insert into email_pending_erasures (email_database_key, kind, subject, created_at) select key, 'withdrawal', ${contact.id}, clock_timestamp() from email_databases where id = ${contact.emailDatabaseId}`);
 }

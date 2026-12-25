@@ -1,4 +1,5 @@
 import type { AppContext } from '../../context.js';
+import { AnalyticsCopy, removeCopiedClicks } from './analytics-link.js';
 import { checkDueConnections } from './connections.js';
 import { startDelivery } from './delivery.js';
 import { checkDueDomains } from './domains.js';
@@ -32,6 +33,7 @@ type Pass = { name: string; intervalMs: number; run: (ctx: AppContext, stopping:
 
 const HOUR = 60 * 60_000;
 const COPY = 'copy to the event store';
+const ANALYTICS = 'copy to the linked analytics databases';
 
 const passes: Pass[] = [
   { name: 'event partitions', intervalMs: 24 * HOUR, run: (ctx) => ensureEventPartitions(ctx.db, new Date()) },
@@ -54,6 +56,7 @@ const passes: Pass[] = [
   { name: 'guard on the transactional stream', intervalMs: 30_000, run: watchTransactional },
   { name: 'days of warm-up plans', intervalMs: 60_000, run: rollWarmups },
   { name: 'goals whose time is over', intervalMs: 5 * 60_000, run: freezeGoals },
+  { name: 'copied clicks to delete', intervalMs: 5 * 60_000, run: (ctx) => removeCopiedClicks(ctx) },
   { name: 'log of outbound webhooks', intervalMs: 60_000, run: forgetOldDeliveries },
 ];
 
@@ -76,8 +79,9 @@ export function startEmailWorker(ctx: AppContext): () => Promise<void> {
   };
   const pulls = new EventPulls(ctx);
   const copy = new EventStoreCopy(ctx);
+  const analytics = new AnalyticsCopy(ctx);
   const sendings = startSendings(ctx);
-  const every: Pass[] = [...passes, { name: 'issues and campaigns', intervalMs: 1_000, run: () => sendings.tick() }, { name: 'events to pull', intervalMs: 1_000, run: () => pulls.tick() }, { name: COPY, intervalMs: 2_000, run: (_, over) => copy.tick(over) }];
+  const every: Pass[] = [...passes, { name: 'issues and campaigns', intervalMs: 1_000, run: () => sendings.tick() }, { name: 'events to pull', intervalMs: 1_000, run: () => pulls.tick() }, { name: COPY, intervalMs: 2_000, run: (_, over) => copy.tick(over) }, { name: ANALYTICS, intervalMs: 2_000, run: (_, over) => analytics.tick(over) }];
   const timers = every.map((pass) => {
     tick(pass);
     const timer = setInterval(() => tick(pass), pass.intervalMs);
@@ -94,11 +98,11 @@ export function startEmailWorker(ctx: AppContext): () => Promise<void> {
     // The queue first: what it was sending is answered and written before the rest ends.
     await stopDelivery();
     await Promise.all([sendingsAtRest, pulls.stop(), stopWebhooks()]);
-    const copying = running.get(COPY);
-    await Promise.all([...running.values()].filter((run) => run !== copying));
+    const copying = [running.get(COPY), running.get(ANALYTICS)];
+    await Promise.all([...running.values()].filter((run) => !copying.includes(run)));
     // After the last request was answered (EM-254).
     await flushTracking(ctx).catch((error: unknown) => ctx.log.error({ err: error }, 'the last opens and clicks could not be written'));
     // Last: an event store that hangs keeps its answer for thirty seconds, which is all the time Docker gives, and nothing else may be lost to it (EM-107).
-    await copying;
+    await Promise.all(copying);
   };
 }

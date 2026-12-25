@@ -18,6 +18,7 @@ export async function fillEmailDatabase(db: Db, id: string, suffix = 'a') {
     sql`insert into email_custom_events (email_database_id, event_id, contact_id, name, occurred_at) values (${id}, 'order-1', ${filled.contactId}, 'order_placed', now())`,
     sql`insert into email_event_names (email_database_id, name) values (${id}, 'order_placed')`,
     sql`insert into email_page_counters (newsletter_id, language, placement, day, views) values (${at('nwl')}, 'en', 'page', current_date, 1)`,
+    sql`insert into email_analytics_refusals (email_database_id, code, events, last_at) values (${id}, 'event_too_old', 1, now())`,
   ];
   for (const statement of statements) await db.execute(statement);
   return filled;

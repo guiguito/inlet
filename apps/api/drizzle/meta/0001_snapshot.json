@@ -1,5 +1,5 @@
 {
-  "id": "4e5b8208-017a-4c80-ad29-baf8411d84bd",
+  "id": "3d19d64c-f7da-41c1-88d3-723fae41fc23",
   "prevId": "3dd5663b-6722-48ce-afb8-73b20e2d8a05",
   "version": "7",
   "dialect": "postgresql",
@@ -5672,6 +5672,65 @@
       },
       "isRLSEnabled": false
     },
+    "public.email_analytics_refusals": {
+      "name": "email_analytics_refusals",
+      "schema": "",
+      "columns": {
+        "email_database_id": {
+          "name": "email_database_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "code": {
+          "name": "code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "events": {
+          "name": "events",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "last_at": {
+          "name": "last_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "email_analytics_refusals_email_database_id_email_databases_id_fk": {
+          "name": "email_analytics_refusals_email_database_id_email_databases_id_fk",
+          "tableFrom": "email_analytics_refusals",
+          "tableTo": "email_databases",
+          "columnsFrom": [
+            "email_database_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "email_analytics_refusals_email_database_id_code_pk": {
+          "name": "email_analytics_refusals_email_database_id_code_pk",
+          "columns": [
+            "email_database_id",
+            "code"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.email_attachments": {
       "name": "email_attachments",
       "schema": "",
@@ -5919,6 +5978,13 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
+        },
+        "known_by_user_id": {
+          "name": "known_by_user_id",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         }
       },
       "indexes": {
@@ -6182,6 +6248,83 @@
           "onUpdate": "no action"
         }
       },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.email_click_removals": {
+      "name": "email_click_removals",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "integer",
+          "primaryKey": true,
+          "notNull": true,
+          "identity": {
+            "type": "byDefault",
+            "name": "email_click_removals_id_seq",
+            "schema": "public",
+            "increment": "1",
+            "startWith": "1",
+            "minValue": "1",
+            "maxValue": "2147483647",
+            "cache": "1",
+            "cycle": false
+          }
+        },
+        "email_database_id": {
+          "name": "email_database_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "analytics_database_key": {
+          "name": "analytics_database_key",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "installation_id": {
+          "name": "installation_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "begun_at": {
+          "name": "begun_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "email_click_removals_created_idx": {
+          "name": "email_click_removals_created_idx",
+          "columns": [
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
@@ -9921,6 +10064,12 @@
           "name": "email_message_events_analytics_idx",
           "columns": [
             {
+              "expression": "email_database_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
               "expression": "recorded_at",
               "isExpression": false,
               "asc": true,
@@ -12452,6 +12601,12 @@
         "goal_figures": {
           "name": "goal_figures",
           "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "goal_refreshed_at": {
+          "name": "goal_refreshed_at",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
         },

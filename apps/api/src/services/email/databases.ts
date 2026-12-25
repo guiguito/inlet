@@ -20,6 +20,7 @@ import { apiError, errors } from '../../lib/errors.js';
 import type { Principal } from '../access.js';
 import { actorOf } from '../config-databases.js';
 import { deleteNotificationRows } from '../projects.js';
+import { queueClickRemoval } from './analytics-link.js';
 import { recordEmailActivity } from './activity.js';
 import { capOf, nightOf } from './cap.js';
 import { longestOpenGoal } from './goals.js';
@@ -367,6 +368,8 @@ export async function deleteEmailDatabase(ctx: AppContext, databaseId: string): 
     await recordEmailRemoval(tx, ids);
     await assertNoEmailSendingInProgress(tx, ids);
     await deleteNotificationRows(tx, ids);
+    // EM-106: with the link. Nobody could withdraw here any more.
+    await queueClickRemoval(tx, databaseId, null);
     const deleted = await tx.delete(emailDatabases).where(eq(emailDatabases.id, databaseId)).returning({ id: emailDatabases.id });
     if (!deleted[0]) throw apiError('email_database_not_found', 'That email database does not exist.');
   });

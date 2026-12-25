@@ -1,7 +1,8 @@
-import { asc, eq, getTableColumns, inArray, sql, type SQL } from 'drizzle-orm';
+import { and, asc, eq, getTableColumns, inArray, isNotNull, sql, type SQL } from 'drizzle-orm';
 import { sanitizeText } from '@inlet/shared';
 import type { Db } from '../../db/index.js';
-import { emailConfirmationsSent, emailMessageEvents, emailMessages, emailRecipients, type EmailMessageRow } from '../../db/schema.js';
+import { emailConfirmationsSent, emailDatabases, emailMessageEvents, emailMessages, emailRecipients, type EmailMessageRow } from '../../db/schema.js';
+import { COPIED_TYPES } from './analytics-link.js';
 import { moveCounters, REFUSED_BY_LIST, type Tally } from './counters.js';
 import { goalsSinceAcceptance, holdEndingGoals } from './goals.js';
 import type { Outcome, ProviderEvent } from './providers/contract.js';
@@ -414,9 +415,13 @@ export const addsOutcome = (patch: MessagePatch | null): boolean =>
 
 export type MessageEvent = Pick<typeof emailMessageEvents.$inferInsert, 'emailDatabaseId' | 'messageId' | 'type' | 'occurredAt' | 'bounceClass' | 'diagnostic' | 'providerEventId' | 'contentVersionId' | 'linkId' | 'language' | 'variant' | 'machine' | 'count' | 'onTestConnection'>;
 
-/** The history of messages (hub 9.1). Each is copied to the event store from here (EM-107). */
+/** The history of messages (hub 9.1). Each is copied to the event store from here (EM-107), and to the linked analytics database those it is told of (EM-106). */
 export async function recordMessageEvents(tx: Db, events: readonly MessageEvent[]): Promise<void> {
-  if (events.length > 0) await tx.insert(emailMessageEvents).values([...events]);
+  if (events.length === 0) return;
+  const told = events.filter(({ messageId, type, machine }) => messageId && type in COPIED_TYPES && !machine);
+  const linked = new Set(told.length === 0 ? [] : (await tx.select({ id: emailDatabases.id }).from(emailDatabases).where(and(inArray(emailDatabases.id, [...new Set(told.map(({ emailDatabaseId }) => emailDatabaseId))]), isNotNull(emailDatabases.analyticsDatabaseId)))).map(({ id: one }) => one));
+  const waits = new Set(told.filter(({ emailDatabaseId }) => linked.has(emailDatabaseId)));
+  await tx.insert(emailMessageEvents).values(events.map((event) => ({ ...event, copiedToAnalytics: waits.has(event) ? false : null })));
 }
 
 // --- People ------------------------------------------------------------------

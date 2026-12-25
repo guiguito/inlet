@@ -256,6 +256,38 @@ export const emailPendingErasures = pgTable(
   (table) => [index('email_pending_erasures_open_idx').on(table.databaseKey).where(sql`${table.deletedAt} is null`)],
 );
 
+/**
+ * EM-106, EM-251: `email_clicked` events to delete from an analytics database, in one batch a day. No foreign key: they outlive the link, the email
+ * database and the contact. The person is their server installation there (UX Analytics AN-017), so that no user ID is kept.
+ */
+export const emailClickRemovals = pgTable(
+  'email_click_removals',
+  {
+    id: integer('id').primaryKey().generatedByDefaultAsIdentity(),
+    emailDatabaseId: text('email_database_id').notNull(),
+    analyticsDatabaseKey: integer('analytics_database_key').notNull(),
+    /** Null: of everybody, when the link is changed or removed. */
+    installationId: uuid('installation_id'),
+    /** Clicks until this moment: a person may agree to tracking again. */
+    createdAt,
+    /** The batch it is in. */
+    begunAt: time('begun_at'),
+  },
+  (table) => [index('email_click_removals_created_idx').on(table.createdAt)],
+);
+
+/** EM-106: the events that the linked analytics database refused for good, by why, since it was linked. */
+export const emailAnalyticsRefusals = pgTable(
+  'email_analytics_refusals',
+  {
+    emailDatabaseId: databaseId(),
+    code: text('code').notNull(),
+    events: integer('events').notNull(),
+    lastAt: time('last_at').notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.emailDatabaseId, table.code] })],
+);
+
 // --- People -----------------------------------------------------------------
 
 /** EM-010 to EM-016, EM-023, EM-040, EM-251. */
@@ -1266,7 +1298,7 @@ export const emailMessageEvents = pgTable(
     primaryKey({ columns: [table.emailDatabaseId, table.recordedAt, table.id] }),
     index('email_message_events_message_idx').on(table.messageId).where(sql`${table.messageId} is not null`),
     index('email_message_events_copy_idx').on(table.recordedAt).where(sql`not ${table.copiedToEventStore}`),
-    index('email_message_events_analytics_idx').on(table.recordedAt).where(sql`${table.copiedToAnalytics} = false`),
+    index('email_message_events_analytics_idx').on(table.emailDatabaseId, table.recordedAt).where(sql`${table.copiedToAnalytics} = false`),
   ],
 );
 
@@ -1555,6 +1587,8 @@ export const emailSendings = pgTable(
     // --- The goal (EM-624 to EM-627): when it stops being read, and its figures from then on ---
     goalUntil: time('goal_until'),
     goalFigures: jsonb('goal_figures').$type<Record<string, unknown>>(),
+    /** EM-627: when the last whole reading of a goal on a product event began. */
+    goalRefreshedAt: time('goal_refreshed_at'),
     /** EM-218: the sending it follows, and whom of it. */
     followsId: text('follows_id'),
     followsWhat: text('follows_what').$type<'capped' | 'joined_since' | 'not_released' | 'not_received'>(),
@@ -1625,6 +1659,8 @@ export const emailAudience = pgTable(
     /** EM-626: the release of the wave their place falls in, held out or not. */
     startedAt: time('started_at'),
     goalReachedAt: time('goal_reached_at'),
+    /** EM-627: whether they had a user ID when their time began. Decided then, held out or not, since an account opened after the message may be its effect. */
+    knownByUserId: boolean('known_by_user_id').notNull().default(false),
   },
   (table) => [
     primaryKey({ columns: [table.sendingId, table.contactId] }),
