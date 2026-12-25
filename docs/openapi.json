@@ -90235,7 +90235,7 @@
                     },
                     "updateAvailable": {
                       "type": "boolean",
-                      "description": "EM-453: the brand, the sender or the layout changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
+                      "description": "EM-453: the brand, the sender, the layout or the name of the list changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
                     },
                     "followUps": {
                       "type": "integer",
@@ -92040,7 +92040,7 @@
                     },
                     "updateAvailable": {
                       "type": "boolean",
-                      "description": "EM-453: the brand, the sender or the layout changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
+                      "description": "EM-453: the brand, the sender, the layout or the name of the list changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
                     },
                     "followUps": {
                       "type": "integer",
@@ -96791,7 +96791,7 @@
                     },
                     "updateAvailable": {
                       "type": "boolean",
-                      "description": "EM-453: the brand, the sender or the layout changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
+                      "description": "EM-453: the brand, the sender, the layout or the name of the list changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
                     },
                     "followUps": {
                       "type": "integer",
@@ -101154,7 +101154,7 @@
                     },
                     "updateAvailable": {
                       "type": "boolean",
-                      "description": "EM-453: the brand, the sender or the layout changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
+                      "description": "EM-453: the brand, the sender, the layout or the name of the list changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
                     },
                     "followUps": {
                       "type": "integer",
@@ -102941,7 +102941,7 @@
                     },
                     "updateAvailable": {
                       "type": "boolean",
-                      "description": "EM-453: the brand, the sender or the layout changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
+                      "description": "EM-453: the brand, the sender, the layout or the name of the list changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
                     },
                     "followUps": {
                       "type": "integer",
@@ -105230,7 +105230,7 @@
                     },
                     "updateAvailable": {
                       "type": "boolean",
-                      "description": "EM-453: the brand, the sender or the layout changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
+                      "description": "EM-453: the brand, the sender, the layout or the name of the list changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
                     },
                     "followUps": {
                       "type": "integer",
@@ -107072,7 +107072,7 @@
                     },
                     "updateAvailable": {
                       "type": "boolean",
-                      "description": "EM-453: the brand, the sender or the layout changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
+                      "description": "EM-453: the brand, the sender, the layout or the name of the list changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
                     },
                     "followUps": {
                       "type": "integer",
@@ -108872,7 +108872,7 @@
                     },
                     "updateAvailable": {
                       "type": "boolean",
-                      "description": "EM-453: the brand, the sender or the layout changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
+                      "description": "EM-453: the brand, the sender, the layout or the name of the list changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
                     },
                     "followUps": {
                       "type": "integer",
@@ -110702,7 +110702,7 @@
                     },
                     "updateAvailable": {
                       "type": "boolean",
-                      "description": "EM-453: the brand, the sender or the layout changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
+                      "description": "EM-453: the brand, the sender, the layout or the name of the list changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
                     },
                     "followUps": {
                       "type": "integer",
@@ -112532,7 +112532,7 @@
                     },
                     "updateAvailable": {
                       "type": "boolean",
-                      "description": "EM-453: the brand, the sender or the layout changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
+                      "description": "EM-453: the brand, the sender, the layout or the name of the list changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
                     },
                     "followUps": {
                       "type": "integer",
@@ -114376,7 +114376,7 @@
                     },
                     "updateAvailable": {
                       "type": "boolean",
-                      "description": "EM-453: the brand, the sender or the layout changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
+                      "description": "EM-453: the brand, the sender, the layout or the name of the list changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
                     },
                     "followUps": {
                       "type": "integer",
@@ -116204,7 +116204,7 @@
                     },
                     "updateAvailable": {
                       "type": "boolean",
-                      "description": "EM-453: the brand, the sender or the layout changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
+                      "description": "EM-453: the brand, the sender, the layout or the name of the list changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
                     },
                     "followUps": {
                       "type": "integer",
@@ -118006,7 +118006,7 @@
                     },
                     "updateAvailable": {
                       "type": "boolean",
-                      "description": "EM-453: the brand, the sender or the layout changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
+                      "description": "EM-453: the brand, the sender, the layout or the name of the list changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
                     },
                     "followUps": {
                       "type": "integer",
@@ -119833,7 +119833,7 @@
                     },
                     "updateAvailable": {
                       "type": "boolean",
-                      "description": "EM-453: the brand, the sender or the layout changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
+                      "description": "EM-453: the brand, the sender, the layout or the name of the list changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
                     },
                     "followUps": {
                       "type": "integer",
@@ -121701,7 +121701,7 @@
                     },
                     "updateAvailable": {
                       "type": "boolean",
-                      "description": "EM-453: the brand, the sender or the layout changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
+                      "description": "EM-453: the brand, the sender, the layout or the name of the list changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
                     },
                     "followUps": {
                       "type": "integer",
@@ -123523,7 +123523,7 @@
                     },
                     "updateAvailable": {
                       "type": "boolean",
-                      "description": "EM-453: the brand, the sender or the layout changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
+                      "description": "EM-453: the brand, the sender, the layout or the name of the list changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
                     },
                     "followUps": {
                       "type": "integer",
@@ -125341,7 +125341,7 @@
                     },
                     "updateAvailable": {
                       "type": "boolean",
-                      "description": "EM-453: the brand, the sender or the layout changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
+                      "description": "EM-453: the brand, the sender, the layout or the name of the list changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
                     },
                     "followUps": {
                       "type": "integer",
@@ -127143,7 +127143,7 @@
                     },
                     "updateAvailable": {
                       "type": "boolean",
-                      "description": "EM-453: the brand, the sender or the layout changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
+                      "description": "EM-453: the brand, the sender, the layout or the name of the list changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
                     },
                     "followUps": {
                       "type": "integer",
@@ -129780,7 +129780,7 @@
         "tags": [
           "Email newsletters"
         ],
-        "description": "EM-460, EM-453. Creator or Admin. Send only what changes, with the `revision` you read: `stale_revision` when somebody saved since. Its pages change at once. An issue that is scheduled or being sent keeps the sender, the brand, the language, the cap and the quiet hours it began with, and one that is scheduled says `updateAvailable`. Another timezone moves nothing that is scheduled. Its list takes its name, its description and its sender.",
+        "description": "EM-460, EM-453. Creator or Admin. Send only what changes, with the `revision` you read: `stale_revision` when somebody saved since. Its pages change at once. An issue that is scheduled or being sent keeps the sender, the brand, the language, the cap and the quiet hours it began with, and one that is scheduled says `updateAvailable`. Another timezone moves nothing that is scheduled. Its list takes its name, its description and its sender; what is scheduled leaves under the former name. A key switches `frequencyCap` and `quietHours` on, and never off (`403 insufficient_scope`).",
         "requestBody": {
           "required": true,
           "content": {
@@ -134470,7 +134470,7 @@
                     "type": "boolean"
                   },
                   "slug": {
-                    "description": "Of its page, unique in the newsletter. Made of the title when left out. It changes until the page is public.",
+                    "description": "Of its page, unique in the newsletter. Made of the title when left out. It changes until it was published or sent, and then stays, whatever becomes of the page.",
                     "type": "string",
                     "pattern": "^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$"
                   },
@@ -135251,7 +135251,7 @@
                     },
                     "updateAvailable": {
                       "type": "boolean",
-                      "description": "EM-453: the brand, the sender or the layout changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
+                      "description": "EM-453: the brand, the sender, the layout or the name of the list changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
                     },
                     "followUps": {
                       "type": "integer",
@@ -137066,7 +137066,7 @@
                     },
                     "updateAvailable": {
                       "type": "boolean",
-                      "description": "EM-453: the brand, the sender or the layout changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
+                      "description": "EM-453: the brand, the sender, the layout or the name of the list changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
                     },
                     "followUps": {
                       "type": "integer",
@@ -138085,7 +138085,7 @@
         "tags": [
           "Email issues and campaigns"
         ],
-        "description": "EM-405, EM-472. Creator or Admin. As a campaign is saved: send only what changes, each field whole, with the `revision` you read. `public` changes at any time and at once; `slug` until the page is public. The list, the sender, the brand and the timezone are changed on the newsletter.",
+        "description": "EM-405, EM-472. Creator or Admin. As a campaign is saved: send only what changes, each field whole, with the `revision` you read. `public` changes at any time and at once; `slug` until it was published or sent. The list, the sender, the brand and the timezone are changed on the newsletter.",
         "requestBody": {
           "required": true,
           "content": {
@@ -140976,7 +140976,7 @@
                     "type": "boolean"
                   },
                   "slug": {
-                    "description": "Of its page, unique in the newsletter. Made of the title when left out. It changes until the page is public.",
+                    "description": "Of its page, unique in the newsletter. Made of the title when left out. It changes until it was published or sent, and then stays, whatever becomes of the page.",
                     "type": "string",
                     "pattern": "^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$"
                   },
@@ -141769,7 +141769,7 @@
                     },
                     "updateAvailable": {
                       "type": "boolean",
-                      "description": "EM-453: the brand, the sender or the layout changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
+                      "description": "EM-453: the brand, the sender, the layout or the name of the list changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
                     },
                     "followUps": {
                       "type": "integer",
@@ -143690,7 +143690,7 @@
                     },
                     "updateAvailable": {
                       "type": "boolean",
-                      "description": "EM-453: the brand, the sender or the layout changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
+                      "description": "EM-453: the brand, the sender, the layout or the name of the list changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
                     },
                     "followUps": {
                       "type": "integer",
@@ -145482,7 +145482,7 @@
                     },
                     "updateAvailable": {
                       "type": "boolean",
-                      "description": "EM-453: the brand, the sender or the layout changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
+                      "description": "EM-453: the brand, the sender, the layout or the name of the list changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
                     },
                     "followUps": {
                       "type": "integer",
@@ -147419,7 +147419,7 @@
                     },
                     "updateAvailable": {
                       "type": "boolean",
-                      "description": "EM-453: the brand, the sender or the layout changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
+                      "description": "EM-453: the brand, the sender, the layout or the name of the list changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
                     },
                     "followUps": {
                       "type": "integer",

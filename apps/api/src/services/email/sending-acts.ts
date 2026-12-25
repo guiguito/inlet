@@ -12,7 +12,7 @@ import { cappedSql } from './cap.js';
 import { lockEmailDatabase } from './databases.js';
 import { releasedMore } from './delivery.js';
 import { preflightSending, type SendingPreflight } from './preflight.js';
-import { backToDraft, clearDraw, findSending, freezeSending, goesOnHeld, moveSending, stateConflict, versionOf, withNewsletter, wordOf, type SendingRow } from './sending-states.js';
+import { backToDraft, clearDraw, findSending, freezeSending, goesOnHeld, listNames, moveSending, stateConflict, versionOf, withNewsletter, wordOf, type SendingRow } from './sending-states.js';
 import { assertMaySend, assertMaySendToMany, assertRecipientCount, SENDINGS_PAGE } from './sending-to-many.js';
 import { nudgeSendings } from './sending-runner.js';
 import { assertLater, keepChanges, same, staleRevision } from './sendings.js';
@@ -52,8 +52,12 @@ async function act(ctx: AppContext, database: EmailDatabaseRow, principal: Princ
   const what = `${verb} this ${wordOf(seen)}`;
   if (sends) await assertMaySend(ctx, database, principal, seen, what, sends.promotesNothing);
   if (!from.includes(seen.state)) throw stateConflict(seen, passive);
-  // What an issue takes from its newsletter is no part of its own revision.
-  const taken = confirms ? await withNewsletter(ctx.db, seen, seen.draft) : null;
+  // What an issue takes from its newsletter, and the name of a list, are no part of the revision.
+  const takes = async (db: Db, sending: SendingRow) => {
+    const draft = await withNewsletter(db, sending, sending.draft);
+    return { draft, ...(await listNames(db, database, draft.listId)) };
+  };
+  const taken = confirms ? await takes(ctx.db, seen) : null;
   const recipients = confirms ? await confirmed(ctx, database, seen, confirms) : 0;
   const row = await ctx.db.transaction(async (tx) => {
     await lockEmailDatabase(tx, database.id, 'no key update');
@@ -67,7 +71,7 @@ async function act(ctx: AppContext, database: EmailDatabaseRow, principal: Princ
     if (confirms && (['state', 'versionRevision', 'contentVersionId', 'audienceSize'] as const).some((field) => sending[field] !== seen[field])) {
       throw apiError('sending_state_conflict', `Somebody changed this ${wordOf(sending)} meanwhile: it is now ${sending.state === 'draft' ? 'a draft' : sending.state}. Look at it again.`);
     }
-    if (taken && !same(await withNewsletter(tx, sending, sending.draft), taken)) throw apiError('sending_state_conflict', 'Somebody changed the newsletter of this issue meanwhile. Look at it again.');
+    if (taken && !same(await takes(tx, sending), taken)) throw apiError('sending_state_conflict', `Somebody changed ${sending.kind === 'issue' ? 'the newsletter' : 'the list'} of this ${wordOf(sending)} meanwhile. Look at it again.`);
     const { row: moved, details } = await change(tx, sending, recipients);
     if (!moved) throw stateConflict(await findSending(tx, database.id, id), passive);
     if (activity) await recordEmailActivity(tx, { databaseId: database.id, kind: activity, principal, subjectId: id, ...(details ? { details } : {}) });

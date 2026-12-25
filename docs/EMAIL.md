@@ -854,10 +854,10 @@ curl -s -X PUT "$API/sendings/iss_…/schedule" -H "$AUTH" -H "$JSON" -d '{"loca
 
 - **It takes its list, its sender, its brand and its timezone from its newsletter.** Change them there. 9:00 is 9:00 by the clocks of the newsletter, wherever you are.
 - **Whoever has no edition in their language reads the default one of the newsletter.** `fr-CA` reads `fr`.
-- **The frequency cap and quiet hours apply when the newsletter says so** (`frequencyCap`, `quietHours`). Both are off when it is created.
-- **What the newsletter gives is fixed with the issue.** Change its sender while an issue is scheduled, and the issue leaves as it was; it says `updateAvailable` until you update it. Another timezone moves nothing that is scheduled.
+- **The frequency cap and quiet hours apply when the newsletter says so** (`frequencyCap`, `quietHours`). Both are off when it is created. A key can switch them on, and only a person off.
+- **What the newsletter gives is fixed with the issue.** Change its name or its sender while an issue is scheduled, and the issue leaves as it was; it says `updateAvailable` until you update it. Another timezone moves nothing that is scheduled.
 
-**Its page** is at `/n/{newsletter}/{issue}`. The address is made of the title, and yours to change until the page is public.
+**Its page** is at `/n/{newsletter}/{issue}`. The address is made of the title, and yours to change until the issue was published or sent. Then it stays, private or deleted, since readers may hold it.
 
 - It is public once its first message was accepted, so that a reader who passes it on is not answered 404 while the last wave waits.
 - `publish-web` publishes it without sending anything. You may still send it: the page then shows what was sent.
@@ -905,7 +905,7 @@ nothing leaves. A key does none of these while key sending is off: a person does
 | `stopped` | It was ended early, and what had not left is `canceled`; or nothing was accepted and some messages are `unknown` | Follow up, duplicate, archive |
 | `failed` | No message was accepted | Back to a draft, duplicate |
 
-**What is scheduled does not change while you type.** The campaign says `changesNotInVersion`, and `updateAvailable` when its brand or its sender changed. `update-scheduled` puts what is
+**What is scheduled does not change while you type.** The campaign says `changesNotInVersion`, and `updateAvailable` when its brand, its sender or the name of its list changed. `update-scheduled` puts what is
 written now in its place. If the time comes first, the scheduled version leaves, and your changes become a draft of their own.
 
 **At its time everything is looked at again.** The campaign is held, and nothing leaves, when a check fails (`preflight_failed`) or when the audience has grown by more than a tenth or by more than ten people, whichever is

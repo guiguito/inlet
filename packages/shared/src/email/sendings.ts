@@ -330,9 +330,10 @@ export type SendingDraft = z.infer<typeof sendingDraftSchema>;
 
 /**
  * What is sent of a draft, once frozen. An issue takes its list, its sender and its brand from its newsletter, and these three choices
- * (EM-451, EM-470, EM-474): they are those of the moment it was scheduled or sent.
+ * (EM-451, EM-470, EM-474): they are those of the moment it was scheduled or sent. So are the names of the list, by language, of any sending that has one: its footer shows
+ * them, and `{{list_name}}` is one. `language` is the default of the email database, whose name a reader of any other gets.
  */
-export type SendingVersion = SendingDraft & { newsletter?: { defaultLanguage: string; frequencyCap: boolean; quietHours: boolean } };
+export type SendingVersion = SendingDraft & { newsletter?: { defaultLanguage: string; frequencyCap: boolean; quietHours: boolean }; list?: { language: string; names: Record<string, string> } };
 
 /** A change of some fields, each replaced whole: `{...draft, ...patch}`. */
 export const sendingPatchSchema = z.strictObject(fields).partial();

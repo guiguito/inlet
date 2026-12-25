@@ -1,16 +1,16 @@
-import { and, eq, sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { newId } from '@inlet/shared';
-import { type Attributes } from '@inlet/shared/email';
+import { resolveLanguage, type Attributes } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { emailContentVersions, emailDatabases, emailLists, emailSendings } from '../../db/schema.js';
+import { emailContentVersions, emailDatabases, emailSendings } from '../../db/schema.js';
 import { countsTowardCap } from './cap.js';
 import { contactTemplateValues } from './content.js';
 import { lockEmailDatabase } from './databases.js';
 import { keepRead, senderAt } from './messages.js';
 import { createdAtOf, leavesFrom, PRIORITY } from './queue.js';
+import { listNames } from './sending-states.js';
 import { createMessages } from './states.js';
-import { listWords } from './subscriptions-confirmation.js';
 
 /**
  * From who was drawn to their messages (EM-604): all `pending`, a thousand places at a time, each batch with the
@@ -70,7 +70,8 @@ const stageBatch = (ctx: AppContext, sendingId: string): Promise<boolean> =>
     if (people.length === 0) return to >= audienceSize;
 
     const [database] = await tx.select().from(emailDatabases).where(eq(emailDatabases.id, databaseId));
-    const [list] = listId === null ? [] : await tx.select().from(emailLists).where(and(eq(emailLists.id, listId), eq(emailLists.emailDatabaseId, databaseId)));
+    // As they were when it was scheduled or sent, so that everybody reads one name, whatever the list is called by now.
+    const names = version.list ?? (await listNames(tx, database!, listId)).list;
     const { senderDomain, onTestConnection } = await leavesFrom(tx, databaseId, { stream, senderAddress: content.sender.address });
     const senderId = version.senderId ?? (await senderAt(tx, databaseId, content.sender.address));
     const createdAt = createdAtOf(ctx, database!, at);
@@ -94,7 +95,7 @@ const stageBatch = (ctx: AppContext, sendingId: string): Promise<boolean> =>
       contentVersionId,
       values: {
         ...keepRead(content, contactTemplateValues({ firstName: one.first_name, lastName: one.last_name, company: one.company, language: one.language, attributes: one.attributes, tags: one.tags ?? [], lists: one.lists ?? [] })),
-        ...(list ? { list_name: listWords(database!, list, one.edition).name } : {}),
+        ...(names ? { list_name: names.names[resolveLanguage(one.edition, Object.keys(names.names), names.language)]! } : {}),
       },
       senderId,
       senderDomain,

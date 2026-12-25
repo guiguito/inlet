@@ -101,8 +101,15 @@ export async function withNewsletter(db: Db, sending: Pick<SendingRow, 'newslett
 }
 
 /** The other way: what a person wrote of a version, as a draft holds it. That of an issue names nothing its newsletter gives. */
-export function writtenOf(kind: SendingRow['kind'], { newsletter, ...draft }: SendingVersion): SendingDraft {
+export function writtenOf(kind: SendingRow['kind'], { newsletter, list, ...draft }: SendingVersion): SendingDraft {
   return kind === 'issue' ? { ...draft, stream: 'marketing', listId: null, senderId: null, brandId: null } : draft;
+}
+
+/** The names of the list of a sending as they are now, for its version to keep: a rename changes nothing that leaves (EM-472). */
+export async function listNames(db: Db, database: EmailDatabaseRow, listId: string | null): Promise<Pick<SendingVersion, 'list'>> {
+  const [list] = listId === null ? [] : await db.select({ name: emailLists.name, translations: emailLists.translations }).from(emailLists).where(and(eq(emailLists.id, listId), eq(emailLists.emailDatabaseId, database.id)));
+  if (!list) return {};
+  return { list: { language: database.defaultLanguage, names: { ...Object.fromEntries(Object.entries(list.translations).map(([language, { name }]) => [language, name])), [database.defaultLanguage]: list.name } } };
 }
 
 // --- Freezing (EM-453, EM-472) ---------------------------------------------------
@@ -133,7 +140,7 @@ export async function freezeSending(ctx: AppContext, tx: Db, database: EmailData
   // Read again now that nothing of it can go: whatever has gone is refused.
   await audienceSql(ctx, tx, database, draft, sending, new Date());
   const contentVersionId = await freezeContent(ctx, tx, readIn(database, draft), freezingOfSending(sending, draft));
-  return { version: draft, versionRevision: sending.revision, contentVersionId, stream: draft.stream, listId: draft.listId, segmentIds };
+  return { version: { ...draft, ...(await listNames(tx, database, draft.listId)) }, versionRevision: sending.revision, contentVersionId, stream: draft.stream, listId: draft.listId, segmentIds };
 }
 
 /** EM-606: what `utm_campaign` is when nobody chose it. */

@@ -4,6 +4,7 @@ import { emailActivity, emailLists, emailNewsletters, emailSendings } from '../.
 import { findCredential } from '../../src/services/access.js';
 import { newsletterAt, publicIssue, publicIssues } from '../../src/services/email/issues.js';
 import { sendNow } from '../../src/services/email/sending-acts.js';
+import { stageMessages } from '../../src/services/email/staging.js';
 import { asAdmin, createProject, errorCode, errorDetails } from '../setup/api.js';
 import { campaigns, type Campaigns } from '../setup/campaigns.js';
 import { TEST_ENCRYPTION_KEYS } from '../setup/config.js';
@@ -11,7 +12,7 @@ import { installFakeProvider, type FakeProvider } from '../setup/fake-provider.j
 import { createHarness, signIn, type Harness } from '../setup/harness.js';
 import { interrupted } from '../setup/interrupted.js';
 import { databaseRow, messagesOf } from '../setup/mail.js';
-import { addPeople, CONTENT, edition, sendingRow } from '../setup/sendings.js';
+import { addPeople, CONTENT, draw, edition, sendingRow } from '../setup/sendings.js';
 
 /** Newsletters, their list and their address, and their issues: on the sendings that campaigns use, and on the web (EM-460, EM-466, EM-470 to EM-478). */
 describe('newsletters', () => {
@@ -150,6 +151,16 @@ describe('newsletters', () => {
       expect(refused(await patch(1, { name: 'Late' }))).toEqual([409, 'stale_revision']);
       for (const wrong of [{ senderId: 'snd_x' }, { brandId: 'brd_x' }, { timezone: 'Mars/Base' }, { defaultLanguage: 'xx-nowhere' }, { embedding: 'listed' }, { words: { fr: { ownButton: { label: 'x', url: 'javascript:alert(1)' } } } }, { pages: { unknown: true } }]) expect((await patch(2, wrong)).statusCode, JSON.stringify(wrong)).toBe(400);
       expect((await patch(2, { embedding: 'listed', embedOrigins: ['https://shop.example.com'] })).statusCode).toBe(200);
+    });
+
+    it('a key switches its cap and its quiet hours on, and never off (EM-474)', async () => {
+      const made = await newsletter();
+      const byKey = (revision: number, change: Json) => c.byKey('PATCH', `/newsletters/${made.id}`, { revision, ...change });
+      expect((await byKey(0, { frequencyCap: true, quietHours: true })).statusCode).toBe(200);
+      for (const change of [{ frequencyCap: false }, { quietHours: false }, { name: 'Other', frequencyCap: true, quietHours: false }]) expect(refused(await byKey(1, change))).toEqual([403, 'insufficient_scope']);
+      expect((await byKey(1, { description: 'The sea', quietHours: true })).json()).toMatchObject({ name: 'Harbour Notes', frequencyCap: true, quietHours: true, revision: 2 });
+      expect(await c.ok('PATCH', `/newsletters/${made.id}`, { revision: 2, frequencyCap: false, quietHours: false })).toMatchObject({ frequencyCap: false, quietHours: false });
+      expect((await byKey(3, { frequencyCap: false })).statusCode).toBe(200);
     });
 
     it('is refused past the most a deployment allows, and no list is left behind', async () => {
@@ -307,6 +318,38 @@ describe('newsletters', () => {
       expect((await messagesOf(h.ctx, c.id)).filter(({ sendingId }) => sendingId === issues[0].id).map(({ countsTowardCap }) => countsTowardCap)).toEqual([true, true]);
     });
 
+    it('leaves under the name its list had when it was scheduled, and says that there is another', async () => {
+      const made = await newsletter();
+      await readers(made);
+      const content = { en: edition('News of {{list_name}}', 'x') };
+      const { id } = await issue(made, { content });
+      const campaign = await c.write({ listId: made.listId, content });
+      for (const one of [id, campaign.id]) await c.ok('PUT', `/sendings/${one}/schedule`, { local: '2030-01-15T09:00', timezone: 'UTC', confirmRecipientCount: 2 });
+      expect([(await read(id)).updateAvailable, (await c.read(campaign.id)).updateAvailable]).toEqual([false, false]);
+      await c.ok('PATCH', `/newsletters/${made.id}`, { revision: 0, name: 'Storm Letter' });
+      expect([await read(id), await c.read(campaign.id)]).toMatchObject([{ updateAvailable: true, changesNotInVersion: false }, { updateAvailable: true, changesNotInVersion: false }]);
+      vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2030-01-15T09:00:01Z') });
+      await c.leave();
+      vi.useRealTimers();
+      expect(fake.accepted.map(({ subject }) => subject)).toEqual(Array(4).fill('News of Harbour Notes'));
+      for (const { html, text } of fake.accepted) expect([html!.includes('Harbour Notes'), html!.includes('Storm'), text!.includes('Storm')]).toEqual([true, false, false]);
+      const later = await issue(made, { content });
+      await send(later.id);
+      expect(fake.accepted.at(-1)!.subject).toBe('News of Storm Letter');
+    });
+
+    it('a rename between two batches of its messages gives them one name, a campaign’s in each language', async () => {
+      await addPeople(h.ctx, c.id, 1_100, { lists: [c.listId], language: 'fr' });
+      await c.ok('PATCH', `/lists/${c.listId}`, { translations: { fr: { name: 'Nouvelles' } } });
+      const { id } = await c.write({ content: { en: edition('News', 'x'), fr: edition('De {{list_name}}', 'x') } });
+      await c.ok('POST', `/sendings/${id}/send`, { confirmRecipientCount: 1_100 });
+      await draw(h.ctx, id);
+      const met = interrupted(h.ctx, 2, () => c.ok('PATCH', `/lists/${c.listId}`, { name: 'Other', translations: { fr: { name: 'Autre' } } }));
+      await stageMessages(met.ctx, id);
+      expect(met.count()).toBeGreaterThan(1);
+      expect([...new Set((await messagesOf(h.ctx, c.id)).map(({ values }) => values!['list_name']))]).toEqual(['Nouvelles']);
+    });
+
     it('is not sent with what nobody looked at: a newsletter changed while its people are counted', async () => {
       const made = await newsletter({ senderId: c.senderId });
       await readers(made);
@@ -428,6 +471,38 @@ describe('newsletters', () => {
       expect((await correct(1, { title: 'Winter tides' })).json().revision).toBe(1);
       expect((await correct(1, { title: 'Winter tides, corrected' })).statusCode).toBe(200);
       expect(await at(made.id, 'winter-tides')).toMatchObject({ title: 'Winter tides, corrected', content: { en: { subject: 'Winter' } } });
+    });
+
+    it('a correction made once it has started begins with what is sent, not with what was published before', async () => {
+      const made = await newsletter();
+      await readers(made);
+      const { id } = await issue(made);
+      await c.ok('POST', `/issues/${id}/publish-web`, { revision: 0 });
+      await save(id, 1, { name: 'Spring tides', content: { en: edition('Spring', 'Warmer') } });
+      await c.ok('POST', `/sendings/${id}/send`, { confirmRecipientCount: 2 });
+      await c.ok('PATCH', `/issues/${id}/web-page`, { revision: 2, title: 'Spring tides, corrected' });
+      const page = { title: 'Spring tides, corrected', content: { en: { subject: 'Spring' } } };
+      expect(await at(made.id, 'winter-tides')).toMatchObject(page);
+      await c.leave();
+      expect(await at(made.id, 'winter-tides')).toMatchObject(page);
+    });
+
+    it('its address stays once readers may hold it, private or deleted, and no other issue takes it', async () => {
+      const made = await newsletter();
+      await readers(made);
+      const [sent, published] = [await issue(made), await issue(made, { name: 'Web only' })];
+      await send(sent.id);
+      await c.ok('POST', `/issues/${published.id}/publish-web`, { revision: 0 });
+      await save(sent.id, 0, { public: false });
+      await save(published.id, 1, { public: false });
+      expect(refused(await save(sent.id, 1, { slug: 'other' }))).toEqual(conflict);
+      expect(refused(await save(published.id, 2, { slug: 'other' }))).toEqual(conflict);
+      await c.ok('DELETE', `/issues/${sent.id}`);
+      expect(refused(await save(sent.id, 1, { slug: 'other' }))).toEqual(conflict);
+      for (const slug of ['winter-tides', 'web-only']) expect(refused(await c.ask('POST', `/newsletters/${made.id}/issues`, { name: 'x', slug }))).toEqual([409, 'name_conflict']);
+      // One that was private all along and went nowhere may still change.
+      const quiet = await issue(made, { name: 'Quiet', public: false });
+      expect((await save(quiet.id, 0, { slug: 'silent' })).json().issue.slug).toBe('silent');
     });
 
     it('its page shows the version that won, and A until there is one', async () => {

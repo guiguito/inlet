@@ -18,7 +18,7 @@ import { pausedUntilSchema, presentSending, sendingFieldsSchema, sendingSchema, 
 const titleSchema = z.string().overwrite((text) => sanitizeText(text).replace(/\s+/g, ' ').trim()).min(1).max(200);
 /** EM-470: its list, its sender, its brand and its stream are those of its newsletter. */
 const issueFields = sendingFieldsSchema.omit({ stream: true, listId: true, senderId: true, senderName: true, brandId: true }).extend({
-  slug: issueSlugSchema.optional().describe('Of its page, unique in the newsletter. Made of the title when left out. It changes until the page is public.'),
+  slug: issueSlugSchema.optional().describe('Of its page, unique in the newsletter. Made of the title when left out. It changes until it was published or sent, and then stays, whatever becomes of the page.'),
   public: z.boolean().optional().describe('EM-466: whether it has a page. False, it is private: its page answers 404, now or once it is sent. It may change at any time.'),
 });
 const BODY_LIMIT = 2 * CONTENT_BODY_LIMIT;
@@ -89,7 +89,7 @@ export function emailIssueRoutes(ctx: AppContext): FastifyPluginAsyncZod {
         bodyLimit: BODY_LIMIT,
         schema: {
           tags, summary: 'Save an issue',
-          description: 'EM-405, EM-472. Creator or Admin. As a campaign is saved: send only what changes, each field whole, with the `revision` you read. `public` changes at any time and at once; `slug` until the page is public. The list, the sender, the brand and the timezone are changed on the newsletter.',
+          description: 'EM-405, EM-472. Creator or Admin. As a campaign is saved: send only what changes, each field whole, with the `revision` you read. `public` changes at any time and at once; `slug` until it was published or sent. The list, the sender, the brand and the timezone are changed on the newsletter.',
           params, querystring: bodyAsSchema, body: issueFields.extend({ revision: z.int().min(0), name: titleSchema.optional(), pausedUntil: pausedUntilSchema.optional() }), response: { 200: sendingSchema, ...errorsFor(400, 401, 403, 404, 409, 413) },
         },
       },

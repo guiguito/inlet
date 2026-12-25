@@ -69,7 +69,7 @@ export const sendingSummarySchema = z.object(summaryShape);
 export const sendingSchema = z.object({
   ...summaryShape,
   draft: z.looseObject({ name: z.string(), content: contentSchemaOut, stream: z.enum(['marketing', 'service']), listId: z.string().nullable(), senderId: z.string().nullable(), senderName: z.string().nullable().optional().describe('In place of the name of the sender.'), brandId: z.string().nullable() }).describe('What is written, in the shape that a save takes. An issue shows the list, the sender and the brand of its newsletter, and its `newsletter` choices, none of which a save takes.'),
-  updateAvailable: z.boolean().describe('EM-453: the brand, the sender or the layout changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated.'),
+  updateAvailable: z.boolean().describe('EM-453: the brand, the sender, the layout or the name of the list changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated.'),
   followUps: z.int().describe('EM-218: how many follow it, those that follow these included. They are deleted with it.'),
   waves: z.array(z.object({ number: z.int(), people: z.int(), releasedBy: actor.describe('Null: by itself.'), releasedAt: z.date(), handedOverAt: z.date().nullable().describe('When its last message was attempted.'),
     figures: z.object({ accepted: z.int(), delivered: z.int(), bouncedHard: z.int(), bouncedSoft: z.int(), complained: z.int(), failed: z.int(), unknown: z.int(), skippedFrequencyCap: z.int().describe('EM-622: they had received enough. A follow-up of `capped` is for them.'), trackedClicked: z.int().describe('People, of those tracked one by one.'), goalReached: z.int() }),

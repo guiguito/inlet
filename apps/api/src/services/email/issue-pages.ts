@@ -86,10 +86,10 @@ export async function assertSlugFree(tx: Db, newsletterId: string, slug: string)
   if ((await slugsOf(tx, newsletterId)).has(slug)) throw apiError('name_conflict', `Another issue of this newsletter has the address ${slug}.`, [{ path: 'slug', code: 'name_conflict', message: 'Choose another one.' }]);
 }
 
-/** Before an issue takes `slug` or becomes public: a follow-up has no page, and an address that readers may hold stays. */
+/** Before an issue takes `slug` or becomes public: a follow-up has no page, and an address that readers may hold stays, though it is private or deleted by now: published on the web once, or in a message of a wave that was released. */
 export async function assertPage(tx: Db, row: SendingRow, slug: string | null): Promise<void> {
   if (row.followsId !== null) throw stateConflict(row, 'have a page: it is a follow-up, and its readers open that of the issue it follows');
   if (slug === row.slug) return;
-  if ((await pageFacts(tx, [row.id])).get(row.id)?.onWeb) throw stateConflict(row, 'have another address: its page is public, and links lead there');
+  if (row.webPublishedAt !== null || row.releasedPlace > 0) throw stateConflict(row, 'have another address: readers may hold this one');
   if (row.newsletterId !== null && slug !== null) await assertSlugFree(tx, row.newsletterId, slug);
 }

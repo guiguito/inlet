@@ -111,14 +111,14 @@ export function emailNewsletterRoutes(ctx: AppContext): FastifyPluginAsyncZod {
       {
         schema: {
           tags, summary: 'Save a newsletter',
-          description: 'EM-460, EM-453. Creator or Admin. Send only what changes, with the `revision` you read: `stale_revision` when somebody saved since. Its pages change at once. An issue that is scheduled or being sent keeps the sender, the brand, the language, the cap and the quiet hours it began with, and one that is scheduled says `updateAvailable`. Another timezone moves nothing that is scheduled. Its list takes its name, its description and its sender.',
+          description: 'EM-460, EM-453. Creator or Admin. Send only what changes, with the `revision` you read: `stale_revision` when somebody saved since. Its pages change at once. An issue that is scheduled or being sent keeps the sender, the brand, the language, the cap and the quiet hours it began with, and one that is scheduled says `updateAvailable`. Another timezone moves nothing that is scheduled. Its list takes its name, its description and its sender; what is scheduled leaves under the former name. A key switches `frequencyCap` and `quietHours` on, and never off (`403 insufficient_scope`).',
           params, body: z.strictObject({ ...fields, name: nameSchema.optional(), revision: z.int().min(0) }), response: { 200: newsletterSchema, ...errorsFor(400, 401, 403, 404, 409) },
         },
       },
       async (request) => {
-        const { database } = await access(request, 'creator');
+        const { principal, database } = await access(request, 'creator');
         const { revision, ...patch } = request.body;
-        return saveNewsletter(ctx, database, request.params.newsletterId, revision, patch);
+        return saveNewsletter(ctx, database, principal, request.params.newsletterId, revision, patch);
       },
     );
 

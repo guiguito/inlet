@@ -3218,9 +3218,9 @@ PATCH  …/issues/{issueId}/web-page             {revision, title?, content?}: c
 An issue is checked, scheduled, sent, paused and followed up by the [routes of a sending](#campaigns), with its ID as `sendingId`. Its draft has the fields of a campaign's but `stream`, `listId`, `senderId`, `senderName` and `brandId`, which a read shows as its newsletter has
 them and a save refuses. `schedule` takes no `timezone`, or that of the newsletter (`400 validation_failed` otherwise).
 
-`issue` holds what is of its page: `slug`, `address`, `public`, `onWeb`, `publishedAt`, `correctedAt`, `removedAt`; null for a campaign. `public` is saved in any state. `slug` is refused with `409 sending_state_conflict` while the page is public, and with `409 name_conflict` when another issue has it.
+`issue` holds what is of its page: `slug`, `address`, `public`, `onWeb`, `publishedAt`, `correctedAt`, `removedAt`; null for a campaign. `public` is saved in any state. `slug` is refused with `409 sending_state_conflict` once the issue was published or its first wave released, private or deleted since or not, and with `409 name_conflict` when another issue has it.
 
-A newsletter's `slug` is unique in the deployment (`409 name_conflict`). `pages` and `asks` take the switches that change, and every other field is replaced whole. The list of a newsletter has its `newsletterId`; its name, description and sender are changed on the newsletter, and it is not deleted alone (`409 list_in_use`).
+A newsletter's `slug` is unique in the deployment (`409 name_conflict`). A key switches `frequencyCap` and `quietHours` on, and is answered `403 insufficient_scope` when it switches one off. `pages` and `asks` take the switches that change, and every other field is replaced whole. The list of a newsletter has its `newsletterId`; its name, description and sender are changed on the newsletter, and it is not deleted alone (`409 list_in_use`).
 
 ### Campaigns
 

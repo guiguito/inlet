@@ -103,9 +103,11 @@ export const publishOnWeb = (ctx: AppContext, database: EmailDatabaseRow, princi
 export const correctWebPage = (ctx: AppContext, database: EmailDatabaseRow, principal: Principal, id: string, revision: number, correction: { title?: string | undefined; content?: Content | undefined }): Promise<SendingRow> =>
   changePage(ctx, database, principal, id, revision, async (tx, row, { onWeb, reached }) => {
     if (!onWeb) throw stateConflict(row, 'have its page corrected: it has no public page');
-    const { title, content } = pageOf(row, reached);
+    const shown = pageOf(row, reached);
+    // Once it has started, what is published before gives way to what is sent, though nobody has it yet: a correction begins there, or it would keep the old text.
+    const { title, content } = pageOf(row, reached || row.startedAt !== null);
     const web = { title: correction.title ?? title, content: correction.content ?? content };
-    if (same(web, { title, content })) return null;
+    if (same(web, { title, content }) && same(web, { title: shown.title, content: shown.content })) return null;
     await assertShowable(ctx, tx, database, await findNewsletter(tx, database.id, row.newsletterId!), web.content);
     return { web, webCorrectedAt: new Date() };
   });

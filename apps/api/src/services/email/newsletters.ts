@@ -113,15 +113,18 @@ export async function createNewsletter(ctx: AppContext, database: EmailDatabaseR
 
 /**
  * EM-460, EM-405: on the revision that was read. What is scheduled keeps what it took (EM-453), and its page says that an update is available. The address it leaves
- * redirects to the new one until another newsletter takes it.
+ * redirects to the new one until another newsletter takes it. A key makes its issues stricter, and never looser: it takes away no cap and no night (EM-474, the matrix of 7.2).
  */
-export async function saveNewsletter(ctx: AppContext, database: EmailDatabaseRow, id: string, revision: number, patch: NewsletterPatch) {
+export async function saveNewsletter(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, id: string, revision: number, patch: NewsletterPatch) {
   return ctx.db.transaction(async (tx) => {
     // As an act on an issue does, which finds it as it was or as it is now.
     await lockEmailDatabase(tx, database.id, 'no key update');
     if (patch.slug !== undefined) await holdSlugs(tx);
     const row = await findNewsletter(tx, database.id, id, true);
     if (revision !== row.revision) throw apiError('stale_revision', `This newsletter changed since revision ${revision}: it is now at revision ${row.revision}. Read it again, and keep a copy of your changes.`);
+    if (principal.kind === 'credential' && (['frequencyCap', 'quietHours'] as const).some((choice) => row[choice] && patch[choice] === false)) {
+      throw apiError('insufficient_scope', 'Only a signed-in person can take a newsletter out of the frequency cap or the quiet hours. An API key can put it under them.');
+    }
     const set = await columnsOf(tx, database, patch, row);
     if (patch.slug !== undefined && patch.slug !== row.slug) {
       set.slug = await takeSlug(tx, patch.slug);

@@ -15,7 +15,7 @@ import { goalOf } from './goals.js';
 import { assertPage, freeSlug, issuePagesOf, type IssuePage } from './issue-pages.js';
 import { sumCounters } from './reports.js';
 import { guardLimitsOf } from './reputation.js';
-import { clearDraw, findSending, freezingOfSending, hasLeft, moveSending, stateConflict, withNewsletter, wordOf, writtenOf, type SendingRow } from './sending-states.js';
+import { clearDraw, findSending, freezingOfSending, hasLeft, listNames, moveSending, stateConflict, withNewsletter, wordOf, writtenOf, type SendingRow } from './sending-states.js';
 import { guardOf, newsOf, strictest } from './sending-guard.js';
 import { assertMaySend } from './sending-to-many.js';
 import { checkSegment } from './segment-sql.js';
@@ -88,7 +88,7 @@ async function followUpsOf(db: Db, id: string): Promise<number> {
   return rows[0]!.n;
 }
 
-/** One, with what is written of it, its waves, the next one, and what the guard sees beside its limits (EM-670). `updateAvailable`: the brand, the sender or the layout changed since it was scheduled, or what an issue takes from its newsletter (EM-453). */
+/** One, with what is written of it, its waves, the next one, and what the guard sees beside its limits (EM-670). `updateAvailable`: the brand, the sender, the layout or the name of the list changed since it was scheduled, or what an issue takes from its newsletter (EM-453). */
 export async function readSending(ctx: AppContext, database: EmailDatabaseRow, row: SendingRow) {
   const waves = await ctx.db.select().from(emailWaves).where(eq(emailWaves.sendingId, row.id)).orderBy(emailWaves.number);
   const byWave = waves.length === 0 ? [] : await sumCounters(ctx.db, sql`c.email_database_id = ${database.id} and c.sending_id = ${row.id} and c.dimension = 'total' and c.wave > 0`, { wave: sql`c.wave` });
@@ -118,7 +118,8 @@ async function updateAvailable(ctx: AppContext, database: EmailDatabaseRow, send
   const [frozen] = await ctx.db.select({ hash: emailContentVersions.hash }).from(emailContentVersions).where(eq(emailContentVersions.id, contentVersionId));
   try {
     const now = await withNewsletter(ctx.db, sending, version);
-    return !same(now.newsletter, version.newsletter) || (await compileForFreezing(ctx, ctx.db, readIn(database, now), freezingOfSending(sending, now))).hash !== frozen?.hash;
+    const { list } = await listNames(ctx.db, database, now.listId);
+    return !same(now.newsletter, version.newsletter) || (version.list !== undefined && !same(list, version.list)) || (await compileForFreezing(ctx, ctx.db, readIn(database, now), freezingOfSending(sending, now))).hash !== frozen?.hash;
   } catch (error) {
     // It could not be frozen now, so there is no update to offer: pre-flight says why.
     if (error instanceof ApiError) return false;
