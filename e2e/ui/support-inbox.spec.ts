@@ -63,7 +63,7 @@ test('from a first message to Solved: taken, noted, answered, snoozed, answered 
   await send(page).click();
   await expect(timeline(page).locator('[data-kind="reply"]')).toContainText('You replied as Support');
   // At once, and not at the next turn.
-  await expect(page.getByRole('region', { name: 'Conversation' }).getByText('Waiting for the person', { exact: true })).toBeVisible({ timeout: 1_500 });
+  await expect(page.getByRole('region', { name: 'Conversation', exact: true }).getByText('Waiting for the person', { exact: true })).toBeVisible({ timeout: 1_500 });
   await page.getByRole('button', { name: 'Snooze' }).click();
   await page.getByRole('menuitem', { name: 'Until they write' }).click();
   await expect(page.getByText('Snoozed until Ana Ruiz writes.')).toBeVisible();
@@ -78,7 +78,7 @@ test('from a first message to Solved: taken, noted, answered, snoozed, answered 
   await timeline(page).evaluate((region) => (region.scrollTop = region.scrollHeight));
   await reply(page).fill('The fix is out, in 1.5.1.');
   await box(page).getByRole('button', { name: 'Send and solve' }).click();
-  await expect(page.getByRole('region', { name: 'Conversation' }).getByText('Solved', { exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Conversation', exact: true }).getByText('Solved', { exact: true })).toBeVisible();
   await expect(page.getByText('Nothing waits for you.')).toBeVisible();
   await page.getByLabel('View').selectOption('solved');
   await expect(rowOf(page, 'It closes when I press Pay.')).toBeVisible();
@@ -1291,7 +1291,7 @@ test('the timeline has clearly more than half of the height, until one writes', 
     await page.setViewportSize({ width, height });
     await page.goto(inbox(s, `&conversation=${id}`));
     await expect(timeline(page)).toContainText('It closes');
-    const share = async () => (await timeline(page).boundingBox())!.height / (await page.getByRole('region', { name: 'Conversation' }).boundingBox())!.height;
+    const share = async () => (await timeline(page).boundingBox())!.height / (await page.getByRole('region', { name: 'Conversation', exact: true }).boundingBox())!.height;
     expect(await share(), `${width}`).toBeGreaterThan(0.57);
     expect((await reply(page).boundingBox())!.height).toBeLessThan(42);
     await reply(page).focus();
@@ -1597,7 +1597,7 @@ test('a long name of a colleague gives way to the subject, and never hides that 
       await expect(writes).toBeVisible({ timeout: 4_500 });
     }).toPass({ timeout: 15_000 });
     expect(await heading.evaluate((element) => element.scrollWidth <= element.clientWidth), `subject at ${width}`).toBe(width === 1280);
-    const [subject, words, header] = await Promise.all([heading.boundingBox(), writes.boundingBox(), page.getByRole('region', { name: 'Conversation' }).boundingBox()]);
+    const [subject, words, header] = await Promise.all([heading.boundingBox(), writes.boundingBox(), page.getByRole('region', { name: 'Conversation', exact: true }).boundingBox()]);
     expect(await writes.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
     expect(words!.x + words!.width).toBeLessThanOrEqual(header!.x + header!.width);
     expect(subject!.width, `subject at ${width}`).toBeGreaterThan(header!.width * 0.35);

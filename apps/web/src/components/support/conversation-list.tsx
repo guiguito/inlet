@@ -55,7 +55,7 @@ function Row({ row, open, userId, nameOf, selected, onSelect }: { row: SupportCo
   const others = whoElse(row.presence, userId, nameOf);
   /** A subject is the beginning of the first message, until somebody changes it: until then, saying both says one thing twice. */
   const repeats = lastMessage?.kind === 'message' && lastMessage.line.trimEnd() === row.subject;
-  const snooze = row.snoozedUntilReply ? 'Until they write' : row.snoozedUntil ? `Until ${formatDateTime(row.snoozedUntil)}` : null;
+  const snooze = row.snoozedGroup ? 'Until a crash is fixed' : row.snoozedUntilReply ? 'Until they write' : row.snoozedUntil ? `Until ${formatDateTime(row.snoozedUntil)}` : null;
   return (
     <li data-still={row.id} className={cn('relative flex gap-2.5 px-3 py-2.5 hover:bg-accent/50', open && 'bg-primary/6 hover:bg-primary/6', selected && !open && 'bg-accent/70')}>
       {open ? <span aria-hidden="true" className="absolute inset-y-0 left-0 w-0.5 bg-primary" /> : null}

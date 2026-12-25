@@ -8,10 +8,10 @@ const when = new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeri
 /** At nine, `days` later: when a day of work begins, in the reader's own time zone. */
 const morning = (now: Date, days: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + days, 9);
 
-export type Snooze = { until: string } | { untilReply: true } | null;
+export type Snooze = { until: string } | { untilReply: true } | { crashGroupId: string } | null;
 
-/** SU-015: for one conversation or for a selection. `onDate` asks for another time. */
-export function SnoozeMenu({ snoozed = false, disabled = false, open, onOpenChange, onSnooze, onDate, label = 'Snooze' }: { snoozed?: boolean; disabled?: boolean; open?: boolean; onOpenChange?: (open: boolean) => void; onSnooze: (snooze: Snooze) => void; onDate: () => void; label?: string }) {
+/** SU-015: for one conversation or for a selection. `crashes` are the open crash groups it may wait for, which the reader can read. `onDate` asks for another time. */
+export function SnoozeMenu({ crashes = [], snoozed = false, disabled = false, open, onOpenChange, onSnooze, onDate, label = 'Snooze' }: { crashes?: { groupId: string; title: string }[]; snoozed?: boolean; disabled?: boolean; open?: boolean; onOpenChange?: (open: boolean) => void; onSnooze: (snooze: Snooze) => void; onDate: () => void; label?: string }) {
   const now = new Date();
   const times: [string, Date][] = [
     ['In three hours', new Date(Math.ceil((now.getTime() + 3 * 3_600_000) / 900_000) * 900_000)],
@@ -37,6 +37,18 @@ export function SnoozeMenu({ snoozed = false, disabled = false, open, onOpenChan
         <DropdownMenuItem onSelect={() => onSnooze({ untilReply: true })}>
           <MenuWords label="Until they write" />
         </DropdownMenuItem>
+        {crashes.map(({ groupId, title }) => (
+          <DropdownMenuItem key={groupId} onSelect={() => onSnooze({ crashGroupId: groupId })}>
+            <span className="min-w-0">
+              Until the crash is fixed
+              {crashes.length > 1 ? (
+                <span dir="auto" className="line-clamp-2 break-words text-left text-xs text-muted-foreground">
+                  {title}
+                </span>
+              ) : null}
+            </span>
+          </DropdownMenuItem>
+        ))}
         {times.map(([words, time]) => (
           <DropdownMenuItem key={words} onSelect={() => onSnooze({ until: time.toISOString() })}>
             <MenuWords label={words} hint={when.format(time)} />

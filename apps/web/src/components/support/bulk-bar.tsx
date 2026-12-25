@@ -24,6 +24,7 @@ type Change = SupportBulkChange & { spam?: true };
 /** The API answers a code for each: the same thing said of the change that was asked. */
 function whyWords(code: string, change: Change): string {
   if (code === 'conversation_not_found') return 'it was deleted meanwhile';
+  if (code === 'validation_failed' && change.snooze && 'crashGroupId' in change.snooze) return 'it is solved, or no longer linked to that crash';
   if (code === 'validation_failed' && change.snooze) return 'it is solved, and a solved conversation cannot be snoozed';
   if (code === 'support_limit_reached') return 'this support database holds as many tags as it can';
   return code === 'internal_error' || code === 'support_busy' ? 'Inlet failed at it. Try again' : `Inlet refused it (${code})`;
@@ -32,7 +33,7 @@ function whyWords(code: string, change: Change): string {
 export type Outcome = { did: string; refused: { row: SupportConversationRow | undefined; id: string; why: string }[] };
 
 /** The same thing on every conversation that is selected (SU-088). Replies are not among them: they are written one at a time. */
-export function BulkBar({ databaseId, selected, members, userId, onClear, onDone }: { databaseId: string; selected: Map<string, SupportConversationRow>; members: Member[]; userId: string; onClear: () => void; onDone: (outcome: Outcome) => void }) {
+export function BulkBar({ databaseId, crash, selected, members, userId, onClear, onDone }: { databaseId: string; /** The open crash group that the whole list is linked to, when it is narrowed to one. */ crash: { groupId: string; title: string } | null; selected: Map<string, SupportConversationRow>; members: Member[]; userId: string; onClear: () => void; onDone: (outcome: Outcome) => void }) {
   const refresh = useRefreshInbox(databaseId);
   const [asking, setAsking] = useState<'tag' | 'snooze' | 'spam' | null>(null);
   const act = useAct({
@@ -86,7 +87,7 @@ export function BulkBar({ databaseId, selected, members, userId, onClear, onDone
           <TagIcon />
           Tag
         </Button>
-        <SnoozeMenu snoozed disabled={act.isPending} onSnooze={(snooze) => run(snooze ? 'snoozed' : 'no longer snoozed', { snooze })} onDate={() => setAsking('snooze')} />
+        <SnoozeMenu snoozed crashes={crash ? [crash] : []} disabled={act.isPending} onSnooze={(snooze) => run(snooze ? 'snoozed' : 'no longer snoozed', { snooze })} onDate={() => setAsking('snooze')} />
         <Button variant="outline" size="sm" className="px-2.5" disabled={act.isPending} onClick={() => setAsking('spam')}>
           Spam
         </Button>

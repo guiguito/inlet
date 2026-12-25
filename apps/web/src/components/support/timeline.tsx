@@ -39,6 +39,7 @@ export function Timeline({
   personName,
   claimed,
   nameOf,
+  crashOf,
   newAfter,
   seen,
   gap,
@@ -58,6 +59,8 @@ export function Timeline({
   /** Said beside that name wherever nothing but their own word stands behind it. */
   claimed: boolean;
   nameOf: (id: string) => string;
+  /** The title of a crash group, to who can read it. */
+  crashOf: (groupId: string) => string | null;
   newAfter: number;
   seen: number;
   /** Something after `seen` is not on the page yet. */
@@ -156,7 +159,7 @@ export function Timeline({
   let changes: SupportEntry[] = [];
   let today = '';
   const flush = () => {
-    if (changes.length > 0) items.push(<Changes key={changes[0]!.id} entries={changes} userId={userId} personName={personName} nameOf={nameOf} />);
+    if (changes.length > 0) items.push(<Changes key={changes[0]!.id} entries={changes} userId={userId} personName={personName} nameOf={nameOf} crashOf={crashOf} />);
     changes = [];
   };
   for (const entry of entries) {
@@ -253,10 +256,10 @@ const At = ({ at }: { at: string }) => (
 
 /** Many changes in a row take one line until they are asked for. */
 const SHOWN = 3;
-function Changes({ entries, userId, personName, nameOf }: { entries: SupportEntry[]; userId: string; personName: string; nameOf: (id: string) => string }) {
+function Changes({ entries, userId, personName, nameOf, crashOf }: { entries: SupportEntry[]; userId: string; personName: string; nameOf: (id: string) => string; crashOf: (groupId: string) => string | null }) {
   const line = (entry: SupportEntry) => (
     <p key={entry.id} className="break-words" dir="auto">
-      {activityWords(entry, userId, personName, nameOf)} <span className="ms-1">
+      {activityWords(entry, userId, personName, nameOf, crashOf)} <span className="ms-1">
         <At at={entry.createdAt} />
       </span>
     </p>
