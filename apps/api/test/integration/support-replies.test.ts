@@ -112,8 +112,7 @@ describe('replies, notes and drafts', () => {
       expect((await reply(a.statusCode === 409 ? ana : ben)).statusCode).toBe(201);
     });
 
-    it('is refused after a message, a note or a key’s note of somebody else, and not after an activity or one’s own', async () => {
-      await note(ana);
+    it('is refused after a message, a note or a key’s note, and not after an activity', async () => {
       await s.asTeam(id, { databaseId: s.databaseId, kind: 'device', id: 'dev_x' }, (tx, conversation) => applyCause(tx, conversation, 'set_open', { kind: 'user', id: ben.id }));
       expect((await reply(ana, { lastSeen: 1 })).statusCode).toBe(201);
       const seen = await lastSeen();
@@ -122,6 +121,19 @@ describe('replies, notes and drafts', () => {
       const refused = await reply(ana, { lastSeen: seen });
       expect(refused.statusCode).toBe(409);
       expect(refused.json().error.details.entries.map((entry: { kind: string; author: { kind: string } }) => [entry.kind, entry.author.kind])).toEqual([['note', 'key'], ['message', 'person']]);
+    });
+
+    it('is sent once when its author presses twice, or tries again after a lost answer (section 10)', async () => {
+      const answers = await Promise.all([reply(ana, { lastSeen: 1 }), reply(ana, { lastSeen: 1 })]);
+      answers.push(await reply(ana, { lastSeen: 1 }));
+      expect(answers.map((answer) => answer.statusCode).toSorted()).toEqual([201, 409, 409]);
+      expect(errorCode(answers[2]!)).toBe('conversation_changed');
+      await release();
+      expect((await read()).entries.filter((entry) => entry.kind === 'reply')).toHaveLength(1);
+      // So does a note of one's own that this page has not shown.
+      const seen = await lastSeen();
+      await note(ana);
+      expect(errorCode(await reply(ana, { lastSeen: seen }))).toBe('conversation_changed');
     });
 
     it('is refused when the conversation it was written in was merged since, whose positions are others', async () => {
@@ -242,6 +254,23 @@ describe('replies, notes and drafts', () => {
       expect((await list()).conversations[0]).toMatchObject({ state: 'answered', writable: true });
     });
 
+    it.each(['released', 'taken back'] as const)('opens another conversation for who writes to one shown as closed, whether the reply is then %s (SU-013)', async (then) => {
+      await set({ state: 'solved', solvedAt: new Date(Date.now() - 31 * DAY), awaitingSince: null });
+      const before = await situation();
+      const entryId = await sent(ana);
+      const answer = (await write()).json();
+      expect(answer).toMatchObject({ continues: id, conversation: { continues: id, state: 'open' } });
+      expect(answer.conversation.id).not.toBe(id);
+      if (then === 'released') {
+        await release();
+        expect(await read()).toMatchObject({ conversation: { state: 'answered', writable: true }, entries: [{ kind: 'message' }, { kind: 'reply' }] });
+      } else {
+        await undo(ana, entryId);
+        expect(await situation()).toEqual(before);
+        expect(await kinds()).toEqual(['message']);
+      }
+    });
+
     it('keeps the order of the list until it leaves', async () => {
       const second = (await s.openAs({ secret }, message('Second'))).conversation.id;
       const order = async () => (await list()).conversations.map((one: { id: string }) => one.id);
@@ -360,6 +389,89 @@ describe('replies, notes and drafts', () => {
       await set({ snoozedUntil: until });
       await undo(ana, second);
       expect(await row()).toMatchObject({ snoozedUntil: until });
+    });
+
+    it('gives back no snooze once the person has written, with another reply after it or not (SU-015)', async () => {
+      const until = new Date(Date.now() + DAY);
+      await set({ snoozedUntil: until });
+      const alone = await sent(ana, { then: 'solve' });
+      await write();
+      await undo(ana, alone);
+      expect(await row()).toMatchObject({ state: 'open', snoozedUntil: null });
+
+      await set({ snoozedUntil: until });
+      const first = await sent(ana, { then: 'solve' });
+      await write();
+      const second = await sent(ben);
+      await undo(ana, first);
+      expect(await row()).toMatchObject({ state: 'waiting', snoozedUntil: null });
+      await undo(ben, second);
+      expect(await row()).toMatchObject({ state: 'open', snoozedUntil: null });
+
+      // Nobody wrote: the first reply alone had ended it.
+      await set({ snoozedUntil: until });
+      const solved = await sent(ana, { then: 'solve' });
+      const after = await sent(ben);
+      await undo(ana, solved);
+      expect(await row()).toMatchObject({ state: 'waiting', snoozedUntil: until });
+      await undo(ben, after);
+      expect(await row()).toMatchObject({ state: 'open', snoozedUntil: until });
+    });
+
+    it('begins the wait with what the person wrote after a member solved it meanwhile (SU-124)', async () => {
+      const entryId = await sent(ana);
+      await s.asTeam(id, { databaseId: s.databaseId, kind: 'device', id: 'dev_x' }, (tx, conversation) => applyCause(tx, conversation, 'set_solved', { kind: 'user', id: ben.id }));
+      await write();
+      const { awaitingSince } = await row();
+      await undo(ana, entryId);
+      expect(await row()).toMatchObject({ state: 'open', awaitingSince });
+    });
+
+    it('leaves no solution and no reopening of a Send and solve in the figures (SU-121)', async () => {
+      const entryId = await sent(ana, { then: 'solve' });
+      await write();
+      await undo(ana, entryId);
+      expect(await row()).toMatchObject({ state: 'open', solvedAt: null, timesReopened: 0 });
+      const first = await sent(ana, { then: 'solve' });
+      const second = await sent(ben);
+      await undo(ana, first);
+      expect(await row()).toMatchObject({ state: 'waiting', solvedAt: null, timesReopened: 0 });
+      await undo(ben, second);
+      expect(await row()).toMatchObject({ state: 'open', solvedAt: null, timesReopened: 0 });
+    });
+
+    it('keeps the solution of a second reply that solved it too', async () => {
+      const first = await sent(ana, { then: 'solve' });
+      await sent(ben, { then: 'solve' });
+      await write();
+      await undo(ana, first);
+      expect(await row()).toMatchObject({ state: 'open', solvedAt: expect.any(Date), timesReopened: 1 });
+    });
+
+    const activities = async () => (await entries()).filter((entry) => entry.kind === 'activity').map(({ activityKind, userId, details }) => ({ activityKind, userId, details }));
+
+    it('gives the change of state to the second reply that makes the same one (SU-016)', async () => {
+      const first = await sent(ana, { assign: false });
+      const second = await sent(ben, { assign: false });
+      await undo(ana, first);
+      expect(await activities()).toEqual([{ activityKind: 'state_changed', userId: ben.id, details: { from: 'new', to: 'waiting', cause: 'reply' } }]);
+      await undo(ben, second);
+      expect(await kinds()).toEqual(['message']);
+    });
+
+    it('assigns the conversation to who replied next, unless they said not to (SU-014)', async () => {
+      const [first, second, third] = [await sent(ana), await sent(ben, { assign: false }), await sent(ben)];
+      await undo(ana, first);
+      expect((await row()).assigneeId).toBe(ben.id);
+      expect((await activities()).filter((one) => one.activityKind === 'assigned')).toEqual([{ activityKind: 'assigned', userId: ben.id, details: { from: null, to: ben.id } }]);
+      await undo(ben, third);
+      expect((await row()).assigneeId).toBeNull();
+      await undo(ben, second);
+      expect(await kinds()).toEqual(['message']);
+      const own = await sent(ana);
+      await sent(ben, { assign: false });
+      await undo(ana, own);
+      expect((await row()).assigneeId).toBeNull();
     });
 
     it('leaves another reply that is on its way in force, whichever goes first', async () => {

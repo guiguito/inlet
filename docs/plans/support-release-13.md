@@ -550,7 +550,7 @@ export type EntryView; // the team's view: kind, author, text, markdown, positio
 ```
 
 Rules:
-- `conversation_changed` when a message, reply or note not by the sender has `position > lastSeen`; `details` holds those entries. Activities do not count.
+- `conversation_changed` when a message, reply or note, the sender's own included, has `position > lastSeen`; `details` holds those entries. Activities do not count.
 - The entry's `undo` holds state, assignee, snooze and `awaiting_since`, before and after. Undo, by its author and before `released_at`, deletes the entry with its activities, and restores each of the four whose present value is still the "after". Later than that: `reply_already_sent`.
 - `releaseDueReplies` locks the conversation, sets `released_at` and the next `client_position`, sets `first_replied_at` once and `last_replied_at`, commits, then calls `personSees`.
 - A reply that reaches nobody, because the requester has neither a verified user ID nor a live device, is `recipient_unreachable`.
@@ -911,3 +911,4 @@ What later stages stand on. Each task adds what it leaves: modules, functions, t
 - **Task 12** replaces the `'Support'` of `sendReply` by the shown name. **Task 13** lifts the refusal of keys at its top; the rest of `sendReply` and `undoReply` takes a key but for the assignment. `savedReplyGaps` refuses the four names with a fallback too.
 - The client of the interface stops saving a draft before it sends: a save that arrives after the reply brings the draft back.
 - Unread mentions: `support_mentions.seen_at is null` (Task 11).
+- `lastSeen` is refused for one's own entries too: after a send, the interface sends the `position` of the entry it got back (Task 19). A client route that asks whether a conversation is closed asks `stateToTell`.

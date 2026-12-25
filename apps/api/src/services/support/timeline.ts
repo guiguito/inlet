@@ -414,6 +414,18 @@ export async function keepUndo(tx: Db, entryId: string, undo: ReplyUndo): Promis
   await tx.update(supportEntries).set({ undo }).where(eq(supportEntries.id, entryId));
 }
 
+/** SU-016: of the activities `ids`, those of these kinds are what another reply made, now that the one that wrote them is taken back. Returns them. */
+export async function handActivities(tx: Db, ids: string[], kinds: ConversationActivityKind[], author: Pick<SupportEntryRow, 'userId' | 'credentialId'>, details?: Record<string, unknown>): Promise<string[]> {
+  if (ids.length === 0) return [];
+  const { userId, credentialId } = author;
+  const handed = await tx
+    .update(supportEntries)
+    .set({ userId, credentialId, ...(details && { details }) })
+    .where(and(inArray(supportEntries.id, ids), inArray(supportEntries.activityKind, kinds)))
+    .returning({ id: supportEntries.id });
+  return handed.map(({ id }) => id);
+}
+
 /**
  * SU-082: removes a reply that was not released, with the activities it wrote. Under the conversation's
  * lock. Its images are its author's again, for another hour, and are returned in their order: an image

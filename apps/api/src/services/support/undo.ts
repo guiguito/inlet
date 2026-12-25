@@ -31,24 +31,41 @@ const sameState = (a: Pick<ReplySituation, 'state' | 'stateSince'>, b: ReplySitu
 /** SU-124: the wait begins with the first message no reply answered, so with the earlier of two. */
 export const earlier = (a: string | null, b: string | null) => (a === null || (b !== null && b < a) ? b : a);
 
-/**
- * `now` as if the reply had never been: each value it changed goes back, unless something changed it
- * since. `answered`: another reply was sent after it, which set the state and ended the wait itself.
- */
-export function without(now: ReplySituation, { before, after }: ReplyUndo, answered: boolean): ReplySituation {
+/** What stands after a reply that is taken back. */
+export type Since = {
+  /** Another reply, which set the state and ended the wait itself. */
+  answered: boolean;
+  /** The next reply made the very state this one had made, so that it is its own now. */
+  inherited: boolean;
+  /** A message of the person, which would have ended any snooze (SU-015). */
+  wrote: boolean;
+};
+
+/** The next reply changed no state, because this one had made the same. */
+export const inherits = (next: ReplyUndo, { after }: ReplyUndo): boolean => sameState(next.before, after) && sameState(next.after, after);
+
+/** `now` as if the reply had never been: each value it changed goes back, unless something changed it since. */
+export function without(now: ReplySituation, { before, after }: ReplyUndo, { answered, inherited, wrote }: Since): ReplySituation {
   const left = { ...now };
-  if (!answered && sameState(now, after)) {
-    const { state, stateSince, solvedAt, timesReopened } = before;
-    Object.assign(left, { state, stateSince, solvedAt, timesReopened });
+  if (sameState(now, after)) {
+    if (!answered) {
+      const { state, stateSince, solvedAt, timesReopened } = before;
+      Object.assign(left, { state, stateSince, solvedAt, timesReopened });
+    }
+  } else if (!inherited && after.solvedAt !== before.solvedAt && now.solvedAt === after.solvedAt) {
+    // It solved the conversation, and whatever opened it again reopened nothing (SU-121).
+    left.solvedAt = before.solvedAt;
+    left.timesReopened -= 1;
   }
   if (now.assigneeId === after.assigneeId) left.assigneeId = before.assigneeId;
   // One that is solved neither waits nor is snoozed (SU-015, SU-124).
   if (left.state === 'solved') return left;
-  if (now.snoozedUntil === after.snoozedUntil && now.snoozedUntilReply === after.snoozedUntilReply) {
+  if (!wrote && now.snoozedUntil === after.snoozedUntil && now.snoozedUntilReply === after.snoozedUntilReply) {
     left.snoozedUntil = before.snoozedUntil;
     left.snoozedUntilReply = before.snoozedUntilReply;
   }
-  if (!answered) left.awaitingSince = earlier(before.awaitingSince, now.awaitingSince);
+  // Somebody who solved it since ended the wait there was.
+  if (!answered && now.solvedAt === after.solvedAt) left.awaitingSince = earlier(before.awaitingSince, now.awaitingSince);
   return left;
 }
 

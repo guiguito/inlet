@@ -209,8 +209,8 @@ export type ReplySituation = {
   snoozedUntilReply: boolean;
   awaitingSince: string | null;
 };
-/** SU-082: what taking a reply back restores. `conversationId` tells whether it was merged since; `activities` are the entries the reply wrote. */
-export type ReplyUndo = { conversationId: string; before: ReplySituation; after: ReplySituation; activities: string[] };
+/** SU-082: what taking a reply back restores. `conversationId` tells whether it was merged since; `activities` are the entries the reply wrote; `assign`, whether its author takes a conversation nobody has. */
+export type ReplyUndo = { conversationId: string; before: ReplySituation; after: ReplySituation; activities: string[]; assign: boolean };
 
 const conversationId = () =>
   text('conversation_id')

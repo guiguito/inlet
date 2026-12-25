@@ -132,8 +132,12 @@ function clientEntry(row: Seen, owner: Owner): ClientEntry {
   };
 }
 
-/** SU-013. */
+/** SU-013. Asked of the state the person is told (`stateToTell`), or what they meet would tell them of a reply on its way. */
 const closed = (row: Pick<SupportConversationRow, 'state' | 'solvedAt'>, now: number) => row.state === 'solved' && row.solvedAt !== null && now - row.solvedAt.getTime() > REOPEN_MS;
+
+/** What `stateToTell` leaves out, the latest first. Under the conversation's lock. */
+const leavingOf = async (tx: Db, conversationId: string): Promise<ReplyUndo[]> =>
+  (await tx.select({ undo: e.undo }).from(e).where(and(eq(e.conversationId, conversationId), eq(e.kind, 'reply'), isNull(e.releasedAt))).orderBy(desc(e.position))).flatMap(({ undo }) => undo ?? []);
 
 type View = { conversation: ClientConversation; epoch: number; last: number };
 
@@ -460,7 +464,7 @@ export async function sendMessage(ctx: AppContext, proof: SupportProof, conversa
       const { conversation, requester } = await lockOwn(tx, owner, conversationId);
       touched.push(conversation.id);
       const news = said(proof, body);
-      if (closed(conversation, now) || conversation.lastPosition >= ctx.env.limits.supportEntriesMax) {
+      if (closed(stateToTell(conversation, await leavingOf(tx, conversation.id)), now) || conversation.lastPosition >= ctx.env.limits.supportEntriesMax) {
         const { deviceId, userId, userIdVerified, email, emailCertainty, name, installationId, sessionId } = requester;
         const next = await begin(ctx, tx, { owner, proven, address, counted }, body, hash, { deviceId, userId, userIdVerified, email, emailCertainty, name, installationId, sessionId, ...news }, conversation);
         held = next.held;

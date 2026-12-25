@@ -9,9 +9,9 @@ import { ApiError, apiError, errors } from '../../lib/errors.js';
 import { supportDatabaseRoleOf, type Principal, type SupportDatabaseAccess } from '../access.js';
 import { invalidField } from '../email/databases.js';
 import { personSees } from './live.js';
-import { appendActivity, appendEntry, applyCause, endOf, endSnooze, keepUndo, lockConversation, releaseEntry, removeReply, updateConversation } from './timeline.js';
+import { appendActivity, appendEntry, applyCause, endOf, endSnooze, handActivities, keepUndo, lockConversation, releaseEntry, removeReply, updateConversation } from './timeline.js';
 import { conversationActor, readersOf } from './triage.js';
-import { earlier, situationColumns, situationOf, without } from './undo.js';
+import { earlier, inherits, situationColumns, situationOf, without } from './undo.js';
 import { memberKey } from './uploads.js';
 
 /**
@@ -143,18 +143,17 @@ const CHANGES_SHOWN = 50;
 /** SU-082. Its details are the entries themselves, and the conversation they are in now. */
 class ConversationChanged extends ApiError {
   constructor(private readonly changes: { conversationId: string; entries: EntryView[] }) {
-    super('conversation_changed', 'Somebody wrote in this conversation since you last looked. Read it, then send again or change your reply.');
+    super('conversation_changed', 'Something was written in this conversation since you last looked. Read it, then send again or change your reply.');
   }
   override toBody(): ApiErrorBody {
     return { error: { code: this.code, message: this.message, details: this.changes as never } };
   }
 }
 
-/** Activities do not count: nobody answers them. Of a conversation merged since, the position is of another numbering, and says nothing. */
-async function requireSeen(tx: Db, conversation: SupportConversationRow, asked: string, principal: Principal, lastSeen: number): Promise<void> {
+/** One's own entries count too, or a second press, or a retry after a lost answer, would send a reply twice (section 10). Activities do not: nobody answers them. Of a conversation merged since, the position is of another numbering, and says nothing. */
+async function requireSeen(tx: Db, conversation: SupportConversationRow, asked: string, lastSeen: number): Promise<void> {
   const merged = conversation.id !== asked;
-  const own = principal.kind === 'user' ? e.userId : e.credentialId;
-  const entries = await entryViews(tx, conversation.id, and(merged ? undefined : gt(e.position, lastSeen), ne(e.kind, 'activity'), sql`${own} is distinct from ${authorOf(principal).id}`), CHANGES_SHOWN);
+  const entries = await entryViews(tx, conversation.id, and(merged ? undefined : gt(e.position, lastSeen), ne(e.kind, 'activity')), CHANGES_SHOWN);
   if (merged || entries.length > 0) throw new ConversationChanged({ conversationId: conversation.id, entries });
 }
 
@@ -180,7 +179,7 @@ export async function sendReply(ctx: AppContext, { database }: SupportDatabaseAc
   if (gaps.length > 0) throw invalidField('markdown', `Fill in ${gaps.map((name) => `{{${name}}}`).join(', ')} before sending.`);
 
   return changing(ctx, database.id, conversationId, async (tx, conversation) => {
-    await requireSeen(tx, conversation, conversationId, principal, input.lastSeen);
+    await requireSeen(tx, conversation, conversationId, input.lastSeen);
     if (conversation.filteredReason) throw invalidField('conversationId', 'This conversation is in Filtered. Bring it back to the inbox, then reply.');
     await requireReachable(tx, conversation.id);
 
@@ -206,10 +205,38 @@ export async function sendReply(ctx: AppContext, { database }: SupportDatabaseAc
       await appendActivity(tx, conversation, actor, 'assigned', { from: null, to: principal.userId });
     }
     const written = await tx.select({ id: e.id }).from(e).where(and(eq(e.conversationId, conversation.id), gt(e.position, entry.position)));
-    await keepUndo(tx, entry.id, { conversationId: conversation.id, before, after: situationOf(conversation), activities: written.map(({ id }) => id) });
+    await keepUndo(tx, entry.id, { conversationId: conversation.id, before, after: situationOf(conversation), activities: written.map(({ id }) => id), assign: input.assign });
     await clearDraft(tx, principal, conversation.id, 'reply');
     return viewOf(tx, entry);
   });
+}
+
+type SentReply = Pick<SupportEntryRow, 'id' | 'position' | 'userId' | 'credentialId' | 'releasedAt'> & { undo: ReplyUndo | null };
+
+/**
+ * The conversation, and what the replies `later` than this one would restore, as if this one had never
+ * been. What the next one did not change because this one had, it has done now: the same state, and
+ * taking a conversation that nobody has (SU-014). Returns the activities that are theirs from now on.
+ */
+async function handOver(tx: Db, conversation: SupportConversationRow, reply: SentReply & { undo: ReplyUndo }, later: SentReply[]): Promise<string[]> {
+  const { undo } = reply;
+  const others = later.flatMap((one) => (one.undo?.conversationId === conversation.id ? [{ ...one, undo: one.undo }] : []));
+  const next = others[0];
+  const wrote = (await tx.$count(e, and(eq(e.conversationId, conversation.id), eq(e.kind, 'message'), gt(e.position, reply.position)))) > 0;
+  const since = { answered: later.length > 0, inherited: next !== undefined && inherits(next.undo, undo), wrote };
+  const took = undo.before.assigneeId === null && undo.after.assigneeId !== null && conversation.assigneeId === undo.after.assigneeId;
+  const heir = took ? others.find((one) => one.undo.assign && one.userId !== null) : undefined;
+
+  const made = next && since.inherited ? await handActivities(tx, undo.activities, ['state_changed', 'snooze_ended'], next) : [];
+  const taken = heir ? await handActivities(tx, undo.activities, ['assigned'], heir, { from: null, to: heir.userId }) : [];
+  await updateConversation(tx, conversation, { ...situationColumns(without(situationOf(conversation), undo, since)), ...(heir && { assigneeId: heir.userId }) });
+  for (const one of others) {
+    const before = without(one.undo.before, undo, { ...since, answered: one !== next });
+    const after = without(one.undo.after, undo, since);
+    if (one === heir) after.assigneeId = heir.userId;
+    await keepUndo(tx, one.id, { ...one.undo, before, after, activities: [...one.undo.activities, ...(one === next ? made : []), ...(one === heir ? taken : [])] });
+  }
+  return [...made, ...taken];
 }
 
 /**
@@ -227,13 +254,11 @@ export async function undoReply(ctx: AppContext, { database }: SupportDatabaseAc
     if (reply.releasedAt || !reply.undo) throw apiError('reply_already_sent', 'That reply has left, and can no longer be taken back.');
 
     const { undo } = reply;
-    const [next] = await tx.select(columns).from(e).where(and(isReply, gt(e.position, reply.position))).orderBy(asc(e.position)).limit(1);
-    const images = await removeReply(tx, conversation, reply.id, undo.activities);
-    if (undo.conversationId === conversation.id) {
-      await updateConversation(tx, conversation, situationColumns(without(situationOf(conversation), undo, next !== undefined)));
-      // Taking the next one back must not bring back what this one had made. Who has it is settled above.
-      if (next?.undo && !next.releasedAt) await keepUndo(tx, next.id, { ...next.undo, before: { ...without(next.undo.before, undo, false), assigneeId: next.undo.before.assigneeId } });
-    } else if (!next && undo.before.awaitingSince !== null) {
+    const later = await tx.select(columns).from(e).where(and(isReply, gt(e.position, reply.position))).orderBy(asc(e.position));
+    const inPlace = undo.conversationId === conversation.id;
+    const handed = inPlace ? await handOver(tx, conversation, { ...reply, undo }, later) : [];
+    const images = await removeReply(tx, conversation, reply.id, undo.activities.filter((id) => !handed.includes(id)));
+    if (!inPlace && later.length === 0 && undo.before.awaitingSince !== null) {
       // Merged since (SU-017): what it was is of another conversation, but the person waits again, in this one.
       const wait = earlier(undo.before.awaitingSince, situationOf(conversation).awaitingSince)!;
       if (conversation.state !== 'new') await applyCause(tx, conversation, 'merged_for_team', conversationActor(principal));

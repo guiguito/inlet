@@ -8225,15 +8225,19 @@ touch it.
   none of these, and its author did not take it back. Only a deletion stops it.
 - **For its ten seconds the client is told the state from before**, worked out at each read from the `undo` of the
   replies on their way. `answered` would announce a reply nobody can read yet. It costs no column and no second write.
-  A message sent to a conversation closed for more than 30 days, in the ten seconds of the reply that reopens it, goes
-  into that conversation instead of opening another, where the reply would be missing.
+  A message is judged by that same state: one sent to a conversation closed for more than 30 days opens another
+  (SU-013) though a reply is about to reopen it. That reply then arrives in the earlier one.
 - **`undo` holds the time of the state, `solved_at` and the count of reopenings too**, or a reply that solved and was
   taken back would leave them in the figures (SU-121). The state goes back only if nobody set it since, even to the
   same one: its time tells.
 - **The wait goes back to the first message no reply answered** (SU-124), also when the person wrote again meanwhile.
-  The plan kept the later one. A conversation that is solved is given back neither its wait nor its snooze.
+  The plan kept the later one. A conversation that is solved is given back neither its wait nor its snooze. One that
+  somebody solved meanwhile keeps the wait that began after, and one the person has written to gets no snooze back.
 - **With a second reply on its way, the first is taken out from under it**: the second keeps its state, and its `undo`
-  receives what the first had saved.
+  receives what the first had saved. What the second left as it was because the first had done it is its own from then
+  on, with the activity: the same state, and the conversation nobody had, unless its author said not to take it.
+- **One's own entries count for `conversation_changed`**, which the plan left out: two presses, or a retry after a lost
+  answer, would send a reply twice. Two members and one member twice meet the same rule, under the same lock.
 - **After a merge, taking back restores nothing of the source**, and makes the target `open`, without a snooze, when
   the person was waiting.
 - **Taking back returns the images to their author**, unused for another hour, and makes the text a draft again unless
