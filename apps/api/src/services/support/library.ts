@@ -11,14 +11,15 @@ import { invalidField } from '../email/databases.js';
 import { recordSupportActivity } from './activity.js';
 import { oneLine } from './client.js';
 import { COUNTED_LIVE, rememberCount } from './live.js';
-import { databaseNotFound } from './timeline.js';
+import { databaseNotFound, shareDatabase } from './timeline.js';
 
 /**
  * What a team prepares for its answers: tags (SU-087), saved replies (SU-086) and the names people are
  * shown (SU-083). The caller has checked the role. Clients see the names, copied into replies, and nothing else.
  *
- * Locks: the database's row first, for the counts, then tags, then saved replies. Whoever renames or
- * deletes a tag takes no database row, so it waits for nobody who waits for it.
+ * Locks: the database's row first, for the counts, then tags, then saved replies. A deletion shares that row
+ * first (`shareDatabase`): its activity asks for it at the end, while a deletion of the database would hold it
+ * and wait for the tag. Whoever renames a tag takes none.
  */
 
 /** One creation at a time, for the count. */
@@ -132,6 +133,7 @@ export async function deleteTag(ctx: AppContext, databaseId: string, principal: 
     taken = rowCount ?? 0;
   }
   return ctx.db.transaction(async (tx) => {
+    await shareDatabase(tx, databaseId);
     // Alone from here on: a conversation that takes it, and a saved reply, hold it until they are written.
     const [tag] = await tx.select({ id: g.id }).from(g).where(own).for('update');
     if (!tag) throw tagNotFound();
@@ -207,6 +209,7 @@ export async function saveSavedReply(ctx: AppContext, databaseId: string, input:
 
 export async function deleteSavedReply(ctx: AppContext, databaseId: string, principal: Principal, id: string): Promise<void> {
   await ctx.db.transaction(async (tx) => {
+    await shareDatabase(tx, databaseId);
     const gone = await tx.delete(r).where(and(eq(r.id, id), eq(r.supportDatabaseId, databaseId))).returning({ id: r.id });
     if (!gone[0]) throw replyNotFound();
     await recordSupportActivity(tx, { databaseId, kind: 'saved_reply_deleted', principal, subjectId: id });

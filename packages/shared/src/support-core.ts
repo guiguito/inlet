@@ -64,10 +64,11 @@ export function subjectFrom(text: string): string {
  * braces are what somebody wrote.
  *
  * A fallback is written as in Email: between straight quotes, double or single, a backslash before a quote
- * or a backslash standing for that character. The third group is one that is not, which is a gap like none
- * at all, and stays as it was typed. No part can take what the next one looks for, so a long text is read once.
+ * or a backslash standing for that character. The third group is the bar before anything else, closed or
+ * not: a gap like none at all, which stays as it was typed. It looks no further than the bar, so that no
+ * brace hides it and a long text is read once.
  */
-const SAVED_REPLY_VALUE = /\{\{\s*(name|agent|number|appVersion)\s*(?:\|\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s*|(\|[^{}]*))?\}\}/gs;
+const SAVED_REPLY_VALUE = /\{\{\s*(name|agent|number|appVersion)\s*(?:(?:\|\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s*)?\}\}|(\|))/gs;
 
 const each = (matches: Iterable<RegExpMatchArray>) => [...new Set(Array.from(matches, (match) => match[1]!))];
 
@@ -78,13 +79,25 @@ export const savedReplyGaps = (text: string): string[] => each(text.matchAll(SAV
 export const unreadableFallbacks = (text: string): string[] => each(Array.from(text.matchAll(SAVED_REPLY_VALUE)).filter((match) => match[3] !== undefined));
 
 /**
+ * A value goes into Markdown, and a person may be called `[x](https://a.co)`: what `parseReply` gives a
+ * meaning to is dropped from it, wherever it stands, and what would begin a quote or a list from its beginning.
+ */
+const withoutMarks = (value: string): string =>
+  value
+    .replace(/[\\`*_[\]]/g, '')
+    .replace(/\s+/g, ' ')
+    .replace(/^[\s>+-]+/, '')
+    .replace(/^(\d+)[.)](?=\s)/, '$1')
+    .trimEnd();
+
+/**
  * SU-086: each value, or its fallback where it is missing or blank. One without either stays as it was
  * written, and is a gap. So is what a value itself brings, as a person named `{{agent}}` would: it is not filled.
  */
 export function fillSavedReply(text: string, values: { name: string | null; agent: string; number: number; appVersion: string | null }): { text: string; gaps: string[] } {
   const filled = text.replace(SAVED_REPLY_VALUE, (written, name: keyof typeof values, quoted?: string) => {
-    const value = String(values[name] ?? '');
-    return value.trim() !== '' ? value : (quoted?.slice(1, -1).replace(/\\(["'\\])/g, '$1') ?? written);
+    const value = withoutMarks(String(values[name] ?? ''));
+    return value !== '' ? value : (quoted?.slice(1, -1).replace(/\\(["'\\])/g, '$1') ?? written);
   });
   return { text: filled, gaps: savedReplyGaps(filled) };
 }

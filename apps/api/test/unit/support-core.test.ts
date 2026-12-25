@@ -1,4 +1,5 @@
 import { clientState, fillSavedReply, nextState, savedReplyGaps, subjectFrom, unreadableFallbacks, type SupportCause, type SupportState } from '@inlet/shared/support-core';
+import { parseReply } from '@inlet/shared/support-markdown';
 import { describe, expect, it } from 'vitest';
 
 /**
@@ -76,11 +77,24 @@ describe('filling a saved reply (SU-086)', () => {
   });
 
   it('keeps a fallback it cannot read as it was typed, and names it', () => {
-    for (const text of ['{{name | there}}', '{{name | “there”}}', '{{name | "there}}', '{{name | "a" b}}', '{{name|}}']) {
+    for (const text of ['{{name | there}}', '{{name | “there”}}', '{{name | "there}}', '{{name | "a" b}}', '{{name|}}', '{{name | {friend}}}', '{{name | {{friend}}}}', '{{name | }friend}}', '{{name | "a" }', '{{name | there']) {
       expect(fillSavedReply(text, nothing), text).toEqual({ text, gaps: ['name'] });
       expect(unreadableFallbacks(text), text).toEqual(['name']);
     }
     expect(unreadableFallbacks('{{name | "there"}} {{agent}} {{other | x}}')).toEqual([]);
+  });
+
+  it('drops from a value what would make Markdown, and leaves the author’s own', () => {
+    const named = (name: string, text = '{{name}}, hello') => fillSavedReply(text, { ...all, name }).text;
+    expect(named('[x](https://a.co)')).toBe('x(https://a.co), hello');
+    for (const [name, left] of [['**Zoé** _B_ `c`', 'Zoé B c'], ['> Zoé', 'Zoé'], ['- + * > Zoé', 'Zoé'], ['1. Zoé', '1 Zoé'], ['2) Zoé', '2 Zoé'], ['a\nb\n\n- c', 'a b - c'], ['Zoé\\', 'Zoé'], ['```', '{{name}}'], ['O’Neil-Smith Jr. (3.0)', 'O’Neil-Smith Jr. (3.0)']] as const) {
+      expect(named(name), name).toBe(`${left}, hello`);
+      expect(parseReply(named(name)), name).toMatchObject([{ type: 'paragraph', children: [{ type: 'text' }] }]);
+      expect(parseReply(named(name))).toHaveLength(1);
+    }
+    // Nothing is left of it: the fallback, as for one who gave no name.
+    expect(named('***', '{{name | "**there**"}}')).toBe('**there**');
+    expect(named('Zoé', '[{{name}}](https://a.co) **{{agent}}**')).toBe('[Zoé](https://a.co) **Ana**');
   });
 
   it('reads a long text without going back over it', () => {

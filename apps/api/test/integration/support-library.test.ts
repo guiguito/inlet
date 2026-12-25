@@ -238,6 +238,23 @@ describe('the library of a support database', () => {
     });
   });
 
+  it('waits in no circle when a tag or a saved reply is deleted as the database is', async () => {
+    for (const what of ['tags', 'saved-replies'] as const) {
+      const of = await setupSupport(h);
+      const path = `${of.base}/${what}`;
+      const { id: gone } = await ok(asAdmin(h, 'POST', path, what === 'tags' ? { name: 'x' } : answerTo()));
+      let deletion: ReturnType<Call> | undefined;
+      await h.ctx.db.transaction(async (tx) => {
+        // As `deleteSupportDatabase` does: the database, then its rows by cascade.
+        await tx.execute(sql`select id from support_databases where id = ${of.databaseId} for update`);
+        deletion = asAdmin(h, 'DELETE', `${path}/${gone}`);
+        await blocked();
+        await tx.execute(sql`delete from support_databases where id = ${of.databaseId}`);
+      });
+      expect(errorCode(await deletion!)).toBe('support_database_not_found');
+    }
+  });
+
   describe('the name people are shown (SU-083)', () => {
     const reply = async (by = ana) => {
       const lastSeen = (await conversation()).entries.at(-1).position as number;

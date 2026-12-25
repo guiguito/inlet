@@ -8344,7 +8344,11 @@ percentile, of 40 calls for a view or a conversation, of 10 when narrowed, and t
   is then found, and is the renamed one.
 - **A fallback is written as in Email**: between straight quotes, double or single, with a backslash before a quote or a
   backslash. Anything else after the bar stays in the text as it was typed and is a gap. A saved reply is refused when it
-  is saved with one, because it would otherwise fail only in front of a person who gave no name.
+  is saved with one, because it would otherwise fail only in front of a person who gave no name. One with braces in it, or
+  that is never closed, is no exception.
+- **A value loses what makes Markdown** when it is filled in: `[ ] * _`, backticks and backslashes, and what would begin a
+  quote or a list. A person named `[x](https://a.co)` would otherwise put a link in the reply. The price: a name that holds
+  one of these is shown without it.
 - **What a value brings is never filled, and is a gap.** A person named `{{agent}}` gets no agent's name, and the author
   sees that something is left to correct.
 - **A shortcut is one word in lower case**, unique in the database.
