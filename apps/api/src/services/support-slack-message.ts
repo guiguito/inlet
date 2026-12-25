@@ -19,11 +19,13 @@ type AboutConversation = {
   assignee: string | null;
   excerpt: string | null;
 };
-type AboutDatabase =
+export type SupportDatabaseNews =
+  /** A selection. */
+  | { kind: 'support_assigned'; count: number; assignee: string }
   | { kind: 'support_unassigned'; count: number; accessRemoved: boolean }
   | { kind: 'support_proposals_waiting' | 'support_held'; count: number };
 
-export type SupportSlackMessageInput = (AboutConversation | AboutDatabase) & {
+export type SupportSlackMessageInput = (AboutConversation | SupportDatabaseNews) & {
   databaseName: string;
   url: string;
   settings: { contentLevel: SlackContentLevel; messageTitle: string | null; channel: string | null; username: string | null; iconEmoji: string | null };
@@ -44,7 +46,8 @@ const FROM = { app: 'from the app', team: 'opened by the team', backend: 'from y
 const said = (value: string, most: number): string => escapeSlackText(truncateByCodePoint(value.replace(/\s+/g, ' ').trim(), most));
 const some = (count: number, noun: string, plural = `${noun}s`): string => `${count.toLocaleString('en-US')} ${count === 1 ? noun : plural}`;
 
-function words(input: AboutConversation | AboutDatabase): string {
+function words(input: AboutConversation | SupportDatabaseNews): string {
+  if (input.kind === 'support_assigned' && 'count' in input) return `${some(input.count, 'conversation was', 'conversations were')} assigned to ${said(input.assignee, 80)}.`;
   switch (input.kind) {
     case 'support_unassigned':
       return `${some(input.count, 'conversation')} lost ${input.count === 1 ? 'its' : 'their'} assignee, who ${input.accessRemoved ? 'no longer has access' : 'may no longer reply'}. Nobody has ${input.count === 1 ? 'it' : 'them'}.`;

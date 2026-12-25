@@ -368,7 +368,7 @@ describe('support databases', () => {
       await member('guest@inlet.test', 'viewer', base);
       await asAdmin(h, 'PATCH', `${base}/slack-notifications`, { webhookUrl: webhook, enabled: true });
       await h.ctx.db.execute(sql`insert into notification_deliveries (feedback_database_id) values (${id})`);
-      expect(await left()).toEqual({ databases: 1, activity: 1, memberships: 1, invitations: 1, settings: 1, deliveries: 1 });
+      expect(await left()).toEqual({ databases: 1, activity: 2, memberships: 1, invitations: 1, settings: 1, deliveries: 1 });
     };
 
     it('deletes with its exact name and reports conversations, waiting and attachments (SU-004)', async () => {

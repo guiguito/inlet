@@ -95,6 +95,8 @@ export const supportActivity = pgTable(
   },
   (table) => [
     index('support_activity_db_idx').on(table.supportDatabaseId, table.id),
+    // The latest of a kind, asked while a conversation is opened (services/support/notices.ts).
+    index('support_activity_kind_idx').on(table.supportDatabaseId, table.kind, table.id),
     check('support_activity_one_actor', sql`num_nonnulls(${table.actorUserId}, ${table.actorCredentialId}) <= 1`),
   ],
 );

@@ -76,7 +76,7 @@ const activitySchema = z.object({
     .object({ kind: z.enum(['user', 'key']), id: z.string(), name: z.string().nullable().describe('Null once the account or the key is gone.') })
     .nullable()
     .describe('Null when Inlet itself acted.'),
-  subjectId: z.string().nullable().describe('The ID of what was acted on: a block, a tag, a saved reply, or the member who lost conversations.'),
+  subjectId: z.string().nullable().describe('The ID of what was acted on: a block, a tag, a saved reply, or the member who lost or was given conversations.'),
   details: z.record(z.string(), z.unknown()).describe('Counts, and settings before and after. Never who wrote, nor what.'),
   createdAt: z.date(),
 });

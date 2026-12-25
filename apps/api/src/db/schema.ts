@@ -630,6 +630,8 @@ export const notificationDeliveries = pgTable(
     /** SU-132: the source of what is announced of one conversation, and of the other `support_*` kinds; it goes with it. */
     supportConversationId: text('support_conversation_id').references(() => supportConversations.id, { onDelete: 'cascade' }),
     supportActivityId: integer('support_activity_id').references(() => supportActivity.id, { onDelete: 'cascade' }),
+    /** Of a `support_assigned` of one conversation: whom it was given to, who may not have it any more when the message leaves. */
+    supportAssigneeId: text('support_assignee_id'),
     /** The database whose Slack settings render and receive the message; `fdb_`, `cdb_`, `adb_`, `cfg_`, `eml_` or `sup_`. */
     feedbackDatabaseId: text('feedback_database_id').notNull(),
     status: deliveryStatusEnum('status').notNull().default('pending'),

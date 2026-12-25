@@ -1,12 +1,14 @@
 import { and, desc, eq, lt } from 'drizzle-orm';
+import type { SupportNotificationKind } from '@inlet/shared';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
 import { projectCredentials, supportActivity, users } from '../../db/schema.js';
 import type { Principal } from '../access.js';
 import { actorOf } from '../config-databases.js';
+import { SUPPORT_SLACK_HEADINGS } from '../support-slack-message.js';
 
 /** The activity log of a support database (SU-134). Every piece adds the kinds of what it records. */
-export const SUPPORT_ACTIVITY_KINDS = ['settings_changed', 'key_replies_changed', 'member_invited', 'sender_blocked', 'sender_unblocked', 'conversation_deleted', 'conversations_unassigned', 'conversations_held', 'replies_proposed', 'tag_deleted', 'saved_reply_deleted'] as const;
+export const SUPPORT_ACTIVITY_KINDS = ['settings_changed', 'key_replies_changed', 'member_invited', 'sender_blocked', 'sender_unblocked', 'conversation_deleted', 'conversations_unassigned', 'conversations_assigned', 'notifications_changed', 'conversations_held', 'replies_proposed', 'tag_deleted', 'saved_reply_deleted'] as const;
 
 export type SupportActivityKind = (typeof SUPPORT_ACTIVITY_KINDS)[number];
 
@@ -77,14 +79,23 @@ const SETTINGS: Record<string, { name: string; say?: (value: unknown) => string 
   autoSolveDays: { name: 'automatic solving', say: (value) => (value === null ? 'off' : some(value, 'day')) },
   retentionMonths: { name: 'retention', say: (value) => (value === null ? 'without limit' : some(value, 'month')) },
 };
-function settingsChanged({ changed, before, after }: Facts): string {
-  if (!Array.isArray(changed) || changed.length === 0) return 'Settings changed.';
+/** Those of its Slack notifications. The webhook is a credential, and is named without its value. */
+const SLACK_SETTINGS: typeof SETTINGS = {
+  enabled: { name: 'sending', say: (value) => (value ? 'on' : 'off') },
+  contentLevel: { name: 'what people write', say: (value) => (value === 'answers' ? 'the first 300 characters' : 'left out') },
+  mutedKinds: { name: 'switched off', say: (value) => (value as SupportNotificationKind[]).map((kind) => SUPPORT_SLACK_HEADINGS[kind]).join(' and ') || 'nothing' },
+  webhookUrl: { name: 'webhook' },
+  messageTitle: { name: 'heading' },
+  iconEmoji: { name: 'icon' },
+};
+function settingsChanged({ changed, before, after }: Facts, what: string, settings: typeof SETTINGS): string {
+  if (!Array.isArray(changed) || changed.length === 0) return `${what} changed.`;
   const [was, is] = [facts(before), facts(after)];
   const each = (changed as string[]).map((field) => {
-    const { name, say } = SETTINGS[field] ?? { name: field };
+    const { name, say } = settings[field] ?? { name: field };
     return say && field in is ? `${name} from ${say(was[field] ?? null)} to ${say(is[field])}` : name;
   });
-  return `Settings changed: ${each.join(', ')}.`;
+  return `${what} changed: ${each.join(', ')}.`;
 }
 
 const who = (kind: unknown) => (kind === 'device' ? 'a device' : kind === 'user' ? 'a user' : 'a person');
@@ -92,13 +103,15 @@ const who = (kind: unknown) => (kind === 'device' ? 'a device' : kind === 'user'
 /** What an entry says to a person, here once for the interface and for MCP. The actor stands beside it. A new kind does not compile without its words. */
 export function supportActivityWords(kind: SupportActivityKind, details: Facts): string {
   switch (kind) {
-    case 'settings_changed': return settingsChanged(details);
+    case 'settings_changed': return settingsChanged(details, 'Settings', SETTINGS);
+    case 'notifications_changed': return settingsChanged(details, 'Slack notifications', SLACK_SETTINGS);
     case 'key_replies_changed': return details.keyReplies ? 'Keys may reply to people.' : 'Keys may no longer reply to people.';
     case 'member_invited': return `Somebody was invited${typeof details.role === 'string' ? ` as ${details.role}` : ''}${details.scope === 'project' ? ' of the project' : ''}.`;
     case 'sender_blocked': return details.claimed ? 'A blocked device signed in, and its user is blocked now.' : `${who(details.kind).replace('a', 'A')} was blocked.`;
     case 'sender_unblocked': return `The block of ${who(details.kind)} was lifted.`;
     case 'conversation_deleted': return details.number === undefined ? 'A conversation was deleted.' : `Conversation ${String(details.number)} was deleted.`;
     case 'conversations_unassigned': return `${some(details.count, 'conversation')} lost ${details.count === 1 ? 'its' : 'their'} assignee, who ${details.reason === 'access_removed' ? 'no longer has access' : 'may no longer reply'}.`;
+    case 'conversations_assigned': return `${some(details.count, 'conversation')} ${details.count === 1 ? 'was' : 'were'} assigned at once.`;
     case 'conversations_held': return 'Conversations began to be held in Filtered, because too many were opened at once.';
     case 'replies_proposed': return 'Replies were proposed, and wait for a member.';
     case 'tag_deleted': return `A tag was deleted, and taken from ${some(details.conversations, 'conversation')}.`;

@@ -8409,15 +8409,25 @@ percentile, of 40 calls for a view or a conversation, of 10 when narrowed, and t
   fifty after a flood would be fifty messages. Mail that is filtered as it arrives (stage C) was never announced, and asks
   the question again.
 - **An episode of holding ends when an hour passes without another conversation held.** SU-041 says "announced together once". A
-  flood of five hours is one announcement. It is read from the conversations in Filtered: when all of them were deleted, marked
-  as spam or brought back, the next one held is news. Openings take their number one after the other, so two are never both the first.
-- **Two kinds of the activity log exist to be announced**, `conversations_held` and `replies_proposed`, since these belong to
-  no conversation and a delivery has one source (FD-006). The second is written once an hour at most, whether or not Slack is
-  on, and the hour is counted from it. A proposal within that hour is not announced later: the message says how many wait, and
-  what the person wrote was announced by itself.
+  flood of five hours is one announcement, whatever members do with those in Filtered meanwhile. Openings take their number
+  one after the other, so two are never both the first.
+- **Three kinds of the activity log exist to be announced**, `conversations_held`, `replies_proposed` and
+  `conversations_assigned`, since these are of no single conversation and a delivery has one source (FD-006). They are written
+  only with their delivery: while Slack is off or the kind switched off, neither the hour nor the episode is used up, and the
+  log, which is kept for good, does not grow. One whose delivery was dropped unsent uses up nothing either.
+- **A proposal made within the hour of an announcement is announced at its end.** One delivery waits for all that come, and
+  counts what waits when it leaves. The hour runs from what was sent. A delivery the worker has taken may have counted
+  already, so a proposal that meets one queues another.
 - **How many wait is counted when the message leaves**, for held conversations and proposals, and nothing is sent when none
-  does. What a departure left to nobody is the count of that moment.
+  does. What a departure left to nobody, or a selection gave, is the count of that moment.
 - **The two minutes are of messages.** An assignment within them is announced, and does not silence a message.
-- **Assigning a selection announces each conversation**: a selection of 200 is 200 messages, at one a second. SU-130 announces
-  a conversation assigned, and joining them would need a source that names several.
+- **Assigning a selection makes one announcement** (ruling R26): 200 messages at one a second would hold back those of every
+  other database for four minutes. Each conversation is a transaction of its own, so the first records the activity and
+  the others count themselves in it; the message leaves five seconds after the last. If one of them takes longer than that,
+  the rest are a second message.
+- **An assignment is announced only while it stands.** The delivery holds whom the conversation was given to. Once it was given
+  to another or merged, the message would name somebody it was not about, perhaps the one who acted.
 - **A message after a merge names both numbers** and leads to the conversation there is now, whose tags and assignee it has.
+- **A change of a support database's Slack settings is in its activity log** (SU-134), with sending, the content level and the
+  kinds switched off before and after. The webhook, the heading and the overrides are named without their values. The other
+  types record nothing: they have no such log, or theirs is of something else.

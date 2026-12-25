@@ -261,6 +261,7 @@ CREATE TABLE "support_tags" (
 ALTER TABLE "invitations" ADD COLUMN "support_database_id" text;--> statement-breakpoint
 ALTER TABLE "notification_deliveries" ADD COLUMN "support_conversation_id" text;--> statement-breakpoint
 ALTER TABLE "notification_deliveries" ADD COLUMN "support_activity_id" integer;--> statement-breakpoint
+ALTER TABLE "notification_deliveries" ADD COLUMN "support_assignee_id" text;--> statement-breakpoint
 ALTER TABLE "projects" ADD COLUMN "user_token_secret" text;--> statement-breakpoint
 ALTER TABLE "support_activity" ADD CONSTRAINT "support_activity_support_database_id_support_databases_id_fk" FOREIGN KEY ("support_database_id") REFERENCES "public"."support_databases"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "support_attachments" ADD CONSTRAINT "support_attachments_support_database_id_support_databases_id_fk" FOREIGN KEY ("support_database_id") REFERENCES "public"."support_databases"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
@@ -294,6 +295,7 @@ ALTER TABLE "support_read_markers" ADD CONSTRAINT "support_read_markers_user_id_
 ALTER TABLE "support_saved_replies" ADD CONSTRAINT "support_saved_replies_support_database_id_support_databases_id_fk" FOREIGN KEY ("support_database_id") REFERENCES "public"."support_databases"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "support_tags" ADD CONSTRAINT "support_tags_support_database_id_support_databases_id_fk" FOREIGN KEY ("support_database_id") REFERENCES "public"."support_databases"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "support_activity_db_idx" ON "support_activity" USING btree ("support_database_id","id");--> statement-breakpoint
+CREATE INDEX "support_activity_kind_idx" ON "support_activity" USING btree ("support_database_id","kind","id");--> statement-breakpoint
 CREATE INDEX "support_attachments_entry_idx" ON "support_attachments" USING btree ("entry_id");--> statement-breakpoint
 CREATE INDEX "support_attachments_owner_idx" ON "support_attachments" USING btree ("support_database_id","owner_key");--> statement-breakpoint
 CREATE INDEX "support_attachments_unused_idx" ON "support_attachments" USING btree ("created_at") WHERE "support_attachments"."entry_id" is null;--> statement-breakpoint

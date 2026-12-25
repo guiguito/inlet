@@ -1,5 +1,5 @@
 {
-  "id": "4fe13897-a634-4c9a-85b0-9d16dd191551",
+  "id": "7aece6f6-40be-46d5-a090-efe4601fb17c",
   "prevId": "3dd5663b-6722-48ce-afb8-73b20e2d8a05",
   "version": "7",
   "dialect": "postgresql",
@@ -4288,6 +4288,12 @@
         "support_activity_id": {
           "name": "support_activity_id",
           "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "support_assignee_id": {
+          "name": "support_assignee_id",
+          "type": "text",
           "primaryKey": false,
           "notNull": false
         },
@@ -12449,6 +12455,33 @@
           "columns": [
             {
               "expression": "support_database_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "support_activity_kind_idx": {
+          "name": "support_activity_kind_idx",
+          "columns": [
+            {
+              "expression": "support_database_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "kind",
               "isExpression": false,
               "asc": true,
               "nulls": "last"

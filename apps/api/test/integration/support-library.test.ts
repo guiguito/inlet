@@ -333,6 +333,8 @@ describe('the library of a support database', () => {
         sender_unblocked: [{ kind: 'device' }, 'The block of a device was lifted.'],
         conversation_deleted: [{ number: 1042 }, 'Conversation 1042 was deleted.'],
         conversations_unassigned: [{ count: 1, reason: 'access_removed' }, '1 conversation lost its assignee, who no longer has access.'],
+        conversations_assigned: [{ count: 12 }, '12 conversations were assigned at once.'],
+        notifications_changed: [{ changed: ['enabled', 'webhookUrl'], before: { enabled: true }, after: { enabled: false } }, 'Slack notifications changed: sending from on to off, webhook.'],
         conversations_held: [{}, 'Conversations began to be held in Filtered, because too many were opened at once.'],
         replies_proposed: [{}, 'Replies were proposed, and wait for a member.'],
         tag_deleted: [{ conversations: 100_000 }, 'A tag was deleted, and taken from 100,000 conversations.'],

@@ -6,6 +6,7 @@ import { eq, sql } from 'drizzle-orm';
 import { SUPPORT_NOTIFICATION_KINDS } from '@inlet/shared';
 import { notificationDeliveries, supportActivity, supportConversations, supportDatabases } from '../../src/db/schema.js';
 import { runNotificationBatch } from '../../src/services/notifications.js';
+import type { SupportActivityKind } from '../../src/services/support/activity.js';
 import { announceProposal } from '../../src/services/support/notices.js';
 import { releaseDueReplies } from '../../src/services/support/replies.js';
 import { asAdmin, createDatabase, withKey } from '../setup/api.js';
@@ -70,11 +71,24 @@ describe('support Slack notifications', () => {
   const queued = () => h.ctx.db.$count(notificationDeliveries);
   /** As if what was announced had been that long ago. */
   const later = (interval: string) => h.ctx.db.execute(sql`update notification_deliveries set created_at = created_at - ${interval}::interval`);
+  /** What waits for its time is due. */
+  const due = () => h.ctx.db.execute(sql`update notification_deliveries set next_attempt_at = now() where status = 'pending'`);
+  const hourAgo = () => h.ctx.db.execute(sql`update notification_deliveries set sent_at = sent_at - interval '61 minutes'`);
+  const recorded = (kind: SupportActivityKind) => h.ctx.db.select().from(supportActivity).where(eq(supportActivity.kind, kind)).orderBy(supportActivity.id);
   const patch = (id: string, body: object, call: Call = ana.call) => ok(call('PATCH', `/conversations/${id}`, body));
   const write = (id: string, proof: Proof, text = 'More') => ok(s.client('POST', `/conversations/${id}/messages`, message(text), proof));
+  const nameOf = async (id: string) => (await h.ctx.db.execute<{ name: string }>(sql`select display_name as name from users where id = ${id}`)).rows[0]!.name;
   const row = async (id: string) => (await h.ctx.db.select().from(supportConversations).where(eq(supportConversations.id, id)))[0]!;
   const propose = async (id: string, call: Call = byKey) => ok(call('PUT', `/conversations/${id}/proposal`, { markdown: 'Try again', lastSeen: (await row(id)).lastPosition }));
   const link = (id: string) => `<http://inlet.test/support-databases/${s.databaseId}?tab=inbox&conversation=${id}|Open in Inlet>`;
+  const heldAgo = (interval: string) => h.ctx.db.execute(sql`
+    update support_activity set details = jsonb_build_object('lastAt', (details ->> 'lastAt')::timestamptz - ${interval}::interval) where kind = 'conversations_held'`);
+  /** The next conversations opened without a token are held. */
+  const flood = () => {
+    h.ctx.env.INLET_DISABLE_RATE_LIMITS = false;
+    Object.assign(h.ctx.env.limits, { supportAnonymousOpensPerHour: 1 });
+    return opened();
+  };
   /** One that has been announced already. */
   const opened = async (body?: Record<string, unknown>) => {
     const { conversation, participantSecret } = await s.openAs({}, body);
@@ -171,12 +185,56 @@ describe('support Slack notifications', () => {
     await patch(id, { assigneeId: ben.id });
     await patch(id, { assigneeId: ana.id }, byKey);
     expect(await announced()).toHaveLength(1);
-    await ok(ana.call('POST', '/conversations/bulk', { ids: [id], change: { assigneeId: ben.id } }));
-    expect(await announced()).toHaveLength(1);
     // Nobody has it any more when the message would leave.
     await patch(id, { assigneeId: ana.id }, byKey);
     await patch(id, { assigneeId: null });
     expect(await announced()).toEqual([]);
+  });
+
+  it('says nothing of an assignment that another one, or a merge, has replaced', async () => {
+    const proof = { token: await s.token('person-42') };
+    const [from, into] = [(await s.openAs(proof)).conversation.id, (await s.openAs(proof)).conversation.id];
+    await patch(into, { assigneeId: ben.id });
+    await announced();
+    // Ana gives it to Ben, who gives it back: the message for Ben would name Ana.
+    await patch(from, { assigneeId: ben.id });
+    await patch(from, { assigneeId: ana.id }, ben.call);
+    expect(await announced()).toEqual([expect.stringContaining(`Assigned to ${await nameOf(ana.id)}.`)]);
+    await patch(from, { assigneeId: ben.id });
+    await ok(ana.call('POST', `/conversations/${from}/merge`, { into }));
+    expect(await announced()).toEqual([]);
+  });
+
+  it('announces a selection that is assigned once, with how many changed hands (SU-088)', async () => {
+    const ids: string[] = [];
+    for (let n = 0; n < 5; n += 1) ids.push((await opened()).id);
+    const assign = (call: Call, change: object, which = ids) => ok(call('POST', '/conversations/bulk', { ids: which, change }));
+    await assign(ana.call, { assigneeId: ana.id });
+    expect(await announced()).toEqual([]);
+    expect(await recorded('conversations_assigned')).toEqual([]);
+
+    await patch(ids[0]!, { assigneeId: ben.id }, ben.call);
+    await ok(ana.call('POST', `/conversations/${ids[1]!}/spam`));
+    const before = await queued();
+    // One is Ben's already, one is in Filtered, and one does not exist.
+    await assign(ana.call, { assigneeId: ben.id }, [...ids, 'cnv_none']);
+    expect(await queued()).toBe(before + 1);
+    // Not before the last of them is there.
+    expect(await announced()).toEqual([]);
+    await due();
+    expect(await announced()).toEqual([`*Assigned*\nHarbour &lt;!channel&gt; &amp; Co: 3 conversations were assigned to ${await nameOf(ben.id)}.\n<http://inlet.test/support-databases/${s.databaseId}?tab=inbox|Open in Inlet>`]);
+    expect(await recorded('conversations_assigned')).toMatchObject([{ actorUserId: ana.id, subjectId: ben.id, details: { count: 3 } }]);
+
+    await assign(byKey, { assigneeId: ana.id }, [ids[0]!]);
+    await due();
+    expect(await announced()).toEqual([expect.stringContaining(`1 conversation was assigned to ${await nameOf(ana.id)}.`)]);
+    // What becomes spam with it is not announced, nor anything while the kind is off.
+    await assign(ana.call, { assigneeId: ben.id, spam: true }, [ids[2]!]);
+    await settings({ supportKinds: { support_assigned: false } });
+    await assign(ana.call, { assigneeId: ben.id }, [ids[3]!]);
+    await due();
+    expect(await announced()).toEqual([]);
+    expect(await recorded('conversations_assigned')).toHaveLength(2);
   });
 
   it('announces the conversations a departure leaves to nobody, with their number (SU-014)', async () => {
@@ -189,19 +247,50 @@ describe('support Slack notifications', () => {
     expect(await announced()).toEqual([]);
   });
 
-  it('announces proposals that wait at most once an hour, also when several come at once (SU-130)', async () => {
+  it('announces proposals that wait at most once an hour, and those made within it at its end (SU-130)', async () => {
     const ids = [(await opened()).id, (await opened()).id, (await opened()).id];
-    await Promise.all(ids.map((id) => propose(id)));
-    expect(await announced()).toEqual([
-      `*Replies to review*\nHarbour &lt;!channel&gt; &amp; Co: 3 proposed replies wait for a member.\n<http://inlet.test/support-databases/${s.databaseId}?tab=inbox|Open in Inlet>`,
-    ]);
+    await Promise.all(ids.slice(0, 2).map((id) => propose(id)));
+    const told = (count: string) => `*Replies to review*\nHarbour &lt;!channel&gt; &amp; Co: ${count} for a member.\n<http://inlet.test/support-databases/${s.databaseId}?tab=inbox|Open in Inlet>`;
+    expect(await announced()).toEqual([told('2 proposed replies wait')]);
+    // One waits for the end of the hour, however many are made.
+    for (const id of ids) await propose(id);
+    expect(await announced()).toEqual([]);
+    const waiting = await h.ctx.db.execute<{ minutes: number }>(sql`
+      select extract(epoch from d.next_attempt_at - (select max(sent_at) from notification_deliveries where kind = 'support_proposals_waiting'))::float8 / 60 as minutes
+        from notification_deliveries d where d.kind = 'support_proposals_waiting' and d.status = 'pending'`);
+    expect(waiting.rows.map(({ minutes }) => Math.round(minutes))).toEqual([60]);
+    await due();
+    expect(await announced()).toEqual([told('3 proposed replies wait')]);
+
+    // The hour runs from what was sent, not from what was proposed.
     await propose(ids[0]!);
     expect(await announced()).toEqual([]);
-    await h.ctx.db.execute(sql`update support_activity set created_at = created_at - interval '61 minutes'`);
-    await propose(ids[0]!, ana.call);
-    // Sent or discarded meanwhile, they wait for nobody.
     for (const id of ids) await ok(ana.call('DELETE', `/conversations/${id}/proposal`));
+    await due();
     expect(await announced()).toEqual([]);
+    // Nothing was said, but the one before it is still of this hour.
+    await propose(ids[0]!, ana.call);
+    expect(await announced()).toEqual([]);
+    await due();
+    expect(await announced()).toEqual([told('1 proposed reply waits')]);
+    await hourAgo();
+    await propose(ids[0]!);
+    expect(await announced()).toHaveLength(1);
+  });
+
+  it('queues another beside an announcement that is being sent, which has counted already', async () => {
+    const ids = [(await opened()).id, (await opened()).id];
+    await propose(ids[0]!);
+    const pending = () => h.ctx.db.$count(notificationDeliveries, eq(notificationDeliveries.status, 'pending'));
+    await h.ctx.db.update(notificationDeliveries).set({ attempts: 1 }).where(eq(notificationDeliveries.kind, 'support_proposals_waiting'));
+    for (const id of ids) await propose(id);
+    expect(await pending()).toBe(2);
+    // One the worker is claiming at this moment is not waited for.
+    await h.ctx.db.transaction(async (worker) => {
+      await worker.execute(sql`update notification_deliveries set attempts = 1 where status = 'pending'`);
+      await propose(ids[1]!);
+    });
+    expect(await pending()).toBe(3);
   });
 
   it('announces two proposals of one moment once: the second waits for the first, and finds it', async () => {
@@ -226,20 +315,18 @@ describe('support Slack notifications', () => {
   });
 
   it('announces held conversations once for an episode, which ends after an hour without one (SU-041)', async () => {
-    h.ctx.env.INLET_DISABLE_RATE_LIMITS = false;
-    Object.assign(h.ctx.env.limits, { supportAnonymousOpensPerHour: 1 });
-    await opened();
+    await flood();
     await Promise.all([s.openAs(), s.openAs(), s.openAs()]);
     expect(await announced()).toEqual([
       `*Conversations held*\nHarbour &lt;!channel&gt; &amp; Co: 3 conversations wait in Filtered, because too many were opened at once.\n<http://inlet.test/support-databases/${s.databaseId}?tab=inbox&view=filtered|Open in Inlet>`,
     ]);
     // A flood that goes on for hours is one.
     for (let n = 0; n < 3; n += 1) {
-      await h.ctx.db.execute(sql`update support_conversations set filtered_at = filtered_at - interval '50 minutes'`);
+      await heldAgo('50 minutes');
       await s.openAs();
     }
     expect(await announced()).toEqual([]);
-    await h.ctx.db.execute(sql`update support_conversations set filtered_at = filtered_at - interval '61 minutes'`);
+    await heldAgo('61 minutes');
     await s.openAs();
     expect(await announced()).toEqual([expect.stringContaining('7 conversations wait in Filtered')]);
     expect(await h.ctx.db.$count(supportActivity, eq(supportActivity.kind, 'conversations_held'))).toBe(2);
@@ -247,6 +334,53 @@ describe('support Slack notifications', () => {
     const [held] = await h.ctx.db.select().from(supportConversations).where(eq(supportConversations.filteredReason, 'held')).limit(1);
     await ok(ana.call('POST', `/conversations/${held!.id}/restore`));
     expect(await announced()).toEqual([]);
+  });
+
+  it('uses up neither an hour nor an episode while nothing is announced', async () => {
+    const { id } = await flood();
+    for (const off of [{ supportKinds: { support_held: false, support_proposals_waiting: false } }, { enabled: false }]) {
+      await settings(off);
+      await s.openAs();
+      await propose(id);
+      await settings({ enabled: true, supportKinds: { support_held: true, support_proposals_waiting: true } });
+    }
+    expect([...(await recorded('conversations_held')), ...(await recorded('replies_proposed'))]).toEqual([]);
+    // Queued, and switched off before it left.
+    await s.openAs();
+    await propose(id);
+    await settings({ enabled: false });
+    expect(await announced()).toEqual([]);
+    await settings({ enabled: true });
+    await s.openAs();
+    await propose(id);
+    expect((await announced()).map((text) => text.split('\n')[0])).toEqual(['*Conversations held*', '*Replies to review*']);
+    // An episode that was announced goes on while the kind is off.
+    await settings({ supportKinds: { support_held: false } });
+    await heldAgo('50 minutes');
+    await s.openAs();
+    await settings({ supportKinds: { support_held: true } });
+    await heldAgo('50 minutes');
+    await s.openAs();
+    expect(await announced()).toEqual([]);
+  });
+
+  it('records what changes in the settings of Slack, and never the webhook (SU-134)', async () => {
+    const last = async () => (await ok(byAdmin('GET', '/activity?limit=1'))).activity[0];
+    expect(await last()).toMatchObject({ kind: 'notifications_changed', actor: { kind: 'user' }, summary: 'Slack notifications changed: sending from off to on, webhook.', details: { changed: ['enabled', 'webhookUrl'], before: { enabled: false }, after: { enabled: true } } });
+    await byKey('PATCH', '/slack-notifications', { contentLevel: 'answers', supportKinds: { support_held: false }, channel: '#desk' });
+    expect(await last()).toMatchObject({
+      actor: { kind: 'key' },
+      summary: 'Slack notifications changed: what people write from left out to the first 300 characters, switched off from nothing to Conversations held, channel.',
+      details: { before: { contentLevel: 'link_only', mutedKinds: [] }, after: { contentLevel: 'answers', mutedKinds: ['support_held'] } },
+    });
+    const count = (await recorded('notifications_changed')).length;
+    // As it is already, or refused.
+    await settings({ enabled: true, contentLevel: 'answers', channel: '#desk' });
+    await settings({ contentLevel: 'answers_with_email' });
+    expect(await recorded('notifications_changed')).toHaveLength(count);
+    await settings({ webhookUrl: null });
+    expect(await last()).toMatchObject({ details: { changed: ['enabled', 'webhookUrl'], after: { enabled: false } } });
+    expect(JSON.stringify(await recorded('notifications_changed'))).not.toMatch(/services|127\.0\.0\.1|#desk/);
   });
 
   it('says nothing of what is filtered or deleted, and says where a merged conversation leads', async () => {
@@ -314,7 +448,7 @@ describe('support Slack notifications', () => {
       const first = received[0]!;
       await later('3 minutes');
       await ok(ana.call('POST', `/conversations/${id}/notes`, { markdown: 'wordnote' }));
-      await h.ctx.db.execute(sql`update support_activity set created_at = created_at - interval '61 minutes'`);
+      await hourAgo();
       await propose(id);
       await patch(id, { state: 'waiting', assigneeId: ben.id });
       await write(id, proof, text);

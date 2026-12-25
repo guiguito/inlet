@@ -8,7 +8,7 @@ import { invalidField } from '../email/databases.js';
 import { refuseKey, requireKeyReplies } from './key-replies.js';
 import { tagKey, tagsNamed } from './library.js';
 import { mayBeAssigned } from './members.js';
-import { announceConversation } from './notices.js';
+import { announceConversation, announceSelection } from './notices.js';
 import { appendActivity, applyCause, endSnooze, updateConversation, type Actor } from './timeline.js';
 import { changing, conversationActor, filterConversation } from './triage.js';
 
@@ -56,19 +56,17 @@ async function requireAssignable(tx: Db, { database }: SupportDatabaseAccess, { 
   if (assigneeId && !(await mayBeAssigned(tx, database, assigneeId))) throw invalidField('assigneeId', 'Assign it to a member who may reply here: a Creator or an Admin.');
 }
 
-/** One activity for each thing that changes. The state first: assigning a new conversation makes it open, unless it is given another state. */
-async function applyPatch(tx: Db, conversation: SupportConversationRow, actor: Actor, patch: ConversationPatch, tagsMax: number): Promise<void> {
+/** One activity for each thing that changes. The state first: assigning a new conversation makes it open, unless it is given another state. Answers whether it was given to somebody else than who acts, which SU-130 announces. */
+async function applyPatch(tx: Db, conversation: SupportConversationRow, actor: Actor, patch: ConversationPatch, tagsMax: number): Promise<boolean> {
   const { state, assigneeId, priority, subject, tags, snooze } = patch;
+  let given = false;
   if (state) await applyCause(tx, conversation, `set_${state}`, actor);
   if (assigneeId !== undefined && assigneeId !== conversation.assigneeId) {
     const from = conversation.assigneeId;
     await updateConversation(tx, conversation, { assigneeId });
     await appendActivity(tx, conversation, actor, 'assigned', { from, to: assigneeId });
-    if (assigneeId !== null) {
-      await applyCause(tx, conversation, 'assigned', actor);
-      // SU-130: whoever takes one knows it.
-      if (actor.kind !== 'user' || actor.id !== assigneeId) await announceConversation(tx, conversation.supportDatabaseId, 'support_assigned', conversation.id);
-    }
+    if (assigneeId !== null) await applyCause(tx, conversation, 'assigned', actor);
+    given = assigneeId !== null && (actor.kind !== 'user' || actor.id !== assigneeId);
   }
   if (priority && priority !== conversation.priority) {
     const from = conversation.priority;
@@ -85,10 +83,11 @@ async function applyPatch(tx: Db, conversation: SupportConversationRow, actor: A
   else if (snooze) {
     if (conversation.state === 'solved') throw invalidField('snooze', 'A solved conversation cannot be snoozed. Open it first.');
     const until = 'until' in snooze ? new Date(snooze.until) : null;
-    if (conversation.snoozedUntil?.getTime() === until?.getTime() && conversation.snoozedUntilReply === (until === null)) return;
+    if (conversation.snoozedUntil?.getTime() === until?.getTime() && conversation.snoozedUntilReply === (until === null)) return given;
     await updateConversation(tx, conversation, { snoozedUntil: until, snoozedUntilReply: until === null });
     await appendActivity(tx, conversation, actor, 'snoozed', until ? { until: until.toISOString() } : { untilReply: true });
   }
+  return given;
 }
 
 export async function changeConversation(ctx: AppContext, access: SupportDatabaseAccess, principal: Principal, conversationId: string, patch: ConversationPatch): Promise<void> {
@@ -102,7 +101,8 @@ export async function changeConversation(ctx: AppContext, access: SupportDatabas
     conversationId,
     async (tx, conversation) => {
       if (patch.subject !== undefined && principal.kind === 'credential') await requireKeyReplies(tx, access.database.id, what);
-      await applyPatch(tx, conversation, conversationActor(principal), patch, ctx.env.limits.supportTagsMax);
+      const given = await applyPatch(tx, conversation, conversationActor(principal), patch, ctx.env.limits.supportTagsMax);
+      if (given) await announceConversation(tx, access.database.id, 'support_assigned', conversation.id);
     },
     (tx) => requireAssignable(tx, access, patch),
   );
@@ -122,16 +122,18 @@ export async function changeMany(ctx: AppContext, access: SupportDatabaseAccess,
   await requireAssignable(ctx.db, access, patch);
   const actor = conversationActor(principal);
   let changed = 0;
+  let announced: number | null = null;
   const refused: { id: string; code: string }[] = [];
   for (const id of new Set(ids)) {
     try {
-      await changing(
+      announced = await changing(
         ctx,
         access.database.id,
         id,
         async (tx, conversation) => {
-          await applyPatch(tx, conversation, actor, patch, ctx.env.limits.supportTagsMax);
+          const given = await applyPatch(tx, conversation, actor, patch, ctx.env.limits.supportTagsMax);
           if (spam) await filterConversation(tx, conversation, 'spam', actor);
+          return given && !conversation.filteredReason ? announceSelection(tx, access.database.id, principal, patch.assigneeId!, announced) : announced;
         },
         (tx) => requireAssignable(tx, access, patch),
       );

@@ -39,8 +39,10 @@ import { buildCrashSlackMessage, buildSlackMessage, type SlackMessage } from './
 import { buildAnalyticsSlackMessage, type IncidentFigures } from './analytics-slack-message.js';
 import { buildConfigSlackMessage } from './config-slack-message.js';
 import { buildEmailSlackMessage } from './email-slack-message.js';
-import { buildSupportSlackMessage } from './support-slack-message.js';
-import { endOf } from './support/timeline.js';
+import { buildSupportSlackMessage, type SupportDatabaseNews } from './support-slack-message.js';
+import type { Principal } from './access.js';
+import { recordSupportActivity } from './support/activity.js';
+import { endOf, shareDatabase } from './support/timeline.js';
 
 /**
  * Slack notifications (FR-155 to FR-172).
@@ -145,6 +147,7 @@ export async function updateSlackNotifications(
   ctx: AppContext,
   databaseId: string,
   { emailKinds, supportKinds, ...patch }: SlackNotificationPatch,
+  principal: Principal,
 ): Promise<SlackNotificationRow> {
   for (const [path, sent] of Object.entries({ emailKinds, supportKinds })) {
     const { prefix, type } = SWITCHABLE[path as keyof typeof SWITCHABLE];
@@ -155,40 +158,57 @@ export async function updateSlackNotifications(
     throw apiError('validation_failed', 'A message about a conversation never carries an address.', [{ path: 'contentLevel', code: 'not_applicable', message: 'Choose link_only or answers.' }]);
   }
   const switched: Partial<Record<string, boolean>> | undefined = emailKinds ?? supportKinds;
-  const current = await getSlackNotifications(ctx, databaseId);
-
   if (typeof patch.webhookUrl === 'string') {
     assertWebhookAllowed(ctx, patch.webhookUrl);
   }
+  // Creates the row there is to lock.
+  await getSlackNotifications(ctx, databaseId);
+  const isSupport = databaseId.startsWith('sup_');
 
-  // Clearing the URL turns collection off with it, rather than leaving a switch on with
-  // nowhere to send.
-  const clearing = patch.webhookUrl === null;
-  const url = clearing ? null : (patch.webhookUrl ?? current.webhookUrl);
+  return ctx.db.transaction(async (tx) => {
+    // A deletion takes the database before its settings, and the activity needs both.
+    if (isSupport) await shareDatabase(tx, databaseId);
+    const [current] = await tx.select().from(slackNotifications).where(eq(slackNotifications.feedbackDatabaseId, databaseId)).for('update');
+    if (!current) throw errors.databaseNotFound();
 
-  const enabled = clearing ? false : (patch.enabled ?? current.enabled);
-  if (enabled && !url) {
-    throw apiError(
-      'validation_failed',
-      'Add a Slack webhook URL before switching notifications on.',
-      [{ path: 'webhookUrl', code: 'required', message: 'A webhook URL is needed.' }],
-    );
-  }
+    // Clearing the URL turns collection off with it, rather than leaving a switch on with
+    // nowhere to send.
+    const clearing = patch.webhookUrl === null;
+    const url = clearing ? null : (patch.webhookUrl ?? current.webhookUrl);
 
-  const updated = await ctx.db
-    .update(slackNotifications)
-    .set({
-      ...patch,
-      ...(clearing ? { webhookUrl: null, enabled: false } : {}),
-      ...(switched ? { mutedKinds: SWITCHABLE[emailKinds ? 'emailKinds' : 'supportKinds'].kinds.filter((kind) => !(switched[kind] ?? !current.mutedKinds.includes(kind))) } : {}),
-      enabled,
-      updatedAt: new Date(),
-    })
-    .where(eq(slackNotifications.feedbackDatabaseId, databaseId))
-    .returning();
-  const row = updated[0];
-  if (!row) throw errors.databaseNotFound();
-  return row;
+    const enabled = clearing ? false : (patch.enabled ?? current.enabled);
+    if (enabled && !url) {
+      throw apiError(
+        'validation_failed',
+        'Add a Slack webhook URL before switching notifications on.',
+        [{ path: 'webhookUrl', code: 'required', message: 'A webhook URL is needed.' }],
+      );
+    }
+
+    const updated = await tx
+      .update(slackNotifications)
+      .set({
+        ...patch,
+        ...(clearing ? { webhookUrl: null, enabled: false } : {}),
+        ...(switched ? { mutedKinds: SWITCHABLE[emailKinds ? 'emailKinds' : 'supportKinds'].kinds.filter((kind) => !(switched[kind] ?? !current.mutedKinds.includes(kind))) } : {}),
+        enabled,
+        updatedAt: new Date(),
+      })
+      .where(eq(slackNotifications.feedbackDatabaseId, databaseId))
+      .returning();
+    const row = updated[0];
+    if (!row) throw errors.databaseNotFound();
+    if (isSupport) await recordSettings(tx, databaseId, principal, current, row);
+    return row;
+  });
+}
+
+/** Customer Support SU-134: above all when people's text begins to go to Slack. Never the webhook's URL, a credential, but that it changed. */
+async function recordSettings(tx: Db, databaseId: string, principal: Principal, before: SlackNotificationRow, after: SlackNotificationRow): Promise<void> {
+  const changed = (['enabled', 'contentLevel', 'mutedKinds', 'webhookUrl', 'messageTitle', 'channel', 'username', 'iconEmoji'] as const).filter((field) => String(before[field]) !== String(after[field]));
+  if (changed.length === 0) return;
+  const told = ({ enabled, contentLevel, mutedKinds }: SlackNotificationRow) => ({ enabled, contentLevel, mutedKinds });
+  await recordSupportActivity(tx, { databaseId, kind: 'notifications_changed', principal, details: { changed, before: told(before), after: told(after) } });
 }
 
 /**
@@ -385,7 +405,7 @@ export async function runNotificationBatch(
         limit ${BATCH_SIZE}
         for update skip locked
      )
-    returning id, kind, submission_id, crash_group_id, analytics_incident_id, email_incident_id, analytics_resolution as resolution, config_activity_id, support_conversation_id, support_activity_id, feedback_database_id, attempts
+    returning id, kind, submission_id, crash_group_id, analytics_incident_id, email_incident_id, analytics_resolution as resolution, config_activity_id, support_conversation_id, support_activity_id, support_assignee_id, feedback_database_id, attempts
   `);
 
   // `returning` promises no order, and an incident is announced before its end.
@@ -421,6 +441,7 @@ type DeliveryClaim = {
   config_activity_id: number | null;
   support_conversation_id: string | null;
   support_activity_id: number | null;
+  support_assignee_id: string | null;
   feedback_database_id: string;
   attempts: number;
 };
@@ -511,8 +532,8 @@ async function render(
   if (claim.kind === 'analytics_data_health') return renderAnalytics(ctx, claim);
   if (claim.kind === 'config_published' || claim.kind === 'config_rolled_back' || claim.kind === 'config_unpublished') return renderConfig(ctx, claim);
   if (claim.email_incident_id !== null) return renderEmail(ctx, claim.kind as EmailNotificationKind, claim.email_incident_id, claim.resolution);
-  if (claim.support_conversation_id !== null) return renderConversation(ctx, claim.kind as ConversationKind, claim.support_conversation_id, claim.feedback_database_id);
-  if (claim.support_activity_id !== null) return renderSupportActivity(ctx, claim.kind as Exclude<SupportNotificationKind, ConversationKind>, claim.support_activity_id);
+  if (claim.support_conversation_id !== null) return renderConversation(ctx, claim.kind as ConversationKind, claim.support_conversation_id, claim.support_assignee_id, claim.feedback_database_id);
+  if (claim.support_activity_id !== null) return renderSupportActivity(ctx, claim.kind as ActivityKind, claim.support_activity_id);
   if (!claim.submission_id) return 'nothing';
   const rows = await ctx.db
     .select({
@@ -712,6 +733,8 @@ async function renderEmail(ctx: AppContext, kind: EmailNotificationKind, inciden
 
 type ConversationKind = Extract<SupportNotificationKind, 'support_conversation_opened' | 'support_person_replied' | 'support_assigned'>;
 
+type ActivityKind = Exclude<SupportNotificationKind, 'support_conversation_opened' | 'support_person_replied'>;
+
 /** The inbox of a support database, at a conversation or a view. */
 const supportInboxUrl = (ctx: AppContext, databaseId: string, at = ''): string => `${ctx.env.INLET_PUBLIC_URL.replace(/\/$/, '')}/support-databases/${databaseId}?tab=inbox${at}`;
 
@@ -719,10 +742,11 @@ const sends = ({ enabled, webhookUrl, mutedKinds }: SlackNotificationRow, kind: 
 
 /**
  * Customer Support SU-131: from the conversation as it stands, or the one it was merged into (SU-017). Nothing is said of one that
- * is in Filtered since (SU-063), nor of an assignment that was undone. What the person wrote is read only when it may be sent:
+ * is in Filtered since (SU-063), nor of an
+ * assignment once the conversation was merged or given to another: it would name somebody it was not about. What the person wrote is read only when it may be sent:
  * what opened the conversation when that is announced, else their last message.
  */
-async function renderConversation(ctx: AppContext, kind: ConversationKind, conversationId: string, databaseId: string): Promise<'nothing' | { url: string; message: SlackMessage }> {
+async function renderConversation(ctx: AppContext, kind: ConversationKind, conversationId: string, assignedTo: string | null, databaseId: string): Promise<'nothing' | { url: string; message: SlackMessage }> {
   const c = supportConversations;
   const [found] = await ctx.db
     .select({
@@ -731,6 +755,7 @@ async function renderConversation(ctx: AppContext, kind: ConversationKind, conve
       source: c.source,
       settings: slackNotifications,
       databaseName: supportDatabases.name,
+      assigneeId: c.assigneeId,
       assignee: users.displayName,
       announced: sql<number>`(select a.number from support_conversations a where a.id = ${conversationId})`,
       tags: sql<string[]>`array(select g.name from support_conversation_tags t join support_tags g on g.id = t.tag_id where t.conversation_id = ${c.id} order by g.name_key)`,
@@ -743,29 +768,33 @@ async function renderConversation(ctx: AppContext, kind: ConversationKind, conve
     .innerJoin(slackNotifications, eq(slackNotifications.feedbackDatabaseId, c.supportDatabaseId))
     .leftJoin(users, eq(users.id, c.assigneeId))
     .where(and(eq(c.id, endOf(databaseId, conversationId)), isNull(c.filteredReason)));
-  if (!found || !sends(found.settings, kind) || (kind === 'support_assigned' && found.assignee === null)) return 'nothing';
-  const { id, announced, number, settings, ...about } = found;
+  if (!found || !sends(found.settings, kind) ) return 'nothing';
+  const { id, announced, number, assigneeId, settings, ...about } = found;
+  if (kind === 'support_assigned' && (id !== conversationId || assigneeId === null || assigneeId !== assignedTo)) return 'nothing';
   return {
     url: settings.webhookUrl!,
     message: buildSupportSlackMessage({ ...about, kind, number: announced, mergedInto: id === conversationId ? null : number, url: supportInboxUrl(ctx, databaseId, `&conversation=${id}`), settings }),
   };
 }
 
-/** SU-130: how many wait is counted now, and nothing is said once none does. Those a departure left are counted as they were then. */
-async function renderSupportActivity(ctx: AppContext, kind: Exclude<SupportNotificationKind, ConversationKind>, activityId: number): Promise<'nothing' | { url: string; message: SlackMessage }> {
+/** SU-130: how many wait is counted now, and nothing is said once none does. What a departure left or a selection gave is counted as it was then. */
+async function renderSupportActivity(ctx: AppContext, kind: ActivityKind, activityId: number): Promise<'nothing' | { url: string; message: SlackMessage }> {
   const [found] = await ctx.db
-    .select({ details: supportActivity.details, databaseId: supportDatabases.id, databaseName: supportDatabases.name, settings: slackNotifications })
+    .select({ details: supportActivity.details, subject: users.displayName, databaseId: supportDatabases.id, databaseName: supportDatabases.name, settings: slackNotifications })
     .from(supportActivity)
     .innerJoin(supportDatabases, eq(supportDatabases.id, supportActivity.supportDatabaseId))
     .innerJoin(slackNotifications, eq(slackNotifications.feedbackDatabaseId, supportActivity.supportDatabaseId))
+    .leftJoin(users, eq(users.id, supportActivity.subjectId))
     .where(eq(supportActivity.id, activityId));
   if (!found || !sends(found.settings, kind)) return 'nothing';
-  const { details, databaseId, databaseName, settings } = found;
-  const send = (view: string, about: { kind: 'support_unassigned'; count: number; accessRemoved: boolean } | { kind: 'support_proposals_waiting' | 'support_held'; count: number }) =>
+  const { details, subject, databaseId, databaseName, settings } = found;
+  const send = (view: string, about: SupportDatabaseNews) =>
     about.count === 0 ? ('nothing' as const) : { url: settings.webhookUrl!, message: buildSupportSlackMessage({ ...about, databaseName, url: supportInboxUrl(ctx, databaseId, view), settings }) };
   const c = supportConversations;
   const mine = eq(c.supportDatabaseId, databaseId);
   switch (kind) {
+    case 'support_assigned':
+      return subject === null ? 'nothing' : send('', { kind, count: Number(details.count), assignee: subject });
     case 'support_unassigned':
       return send('&view=unassigned', { kind, count: Number(details.count), accessRemoved: details.reason === 'access_removed' });
     case 'support_held':

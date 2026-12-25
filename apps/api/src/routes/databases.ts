@@ -553,7 +553,7 @@ export function slackNotificationRoutes(
         }
 
         return view(
-          await updateSlackNotifications(ctx, request.params.databaseId, request.body),
+          await updateSlackNotifications(ctx, request.params.databaseId, request.body, principal),
         );
       },
     );
