@@ -175,11 +175,11 @@ function useLine(what: string, items: unknown[] | undefined, failed: boolean, bu
 function InPlace({ line, none, again, show }: { line: Line; none: string; again: () => void; show: () => void }) {
   return (
     <>
-      <p aria-live="polite" className="min-w-0 flex-1 text-[13px] text-muted-foreground">
-        {{ unknown: 'Support did not answer. Whether there are any is not known.', asking: 'Asking again.', none, late: 'Found after the rest.' }[line]}
+      <p aria-live="polite" className="col-span-2 row-start-2 text-[13px] text-muted-foreground">
+        {{ unknown: 'Not known: support did not answer.', asking: 'Asking again.', none, late: 'Found after the rest.' }[line]}
       </p>
       {line === 'none' ? null : (
-        <Button variant="outline" size="sm" aria-disabled={line === 'asking'} onClick={line === 'late' ? show : again}>
+        <Button variant="outline" size="sm" className="col-start-2 row-start-1" aria-disabled={line === 'asking'} onClick={line === 'late' ? show : again}>
           {line === 'late' ? 'Show' : 'Try again'}
         </Button>
       )}
@@ -187,21 +187,23 @@ function InPlace({ line, none, again, show }: { line: Line; none: string; again:
   );
 }
 
+/** The heading and the button, and under both the sentence, which has the whole width. */
+const LINE = 'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1';
 function Frame({ title, description, framed, heading, line, children }: { title: string; description?: string; framed: boolean; heading: RefObject<HTMLHeadingElement | null>; line: ReactNode; children: ReactNode }) {
   const id = useId();
   const head = { ref: heading, id, tabIndex: -1 };
   if (!framed)
     return (
-      <section aria-labelledby={id} className="space-y-1.5">
+      <section aria-labelledby={id} className={line ? LINE : 'space-y-1.5'}>
         <h4 {...head} className="text-xs font-medium text-muted-foreground outline-hidden">
           {title}
         </h4>
-        {line ? <div className="flex flex-wrap items-center gap-2">{line}</div> : children}
+        {line || children}
       </section>
     );
   if (line)
     return (
-      <Card role="region" aria-labelledby={id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-5 py-3">
+      <Card role="region" aria-labelledby={id} className={cn(LINE, 'px-5 py-3')}>
         <CardTitle {...head} className="outline-hidden">
           {title}
         </CardTitle>

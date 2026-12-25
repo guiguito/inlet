@@ -168,7 +168,7 @@ test('a crash group says how many conversations are linked and how many wait, an
     await route.fulfill({ response: answer, json: { ...(await answer.json()), ...(known ? {} : { support: null }) } });
   });
   await page.goto(at.group);
-  await expect(support).toContainText('Support did not answer', { timeout: SLOW });
+  await expect(support).toContainText('Not known: support did not answer.', { timeout: SLOW });
   await expect(page.getByRole('heading', { name: 'Recent reports' })).toBeVisible();
   known = true;
   await support.getByRole('button', { name: 'Try again' }).click();
@@ -224,7 +224,7 @@ test('support that fails or hangs holds no page, is never told as none, and can 
     state = 'busy';
     await visit(page, address);
     await expect(own(page)).toBeVisible({ timeout: SLOW });
-    await expect(card(page), address).toContainText('Support did not answer. Whether there are any is not known.', { timeout: SLOW });
+    await expect(card(page), address).toContainText('Not known: support did not answer.', { timeout: SLOW });
     state = 'well';
     await card(page).getByRole('button', { name: 'Try again' }).click();
     await expect(card(page).getByRole('listitem')).toHaveCount(2, { timeout: SLOW });
@@ -233,7 +233,7 @@ test('support that fails or hangs holds no page, is never told as none, and can 
   // Asked for, "none" is said.
   state = 'busy';
   await visit(page, at.submission);
-  await expect(card(page)).toContainText('Support did not answer', { timeout: SLOW });
+  await expect(card(page)).toContainText('Not known: support did not answer.', { timeout: SLOW });
   state = 'none';
   await card(page).getByRole('button', { name: 'Try again' }).click();
   await expect(card(page)).toContainText('None carries them.', { timeout: SLOW });
@@ -242,7 +242,7 @@ test('support that fails or hangs holds no page, is never told as none, and can 
   await visit(page, at.submission);
   await expect(page.getByText('Paying did nothing, twice.')).toBeVisible({ timeout: SLOW });
   await expect(card(page)).toHaveCount(0);
-  await expect(card(page)).toContainText('Support did not answer', { timeout: SLOW });
+  await expect(card(page)).toContainText('Not known: support did not answer.', { timeout: SLOW });
 });
 
 test('under another session, or none, nothing of support is said', async ({ page, request, browser }) => {
@@ -261,7 +261,7 @@ test('under another session, or none, nothing of support is said', async ({ page
     await signIn(page);
     await page.route('**/support-conversations/find', (route) => route.fulfill({ status: 503, json: { error: { code: 'support_busy', message: 'Support did not answer within a second.' } } }));
     await visit(page, at.submission);
-    await expect(card(page)).toContainText('Support did not answer', { timeout: SLOW });
+    await expect(card(page)).toContainText('Not known: support did not answer.', { timeout: SLOW });
     await page.unrouteAll({ behavior: 'ignoreErrors' });
     await ok(await change());
     const answer = page.waitForResponse('**/support-conversations/find');
@@ -304,6 +304,33 @@ test('an answer that comes after the events of a profile takes one line, and ope
   await expect(card(page).getByRole('listitem')).toHaveCount(2);
   await expect(card(page).getByRole('link', { name: 'No subject' })).toBeVisible();
   await expect(card(page).getByRole('heading', { name: 'Support conversations' })).toBeFocused();
+});
+
+test('that it is not known takes one short line under its heading, at both widths', async ({ page, request }) => {
+  test.setTimeout(120_000);
+  const s = await seed(request, 'line');
+  const at = await places(page, request, s);
+  await signIn(page);
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route('**/support-conversations/find', async (route) => {
+      await held;
+      await route.fulfill({ status: 503, json: { error: { code: 'support_busy', message: 'Support did not answer within a second.' } } });
+    });
+    await visit(page, at.installation);
+    const events = page.getByTestId('profile-events');
+    await expect(events).toContainText('cart_viewed', { timeout: SLOW });
+    const before = (await events.boundingBox())!.y;
+    release();
+    const words = card(page).getByText('Not known: support did not answer.', { exact: true });
+    await expect(words).toBeVisible({ timeout: SLOW });
+    expect((await words.boundingBox())!.height, `${width}`).toBeLessThan(25);
+    expect((await events.boundingBox())!.y - before, `${width}`).toBeLessThan(110);
+    if (process.env.INLET_SHOTS) await card(page).screenshot({ path: `${process.env.INLET_SHOTS}/not-known-${width}.png` });
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+  }
 });
 
 test('the five places read at AA in both themes and at both widths, whatever strangers wrote', async ({ page, request, browser }) => {

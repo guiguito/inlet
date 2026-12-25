@@ -66,7 +66,7 @@ const ASKED_MAX = 20;
 const FOUND =
   '`supportConversations` are the latest conversations, 20 at most, that carry an ID or the address of this answer. `proof` says how sure it is that they are of that person: `claimed` is only what somebody typed or an application sent, so the conversation may be somebody else’s. Disclose nothing of one person to another on that basis.';
 /** For the description of each tool that adds them. */
-export const CONVERSATIONS_ADDED = '`supportConversations`, there only when the project has some, are the latest 20 support conversations that carry one of these IDs, `foundBy` saying how each was found and whether that is `verified`, `vouched` or only `claimed`: read them with get_conversation. Null: they could not be read within a second, which is not none; also in a project without a support database, when many ask at once.';
+export const CONVERSATIONS_ADDED = '`supportConversations`, there only when the project has some, are the latest 20 support conversations that carry one of these IDs, `foundBy` saying how each was found and whether that is `verified`, `vouched` or only `claimed`: read them with get_conversation. Null: they could not be read within a second, which is not none.';
 
 type IdLists = { userIds?: unknown[]; installationIds?: unknown[]; sessionIds?: unknown[]; addresses?: unknown[] };
 /** The key has one project. */

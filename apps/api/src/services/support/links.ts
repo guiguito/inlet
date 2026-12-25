@@ -111,12 +111,12 @@ type GroupCounts = { supportDatabaseId: string; name: string; linked: number; wa
  * read and that has one. Those in Filtered enter no figure (SU-063). The caller has checked that they may read the group.
  *
  * It is on the crash page, which support neither slows nor fails (`besideAPage`). Late, or whatever goes wrong, the answer is null:
- * "not known", and never an empty list. For who can read no support database nothing is counted, nor a place waited for.
+ * "not known", and never an empty list. For who can read no support database nothing is counted, nor waited for among those who count.
  */
 export async function supportOf(ctx: AppContext, principal: Principal, groupId: string): Promise<GroupCounts | null> {
   try {
-    return await besideAPage(ctx, async (inPlace) => {
-      const readable = await listAccessibleSupportDatabaseIds(ctx.db, principal);
+    return await besideAPage(ctx, async (inPlace, forRights) => {
+      const readable = await forRights((tx) => listAccessibleSupportDatabaseIds(tx, principal));
       if (readable.length === 0) return [];
       return inPlace(async (tx) => {
         // As in `linkedTo` of the inbox: each conversation by its ID, and no link of a database they cannot read.

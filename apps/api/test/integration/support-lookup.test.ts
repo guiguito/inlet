@@ -355,8 +355,12 @@ describe('the conversations that carry an ID', () => {
         await client.query('begin');
         await client.query('lock table support_databases in access exclusive mode');
         const again = performance.now();
-        expect((await group(ben)).support).toBeNull();
-        expect(performance.now() - again).toBeLessThan(1_500);
+        const opened = Array.from({ length: 15 }, () => group(ben));
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        // Another request has a connection, however many pages wait for theirs.
+        expect(await Promise.race([h.ctx.db.execute(sql`select 1`).then(() => 'answered'), new Promise((resolve) => setTimeout(resolve, 500, 'waited'))])).toBe('answered');
+        expect((await Promise.all(opened)).map(({ support }) => support)).toEqual(Array(15).fill(null));
+        expect(performance.now() - again).toBeLessThan(2_000);
       } finally {
         await client.query('rollback');
         client.release();
