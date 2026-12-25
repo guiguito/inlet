@@ -982,7 +982,7 @@ as soon as the new version is back. In this order:
 - Note the erasures that wait for ClickHouse. The previous version finishes them without the conversations known by an installation alone, and then nothing says that they were asked for:
 
   ```sql
-  select kind, erased_id from analytics_pending_erasures where support_database_ids <> '{}';
+  select kind, erased_id from analytics_pending_erasures where not resolved and support_database_ids <> '{}';
   ```
 
 - Delete the projects you no longer want, if they have a support database. The previous version would leave its images in the bucket and its Slack address in the database, for good.
