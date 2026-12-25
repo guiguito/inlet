@@ -59,7 +59,7 @@ function FilePage({ file }: { file: MediaDetail }) {
       void refresh();
     },
   });
-  const link = (use: MediaDetail['usedIn'][number]) => (use.kind === 'list' ? to({ tab: 'people', panel: 'lists', open: use.id, on: 'confirmation' }) : to({ open: use.id, on: null }));
+  const link = (use: MediaDetail['usedIn'][number]) => (use.kind === 'list' ? to({ tab: 'people', panel: 'lists', open: use.id, on: 'confirmation' }) : use.kind === 'campaign' ? to({ panel: 'campaigns', open: use.id, on: null }) : to({ open: use.id, on: null }));
   return (
     <div className="space-y-5" data-testid="media-page">
       <ViewHeader

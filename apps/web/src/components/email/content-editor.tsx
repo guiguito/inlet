@@ -585,7 +585,7 @@ function NumberExample({ id, value, onChange }: { id: string; value: number; onC
 // --- Checks (EM-440) ----------------------------------------------------------------------------
 
 const CHECK_WORDS: Record<string, string> = {
-  connection: 'Connection', public_address: 'Public address', domain: 'Domain', sender: 'Sender', subject: 'Subject', body: 'Body', tags: 'Tags and conditions', unsubscribe: 'Unsubscribe link', links: 'Links', size: 'Size', images: 'Pictures', plain_text: 'Plain text', languages: 'Languages', words: 'Words',
+  audience: 'People', connection: 'Connection', public_address: 'Public address', domain: 'Domain', sender: 'Sender', subject: 'Subject', body: 'Body', tags: 'Tags and conditions', unsubscribe: 'Unsubscribe link', links: 'Links', size: 'Size', images: 'Pictures', plain_text: 'Plain text', languages: 'Languages', words: 'Words',
 };
 /** The same remark on eighteen editions is one remark. */
 function alike(findings: Finding[]): { one: Finding; languages: string[] }[] {

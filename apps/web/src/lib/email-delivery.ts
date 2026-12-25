@@ -131,7 +131,7 @@ export type Deliverability = {
   notSeen: { provider: string; message: string; url: string }[];
 };
 type Percents = { bouncePercent: number; complaintPercent: number };
-export type Limits = { guard: Percents & { defaults: Percents; maximums: Percents; minimums: { bounces: number; complaints: number }; windowDays: number } };
+export type Limits = { guard: Percents & { defaults: Percents; maximums: Percents; minimums: { bounces: number; complaints: number }; windowDays: number }; frequencyCap: { messages: number; days: number } | null };
 
 export type Warmup = {
   id: string;

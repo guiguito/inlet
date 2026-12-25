@@ -62,7 +62,6 @@ function SegmentEditor({ opened }: { opened: Segment | null }) {
   const [description, setDescription] = useState(saved?.description ?? '');
   const [form, setForm] = useState<SegmentForm>(() => (saved ? formOfDefinition(saved.definition) : { match: 'all', groups: [newGroup()] }));
   const [first] = useState(() => JSON.stringify(definitionOf(form)));
-  const addGroup = useRef<HTMLButtonElement>(null);
   const [refused, setRefused] = useState<{ definition: string; problems: SegmentProblem[] } | null>(null);
   const [pressed, setPressed] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -137,8 +136,6 @@ function SegmentEditor({ opened }: { opened: Segment | null }) {
     },
   });
 
-  const setGroup = (id: number, change: (group: GroupForm) => GroupForm) => setForm({ ...form, groups: form.groups.map((group) => (group.id === id ? change(group) : group)) });
-
   return (
     <div className="space-y-5" data-testid="segment-editor">
       <ViewHeader
@@ -178,27 +175,7 @@ function SegmentEditor({ opened }: { opened: Segment | null }) {
               </CardContent>
             </Card>
           ) : null}
-          {form.groups.length > 1 ? <Match value={form.match} onChange={(match) => setForm({ ...form, match })} what="groups" /> : null}
-          {form.groups.map((group, g) => (
-            <GroupCard
-              key={group.id}
-              group={group}
-              place={g}
-              alone={form.groups.length === 1}
-              problems={problems}
-              judged={read.ok && !invalid && preview.data?.tracking ? preview.data.tracking.rules : []}
-              onChange={(change) => setGroup(group.id, change)}
-              onRemove={() => (setForm({ ...form, groups: form.groups.filter((one) => one.id !== group.id) }), focusNext(addGroup))}
-            />
-          ))}
-          <div className="flex flex-wrap gap-2">
-            {form.groups.length < SEGMENT_LIMITS.groups ? (
-              <Button ref={addGroup} type="button" variant="outline" size="sm" onClick={() => setForm({ ...form, groups: [...form.groups, { ...newGroup(), rules: [addedRule()] }] })}>
-                <PlusIcon />
-                Add a group of rules
-              </Button>
-            ) : null}
-          </div>
+          <SegmentRules form={form} onChange={setForm} problems={problems} judged={read.ok && !invalid && preview.data?.tracking ? preview.data.tracking.rules : []} />
           {canEdit ? (
             <div className="space-y-2 border-t pt-4">
               <Problem>
@@ -246,6 +223,36 @@ function SegmentEditor({ opened }: { opened: Segment | null }) {
         </ConfirmDialog>
       ) : null}
     </div>
+  );
+}
+
+/** The rules themselves, of a saved segment or of one sending (EM-601). */
+export function SegmentRules({ form, onChange, problems, judged = [] }: { form: SegmentForm; onChange: (form: SegmentForm) => void; problems: SegmentProblem[]; judged?: { path: string; contacts: number }[] }) {
+  const addGroup = useRef<HTMLButtonElement>(null);
+  return (
+    <>
+      {form.groups.length > 1 ? <Match value={form.match} onChange={(match) => onChange({ ...form, match })} what="groups" /> : null}
+      {form.groups.map((group, g) => (
+        <GroupCard
+          key={group.id}
+          group={group}
+          place={g}
+          alone={form.groups.length === 1}
+          problems={problems}
+          judged={judged}
+          onChange={(change) => onChange({ ...form, groups: form.groups.map((one) => (one.id === group.id ? change(one) : one)) })}
+          onRemove={() => (onChange({ ...form, groups: form.groups.filter((one) => one.id !== group.id) }), focusNext(addGroup))}
+        />
+      ))}
+      <div className="flex flex-wrap gap-2">
+        {form.groups.length < SEGMENT_LIMITS.groups ? (
+          <Button ref={addGroup} type="button" variant="outline" size="sm" onClick={() => onChange({ ...form, groups: [...form.groups, { ...newGroup(), rules: [addedRule()] }] })}>
+            <PlusIcon />
+            Add a group of rules
+          </Button>
+        ) : null}
+      </div>
+    </>
   );
 }
 

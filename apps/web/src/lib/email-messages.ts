@@ -11,7 +11,7 @@ export type ExpectedValue = { key: string; type: ValueType; required: boolean; e
 export type Tracking = { clicks: boolean; opens: boolean };
 export type Actor = { kind: 'user' | 'key'; id: string } | null;
 
-export type Finding = { status: 'warning' | 'failure'; language?: string; path?: string; line?: number; column?: number; message: string };
+export type Finding = { status: 'warning' | 'failure'; variant?: 'b'; language?: string; path?: string; line?: number; column?: number; message: string };
 export type Check = { check: string; status: CheckStatus; findings: Finding[] };
 
 export type TemplateSummary = {
@@ -133,7 +133,7 @@ export type Overview = {
   onTestConnection: Stream[];
 };
 
-export type ReportKind = 'transactional' | 'confirmation' | 'label';
+export type ReportKind = 'transactional' | 'confirmation' | 'label' | 'campaign';
 export type ReportRow = { value: string; name: string | null; figures: Figures; rates: RateValues };
 export type ReportList = { range: DayRange & { timezone: string }; total: number; reports: { id: string; name: string | null; figures: Figures; rates: RateValues }[] };
 export type Report = {

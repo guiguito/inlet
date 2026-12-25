@@ -245,7 +245,7 @@ export function differences(before: { content: Content; [more: string]: unknown 
   return [...new Set([...from.keys(), ...to.keys()])].map((path) => ({ path, before: from.get(path) ?? null, after: to.get(path) ?? null })).filter((one) => one.before !== one.after);
 }
 
-const PART_WORDS: Record<string, string> = { format: 'Format', subject: 'Subject', preheader: 'Preheader', body: 'Body', plainText: 'Plain text', values: 'Expected values', tracking: 'What is counted' };
+const PART_WORDS: Record<string, string> = { format: 'Format', subject: 'Subject', preheader: 'Preheader', body: 'Body', plainText: 'Plain text', values: 'Expected values', tracking: 'What is counted', name: 'Name', stream: 'Kind of message', listId: 'List', senderId: 'Sender', senderName: 'Name shown', brandId: 'Brand', audience: 'Who receives it', plan: 'Waves', test: 'Test of two versions', goal: 'Goal', holdoutPercent: 'Held out, in %', links: 'Parameters of links', guard: 'Limits of the guard', skipFirstTenth: 'Without a first tenth', capExempt: 'Whatever the frequency cap' };
 function nameOf(path: string): string {
   const cut = path.lastIndexOf('.');
   const part = PART_WORDS[path.slice(cut + 1)] ?? path;

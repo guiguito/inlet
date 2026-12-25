@@ -18,7 +18,7 @@ import { INLINE, useSide } from './transactional';
 
 /** One report (EM-100 to EM-102): each figure with its basis, machines apart, then the same by day, language, link, domain and label. */
 
-const RATES = ['delivery', 'bounce', 'complaint', 'unsubscribe', 'failed', 'unknown', 'clicksPerDelivered', 'opensPerDelivered'] as const;
+export const RATES = ['delivery', 'bounce', 'complaint', 'unsubscribe', 'failed', 'unknown', 'clicksPerDelivered', 'opensPerDelivered'] as const;
 const OUTCOMES = ['recipients', 'accepted', 'delivered', 'bouncedHard', 'bouncedSoft', 'bouncedSuppressed', 'complained', 'unsubscribed', 'failed', 'unknown', 'skipped', 'canceled', 'clicks', 'machineClicks', 'opens', 'machineOpens'];
 
 export function ReportPage({ address }: { address: string }) {
@@ -145,7 +145,7 @@ export function ReportPage({ address }: { address: string }) {
   );
 }
 
-function Outcomes({ data }: { data: Report }) {
+export function Outcomes({ data }: { data: Pick<Report, 'figures'> }) {
   const skipped = Object.entries(data.figures).filter(([name, value]) => name.startsWith('skipped') && name !== 'skipped' && value);
   return (
     <Card data-testid="report-outcomes">
@@ -175,7 +175,7 @@ function Outcomes({ data }: { data: Report }) {
 }
 
 const HEAD = 'text-right';
-function Titled({ title, explains, children }: { title: string; explains?: string | undefined; children: ReactNode }) {
+export function Titled({ title, explains, children }: { title: string; explains?: string | undefined; children: ReactNode }) {
   return (
     <Card>
       <CardHeader>
@@ -186,7 +186,7 @@ function Titled({ title, explains, children }: { title: string; explains?: strin
     </Card>
   );
 }
-function Days({ data }: { data: Report }) {
+export function Days({ data }: { data: Pick<Report, 'days'> }) {
   const columns = ['recipients', 'accepted', 'delivered', 'bouncedHard', 'complained', 'clicks'];
   return (
     <Titled title="By day">
@@ -220,7 +220,7 @@ function Days({ data }: { data: Report }) {
     </Titled>
   );
 }
-function Rows({ title, explains, rows, name }: { title: string; explains?: string; rows: ReportRow[] | null; name: (row: ReportRow) => string }) {
+export function Rows({ title, explains, rows, name }: { title: string; explains?: string; rows: ReportRow[] | null; name: (row: ReportRow) => string }) {
   if (rows === null || rows.length === 0) return null;
   return (
     <Titled title={title} explains={explains}>
@@ -256,7 +256,7 @@ function Rows({ title, explains, rows, name }: { title: string; explains?: strin
     </Titled>
   );
 }
-function Links({ links }: { links: Report['links'] }) {
+export function Links({ links }: { links: Report['links'] }) {
   if (links === null || links.length === 0) return null;
   return (
     <Titled title="By link" explains="Clicks, not people. Those of machines, such as scanners, are apart and in no rate.">
@@ -287,7 +287,7 @@ function Links({ links }: { links: Report['links'] }) {
 // --- With the event store (EM-105) ------------------------------------------------------
 
 /** What only the event store can say. Without one, a line says what would enable it. */
-function Detail({ kind, id, range, test }: { kind: ReportKind; id: string; range: Report['range']; test: boolean }) {
+export function Detail({ kind, id, range, test }: { kind: ReportKind; id: string; range: Report['range']; test: boolean }) {
   const { database } = usePeople();
   // The last days of a long range: the store answers 31 at most by hour.
   const from = new Date(Date.parse(`${range.to}T00:00:00Z`) - 6 * 86_400_000).toISOString().slice(0, 10);
