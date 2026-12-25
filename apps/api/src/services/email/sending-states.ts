@@ -61,7 +61,12 @@ export const stateConflict = (sending: Pick<SendingRow, 'kind' | 'state'>, what:
 /** EM-217: a hold for one of these lets what was released go on. Every other stops it, one that nobody has named yet included. */
 const GOES_ON: readonly HeldReason[] = ['wave_held', 'events_missing'];
 
-export const maySend = ({ state, heldReason }: Pick<SendingRow, 'state' | 'heldReason'>): boolean => state === 'sending' || (state === 'held' && heldReason !== null && GOES_ON.includes(heldReason));
+export const maySend = ({ state, heldReason }: Pick<SendingRow, 'state' | 'heldReason'>): boolean => state === 'sending' || goesOnHeld({ state, heldReason });
+
+/** Held by nothing but its next wave: what was released goes on, and a person may release more. */
+export const goesOnHeld = ({ state, heldReason }: Pick<SendingRow, 'state' | 'heldReason'>): boolean => state === 'held' && heldReason !== null && GOES_ON.includes(heldReason);
+/** The same in SQL, of a row `s`. */
+export const goesOnHeldSql = sql`(s.state = 'held' and coalesce(s.held_reason = any(${sql.param([...GOES_ON])}::text[]), false))`;
 
 /** What is not over, by its partial index: a stopped one is, once its last message is canceled. */
 export const openSendingsSql = sql`finished_at is null and state <> 'draft'`;
@@ -69,8 +74,7 @@ export const openSendingsSql = sql`finished_at is null and state <> 'draft'`;
 /** Of a database, the sendings whose messages the claim passes over: those that `maySend` refuses, once they may have some. */
 export async function heldSendings(db: Db, databaseId: string): Promise<string[]> {
   const { rows } = await db.execute<{ id: string }>(sql`
-    select id from email_sendings where email_database_id = ${databaseId} and ${openSendingsSql} and audience_size is not null
-      and not (state = 'sending' or (state = 'held' and coalesce(held_reason = any(${sql.param([...GOES_ON])}::text[]), false)))`);
+    select s.id from email_sendings s where s.email_database_id = ${databaseId} and ${openSendingsSql} and s.audience_size is not null and not (s.state = 'sending' or ${goesOnHeldSql})`);
   return rows.map(({ id }) => id).sort();
 }
 
@@ -117,10 +121,11 @@ export async function holdSending(tx: Db, sending: SendingRow, reason: HeldReaso
   return held;
 }
 
-/** EM-217, EM-605: whether one of its messages left, or may have. */
+/** EM-217, EM-605: whether one of its messages left, or may have. By the contacts it reached too, which outlive its messages (EM-142): an event may have proved it late, of a sending that had failed. */
 export async function hasLeft(db: Db, sendingId: string): Promise<boolean> {
   const { rows } = await db.execute<{ left: boolean }>(sql`
-    select exists (select 1 from email_messages where sending_id = ${sendingId} and (state in ('accepted', 'delivered', 'bounced', 'unknown') or coalesce(accepted_at, delivered_at, bounced_at) is not null or (state = 'sending' and batch_id is not null))) as left`);
+    select exists (select 1 from email_messages where sending_id = ${sendingId} and (state in ('accepted', 'delivered', 'bounced', 'unknown') or coalesce(accepted_at, delivered_at, bounced_at) is not null or (state = 'sending' and batch_id is not null)))
+      or exists (select 1 from email_recipients where sending_id = ${sendingId}) as left`);
   return rows[0]!.left;
 }
 

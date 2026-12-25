@@ -1,0 +1,97 @@
+import { sql, type SQL } from 'drizzle-orm';
+import { judgeGuard, type GuardLimits, type GuardPause, type GuardVerdict, type SendingDraft } from '@inlet/shared/email';
+import type { Db } from '../../db/index.js';
+import type { EmailDatabaseRow } from '../../db/schema.js';
+import { Lru } from '../../lib/lru.js';
+import { sumCounters } from './reports.js';
+import { guardLimitsOf } from './reputation.js';
+import type { SendingRow } from './sending-states.js';
+
+/**
+ * The guard on an issue or a campaign (EM-260 to EM-263): what it finds, and whether enough is known for a plan to go on by itself (EM-262).
+ * It reads; the runner pauses and holds. One on the test connection is judged by its own simulated news (EM-202).
+ */
+
+/** EM-262. */
+const HEARD_SHARE = 0.8;
+const SILENT_AFTER_MS = 2 * 3_600_000;
+
+/** EM-260: of the email database, or of the sending where it is stricter. */
+export const strictest = (limits: GuardLimits, own: SendingDraft['guard'] | undefined): GuardLimits => ({ bouncePercent: Math.min(own?.bouncePercent ?? Infinity, limits.bouncePercent), complaintPercent: Math.min(own?.complaintPercent ?? Infinity, limits.complaintPercent) });
+
+type Judged = Pick<SendingRow, 'id' | 'emailDatabaseId' | 'guardSince' | 'version'>;
+type Account = { accepted: number; delivered: number; bouncedHard: number; complained: number; /** Delivered, bounced, or given up by the provider: something was heard. */ heard: number };
+
+const totalsOf = async (db: Db, { id, emailDatabaseId }: Judged) => (await sumCounters(db, sql`c.email_database_id = ${emailDatabaseId} and c.sending_id = ${id} and c.dimension = 'total'`))[0]!;
+
+const BOUNCED = sql`m.bounce_class = 'hard' and m.state_reason is distinct from 'provider_list'`;
+/** Accepted, and since the guard was told to begin again (EM-263): one sent once more by its last attempt. */
+const accepted = ({ id, guardSince }: Judged): SQL => sql`m.sending_id = ${id} and m.accepted_at is not null${guardSince === null ? sql`` : sql` and greatest(m.accepted_at, m.last_attempt_at) >= ${guardSince.toISOString()}::timestamptz`}`;
+
+/**
+ * Counted from the messages, which reads all those of the sending, and again only when what is given in `moved` has changed.
+ *
+ * ponytail: a tenth of a second for a hundred thousand messages, once a second at most, while the news of a wave that is due keeps coming.
+ */
+const counted = new Lru<string, { moved: string; account: Account }>(500);
+async function accountOf(db: Db, sending: Judged, what: 'guard' | 'news', moved: string): Promise<Account> {
+  const key = `${what} ${sending.id} ${sending.guardSince?.getTime() ?? ''}`;
+  const known = counted.get(key);
+  if (known?.moved === moved) return known.account;
+  const { rows: [account] } = await db.execute<Account>(sql`
+    select count(*)::float8 as accepted, count(m.delivered_at)::float8 as delivered, count(*) filter (where ${BOUNCED})::float8 as "bouncedHard", count(m.complained_at)::float8 as complained,
+      count(*) filter (where m.delivered_at is not null or m.bounced_at is not null or m.state = 'failed')::float8 as heard from email_messages m where ${accepted(sending)}`);
+  counted.set(key, { moved, account: account! });
+  return account!;
+}
+
+/** What the guard finds now: by the counters or, once somebody resumed, by the messages accepted since. */
+export async function guardOf(db: Db, database: EmailDatabaseRow, sending: Judged): Promise<GuardVerdict> {
+  const limits = strictest(guardLimitsOf(database), sending.version?.guard);
+  const totals = await totalsOf(db, sending);
+  // Only another bounce, another complaint or another limit can pass one: what is accepted or delivered lowers both shares.
+  return judgeGuard(sending.guardSince === null ? totals : await accountOf(db, sending, 'guard', `${totals.bouncedHard} ${totals.complained} ${limits.bouncePercent} ${limits.complaintPercent}`), limits);
+}
+
+export const crossed = ({ bounces, complaints }: GuardVerdict): boolean => bounces.crossed || complaints.crossed;
+
+/** EM-262: how many of the messages accepted, since a person resumed or confirmed it, nothing was heard of. */
+export async function newsOf(db: Db, sending: Judged): Promise<{ accepted: number; silent: number }> {
+  const { accepted: taken, delivered, bouncedHard, bouncedSoft, bouncedSuppressed, failed, attempted } = await totalsOf(db, sending);
+  const account = await accountOf(db, sending, 'news', [taken, delivered, bouncedHard, bouncedSoft, bouncedSuppressed, failed, attempted].join(' '));
+  return { accepted: account.accepted, silent: account.accepted - account.heard };
+}
+
+/**
+ * EM-262: whether a plan may go on by itself, once its last wave was handed over at `since`. `silent`: two hours later too few were heard of, and a guard
+ * that hears nothing has not found nothing.
+ */
+export async function mayContinue(db: Db, sending: Judged, since: Date, now = new Date()): Promise<{ verdict: 'yes' | 'wait' | 'silent'; accepted: number; silent: number }> {
+  const news = await newsOf(db, sending);
+  const heard = news.accepted - news.silent >= news.accepted * HEARD_SHARE;
+  return { ...news, verdict: heard ? 'yes' : now.getTime() - since.getTime() >= SILENT_AFTER_MS ? 'silent' : 'wait' };
+}
+
+const NAMED_MOST = 3;
+
+/**
+ * EM-263: what a person is told of a pause. A source is a domain written to, or the last import that brought the contact on a list; those are named
+ * whose own share passes the limit, the most of it first, so that a mailbox provider that everybody uses is not blamed for being used.
+ */
+export async function pauseOf(db: Db, sending: Judged, verdict: GuardVerdict): Promise<GuardPause> {
+  const measure = verdict.bounces.crossed ? 'bounces' : 'complaints';
+  const [bad, of] = measure === 'bounces' ? [BOUNCED, sql`true`] : [sql`m.complained_at is not null`, sql`m.delivered_at is not null`];
+  const { rows } = await db.execute<{ domain: string | null; import: string | null; count: number; of: number }>(sql`
+    with judged as materialized (
+      select m.recipient_domain as domain, coalesce(${bad}, false) as bad,
+        (select r.import_id from email_consent_records r where r.contact_id = m.contact_id and r.import_id is not null order by r.created_at desc, r.id desc limit 1) as import
+      from email_messages m where ${accepted(sending)} and ${of})
+    select domain, import, count(*)::int as of, count(*) filter (where bad)::int as count from judged group by grouping sets ((domain), (import)) having count(*) filter (where bad) > 0 order by count desc, domain, import`);
+  const over = rows.filter((row) => (row.count / row.of) * 100 > verdict[measure].limitPercent);
+  const told = ({ crossed: passed, count, of: basis, limitPercent }: GuardVerdict['bounces']) => ({ crossed: passed, count, of: basis, limitPercent });
+  return {
+    bounces: told(verdict.bounces), complaints: told(verdict.complaints),
+    domains: over.flatMap((row) => (row.domain === null ? [] : [{ domain: row.domain, count: row.count, of: row.of }])).slice(0, NAMED_MOST),
+    imports: over.flatMap((row) => (row.import === null ? [] : [{ importId: row.import, count: row.count, of: row.of }])).slice(0, NAMED_MOST),
+  };
+}

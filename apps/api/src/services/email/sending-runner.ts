@@ -1,6 +1,7 @@
-import { and, asc, eq, isNull, lte, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lte, sql } from 'drizzle-orm';
 import { audienceGrew, type HeldDetails, type HeldReason } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
+import type { Db } from '../../db/index.js';
 import { emailDatabases, emailSendings, emailWaves, type EmailDatabaseRow } from '../../db/schema.js';
 import { ApiError } from '../../lib/errors.js';
 import { recordEmailActivity } from './activity.js';
@@ -9,11 +10,12 @@ import { lockEmailDatabase } from './databases.js';
 import { releasedMore } from './delivery.js';
 import { releasedSql } from './hold.js';
 import { preflightSending } from './preflight.js';
-import { backToDraft, findSending, hasLeft, holdSending, moveSending, openSendingsSql, problemsOf, versionOf, type SendingRow } from './sending-states.js';
+import { crossed, guardOf, mayContinue, pauseOf } from './sending-guard.js';
+import { backToDraft, findSending, goesOnHeld, goesOnHeldSql, hasLeft, holdSending, maySend, moveSending, openSendingsSql, problemsOf, versionOf, type SendingRow } from './sending-states.js';
 import { keepChanges } from './sendings.js';
 import { stageMessages } from './staging.js';
 import { cancelation, changeMessages } from './states.js';
-import { assertReleasable, queueWave, releaseWave } from './waves.js';
+import { assertReleasable, handedOver, nextWave, nextWaveAt, queueWave, releaseWave } from './waves.js';
 
 /**
  * What moves an issue or a campaign without anybody there (EM-221): it starts what is due, draws and stages who it is
@@ -46,6 +48,7 @@ export const dueSendingsSql = (now: Date, hold = '') => {
       or (s.state = 'scheduled' and s.scheduled_at <= ${at})
       or (s.state = 'paused' and s.paused_by = 'person' and s.paused_until <= ${at})
       or (s.state = 'held' and s.held_at <= ${weekBefore(now).toISOString()}::timestamptz)
+      or ${goesOnHeldSql}
       or (s.state in ('paused', 'held') and exists (select 1 from email_waves w where w.sending_id = s.id and w.released_at is null)))
     order by coalesce(s.started_at, s.scheduled_at), s.id`;
 };
@@ -62,7 +65,7 @@ export class SendingRunner {
 
   /** Begins the work of each sending that has some, a few at a time, and does not wait for the last ones: staging a large one takes seconds. */
   async tick(): Promise<void> {
-    for (const id of await this.due()) {
+    for (const id of await this.waiting()) {
       while (this.lanes.size >= AT_ONCE) await Promise.race(this.lanes.values());
       if (this.stopping) return;
       if (this.lanes.has(id)) continue;
@@ -111,7 +114,7 @@ export class SendingRunner {
     }
   }
 
-  private async due(): Promise<string[]> {
+  private async waiting(): Promise<string[]> {
     const { rows } = await this.ctx.db.execute<{ id: string }>(dueSendingsSql(new Date(), this.ctx.env.INLET_EMAIL_HOLD));
     return rows.map(({ id }) => id);
   }
@@ -134,12 +137,24 @@ export class SendingRunner {
       if (sending.state === 'held' && sending.heldAt !== null && sending.heldAt <= weekBefore(now) && (await this.giveBack(sending))) return true;
       if (sending.state !== 'sending' && sending.state !== 'paused' && sending.state !== 'held') return false;
       const [wave] = await ctx.db.select().from(emailWaves).where(and(eq(emailWaves.sendingId, id), isNull(emailWaves.releasedAt))).orderBy(asc(emailWaves.number)).limit(1);
-      if (wave) return await queueWave(ctx, sending, wave, () => releasedMore(ctx), () => this.stopping);
+      // Its first messages may bounce before its last ones are in the queue.
+      if (wave) {
+        let paused = false;
+        const queued = await queueWave(ctx, sending, wave, () => releasedMore(ctx), async () => this.stopping || (paused = maySend(sending) && (await this.guard(found))));
+        return queued || paused;
+      }
+      if (sending.audienceSize !== null && maySend(sending)) {
+        if (await this.handOver(sending)) return true;
+        const all = sending.releasedPlace >= sending.audienceSize && sending.stagedAt !== null;
+        // Over, there is nothing left to pause.
+        if (all && sending.state === 'sending' && (await this.end(sending))) return true;
+        if (await this.guard(found)) return true;
+        if (all) return false;
+      }
       if (sending.state !== 'sending') return false;
       if (sending.audienceSize === null) return await this.draw(found);
       if (sending.stagedAt === null) return await this.stage(sending);
-      if (sending.releasedPlace < sending.audienceSize) return await this.release(sending);
-      return await this.end(sending);
+      return await this.release(sending);
     } catch (error) {
       // Deleted meanwhile, with everything that was to be done.
       if (error instanceof ApiError && (error.code === 'email_database_not_found' || error.code === 'not_found')) return false;
@@ -182,7 +197,7 @@ export class SendingRunner {
     const { sendable, checks, audience } = await preflightSending(this.ctx, database, sending, version);
     if (!sendable || audience === null) return new Unfit('preflight_failed', { checks: checks.flatMap(({ check, findings }) => findings.filter(({ status }) => status === 'failure').map(({ message }) => ({ check, message }))).slice(0, 20) });
     if (audienceGrew(sending.confirmedCount ?? 0, audience.recipients)) return new Unfit('audience_grew', { confirmed: sending.confirmedCount ?? 0, recipients: audience.recipients });
-    return unfollowed(version, audience.recipients);
+    return unfollowed(version);
   }
 
   /**
@@ -198,7 +213,7 @@ export class SendingRunner {
         const recipients = (drawn.audienceSize ?? 0) - drawn.heldOut;
         if (recipients === 0) throw new Unfit('preflight_failed', NOBODY);
         if (audienceGrew(drawn.confirmedCount ?? 0, recipients)) throw new Unfit('audience_grew', { confirmed: drawn.confirmedCount ?? 0, recipients });
-        const unfit = unfollowed(versionOf(drawn), recipients);
+        const unfit = unfollowed(versionOf(drawn));
         if (unfit) throw unfit;
       });
       return true;
@@ -221,11 +236,69 @@ export class SendingRunner {
 
   // --- Under way ------------------------------------------------------------------
 
-  /** EM-611: here everybody at once. The plan of a sending says otherwise once Task 6 reads it. */
-  private async release(sending: SendingRow): Promise<true> {
+  /** EM-612: the waves of which every message was attempted since the last look, and when the next one is due after the last of them. */
+  private async handOver(sending: SendingRow): Promise<boolean> {
+    const { id } = sending;
+    const waves = await this.ctx.db.select({ number: emailWaves.number }).from(emailWaves).where(and(eq(emailWaves.sendingId, id), isNotNull(emailWaves.releasedAt), isNull(emailWaves.handedOverAt))).orderBy(asc(emailWaves.number));
+    const over: number[] = [];
+    for (const { number } of waves) if (await handedOver(this.ctx.db, id, number)) over.push(number);
+    if (over.length === 0) return false;
+    return this.ctx.db.transaction(async (tx) => {
+      await lockEmailDatabase(tx, sending.emailDatabaseId);
+      // Its plan may be edited meanwhile, and says when.
+      const now = await findSending(tx, sending.emailDatabaseId, id, true);
+      const written = await tx.update(emailWaves).set({ handedOverAt: new Date() }).where(and(eq(emailWaves.sendingId, id), inArray(emailWaves.number, over), isNull(emailWaves.handedOverAt))).returning();
+      if (written.length > 0) await moveSending(tx, id, [now.state], { nextWaveAt: await nextWaveAt(tx, now) });
+      return true;
+    });
+  }
+
+  /**
+   * EM-260, EM-263: pauses it for what the guard finds. Not when somebody resumed it since it was read. One whose next wave is on hold is watched too, since what was
+   * released goes on: it leaves its hold for the pause, which stops more (EM-217 has no way from one to the other but through `sending`).
+   */
+  private async guard({ sending, database }: Found): Promise<boolean> {
+    const verdict = await guardOf(this.ctx.db, database, sending);
+    if (!crossed(verdict)) return false;
+    const figures = await pauseOf(this.ctx.db, sending, verdict);
+    await this.ctx.db.transaction(async (tx) => {
+      await lockEmailDatabase(tx, database.id);
+      const now = await findSending(tx, database.id, sending.id, true);
+      if (!maySend(now) || now.guardSince?.getTime() !== sending.guardSince?.getTime()) return;
+      if (goesOnHeld(now)) await moveSending(tx, now.id, ['held'], { state: 'sending' });
+      await moveSending(tx, now.id, ['sending'], { state: 'paused', pausedBy: 'guard', pausedFigures: figures });
+      await recordEmailActivity(tx, { databaseId: database.id, kind: 'sending_paused', principal: null, subjectId: now.id, details: { by: 'guard', ...figures } });
+    });
+    return true;
+  }
+
+  /**
+   * EM-262, EM-612: whether the next wave leaves by itself now. The first does as soon as everybody has their message, when it is not for a person to release. The
+   * others wait for their time and for news of those before; without any, the numbers to hold it with.
+   */
+  private async due(db: Db, sending: SendingRow, releasing = false): Promise<{ people: number } | { silent: HeldDetails } | null> {
+    const next = await nextWave(db, sending, releasing);
+    if (next === null || next.release === 'by_hand') return null;
+    if (next.number === 1 || next.left === 0) return next;
+    if (sending.nextWaveAt === null) return null;
+    const [last] = await db.select({ at: emailWaves.handedOverAt }).from(emailWaves).where(eq(emailWaves.sendingId, sending.id)).orderBy(desc(emailWaves.number)).limit(1);
+    const now = new Date();
+    const { verdict, accepted, silent } = await mayContinue(db, sending, last!.at!, now);
+    if (verdict === 'silent') return { silent: { accepted, silent, checks: [{ check: 'events', message: `No news of ${silent.toLocaleString('en-US')} of ${accepted.toLocaleString('en-US')} messages. Check that events arrive.` }] } };
+    return verdict === 'yes' && sending.nextWaveAt <= now ? next : null;
+  }
+
+  /** The next wave, by the plan as it now is. Looked at first without holding anything, since most of the time it is not due, and then again holding the sending. */
+  private async release(sending: SendingRow): Promise<boolean> {
+    if ((await this.due(this.ctx.db, sending)) === null) return false;
     await this.ctx.db.transaction(async (tx) => {
       await lockEmailDatabase(tx, sending.emailDatabaseId);
-      await releaseWave(tx, sending, sending.audienceSize!, null);
+      const now = await findSending(tx, sending.emailDatabaseId, sending.id, true);
+      if (now.state !== 'sending' || now.releasedPlace !== sending.releasedPlace) return;
+      const due = await this.due(tx, now, true);
+      if (due === null) return;
+      if ('silent' in due) await holdSending(tx, now, 'events_missing', due.silent);
+      else await releaseWave(tx, now, due.people, null);
     });
     return true;
   }
@@ -311,10 +384,10 @@ const ifChanged = (error: unknown): void => {
   if (!(error instanceof SendingChanged)) throw error;
 };
 
-/** What `assertReleasable` refuses, for a sending that grew into it, or was scheduled before. */
-function unfollowed(version: Parameters<typeof assertReleasable>[0], recipients: number): Unfit | null {
+/** What `assertReleasable` refuses, whoever froze it. */
+function unfollowed(version: Parameters<typeof assertReleasable>[0]): Unfit | null {
   try {
-    assertReleasable(version, recipients);
+    assertReleasable(version);
     return null;
   } catch (error) {
     if (!(error instanceof ApiError)) throw error;

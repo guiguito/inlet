@@ -777,26 +777,6 @@ describe('sendings', () => {
       conflict(await c.ask('PATCH', `/campaigns/${id}`, { revision: 1, guard: null }));
     });
 
-    it('a plan it cannot follow yet is refused by name once it has started, drawn or not', async () => {
-      await people(20);
-      const plan = { steps: [{ percent: 5 }, { percent: 15 }, { percent: 30 }, { rest: true }] };
-      for (const drawn of [true, false]) {
-        const { id } = await c.write();
-        await send(id, 20);
-        if (drawn) await drainSendings(h.ctx);
-        await c.ok('POST', `/sendings/${id}/pause`, {});
-        const refused = await c.ask('PATCH', `/campaigns/${id}`, { revision: 0, plan });
-        expect([refused.statusCode, errorDetails(refused)]).toMatchObject([400, [{ path: 'plan' }]]);
-        expect((await sendingRow(h.ctx, id)).version!.plan).toBeNull();
-        expect((await c.ask('PATCH', `/campaigns/${id}`, { revision: 0, plan: { steps: [{ rest: true }] } })).statusCode).toBe(200);
-        // One that got there otherwise is not followed as if it said nothing.
-        const row = await sendingRow(h.ctx, id);
-        await h.ctx.db.update(emailSendings).set({ state: 'held', heldReason: 'wave_held', version: { ...row.version!, plan: { ...plan, release: 'by_itself', everyMinutes: 240 } } }).where(eq(emailSendings.id, id));
-        expect(errorDetails(await c.act(id, 'confirm', { confirmRecipientCount: 20 }))).toMatchObject([{ path: 'plan' }]);
-        await c.ok('POST', `/sendings/${id}/stop`, {});
-      }
-    });
-
     it('what its staging refuses holds it, with what was found', async () => {
       await people(2);
       const [{ id: sample }] = (await c.ok('GET', '/senders')).senders.filter((one: { sample: boolean }) => one.sample);

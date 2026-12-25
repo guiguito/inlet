@@ -11,12 +11,14 @@ import { actorOf } from '../config-databases.js';
 import { at } from './audience.js';
 import { compileForFreezing, stampContent } from './content.js';
 import { lockEmailDatabase } from './databases.js';
+import { sumCounters } from './reports.js';
 import { guardLimitsOf } from './reputation.js';
 import { clearDraw, findSending, freezingOfSending, hasLeft, moveSending, stateConflict, wordOf, type SendingRow } from './sending-states.js';
+import { guardOf, newsOf, strictest } from './sending-guard.js';
 import { assertMaySend } from './sending-to-many.js';
 import { checkSegment } from './segment-sql.js';
 import { likePattern, readCursor, writeCursor } from './suppressions.js';
-import { assertReleasable } from './waves.js';
+import { nextWave, nextWaveAt } from './waves.js';
 
 /** Issues and campaigns as they are written, read, copied and removed. What makes one leave is `sending-acts.ts`. */
 
@@ -60,7 +62,7 @@ const summary = (row: SendingRow) => ({
   changesNotInVersion: changed(row),
   schedule: row.scheduledAt === null ? null : { at: row.scheduledAt, local: row.scheduledLocal!, timezone: row.scheduledTimezone!, resolved: instantOf(row.scheduledLocal!, row.scheduledTimezone!).resolved },
   held: row.state === 'held' ? { reason: row.heldReason, at: row.heldAt, details: row.heldDetails ?? {} } : null,
-  paused: row.state === 'paused' ? { by: row.pausedBy, until: row.pausedUntil } : null,
+  paused: row.state === 'paused' ? { by: row.pausedBy, until: row.pausedUntil, figures: row.pausedFigures } : null,
   confirmedCount: row.confirmedCount,
   startedBy: actorView(row.startedByUserId, row.startedByCredentialId),
   audience: row.audienceSize === null ? null : { size: row.audienceSize, heldOut: row.heldOut, testSize: row.testSize, leftOut: row.leftOut, released: row.releasedPlace },
@@ -73,14 +75,26 @@ const summary = (row: SendingRow) => ({
   updatedAt: row.updatedAt,
 });
 
-/** One, with what is written of it and its waves. `updateAvailable`: the brand, the sender or the layout changed since it was scheduled (EM-453). */
+/** EM-615. A click is of the messages tracked one by one. */
+const WAVE_FIGURES = ['accepted', 'delivered', 'bouncedHard', 'bouncedSoft', 'complained', 'failed', 'unknown', 'trackedClicked', 'goalReached'] as const;
+
+/** One, with what is written of it, its waves, the next one, and what the guard sees beside its limits (EM-670). `updateAvailable`: the brand, the sender or the layout changed since it was scheduled (EM-453). */
 export async function readSending(ctx: AppContext, database: EmailDatabaseRow, row: SendingRow) {
   const waves = await ctx.db.select().from(emailWaves).where(eq(emailWaves.sendingId, row.id)).orderBy(emailWaves.number);
+  const byWave = waves.length === 0 ? [] : await sumCounters(ctx.db, sql`c.email_database_id = ${database.id} and c.sending_id = ${row.id} and c.dimension = 'total' and c.wave > 0`, { wave: sql`c.wave` });
+  const figuresOf = (number: number) => {
+    const found = byWave.find(({ wave }) => Number(wave) === number);
+    return Object.fromEntries(WAVE_FIGURES.map((name) => [name, found?.[name] ?? 0])) as Record<(typeof WAVE_FIGURES)[number], number>;
+  };
+  const under = hasStarted(row) ? await nextWave(ctx.db, row) : null;
   return {
     ...summary(row),
     draft: row.draft,
     updateAvailable: await updateAvailable(ctx, database, row),
-    waves: waves.map(({ number, people, releasedByUserId, releasedByCredentialId, createdAt, handedOverAt }) => ({ number, people, releasedBy: actorView(releasedByUserId, releasedByCredentialId), releasedAt: createdAt, handedOverAt })),
+    waves: waves.map(({ number, people, releasedByUserId, releasedByCredentialId, createdAt, handedOverAt }) => ({ number, people, releasedBy: actorView(releasedByUserId, releasedByCredentialId), releasedAt: createdAt, handedOverAt, figures: figuresOf(number) })),
+    nextWave: under && { number: under.number, people: under.people, release: under.release, at: row.nextWaveAt },
+    guard: row.audienceSize === null ? null : await guardOf(ctx.db, database, row),
+    news: row.audienceSize === null ? null : await newsOf(ctx.db, row),
   };
 }
 
@@ -181,13 +195,12 @@ export async function saveSending(ctx: AppContext, database: EmailDatabaseRow, p
     if (revision !== row.revision && !again) throw staleRevision(row, revision);
     if (unchanged) return row;
     if (started) await assertMayAdjust(ctx, tx, database, principal, row, { ...change, draft });
-    // It would be stored and not followed. Task 6 follows it.
-    if (started && change.plan !== undefined) assertReleasable(draft, row.audienceSize === null ? (row.confirmedCount ?? 0) : row.audienceSize - row.heldOut);
     const next = row.revision + 1;
+    const version = started && row.version ? { ...row.version, plan: draft.plan, guard: draft.guard } : null;
     const saved = await moveSending(tx, id, [row.state], {
       draft, revision: next, name: draft.name, public: draft.public, updatedByUserId: actor.userId, updatedByCredentialId: actor.credentialId,
       // What the runner reads is the version.
-      ...(started && row.version ? { version: { ...row.version, plan: draft.plan, guard: draft.guard }, versionRevision: next } : {}),
+      ...(version ? { version, versionRevision: next, ...(change.plan === undefined ? {} : { nextWaveAt: await nextWaveAt(tx, { ...row, version }) }) } : {}),
       ...(pausedUntil === undefined ? {} : { pausedUntil }),
     });
     return saved!;
@@ -206,7 +219,7 @@ async function assertMayAdjust(ctx: AppContext, tx: Db, database: EmailDatabaseR
     await assertMaySend({ ...ctx, db: tx }, now!, principal, row, plan !== undefined ? 'change the plan of what is being sent' : 'say when a pause ends', true);
   }
   const limits = guardLimitsOf(database);
-  const looser = (['bouncePercent', 'complaintPercent'] as const).some((name) => Math.min(draft.guard?.[name] ?? Infinity, limits[name]) > Math.min(row.draft.guard?.[name] ?? Infinity, limits[name]));
+  const looser = (['bouncePercent', 'complaintPercent'] as const).some((name) => strictest(limits, draft.guard)[name] > strictest(limits, row.draft.guard)[name]);
   if (!looser) return;
   if (principal.kind === 'credential') throw apiError('insufficient_scope', 'Only a signed-in Admin can loosen the guard. An API key can make it stricter.');
   if ((await emailDatabaseRoleOf(tx, principal, database)) !== 'admin') throw errors.forbidden('Only an Admin can loosen the guard of what is being sent.');

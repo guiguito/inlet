@@ -87,6 +87,15 @@ describe('plans (EM-611, EM-614)', () => {
     expect(planOf({ plan: atOnce, skipFirstTenth: true }, 40_000)).toBe(atOnce);
     expect(planOf({ ...draft, plan: atOnce }, 2_000)).toBe(atOnce);
   });
+
+  it('everyone left, released by hand, stays so when it begins with a first tenth', () => {
+    for (const plan of [{ steps: [{ rest: true }], release: 'by_hand' }, { steps: [{ rest: true, release: 'by_hand' }] }]) {
+      const followed = planOf({ plan: planSchema.parse(plan), skipFirstTenth: false }, 40_000);
+      expect(planSteps(followed, 40_000)).toEqual([4_000, 36_000]);
+      expect([releaseOfWave(followed, 1), releaseOfWave(followed, 2)]).toEqual(['by_hand', 'by_hand']);
+    }
+    expect(releaseOfWave(planOf({ plan: planSchema.parse({ steps: [{ rest: true }] }), skipFirstTenth: false }, 40_000), 2)).toBe('by_itself');
+  });
 });
 
 describe('groups (EM-618, EM-626)', () => {
@@ -145,7 +154,7 @@ describe('the draft of a sending', () => {
   it('an empty one parses, with every default', () => {
     expect(sendingDraftSchema.parse({})).toEqual({
       name: '', content: {}, test: null, stream: 'marketing', listId: null, senderId: null, brandId: null,
-      audience: { tags: [], exclude: { lists: [], segments: [], tags: [], sendings: [] } },
+      audience: { tags: [], exclude: { lists: [], segments: [], tags: [], sendings: [], imports: [], domains: [] } },
       plan: null, skipFirstTenth: false, holdoutPercent: 0, goal: null, tracking: null, guard: null,
       links: { on: true, source: 'inlet', medium: 'email', campaign: null }, capExempt: false, public: true,
     });

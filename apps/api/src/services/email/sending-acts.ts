@@ -1,5 +1,5 @@
 import { eq, sql } from 'drizzle-orm';
-import { canonicalTimezone, instantOf, type SendingState } from '@inlet/shared/email';
+import { canonicalTimezone, instantOf, waveSize, type SendingState } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
 import { emailDatabases, type EmailDatabaseRow } from '../../db/schema.js';
@@ -10,11 +10,11 @@ import { recordEmailActivity, type EmailActivityKind } from './activity.js';
 import { lockEmailDatabase } from './databases.js';
 import { releasedMore } from './delivery.js';
 import { preflightSending, type SendingPreflight } from './preflight.js';
-import { backToDraft, clearDraw, findSending, freezeSending, moveSending, stateConflict, versionOf, wordOf, type SendingRow } from './sending-states.js';
+import { backToDraft, clearDraw, findSending, freezeSending, goesOnHeld, moveSending, stateConflict, versionOf, wordOf, type SendingRow } from './sending-states.js';
 import { assertMaySend, assertMaySendToMany, assertRecipientCount, SENDINGS_PAGE } from './sending-to-many.js';
 import { nudgeSendings } from './sending-runner.js';
 import { assertLater, keepChanges, staleRevision } from './sendings.js';
-import { assertReleasable } from './waves.js';
+import { assertReleasable, nextWave, receiving, releaseWave } from './waves.js';
 
 /**
  * What people and keys do with an issue or a campaign (EM-150, EM-151, EM-217, EM-471, EM-472, EM-604), for both kinds.
@@ -38,11 +38,12 @@ type Rules = {
   sends?: { promotesNothing?: boolean | undefined };
   /** EM-151, EM-440: what is checked and counted: the draft, the version that was frozen, or whichever of the two its state says. */
   confirms?: { input: Confirmed; of: (sending: SendingRow) => Counted };
-  activity: EmailActivityKind;
+  /** Null when what it does records its own. */
+  activity: EmailActivityKind | null;
 };
 type Changed = { row: SendingRow | null; details?: Record<string, unknown> };
 
-async function act(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, id: string, rules: Rules, change: (tx: Db, sending: SendingRow, recipients: number) => Promise<Changed>): Promise<SendingRow> {
+async function act(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, id: string, rules: Rules, change: (tx: Db, sending: SendingRow, recipients: number, seen: SendingRow) => Promise<Changed>): Promise<SendingRow> {
   const { what: [verb, passive], from, sends, confirms, activity } = rules;
   const seen = await findSending(ctx.db, database.id, id);
   const what = `${verb} this ${wordOf(seen)}`;
@@ -61,9 +62,9 @@ async function act(ctx: AppContext, database: EmailDatabaseRow, principal: Princ
     if (confirms && (['state', 'versionRevision', 'contentVersionId', 'audienceSize'] as const).some((field) => sending[field] !== seen[field])) {
       throw apiError('sending_state_conflict', `Somebody changed this ${wordOf(sending)} meanwhile: it is now ${sending.state === 'draft' ? 'a draft' : sending.state}. Look at it again.`);
     }
-    const { row: moved, details } = await change(tx, sending, recipients);
+    const { row: moved, details } = await change(tx, sending, recipients, seen);
     if (!moved) throw stateConflict(await findSending(tx, database.id, id), passive);
-    await recordEmailActivity(tx, { databaseId: database.id, kind: activity, principal, subjectId: id, ...(details ? { details } : {}) });
+    if (activity) await recordEmailActivity(tx, { databaseId: database.id, kind: activity, principal, subjectId: id, ...(details ? { details } : {}) });
     return moved;
   });
   nudgeSendings(ctx);
@@ -79,8 +80,6 @@ async function confirmed(ctx: AppContext, database: EmailDatabaseRow, sending: S
   const found = await preflightOf(ctx, database, sending, counted);
   if (!found.sendable) throw preflightFailed(sending, found);
   const recipients = found.recipients!;
-  // A plan is of everybody drawn, and not of those who are left.
-  assertReleasable(draft, counted === 'left' ? sending.audienceSize! - sending.heldOut : recipients);
   assertRecipientCount(input.confirmRecipientCount, recipients);
   return recipients;
 }
@@ -147,12 +146,12 @@ export const updateScheduled = (ctx: AppContext, database: EmailDatabaseRow, pri
 
 /**
  * EM-151, EM-217: a person has read why it is held, and it goes on: at once when it was held at its time. The number is of who would receive it now, or, once
- * they are drawn, of who has not been sent theirs.
+ * they are drawn, of who has not been sent theirs. Without news of its messages, the guard then judges only what leaves afterwards.
  */
 export const confirmHeld = (ctx: AppContext, database: EmailDatabaseRow, principal: Principal, id: string, input: Confirmed): Promise<SendingRow> =>
   act(ctx, database, principal, id, { what: ['confirm', 'be confirmed'], from: ['held'], sends: input, confirms: { input, of: versionCounted }, activity: 'sending_confirmed' }, async (tx, sending, recipients) => ({
     row: await moveSending(tx, id, ['held'], {
-      ...(await keepChanges(tx, sending)), state: 'sending', startedAt: sending.startedAt ?? new Date(), ...(sending.audienceSize === null ? { confirmedCount: recipients } : {}), ...startedBy(principal),
+      ...(await keepChanges(tx, sending)), state: 'sending', startedAt: sending.startedAt ?? new Date(), ...(sending.audienceSize === null ? { confirmedCount: recipients } : {}), ...(sending.heldReason === 'events_missing' ? { guardSince: new Date() } : {}), ...startedBy(principal),
     }),
     details: { reason: sending.heldReason, recipients },
   })).then(goesOn(ctx));
@@ -166,13 +165,50 @@ export async function pause(ctx: AppContext, database: EmailDatabaseRow, princip
   }));
 }
 
-/** EM-229: where it stopped, waves already released included. Its number was confirmed when it started. */
+/** EM-229: where it stopped, waves already released included. Its number was confirmed when it started. After the guard's pause, it judges what is accepted from now on (EM-263). */
 export const resume = (ctx: AppContext, database: EmailDatabaseRow, principal: Principal, id: string, { promotesNothing }: { promotesNothing?: boolean | undefined } = {}): Promise<SendingRow> =>
-  act(ctx, database, principal, id, { what: ['resume', 'be resumed'], from: ['paused'], sends: { promotesNothing }, activity: 'sending_resumed' }, async (tx) => ({ row: await moveSending(tx, id, ['paused'], { state: 'sending', ...startedBy(principal) }) })).then(goesOn(ctx));
+  act(ctx, database, principal, id, { what: ['resume', 'be resumed'], from: ['paused'], sends: { promotesNothing }, activity: 'sending_resumed' }, async (tx, { pausedBy }) => ({
+    row: await moveSending(tx, id, ['paused'], { state: 'sending', ...(pausedBy === 'guard' ? { guardSince: new Date() } : {}), ...startedBy(principal) }),
+    details: { by: pausedBy },
+  })).then(goesOn(ctx));
 
 /** EM-229, EM-616: for good. The runner cancels what has not left, a batch after the other; the queue passes over it from now on. */
 export const stop = (ctx: AppContext, database: EmailDatabaseRow, principal: Principal, id: string): Promise<SendingRow> =>
   act(ctx, database, principal, id, { what: ['stop', 'be stopped'], from: ['sending', 'paused', 'held'], activity: 'sending_stopped' }, async (tx) => ({ row: await moveSending(tx, id, ['sending', 'paused', 'held'], { state: 'stopped' }) }));
+
+export type Release = Pick<Confirmed, 'confirmRecipientCount' | 'promotesNothing'> & {
+  /** One of the two (EM-613). */
+  people?: number | undefined;
+  percent?: number | undefined;
+  /** The number of the wave they saw coming: another one means that somebody released it first. */
+  wave?: number | undefined;
+};
+
+/**
+ * EM-613: the next wave now, of the size a person gives, once they have said how many people that is. Whatever the plan says of it, and with no regard to what was
+ * heard of the waves before, which its page shows them. One that is held for its next wave alone, or for want of news, goes on with it.
+ */
+export const release = (ctx: AppContext, database: EmailDatabaseRow, principal: Principal, id: string, { people, percent, wave, confirmRecipientCount, promotesNothing }: Release): Promise<SendingRow> =>
+  act(ctx, database, principal, id, { what: ['release a wave of', 'release a wave'], from: ['sending', 'held'], sends: { promotesNothing }, activity: null }, async (tx, sending, _, seen) => {
+    if (sending.state === 'held' && !goesOnHeld(sending)) throw stateConflict(sending, 'release a wave until it is confirmed');
+    if (sending.stagedAt === null) throw stateConflict(sending, 'release a wave yet: its messages are being made. Try again in a moment');
+    const next = await nextWave(tx, sending);
+    if (next === null) throw stateConflict(sending, 'release a wave: everybody was released');
+    // Who pressed at the same time, or on a page that was not read again, does not release the wave after it.
+    if (sending.releasedPlace !== seen.releasedPlace || (wave !== undefined && wave !== next.number)) throw apiError('sending_state_conflict', `The next wave is now wave ${next.number}: somebody released the one before, or the plan did. Look at it again.`, [{ path: 'wave', code: 'sending_state_conflict', message: String(next.number) }]);
+    const size = waveSize(people === undefined ? { percent: percent! } : { people }, receiving(sending), next.left);
+    assertRecipientCount(confirmRecipientCount, size);
+    const going = await moveSending(tx, id, [sending.state], { state: 'sending', ...(sending.heldReason === 'events_missing' ? { guardSince: new Date() } : {}), ...startedBy(principal) });
+    await releaseWave(tx, going!, size, principal);
+    return { row: await findSending(tx, database.id, id) };
+  }).then(goesOn(ctx));
+
+/** EM-612, EM-217: its next wave waits for a person, who confirms it or releases it. What was released goes on. */
+export const hold = (ctx: AppContext, database: EmailDatabaseRow, principal: Principal, id: string): Promise<SendingRow> =>
+  act(ctx, database, principal, id, { what: ['hold', 'be held'], from: ['sending'], activity: 'sending_held' }, async (tx, sending) => {
+    if (sending.audienceSize !== null && sending.releasedPlace >= sending.audienceSize) throw stateConflict(sending, 'be held: everybody was released. Pause it');
+    return { row: await moveSending(tx, id, ['sending'], { state: 'held', heldReason: 'wave_held', heldAt: new Date(), heldDetails: {} }), details: { reason: 'wave_held' } };
+  });
 
 const goesOn = (ctx: AppContext) => (row: SendingRow): SendingRow => {
   releasedMore(ctx);

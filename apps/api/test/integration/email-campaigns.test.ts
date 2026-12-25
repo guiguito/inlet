@@ -236,16 +236,12 @@ describe('campaigns', () => {
 
     it('what is not there yet is refused by its name, and never ignored', async () => {
       await addPeople(h.ctx, c.id, 10, { lists: [c.listId] });
-      const steps = (percent: number) => ({ steps: [{ percent }, { rest: true }] });
-      for (const [path, more] of [['plan', { plan: steps(20) }], ['plan', { plan: { warmup: true } }], ['test', { test: { what: 'subject', b: { subjects: { en: 'Other' } } } }], ['goal', { goal: { source: 'custom', event: 'bought' } }]] as const) {
+      for (const [path, more] of [['test', { test: { what: 'subject', b: { subjects: { en: 'Other' } } } }], ['goal', { goal: { source: 'custom', event: 'bought' } }]] as const) {
         const made = await c.write(more);
         const answer = await c.act(made.id, 'send', { confirmRecipientCount: 10 });
         expect([answer.statusCode, errorDetails(answer)], path).toMatchObject([400, [{ path }]]);
         expect((await c.read(made.id)).state).toBe('draft');
       }
-      // One wave of everybody is what there is.
-      const whole = await c.write({ plan: { steps: [{ rest: true }] } });
-      expect((await c.act(whole.id, 'send', { confirmRecipientCount: 10 })).statusCode).toBe(200);
     });
   });
 

@@ -19,7 +19,7 @@ import {
   uuid,
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
-import type { BrandColors, CompiledTemplate, Content, HeldDetails, HeldReason, SegmentDefinition, Sender, SendingDraft, TemplateValues } from '@inlet/shared/email';
+import type { BrandColors, CompiledTemplate, Content, GuardPause, HeldDetails, HeldReason, SegmentDefinition, Sender, SendingDraft, TemplateValues } from '@inlet/shared/email';
 import { analyticsDatabases, projects, users } from './schema.js';
 import type { Separator } from '../services/email/import-csv.js';
 import type { ImportCounts, ImportPlan } from '../services/email/import-map.js';
@@ -1526,7 +1526,7 @@ export const emailSendings = pgTable(
     pausedBy: text('paused_by').$type<'person' | 'guard'>(),
     /** EM-604: when a person's pause ends by itself. Never the guard's. */
     pausedUntil: time('paused_until'),
-    pausedFigures: jsonb('paused_figures').$type<Record<string, unknown>>(),
+    pausedFigures: jsonb('paused_figures').$type<GuardPause>(),
     // --- The audience as drawn (EM-604) ---
     /** What the draws hash with each contact (Email Campaigns A.1). */
     salt: text('salt'),

@@ -22,9 +22,12 @@ type People = { prefix?: string; lists?: string[]; state?: 'subscribed' | 'pendi
 export async function addPeople(ctx: AppContext, databaseId: string, n: number, { prefix = 'p', lists = [], state = 'subscribed', language = null, tags = [], firstName = 'Ada' }: People = {}): Promise<string[]> {
   const database = await databaseRow(ctx, databaseId);
   const people = Array.from({ length: n }, (_, i) => ({ id: newId('emailContact'), key: `${prefix}${i + 1}@example.com` }));
-  await ctx.db.insert(emailContacts).values(people.map(({ id, key }) => ({ id, emailDatabaseId: databaseId, address: key, addressNormalized: key, addressHash: addressHash(database, { key }), firstName, language, source: 'import' as const })));
+  const rows = people.map(({ id, key }) => ({ id, emailDatabaseId: databaseId, address: key, addressNormalized: key, addressHash: addressHash(database, { key }), firstName, language, source: 'import' as const }));
+  for (let i = 0; i < rows.length; i += 2_000) await ctx.db.insert(emailContacts).values(rows.slice(i, i + 2_000));
   const ids = people.map(({ id }) => id);
   for (const list of lists) await ctx.db.execute(sql`insert into email_subscriptions (contact_id, list_id, state, source) select unnest(${sql.param(ids)}::text[]), ${list}, ${state}, 'import'`);
+  // As autovacuum would: the plan of a count is made for the thousands there are.
+  if (n >= 2_000) await ctx.db.execute(sql`analyze email_contacts, email_subscriptions`);
   for (const tag of tags) await ctx.db.execute(sql`insert into email_contact_tags (contact_id, tag_normalized, tag, email_database_id) select unnest(${sql.param(ids)}::text[]), ${tag.toLowerCase()}, ${tag}, ${databaseId}`);
   return ids;
 }

@@ -13,7 +13,7 @@ export function fakeEvents(h: () => Harness, connectionId: () => string) {
     if (answer.statusCode !== 200) throw new Error(`${answer.statusCode}: ${answer.body}`);
   };
   const happens = async (...events: FakeEvent[]) => {
-    await post(events);
+    if (events.length > 0) await post(events);
     await settleEvents(h().ctx);
   };
   return { event, post, happens };

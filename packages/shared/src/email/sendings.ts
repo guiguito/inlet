@@ -2,8 +2,9 @@ import { z } from 'zod';
 import { EVENT_NAME_PATTERN, PARAM_KEY_PATTERN } from '../analytics-core.js';
 import { sanitizeText } from '../text.js';
 import { contentSchema } from './blocks.js';
+import { domainToAscii } from './address.js';
 import { languageSchema, tagSchema } from './contact.js';
-import { GUARD } from './reputation.js';
+import { GUARD, type GuardMeasure } from './reputation.js';
 import { segmentDefinitionSchema } from './segments.js';
 import { KEY_PATTERN } from './tags.js';
 
@@ -20,8 +21,14 @@ export type SendingState = (typeof SENDING_STATES)[number];
 export const HELD_REASONS = ['audience_grew', 'preflight_failed', 'events_missing', 'key_sending_off', 'restored_from_backup', 'wave_held'] as const;
 export type HeldReason = (typeof HELD_REASONS)[number];
 
-/** What is kept beside the reason: the checks that failed, or the number confirmed and the one there is now. */
-export type HeldDetails = { checks?: { check: string; message: string }[]; confirmed?: number; recipients?: number };
+/** What is kept beside the reason: the checks that failed, the number confirmed and the one there is now, or how many of the messages accepted nothing was heard of. */
+export type HeldDetails = { checks?: { check: string; message: string }[]; confirmed?: number; recipients?: number; accepted?: number; silent?: number };
+
+/** EM-263: why the guard paused a sending: what passed which limit, and where most of it came from. A source is named when its own share passes the limit. */
+export type GuardPause = Record<GuardMeasure, { crossed: boolean; count: number; of: number; limitPercent: number }> & {
+  domains: { domain: string; count: number; of: number }[];
+  imports: { importId: string; count: number; of: number }[];
+};
 
 /** EM-217's table. A change of state is conditional on the one it leaves. */
 export const NEXT_SENDING_STATE: Record<SendingState, readonly SendingState[]> = {
@@ -43,12 +50,15 @@ const reference = written.min(1).max(100);
 const references = z.array(reference).max(100).default([]);
 const tags = z.array(tagSchema).max(100).default([]);
 
+/** What follows the `@` of an address, as addresses are stored. */
+const domains = z.array(written.refine((value) => domainToAscii(value) !== null, 'Give a domain such as example.com.').overwrite((value) => domainToAscii(value) ?? value)).max(100).default([]);
+
 /** EM-601: who of the list, or of everyone for a service campaign. A segment saved or rules written in place, not both. */
 export const audienceSchema = z.strictObject({
   segmentId: reference.optional(),
   rules: segmentDefinitionSchema.optional(),
   tags,
-  exclude: z.strictObject({ lists: references, segments: references, tags, sendings: references }).prefault({}),
+  exclude: z.strictObject({ lists: references, segments: references, tags, sendings: references, /** EM-263: whoever these imports subscribed, and the addresses of these domains. */ imports: references, domains }).prefault({}),
 }).refine((audience) => audience.segmentId === undefined || audience.rules === undefined, { path: ['rules'], message: 'Give a saved segment or rules, not both.' });
 export type Audience = z.infer<typeof audienceSchema>;
 
@@ -96,11 +106,13 @@ export function firstTenth(people: number): Plan | null {
 
 /**
  * The plan a sending leaves by: its own, or at once, with the first tenth where EM-262 asks and nobody skipped it.
- * A plan whose first step is everyone left is at once too.
+ * A plan whose first step is everyone left is at once too, and what it released by hand still is.
  */
 export function planOf({ plan, skipFirstTenth }: Pick<SendingDraft, 'plan' | 'skipFirstTenth'>, people: number): Plan {
   if (plan && !('steps' in plan && 'rest' in plan.steps[0]!)) return plan;
-  return (skipFirstTenth ? null : firstTenth(people)) ?? plan ?? AT_ONCE;
+  const tenth = skipFirstTenth ? null : firstTenth(people);
+  if (tenth === null || plan === null) return tenth ?? plan ?? AT_ONCE;
+  return { ...tenth, release: releaseOfWave(plan, 1) };
 }
 
 /**

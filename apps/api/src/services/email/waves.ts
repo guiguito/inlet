@@ -1,5 +1,5 @@
-import { and, eq, isNull, sql } from 'drizzle-orm';
-import { planOf, planSteps, type SendingDraft } from '@inlet/shared/email';
+import { and, desc, eq, isNull, sql } from 'drizzle-orm';
+import { planOf, releaseOfWave, waveSize, type SendingDraft } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
 import { emailMessages, emailSendings, emailWaves } from '../../db/schema.js';
@@ -11,6 +11,7 @@ import { waveEnd } from './audience.js';
 import { lockEmailDatabase } from './databases.js';
 import { moveSending, type SendingRow } from './sending-states.js';
 import { changeMessages } from './states.js';
+import { warmupWave } from './warmup-gate.js';
 
 /**
  * Waves (EM-610 to EM-616): a part of who was drawn, released together. The row of a wave is the release: it is written
@@ -22,19 +23,63 @@ export type WaveRow = typeof emailWaves.$inferSelect;
 
 const refused = (path: string, message: string) => apiError('validation_failed', message, [{ path, code: 'not_available_yet', message }]);
 
-/**
- * What is saved and cannot be followed yet is refused by its name, and never left out: a test and a goal, then a plan
- * of several waves, the first tenth of EM-262 included. Task 6 takes the plan away from here, Task 7 the test, Task 9 the goal.
- */
-export function assertReleasable(draft: SendingDraft, people?: number): void {
+/** What is saved and cannot be followed yet is refused by its name, and never left out: Task 7 takes the test away from here, Task 9 the goal. */
+export function assertReleasable(draft: SendingDraft): void {
   if (draft.test !== null) throw refused('test', 'Tests of two versions cannot be sent yet. Take the test out.');
   if (draft.goal !== null) throw refused('goal', 'Goals are not measured yet. Take the goal out.');
-  if (people === undefined) return;
-  const plan = planOf(draft, people);
-  if ('warmup' in plan || planSteps(plan, people).length > 1) {
-    throw refused('plan', draft.plan === null ? `More than 2,000 people begin with a first tenth, and waves cannot be released yet. Send to everybody at once with skipFirstTenth.` : 'Plans of several waves cannot be followed yet. Release to everybody at once.');
-  }
 }
+
+// --- What comes next (EM-611 to EM-614) -------------------------------------------
+
+export type NextWave = {
+  number: number;
+  /** Who receives something, of `left` who are drawn and not released. */
+  people: number;
+  left: number;
+  release: 'by_hand' | 'by_itself';
+  everyMinutes: number;
+};
+
+/** Everybody drawn who receives something: what a percentage is of. */
+export const receiving = ({ audienceSize, heldOut }: Pick<SendingRow, 'audienceSize' | 'heldOut'>): number => (audienceSize ?? 0) - heldOut;
+
+/**
+ * The wave that the plan of the version, as it now is, makes of who is left. Null when everybody was released, or nobody is drawn. Wave n takes
+ * step n, whatever sizes people chose for those before, and everyone left after the last step. A plan that follows a warm-up nobody runs any
+ * more is of everybody at once, with the first tenth. `releasing`: in the transaction that releases it.
+ */
+export async function nextWave(db: Db, sending: SendingRow, releasing = false): Promise<NextWave | null> {
+  const { id, audienceSize, releasedPlace, version } = sending;
+  if (audienceSize === null || version === null || releasedPlace >= audienceSize) return null;
+  const { rows: [facts] } = await db.execute<{ left: number; number: number }>(sql`
+    select (select count(*)::int from email_audience where sending_id = ${id} and place > ${releasedPlace} and not held_out) as left,
+      (select coalesce(max(number), 0) + 1 from email_waves where sending_id = ${id})::int as number`);
+  const { left, number } = facts!;
+  const everybody = receiving(sending);
+  let plan = planOf(version, everybody);
+  const volume = 'warmup' in plan ? await warmupWave(db, sending, releasing) : null;
+  if ('warmup' in plan && volume === null) plan = planOf({ plan: { steps: [{ rest: true }], release: plan.release, everyMinutes: plan.everyMinutes }, skipFirstTenth: version.skipFirstTenth }, everybody);
+  const step = 'warmup' in plan ? { people: volume! } : plan.steps[Math.min(number, plan.steps.length) - 1]!;
+  // Nobody is left to receive it, those who were having been deleted: nothing is to be decided, and it ends.
+  return { number, left, people: waveSize(step, everybody, left), release: left === 0 ? 'by_itself' : releaseOfWave(plan, number), everyMinutes: plan.everyMinutes };
+}
+
+/** When the next wave may leave by itself: `everyMinutes` after the last one was handed over (EM-612). Null: a person releases it, or the last one is not handed over yet. */
+export async function nextWaveAt(tx: Db, sending: SendingRow): Promise<Date | null> {
+  const next = await nextWave(tx, sending);
+  const [last] = await tx.select().from(emailWaves).where(eq(emailWaves.sendingId, sending.id)).orderBy(desc(emailWaves.number)).limit(1);
+  return next?.release === 'by_itself' && last?.handedOverAt ? new Date(last.handedOverAt.getTime() + next.everyMinutes * 60_000) : null;
+}
+
+/** EM-612: every message of a wave was attempted, those that wait for quiet hours apart. One that waits for a day of the warm-up or a quota was not. */
+export async function handedOver(db: Db, sendingId: string, wave: number): Promise<boolean> {
+  const { rows } = await db.execute<{ over: boolean }>(sql`
+    select exists (select 1 from email_waves where sending_id = ${sendingId} and number = ${wave} and released_at is not null)
+      and not exists (select 1 from email_messages where sending_id = ${sendingId} and wave = ${wave} and state in ('queued', 'sending') and sending_kind in ('issue', 'campaign') and wait_reason is distinct from 'quiet_hours') as over`);
+  return rows[0]!.over;
+}
+
+// --- Releasing ---------------------------------------------------------------------
 
 /**
  * Releases the next wave, of `people` who receive something, or of all who are left when fewer are. `by` null: by itself. Null when somebody
@@ -44,7 +89,7 @@ export async function releaseWave(tx: Db, sending: SendingRow, people: number, b
   const { id, releasedPlace, audienceSize } = sending;
   if (audienceSize === null || releasedPlace >= audienceSize) return null;
   const toPlace = await waveEnd(tx, id, { after: releasedPlace, upTo: audienceSize, people });
-  if (!(await moveSending(tx, id, ['sending'], { releasedPlace: toPlace }, eq(emailSendings.releasedPlace, releasedPlace)))) return null;
+  if (!(await moveSending(tx, id, ['sending'], { releasedPlace: toPlace, nextWaveAt: null }, eq(emailSendings.releasedPlace, releasedPlace)))) return null;
   const actor = by === null ? { userId: null, credentialId: null } : actorOf(by);
   const { rows: [facts] } = await tx.execute<{ people: number; number: number }>(sql`
     select (select count(*)::int from email_audience where sending_id = ${id} and place > ${releasedPlace} and place <= ${toPlace} and not held_out) as people,
@@ -59,11 +104,11 @@ const BATCH = 500;
 
 /**
  * The messages of a released wave from `pending` to `queued`, by their places, and the start of everybody in them, those held out included
- * (EM-626). Begun again it finds them done. `queued` is called after each batch. False when it was stopped before its end.
+ * (EM-626). Begun again it finds them done. `queued` is called after each batch, and `stopping` before it. False when it was stopped before its end.
  */
-export async function queueWave(ctx: AppContext, sending: SendingRow, wave: WaveRow, queued: () => void, stopping: () => boolean): Promise<boolean> {
+export async function queueWave(ctx: AppContext, sending: SendingRow, wave: WaveRow, queued: () => void, stopping: () => Promise<boolean>): Promise<boolean> {
   for (let from = wave.fromPlace; from <= wave.toPlace; from += BATCH) {
-    if (stopping()) return false;
+    if (await stopping()) return false;
     const to = Math.min(wave.toPlace, from + BATCH - 1);
     const goesOn = await ctx.db.transaction(async (tx) => {
       await lockEmailDatabase(tx, sending.emailDatabaseId);
