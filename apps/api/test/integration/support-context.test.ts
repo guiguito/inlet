@@ -4,11 +4,12 @@ import { and, eq, sql } from 'drizzle-orm';
 import { pino } from 'pino';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { EventStore } from '../../src/db/clickhouse.js';
-import { analyticsDatabaseMemberships, configDatabaseMemberships, configReach, crashDatabaseMemberships, crashGroups, emailDatabaseMemberships, emailMessages, feedbackDatabaseMemberships, supportConversations, supportParticipants } from '../../src/db/schema.js';
+import { analyticsDatabaseMemberships, analyticsDatabases, configDatabaseMemberships, configReach, crashDatabaseMemberships, crashGroups, emailDatabaseMemberships, emailMessages, feedbackDatabaseMemberships, supportConversations, supportParticipants } from '../../src/db/schema.js';
 import { querySlots } from '../../src/services/analytics-query.js';
 import { flushConfigReach } from '../../src/services/config-delivery.js';
 import { resetCrashRateLimits } from '../../src/services/crashes.js';
 import { conversationsPart, crashesPart, submissionsPart, usagePart } from '../../src/services/support/context.js';
+import { insertVolume, volumeInstallation } from '../setup/analytics-volume.js';
 import { asAdmin, createDatabase, createIntent, errorCode, finalize, publish, saveDraft, withKey } from '../setup/api.js';
 import { TEST_CLICKHOUSE_DATABASE } from '../setup/config.js';
 import { createHarness, ids, referenceDefinition, type Harness } from '../setup/harness.js';
@@ -572,6 +573,61 @@ describe('the context of a conversation', () => {
       );
       await h.ctx.db.update(supportConversations).set({ lastPersonAt: new Date(Number(midnight) - 20_000) });
       expect((await usage(id)).databases[0]!.events.map((event) => Date.parse(event.at) - Number(midnight))).toEqual([10_000]);
+    });
+
+    it('shows the profile it knows, whatever the claimed user ID beside it is carried by', async () => {
+      const app = await another('analytics', 'App');
+      const [{ key }] = (await h.ctx.db.select({ key: analyticsDatabases.key }).from(analyticsDatabases).where(eq(analyticsDatabases.id, app))) as [{ key: number }];
+      const installationId = randomUUID();
+      await track(app, [{ name: 'known', installationId }]);
+      const day = new Date(Date.now() - 3 * 86_400_000).toISOString().slice(0, 10);
+      await insertVolume(h, { databaseKey: key, day, events: 40_000, installations: 40_000, userId: 'shared' });
+      const known = await open({ installationId, userId: 'shared' });
+      expect((await usage(known.id)).databases[0]).toMatchObject({ answer: 'ok', profile: { installationId, installations: 1 }, events: [{ name: 'known' }], by: [said('installation')] });
+      // By the user ID alone: the 1,000 seen last, as its page counts them.
+      const claims = await open({ userId: 'shared' });
+      expect((await usage(claims.id)).databases[0]).toMatchObject({ answer: 'ok', profile: { userId: 'shared', installationId: volumeInstallation(0), installations: 1_000 }, by: [user('claimed')] });
+    });
+
+    it('says of a profile what its page in UX Analytics says', async () => {
+      const app = await another('analytics', 'App');
+      const [shared, phone] = [randomUUID(), randomUUID()];
+      await track(app, [
+        { name: 'one', ago: 9_000, installationId: shared, userId: 'max' },
+        { name: 'two', ago: 8_000, installationId: shared, userId: 'zoe' },
+        { name: 'three', ago: 7_000, installationId: phone, userId: 'zoe' },
+        { name: 'four', ago: 6_000, installationId: shared },
+      ]);
+      const page = async (path: string) => {
+        const answer = await asAdmin(h, 'GET', `/v1/analytics-databases/${app}/profiles/${path}`);
+        expect(answer.statusCode, answer.body).toBe(200);
+        return answer.json();
+      };
+      const events = async (path: string) => (await page(`${path}/events`)).events.map(({ name, time }: { name: string; time: string }) => ({ name, at: time }));
+      const panel = async (id: string) => {
+        const { profile, events } = (await usage(id)).databases[0]!;
+        return { profile, events };
+      };
+
+      const ofInstallation = await page(`installations/${shared}`);
+      expect(ofInstallation.identity.map(({ userId }: { userId: string }) => userId)).toEqual(['zoe', 'max']);
+      const { userId, firstSeen, lastSeen, latest } = ofInstallation.installation;
+      const { platform, platformVersion, appVersion, country } = latest;
+      expect(await panel((await open({ installationId: shared })).id)).toEqual({
+        profile: { installationId: shared, userId, installations: 1, platform, platformVersion, appVersion, country, firstSeen, lastSeen },
+        events: await events(`installations/${shared}`),
+      });
+
+      const ofUser = await page('users/zoe');
+      expect(ofUser.identity).toHaveLength(2);
+      const last = ofUser.identity[0];
+      expect(await panel((await open({}, { token: await s.token('zoe') })).id)).toEqual({
+        profile: {
+          installationId: last.installationId, userId: 'zoe', installations: ofUser.user.installations, firstSeen: ofUser.user.firstSeen, lastSeen: ofUser.user.lastSeen,
+          platform: last.platform, platformVersion: last.platformVersion, appVersion: last.appVersion, country: last.country,
+        },
+        events: await events('users/zoe'),
+      });
     });
 
     it('answers 20 members who open a panel at once, with two databases 50 ms away', async () => {

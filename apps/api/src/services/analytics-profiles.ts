@@ -599,9 +599,12 @@ async function named(ctx: AppContext, database: AnalyticsDatabaseRow, events: Ev
   return events.map(([time, , nameId]) => ({ name: names.get(nameId) ?? '', at: rfc3339(time)! }));
 }
 
-/** One row or none: the profile of a subject without its counts, which read every event of it. */
-function knownSql(database: AnalyticsDatabaseRow, skip: ReadSkip, p: SqlParams, subject: ProfileSubject): string {
-  const users = (who: string) => `FROM installation_users WHERE database_key = ${p.add(database.key, 'UInt32')} AND ${who} AND ${skip.users(p)}`;
+/**
+ * One row or none: the profile of a subject without its counts, which read every event of it, as its page has it
+ * (`installationProfile`, `userProfile`). Nothing is read unless `wanted`, a condition whose value is known beforehand.
+ */
+function knownSql(database: AnalyticsDatabaseRow, skip: ReadSkip, p: SqlParams, subject: ProfileSubject, wanted: string): string {
+  const users = (who: string) => `FROM installation_users WHERE ${wanted} AND database_key = ${p.add(database.key, 'UInt32')} AND ${who} AND ${skip.users(p)}`;
   const row = (userId: string, first: string, last: string, installations: string) =>
     `CAST(tuple(installation_id, ${userId}, latest.platform, latest.platform_version, latest.app_version, latest.country, ${first}, ${last}, ${installations}),
           'Tuple(installation_id UUID, user_id String, platform String, platform_version String, app_version String, country String, first_seen Nullable(DateTime64(3, \\'UTC\\')), last_seen Nullable(DateTime64(3, \\'UTC\\')), installations UInt32)') AS known`;
@@ -609,13 +612,15 @@ function knownSql(database: AnalyticsDatabaseRow, skip: ReadSkip, p: SqlParams, 
     const who = `installation_id = ${p.add(subject.installationId, 'UUID')}`;
     // AN-031, as `latestUserIds`.
     const userId = `(SELECT argMax(user_id, (at, user_id)) FROM (SELECT user_id, max(last_seen) AS at ${users(who)} GROUP BY user_id))`;
-    return `SELECT ${row(userId, 'first_seen_at', 'last_seen_at', '1')} FROM (${summarySql(database, skip, p, who)})`;
+    return `SELECT ${row(userId, 'first_seen_at', 'last_seen_at', '1')} FROM (${summarySql(database, skip, p, `${wanted} AND ${who}`)})`;
   }
   const userId = p.add(subject.userId, 'String');
-  const who = `user_id = ${userId}`;
+  // As `userRecord`: those seen last, or an ID that many share takes the memory of the statement.
+  const seenOn = `SELECT installation_id, min(first_seen) AS user_first, max(last_seen) AS user_last ${users(`user_id = ${userId}`)} AND ${skip.installations(p)}
+          GROUP BY installation_id ORDER BY user_last DESC, installation_id LIMIT ${USER_INSTALLATIONS_MAX}`;
   return `SELECT ${row(userId, 'min(user_first) OVER ()', 'max(user_last) OVER ()', 'count() OVER ()')}
-          FROM (${summarySql(database, skip, p, `installation_id IN (SELECT installation_id ${users(who)})`)}) AS seen_on
-          INNER JOIN (SELECT installation_id, min(first_seen) AS user_first, max(last_seen) AS user_last ${users(who)} GROUP BY installation_id) AS of_user USING (installation_id)
+          FROM (${summarySql(database, skip, p, `${wanted} AND installation_id IN (SELECT installation_id FROM (${seenOn}))`)}) AS seen_on
+          INNER JOIN (${seenOn}) AS of_user USING (installation_id)
           ORDER BY user_last DESC, installation_id LIMIT 1`;
 }
 
@@ -633,16 +638,16 @@ export async function knownProfile(ctx: AppContext, database: AnalyticsDatabaseR
   const withs: string[] = [];
   const columns: string[] = [];
   subjects.forEach((subject, n) => {
+    const wanted = subjects.slice(0, n).map((_, earlier) => `empty(known_${earlier})`).join(' AND ') || '1';
     // Scalars: ClickHouse has their values before it chooses the partitions to read.
     withs.push(
-      `(SELECT groupArray(known) FROM (${knownSql(database, skip, p, subject)})) AS known_${n}`,
+      `(SELECT groupArray(known) FROM (${knownSql(database, skip, p, subject, wanted)})) AS known_${n}`,
       `toDate(least(${at}, ifNull(known_${n}[1].last_seen, ${at})), ${p.add(database.timezone, 'String')}) - ${LOOK_DAYS} AS from_${n}`,
     );
-    const first = [`notEmpty(known_${n})`, ...subjects.slice(0, n).map((_, earlier) => `empty(known_${earlier})`)];
     columns.push(
       `known_${n}`,
       `toString(from_${n}) AS day_${n}`,
-      `${latestSql(database, skip, p, subject, before, limit, `${first.join(' AND ')} AND local_day >= from_${n}`)} AS events_${n}`,
+      `${latestSql(database, skip, p, subject, before, limit, `notEmpty(known_${n}) AND local_day >= from_${n}`)} AS events_${n}`,
     );
   });
   if (subjects.length === 0) return null;
