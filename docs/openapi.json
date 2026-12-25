@@ -126181,7 +126181,7 @@
         "tags": [
           "Email issues and campaigns"
         ],
-        "description": "EM-218. Creator or Admin. Once it is over: a draft with the same content, linked to it, or, of a test, with the version that won, A when none was chosen; for `capped`, those over the frequency cap; `joined_since`, those who joined the list since; `not_released`, those it was stopped before; or `not_received`, those whose message failed or is `unknown`, the last with `mayReceiveTwice: true`. Of one that was under way in a backup that was restored, all but `joined_since` are for a signed-in person, with `mayReceiveTwice: true` when nobody has said whether it had left. Nobody that it or another of its follow-ups was for is among them. It is checked, counted and sent as any other. `excludeCause` leaves out the imports and the domains that the guard named (EM-263).",
+        "description": "EM-218. Creator or Admin. Once it is over: a draft with the same content, linked to it, or, of a test, with the version that won, A when none was chosen; for `capped`, those over the frequency cap; `joined_since`, those who joined the list since; `not_released`, those it was stopped before; or `not_received`, those whose message failed or is `unknown`, the last with `mayReceiveTwice: true`. Of one that had begun when the backup was taken that the email database was restored from, each is for a signed-in person, with `mayReceiveTwice: true` when nobody has said whether it had left. Nobody that it or another of its follow-ups was for is among them. It is checked, counted and sent as any other. `excludeCause` leaves out the imports and the domains that the guard named (EM-263).",
         "requestBody": {
           "required": true,
           "content": {

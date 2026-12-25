@@ -14,7 +14,7 @@ import { isHeld } from './hold.js';
 import { preflightSending, type SendingPreflight } from './preflight.js';
 import { assertSameAnswer, isRestored, putBack, recordAsLeft, takeAnswer, untriedSql } from './restored-sendings.js';
 import { sendingMoved } from './sending-notices.js';
-import { backToDraft, clearDraw, findSending, freezeSending, goesOnHeld, listNames, moveSending, startedBy, startedByKey, stateConflict, versionOf, withNewsletter, wordOf, type SendingRow } from './sending-states.js';
+import { alreadyLeft, backToDraft, clearDraw, findSending, freezeSending, goesOnHeld, hasLeft, listNames, moveSending, startedBy, startedByKey, stateConflict, versionOf, withNewsletter, wordOf, type SendingRow } from './sending-states.js';
 import { assertMaySend, assertMaySendToMany, assertRecipientCount, SENDINGS_PAGE } from './sending-to-many.js';
 import { nudgeSendings } from './sending-runner.js';
 import { assertLater, keepChanges, same, staleRevision } from './sendings.js';
@@ -44,7 +44,7 @@ type Rules = {
   /** EM-151, EM-440: what is checked and counted: the draft, the version that was frozen, or whichever of the two its state says. */
   confirms?: { input: Confirmed; of: (sending: SendingRow) => Counted; /** When it is to leave, unless its schedule says so (`leavesAt`). */ at?: Date };
   /** What ends a hold says, of one that was restored from a backup, whether it had left. `answered`: what is done to it only once somebody has. */
-  ends?: { hadLeft: boolean | undefined } | 'answered';
+  ends?: { hadLeft: boolean | undefined; /** It forgets who was drawn too, which it cannot once a message has left. */ clears?: true } | 'answered';
   /** Null when what it does records its own. */
   activity: EmailActivityKind | null;
 };
@@ -69,7 +69,9 @@ async function act(ctx: AppContext, database: EmailDatabaseRow, principal: Princ
   const recipients = confirms ? await confirmed(ctx, database, seen, confirms) : 0;
   // While it is still held, so that whatever stops this between two batches leaves it where it was.
   if (isRestored(seen) && typeof ends === 'object') {
-    await takeAnswer(ctx, seen, ends.hadLeft!);
+    // Refused before it answers for whoever asked.
+    if (!ends.hadLeft && (ends.clears || heldEarly(seen)) && (await hasLeft(ctx.db, id, untriedSql))) throw alreadyLeft(seen, passive);
+    await takeAnswer(ctx, database, seen, ends.hadLeft!);
     await (ends.hadLeft ? recordAsLeft : putBack)(ctx, seen);
   }
   const row = await ctx.db.transaction(async (tx) => {
@@ -174,7 +176,7 @@ export async function schedule(ctx: AppContext, database: EmailDatabaseRow, prin
   if (newsletter && timezone !== newsletter.timezone) throw apiError('validation_failed', `An issue leaves by the clocks of its newsletter, ${newsletter.timezone}. Give the time there, or change the timezone of the newsletter.`, [{ path: 'timezone', code: 'invalid', message: `Leave it out, or give ${newsletter.timezone}.` }]);
   const { at } = instantOf(input.local, timezone);
   if (at.getTime() <= Date.now()) throw apiError('validation_failed', `${input.local.replace('T', ' ')} in ${timezone} has passed. Give a later time, or send it now.`, [{ path: 'local', code: 'invalid', message: 'Give a later time.' }]);
-  return act(ctx, database, principal, id, { what: ['schedule', 'be scheduled'], from: ['draft', 'scheduled', 'held'], sends: input, confirms: { input, at, of: ({ state }) => (state === 'draft' ? 'draft' : 'version') }, ends: { hadLeft: refuseLeft(input.hadLeft) }, activity: 'sending_scheduled' }, async (tx, sending, recipients) => {
+  return act(ctx, database, principal, id, { what: ['schedule', 'be scheduled'], from: ['draft', 'scheduled', 'held'], sends: input, confirms: { input, at, of: ({ state }) => (state === 'draft' ? 'draft' : 'version') }, ends: { hadLeft: refuseLeft(input.hadLeft), clears: true }, activity: 'sending_scheduled' }, async (tx, sending, recipients) => {
     const frozen = sending.state === 'draft' ? await freezeSending(ctx, tx, database, sending) : sending.state === 'held' ? await clearDraw(tx, sending, 'be scheduled') : {};
     const row = await moveSending(tx, id, [sending.state], { ...frozen, state: 'scheduled', scheduledAt: at, scheduledLocal: input.local, scheduledTimezone: timezone, confirmedCount: recipients, ...startedBy(principal) });
     return { row, details: { at: at.toISOString(), recipients, moved: sending.state === 'scheduled' } };
@@ -183,7 +185,7 @@ export async function schedule(ctx: AppContext, database: EmailDatabaseRow, prin
 
 /** EM-217, EM-472: a draft again, with what was typed. One that is held or failed too, while nothing of it has left. */
 export const unschedule = (ctx: AppContext, database: EmailDatabaseRow, principal: Principal, id: string, { hadLeft }: Restored = {}): Promise<SendingRow> =>
-  act(ctx, database, principal, id, { what: ['unschedule', 'go back to being a draft'], from: ['scheduled', 'held', 'failed'], ends: { hadLeft: refuseLeft(hadLeft) }, activity: 'sending_unscheduled' }, async (tx, sending) => ({ row: await backToDraft(tx, sending) }));
+  act(ctx, database, principal, id, { what: ['unschedule', 'go back to being a draft'], from: ['scheduled', 'held', 'failed'], ends: { hadLeft: refuseLeft(hadLeft), clears: true }, activity: 'sending_unscheduled' }, async (tx, sending) => ({ row: await backToDraft(tx, sending) }));
 
 /** EM-472, EM-453: what was typed since, with the brand and the sender of now, takes the place of the version that waits. Its time does not change, and one that is held stays so. */
 export const updateScheduled = (ctx: AppContext, database: EmailDatabaseRow, principal: Principal, id: string, input: Confirmed): Promise<SendingRow> =>
@@ -215,9 +217,7 @@ const hasGone = (ctx: AppContext, database: EmailDatabaseRow, principal: Princip
     const { rows } = await tx.execute<{ unknown: number; waiting: boolean }>(sql`select count(*) filter (where state = 'unknown')::int as unknown, coalesce(bool_or(state in ('pending', 'queued', 'sending')), false) as waiting from email_messages where sending_id = ${id}`);
     // What still waits would be canceled, which says that nobody received it.
     if (sending.stagedAt === null || rows[0]!.waiting) throw stateConflict(sending, 'end yet: some of its messages are not recorded. Repeat the request');
-    // It began at its time, there. A follow-up asks when (EM-218).
-    const startedAt = sending.startedAt ?? new Date(Math.min(Date.now(), sending.scheduledAt?.getTime() ?? Infinity));
-    return { row: await moveSending(tx, id, ['held'], { state: 'stopped', startedAt }), details: { reason: sending.heldReason, hadLeft: true, unknown: rows[0]!.unknown } };
+    return { row: await moveSending(tx, id, ['held'], { state: 'stopped' }), details: { reason: sending.heldReason, hadLeft: true, unknown: rows[0]!.unknown } };
   });
 /** Of an act that makes it a draft, or sends it at another time. */
 function refuseLeft(hadLeft: boolean | undefined): boolean | undefined {

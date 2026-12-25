@@ -26,7 +26,7 @@ export type FollowUp = (typeof FOLLOW_UPS)[number];
 
 /** Section 11 of the hub, EM-093: only a person decides that what a backup brought back did not leave. */
 function assertMayRepeat(principal: Principal, restored: boolean): void {
-  if (restored && principal.kind === 'credential') throw apiError('insufficient_scope', 'Some of these messages were here when the backup was taken that this email database was restored from, and may have left since. Only a signed-in person can send them again.');
+  if (restored && principal.kind === 'credential') throw apiError('insufficient_scope', 'What was here when the backup was taken that this email database was restored from may have left since, or have been followed up. Only a signed-in person can send it again.');
 }
 
 /**
@@ -61,10 +61,13 @@ export async function followUp(ctx: AppContext, database: EmailDatabaseRow, prin
   // It would be sent whole, to those its follow-up reached as well.
   if (row.state === 'failed' && !(await hasLeft(ctx.db, id))) throw stateConflict(row, 'be followed up: it reached nobody. Make it a draft again');
   const twice = (who: string) => apiError('confirmation_mismatch', `${who}, so some people may receive this twice. If that is acceptable, repeat the request with \`mayReceiveTwice: true\`.`, [{ path: 'mayReceiveTwice', code: 'required', message: 'Confirm with true.' }]);
-  // Whom it left when the backup was taken, it may have reached since. Those who joined later were never of it.
-  const answered = what === 'joined_since' ? null : await answeredSinceBackup(ctx.db, database, row);
+  // Whom it left when the backup was taken, it may have reached since, or a follow-up of it, those who joined later too.
+  const answered = await answeredSinceBackup(ctx.db, database, row);
   assertMayRepeat(principal, answered !== null);
-  if (answered === false && !mayReceiveTwice) throw twice(`This ${wordOf(row)} was under way when the backup was taken that this email database was restored from, and nobody has said whether it had left since`);
+  if (answered === false && !mayReceiveTwice) {
+    const over = row.finishedAt !== null && row.finishedAt <= database.holdSince!;
+    throw twice(`This ${wordOf(row)} was ${over ? 'over' : 'under way'} when the backup was taken that this email database was restored from, and ${over ? 'may have been followed up since' : 'nobody has said whether it had left since'}`);
+  }
   if (what === 'not_received') {
     const { rows: [doubt] } = await ctx.db.execute<{ unknown: number; restored: boolean }>(sql`select (count(*) filter (where m.state = 'unknown'))::int as unknown, coalesce(bool_or(${fromBackupSql(database)}), false) as restored from email_messages m where m.sending_id = ${id} and m.state in ('failed', 'unknown')`);
     assertMayRepeat(principal, doubt!.restored);

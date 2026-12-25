@@ -389,11 +389,16 @@ describe('sendings of a database restored from a backup', () => {
     await release();
     expect((await byKey('POST', `/sendings/${id}/stop`)).statusCode).toBe(200);
     await work();
-    for (const what of ['capped', 'not_released', 'not_received']) expect([what, await refused(byKey('POST', `/sendings/${id}/follow-up`, { what, mayReceiveTwice: true }))]).toEqual([what, [403, 'insufficient_scope']]);
-    expect((await byKey('POST', `/sendings/${id}/follow-up`, { what: 'joined_since' })).statusCode).toBe(201);
+    for (const what of ['capped', 'joined_since', 'not_released', 'not_received']) expect([what, await refused(byKey('POST', `/sendings/${id}/follow-up`, { what, mayReceiveTwice: true }))]).toEqual([what, [403, 'insufficient_scope']]);
     // Nobody answered, so a person accepts that it may have left.
     expect(await refused(call('POST', `/sendings/${id}/follow-up`, { what: 'not_released' }))).toEqual([400, 'confirmation_mismatch']);
     expect((await call('POST', `/sendings/${id}/follow-up`, { what: 'not_released', mayReceiveTwice: true })).statusCode).toBe(201);
+
+    // Of one that was over by then, that it may have been followed up is what nobody knows.
+    await h.ctx.db.execute(sql`update email_sendings set finished_at = started_at where id = ${id}`);
+    const { error } = (await call('POST', `/sendings/${id}/follow-up`, { what: 'joined_since' })).json();
+    expect(error).toMatchObject({ code: 'confirmation_mismatch', message: expect.stringMatching(/was over when the backup was taken .+ and may have been followed up since/) });
+    expect(error.message).not.toMatch(/under way|nobody has said/);
 
     // Once somebody has said that it had not left, a person needs nothing more, and a key still may not.
     const { id: other } = await c.write({ plan: PLAN });
@@ -407,6 +412,38 @@ describe('sendings of a database restored from a backup', () => {
     await work();
     expect(await refused(byKey('POST', `/sendings/${other}/follow-up`, { what: 'not_released' }))).toEqual([403, 'insufficient_scope']);
     expect((await call('POST', `/sendings/${other}/follow-up`, { what: 'not_released' })).statusCode).toBe(201);
+  });
+
+  it('an act that is refused does not answer for whoever asked', async () => {
+    const id = await halfSent();
+    await beginHold(held);
+    await release();
+    const before = await states(id);
+    expect(await refused(call('DELETE', `/sendings/${id}/schedule?hadLeft=false`))).toEqual([409, 'sending_state_conflict']);
+    expect(await refused(call('PUT', `/sendings/${id}/schedule`, { hadLeft: false, local: '2090-01-01T09:00', confirmRecipientCount: 10 }))).toEqual([409, 'sending_state_conflict']);
+    expect([(await sendingRow(h.ctx, id)).heldDetails, await states(id)]).toEqual([{}, before]);
+    expect(await ok('POST', `/sendings/${id}/confirm`, { hadLeft: true })).toMatchObject({ state: 'stopped' });
+  });
+
+  it.each([-60_000, 3_600_000])('one whose answer was cut short and that was then stopped can be followed up, by a person (its time: %s ms from now)', async (from) => {
+    await addPeople(h.ctx, c.id, 3, { lists: [c.listId] });
+    const id = await scheduled();
+    await h.ctx.db.update(emailSendings).set({ scheduledAt: new Date(Date.now() + from) }).where(eq(emailSendings.id, id));
+    await beginHold(held);
+    await release();
+    const database = await databaseRow(h.ctx, c.id);
+    // Drawn, and no message made.
+    await expect(confirmHeld(mortal(held, 1, true), database, person, id, { hadLeft: true })).rejects.toThrow('dead');
+    // Nothing takes it for one under way meanwhile.
+    await work();
+    expect([await sendingRow(h.ctx, id), fake.calls]).toMatchObject([{ state: 'held', heldReason: 'restored_from_backup' }, []]);
+    await ok('POST', `/sendings/${id}/stop`);
+    await work();
+    expect(await refused(byKey('POST', `/sendings/${id}/follow-up`, { what: 'not_released', mayReceiveTwice: true }))).toEqual([403, 'insufficient_scope']);
+    const { id: next } = await ok('POST', `/sendings/${id}/follow-up`, { what: 'not_released', mayReceiveTwice: true });
+    await ok('POST', `/sendings/${next}/send`, { confirmRecipientCount: 3 });
+    await work();
+    expect(reached()).toEqual(people(3));
   });
 
   it('is not updated until somebody has answered, which would forget who was drawn', async () => {
@@ -447,6 +484,7 @@ describe('sendings of a database restored from a backup', () => {
     await h.ctx.db.update(emailDatabases).set({ holdLabel: null, releasedHoldLabel: null });
     await beginHold(held);
     await release();
+    expect((await sendingRow(h.ctx, id)).startedAt).toBeNull();
     // It leaves at its time, and not at once.
     expect(await ok('POST', `/sendings/${id}/confirm`, { hadLeft: false, confirmRecipientCount: 3 })).toMatchObject({ state: 'scheduled', audience: null });
     await work();

@@ -24,9 +24,13 @@ const BATCH = 500;
 
 export const isRestored = ({ state, heldReason }: Pick<SendingRow, 'state' | 'heldReason'>): boolean => state === 'held' && heldReason === RESTORED;
 
-/** The first answer stands: of two people who say the opposite, the second is told so. */
-export async function takeAnswer(ctx: AppContext, sending: SendingRow, hadLeft: boolean): Promise<void> {
-  const taken = await moveSending(ctx.db, sending.id, ['held'], { heldDetails: { ...sending.heldDetails, hadLeft } }, sql`${emailSendings.heldReason} = ${RESTORED} and coalesce((${emailSendings.heldDetails} ->> 'hadLeft')::boolean, ${hadLeft}) = ${hadLeft}`);
+/**
+ * The first answer stands: of two people who say the opposite, the second is told so. One that had left began at its time, and before this server started on the backup: with the answer, since a
+ * follow-up asks when (EM-218), also of one that is stopped before the work is done.
+ */
+export async function takeAnswer(ctx: AppContext, { holdSince }: Pick<EmailDatabaseRow, 'holdSince'>, sending: SendingRow, hadLeft: boolean): Promise<void> {
+  const startedAt = sending.startedAt ?? new Date(Math.min(Date.now(), holdSince?.getTime() ?? Infinity, sending.scheduledAt?.getTime() ?? Infinity));
+  const taken = await moveSending(ctx.db, sending.id, ['held'], { heldDetails: { ...sending.heldDetails, hadLeft }, ...(hadLeft ? { startedAt } : {}) }, sql`${emailSendings.heldReason} = ${RESTORED} and coalesce((${emailSendings.heldDetails} ->> 'hadLeft')::boolean, ${hadLeft}) = ${hadLeft}`);
   if (taken) return;
   const now = await findSending(ctx.db, sending.emailDatabaseId, sending.id);
   assertSameAnswer(now, hadLeft);
@@ -37,9 +41,9 @@ export function assertSameAnswer(sending: SendingRow, hadLeft: boolean): void {
   if (said !== undefined && said !== hadLeft) throw apiError('sending_state_conflict', `Somebody has already said that this ${wordOf(sending)} had ${said ? '' : 'not '}left. Repeat that answer to finish what it began, or stop it.`, [{ path: 'hadLeft', code: 'sending_state_conflict', message: `The answer was ${said}.` }]);
 }
 
-/** Those held for another reason too: a person may have let them go since. An answer that the backup holds was about the one before. */
+/** Those held for another reason too: a person may have let them go since. An answer that the backup holds was about the one before, and goes with the start it wrote, which no other is as early as. */
 export async function holdRestored(tx: Db, databaseId: string): Promise<void> {
-  await tx.execute(sql`update email_sendings set held_details = held_details - 'hadLeft' where email_database_id = ${databaseId} and held_reason = ${RESTORED} and held_details ? 'hadLeft'`);
+  await tx.execute(sql`update email_sendings set held_details = held_details - 'hadLeft', started_at = case when started_at <= scheduled_at then null else started_at end where email_database_id = ${databaseId} and held_reason = ${RESTORED} and held_details ? 'hadLeft'`);
   const sendings = await tx.select().from(emailSendings).where(sql`${emailSendings.emailDatabaseId} = ${databaseId} and ${emailSendings.state} in ('scheduled', 'sending', 'paused', 'held') and ${emailSendings.heldReason} is distinct from ${RESTORED}`).orderBy(emailSendings.id).for('no key update');
   for (const sending of sendings) {
     const details = heldFrom(sending);
@@ -99,7 +103,7 @@ export const fromBackupSql = ({ holdSince }: Pick<EmailDatabaseRow, 'holdSince'>
   sql<boolean>`(m.state_reason is not distinct from ${RESTORED} or coalesce(m.created_at <= ${holdSince?.toISOString() ?? null}::timestamptz, false))`;
 
 /**
- * Whether somebody has said of a sending that was under way when the backup was taken if it had left, or null for one that began since. From the activity, since what was said of a hold goes with it.
+ * Whether somebody has said of a sending that had begun when the backup was taken if it had left, or null for one that began since. From the activity, since what was said of a hold goes with it.
  */
 export async function answeredSinceBackup(db: Db, { holdSince }: Pick<EmailDatabaseRow, 'holdSince'>, { id, emailDatabaseId, startedAt }: SendingRow): Promise<boolean | null> {
   if (holdSince === null || startedAt === null || startedAt > holdSince) return null;

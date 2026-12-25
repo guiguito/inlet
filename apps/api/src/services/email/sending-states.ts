@@ -173,13 +173,16 @@ export const heldFrom = ({ heldReason, heldDetails, pausedBy, pausedFigures }: S
   ...(pausedBy === 'guard' ? { guard: true } : {}),
 });
 
-/** EM-217, EM-605: whether one of its messages left, or may have. By the contacts it reached too, which outlive its messages (EM-142): an event may have proved it late, of a sending that had failed. */
-export async function hasLeft(db: Db, sendingId: string): Promise<boolean> {
+/** EM-217, EM-605: whether one of its messages left, or may have. By the contacts it reached too, which outlive its messages (EM-142): an event may have proved it late, of a sending that had failed. `but`: messages `m` that do not count. */
+export async function hasLeft(db: Db, sendingId: string, but: SQL = sql`false`): Promise<boolean> {
   const { rows } = await db.execute<{ left: boolean }>(sql`
-    select exists (select 1 from email_messages where sending_id = ${sendingId} and (state in ('accepted', 'delivered', 'bounced', 'unknown') or coalesce(accepted_at, delivered_at, bounced_at, repeated_at) is not null or (state = 'sending' and batch_id is not null)))
+    select exists (select 1 from email_messages m where m.sending_id = ${sendingId} and not ${but} and (m.state in ('accepted', 'delivered', 'bounced', 'unknown') or coalesce(m.accepted_at, m.delivered_at, m.bounced_at, m.repeated_at) is not null or (m.state = 'sending' and m.batch_id is not null)))
       or exists (select 1 from email_recipients where sending_id = ${sendingId}) as left`);
   return rows[0]!.left;
 }
+
+export const alreadyLeft = (sending: SendingRow, what: string) =>
+  apiError('sending_state_conflict', `Some messages of this ${wordOf(sending)} have left, or may have, so it cannot ${what}. Stop it, and send another to those it did not reach.`);
 
 const NOT_DRAWN = {
   salt: null, audienceSize: null, heldOut: 0, testSize: 0, leftOut: {}, stagedPlace: 0, stagedAt: null, releasedPlace: 0, nextWaveAt: null,
@@ -195,7 +198,7 @@ const NOT_FROZEN = { version: null, versionRevision: null, contentVersionId: nul
  */
 export async function clearDraw(tx: Db, sending: SendingRow, what: string): Promise<typeof NOT_DRAWN> {
   if (sending.audienceSize !== null) {
-    if (await hasLeft(tx, sending.id)) throw apiError('sending_state_conflict', `Some messages of this ${wordOf(sending)} have left, or may have, so it cannot ${what}. Stop it, and send another to those it did not reach.`);
+    if (await hasLeft(tx, sending.id)) throw alreadyLeft(sending, what);
     await forgetMessagesOf(tx, sending.id);
     await tx.delete(emailWaves).where(eq(emailWaves.sendingId, sending.id));
     await tx.delete(emailAudience).where(eq(emailAudience.sendingId, sending.id));
