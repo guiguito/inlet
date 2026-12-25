@@ -304,7 +304,7 @@ Under `/v1/support-databases/{id}` unless shown otherwise, with a secret key or 
 
 Opening a conversation, adding a message on a person's behalf, `/replies` and `/proposal/send` take an `Idempotency-Key`: for 24 hours the same request is answered with the first result, as it is by then, and another is refused with `idempotency_key_reused`. Once what it sent was taken back, or its conversation deleted, the key answers `already_taken_back` and nothing is sent.
 
-The interface sends `Inlet-As` with the ID of the member whose page it is. Under another member's session the request is refused with `signed_in_as_another`. The header only ever refuses; a request without it is judged as any other.
+On the routes of `/conversations`, the interface sends `Inlet-As` with the ID of the member whose page it is. Under another member's session the request is refused with `signed_in_as_another`. The header only ever refuses; a request without it is judged as any other.
 
 ### 7.3 Resource, Action and Credential Matrix — Support Rows
 | Resource | Action | Publishable key | Secret server key / MCP | User role required |
