@@ -8677,3 +8677,19 @@ percentile, of 40 calls for a view or a conversation, of 10 when narrowed, and t
 - **Counts above 1,000 are shown with two figures**, "about 12,000": the server counts them once a minute.
 - **The inbox has no page header.** The name of the database stands in the switcher above it, and stays a heading for whoever hears the page. The header took 76 pixels of height from the messages, which have about 290 at 1280 by 720.
 - **The channel is not among the filters**: there is one until stage C.
+
+### 38.21 The acceptance of stage A
+
+- **The packed package, on a site of its own origin.** `e2e/api/support-acceptance.spec.ts` packs `inlet-sdk`, serves its browser entry from a server that also gives user tokens, and asks the real API across origins, as an integrator does.
+- **A second server where the suite's own cannot tell**: with its limits on, without ClickHouse, with nothing optional on a new database, or just started, since retention runs at a start. No reply may be on its way in the first one meanwhile, because the answers
+  held in memory are of one process.
+- **A lost answer is not always followed by a repeat.** The module finds its message in the conversation at the next read, and is done. The test keeps it from reading until it has repeated.
+- **`Inlet-As` is in the OpenAPI document of every route that reads it**, added in one place beside the hook that reads it, with its `409`.
+
+What the inbox asks every four seconds, for a conversation of 200 entries (140 messages and 60 notes of about 215 characters), over HTTP from the same laptop, with other work on it (load of 31), 300 calls each:
+
+| Request | Bytes, not compressed | Median | 95th percentile | CPU of the server for each |
+| --- | --- | --- | --- | --- |
+| The conversation, 200 entries | 125,843 | 12.9 ms | 42.6 ms | 6.5 ms |
+| The same with `limit=1` | 2,029 | 8.5 ms | 29.5 ms | 3.2 ms |
+| The list, 50 rows, with its counts | 50,822 | 9.3 ms | 25.0 ms | 4.1 ms |
