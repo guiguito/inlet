@@ -24,3 +24,7 @@ export * from './default-messages.js';
 export * from './webhooks.js';
 export * from './reputation.js';
 export * from './warmup.js';
+export * from './sendings.js';
+export * from './statistics.js';
+export * from './schedule.js';
+export * from './newsletter.js';

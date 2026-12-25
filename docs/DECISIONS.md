@@ -8044,3 +8044,14 @@ What the tables leave to say:
 - Beyond the indexes of the reads, whatever a cascade or a `set null` looks up leads one, `notification_deliveries.email_activity_id` included, since activity goes row by row.
 
 **The five new notification kinds are in the API and in MCP, and not yet on screen.** What a team chooses is kept, and nothing announces them before the reports and notices of this release are built; a switch that does nothing is not shown.
+
+### 38.2 The rules of sendings, shared and pure
+
+`@inlet/shared/email` holds `sendings.ts`, `statistics.ts`, `schedule.ts` and `newsletter.ts`, read by the server, MCP and the interface.
+
+- **A plan is one of two forms**: `{steps, release, everyMinutes}`, or `{warmup: true, release, everyMinutes}`, whose waves are the domain's daily volumes, given to `planSteps`; after the last day the rest leaves at once. `release` and `everyMinutes` are of the plan, not of each step.
+- **`plan: null` is read by `planOf` alone**: at once, with the first tenth above 2,000 people unless `skipFirstTenth`. `holdoutPercent: 0` is no holdout.
+- **The test is a share of those not held out.** Every group is rounded to the nearest person and may be empty.
+- **A patch is `sendingPatchSchema`**, the fields without their defaults, each replaced whole.
+- **A reserved word as a title becomes `embed-issue`**; a title without a Latin letter takes the caller's fallback.
+- What `segments.ts` called `instantOf` is now `instantOrDay`: `instantOf` reads a local time in a timezone.

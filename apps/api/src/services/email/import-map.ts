@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { sanitizeText, type ErrorCode } from '@inlet/shared';
-import { attributeKeySchema, attributeValueSchema, contactNameSchema, IMPORT_STATUSES, instantOf, KNOWN_STATUSES, languageSchema, statusKey, tagSchema, tagsSchema, timezoneSchema, type ImportStatus, type Scalar } from '@inlet/shared/email';
+import { attributeKeySchema, attributeValueSchema, contactNameSchema, IMPORT_STATUSES, instantOrDay, KNOWN_STATUSES, languageSchema, statusKey, tagSchema, tagsSchema, timezoneSchema, type ImportStatus, type Scalar } from '@inlet/shared/email';
 import type { EmailListRow, EmailSuppressionRow } from '../../db/schema.js';
 import { apiError } from '../../lib/errors.js';
 import type { Proof } from './consent.js';
@@ -195,7 +195,7 @@ function typeOf(values: string[]): (typeof ATTRIBUTE_TYPES)[number] {
   if (values.length === 0) return 'text';
   if (values.every((value) => readNumber(value) !== null)) return 'number';
   if (values.every((value) => /^(true|false)$/i.test(value))) return 'boolean';
-  return values.every((value) => instantOf(value) !== null) ? 'instant' : 'text';
+  return values.every((value) => instantOrDay(value) !== null) ? 'instant' : 'text';
 }
 
 // --- One line ---------------------------------------------------------------
@@ -224,7 +224,7 @@ export class LineRefused extends Error {
 function proofOf(consent: string | null, cell: ConsentCell | null): Partial<Proof> {
   if (!cell) return { placement: consent };
   const before = [cell.placement, cell.source, cell.at].filter(Boolean).join(', ');
-  const at = cell.requestedAt ? instantOf(cell.requestedAt) : null;
+  const at = cell.requestedAt ? instantOrDay(cell.requestedAt) : null;
   return {
     placement: before ? [...(consent === null ? [] : [consent]), `Before: ${before}`].join('. ') : consent,
     ...(cell.wording ? { wording: cell.wording } : {}),
@@ -237,7 +237,7 @@ function proofOf(consent: string | null, cell: ConsentCell | null): Partial<Proo
 }
 
 const pastOnly = (cell: string, now: Date): Date | null => {
-  const at = instantOf(cell.trim());
+  const at = instantOrDay(cell.trim());
   return at !== null && at <= now ? at : null;
 };
 
@@ -330,7 +330,7 @@ export function readContactLine(plan: ImportPlan, listId: string | null, consent
           suppressions.add(word);
         }
         break;
-      case 'marketingPausedUntil': pausedUntil = instantOf(cell.trim()); break;
+      case 'marketingPausedUntil': pausedUntil = instantOrDay(cell.trim()); break;
       case 'createdAt': createdAt = pastOnly(cell, now); break;
       case 'note': break;
     }
@@ -359,7 +359,7 @@ export function readContactLine(plan: ImportPlan, listId: string | null, consent
   return { input: input.data, subscriptions, tracking: tracking && { choice: tracking, proof: proofOf(plan.trackingConsent!, trackingProof) }, suppressions: [...suppressions], pausedUntil: pausedUntil !== null && pausedUntil > now ? pausedUntil : null, createdAt, left };
 }
 
-const readInstant = (cell: string): string | null => (instantOf(cell) === null ? null : cell.length === 10 ? `${cell}T00:00:00Z` : cell);
+const readInstant = (cell: string): string | null => (instantOrDay(cell) === null ? null : cell.length === 10 ? `${cell}T00:00:00Z` : cell);
 
 /** A line of suppressions and opt-outs (EM-056): a reason, or `unsubscribed` from the list it names. */
 export function readSuppressionLine(plan: ImportPlan, listId: string | null, lists: Pick<EmailListRow, 'id' | 'key'>[], names: string[], cells: string[], now: Date): SuppressionLine {

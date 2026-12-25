@@ -1,5 +1,5 @@
 import { and, eq, sql, type SQL } from 'drizzle-orm';
-import { instantOf, readSegment, tagKey, type SegmentDefinition, type SegmentProblem, type SegmentRule } from '@inlet/shared/email';
+import { instantOrDay, readSegment, tagKey, type SegmentDefinition, type SegmentProblem, type SegmentRule } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
 import { emailAttributeKeys, emailContacts, emailLists, emailSegments, type EmailDatabaseRow } from '../../db/schema.js';
@@ -49,7 +49,7 @@ function text(value: SQL, rule: { operator: string; value?: unknown }): SQL {
 }
 
 function time(value: SQL, rule: { operator: string; value?: unknown; days?: unknown }, at: At): SQL {
-  const given = () => sql`${instantOf(rule.value as string)!.toISOString()}::timestamptz`;
+  const given = () => sql`${instantOrDay(rule.value as string)!.toISOString()}::timestamptz`;
   switch (rule.operator) {
     case 'before': return sql`${value} < ${given()}`;
     case 'after': return sql`${value} > ${given()}`;
@@ -66,7 +66,7 @@ function word(value: SQL, rule: { operator: 'equals' | 'not_equals' | 'one_of'; 
 }
 
 const NUMBERS = { greater: '>', greater_or_equal: '>=', less: '<', less_or_equal: '<=' } as const;
-/** What `instantOf` reads, as a pattern: PostgreSQL would also take `now` and `yesterday`. The one time it cannot hold, an offset past 15:59, matches nothing. */
+/** What `instantOrDay` reads, as a pattern: PostgreSQL would also take `now` and `yesterday`. The one time it cannot hold, an offset past 15:59, matches nothing. */
 const INSTANT = String.raw`^\d{4}-\d\d-\d\d([Tt]([01]\d|2[0-3]):[0-5]\d:[0-5]\d(\.\d+)?([Zz]|[+-]\d\d:\d\d))?$`;
 
 function attributeRule(rule: Rule<'attribute'>, at: At): SQL {

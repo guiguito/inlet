@@ -17,7 +17,7 @@ const CONTACT_SOURCES = ['user', 'key', 'import', 'bulk', 'public_page'] as cons
 const SUBSCRIPTION_STATES = ['pending', 'subscribed', 'unsubscribed'] as const;
 
 /** An RFC 3339 instant, or a day, which begins at midnight UTC: what a condition in a content takes too. */
-export const instantOf = (text: string): Date | null => {
+export const instantOrDay = (text: string): Date | null => {
   const full = isRfc3339(text) ? text : `${text}T00:00:00Z`;
   return isRfc3339(full) ? new Date(full) : null;
 };
@@ -28,7 +28,7 @@ const namePart = written.overwrite((value) => value.replace(/[\u0000-\u001F\u007
 const wholeName = namePart.overwrite((value) => value.trim());
 /** That of an attribute, stored as it was given: a space at its ends would make `not_equals` hold for everyone. */
 const wholeText = written.refine((value) => value === value.trim(), 'Remove the space before or after this value. To find one, use contains.');
-const instant = z.string('Give an RFC 3339 time or a day.').refine((value) => instantOf(value) !== null, 'Give an RFC 3339 time such as 2026-12-24T09:00:00Z, or a day such as 2026-12-24.');
+const instant = z.string('Give an RFC 3339 time or a day.').refine((value) => instantOrDay(value) !== null, 'Give an RFC 3339 time such as 2026-12-24T09:00:00Z, or a day such as 2026-12-24.');
 const days = z.int('Say within how many days: a whole number.').min(1, 'At least 1 day.').max(SEGMENT_LIMITS.days, `At most ${SEGMENT_LIMITS.days} days.`);
 const reference = z.string().min(1).max(100);
 

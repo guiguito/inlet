@@ -19,7 +19,7 @@ import {
   uuid,
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
-import type { BrandColors, CompiledTemplate, Content, SegmentDefinition, Sender, TemplateValues } from '@inlet/shared/email';
+import type { BrandColors, CompiledTemplate, Content, HeldReason, SegmentDefinition, Sender, SendingDraft, TemplateValues } from '@inlet/shared/email';
 import { analyticsDatabases, projects, users } from './schema.js';
 import type { Separator } from '../services/email/import-csv.js';
 import type { ImportCounts, ImportPlan } from '../services/email/import-map.js';
@@ -1489,10 +1489,10 @@ export const emailSendings = pgTable(
     name: text('name').notNull(),
     /** EM-606: the `utm_campaign` of a campaign. */
     key: text('key'),
-    draft: jsonb('draft').$type<Record<string, unknown>>().notNull(),
+    draft: jsonb('draft').$type<SendingDraft>().notNull(),
     revision: integer('revision').notNull().default(0),
     // --- Frozen when it is scheduled or sent (EM-472) ---
-    version: jsonb('version').$type<Record<string, unknown>>(),
+    version: jsonb('version').$type<SendingDraft>(),
     /** The revision of the draft it was copied from: another one now means changes that are not in it. */
     versionRevision: integer('version_revision'),
     contentVersionId: text('content_version_id'),
@@ -1519,7 +1519,7 @@ export const emailSendings = pgTable(
     /** Whose act makes it leave (EM-153): turning key sending off holds what a key started. */
     startedByUserId: text('started_by_user_id'),
     startedByCredentialId: text('started_by_credential_id'),
-    heldReason: text('held_reason'),
+    heldReason: text('held_reason').$type<HeldReason>(),
     heldAt: time('held_at'),
     pausedBy: text('paused_by').$type<'person' | 'guard'>(),
     pausedFigures: jsonb('paused_figures').$type<Record<string, unknown>>(),
