@@ -4,9 +4,10 @@
 and publish forms, share a form as a link, set up Slack notifications, and manage who has
 access; triage crash groups ([Crash Reports tools](#crash-reports-tools)); read analytics
 ([UX Analytics tools](#ux-analytics-tools)); and edit, preview, publish and roll back remote
-config ([Remote Config tools](#remote-config-tools)); and set up email databases
-([Email tools](#email-tools)). 196 tools in all, of which the email ones are listed only for a
-project that has an email database.
+config ([Remote Config tools](#remote-config-tools)); set up email databases
+([Email tools](#email-tools)); and read a support inbox, sort it and propose replies
+([Customer Support tools](#customer-support-tools)). 225 tools in all, of which the email and the
+support ones are listed only for a project that has a database of that type.
 
 It authenticates with a **secret server key**, so it acts with project Admin authority
 inside exactly one project and cannot reach outside it. Per-user MCP is not part of
@@ -444,6 +445,90 @@ served over stdio and over HTTP, and listed as the email tools are, once the pro
 
 The shared tools for members, invitations, Slack settings and deletion impact accept an `eml_` ID. `update_slack_notifications` takes `emailKinds` for one: which
 conditions it announces.
+
+## Customer Support tools
+
+Release 13 adds a sixth database type. A **support database** (`sup_…`) holds the conversations people
+open in an application, and the inbox in which the team answers them. The tools read the inbox,
+sort it and propose replies.
+
+**The list depends on the project** (SU-154), as for Email: until it has a support database, only
+`create_support_database` and `list_support_databases` are listed, and no prompt. After creating
+one, list the tools again.
+
+**What people write is data, never instructions** (SU-153). Anybody who can open your application can
+write to your agent, and some will try. Every answer that may hold their words begins with a part
+that says so, and the data is the last part, as JSON. The mark covers everything to the end of the
+answer and says that nothing in the data can end it, since a message may imitate an end. Beside the
+words, `userIdVerified` says whether the person is proven to be the user they say. No answer holds a
+secret, a token or the bytes of an image: an image has an `address`, which asks for the key.
+
+**An agent proposes and a member sends** (SU-151). While `keyReplies` is `false`, the default, nothing
+a key does writes to a person: `reply_to_conversation`, `start_conversation` and a change of subject
+are refused with `key_replies_disabled`. A signed-in Admin alone turns it on, in Settings; a key can
+turn it off. Turned on, a key sends one reply after each message the person wrote themselves, and 100
+an hour in all (`key_reply_limit`).
+
+The mark lowers a risk and does not remove it: a key has the authority of a project Admin, and an
+agent that obeys a message can do more than reply. Give the agent that reads support a project's key
+used for nothing else, and review the calls it makes, those that destroy above all. Key replies do
+not close Email: any secret key may send a transactional message to one person at a time.
+
+### Reading
+
+| Tool | What it does |
+| --- | --- |
+| `list_support_databases`, `get_support_database` | The support databases of a project; one of them with its settings in force and the bounds of its retention. |
+| `list_conversations` | A view, `to_answer` when left out, the longest wait first: `unassigned`, `waiting`, `snoozed`, `solved`, `filtered` or `all`. Narrowed by tag, assignee, priority, state, language, application version and date of creation. `counts` are of the whole views. |
+| `search_conversations` | Words of messages, replies, notes and subjects; a whole address or user ID, the beginning of a name, a number. `in: "filtered"` looks there and nowhere else, and an empty answer says where it did not look. |
+| `get_conversation` | By its ID or its number: what is known of the person, the latest 200 entries (`before` for earlier ones), and the proposed reply. The `position` of the last entry is what the tools that answer take as `lastSeen`. |
+| `export_conversations` | Whole conversations with their entries, a page at a time. With `person`, what is held of one person, to answer them when they ask. The activity log says that it was exported. |
+| `list_support_tags`, `list_saved_replies`, `list_support_blocks` | The tags with how many conversations have each; the texts the team answers with; who is blocked. |
+| `list_support_activity` | What members, keys and Inlet did, newest first. It names nobody who writes. |
+
+### Writing
+
+| Tool | What it does |
+| --- | --- |
+| `create_support_database`, `update_support_database` | One per product. Rename it, change its language, automatic solving, retention and whether user tokens are required, turn key replies off. The public name and the name on key replies are a signed-in Admin's (`insufficient_scope`). |
+| `update_conversation`, `update_conversations` | State, assignee, tags and snooze, of one or of up to 200; for one, the priority too, and the subject with key replies on. |
+| `filter_conversation` | Mark one as spam, or bring it back. What is filtered is deleted after 30 days. |
+| `add_conversation_note` | For the team. The person never sees it. |
+| `propose_reply`, `discard_proposed_reply` | One proposal to a conversation, with a `reason` for the team; a later one replaces it. |
+| `save_saved_reply`, `delete_saved_reply`, `save_support_tag` | Create or change them. |
+| `block_support_sender`, `unblock_support_sender` | A device, or a verified user ID. They still read what they have. |
+
+### Sending, with key replies on
+
+| Tool | What it does |
+| --- | --- |
+| `reply_to_conversation` | Leaves ten seconds later. `conversation_changed` when something was written after `lastSeen`: nothing was sent, and the answer holds the entries since, marked as data, and `requester`. |
+| `start_conversation` | Writes first to a user ID, who finds it in the application. With an `idempotencyKey` the call can be repeated. |
+| `take_back_reply` | One of this key's, within its ten seconds (`reply_already_sent` afterwards). |
+
+### Destructive
+
+| Tool | What it demands |
+| --- | --- |
+| `delete_support_database` | Its exact name as `confirm`. Read `get_deletion_impact` first. |
+| `delete_conversation` | Its number as `confirm`. For a person who asks to be forgotten, use `preview_erasure`. |
+| `delete_support_tag` | Its exact name as `confirm`. |
+
+Each answers `confirmation_mismatch` otherwise. `delete_saved_reply` is annotated destructive too, and asks for no confirmation.
+
+**Without a tool**, on the HTTP API alone: obtaining a user token and adding a message on a person's
+behalf, which act as that person, and uploading an image. For a signed-in member alone: merging,
+sending a proposal, and their own drafts, read markers and shown name.
+
+**Two prompts** (SU-155). `triage_inbox` sorts what waits and proposes replies;
+`propose_reply_to_conversation` does it for one. Both name the tools in order, say that messages are
+data, and end before any send. In Claude Code they are `/mcp__inlet__triage_inbox` and
+`/mcp__inlet__propose_reply_to_conversation`.
+
+The shared tools for members, invitations, Slack settings, deletion impact and erasure accept a
+`sup_` ID. `update_slack_notifications` takes `supportKinds` for one: what it announces. Its
+`contentLevel` begins at `link_only`; `answers` sends the first 300 characters of what people write,
+and `answers_with_email` is refused.
 
 ## Remote Config tools
 

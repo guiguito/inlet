@@ -8489,3 +8489,27 @@ percentile, of 40 calls for a view or a conversation, of 10 when narrowed, and t
   give one person what another wrote. Notes are apart with the reason (SU-141). What merged conversations
   kept of their own, such as their subject and context, is under `merged`.
 - **That export is a `POST`** under `/export/person`, since an address must not be in a path.
+
+### 38.16 MCP
+
+- **The mark has no end.** A mark that closes can be imitated by a message, and a random one is only as good as the client that
+  shows it whole. The data is the last part of the answer, the mark says that it covers everything down to there and that
+  nothing in it can end it, and JSON keeps a text in its quotes and on its line. The two characters of Unicode that some
+  programs take for the end of a line, and U+0085, are escaped too.
+- **A refusal is marked as well.** `conversation_changed` holds what the person wrote since. The sentence and the code of Inlet
+  come before the mark, since the agent must act on them. The tool reads the conversation once more for `requester`, or the
+  answer would not say whether the person is proven (SU-153).
+- **The answers that hold what an agent wrote are marked too**, a proposal, a note, a reply: they quote people. So are tags, which a
+  backend may create from what a person said, blocks and the activity. Settings and saved replies are the team's, and are not.
+- **An ID is refused when it is not made of letters, digits, `_` and `-`.** It goes into a path, and an agent may have been talked
+  into passing one that leads to another route. The tools of the other types do not check; here strangers write to the agent.
+- **An image has a whole address**, from `INLET_PUBLIC_URL` when the API serves the tools, since it calls itself without one.
+- **The listing goes by a set of names**, where Email goes by the word in the name: half of these tools do not say "support". One
+  read of the projects serves both types. A type that cannot be read hides nothing, and says nothing of the other.
+- **The export has a route by pages**, `POST …/export`, as Email's. Its cursor holds when the export began, so that a conversation
+  merged between two pages comes again whole. A page ends at 500 entries, since a conversation may hold two thousand.
+  The log has one line, at the first page. A cursor made by hand would leave none, which hides nothing that reading
+  the conversations one by one, never logged, would not.
+- **`delete_saved_reply` is annotated destructive and asks for no confirmation**: 8.3 has it among the writing tools, and a client
+  should still be told that a text is lost.
+- **The prompts do not name the tools that send**, not even to forbid them.

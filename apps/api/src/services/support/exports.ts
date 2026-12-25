@@ -4,7 +4,7 @@ import type { Db } from '../../db/index.js';
 import { supportConversations, supportEntries, supportParticipants, users } from '../../db/schema.js';
 import type { SupportDatabaseAccess } from '../access.js';
 import { csvText, jsonText } from '../email/exports.js';
-import { grouped } from '../email/suppressions.js';
+import { badCursor, grouped, readCursor, writeCursor } from '../email/suppressions.js';
 import { normalizeSubject, type ErasureSubject } from '../erasure.js';
 import { conversationsWith } from './erasure.js';
 import { selected, tagIdOf, type InboxFilter } from './inbox.js';
@@ -112,7 +112,7 @@ const MERGING_MS = 60_000;
 async function* wholeConversations(ctx: AppContext, databaseId: string, filter: InboxFilter, first: Listed[], list: (after: number) => Promise<Listed[]>) {
   const early = new Set<string>();
   for await (const page of byNumber(first, list)) {
-    for (const { id, merged } of page) {
+    for (const { id, number, merged } of page) {
       if (early.has(id)) continue;
       const one = await atOnce(ctx, async (tx) => {
         const [row] = await rowsOf(tx, and(sql`${c.id} = ${endOf(databaseId, id)}`, merged ? selected(databaseId, null, filter) : undefined));
@@ -124,11 +124,21 @@ async function* wholeConversations(ctx: AppContext, databaseId: string, filter: 
       // Deleted since, or merged into one the filter does not select.
       if (!one) continue;
       if (one.id !== id) early.add(one.id);
-      yield [one];
+      yield { listed: number, one };
     }
   }
 }
 type Listed = { id: string; number: number; /** When it was listed already. */ merged: boolean };
+
+/** Those of the filter after a number, whole, with the ones merged from `since` on. The first are listed before anything is given. */
+async function exported(ctx: AppContext, databaseId: string, filter: InboxFilter, since: Date, start: number) {
+  const merged = sql<boolean>`${c.mergedInto} is not null`;
+  // A merge writes `state_since`, and nothing after it writes to the row.
+  const list = (after: number): Promise<Listed[]> =>
+    ctx.db.select({ id: c.id, number: c.number, merged }).from(c).where(and(eq(c.supportDatabaseId, databaseId), gt(c.number, after), or(selected(databaseId, null, filter), and(isNotNull(c.mergedInto), gte(c.stateSince, since))))).orderBy(asc(c.number)).limit(PAGE);
+  return wholeConversations(ctx, databaseId, filter, await list(start), list);
+}
+const mergingSince = () => new Date(Date.now() - MERGING_MS);
 
 /**
  * The text of the file, a page at a time, or a conversation at a time with its entries: notes and activities among them, since
@@ -147,12 +157,39 @@ export async function* exportConversations(ctx: AppContext, { database }: Suppor
     const read = (after: number) => atOnce(ctx, (tx) => rowsOf(tx, and(inFile, gt(c.number, after)), PAGE));
     return yield* csvText(HEADER, byNumber(await read(0), read), (one) => [lineOf(one)]);
   }
-  const since = new Date(Date.now() - MERGING_MS);
-  const merged = sql<boolean>`${c.mergedInto} is not null`;
-  // A merge writes `state_since`, and nothing after it writes to the row.
-  const list = (after: number): Promise<Listed[]> =>
-    ctx.db.select({ id: c.id, number: c.number, merged }).from(c).where(and(eq(c.supportDatabaseId, databaseId), gt(c.number, after), or(inFile, and(isNotNull(c.mergedInto), gte(c.stateSince, since))))).orderBy(asc(c.number)).limit(PAGE);
-  yield* jsonText({ supportDatabaseId: databaseId, exportedAt: new Date() }, { conversations: wholeConversations(ctx, databaseId, chosen, await list(0), list) });
+  const whole = await exported(ctx, databaseId, chosen, mergingSince(), 0);
+  const conversations = async function* () {
+    for await (const { one } of whole) yield [one];
+  };
+  yield* jsonText({ supportDatabaseId: databaseId, exportedAt: new Date() }, { conversations: conversations() });
+}
+
+/** What an agent reads at once: a conversation may hold two thousand entries. */
+const PAGE_ENTRIES = 500;
+
+/**
+ * The conversations of the JSON export, a page at a time, for MCP and for programs that follow a cursor. It holds when the
+ * export began, so that one merged between two pages is written as in the file, and the last number listed. A page ends before
+ * its limit once it holds many entries, and always holds one conversation.
+ *
+ * ponytail: the first conversation of the next page is read here too, to know that there is one.
+ */
+export async function exportConversationsPage(ctx: AppContext, { database }: SupportDatabaseAccess, filter: ExportFilter, page: { cursor?: string | undefined; limit: number }) {
+  const [began, last] = readCursor(page.cursor, 2) ?? [null, '0'];
+  if ((page.cursor !== undefined && began === null) || !/^\d{1,9}$/.test(last!)) throw badCursor();
+  const since = began === null ? mergingSince() : new Date(began!);
+  const chosen = { ...filter, tag: await tagIdOf(ctx.db, database.id, filter.tag) };
+  const conversations = [];
+  let [after, entries] = [Number(last), 0];
+  for await (const { listed, one } of await exported(ctx, database.id, chosen, since, after)) {
+    if (conversations.length > 0 && (conversations.length >= page.limit || entries + one.entries.length > PAGE_ENTRIES)) {
+      return { conversations, nextCursor: writeCursor(since.toISOString().replace('T', ' ').replace('Z', '+00'), String(after)) };
+    }
+    conversations.push(one);
+    after = listed;
+    entries += one.entries.length;
+  }
+  return { conversations, nextCursor: null };
 }
 
 // --- One person's -------------------------------------------------------------------------------------------

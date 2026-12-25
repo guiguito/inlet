@@ -16,7 +16,7 @@ import { recordSupportActivity } from '../../services/support/activity.js';
 import { addOnBehalf, openOnBehalf } from '../../services/support/behalf.js';
 import { attributesSchema, oneLine } from '../../services/support/client.js';
 import { BULK_MAX, changeConversation, changeMany } from '../../services/support/changes.js';
-import { exportConversations, exportPerson } from '../../services/support/exports.js';
+import { exportConversations, exportConversationsPage, exportPerson } from '../../services/support/exports.js';
 import { listConversations, markReadByMember, readConversation, searchConversations } from '../../services/support/inbox.js';
 import { mergeConversation } from '../../services/support/merge.js';
 import { absent, present } from '../../services/support/presence.js';
@@ -172,6 +172,7 @@ const exportQuery = listQuery
   .omit({ view: true, cursor: true, limit: true })
   .extend({ view: z.enum(SUPPORT_VIEWS).exclude(['mine', 'mentions']).default('all').describe('SU-110. `all` is the whole inbox, and `filtered` what is not in it.'), format: z.enum(['csv', 'json']).default('csv') })
   .strict();
+const exportPageBody = exportQuery.omit({ format: true }).extend({ cursor: pageCursor, limit: z.int().min(1).max(100).default(20).describe('A page also ends once its conversations hold 500 entries.') });
 const personBodySchema = z.strictObject({
   kind: z.enum(['user', 'installation', 'address']).describe('What `id` is, as for an erasure.'),
   id: z.string().min(1).max(1_000).describe('The user ID or the installation ID as the application sent it, or the address in any letter case.'),
@@ -937,6 +938,29 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
           .header('cache-control', 'no-store')
           .header('content-disposition', `attachment; filename="inlet-${databaseId}-conversations-${new Date().toISOString().slice(0, 10)}.${format}"`)
           .send(Readable.from(whole()));
+      },
+    );
+
+    app.post(
+      '/support-databases/:databaseId/export',
+      {
+        schema: {
+          tags,
+          summary: 'Read the export page by page',
+          description:
+            'SU-141. Viewer or above. The conversations of the JSON export with their entries, a page at a time, for MCP and for programs that follow `nextCursor`. A `POST` that changes nothing. One that is merged between two pages is given again as the conversation it is in now: keep the later. The activity log says once that it was exported.',
+          params: databaseIdParam,
+          body: exportPageBody,
+          response: { 200: z.object({ conversations: z.array(z.unknown()).describe('As in the JSON file.'), nextCursor: z.string().nullable() }), ...errorsFor(400, 401, 403, 404) },
+        },
+      },
+      async (request, reply) => {
+        const principal = await requireManagementPrincipal(ctx, request);
+        const access = await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'viewer');
+        const { cursor, limit, ...filter } = request.body;
+        const page = await exportConversationsPage(ctx, access, filter, { cursor, limit });
+        if (cursor === undefined) await recordSupportActivity(ctx.db, { databaseId: access.database.id, kind: 'conversations_exported', principal, details: { format: 'json' } });
+        return reply.header('cache-control', 'no-store').send(page);
       },
     );
 

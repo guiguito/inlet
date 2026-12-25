@@ -107,7 +107,7 @@ Recorded in `docs/DECISIONS.md` section 38 by the task that carries them out. An
 | 13 | Conversations opened by the team or a backend; proposals; key replies | 9 | |
 | 14 | Notifications | 8, 10, 13 | Built |
 | 15 | Retention, export, erasure | 10 | Built |
-| 16 | MCP | 11, 12, 13, 15 | |
+| 16 | MCP | 11, 12, 13, 15 | Built |
 | 17 | SDK: the core | 6, 7 | |
 | 18 | SDK: the runtimes | 17 | |
 | 19 | Interface: database, Settings, Channels | 2, 3, 12, 18 | |
@@ -955,10 +955,14 @@ What later stages stand on. Each task adds what it leaves: modules, functions, t
 - **Retention, export, erasure (Task 15, DECISIONS 38.15).** What a later stage stores about a person goes in `eraseFromSupport` of `services/support/erasure.ts`, unless it hangs from the conversation by cascade, and is planted in `support-erasure.test.ts`, which looks in every column of every table. Stage C: an added participant is somebody else, so an address then takes whole conversations by the requester and those merged into it alone, and is taken out of the others (SU-142).
 - `deleteWholeIn(tx, …)` of `triage.ts` is `deleteWhole` in a transaction the caller has, for an erasure alone. Its caller tells the owners once it has committed.
 - **`support_blocks.value` may be `erased:` and a hash.** Whoever looks for a block asks for both `blockValues` of `proof.ts`; `isErasedBlock` tells them apart. The interface shows "An erased person" (Task 19 or 20), and lifting it works by the block's ID.
-- `GET …/export` takes the filters of the list and `format`; `POST …/export/person` takes `{ kind, id }`. Both are for a Viewer and a key, and write to the activity log (`conversations_exported`, `person_exported`). Task 16 has no page by page export to call: MCP needs one, or leaves it out. Task 20 offers both.
+- `GET …/export` takes the filters of the list and `format`; `POST …/export/person` takes `{ kind, id }`. Both are for a Viewer and a key, and write to the activity log (`conversations_exported`, `person_exported`). `POST …/export` gives the JSON export a page at a time (Task 16). Task 20 offers the two files.
 - `selected(databaseId, reader, filter)` of `inbox.ts` is what a view and its filter select; `tagIdOf` first.
 - Measures (stage D) must be left behind by `deleteWholeIn`, which every deletion but that of the database goes through. SU-018's cleaning of the email log (stage C) belongs there too.
 - The preview does not name the conversations that lose their context (SU-142): the context panel comes with stage B, and names them then.
 - **The SDK drops its device secret once a claim has succeeded** (Task 17): the first answer to a request with both a secret and a token. A claimed device is deleted after 30 days, and its secret is then `participant_invalid`, with a good token too. On that code it sends again with the token alone.
 - A first message sent again may be answered `conversation_not_found`: what it opened was erased meanwhile. The SDK drops that message and does not send it as a new one (Task 17).
 - `analytics_pending_erasures.support_database_ids` is what the analytics worker erases conversations in once the event store answers. A type that comes later and follows AN-183 needs its own.
+- **MCP (Task 16, DECISIONS 38.16).** A new support tool goes in `NAMES` of `support-tools.ts`, or it is listed everywhere and a test fails; a tool of 8.3 that a stage brings leaves `LATER` in `mcp.test.ts`. A new route is reached by a tool, or has its line in `WITHOUT_TOOL` or `REFUSED` there.
+- An answer that may hold a word of a person goes through `data` of `support-tools.ts`, never `json`, with `userIdVerified` in it. `data` gives each image under `attachments` its address: received files (stage C) come under that name.
+- Another type listed only where it is used is a `ListingGate` in `app.ts`. Release 11 adds prompts of Email: those with `email` or `newsletter` in their name follow its gate, others need it to know them.
+- For Task 21: `docs/MCP.md` has the support tools; `docs/API.md` lacks `POST …/export`.

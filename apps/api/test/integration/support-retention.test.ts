@@ -235,6 +235,54 @@ describe('retention and exports of support', () => {
     });
   });
 
+  describe('the export page by page, for MCP', () => {
+    const page = async (body: object = {}, by = ana) => by.call('POST', '/export', body);
+    type Page = { conversations: { number: number; entries: { text: string | null }[] }[]; nextCursor: string | null };
+    /** Every page, with `between` after each. */
+    const pages = async (body: object, between?: (seen: number) => Promise<unknown>) => {
+      const all: Page[] = [];
+      for (let cursor: string | null | undefined; cursor !== null; cursor = all.at(-1)!.nextCursor) {
+        const answer = await page({ ...body, ...(cursor && { cursor }) });
+        expect(answer.statusCode, answer.body).toBe(200);
+        all.push(answer.json() as Page);
+        await between?.(all.length);
+      }
+      return all;
+    };
+    const said = (all: Page[]) => all.map(({ conversations }) => conversations.map(({ number, entries }) => [number, entries.flatMap(({ text }) => text ?? [])]));
+
+    it('gives what the JSON file holds, as the same filters select, and is in the log once', async () => {
+      const vic = await addMember(h, s, 'vic', 'viewer');
+      for (const text of ['One', 'Two', 'Three']) await open(text);
+      const file = (await ana.call('GET', '/export?format=json')).json().conversations;
+      const all = await pages({ limit: 2 });
+      expect(all.map(({ conversations }) => conversations.length)).toEqual([2, 1]);
+      expect(all.flatMap(({ conversations }) => conversations)).toEqual(file);
+      expect((await page({ state: 'solved' }, vic)).json()).toEqual({ conversations: [], nextCursor: null });
+      expect((await withKey(h.app, s.secretKey, 'POST', `${s.base}/export`, {})).statusCode).toBe(200);
+      expect((await withKey(h.app, s.key, 'POST', `${s.base}/export`, {})).statusCode).toBe(403);
+      expect((await h.ctx.db.select().from(supportActivity)).filter(({ kind }) => kind === 'conversations_exported')).toHaveLength(4);
+      for (const body of [{ sate: 'solved' }, { cursor: 'x' }, { cursor: Buffer.from('["0000","x"]').toString('base64url') }, { cursor: Buffer.from('["2026-01-01 00:00:00+00","x"]').toString('base64url') }, { limit: 101 }]) expect((await page(body)).statusCode, JSON.stringify(body)).toBe(400);
+    });
+
+    it('loses nothing that is merged between two pages', async () => {
+      const proof = { secret: (await s.openAs({}, message('One'))).participantSecret! };
+      const ids = [(await ana.call('GET', '/conversations/1')).json().id as string];
+      for (const text of ['Two', 'Three']) ids.push(await open(text, proof));
+      const all = await pages({ limit: 1 }, async (seen) => {
+        if (seen === 1) expect((await ana.call('POST', `/conversations/${ids[2]}/merge`, { into: ids[0] })).statusCode).toBe(204);
+      });
+      expect(said(all)).toEqual([[[1, ['One']]], [[2, ['Two']]], [[1, ['One', 'Three']]]]);
+    });
+
+    it('ends a page early when its conversations are long', async () => {
+      for (const text of ['One', 'Two']) await open(text);
+      await h.ctx.db.execute(sql`insert into support_entries (id, conversation_id, support_database_id, position, kind, text, markdown) select 'ent_l' || i, (select id from support_conversations where number = 1), ${s.databaseId}, i + 1, 'note', 'n', 'n' from generate_series(1, 600) i`);
+      await h.ctx.db.execute(sql`update support_conversations set last_position = 601 where number = 1`);
+      expect((await pages({})).map(({ conversations }) => conversations.map(({ entries }) => entries.length))).toEqual([[601], [1]]);
+    });
+  });
+
   describe('one person’s export (SU-141)', () => {
     const person = (kind: string, id: string, by = ana) => by.call('POST', '/export/person', { kind, id });
 

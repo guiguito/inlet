@@ -136,6 +136,7 @@ describe('keys, proposals and conversations the team opens', () => {
         [`POST ${B}/invitations`]: { body: () => ({ role: 'viewer' }), answer: 201 },
         [`POST ${B}/invitations/{invitationId}/revoke`]: { of: { invitationId: 'inv_none' }, answer: 'not_found' },
         [`POST ${B}/blocks`]: { body: () => ({ kind: 'user', value: 'person-7', note: markdown }), answer: 201 },
+        [`POST ${B}/export`]: { body: () => ({}), answer: 200 },
         [`POST ${B}/export/person`]: { body: () => ({ kind: 'user', id: 'person-42' }), answer: 200 },
         [`DELETE ${B}/blocks/{blockId}`]: { of: { blockId: block.id }, answer: 204 },
         [`PATCH ${B}`]: { body: () => ({ keyReplies: true }), answer: 'insufficient_scope' },

@@ -369,4 +369,4 @@ export function readCursor(cursor: string | undefined, length: number): (string 
   throw badCursor();
 }
 
-const badCursor = () => apiError('validation_failed', 'The cursor is not one a previous page gave.', [{ path: 'cursor', code: 'invalid', message: 'Pass the nextCursor of the previous page.' }]);
+export const badCursor = () => apiError('validation_failed', 'The cursor is not one a previous page gave.', [{ path: 'cursor', code: 'invalid', message: 'Pass the nextCursor of the previous page.' }]);
