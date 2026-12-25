@@ -749,9 +749,12 @@ and goes, such as a quota that frees a little every quarter of an hour, is told 
 | `email_key_ceiling` | An API key near the number of people it may write to in a day |
 | `email_webhook_disabled` | An outbound webhook that failed for three days |
 | `email_automatic_held` | Automatic messages that API keys caused wait for a person. Told once, until none waits any more |
-| `email_sending_finished`, `email_sending_paused`, `email_sending_held`, `email_sending_failed` | Nothing yet: the choice is kept for issues and campaigns |
+| `email_sending_finished` | An issue or a campaign that ended by itself: to how many people it was sent, and how much of it is delivered so far. Told once |
+| `email_sending_failed` | One of which no message was accepted. Told once |
+| `email_sending_paused` | One that the [guard](EMAIL.md#campaigns) paused, with the figure and its limit. Not the pause of a person |
+| `email_sending_held` | One that waits for somebody, for [its reason](#campaigns), and who held it when a person did. Told again only for another reason, and not at all when it ends by being stopped, unscheduled or deleted |
 
-Its messages never carry an address, a contact, a subject or a user ID.
+Its messages never carry an address, a contact, a subject or a user ID. They name an issue or a campaign as your team did.
 
 ### What the message carries
 
@@ -3136,7 +3139,10 @@ It is checked each time it is used, in a search, a bulk change or an export as w
 the same. A count that takes more than 20 seconds is stopped with `503 query_limit_exceeded`.
 
 **A filter an export does not know is `400 validation_failed`**: ignored, it would give everybody. The filters are for
-`contacts`, `sending` is for `messages` (`inline`: transactional messages without a template), and `subscription` needs `list`.
+`contacts`, `sending` is for `messages` (`inline`: transactional messages without a template), `people` and `report`, and `subscription` needs `list`.
+
+**`people`** is everybody an issue or a campaign was drawn for, in the order of leaving, with what became of their message in `state`: that of the message, or `held_out`; `deleted`, for a contact who is gone; and, once the message is past its
+retention, `received`, or null for whom it had not left to. Who was refused when they were drawn is counted in the report, in `leftOut`.
 
 An export is streamed. If it fails half-way the connection breaks, so a JSON file that does not parse, or a download your
 client reports as incomplete, is not the whole.
@@ -3252,10 +3258,10 @@ POST   …/campaigns/{campaignId}/archive        {archived?: false to bring it b
 POST   …/sendings/{sendingId}/preflight        {of?: "draft" | "version"} → {sendable, checks, recipients, audience}
 POST   …/sendings/{sendingId}/test             {to: [up to 5], language?, variant?, contactId?} → 202 {messages}
 POST   …/sendings/{sendingId}/send             {confirmRecipientCount}
-PUT    …/sendings/{sendingId}/schedule         {local: "2027-03-28T09:00", timezone?, confirmRecipientCount}: schedules, or moves
-DELETE …/sendings/{sendingId}/schedule         back to a draft: scheduled, held or failed, while nothing has left
+PUT    …/sendings/{sendingId}/schedule         {local: "2027-03-28T09:00", timezone?, confirmRecipientCount, hadLeft?}: schedules, or moves
+DELETE …/sendings/{sendingId}/schedule         ?hadLeft=false: back to a draft: scheduled, held or failed, while nothing has left
 POST   …/sendings/{sendingId}/update-scheduled {confirmRecipientCount}
-POST   …/sendings/{sendingId}/confirm          {confirmRecipientCount}: a held one goes on
+POST   …/sendings/{sendingId}/confirm          {confirmRecipientCount, hadLeft?}: a held one goes on
 POST   …/sendings/{sendingId}/pause            {until?}
 POST   …/sendings/{sendingId}/resume           {}
 POST   …/sendings/{sendingId}/stop
@@ -3294,6 +3300,15 @@ an event of an analytics database is saved, and refused with `validation_failed`
 Once people are drawn, the campaign has `waves` with their figures, `nextWave` (`number`, `people`, `release`, `at`), `guard`, what the guard sees beside its limits, and `news`, of how many of the messages accepted nothing was heard.
 `wave` is the `nextWave.number` you read: once it is released, by somebody else or by the same request sent before, a release is `409 sending_state_conflict` and not the wave after it. `held.reason` `events_missing` has `accepted` and `silent` in its `details`, or `failed` and `unknown` when none was accepted. `key_sending_off`: key sending was turned off, and a key had made it leave. A signed-in person alone confirms it (`403 insufficient_scope` for a key, even once key sending is on again); `paused.figures` has what the
 guard found. A plan that follows by itself is not a promise of a time: `nextWave.at` passes while too little was heard.
+
+**One that a backup brought back** is `held` with the reason `restored_from_backup`, whatever it was doing, and a week later too. Once the email database is [released](#messages-connections-and-senders), a signed-in person says whether it had left since the backup, in `hadLeft`. `/confirm` with `true` asks for no number: nothing leaves, whoever it was
+for is recorded as `unknown`, and it is `stopped`. With `false` and the number, it goes on: what a provider may have taken before the backup stays `unknown`, and everybody else receives it once. `/schedule` and `DELETE …/schedule` take `false` too. Without it the answer is `400 confirmation_mismatch`, and to a key `403 insufficient_scope`.
+A key never sends again, nor follows up, a message that was there at the restore, whoever tried it since.
+
+**The list of campaigns** has the `figures` of each over its whole life, and takes `state`, `listId`, `search`, and `from` with `to`.
+
+**The calendar**, `GET …/calendar?from=2027-03-01&to=2027-03-31`, has what left and what is to leave in those days across newsletters and campaigns, 366 days at most: `entries`, each with its `day`, `at`, `what` (`starts`, or `wave` for the next one of a plan that goes on by itself), `recipients`, `list`, `newsletter`, and in `sameList` the others of
+that day to the same list or to everybody.
 
 ### Public pages and tracked links
 
@@ -3406,9 +3421,9 @@ refused and counted in `eventsRefused`; it changes nothing.
 [`docs/EMAIL.md`](EMAIL.md#reports) explains the figures, the score, the guard and warm-up with examples. A Viewer reads all of it.
 
 ```
-GET    …/overview                         ?preset= or ?from=&to= → messages, rates and ratesBefore, contacts, reputation, attention, onTestConnection (the streams that deliver nothing)
-GET    …/reports/{kind}                   kind: transactional | confirmation | label. Those with messages in the range
-GET    …/reports/{kind}/{sendingId}       the ID of a template or of a list, a label, or `inline`; ?preset|from&to, ?test=true
+GET    …/overview                         ?preset= or ?from=&to= → messages, rates and ratesBefore, contacts, sendings (inProgress, scheduled, last), reputation, attention, onTestConnection (the streams that deliver nothing)
+GET    …/reports/{kind}                   kind: transactional | confirmation | issue | campaign | label. Those with messages in the range
+GET    …/reports/{kind}/{sendingId}       the ID of a template, a list, an issue or a campaign, a label, or `inline`; ?preset|from&to, ?test=true
 GET    …/export/report                    ?kind=&sending=&format=csv|json and the same range
 
 GET    …/reports/{kind}/{sendingId}/hours           with the event store: 31 days at most
@@ -3426,6 +3441,9 @@ PATCH  …/warmups/{warmupId}               {state?: "running" | "paused" | "end
 
 A preset is `today`, `yesterday`, `last7Days`, `last30Days` (when nothing is given), `last90Days`, `last12Months`, `thisMonth`, `thisYear` or `all`, and ends today. Dates
 are `YYYY-MM-DD`, both included, in the timezone of the email database.
+
+The report of an issue or a campaign is of its whole life when no range is given. It has beside: `waves` with `release` (`people`, `releasedBy`, `releasedAt`, `handedOverAt`), `test` and `goal` as [the campaign](#campaigns) has them, `leftOut`, how many were refused when its people were drawn, by reason, and `followUps` with their figures. It goes when the campaign is deleted.
+`variants` holds everybody who received each version, and `test` the people of the test. `test.counted`, the clicks and opens in total, is null once somebody outside the test has received the version that won: nobody can tell theirs from those of the test.
 
 ### Outbound webhooks
 
@@ -3447,7 +3465,7 @@ POST   …/webhooks/{webhookId}/deliveries/{deliveryId}/redeliver   202 → the 
 All of them take a database or project Admin. A secret key may read, pause, test, redeliver and delete; creating, changing,
 rotating and resuming answer it `403 insufficient_scope`. `url` is refused with `validation_failed` and the detail code
 `origin_not_allowed` when the operator did not list its origin in `INLET_WEBHOOK_ORIGINS`, and `invalid_url` when it is not HTTPS; `http://` is
-accepted for `127.0.0.1` and `localhost` only. The events of Releases 11 and 12 (`sending.*`, `flow.completed`) are refused with `not_available_yet`.
+accepted for `127.0.0.1` and `localhost` only. `flow.completed`, of a later version, is refused with `not_available_yet`.
 `email_limit_reached` past ten webhooks.
 
 `state` is `active`, `failing` (since `failingSince`), `paused` or `disabled`. A delivery is `pending`, `sent` or `failed`, with its `attempts`, the
@@ -3455,7 +3473,7 @@ accepted for `127.0.0.1` and `localhost` only. The events of Releases 11 and 12 
 
 #### What each event carries
 
-Every body is `{id, event, occurredAt, databaseId, data}`. In `data`, `contactId`, `address` and `userId` name the person: `userId` is null for one
+Every body is `{id, event, occurredAt, databaseId, data}`. In `data`, but of an issue or a campaign, `contactId`, `address` and `userId` name the person: `userId` is null for one
 who has none, `contactId` when the address is no contact's, and all three when the contact was deleted before the event came.
 
 `contact.created` has the `source` (`user`, `key`, `import`, `bulk`, `public_page`), and `contact.deleted` nothing more:
@@ -3495,6 +3513,16 @@ The three others add to it:
 | `message.clicked` | `linkId`, `url`, the address behind the link, and `count`, above 1 when a link was pressed so often that its clicks were counted together. Not sent any more once the person withdrew their agreement, though it was waiting |
 
 A message whose outcome is not known (`unknown`), one that was skipped and one that was canceled cause no event.
+
+`sending.finished`, `sending.failed`, `sending.paused` and `sending.held` are about an issue or a campaign, and name nobody. All have the first line of this; an end has `figures`, over its whole life so far:
+
+```json
+{"sendingId": "cmp_7vq2…", "sendingKind": "campaign", "name": "Offline mode", "key": "offline-mode", "newsletterId": null, "state": "sent", "stream": "marketing", "listId": "lst_5kc9…",
+ "figures": {"recipients": 4873, "accepted": 4812, "delivered": 1204, "bouncedHard": 3, "bouncedSoft": 0, "complained": 0, "unsubscribed": 2, "failed": 0, "unknown": 0, "canceled": 0, "skipped": 61}}
+```
+
+`sending.finished` has the `state` `sent`, or `stopped` when a person stopped it or nobody knows whether anything left; it comes once the last message is canceled. `sending.paused` has `by` (`person` or `guard`), `until`, and of the guard `bounces` and `complaints`,
+each `{crossed, count, of, limitPercent}`. `sending.held` has the `reason`, and for `audience_grew` the number `confirmed` and the `recipients` there are now. Nothing is sent when it goes on.
 
 ### Activity
 
@@ -3635,7 +3663,7 @@ POST /v1/projects/{projectId}/erasures           {kind, id, confirm, databases}
   returns that version, rewritten, with `created: false`). This is the one change a version ever receives
   (RC-059). The ID erased is the one given: a user ID's installations are not looked for in
   the rules.
-- **In an email database** the counts are `contacts`, `messages` (which stay in the reports and name nobody), `suppressions`, `webhookDeliveries` and `importFiles`. The erasure takes the contact with the user ID or the address,
+- **In an email database** the counts are `contacts`, `messages` (which stay in the reports and name nobody), `suppressions`, `webhookDeliveries`, `importFiles` and `customEvents`. The erasure takes the contact with the user ID or the address,
   or the one who had the address before, which `note` then says; without a contact, the messages sent to the address. For an address the preview has `userIds`, those of its contacts: erase each as `kind: "user"` for the other databases.
   What the person left or was suppressed for survives as a keyed hash ([EMAIL.md](EMAIL.md#forgetting-a-person)). An address Inlet cannot read answers `400 invalid_email_address`.
 - **The erasure** needs `confirm`, the same ID or address exactly (`400 confirmation_mismatch`), and

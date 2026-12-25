@@ -366,9 +366,9 @@ When its time comes: held if pre-flight fails or the audience grew (`audienceGre
 - Erasure: audience, holdouts, custom events, and rules of `draft` and `version` that name the address.
 - Restore: `releaseHold` holds every `scheduled`, `sending` and `paused` sending as `restored_from_backup`. `confirmHeld({hadLeft: true})` records its messages as `unknown`, staging them so when there were none, and ends it `stopped`; `hadLeft: false` puts them back (`unknown` to `pending`, a move `NEXT` gains for this reason alone) and goes on once the number is confirmed.
 
-- [ ] **Red:** "a campaign's figures by wave, version, language, link and domain equal its messages, whatever the order of the events"; "a pause is told once, with its figures and no address"; "a restored campaign that was only scheduled sends nothing until a person says whether it had left"; "one half sent goes on without writing twice"; "a goal still open keeps its messages"; "an erased person is in no new table, and an import cannot subscribe them again"; "two sendings on one day are seen in the calendar"; "with ClickHouse stopped every report works".
-- [ ] **Green**, **Whole**, **Record**
-- [ ] **Commit** `What a sending did, told where a team looks, and forgotten when it should be`
+- [x] **Red:** "a campaign's figures by wave, version, language, link and domain equal its messages, whatever the order of the events"; "a pause is told once, with its figures and no address"; "a restored campaign that was only scheduled sends nothing until a person says whether it had left"; "one half sent goes on without writing twice"; "a goal still open keeps its messages"; "an erased person is in no new table, and an import cannot subscribe them again"; "two sendings on one day are seen in the calendar"; "with ClickHouse stopped every report works".
+- [x] **Green**, **Whole**, **Record**
+- [x] **Commit** `What a sending did, told where a team looks, and forgotten when it should be`
 
 ### Task 16: MCP
 
@@ -643,3 +643,13 @@ Each task appends what the next ones build on.
 - **Task 16**: `GET /newsletters/{id}/report` waits in `WITHOUT_TOOL`.
 - **Task 18**: the preview of the reader is the page itself, at the address of the deployment (`/n/{slug}/{issue}`, relative) and never at `address`, which may be on a link domain where nobody is signed in. No page may be framed: show the answer of a fetch in `srcdoc`. The report has what EM-481 asks but a chart. Say beside an issue in HTML that the reader leaves its layout out.
 - **Tests that look at counters** call `flushPageFigures(ctx)`; a browser test needs a `userAgent` without "Headless", which is a machine.
+
+### From task 15
+
+- **Whoever moves a sending calls `sendingMoved(tx, row, entry, principal?)`** (`sending-notices.ts`), in the transaction of the move: it writes the activity, opens and closes the incident, and queues the webhook. An end goes through `tellEnd`. Nothing else announces a sending.
+- **Task 16**: `GET /calendar` waits in `WITHOUT_TOOL` (`get_email_calendar`). `hadLeft` of confirm, schedule and unschedule is for a signed-in person: a key gets `403 insufficient_scope`, so no tool takes it, and a tool that reads a sending says what `restored_from_backup` waits for. `export_email_data` takes `people` with `sending`; `get_email_report` takes `issue` and `campaign`. `list_email_campaigns` has `figures`, `from` and `to`.
+- **Task 17**: the report is `GET /reports/campaign/{id}`: `waves[].release`, `test`, `goal`, `leftOut`, `followUps`, `notes`. `test.counted` is null once the rest received the winner: say so where the totals were. Figures in the list come with it. Slack leads to `tab=messages&panel=campaigns&open=cmp_…`: the page must open there.
+- **Task 18**: the same with `panel=newsletters&open=iss_…`. The calendar gives `entries`, flat, by local day; `what: 'wave'` is a later wave, and `sameList` the IDs of the others of that day.
+- **Task 19**: the hold has `waiting.sendings`. The page of a restored sending asks whether it had left; confirming with `true` needs no number. `attention` of the Overview has `about: 'sending'`, which has no link yet. The incidents are `sending_paused` and `sending_held`, and the ledger of the score has `sendingName`.
+- **Release 12**: `flow.completed` is the one event that is still refused. `fromBackupSql` is the question for a key that sends anything again.
+- **Tests**: a `scheduled_at` written in SQL has whole milliseconds, or the sending never matches what was read of it.

@@ -1403,6 +1403,7 @@ curl -s "$API/reports/transactional/tpl_…" -H "$AUTH"
 curl -s "$API/reports/transactional" -H "$AUTH"            # every template, the most used first
 curl -s "$API/reports/label/order?preset=last7Days" -H "$AUTH"
 curl -s "$API/reports/confirmation/lst_…" -H "$AUTH"       # how the confirmations of a list went
+curl -s "$API/reports/campaign/cmp_…" -H "$AUTH"           # a campaign over its whole life; an issue is /reports/issue/iss_…
 curl -s "$API/overview?preset=thisMonth" -H "$AUTH"        # the whole, against the days before, and what needs you
 ```
 
@@ -1429,6 +1430,14 @@ nothing that was counted before.
 
 **The figures stay** when messages and their events are deleted, and after the template itself is. The first 100 recipient domains of a sending are told apart, beside
 the large mailbox providers, and the first 200 labels of the email database; the rest is counted together under an empty name.
+
+**Of an issue or a campaign** the report also has each wave with who released it and when, the test of two versions, the goal with its comparison, who was left out when its people were drawn, and what follows it. Whoever was held out has no message, and is in the comparison of the goal alone.
+
+- **Clicks in total are of no message.** They are told by version, language and link, and not by wave or recipient domain. Once the others receive the version that won, theirs cannot be told from those of the test: `test.counted` is null, and the comparison of the test counts people tracked individually alone.
+- **Its people, one by one**, with what became of each message: `…/export/people?sending=cmp_…`. It holds addresses, as the export of contacts does. The report, and its file, never do.
+- **Deleted, it goes with its report.** What it did stays in the days of the Overview and in the score.
+
+**Two sendings to the same people on one day** are seen in the calendar: `…/calendar?from=2027-03-01&to=2027-03-31`.
 
 **The test connection is apart.** Its messages are in no figure above. `?test=true` reads them, and `messagesOnTheOtherSide` says that there are some.
 
@@ -1599,10 +1608,12 @@ Inlet-Webhook-Signature: v1=5d1e…
 | `contact.suppressed` | One more reason not to write to an address, which may be no contact's |
 | `message.accepted`, `message.delivered` | The provider took the message; the recipient's server did |
 | `message.bounced`, `message.complained`, `message.failed` | It was refused; reported as spam; or it did not leave, or was given up |
+| `sending.finished`, `sending.failed` | An issue or a campaign is over, by itself or stopped; or none of its messages was accepted |
+| `sending.paused`, `sending.held` | A person or the guard paused one; one waits for somebody, with its `reason` |
 | `message.clicked` | A person who agreed to individual tracking opened a link. Clicks counted in total name nobody, and are no event. When the person withdraws their agreement, clicks your program was not told of yet are deleted |
 
 `["*"]` asks for all of them, those of later versions included. [API.md](API.md#what-each-event-carries) shows the data of each. They carry IDs, the
-address and the user ID, because your program needs them to act. They never carry what a message says, the values it was made of, or a link that acts in the reader's place.
+address and the user ID, because your program needs them to act; those of an issue or a campaign carry figures, and nobody. They never carry what a message says, the values it was made of, or a link that acts in the reader's place.
 
 `filters` narrows an endpoint to some lists, streams or labels. A filter applies to the events that have what it names: with
 `{"listIds": ["lst_…"]}`, subscriptions and messages of other lists are left out, and `contact.created`, which is about no list, still comes if you asked for it.
@@ -1655,7 +1666,7 @@ Somebody asks you to delete all you have about them. You need an Admin of the pr
 ```bash
 P=https://inlet.example.com/v1/projects/prj_…
 curl -s -X POST "$P/erasures/preview" -H "$AUTH" -H "$JSON" -d '{"kind": "address", "id": "ada@example.com"}'
-# {"databases": [{"type": "email", "id": "eml_…", "counts": {"contacts": 1, "messages": 12, "suppressions": 0, "webhookDeliveries": 31, "importFiles": 1}}],
+# {"databases": [{"type": "email", "id": "eml_…", "counts": {"contacts": 1, "messages": 12, "suppressions": 0, "webhookDeliveries": 31, "importFiles": 1, "customEvents": 4}}],
 #  "userIds": ["user-1"], …}
 curl -s -X POST "$P/erasures" -H "$AUTH" -H "$JSON" \
   -d '{"kind": "address", "id": "ada@example.com", "confirm": "ada@example.com", "databases": ["eml_…"]}'
@@ -1665,9 +1676,9 @@ curl -s -X POST "$P/erasures" -H "$AUTH" -H "$JSON" \
 
 - **Whom it finds.** The contact who has the address, or who had it before another one. Without any, the messages sent to the address. A `userIds` in the answer is how your *other* databases know the person: preview and erase that ID too.
 - **What goes.** The contact with its consent records and custom events; the content, values, attachments and diagnostics of their messages, and their address on them; the suppressions with their notes; webhook deliveries, imported files and provider
-  events that name them; and the tests that showed their values to somebody else. The address is also taken out of notes, segments, `replyTo`, the examples of template values, and labels, whose figures stay under
+  events that name them; and the tests that showed their values to somebody else. The address is also taken out of notes, segments, the names, rules and goals of issues and campaigns, `replyTo`, the examples of template values, and labels, whose figures stay under
   a name such as `customer [erased-4f2a81c0]`. Messages that had not left are skipped. A call to the provider nobody answered is not repeated.
-- **Segments never grow.** A rule that named the address holds for whom it held without them: `equals` for nobody, `not_equals` for everybody. A `not_contains` whose text another contact's address holds too becomes nobody, for you to write again.
+- **Segments never grow**, nor the audience of a campaign. A rule that named the address holds for whom it held without them: `equals` for nobody, `not_equals` for everybody. A `not_contains` whose text another contact's address holds too becomes nobody, for you to write again.
 - **What stays.** The figures, and a place in the audience of each campaign, which names nobody. And what the person left or was suppressed for, as a code made with the secret of the email database, which names nobody and only recognises the same address: an import or a key cannot subscribe them again.
 - **What it does not reach.** What was written about others, or for everybody, and names them: messages to other people and what a server answered about those, attributes, tags, consent notes and custom events of other contacts, templates, senders and
   webhooks. A user ID in a text or a label, since one may be `1`. The logs and lists of your mail provider; webhooks your programs received; files you exported; backups. The answer says so in `limits`.
@@ -1687,6 +1698,16 @@ curl -s "$API/hold" -H "$AUTH"
 
 `lastActivityAt` says when the backup was last alive: messages due after it may have left already, and unsubscribes after it are lost. At the release, the messages that waited in the backup become `unknown`.
 None is sent by itself; a signed-in person sends a transactional one again when they know that it did not arrive. What was accepted since the restart leaves. A key can read this and cannot release.
+
+**Issues and campaigns** that were scheduled, under way, paused or held when the backup was taken are held from the first start on, as `restored_from_backup`, however long it takes. After the release, a signed-in person says of each whether it had left, which nothing here can know: look at the inbox of a reader, or at what your provider sent.
+
+```bash
+curl -s -X POST "$API/sendings/cmp_…/confirm" -H "$JSON" -b "$SESSION" -d '{"hadLeft": true}'                                    # it had: it ends, and whoever it was for is recorded as unknown
+curl -s -X POST "$API/sendings/cmp_…/confirm" -H "$JSON" -b "$SESSION" -d '{"hadLeft": false, "confirmRecipientCount": 4812}'   # it had not: it goes on, at its time if that has not come
+```
+
+One that was half sent goes on without writing to anybody twice: whoever the backup knows to have received it is not written to again, and a message that a provider may have taken as the backup was made stays `unknown`. When *some* of it left after the backup, nobody can tell to whom: say that it had left, and send a
+[follow-up](#campaigns) to those whose message is `unknown`, if receiving it twice is no harm. **One that was still a draft may have been sent since**, and nothing says so.
 
 ## How the queue behaves
 

@@ -8288,3 +8288,19 @@ On the development machine at a load of 5, 100,000 recipients beside 204,000 con
 - **A referrer is `ref`, or the host alone**, never an address of a network, and at most 2,000 lines a day for a newsletter name one; the others are `other`. Without this, anybody could fill the table by inventing them.
 - **A conversion is noted where a subscription begins**, by the placement of its proof, once it is committed: at once, when it is confirmed, or at a later try. The issue goes with the confirmation (`email_confirmations.issue_id`, added to `0001`), and the referrer does not: it would be kept beside a person.
 - **Figures are kept in memory for two seconds**, as clicks are: nothing of an address is in the time of an answer, and a crash loses those two seconds.
+
+### 38.15 What a sending did, and what a backup brings back
+
+- **Issues and campaigns are held as the hold begins**, in the transaction that holds the database, and not at its release. No worker runs before, and what somebody asks for since the restart is told from what the backup held. One that was held already is held again for this, or its former answer would let it go.
+- **What came with the backup is known by its time**: created before `hold_since`. For good, only a person sends such a message again or follows it up, whoever tried it since. *Rejected*: the reason of the message alone, which a new try replaces.
+- **A restored sending waits as long as it takes.** Others go back to a draft after seven days; this one may have left, and a draft would hide it.
+- **It had left, in part**: nobody can tell to whom, so nobody is written to. Everybody becomes `unknown`, and a person may follow up on those. It had not: only a message without a trace of a try goes back to waiting.
+- **One place tells what a sending did** (`sendingMoved`): the entry, the incident, the webhook, in the transaction of the move. Two workers tell it once because one of them moves it. Each pause is told at once, without the settling time of connections: a paused campaign is waiting for somebody already.
+- **What a person did is not told in Slack** when they paused, stopped or unscheduled, since they know; a wave they held is, as others wait for it. Webhooks tell all of it, for programs.
+- **The end is told as the last message is accepted**, so its figures say "so far". *Rejected*: waiting a day for the deliveries, when nobody looks any more.
+- **A report is of the whole life of the sending**, and goes with its row. The days of the Overview and the score keep what it did.
+- **Clicks in total have no wave, no recipient domain and no version of the test** once the rest received the winner: to tell them apart would need a record by person, which is what somebody who refused tracking refused. Those tracked individually are told everywhere.
+- **The report counts from the counters.** Three things read messages: a goal until its figures are kept, a comparison with those held out, and a test. With a million messages the report takes 0.3 s while the goal is open and 7 ms afterwards; the list, the calendar and a page of the people take 1 to 13 ms.
+- **The calendar compares lists**, and not people: two segments that overlap are not marked. To know would mean to compute each audience for each month shown.
+- **The export of a sending's people says `received` once the message is past its retention**, and nothing more, for that is all that is kept.
+- **An erasure takes a person out of the names, rules and goal values of sendings**, in the draft and in what was frozen, and leaves the content: what was sent is what was sent. It and retention now take their locks in the order of everybody else, contacts and sendings before messages; both had it the other way round and could stop a sending by a deadlock.

@@ -1167,6 +1167,7 @@ What the release does:
 
 - Messages that were waiting in the backup, scheduled ones included, become `unknown`: they may have left. None is sent by itself. A signed-in person can send a transactional one again from its page.
 - Messages accepted after the restart leave.
+- **Issues and campaigns** that were scheduled, under way, paused or held have been held since the start of step 5, and stay so. On the page of each, a signed-in person says whether it had left since the backup: if so it ends, and if not it goes on ([how](EMAIL.md#after-a-backup-is-restored)).
 - Webhooks that were waiting leave, under the IDs they had: a receiver that has one already recognises it.
 - The suppression lists of your mail providers are read again, once when the server starts, which the release waits for, and once at the release.
 
@@ -1176,6 +1177,8 @@ What nobody can give back, and you should do:
 - **Slack messages that were waiting in the backup are sent again.** The hold is for email and its webhooks only.
 - **People erased after the backup are back.** Keep a list of the erasure requests of the last weeks, as long as you keep backups, and erase them again.
 - A program that repeats a request made after the backup, with its `Idempotency-Key`, sends a second message: the key is not known any more.
+
+An upgrade is no restore: the label of an earlier one, left in `.env`, holds nothing again.
 
 Leave the variable as it is afterwards, or remove it once `heldEmailDatabases` is 0. **Removing it sooner lets everything leave**, and the log says so. Do not change it before the release either:
 Inlet takes that for a second restore, and what was accepted since the first becomes `unknown` too. The next restore needs another label.

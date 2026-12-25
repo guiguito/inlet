@@ -88973,7 +88973,7 @@
         "tags": [
           "Email issues and campaigns"
         ],
-        "description": "EM-672. Viewer or above. Newest first, without what is written of each. Those that are archived are listed apart.",
+        "description": "EM-672. Viewer or above. Newest first, with what each did and without what is written of it. Those that are archived are listed apart.",
         "parameters": [
           {
             "schema": {
@@ -89024,6 +89024,26 @@
             "in": "query",
             "name": "archived",
             "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+            },
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "description": "With `to`: those that began in these days, are to begin in them, or, of a draft, were made in them. In the timezone of the email database."
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+            },
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "description": "The last day, included."
           },
           {
             "schema": {
@@ -89724,6 +89744,66 @@
                           "updatedAt": {
                             "type": "string",
                             "format": "date-time"
+                          },
+                          "figures": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "recipients": {
+                                    "type": "integer",
+                                    "minimum": -9007199254740991,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "accepted": {
+                                    "type": "integer",
+                                    "minimum": -9007199254740991,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "delivered": {
+                                    "type": "integer",
+                                    "minimum": -9007199254740991,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "clicks": {
+                                    "anyOf": [
+                                      {
+                                        "type": "integer",
+                                        "minimum": -9007199254740991,
+                                        "maximum": 9007199254740991
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "Null: nobody counts them."
+                                  },
+                                  "unsubscribed": {
+                                    "type": "integer",
+                                    "minimum": -9007199254740991,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "goalReached": {
+                                    "type": "integer",
+                                    "minimum": -9007199254740991,
+                                    "maximum": 9007199254740991
+                                  }
+                                },
+                                "required": [
+                                  "recipients",
+                                  "accepted",
+                                  "delivered",
+                                  "clicks",
+                                  "unsubscribed",
+                                  "goalReached"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Over its whole life. Null until messages are made."
                           }
                         },
                         "required": [
@@ -89748,7 +89828,8 @@
                           "archivedAt",
                           "updatedBy",
                           "createdAt",
-                          "updatedAt"
+                          "updatedAt",
+                          "figures"
                         ],
                         "additionalProperties": false
                       }
@@ -137574,6 +137655,11 @@
                                     "minimum": -9007199254740991,
                                     "maximum": 9007199254740991
                                   },
+                                  "accepted": {
+                                    "type": "integer",
+                                    "minimum": -9007199254740991,
+                                    "maximum": 9007199254740991
+                                  },
                                   "delivered": {
                                     "type": "integer",
                                     "minimum": -9007199254740991,
@@ -137596,13 +137682,20 @@
                                     "type": "integer",
                                     "minimum": -9007199254740991,
                                     "maximum": 9007199254740991
+                                  },
+                                  "goalReached": {
+                                    "type": "integer",
+                                    "minimum": -9007199254740991,
+                                    "maximum": 9007199254740991
                                   }
                                 },
                                 "required": [
                                   "recipients",
+                                  "accepted",
                                   "delivered",
                                   "clicks",
-                                  "unsubscribed"
+                                  "unsubscribed",
+                                  "goalReached"
                                 ],
                                 "additionalProperties": false
                               },
@@ -137610,7 +137703,7 @@
                                 "type": "null"
                               }
                             ],
-                            "description": "Null until messages are made."
+                            "description": "Over its whole life. Null until messages are made."
                           }
                         },
                         "required": [
