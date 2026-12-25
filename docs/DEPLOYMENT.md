@@ -974,19 +974,36 @@ Do not start it while a backup of PostgreSQL runs: [Upgrading](#upgrading) says 
 
 #### Going back from it
 
-**Somebody you remove from a project while the previous version runs keeps their access to its support database**, if they had been given a role in that database itself, and the conversations assigned to them. The previous version does not know that role, and once the new
-version is back they can read and answer again. As soon as it is back, open Settings, Access of each support database (or `GET /v1/support-databases/{id}/members`) and remove them there too
-(`DELETE /v1/support-databases/{id}/members/{userId}`), which also gives their conversations back to the team.
+The previous version runs on the upgraded database, and everything it knows works, on what was collected since too. It does not know support. **Above all: somebody you remove from a project meanwhile keeps the role they were given in a support database itself**, and can read and answer again
+as soon as the new version is back. In this order:
 
-Start the previous version again. It runs on the upgraded database, and everything it knows works on what was collected since. Deploy the new version again when you like: replies that were on their way then leave, late, and snoozes end. Meanwhile
-the applications you shipped find no support. One that is started then keeps what is written and asks again every ten minutes; in one that was already running, a message is shown as failed, and the person sends it again.
+**1. Before, while the new version runs**
 
-Two more things the previous version does without support:
+- Note the erasures that wait for ClickHouse. The previous version finishes them without the conversations known by an installation alone, and then nothing says that they were asked for:
 
-- **Erasing a person** does not reach their conversations. Erase them again with the new version. An erasure that was waiting for ClickHouse when you went back is finished without the conversations known by an installation alone: erase that person again too.
-- **Deleting a project that has a support database** deletes its conversations, but leaves its images in the bucket and its Slack address in the database, for good. Wait for the new version.
+  ```sql
+  select kind, erased_id from analytics_pending_erasures where support_database_ids <> '{}';
+  ```
 
-Slack announcements about support that were waiting are dropped, and an invitation to a support database cannot be accepted until the new version is back.
+- Delete the projects you no longer want, if they have a support database. The previous version would leave its images in the bucket and its Slack address in the database, for good.
+
+**2. Go back**: start the previous version, as [described for Email](#going-back).
+
+**3. Meanwhile**
+
+- Remove nobody, erase nobody and delete no project that has a support database, or note whom and what for step 4.
+- The applications you shipped find no support. One that is started then keeps what is written and asks again every ten minutes; in one that was already running, a message is shown as failed, and the person sends it again.
+- Slack announcements about support that were waiting are dropped, and an invitation to a support database cannot be accepted.
+- If a key leaks, do the [steps for a leaked key](SUPPORT.md#who-should-hold-a-secret-key) as far as they go. The previous version can neither end the user tokens nor show who is in a support database.
+
+**4. When the new version is back**
+
+1. **Take away the access of whoever was removed meanwhile**: in Settings, Access of each support database of the project, or `DELETE /v1/support-databases/{id}/members/{userId}`. This gives their conversations back to the team too.
+2. If a key leaked meanwhile, do all the steps for a leaked key again, from the first.
+3. Erase again whoever was erased meanwhile, and those you noted before. In a support database, nothing of them was erased.
+4. If you did delete a project with a support database, revoke its webhook in Slack: its address is still in the database.
+
+Replies that were on their way leave now, late, and snoozes end. No other conversation, reply or setting of support is touched by the previous version.
 
 ### To the release with Email
 
