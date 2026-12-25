@@ -91,13 +91,13 @@ export const EMAIL_LIMITS_NOTE =
 
 /** SU-142: the same of a support database. */
 export const SUPPORT_LIMITS_NOTE =
-  'In a support database, whole conversations go, with their images, which leave the storage within minutes. A user token issued before stays valid for its time, 24 hours at most: whoever sends it is a new person with an empty list, and you can end the tokens of the project. It does not reach what other people wrote about the person in their own conversations, nor tags, saved replies and the notes of other blocks; nor messages already sent to Slack, past exports, or backups: after a restore, erase again.';
+  'In a support database, whole conversations go, with their images, which leave the storage within minutes. A user token issued before stays valid for its time, 24 hours at most: whoever sends it is a new person with an empty list, and you can end the tokens of the project. It does not reach what other people wrote about the person in their own conversations, nor tags, saved replies and what else the notes of other blocks say; nor messages already sent to Slack, past exports, or backups: after a restore, erase again.';
 
 /** SU-142: what is left of a block, which depends on what was asked for. */
 const BLOCK_NOTES: Record<ErasureKind, string> = {
   user: 'A block on the user ID still holds, as a keyed hash that names nobody, and so does one on a device that ends; one on a device that stays names that device. None keeps its note.',
-  address: 'A block on their user ID still holds and names it, and so does one on a device that stays; one on a device that ends is a keyed hash. None keeps its note. Erase the user ID too, and the block names nobody.',
-  installation: 'A block on their user ID still holds and names it, and so does one on a device that stays; one on a device that ends is a keyed hash. None keeps its note. Erase the user ID too, and the block names nobody.',
+  address: 'A block on a user ID that your backend gave with this address still holds and names it, without its note: erase that user ID too, and the block names nobody. One on a device that ends is a keyed hash, and one on a device that stays names that device, both without their note. The note of any other block goes when it holds this address.',
+  installation: 'A block on a user ID stays as it is; one on a device that ends is a keyed hash, and one on a device that stays names that device, both without their note. The note of any other block goes when it holds this installation ID.',
 };
 
 export type ErasureKind = 'installation' | 'user' | 'address';
@@ -311,7 +311,7 @@ export async function previewErasure(ctx: AppContext, principal: Principal, proj
       databases.push(reached ? { ...base, status: 'counted', counts: reached.counts } : { ...base, status: 'unreachable', counts: null });
     }
   }
-  // EM-145, SU-142: the other databases of the project know the person of an address by their user ID.
+  // EM-145, SU-142: the other databases of the project know the person of an address by their user ID. Only one that is surely theirs is offered.
   return { kind: subject.kind, id: subject.id, databases, userIds: subject.kind === 'address' ? [...userIds] : [], ...notesFor(subject, databases) };
 }
 

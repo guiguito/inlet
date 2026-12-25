@@ -8457,10 +8457,18 @@ percentile, of 40 calls for a view or a conversation, of 10 when narrowed, and t
   and submissions (AN-183), with the installations the same request resolved. One that gives another user ID is that one's and
   stays. They are counted apart. While the event store does not answer, the analytics worker takes them later, by
   `analytics_pending_erasures.support_database_ids`, and only those opened before the erasure: what came since is somebody new's.
-  It commits before it asks the event store anything else, since it holds the row that every opening needs.
-- **By an address or an installation, the user ID proven in the conversations is named, and not erased.** It is another
-  erasure, in every database. The preview offers it, the notes of the blocks on it go, since they may hold the address, and
-  so do the devices it claimed when it has no conversation left. The answer says that the block still names it.
+  One they signed in to meanwhile is among them, since its text is from before. It asks for the installations of every erasure
+  first, and commits before it asks the event store anything else, since it holds the row that every opening needs.
+- **By an address, a user ID is the same person's only when the backend gave both together** (`vouched`, on one participant).
+  The preview then offers it, since it is another erasure, in every database. The notes of the blocks on it go, with its unsent
+  images, and the devices it claimed when it has no conversation left. The answer says that the block still names it.
+- **Any other user ID in those conversations is named with a warning, and nothing of it is touched.** Somebody may have typed
+  the address of another before they signed in, and an installation may be shared (SU-035). Offering it would have had an Admin
+  erase all of Bob for a request of Ada.
+- **The note of any block goes when it holds the erased address or installation ID**, whoever is blocked: it is a text that holds
+  what was asked to be erased. The whole note, and not the address alone as in Email: what stands around it may tell who it
+  was. The block stays. An address is found as Email finds it, so `dada@example.com` is somebody else. A user ID is not
+  looked for in a text, since one may be `1`.
 - **A claimed device goes 30 days after the claim** (ruling R28), with the unused images. It held a user ID for ever.
 - **A block that was erased is `erased:` and a hash under the secret of the database**, without its note, which may name the
   person. Blocking somebody again finds it. Lifting it makes the database forget every remembered answer, since whose it was is

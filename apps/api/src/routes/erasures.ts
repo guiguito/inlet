@@ -37,7 +37,7 @@ const previewSchema = z.object({
       }),
     )
     .describe('Every database of the project you administer where the ID may be, crash first, then feedback, analytics, config, email and support, each by name. An installation ID is in no email database, and an address in email and support databases only.'),
-  userIds: z.array(z.string()).describe('EM-145, SU-142: for an address, the user IDs of its contacts, and those proven in the conversations it is in. The other databases of the project know the person by them: preview and erase each one too.'),
+  userIds: z.array(z.string()).describe('EM-145, SU-142: for an address, the user IDs of its contacts, and those your backend gave with it to a support database. One that somebody only typed the address beside is named in `note` and is not here. The other databases of the project know the person by them: preview and erase each one too.'),
   notice: z.string().describe('What the erasure matches: the identity fields only (AN-183), or the address (EM-145, SU-142).'),
   limits: z.string().describe('What erasure does not do or reach (AN-184, EM-146, SU-142).'),
 });

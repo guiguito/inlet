@@ -278,6 +278,7 @@ async function resolveDeferred(tx: Db, store: EventStore, databaseKey: number, r
   const [found] = await tx.select({ secret: analyticsDatabases.installationSecret }).from(analyticsDatabases).where(eq(analyticsDatabases.key, databaseKey));
   // A database deleted meanwhile: its removal deletes these rows too (AN-004).
   if (!found) return;
+  const resolved: { row: PendingRow; installationIds: string[] }[] = [];
   for (const row of rows) {
     if (row.resolved) continue;
     const installationIds = row.kind === 'user'
@@ -287,8 +288,10 @@ async function resolveDeferred(tx: Db, store: EventStore, databaseKey: number, r
     after.invalidate = true;
     for (const id of installationIds) after.evict.add(id);
     after.feed.installationIds.push(...installationIds);
-    if (installationIds.length > 0) await eraseLinkedRecords(tx, row, installationIds, after);
+    if (installationIds.length > 0) resolved.push({ row, installationIds });
   }
+  // Once the event store was asked for them all: this holds what people need to write to the team.
+  for (const { row, installationIds } of resolved) await eraseLinkedRecords(tx, row, installationIds, after);
 }
 
 /** The reports, submissions and conversations of installations resolved late, in the databases the erasure selected, added to its record. */

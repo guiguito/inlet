@@ -1495,7 +1495,8 @@ What it does:
   also wrote conversations without the ID, the preview gives their numbers, and they stay: delete by hand what is this
   person's. Conversations from before they signed in go too, when analytics knows the
   installation as theirs alone. Somebody you blocked stays blocked, and the note of the block goes. The block names nobody once
-  their user ID is erased: after erasing an address or an installation, erase the user ID the preview gives.
+  their user ID is erased. After an address, the panel offers the user ID your backend gave with it. When the preview says that
+  somebody signed in under another one, that may be somebody else, who typed the address: do not erase it for that alone.
 - **Each erasure is recorded** with who did it, when and what it deleted in each database, never
   the ID or the address itself.
 

@@ -2,6 +2,7 @@ import { and, eq, or, sql, type SQL } from 'drizzle-orm';
 import type { Db } from '../../db/index.js';
 import { supportAttachments, supportBlocks, supportParticipants, type SupportDatabaseRow } from '../../db/schema.js';
 import type { Principal } from '../access.js';
+import { namesSql } from '../email/erasure.js';
 import { readAddress } from '../email/suppressions.js';
 import type { ErasureSubject } from '../erasure.js';
 import { recordSupportActivity } from './activity.js';
@@ -48,12 +49,11 @@ function identityOf(subject: ErasureSubject): { theirs: SQL; proven: SQL } {
   }
 }
 
-/** Of one of the user's installations, and of nobody else's ID: a conversation that gives another user ID is that one's. */
+/** Of one of the user's installations, and of nobody else's ID: a conversation that gives another user ID is that one's. One they signed in to since `before` is still from before it. */
 function byInstallation({ id, installationIds = [], before }: SupportErasure): SQL {
   if (installationIds.length === 0) return sql`false`;
-  const another = before ? sql`true` : sql`o.user_id <> ${id}`;
   return sql`(${p.installationId} = any(${texts(installationIds)}) and ${before ? sql`${p.createdAt} <= ${before.toISOString()}` : sql`true`}
-    and not exists (select 1 from support_participants o where o.conversation_id = ${p.conversationId} and o.user_id is not null and ${another}))`;
+    and not exists (select 1 from support_participants o where o.conversation_id = ${p.conversationId} and o.user_id <> ${id}))`;
 }
 
 /**
@@ -73,8 +73,10 @@ export async function conversationsWith(db: Db, databaseId: string, subject: Sup
 
 type Traces = {
   conversations: { id: string; how: How }[];
-  /** Of an address or an installation: the proven user IDs of these conversations. They are the person's too, and are erased by themselves. */
+  /** Of an address: the user IDs that the backend gave with it, in a user token or in a request. They are the person's too, and are erased by themselves. */
   userIds: string[];
+  /** Of an address somebody typed, or an installation: who else signed in there. It may be anybody (SU-035): they are named, and nothing of theirs is touched. */
+  others: string[];
   /** Their devices, those they claimed by signing in included. One `stays` while another conversation, which does not carry what is erased, is read with it or by who claimed it. */
   devices: { id: string; stays: boolean }[];
 };
@@ -88,15 +90,25 @@ const stillRead = (databaseId: string, ids: SQL) => sql`(
 async function tracesOf(db: Db, databaseId: string, subject: SupportErasure): Promise<Traces> {
   const conversations = await conversationsWith(db, databaseId, subject);
   const ids = texts(conversations.map(({ id }) => id));
-  const userIds =
-    subject.kind === 'user' ? [] : (await db.execute<{ id: string }>(sql`select distinct user_id as id from support_participants where conversation_id = any(${ids}) and user_id_verified and user_id is not null order by 1`)).rows.map(({ id }) => id);
+  const { theirs, proven } = identityOf(subject);
+  const signedIn =
+    subject.kind === 'user'
+      ? []
+      : await db
+          .select({ id: sql<string>`${p.userId}`, given: subject.kind === 'address' ? sql<boolean>`bool_or(${theirs} and ${proven})` : sql<boolean>`false` })
+          .from(p)
+          .where(sql`${p.conversationId} = any(${ids}) and ${p.userIdVerified} and ${p.userId} is not null`)
+          .groupBy(p.userId)
+          .orderBy(p.userId);
+  const userIds = signedIn.flatMap(({ id, given }) => (given ? [id] : []));
+  const others = signedIn.flatMap(({ id, given }) => (given ? [] : [id]));
   const user = userOf(subject);
   const { rows: devices } = await db.execute<{ id: string; stays: boolean }>(sql`
     select d.id, ${stillRead(databaseId, ids)} as stays
       from support_devices d where d.support_database_id = ${databaseId}
        and (d.id in (select q.device_id from support_participants q where q.conversation_id = any(${ids})) or d.user_id = any(${texts(user === null ? userIds : [user])}))
      order by d.id`);
-  return { conversations, userIds, devices };
+  return { conversations, userIds, others, devices };
 }
 
 const ownersOf = (databaseId: string, subject: SupportErasure, userIds: Iterable<string>, deviceIds: Iterable<string>): Owner[] => {
@@ -104,9 +116,16 @@ const ownersOf = (databaseId: string, subject: SupportErasure, userIds: Iterable
   return [...(user === null ? [] : [user]), ...userIds].map((id) => userOwner(databaseId, id)).concat([...deviceIds].map((id) => deviceOwner(databaseId, id)));
 };
 const unsentOf = (databaseId: string, owners: Owner[]) => sql`${a.supportDatabaseId} = ${databaseId} and ${a.entryId} is null and ${a.ownerKey} = any(${texts(owners.map(authorKey))})`;
-const blocksOn = (databaseId: string, owners: Owner[]) => {
+/** The blocks on them, and those on anybody whose note holds the address or the installation ID that is erased: what a member wrote there would keep it. A user ID may be `1`, and is not looked for in a text. */
+const blocksOn = (databaseId: string, subject: SupportErasure, owners: Owner[]) => {
   const of = (kind: Owner['kind']) => sql`(${b.kind} = ${kind} and ${b.value} = any(${texts(owners.flatMap((owner) => (owner.kind === kind ? [owner.id] : [])))}))`;
-  return sql`${b.supportDatabaseId} = ${databaseId} and (${of('user')} or ${of('device')})`;
+  const noted =
+    subject.kind === 'address'
+      ? sql`(${b.note} is not null and ${namesSql(sql`${b.note}`, [readAddress(subject.id).key])})`
+      : subject.kind === 'installation'
+        ? sql`coalesce(position(${subject.id.replaceAll('-', '')} in lower(replace(${b.note}, '-', ''))) > 0, false)`
+        : sql`false`;
+  return sql`${b.supportDatabaseId} = ${databaseId} and (${of('user')} or ${of('device')} or ${noted})`;
 };
 
 /** Apart, of a user ID: those that say it without a proof, which somebody else may have written, and those known by an installation alone. */
@@ -119,11 +138,11 @@ const NAMED = 20;
 const few = (values: readonly (string | number)[]) => `${values.slice(0, NAMED).join(', ')}${values.length > NAMED ? ` and ${values.length - NAMED} more` : ''}`;
 
 export async function countForErasure(db: Db, databaseId: string, subject: SupportErasure): Promise<{ counts: Record<string, number>; note: string | null; userIds: string[] }> {
-  const { conversations, userIds, devices } = await tracesOf(db, databaseId, subject);
+  const { conversations, userIds, others: signedIn, devices } = await tracesOf(db, databaseId, subject);
   const ids = texts(conversations.map(({ id }) => id));
   const owners = ownersOf(databaseId, subject, userIds, devices.map(({ id }) => id));
   const images = await db.$count(a, sql`${a.entryId} in (select id from support_entries where conversation_id = any(${ids})) or (${unsentOf(databaseId, owners)})`);
-  const blocks = await db.$count(b, blocksOn(databaseId, owners));
+  const blocks = await db.$count(b, blocksOn(databaseId, subject, owners));
   const counts = countsOf(subject, conversations, { images, devices: devices.filter(({ stays }) => !stays).length, blocks });
 
   const { rows: others } = await db.execute<{ number: number }>(sql`
@@ -131,8 +150,9 @@ export async function countForErasure(db: Db, databaseId: string, subject: Suppo
      where o.support_database_id = ${databaseId} and o.device_id = any(${texts(devices.map(({ id }) => id))}) and o.conversation_id <> all(${ids}) order by c.number`);
   const notes = [
     ...(counts.claimedConversations ? ['A conversation that only claims this user ID goes too, and somebody else may have written it.'] : []),
-    // Of an address, the answer has them in `userIds`.
-    ...(subject.kind === 'installation' && userIds.length > 0 ? [`Whoever wrote these conversations signed in as ${few(userIds)}. Erase that user ID too.`] : []),
+    ...(signedIn.length > 0
+      ? [`Somebody in these conversations signed in as ${few(signedIn)}. It may be somebody else: ${subject.kind === 'address' ? 'they typed this address, and nothing proves that it is theirs' : 'an installation can be shared, and nothing proves whose it is'}. Do not erase that user ID on this basis alone.`]
+      : []),
     ...(others.length > 0 ? [`The same device also wrote conversation${others.length === 1 ? '' : 's'} ${few(others.map(({ number }) => number))}, which do${others.length === 1 ? 'es' : ''} not carry it and stay${others.length === 1 ? 's' : ''}. Delete by hand what is this person’s.`] : []),
   ];
   return { counts, note: notes.length > 0 ? notes.join(' ') : null, userIds };
@@ -192,9 +212,9 @@ export async function eraseFromSupport(tx: Db, database: SupportDatabaseRow, sub
     delete from support_devices where id in (select d.id from support_devices d where d.id = any(${texts([...devices])}) and not ${stillRead(databaseId, texts([]))} for update skip locked) returning id`);
 
   // The block holds. Its note goes, since it may name them, and what was erased is known only to who names it again. A user ID
-  // that was not asked for, and a device that stays, are still in the block.
+  // that was not asked for, and a device that stays, are still in the block. A note about somebody else goes when it holds what is erased.
   const gone = new Set(ended.map(({ id }) => id));
-  const blocks = await tx.select({ id: b.id, kind: b.kind, value: b.value }).from(b).where(blocksOn(databaseId, theirs));
+  const blocks = await tx.select({ id: b.id, kind: b.kind, value: b.value }).from(b).where(blocksOn(databaseId, subject, theirs));
   for (const { id, kind, value } of blocks) {
     const erased = kind === 'device' ? gone.has(value) : value === userOf(subject);
     await tx.update(b).set({ note: null, ...(erased && { value: erasedBlockValue(database.secret, value) }) }).where(eq(b.id, id));
