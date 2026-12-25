@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2Icon, ExternalLinkIcon, SendIcon, TriangleAlertIcon } from 'lucide-react';
 import { toast } from 'sonner';
-import { EMAIL_NOTIFICATION_KINDS, NOTIFICATION_LIMITS, type EmailNotificationKind, type SlackContentLevel } from '@inlet/shared';
+import { EMAIL_NOTIFICATION_KINDS, NOTIFICATION_LIMITS, SUPPORT_NOTIFICATION_KINDS, type EmailNotificationKind, type SlackContentLevel, type SupportNotificationKind } from '@inlet/shared';
 import {
   api,
   ApiError,
@@ -46,6 +46,20 @@ const CONTENT_CHOICES: { value: SlackContentLevel; label: string; note: string }
     value: 'answers_with_email',
     label: 'Include the answers and the email address',
     note: 'Also sends an address a respondent gave you, which identifies them to everyone in the channel.',
+  },
+];
+
+/** Customer Support SU-131: two levels only, and the address of who wrote in neither. */
+const SUPPORT_CONTENT_CHOICES: typeof CONTENT_CHOICES = [
+  {
+    value: 'link_only',
+    label: 'Just a heads-up and a link',
+    note: 'The number of the conversation, where it comes from and its tags. Never who wrote, nor what.',
+  },
+  {
+    value: 'answers',
+    label: 'Include what people write',
+    note: 'The first 300 characters of the message appear in Slack. The name and the address of its author do not, unless they wrote them there.',
   },
 ];
 
@@ -140,6 +154,7 @@ export function NotifyPanel({
   if (notifications.isLoading || !draft) return <Skeleton className="h-96" />;
 
   const saved = notifications.data as SlackNotifications;
+  const isSupport = saved.supportKinds !== undefined;
   const set = <K extends keyof SlackNotifications>(key: K, value: SlackNotifications[K]) =>
     setDraft((current) => (current ? { ...current, [key]: value } : current));
 
@@ -234,7 +249,7 @@ export function NotifyPanel({
               checked={draft.enabled}
               disabled={!saved.webhookConfigured || save.isPending}
               onCheckedChange={(next) => save.mutate({ enabled: next })}
-              aria-label={hideContentLevel ? 'Notify Slack' : 'Notify Slack when a response arrives'}
+              aria-label={hideContentLevel || isSupport ? 'Notify Slack' : 'Notify Slack when a response arrives'}
             />
             <span className="space-y-0.5">
               <span className="block text-sm font-medium">
@@ -244,7 +259,9 @@ export function NotifyPanel({
                 {saved.webhookConfigured
                   ? saved.emailKinds
                     ? 'Each problem chosen below posts a message, and another when it is over.'
-                    : 'Every new response posts a message, however it was collected.'
+                    : isSupport
+                      ? 'What is chosen below posts a message.'
+                      : 'Every new response posts a message, however it was collected.'
                   : 'Save a webhook URL first.'}
               </span>
             </span>
@@ -257,7 +274,7 @@ export function NotifyPanel({
         <CardHeader>
           <CardTitle>What Slack sees</CardTitle>
           <CardDescription>
-            A Slack channel is usually readable by more people, for longer, than a feedback
+            A Slack channel is usually readable by more people, for longer, than a {isSupport ? 'support' : 'feedback'}{' '}
             database is.
           </CardDescription>
         </CardHeader>
@@ -266,7 +283,7 @@ export function NotifyPanel({
             value={draft.contentLevel}
             onValueChange={(next) => set('contentLevel', next as SlackContentLevel)}
           >
-            {CONTENT_CHOICES.map((choice) => (
+            {(isSupport ? SUPPORT_CONTENT_CHOICES : CONTENT_CHOICES).map((choice) => (
               <label key={choice.value} className="flex items-start gap-3">
                 <RadioGroupItem value={choice.value} id={`content-${choice.value}`} />
                 <span className="space-y-0.5">
@@ -278,7 +295,7 @@ export function NotifyPanel({
           </RadioGroup>
 
           <p className="rounded-md border border-warning/50 bg-warning/8 p-3 text-xs text-muted-foreground">
-            Slack keeps its own copy. Deleting a response in Inlet does not remove a message
+            Slack keeps its own copy. Deleting a {isSupport ? 'conversation, or erasing a person,' : 'response'} in Inlet does not remove a message
             already delivered to your channel.
           </p>
         </CardContent>
@@ -296,21 +313,21 @@ export function NotifyPanel({
           </CardHeader>
           <CardContent className="space-y-4">
             {EMAIL_NOTIFICATION_KINDS.map((kind) => (
-              <div key={kind} className="flex items-start gap-3">
-                <Switch
-                  id={kind}
-                  checked={saved.emailKinds![kind]}
-                  disabled={save.isPending}
-                  aria-describedby={`${kind}-hint`}
-                  onCheckedChange={(on) => save.mutate({ emailKinds: { [kind]: on } })}
-                />
-                <div className="space-y-0.5">
-                  <Label htmlFor={kind}>{EMAIL_KINDS[kind].label}</Label>
-                  <p id={`${kind}-hint`} className="text-[13px] text-muted-foreground">
-                    {EMAIL_KINDS[kind].note}
-                  </p>
-                </div>
-              </div>
+              <KindSwitch key={kind} kind={kind} {...EMAIL_KINDS[kind]} checked={saved.emailKinds![kind]} disabled={save.isPending} onChange={(on) => save.mutate({ emailKinds: { [kind]: on } })} />
+            ))}
+          </CardContent>
+        </Card>
+      ) : null}
+
+      {saved.supportKinds ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>What is announced</CardTitle>
+            <CardDescription>What needs somebody of the team, and never a note. What is in Filtered is announced once, when conversations begin to be held there.</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {SUPPORT_NOTIFICATION_KINDS.map((kind) => (
+              <KindSwitch key={kind} kind={kind} {...SUPPORT_KINDS[kind]} checked={saved.supportKinds![kind]} disabled={save.isPending} onChange={(on) => save.mutate({ supportKinds: { [kind]: on } })} />
             ))}
           </CardContent>
         </Card>
@@ -327,7 +344,7 @@ export function NotifyPanel({
             <Input
               id="slack-title"
               maxLength={NOTIFICATION_LIMITS.messageTitleMaxLength}
-              placeholder={saved.emailKinds ? 'Mail connection, or what the message is about' : 'New response in this feedback database'}
+              placeholder={saved.emailKinds ? 'Mail connection, or what the message is about' : isSupport ? 'New conversation, or what the message is about' : 'New response in this feedback database'}
               value={draft.messageTitle ?? ''}
               onChange={(event) =>
                 set('messageTitle', event.target.value === '' ? null : event.target.value)
@@ -336,7 +353,7 @@ export function NotifyPanel({
             <p className="text-xs text-muted-foreground">
               Slack mention syntax works here, so <code>&lt;!here&gt;</code> notifies the
               channel.
-              {saved.emailKinds ? '' : ' Answers a respondent typed are always escaped and can never mention anyone.'}
+              {saved.emailKinds ? '' : ` ${isSupport ? 'What people write is' : 'Answers a respondent typed are'} always escaped and can never mention anyone.`}
             </p>
           </div>
 
@@ -353,7 +370,7 @@ export function NotifyPanel({
                 <Label htmlFor="slack-channel">Channel</Label>
                 <Input
                   id="slack-channel"
-                  placeholder="#feedback"
+                  placeholder={isSupport ? '#support' : '#feedback'}
                   value={draft.channel ?? ''}
                   onChange={(event) =>
                     set('channel', event.target.value === '' ? null : event.target.value)
@@ -405,6 +422,30 @@ export function NotifyPanel({
     </div>
   );
 }
+
+function KindSwitch({ kind, label, note, checked, disabled, onChange }: { kind: string; label: string; note: string; checked: boolean; disabled: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <div className="flex items-start gap-3">
+      <Switch id={kind} checked={checked} disabled={disabled} aria-describedby={`${kind}-hint`} onCheckedChange={onChange} />
+      <div className="space-y-0.5">
+        <Label htmlFor={kind}>{label}</Label>
+        <p id={`${kind}-hint`} className="text-[13px] text-muted-foreground">
+          {note}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+/** Customer Support SU-130, SU-132. */
+const SUPPORT_KINDS: Record<SupportNotificationKind, { label: string; note: string }> = {
+  support_conversation_opened: { label: 'A new conversation', note: 'Somebody wrote for the first time, or again after an earlier conversation was closed.' },
+  support_person_replied: { label: 'A new message', note: 'In a conversation that was waiting for the person, or solved. Several within two minutes make one announcement.' },
+  support_assigned: { label: 'A conversation is assigned', note: 'To somebody else than whoever assigns it.' },
+  support_unassigned: { label: 'Conversations lose their assignee', note: 'Because a member left, or may no longer reply.' },
+  support_proposals_waiting: { label: 'Proposed replies wait', note: 'A key, or a member, wrote a reply for the team to send. At most once an hour.' },
+  support_held: { label: 'Conversations are held', note: 'Too many were opened at once without a user token, and wait in Filtered. Announced once.' },
+};
 
 /** EM-121, EM-123: each is switched by itself. */
 const EMAIL_KINDS: Record<EmailNotificationKind, { label: string; note: string }> = {

@@ -1,6 +1,6 @@
 ---
 name: Inlet
-description: One ink, five channels. The management interface of a self-hosted place your apps report to.
+description: One ink, six channels. The management interface of a self-hosted place your apps report to.
 colors:
   rail: "oklch(0.966 0.005 215)"
   background: "oklch(0.992 0.002 215)"
@@ -14,6 +14,7 @@ colors:
   analytics-blue: "oklch(0.52 0.17 256)"
   config-violet: "oklch(0.53 0.18 300)"
   email-magenta: "oklch(0.49 0.18 340)"
+  support-moss: "oklch(0.37 0.09 130)"
   destructive: "oklch(0.53 0.2 25)"
 typography:
   headline:
@@ -70,8 +71,8 @@ behind them are `docs/prd/foundations.md`, sections 20.4 and 20.5.
 
 ## Overview
 
-**One ink, five channels.** The frame is quiet: sea-grey neutrals, ink type, ink buttons. Colour is
-spent on one question, which of the five kinds of evidence is on screen, and answers it the same way
+**One ink, six channels.** The frame is quiet: sea-grey neutrals, ink type, ink buttons. Colour is
+spent on one question, which of the six kinds of evidence is on screen, and answers it the same way
 on every page.
 
 ## Colors
@@ -84,10 +85,12 @@ on every page.
 - `--series-1` to `--series-10` are for charts with two or more series, in that order. One series
   uses the accent.
 
-- The five hues are set apart by eye, not by hue alone: under a colour-vision deficiency some pairs
+- The six hues are set apart by eye, not by hue alone: under a colour-vision deficiency some pairs
   meet (violet and blue, magenta and teal), which is why the next rule holds everywhere. Email's
   magenta reads at 6.8:1 on the page and 6.9:1 on a card in the light theme, 7.1:1 and 6.6:1 in the
-  dark one. A sixth hue has no free place left; a sixth type needs another idea.
+  dark one. Support's moss green had no free place among the hues, so its lightness sets it apart: darker
+  than the others in the light theme (10:1 on a card), paler in the dark one (11:1). It is not the green of
+  success, and never stands for it.
 
 **The Never Alone Rule.** A hue always has an icon and a word beside it.
 

@@ -110,7 +110,7 @@ Recorded in `docs/DECISIONS.md` section 38 by the task that carries them out. An
 | 16 | MCP | 11, 12, 13, 15 | Built |
 | 17 | SDK: the core | 6, 7 | Built |
 | 18 | SDK: the runtimes | 17 | Built |
-| 19 | Interface: database, Settings, Channels | 2, 3, 12, 18 | |
+| 19 | Interface: database, Settings, Channels | 2, 3, 12, 18 | Built |
 | 20 | Interface: the inbox | 11, 12, 13, 19 | |
 | 21 | Verification of stage A | all | |
 | **B** | **Context and links** | A | |
@@ -826,9 +826,9 @@ Read `apps/web/DESIGN.md` first. The pattern is `pages/config-database.tsx`.
 **Interfaces:**
 - Produces: `SupportDatabasePage`; `supportSnippets({ baseUrl, publishableKey, databaseId, signIn: boolean }): { runtime: string; code: string; note?: string }[]`; groups Inbox, Channels, Settings (Reports comes with stage D); `apiSupport…` functions in `api.ts` named after the routes.
 
-- [ ] **Step 1: Write the failing tests:** an Admin creates a support database from the project page, sees Channels with "Do your users sign in?", and choosing Yes shows the backend route and `getUserToken`; settings save and a Viewer sees them read-only; key replies are off, and switching them on asks for a name and says what an agent reads here; the page passes the contrast, 390-pixel and keyboard checks of `navigation.spec.ts` in both themes; every snippet type-checks against the built SDK (as `config-snippets.test.ts` does).
-- [ ] **Step 2: Run** `npm run test:e2e -- support navigation`. Expected: FAIL. **Step 3: Implement.** **Step 4: Run them.** Expected: PASS.
-- [ ] **Step 5: Commit** `Support databases in the interface`.
+- [x] **Step 1: Write the failing tests:** an Admin creates a support database from the project page, sees Channels with "Do your users sign in?", and choosing Yes shows the backend route and `getUserToken`; settings save and a Viewer sees them read-only; key replies are off, and switching them on asks for a name and says what an agent reads here; the page passes the contrast, 390-pixel and keyboard checks of `navigation.spec.ts` in both themes; every snippet type-checks against the built SDK (as `config-snippets.test.ts` does).
+- [x] **Step 2: Run** `npm run test:e2e -- support navigation`. Expected: FAIL. **Step 3: Implement.** **Step 4: Run them.** Expected: PASS.
+- [x] **Step 5: Commit** `Support databases in the interface`.
 
 ### Task 20: Interface: the inbox
 
@@ -982,3 +982,10 @@ What later stages stand on. Each task adds what it leaves: modules, functions, t
 - Another type listed only where it is used is a `ListingGate` in `app.ts`. Release 11 adds prompts of Email: those with `email` or `newsletter` in their name follow its gate, others need it to know them.
 - For Task 21: `docs/MCP.md` has the support tools; `docs/API.md` lacks `POST …/export`.
 - `details` of `conversation_changed` has `before`: not null when more was written than the 50 entries it holds. The interface shows it, and reads them before it sends (Task 20).
+- **The interface (Task 19, DECISIONS 38.19).** `components/support/inbox.tsx` is a reading minimum for Task 20 to replace. It keeps what the addresses of Slack and the tests stand on: `view`, `conversation` (an ID or a number), "Nothing waits for you.", the empty
+  inbox that leads to Channels, and `ExportMenu` (whole inbox, one person), which has no filter yet: `api.supportExportHref` takes the view.
+- `ReplyMarkdown` shows a reply or a note, and marks the gaps of a saved reply. `support/parts.tsx` has the words of states and views, `TagDot`, `canEdit`, `useCursors`. `useAct`, `useEdits`, `Field`, `Pager`, `usePlace` and `ViewHeader` are `email/parts.tsx`'s, imported as they are.
+- `SupportConversationRow`, `SupportConversation` and `SupportEntry` of `api.ts` type only what is shown so far: Task 20 adds the rest of `conversationRowSchema` and `conversationViewSchema`.
+- What `conversation_changed` holds is in `error.holds`, not in `error.details`.
+- Whatever changes how many wait invalidates `['support-waiting', databaseId]`; a block, `['support-blocks', databaseId]`; a tag, `['support-tags', databaseId]`.
+- Settings, Blocked says "You block somebody from one of their conversations", which Task 20 makes true.

@@ -8626,3 +8626,16 @@ percentile, of 40 calls for a view or a conversation, of 10 when narrowed, and t
 - **Who is there is asked again after each wait** in the client, also where the function that waited had asked: between its return and its caller somebody else may sign in, and saw the list of the one before.
 - **The browser entry is 15.9 KB, under a limit of 16** (ruling R34, after the 15 of R31). 12 is out of reach without losing a function: by share of the minified code, the client is about 11.3 KB, the shared
   identity with its SHA-256 and UUIDs about 2.6, the context and the health probe about 0.8, and the storage, locks and channel about 1.1.
+
+### 38.19 The interface: a support database, its settings, Channels
+
+- **Moss green is told from the other five by its lightness**, `oklch(0.37 0.09 130)` in the light theme and `oklch(0.86 0.1 134)` in the dark one. No hue was free: at the lightness of the others it meets coral for people
+  who do not see red and ochre for those who do not see green. As it is, the nearest of the five is 6.3 away (Oklab, times 100) under simulated protanopia and 16 under deuteranopia in the light theme, 10 and 7 in the dark one; the closest pair there was
+  before is at 2.1. Text in it reads at 8.7:1 or better in both themes, on each surface.
+- **How many conversations wait is read from the inbox**, one request for each support database that is named, on the project page and in the open switcher. A field in the list of databases would have put a count under
+  every page, whose sidebar reads that list. It is the count of the view To answer, so a snoozed conversation is not in it, unlike in what a deletion announces.
+- **Channels asks its question each time**, starting from Yes where user tokens are required and from No elsewhere: nothing is stored. A database that requires them says that the code for No would be refused.
+- **The backend's route is apart from the snippets of the runtimes** (`userTokenRoute`), since it is one more thing to do and not another runtime. It names the project's ID, and takes the secret key from the environment.
+- **The export of one person is a file made in the page**: the request has a body, because an address must not be in an address bar.
+- **The preview of a saved reply shows two people**, one who gave their name and one who gave nothing, with the function that fills it in the inbox.
+- **`ApiError.details` stays a list**, and what a refusal holds as an object, as `conversation_changed` does, is in `ApiError.holds`: nobody who reads a list meets an object.

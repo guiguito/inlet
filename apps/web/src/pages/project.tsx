@@ -18,6 +18,7 @@ import { ConfirmDialog } from '@/components/confirm-dialog';
 import { CopyField } from '@/components/copy-field';
 import { EmptyState } from '@/components/empty-state';
 import { ErasePanel } from '@/components/erase-panel';
+import { SupportWaiting } from '@/components/support/waiting';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -97,17 +98,21 @@ export function ProjectPage({ user }: { user: CurrentUser }) {
             </TabsList>
 
             <TabsContent value="databases">
-              {/* FD-001, FD-003: the five types side by side, each under its own heading. */}
+              {/* FD-001, FD-003: the six types side by side, each under its own heading. */}
               <div className="grid items-start gap-5 min-[88rem]:grid-cols-2">
                 <FeedbackDatabases projectId={projectId} />
                 <CrashDatabases projectId={projectId} />
                 <AnalyticsDatabases projectId={projectId} />
                 <ConfigDatabases projectId={projectId} />
                 <EmailDatabases projectId={projectId} />
+                <SupportDatabases projectId={projectId} />
               </div>
             </TabsContent>
             <TabsContent value="keys">
-              <CredentialsTab projectId={projectId} />
+              <div className="space-y-4">
+                <CredentialsTab projectId={projectId} />
+                {project.data.role === 'admin' ? <UserTokensCard projectId={projectId} /> : null}
+              </div>
             </TabsContent>
             <TabsContent value="access">
               <AccessPanel
@@ -351,6 +356,84 @@ function EmailDatabases({ projectId }: { projectId: string }) {
         opens={(id) => `/email-databases/${id}`}
       />
     </DatabaseSection>
+  );
+}
+
+/** Customer Support 8.1: the project's support databases, with how many conversations wait for the team. */
+function SupportDatabases({ projectId }: { projectId: string }) {
+  const [creating, setCreating] = useState(false);
+  const databases = useQuery({ queryKey: ['support-databases', projectId], queryFn: () => api.listSupportDatabases(projectId) });
+  return (
+    <DatabaseSection
+      module="support"
+      heading="Support databases"
+      description="Each one is an inbox: people write to your team from inside your application, and read the answers there."
+      empty="No support databases yet."
+      createLabel="New support database"
+      onCreate={() => setCreating(true)}
+      query={databases}
+      columns={[{ label: 'Waiting for your team', numeric: true, cell: (database) => <SupportWaiting databaseId={database.id} /> }]}
+    >
+      <CreateNamedDialog
+        open={creating}
+        onOpenChange={setCreating}
+        id="support-database-name"
+        title="New support database"
+        description="One per product or team. People see this name until you choose another. It needs no mail provider: Channels has the code for your application."
+        placeholder="Mobile app support"
+        failure="The support database could not be created."
+        create={(name) => api.createSupportDatabase(projectId, name)}
+        invalidate={[['support-databases', projectId]]}
+        opens={(id) => `/support-databases/${id}?tab=channels`}
+      />
+    </DatabaseSection>
+  );
+}
+
+/** Foundations FD-036: a project Admin ends every token at once. */
+function UserTokensCard({ projectId }: { projectId: string }) {
+  const [ending, setEnding] = useState(false);
+  const end = useMutation({
+    mutationFn: () => api.revokeUserTokens(projectId),
+    onSuccess: () => {
+      setEnding(false);
+      toast.success('Every user token has ended.');
+    },
+    onError: (error) => toast.error(error instanceof ApiError ? error.message : 'The tokens could not be ended.'),
+  });
+  return (
+    <div className="settings">
+      <Card>
+        <CardHeader>
+          <CardTitle>User tokens</CardTitle>
+          <CardDescription>
+            Your backend obtains one with a secret key, to prove to Inlet who is signed in to your application. Each ends by itself, within a day at most. Revoking the key does not end those it obtained.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <Button variant="destructive-outline" onClick={() => setEnding(true)}>
+            <XCircleIcon />
+            End all tokens
+          </Button>
+          <ConfirmDialog
+            open={ending}
+            onOpenChange={setEnding}
+            title="End all user tokens?"
+            confirmLabel="End all tokens"
+            pendingLabel="Ending"
+            pending={end.isPending}
+            onConfirm={() => end.mutate()}
+            description={
+              <>
+                <p>Every token given so far, in every application of this project, stops working at once.</p>
+                <p>No conversation is lost. Applications ask your backend for a new token, and people who are signed in go on where they were.</p>
+                <p>If a secret key has leaked, revoke it first: whoever holds it can obtain new tokens.</p>
+              </>
+            }
+          />
+        </CardContent>
+      </Card>
+    </div>
   );
 }
 
@@ -841,7 +924,7 @@ function CreateCredentialDialog({
               </Select>
               <p className="text-xs text-muted-foreground">
                 {type === 'publishable'
-                  ? 'Safe to embed in a browser or mobile app. Limited to the client flows: feedback, crash reports, analytics events and fetching a published config.'
+                  ? 'Safe to embed in a browser or mobile app. Limited to the client flows: feedback, crash reports, analytics events, fetching a published config and writing to support.'
                   : 'Full Admin authority over this project. Shown once.'}
               </p>
             </div>
@@ -951,7 +1034,7 @@ function SettingsTab({ projectId, name }: { projectId: string; name: string }) {
           <CardTitle>Delete this project</CardTitle>
           <CardDescription>
             This removes every database it contains, with its responses, crash reports, events,
-            config versions, contacts and messages, and every API key. It cannot be undone.
+            config versions, contacts, messages and support conversations, and every API key. It cannot be undone.
           </CardDescription>
         </CardHeader>
         <CardContent>

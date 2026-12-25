@@ -1,0 +1,144 @@
+import { lazy, useEffect, type ComponentType } from 'react';
+import { Link, useParams, useSearchParams } from 'react-router';
+import { useQuery } from '@tanstack/react-query';
+import { api, ApiError, type CurrentUser } from '@/lib/api';
+import { AccessPanel } from '@/components/access-panel';
+import { AppShell, BLEED, PageHeader } from '@/components/app-shell';
+import { DatabaseSwitcher } from '@/components/database-switcher';
+import { EmptyState } from '@/components/empty-state';
+import { NotifyPanel } from '@/components/notify-panel';
+import { LazyPanel, SETTINGS_LAYOUT } from '@/components/page-parts';
+import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import type { SupportPanelProps } from '@/components/support/parts';
+
+// Each is loaded when it is shown, as the groups of an email database are.
+const InboxPanel = lazy(() => import('@/components/support/inbox'));
+const ChannelsPanel = lazy(() => import('@/components/support/channels'));
+const SETTINGS: Record<string, ComponentType<SupportPanelProps>> = {
+  general: lazy(() => import('@/components/support/settings-general')),
+  replies: lazy(() => import('@/components/support/settings-replies')),
+  keys: lazy(() => import('@/components/support/settings-keys')),
+  blocked: lazy(() => import('@/components/support/settings-blocked')),
+  activity: lazy(() => import('@/components/support/activity')),
+};
+
+/** One support database (Customer Support 8.1). The first entry is where the page opens; Reports comes with its stage. */
+const TABS = [
+  { value: 'inbox', label: 'Inbox' },
+  { value: 'channels', label: 'Channels' },
+  { value: 'settings', label: 'Settings' },
+] as const;
+const PANELS = [
+  { value: 'general', label: 'General' },
+  { value: 'replies', label: 'Replies' },
+  { value: 'keys', label: 'Keys and agents' },
+  { value: 'blocked', label: 'Blocked' },
+  { value: 'notifications', label: 'Notifications' },
+  { value: 'access', label: 'Access' },
+  { value: 'activity', label: 'Activity' },
+] as const;
+
+export function SupportDatabasePage({ user }: { user: CurrentUser }) {
+  const { databaseId = '' } = useParams();
+  const [params, setParams] = useSearchParams();
+  const tab = TABS.find(({ value }) => value === params.get('tab'))?.value ?? 'inbox';
+  const panel = PANELS.find(({ value }) => value === params.get('panel'))?.value ?? 'general';
+  const show = (nextTab: string, nextPanel?: string) => setParams({ tab: nextTab, ...(nextPanel ? { panel: nextPanel } : {}) });
+  // The caller's effective role decides which controls are offered; the API enforces it either way.
+  const members = useQuery({ queryKey: ['members', 'supportDatabase', databaseId], queryFn: () => api.listDatabaseMembers(databaseId) });
+  const role = members.data?.find((member) => member.userId === user.id)?.effectiveRole;
+
+  const database = useQuery({ queryKey: ['support-database', databaseId], queryFn: () => api.getSupportDatabase(databaseId) });
+  const project = useQuery({ queryKey: ['project', database.data?.projectId], queryFn: () => api.getProject(database.data!.projectId), enabled: Boolean(database.data) });
+
+  // On a phone the panels do not fit in their row: the one that is open is brought into view, whatever link led to it.
+  useEffect(() => {
+    // Braces: recent browsers answer a promise, which React would take for a clean-up.
+    void document.querySelector('main [role="tabpanel"] [role="tab"][aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'center' });
+  }, [tab, panel, Boolean(database.data)]);
+
+  /** Until the role is known, an Admin would read that only an Admin may do this. */
+  const withRole = (Panel: ComponentType<SupportPanelProps>) =>
+    members.isLoading ? (
+      <Skeleton className="h-64" />
+    ) : (
+      <LazyPanel>
+        {members.error ? (
+          <div role="alert" className="mb-4 flex flex-wrap items-center gap-3 rounded-md border border-destructive/40 px-3 py-2 text-sm">
+            <span className="min-w-0 flex-1">Your role here could not be read, so nothing can be changed.</span>
+            <Button variant="outline" size="sm" onClick={() => void members.refetch()}>
+              Try again
+            </Button>
+          </div>
+        ) : null}
+        <Panel database={database.data!} role={role} members={members.data ?? []} />
+      </LazyPanel>
+    );
+
+  return (
+    <AppShell
+      user={user}
+      module="support"
+      projectId={database.data?.projectId}
+      crumbs={[{ label: 'Projects', to: '/' }, { label: database.data?.name ?? 'Support database' }]}
+      {...(database.data
+        ? { context: <DatabaseSwitcher projectId={database.data.projectId} projectName={project.data?.name ?? 'Project'} databaseId={databaseId} databaseName={database.data.name} /> }
+        : {})}
+    >
+      {database.isLoading ? (
+        <Skeleton className="h-64" />
+      ) : database.error && !database.data ? (
+        // Read once, it stays: a second read that fails must not take the page away with what somebody is typing in it.
+        <EmptyState
+          title="This support database could not be loaded"
+          description={database.error instanceof ApiError ? database.error.message : 'Try reloading the page.'}
+          action={
+            <Button variant="outline" asChild>
+              <Link to="/">Back to projects</Link>
+            </Button>
+          }
+        />
+      ) : database.data ? (
+        <>
+          <PageHeader module="support" title={database.data.name} className="mb-3" meta={<span className="font-mono text-xs">{database.data.id}</span>} />
+          <Tabs value={tab} onValueChange={(next) => show(next)}>
+            <TabsList look="line" className={BLEED}>
+              {TABS.map(({ value, label }) => (
+                // The tab one is in leads back to its list from the conversation that is open.
+                <TabsTrigger key={value} value={value} onClick={() => value === tab && params.has('conversation') && show(value)}>
+                  {label}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+            <TabsContent value="inbox">{withRole(InboxPanel)}</TabsContent>
+            <TabsContent value="channels">{withRole(ChannelsPanel)}</TabsContent>
+            <TabsContent value="settings">
+              <Tabs orientation="vertical" className={SETTINGS_LAYOUT} value={panel} onValueChange={(next) => show('settings', next)}>
+                <TabsList look="side">
+                  {PANELS.map(({ value, label }) => (
+                    <TabsTrigger key={value} value={value} onClick={() => value === panel && params.has('open') && show('settings', value)}>
+                      {label}
+                    </TabsTrigger>
+                  ))}
+                </TabsList>
+                {Object.entries(SETTINGS).map(([value, Panel]) => (
+                  <TabsContent key={value} value={value} className="mt-0">
+                    {withRole(Panel)}
+                  </TabsContent>
+                ))}
+                <TabsContent value="notifications" className="mt-0">
+                  <NotifyPanel databaseId={databaseId} />
+                </TabsContent>
+                <TabsContent value="access" className="mt-0">
+                  <AccessPanel scope={{ kind: 'supportDatabase', databaseId, name: database.data.name }} currentUserId={user.id} />
+                </TabsContent>
+              </Tabs>
+            </TabsContent>
+          </Tabs>
+        </>
+      ) : null}
+    </AppShell>
+  );
+}

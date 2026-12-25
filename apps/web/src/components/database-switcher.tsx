@@ -10,6 +10,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { SupportWaiting } from '@/components/support/waiting';
 import { MODULES, useProjectDatabases } from '@/lib/modules';
 
 /**
@@ -56,6 +57,7 @@ export function DatabaseSwitcher({
                   <Link to={MODULES[module].href(sibling.id)}>
                     <Icon className={text} />
                     <span className="min-w-0 flex-1 truncate">{sibling.name}</span>
+                    {module === 'support' ? <SupportWaiting databaseId={sibling.id} inWords /> : null}
                     {sibling.id === databaseId ? <CheckIcon className="text-muted-foreground" /> : null}
                   </Link>
                 </DropdownMenuItem>
