@@ -6,6 +6,7 @@ import { createDb } from '../../src/db/index.js';
 import { emailConfirmations, emailConsentRecords, emailContacts, emailMessages, emailSubscriptions } from '../../src/db/schema.js';
 import { forgetReach } from '../../src/services/email/key-ceilings.js';
 import { forgetSendRates } from '../../src/services/email/messages.js';
+import { signUpRetries, stopSignUps } from '../../src/services/email/sign-up.js';
 import { campaigns, type Campaigns } from '../setup/campaigns.js';
 import { TEST_ENCRYPTION_KEYS } from '../setup/config.js';
 import { installFakeProvider, type FakeProvider } from '../setup/fake-provider.js';
@@ -231,20 +232,8 @@ describe('the subscribe page of a newsletter', () => {
   it('forms that wait for one contact hold up nobody else, and answer as any other', async () => {
     await on('held@example.com');
     const same = await send('other@example.com');
-    const outside = createDb(h.ctx.env.INLET_DATABASE_URL);
-    let letGo!: () => void;
-    const until = new Promise<void>((resolve) => { letGo = resolve; });
-    // Whatever hangs, the tests after this one do not.
-    const safety = setTimeout(() => letGo(), 8_000);
-    let held!: () => void;
-    const isHeld = new Promise<void>((resolve) => { held = resolve; });
-    const holding = outside.db.transaction(async (tx) => {
-      await tx.execute(sql`select 1 from email_contacts where address_normalized = 'held@example.com' for update`);
-      held();
-      await until;
-    });
+    const letGo = await hold('held@example.com', 8_000);
     try {
-      await isHeld;
       const began = performance.now();
       const forms = Array.from({ length: 12 }, () => press(h.app, `${ACT}?from=subscribe_page&language=en`, { email: 'held@example.com' }));
       await new Promise((resolve) => setTimeout(resolve, 60));
@@ -269,14 +258,104 @@ describe('the subscribe page of a newsletter', () => {
       expect(await contact('new@example.com')).toBeUndefined();
       expect(new Set((await Promise.all(crowd)).map(({ statusCode }) => statusCode))).toEqual(new Set([200, 503]));
     } finally {
-      clearTimeout(safety);
-      letGo();
-      await holding;
-      await outside.pool.end();
+      await letGo();
     }
     // And the places are free again.
     expect((await send('after@example.com')).statusCode).toBe(200);
     expect(await stateOf('after@example.com')).toBe('pending');
+  });
+
+  /** Somebody else writes this contact until `letGo`, or for `atMost`. */
+  async function hold(address: string, atMost: number) {
+    const outside = createDb(h.ctx.env.INLET_DATABASE_URL);
+    let letGo!: () => void;
+    const until = new Promise<void>((resolve) => { letGo = resolve; setTimeout(resolve, atMost); });
+    let held!: () => void;
+    const isHeld = new Promise<void>((resolve) => { held = resolve; });
+    const done = outside.db.transaction(async (tx) => {
+      await tx.execute(sql`select 1 from email_contacts where address_normalized = ${address} for update`);
+      held();
+      await until;
+    }).finally(() => outside.pool.end());
+    await isHeld;
+    return () => { letGo(); return done; };
+  }
+  const heard = () => ({ warn: vi.spyOn(h.ctx.log, 'warn'), error: vi.spyOn(h.ctx.log, 'error') });
+  const saying = (spy: { mock: { calls: unknown[][] } }) => spy.mock.calls.filter(([, words]) => String(words).includes('newsletter'));
+
+  it('a sign-up that met a lock is written once it is let go, once, though it was sent twice', async () => {
+    const [same, before] = [await send('other@example.com'), signUpRetries.delaysMs];
+    signUpRetries.delaysMs = [300, 2_000, 5_000];
+    const { warn, error } = heard();
+    await c.ok('POST', '/contacts', { address: 'held@example.com' });
+    const letGo = await hold('held@example.com', 10_000);
+    try {
+      const began = performance.now();
+      for (const answer of await Promise.all([1, 2].map(() => press(h.app, `${ACT}?from=subscribe_page&language=en`, { email: 'held@example.com' })))) expect([answer.statusCode, answer.body]).toEqual([same.statusCode, same.body]);
+      expect(performance.now() - began).toBeLessThan(790);
+      expect(await stateOf('held@example.com')).toBeNull();
+      await new Promise((resolve) => setTimeout(resolve, 2_000 - (performance.now() - began)));
+      await letGo();
+      await vi.waitFor(async () => expect(await stateOf('held@example.com')).toBe('pending'), { timeout: 5_000, interval: 50 });
+      expect((await messagesOf(h.ctx, c.id)).filter(({ addressNormalized }) => addressNormalized === 'held@example.com')).toHaveLength(1);
+      expect((await records('held@example.com')).map(({ state }) => state)).toEqual(['pending']);
+      expect([saying(warn).length, saying(error).length]).toEqual([1, 0]);
+      expect(JSON.stringify([...warn.mock.calls, ...error.mock.calls])).not.toContain('held@');
+    } finally {
+      await letGo();
+      signUpRetries.delaysMs = before;
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('a lock that outlasts every try is given up, once in the log, and holds no place', async () => {
+    const before = signUpRetries.delaysMs;
+    signUpRetries.delaysMs = [50, 50, 50];
+    const { warn, error } = heard();
+    await c.ok('POST', '/contacts', { address: 'held@example.com' });
+    const letGo = await hold('held@example.com', 15_000);
+    try {
+      await press(h.app, ACT, { email: 'held@example.com' });
+      await vi.waitFor(() => expect(saying(error)).toHaveLength(1), { timeout: 5_000, interval: 50 });
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      expect([saying(warn).length, saying(error).length]).toEqual([1, 1]);
+      expect(JSON.stringify([...warn.mock.calls, ...error.mock.calls])).not.toContain('held@');
+      // Three at once, none of which waits for a place.
+      const began = performance.now();
+      for (const answer of await Promise.all(['a', 'b', 'c'].map((one) => press(h.app, ACT, { email: `${one}@example.com` })))) expect(answer.statusCode).toBe(200);
+      expect(performance.now() - began).toBeLessThan(790);
+    } finally {
+      await letGo();
+      signUpRetries.delaysMs = before;
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('those that wait for another try are dropped as the server stops, and counted in its log', async () => {
+    const error = vi.spyOn(h.ctx.log, 'error');
+    await c.ok('POST', '/contacts', { address: 'held@example.com' });
+    const letGo = await hold('held@example.com', 10_000);
+    try {
+      await press(h.app, ACT, { email: 'held@example.com' });
+      stopSignUps(h.ctx);
+      stopSignUps(h.ctx);
+      expect(saying(error).map(([facts]) => facts)).toEqual([{ dropped: 1 }]);
+    } finally {
+      await letGo();
+      vi.restoreAllMocks();
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1_200));
+    expect(await stateOf('held@example.com')).toBeNull();
+  });
+
+  it.each(['57P01', '08006', '53300', '25006', 'ECONNREFUSED'])('when the server itself fails (%s), the page says so, on the beat', async (code) => {
+    const begin = vi.spyOn(h.ctx.db, 'transaction').mockRejectedValue(Object.assign(new Error('Failed query'), { cause: Object.assign(new Error('gone'), { code }) }));
+    const began = performance.now();
+    const answer = await press(h.app, `${ACT}?from=embed&language=en`, { email: 'two@example.com' }).finally(() => begin.mockRestore());
+    expect(performance.now() - began).toBeGreaterThan(390);
+    expect(answer.statusCode).toBe(500);
+    expect(answer.body).toContain('Nothing was changed.');
+    expect(answer.headers['content-security-policy']).toContain('frame-ancestors *');
   });
 
   it('a failure of any kind waits for the beat, and tells no address from another', async () => {
@@ -289,7 +368,7 @@ describe('the subscribe page of a newsletter', () => {
   });
 
   it('a first name that is a web address is not kept', async () => {
-    const names = { 'https://spam.example/win': null, 'Win at WWW.spam.example': null, 'spam.com': null, 'Go to spam.example/x now': null, 'St.John': 'St.John', 'J. R.': 'J. R.', 'Zoé': 'Zoé' };
+    const names = { 'https://spam.example/win': null, 'Win at WWW.spam.example': null, 'spam.com': null, 'Go to spam.example/x now': null, 'spam.COM': null, 'spam.com!': null, 'Spam.Com9': null, 'spam.\u200bcom': null, 'sp\u00adam\u2060.c\u200dom': null, 'ｓｐａｍ．ｃｏｍ': null, 'хост.рф': null, 'J.R. Smith': 'J.R. Smith', 'Anne-Marie': 'Anne-Marie', 'St. John': 'St. John', 'Zoé': 'Zoé' };
     for (const [i, [name, kept]] of Object.entries(names).entries()) {
       await send(`n${i}@example.com`, { first_name: name });
       expect((await contact(`n${i}@example.com`))!.firstName, name).toBe(kept);

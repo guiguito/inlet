@@ -12,7 +12,7 @@ import { loadBrand } from '../services/email/brands.js';
 import { senderOfList } from '../services/email/content.js';
 import { newsletterAt, publicIssues } from '../services/email/issues.js';
 import { emailPublicUrl } from '../services/email/public-url.js';
-import { signUp, tooManySignUps } from '../services/email/sign-up.js';
+import { signUp, stopSignUps, tooManySignUps } from '../services/email/sign-up.js';
 import { frameHeaders } from '../services/hosted-forms.js';
 import { NOBODY } from './acts.js';
 import * as pages from './newsletter-views.js';
@@ -40,9 +40,10 @@ const one = (value: unknown): string => (typeof value === 'string' ? value : '')
 const keyOf = (wording: string): string => sha256(wording).slice(0, 16);
 
 /** A name goes in messages: one that is a web address is somebody's advertisement, sent through this form to people they choose. */
-const IS_ADDRESS = /:\/\/|www\./i;
-const HAS_HOST = /[\w-]\.[a-z]{2,}(?:[/\s]|$)/;
-const nameIn = (typed: string): string | null => (IS_ADDRESS.test(typed) || HAS_HOST.test(typed) ? null : (contactNameSchema.safeParse(typed).data ?? null));
+const IS_ADDRESS = /:\/\/|www\.|[\p{L}\p{N}-]\.\p{L}{2,}/iu;
+/** Of what is only looked at: characters that nobody sees, and wide forms of the others. The name is kept as it was typed. */
+const plainly = (typed: string): string => typed.replace(/[\p{DI}\p{Cf}\p{Cc}]/gu, '').normalize('NFKC');
+const nameIn = (typed: string): string | null => (IS_ADDRESS.test(plainly(typed)) ? null : (contactNameSchema.safeParse(typed).data ?? null));
 
 /** Nothing is in this page, so any site may frame it. */
 const ANYWHERE = { 'content-security-policy': 'frame-ancestors *' };
@@ -56,7 +57,8 @@ export function newsletterRoutes(ctx: AppContext): FastifyPluginAsync {
   const forms = new BucketedCounters(10_000, 6, 10_000);
   const formWait = (address: string): number | null => {
     if (trustProxy !== false) return null;
-    const [slug, now] = [address.slice(0, 64), Date.now()];
+    // A copy: a piece of the address of the request would keep all of it in memory.
+    const [slug, now] = [Buffer.from(address.slice(0, 64)).toString(), Date.now()];
     const wait = forms.waitMs(slug, 1, PLATFORM_CEILING, now);
     if (wait > 0) return Math.ceil(wait / 1000);
     forms.add(slug, 1, now);
@@ -146,18 +148,20 @@ export function newsletterRoutes(ctx: AppContext): FastifyPluginAsync {
     const agreed = asks.trackingConsent && typed.tracking && inletShowed && form.get('tracking_words') === keyOf(wording.tracking);
     const chosen = newsletter.languages.length > 1 ? (asks.language && newsletter.languages.includes(typed.language) ? typed.language : language) : null;
     const byProgram = one(form.get('homepage')) !== '';
-    await signUp(ctx, database, newsletter, byProgram ? null : {
+    const written = await signUp(ctx, database, newsletter, byProgram ? null : {
       address, language: chosen, firstName: asks.firstName ? nameIn(typed.firstName) : null, trackingWording: agreed ? wording.tracking : null,
       proof: {
         source: 'public_page', actor: NOBODY, placement, language,
         ...(inletShowed ? { wording: wording.subscription, wordingVersion: `newsletter-${newsletter.revision}`, pageAddress: emailPublicUrl(ctx, database, `/n/${newsletter.slug}${frame ? '/embed' : ''}`) } : {}),
       },
     });
+    if (!written) return send(reply, { ...views.problem(look, 'failed', 500), ...(frame ? { frame } : {}) });
     return send(reply, pages.subscribed(shown, frame));
   }
 
   return async (app: FastifyInstance) => {
     takeAnyBody(app, BODY_LIMIT);
+    app.addHook('onClose', async () => stopSignUps(ctx));
     app.setErrorHandler((error: Error & { statusCode?: number; code?: unknown }, request, reply) => {
       if (error.code === 'not_found' || error.code === 'email_database_not_found') return missing(request, reply);
       const status = error.statusCode && error.statusCode >= 400 && error.statusCode < 500 ? error.statusCode : 500;
