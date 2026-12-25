@@ -64,6 +64,7 @@ import { emailNewsletterRoutes } from './routes/email/newsletters.js';
 import { emailSegmentRoutes } from './routes/email/segments.js';
 import { emailSendingRoutes } from './routes/email/sendings.js';
 import { emailBulkRoutes } from './routes/email/bulk.js';
+import { emailHeldRoutes } from './routes/email/held.js';
 import { emailExportRoutes } from './routes/email/exports.js';
 import { emailImportRoutes } from './routes/email/imports.js';
 import { emailMediaRoutes, publicMediaRoute } from './routes/email/media.js';
@@ -230,6 +231,7 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
       // Segments, what is done to many contacts at once, imports and exports (EM-060 to EM-068, EM-022, EM-017, EM-143).
       await v1.register(emailSegmentRoutes(ctx));
       await v1.register(emailBulkRoutes(ctx));
+      await v1.register(emailHeldRoutes(ctx));
       await v1.register(emailImportRoutes(ctx));
       await v1.register(emailExportRoutes(ctx));
       // Content, templates, brands and media (EM-400 to EM-441).

@@ -49,21 +49,26 @@ export function assertRecipientCount(confirmed: number | undefined, recipients: 
   throw apiError('recipient_count_mismatch', `This would send a message to ${people}${confirmed === undefined ? '' : `, not ${confirmed.toLocaleString('en-US')}`}. Nothing was sent or changed. Check, then send \`confirmRecipientCount: ${recipients}\`.`, [{ path: 'confirmRecipientCount', code: 'recipient_count_mismatch', message: String(recipients) }]);
 }
 
-/** Both, for confirmations. A key's are bounded by the addresses it may reach in a day too (EM-079), which is said before a file is half read. */
-export function assertConfirmations(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, confirmed: number | undefined, recipients: number): void {
-  assertMaySendToMany(ctx, database, principal, 'ask many people at once to confirm', '?tab=people');
+/** EM-024: what a write to many contacts may send when somebody asks for it. */
+export type AskedOfMany = { sendConfirmations?: boolean | undefined; sendWelcome?: boolean | undefined };
+
+/** Both, for the confirmations and the welcome messages of a write to many contacts. A key's confirmations are bounded by the addresses it may reach in a day too (EM-079), which is said before a file is half read. */
+export function assertAsked(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, what: AskedOfMany, confirmed: number | undefined, recipients: number, asked = what.sendConfirmations ? recipients : 0): void {
+  assertMaySendToMany(ctx, database, principal, what.sendConfirmations ? 'ask many people at once to confirm' : 'send a welcome message to many people at once', '?tab=people');
   assertRecipientCount(confirmed, recipients);
   const { addressesPerDay } = effectiveEmailKeyLimits(database, ctx.env.limits);
-  if (principal.kind === 'credential' && recipients > addressesPerDay) {
-    throw apiError('rate_limit_exceeded', `A key writes to at most ${addressesPerDay.toLocaleString('en-US')} different addresses a day (keyLimits.addressesPerDay), and this would write to ${recipients.toLocaleString('en-US')}. Cut it in several days, or have a signed-in Admin raise the ceiling.`);
+  if (principal.kind === 'credential' && asked > addressesPerDay) {
+    throw apiError('rate_limit_exceeded', `A key writes to at most ${addressesPerDay.toLocaleString('en-US')} different addresses a day (keyLimits.addressesPerDay), and this would write to ${asked.toLocaleString('en-US')}. Cut it in several days, or have a signed-in Admin raise the ceiling.`);
   }
 }
 
-/** Whether a person would be asked to confirm now: not subscribed, never left, not suppressed, not asked lately. */
-export const wouldBeAskedSql = (databaseId: string, person: { key: SQL; hash: SQL; listId: SQL | string }): SQL => sql`(
+/** Whether a person can be put on a list by somebody else, and is not on it: neither subscribed nor gone, and not suppressed. */
+export const wouldJoinSql = (databaseId: string, person: { hash: SQL; listId: SQL | string }): SQL => sql`(
   not exists (select 1 from email_opt_outs o where o.email_database_id = ${databaseId} and o.address_hash = ${person.hash} and o.subject in (${person.listId}, 'hard_bounce', 'complaint', 'manual', 'unsubscribed_all'))
-  and not exists (select 1 from email_subscriptions s join email_contacts sc on sc.id = s.contact_id where sc.email_database_id = ${databaseId} and sc.address_hash = ${person.hash} and s.list_id = ${person.listId} and s.state in ('subscribed', 'unsubscribed'))
-  and not ${askedLatelySql(databaseId, person)})`;
+  and not exists (select 1 from email_subscriptions s join email_contacts sc on sc.id = s.contact_id where sc.email_database_id = ${databaseId} and sc.address_hash = ${person.hash} and s.list_id = ${person.listId} and s.state in ('subscribed', 'unsubscribed')))`;
+
+/** Whether a person would be asked to confirm now: they can join, and were not asked lately. */
+export const wouldBeAskedSql = (databaseId: string, person: { key: SQL; hash: SQL; listId: SQL | string }): SQL => sql`(${wouldJoinSql(databaseId, person)} and not ${askedLatelySql(databaseId, person)})`;
 
 /** Of these requests, the addresses that would receive a confirmation. A thousand at a time. */
 export async function wouldBeAsked(db: Db, database: EmailDatabaseRow, requests: readonly { key: string; listId: string }[]): Promise<string[]> {

@@ -32,6 +32,10 @@ export const es: Words = {
     body: 'Se ha vuelto a indicar esta dirección para suscribirse a {list}. Ya está suscrito, así que no tiene que hacer nada.',
     button: 'Gestionar mis preferencias',
   },
+  welcomeMessage: {
+    subject: 'Su suscripción a {list} está activa',
+    body: 'Su suscripción a {list} ha quedado registrada. A partir de ahora recibirá sus mensajes en esta dirección.',
+  },
   preferencesPage: {
     title: 'Sus preferencias de correo',
     intro: 'Estas opciones se aplican a {email}.',

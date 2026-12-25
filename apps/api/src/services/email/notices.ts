@@ -13,7 +13,7 @@ import { emailIncidents } from '../../db/schema.js';
  * (EM-122), so a refusal that names a recipient is not passed here.
  */
 
-export type IncidentKind = 'connection' | 'events_missing' | 'domain' | 'guard' | 'key_ceiling' | 'webhook';
+export type IncidentKind = 'connection' | 'events_missing' | 'domain' | 'guard' | 'key_ceiling' | 'automatic_held' | 'webhook';
 type Condition = { databaseId: string; kind: IncidentKind; subject: string };
 
 /** EM-123: the kind each is announced as, and switched off by. */
@@ -23,6 +23,7 @@ export const ANNOUNCED_AS: Record<IncidentKind, EmailNotificationKind> = {
   domain: 'email_domain_problem',
   guard: 'email_transactional_guard',
   key_ceiling: 'email_key_ceiling',
+  automatic_held: 'email_automatic_held',
   webhook: 'email_webhook_disabled',
 };
 
@@ -142,6 +143,9 @@ export async function forgetDomainTrouble(tx: Db, domain: DomainNamed, about: re
 /** `email_key_ceiling` (EM-079): a key is near the number of people it may reach in a day. Closed when the day ends. */
 export const keyNearCeiling = (tx: Db, key: { databaseId: string; credentialId: string }, figures: { purpose: 'message' | 'critical'; reached: number; ceiling: number }): Promise<boolean> =>
   opened(tx, { databaseId: key.databaseId, kind: 'key_ceiling', subject: `${key.credentialId} ${figures.purpose}` }, { credentialId: key.credentialId, ...figures });
+
+/** `email_automatic_held` (EM-153): automatic messages wait for a person. Told once: it is closed when none waits any more, and nobody is told of that (`forgetIncidents`). */
+export const automaticHeld = (tx: Db, databaseId: string, limits: { perHour?: number; perDay?: number }): Promise<boolean> => opened(tx, { databaseId, kind: 'automatic_held', subject: 'automatic' }, limits);
 
 /** The ceilings of EM-079 are counted by UTC day. */
 export async function closeKeyCeilings(db: Db): Promise<void> {

@@ -9,6 +9,7 @@ import { apiError } from '../../lib/errors.js';
 import type { Principal } from '../access.js';
 import { recordEmailActivity } from './activity.js';
 import { contactTransaction } from './contacts-transaction.js';
+import { switchWelcome } from './list-welcome.js';
 import { usingSendings } from './sendings.js';
 
 /** Lists (EM-030, EM-036, EM-037): what a contact can agree to receive, in the words of each language. */
@@ -33,6 +34,8 @@ export const listCreateSchema = listPatchSchema.extend({
   public: z.boolean().default(false).describe('Shown in the preference centre, where anyone can join it.'),
   doubleOptIn: z.boolean().default(true).describe('Ask for a confirmation by message.'),
 });
+/** EM-465: of a list there is, since it is sent in the name of its sender. */
+export const listChangeSchema = listPatchSchema.extend({ welcomeOn: z.boolean().optional().describe('EM-465: whether whoever joins from now on receives the welcome message. It has to be one that can be sent (`content_invalid`), and a key switches it on only while key sending is on.') });
 type ListPatch = z.infer<typeof listPatchSchema>;
 
 const listNotFound = () => apiError('not_found', 'That list does not exist in this email database.');
@@ -138,11 +141,16 @@ function freeKey(name: string, taken: Set<string>): string {
   return key;
 }
 
-export async function updateList(ctx: AppContext, database: EmailDatabaseRow, listId: string, patch: ListPatch): Promise<ListWithCounts> {
+export async function updateList(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, listId: string, { welcomeOn, ...patch }: z.infer<typeof listChangeSchema>): Promise<ListWithCounts> {
   return ctx.db.transaction(async (tx) => {
     await lockLists(tx, database.id);
     const set = await checked(tx, database, patch, listId);
     await assertNotItsNewsletters(tx, database.id, listId, set);
+    if (welcomeOn !== undefined) {
+      // With the sender it is given in the same request.
+      await switchWelcome(ctx, tx, database, principal, { ...(await readList(tx, database.id, listId)), ...set } as EmailListRow, welcomeOn);
+      set.welcomeOn = welcomeOn;
+    }
     const updated = await tx
       .update(emailLists)
       .set({ ...set, updatedAt: new Date() })

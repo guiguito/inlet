@@ -32,6 +32,10 @@ export const de: Words = {
     body: 'Diese Adresse wurde erneut für {list} angemeldet. Sie haben {list} bereits abonniert und müssen nichts tun.',
     button: 'Einstellungen verwalten',
   },
+  welcomeMessage: {
+    subject: 'Ihr Abonnement von {list} ist aktiv',
+    body: 'Ihr Abonnement von {list} ist eingerichtet. Ab jetzt erhalten Sie die Nachrichten an diese Adresse.',
+  },
   preferencesPage: {
     title: 'Ihre E-Mail-Einstellungen',
     intro: 'Diese Einstellungen gelten für {email}.',

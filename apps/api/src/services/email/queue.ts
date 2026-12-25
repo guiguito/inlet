@@ -9,6 +9,7 @@ import { actorOf } from '../config-databases.js';
 import { ApiError, apiError } from '../../lib/errors.js';
 import { lockEmailDatabase, TEST_MAIL_DOMAIN } from './databases.js';
 import { isHeld } from './hold.js';
+import { holdsAutomatic } from './automatic.js';
 import { countKeyReach } from './key-ceilings.js';
 import { isSimulated } from './provider-clients.js';
 import { createMessage } from './states.js';
@@ -19,8 +20,7 @@ import { addressHash, refusalsFor, type Refusal } from './suppressions.js';
  * what caused it. It records whose call did, and applies what holds whatever the route: suppression
  * (EM-054), and the ceilings on what a key may reach (EM-079). The messages of an issue or a campaign are
  * made by `staging.ts`, from who was drawn.
- *
- * Release 11 adds EM-153's here, for the automatic messages a key's call causes: none exists before it.
+ * Beyond the limits of EM-153, an automatic message that a key's call causes is written and waits for a person.
  */
 
 type Kind = EmailMessageRow['sendingKind'];
@@ -57,6 +57,8 @@ export type NewMessage = {
   /** Bound to one connection, for a diagnostic or a test. Otherwise its stream's, when it leaves (EM-201). */
   connectionId?: string;
   resendOf?: string | null;
+  /** EM-153: it follows from the call by itself: one person's, or one of a sending to many. In `contactTransaction`. */
+  automatic?: 'one' | 'many' | undefined;
   /** Of a test: the contact whose values are in it. */
   showsContactId?: string | null;
 };
@@ -93,10 +95,10 @@ export const createdAtOf = (ctx: AppContext, database: EmailDatabaseRow, now: Da
 
 /**
  * Answers the message and, when nothing may be sent to this address, why: it is then in the log as
- * `skipped` (EM-074), and it is for the caller to say so once its transaction has committed. Throws
+ * `skipped` (EM-074), and it is for the caller to say so once its transaction has committed. `pending`: it waits for a person (EM-153). Throws
  * `rate_limit_exceeded` at a key's ceiling. Call `nudgeDelivery` after the commit.
  */
-export async function queueMessage(ctx: AppContext, tx: Db, database: EmailDatabaseRow, message: NewMessage): Promise<{ id: string; state: 'queued' | 'skipped'; refusal: Refusal | null }> {
+export async function queueMessage(ctx: AppContext, tx: Db, database: EmailDatabaseRow, message: NewMessage): Promise<{ id: string; state: 'pending' | 'queued' | 'skipped'; refusal: Refusal | null }> {
   await lockEmailDatabase(tx, database.id);
   const { to, stream, critical = false, listId = null } = message;
   // EM-146: deleted or erased since the caller read it, with its name in the values. A new message, for somebody who is no contact, is for the caller to write.
@@ -117,7 +119,8 @@ export async function queueMessage(ctx: AppContext, tx: Db, database: EmailDatab
   const [list] = listId ? await tx.select({ name: emailLists.name }).from(emailLists).where(eq(emailLists.id, listId)) : [];
 
   const id = message.id ?? newId('emailMessage');
-  const state = refusal ? 'skipped' : 'queued';
+  const held = !refusal && message.automatic !== undefined && (await holdsAutomatic(tx, database, actor.credentialId, addressHash(database, to), message.automatic === 'many'));
+  const state = refusal ? 'skipped' : held ? 'pending' : 'queued';
   const storeContent = message.storeContent ?? true;
   const now = new Date();
   await createMessage(tx, {
@@ -153,6 +156,7 @@ export async function queueMessage(ctx: AppContext, tx: Db, database: EmailDatab
     priority: critical || message.sendingKind === 'diagnostic' ? 0 : PRIORITY[stream],
     scheduledAt: message.sendAt ?? null,
     notBefore: message.sendAt ?? now,
+    waitReason: held ? 'automatic_held' : null,
     connectionId: message.connectionId ?? null,
     onTestConnection,
     state,

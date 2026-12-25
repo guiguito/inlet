@@ -87,6 +87,12 @@ function words({ kind, figures }: EmailSlackMessageInput['incident'], keyLabel: 
         at: 'tab=settings&panel=keys',
       };
     }
+    case 'automatic_held':
+      return {
+        opened: `automatic messages that API keys caused wait for a person. ${figures.perHour ? `With key sending off, keys may cause them for ${count(figures.perHour)} people an hour and ${count(figures.perDay)} a day.` : 'Key sending was turned off before they left.'} Send them or drop them. After seven days they are dropped.`,
+        over: 'no automatic message waits any more.',
+        at: 'tab=settings&panel=keys',
+      };
     default:
       return {
         opened: `the webhook ${said(figures.webhook)} has failed since ${time(figures.since)}${figures.status ? `, last with HTTP ${Number(figures.status)}` : ''}, and is disabled. Its events wait, 30 days at most, until an Admin resumes it.`,

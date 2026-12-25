@@ -37,6 +37,7 @@ export async function fillRelease10(db: Db, id: string, suffix = 'a'): Promise<{
     sql`insert into email_contact_tags (contact_id, tag_normalized, tag, email_database_id) values (${contactId}, 'beta', 'Beta', ${id})`,
     sql`insert into email_attribute_keys (email_database_id, key, observed_types) values (${id}, 'plan', '{string}')`,
     sql`insert into email_subscriptions (contact_id, list_id, state, source) values (${contactId}, ${list}, 'subscribed', 'user')`,
+    sql`insert into email_welcomed (contact_id, list_id) values (${contactId}, ${list})`,
     sql`insert into email_list_daily (list_id, day, subscribed) values (${list}, ${day}, 1)`,
     sql`insert into email_consent_records (contact_id, list_id, state, source) values (${contactId}, ${list}, 'subscribed', 'user')`,
     sql`insert into email_confirmations (contact_id, list_id, secret_hash, expires_at, source) values (${contactId}, ${list}, ${at('secret')}, now(), 'public_page')`,

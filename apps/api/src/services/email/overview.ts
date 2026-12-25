@@ -11,7 +11,7 @@ import { readIncidents, readReputation } from './reputation.js';
 
 /** The Overview (EM-104). Release 11 adds the sendings in progress, scheduled and last. The test connection is in none of it (EM-202). */
 
-export type Attention = { about: 'hold' | 'connection' | 'domain' | 'link_domain' | 'events_missing' | 'guard' | 'key_ceiling' | 'webhook'; subjectId: string; name: string | null; message: string; since: Date | null };
+export type Attention = { about: 'hold' | 'connection' | 'domain' | 'link_domain' | 'events_missing' | 'guard' | 'key_ceiling' | 'automatic_held' | 'webhook'; subjectId: string; name: string | null; message: string; since: Date | null };
 
 /** What a person should look at: connections and domains as they stand, and the conditions that are open beside them. */
 async function readAttention(ctx: AppContext, database: EmailDatabaseRow): Promise<Attention[]> {
@@ -40,6 +40,7 @@ async function readAttention(ctx: AppContext, database: EmailDatabaseRow): Promi
         case 'events_missing': return say(kind, text(figures.connection), `${Number(figures.messages).toLocaleString('en-US')} messages left and nothing came back about them. Check that its events reach Inlet.`);
         case 'guard': return say(kind, null, `Over seven days, ${Number(figures.count).toLocaleString('en-US')} of ${Number(figures.messages).toLocaleString('en-US')} transactional messages ${figures.measure === 'bounces' ? 'bounced for good' : 'were reported as spam'}, above the limit of ${String(figures.limitPercent)}%. Nothing was stopped.`);
         case 'key_ceiling': return say(kind, null, `An API key reached ${Number(figures.reached).toLocaleString('en-US')} of the ${Number(figures.ceiling).toLocaleString('en-US')} different people it may write to in a day.`);
+        case 'automatic_held': return say(kind, null, 'Automatic messages that API keys caused wait for somebody to send them or drop them. After seven days they are dropped.');
         case 'webhook': return say(kind, text(figures.webhook), 'It failed for three days and is sent nothing more. Correct it, then resume it.');
         // The others are told of the domains above. Here, one that works and whose mail a few receivers refused, and the host of the links (EM-246), which is no sending domain.
         case 'domain': return figures.about === 'authentication' || figures.about === 'link_domain' ? [{ about: figures.about === 'link_domain' ? 'link_domain' : 'domain', subjectId: id, name: text(figures.domain), message: text(figures.message) ?? '', since: openedAt }] : [];

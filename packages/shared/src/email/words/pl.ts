@@ -32,6 +32,10 @@ export const pl: Words = {
     body: 'Ten adres podano ponownie, aby zasubskrybować: {list}. Subskrypcja jest już aktywna i nie trzeba nic robić.',
     button: 'Zarządzaj ustawieniami',
   },
+  welcomeMessage: {
+    subject: 'Subskrypcja {list} jest aktywna',
+    body: 'Subskrypcja {list} została zapisana. Od teraz wiadomości będą przychodzić na ten adres.',
+  },
   preferencesPage: {
     title: 'Ustawienia e-maili',
     intro: 'Te ustawienia dotyczą adresu {email}.',

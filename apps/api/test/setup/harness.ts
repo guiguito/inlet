@@ -77,6 +77,7 @@ const TABLES = [
   'email_confirmations',
   'email_consent_records',
   'email_list_daily',
+  'email_welcomed',
   'email_subscriptions',
   'email_lists',
   'email_attribute_keys',

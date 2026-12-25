@@ -125,8 +125,9 @@ async function usesOf(db: Db, databaseId: string, row: MediaRow): Promise<{ used
     select 'brand', b.id, b.name, concat_ws(' and ', case when b.logo_media_id = ${id} then 'logo' end, case when b.icon_media_id = ${id} then 'icon' end)
       from email_brands b where b.email_database_id = ${databaseId} and (b.logo_media_id = ${id} or b.icon_media_id = ${id})
     union all
-    select 'list', l.id, l.name, 'confirmation message' from email_lists l left join email_content_versions c on c.id = l.confirmation_version_id
-      where l.email_database_id = ${databaseId} and (strpos(l.confirmation_draft::text, ${key}) > 0 or strpos(c.compiled::text, ${key}) > 0)
+    select 'list', l.id, l.name, u."where" from email_lists l cross join lateral (values ('confirmation message', l.confirmation_draft, l.confirmation_version_id), ('welcome message', l.welcome_draft, l.welcome_version_id)) u ("where", draft, version_id)
+      left join email_content_versions c on c.id = u.version_id
+      where l.email_database_id = ${databaseId} and (strpos(u.draft::text, ${key}) > 0 or strpos(c.compiled::text, ${key}) > 0)
     union all
     select s.kind::text, s.id, s.name, u."where" from email_sendings s cross join lateral (values ('draft', s.draft::text), ('version that is sent', s.version::text), ('web page', s.web::text)) u ("where", content)
       where s.email_database_id = ${databaseId} and strpos(u.content, ${key}) > 0

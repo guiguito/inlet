@@ -32,6 +32,10 @@ export const fr: Words = {
     body: 'Cette adresse a de nouveau été indiquée pour un abonnement à {list}. Vous êtes déjà abonné\u00a0: vous n’avez rien à faire.',
     button: 'Gérer mes préférences',
   },
+  welcomeMessage: {
+    subject: 'Votre abonnement à {list} est actif',
+    body: 'Votre abonnement à {list} est enregistré. Ses messages arriveront désormais à cette adresse.',
+  },
   preferencesPage: {
     title: 'Vos préférences e-mail',
     intro: 'Ces choix s’appliquent à {email}.',

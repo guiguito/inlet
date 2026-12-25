@@ -322,6 +322,8 @@ function told({ kind, subject, figures }: Incident, { canEdit, isAdmin, domainId
       };
     case 'key_ceiling':
       return { title: 'An API key is near its limit of the day', words: `It wrote to ${n(figures.reached)} of the ${n(figures.ceiling)} different people it may.`, meanwhile: 'Past that its messages are refused until midnight UTC.', way: toSettings('keys') };
+    case 'automatic_held':
+      return { title: 'Automatic messages wait for somebody', words: 'API keys caused more of them than they may, or key sending was turned off before they left.', meanwhile: 'After seven days they are dropped.', way: toSettings('keys') };
     case 'webhook':
       return { title: `The webhook ${text(figures.webhook)} is disabled`, words: 'It failed for three days.', meanwhile: 'Its events wait, for 30 days at most, until an Admin resumes it.', way: isAdmin ? toSettings('webhooks') : undefined };
     default:

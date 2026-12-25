@@ -44327,7 +44327,11 @@
                               "wave_released",
                               "variant_chosen",
                               "analytics_linked",
-                              "newsletter_deleted"
+                              "newsletter_deleted",
+                              "welcome_published",
+                              "welcome_switched",
+                              "automatic_released",
+                              "automatic_dropped"
                             ]
                           },
                           "actor": {
@@ -45294,12 +45298,19 @@
                         "additionalProperties": false
                       },
                       "description": "Each list the request named, with the state it is in now. `pending`: a confirmation is awaited."
+                    },
+                    "automaticMessagesHeld": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991,
+                      "description": "How many of the messages this call caused by itself, such as a welcome, wait for a person: with key sending off, a key causes them for so many people an hour and a day. `GET …/held` lists them."
                     }
                   },
                   "required": [
                     "outcome",
                     "contact",
-                    "subscriptions"
+                    "subscriptions",
+                    "automaticMessagesHeld"
                   ],
                   "additionalProperties": false
                 }
@@ -45778,12 +45789,19 @@
                         "additionalProperties": false
                       },
                       "description": "Each list the request named, with the state it is in now. `pending`: a confirmation is awaited."
+                    },
+                    "automaticMessagesHeld": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991,
+                      "description": "How many of the messages this call caused by itself, such as a welcome, wait for a person: with key sending off, a key causes them for so many people an hour and a day. `GET …/held` lists them."
                     }
                   },
                   "required": [
                     "outcome",
                     "contact",
-                    "subscriptions"
+                    "subscriptions",
+                    "automaticMessagesHeld"
                   ],
                   "additionalProperties": false
                 }
@@ -45859,7 +45877,7 @@
         "tags": [
           "Email contacts"
         ],
-        "description": "EM-016, EM-024. Creator or Admin. Each item is the body of `POST /contacts`, and succeeds or fails alone, in order. It sends no message, so an item that joins a list with double opt-in must state `consent`; without it, or for a person who left, the contact is written and its `subscriptions` entry carries the error. `changeAddress` and `askAgain` are for one contact at a time.\n\n`sendConfirmations: true` asks each person who joins a list without a `consent` to confirm by message. That is a sending to many: `409 recipient_count_mismatch` gives the number of people, to repeat in `confirmRecipientCount`, and a key needs key sending (`403 key_sending_disabled`).",
+        "description": "EM-016, EM-024. Creator or Admin. Each item is the body of `POST /contacts`, and succeeds or fails alone, in order. It sends no message, so an item that joins a list with double opt-in must state `consent`; without it, or for a person who left, the contact is written and its `subscriptions` entry carries the error. `changeAddress` and `askAgain` are for one contact at a time.\n\n`sendConfirmations: true` asks each person who joins a list without a `consent` to confirm by message. That is a sending to many: `409 recipient_count_mismatch` gives the number of people, to repeat in `confirmRecipientCount`, and a key needs key sending (`403 key_sending_disabled`). `sendWelcome: true` sends those who become subscribed the welcome message of their lists, where it is on, under the same rule; the number is then of everybody who would receive one or the other.",
         "requestBody": {
           "required": true,
           "content": {
@@ -45881,6 +45899,9 @@
                     "description": "Each as `POST /contacts` takes it."
                   },
                   "sendConfirmations": {
+                    "type": "boolean"
+                  },
+                  "sendWelcome": {
                     "type": "boolean"
                   },
                   "confirmRecipientCount": {
@@ -48382,12 +48403,19 @@
                         "additionalProperties": false
                       },
                       "description": "Each list the request named, with the state it is in now. `pending`: a confirmation is awaited."
+                    },
+                    "automaticMessagesHeld": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991,
+                      "description": "How many of the messages this call caused by itself, such as a welcome, wait for a person: with key sending off, a key causes them for so many people an hour and a day. `GET …/held` lists them."
                     }
                   },
                   "required": [
                     "outcome",
                     "contact",
-                    "subscriptions"
+                    "subscriptions",
+                    "automaticMessagesHeld"
                   ],
                   "additionalProperties": false
                 }
@@ -49295,6 +49323,10 @@
                           "doubleOptIn": {
                             "type": "boolean"
                           },
+                          "welcomeOn": {
+                            "type": "boolean",
+                            "description": "EM-465: whether whoever joins receives its welcome message."
+                          },
                           "alsoSubscribeTo": {
                             "type": "array",
                             "items": {
@@ -49352,6 +49384,7 @@
                           "senderId",
                           "public",
                           "doubleOptIn",
+                          "welcomeOn",
                           "alsoSubscribeTo",
                           "newsletterId",
                           "counts",
@@ -49558,6 +49591,10 @@
                     "doubleOptIn": {
                       "type": "boolean"
                     },
+                    "welcomeOn": {
+                      "type": "boolean",
+                      "description": "EM-465: whether whoever joins receives its welcome message."
+                    },
                     "alsoSubscribeTo": {
                       "type": "array",
                       "items": {
@@ -49615,6 +49652,7 @@
                     "senderId",
                     "public",
                     "doubleOptIn",
+                    "welcomeOn",
                     "alsoSubscribeTo",
                     "newsletterId",
                     "counts",
@@ -49765,6 +49803,10 @@
                     "doubleOptIn": {
                       "type": "boolean"
                     },
+                    "welcomeOn": {
+                      "type": "boolean",
+                      "description": "EM-465: whether whoever joins receives its welcome message."
+                    },
                     "alsoSubscribeTo": {
                       "type": "array",
                       "items": {
@@ -49827,6 +49869,7 @@
                     "senderId",
                     "public",
                     "doubleOptIn",
+                    "welcomeOn",
                     "alsoSubscribeTo",
                     "newsletterId",
                     "counts",
@@ -49876,7 +49919,7 @@
         "tags": [
           "Email lists"
         ],
-        "description": "EM-030, EM-036. Creator or Admin. Send only what changes. Nobody’s subscription changes: `alsoSubscribeTo` and `doubleOptIn` apply to those who join from now on.",
+        "description": "EM-030, EM-036. Creator or Admin. Send only what changes. Nobody’s subscription changes: `alsoSubscribeTo`, `doubleOptIn` and `welcomeOn` apply to those who join from now on. A key switches the welcome message on only while key sending is on (`403 key_sending_disabled`), and `content_invalid` says why it could not be sent.",
         "requestBody": {
           "required": true,
           "content": {
@@ -49942,6 +49985,10 @@
                     "items": {
                       "type": "string"
                     }
+                  },
+                  "welcomeOn": {
+                    "description": "EM-465: whether whoever joins from now on receives the welcome message. It has to be one that can be sent (`content_invalid`), and a key switches it on only while key sending is on.",
+                    "type": "boolean"
                   }
                 }
               }
@@ -50027,6 +50074,10 @@
                     "doubleOptIn": {
                       "type": "boolean"
                     },
+                    "welcomeOn": {
+                      "type": "boolean",
+                      "description": "EM-465: whether whoever joins receives its welcome message."
+                    },
                     "alsoSubscribeTo": {
                       "type": "array",
                       "items": {
@@ -50084,6 +50135,7 @@
                     "senderId",
                     "public",
                     "doubleOptIn",
+                    "welcomeOn",
                     "alsoSubscribeTo",
                     "newsletterId",
                     "counts",
@@ -51211,13 +51263,989 @@
         }
       }
     },
+    "/v1/email-databases/{databaseId}/lists/{listId}/welcome": {
+      "get": {
+        "summary": "Read the welcome message of a list",
+        "tags": [
+          "Email lists"
+        ],
+        "description": "EM-465. Viewer or above. Sent once to each contact who becomes subscribed, by joining the list or one that brings it, while it is `on`; never by an import, a batch or a bulk action, unless a person asks with the number. It is marketing: it waits for the morning, and carries its way out. The draft in every language, with its checks; `ownWords` is false while the list sends Inlet’s own words, which exist in 18 languages.",
+        "parameters": [
+          {
+            "schema": {
+              "default": "blocks",
+              "type": "string",
+              "enum": [
+                "blocks",
+                "markdown"
+              ]
+            },
+            "in": "query",
+            "name": "body",
+            "required": false,
+            "description": "EM-400: how the bodies of the format `blocks` are answered."
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "path",
+            "name": "databaseId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "in": "path",
+            "name": "listId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "listId": {
+                      "type": "string"
+                    },
+                    "ownWords": {
+                      "type": "boolean",
+                      "description": "False: Inlet’s own words."
+                    },
+                    "content": {
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string"
+                      },
+                      "additionalProperties": {
+                        "type": "object",
+                        "properties": {
+                          "format": {
+                            "type": "string",
+                            "enum": [
+                              "blocks",
+                              "html",
+                              "text"
+                            ]
+                          },
+                          "subject": {
+                            "type": "string"
+                          },
+                          "preheader": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "format",
+                          "subject",
+                          "preheader"
+                        ],
+                        "additionalProperties": {}
+                      },
+                      "description": "By language: `{format, subject, preheader, blocks | markdown | html | text, plainText?}`."
+                    },
+                    "revision": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991,
+                      "description": "EM-405: send it back with a save or a publication."
+                    },
+                    "checks": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "check": {
+                            "type": "string",
+                            "enum": [
+                              "subject",
+                              "body",
+                              "tags",
+                              "unsubscribe",
+                              "links",
+                              "size",
+                              "images",
+                              "plain_text",
+                              "languages",
+                              "words"
+                            ]
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "pass",
+                              "warning",
+                              "failure"
+                            ]
+                          },
+                          "findings": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "status": {
+                                  "type": "string",
+                                  "enum": [
+                                    "warning",
+                                    "failure"
+                                  ]
+                                },
+                                "language": {
+                                  "type": "string"
+                                },
+                                "variant": {
+                                  "type": "string",
+                                  "enum": [
+                                    "b"
+                                  ]
+                                },
+                                "path": {
+                                  "type": "string"
+                                },
+                                "line": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "column": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "message": {
+                                  "type": "string",
+                                  "description": "What is wrong and what to do."
+                                }
+                              },
+                              "required": [
+                                "status",
+                                "language",
+                                "message"
+                              ],
+                              "additionalProperties": false
+                            }
+                          }
+                        },
+                        "required": [
+                          "check",
+                          "status",
+                          "findings"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "The content rows of EM-440. A failure stops a sending; a warning does not."
+                    },
+                    "sendable": {
+                      "type": "boolean",
+                      "description": "False when a check fails: the draft is kept, and cannot be published."
+                    },
+                    "publishedAt": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Null: never published, so people receive Inlet’s words."
+                    },
+                    "hasUnpublishedChanges": {
+                      "type": "boolean"
+                    },
+                    "updateAvailable": {
+                      "type": "boolean",
+                      "description": "EM-453: the brand, the sender or the layout changed since. Publish again to take them."
+                    },
+                    "on": {
+                      "type": "boolean",
+                      "description": "EM-465: whether it is sent. `PATCH …/lists/{id}` with `welcomeOn` switches it."
+                    }
+                  },
+                  "required": [
+                    "listId",
+                    "ownWords",
+                    "content",
+                    "revision",
+                    "checks",
+                    "sendable",
+                    "publishedAt",
+                    "hasUnpublishedChanges",
+                    "updateAvailable",
+                    "on"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Save the draft of the welcome message",
+        "tags": [
+          "Email lists"
+        ],
+        "description": "EM-454, EM-465, EM-405. Creator or Admin. Every language: what is left out is removed. `content: null` goes back to Inlet’s words. Nobody receives it before it is published. Saved whatever problems it has, which `checks` lists. `stale_revision` when somebody saved since you read it.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "content": {
+                    "anyOf": [
+                      {
+                        "description": "By language, such as `{\"en\": {\"format\": \"blocks\", \"subject\": \"…\", \"preheader\": \"…\", \"markdown\": \"…\"}}`. A body is `blocks` or `markdown` in the format `blocks`, `html` or `text` in the others, with an optional `plainText`. Every language has the same format.",
+                        "type": "object",
+                        "propertyNames": {
+                          "type": "string"
+                        },
+                        "additionalProperties": {
+                          "oneOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "format": {
+                                  "type": "string",
+                                  "enum": [
+                                    "blocks"
+                                  ]
+                                },
+                                "subject": {
+                                  "default": "",
+                                  "type": "string"
+                                },
+                                "preheader": {
+                                  "default": "",
+                                  "type": "string"
+                                },
+                                "blocks": {
+                                  "type": "array",
+                                  "items": {
+                                    "$ref": "#/components/schemas/EmailBlockInput"
+                                  }
+                                },
+                                "plainText": {
+                                  "type": "string"
+                                },
+                                "plainTextFor": {
+                                  "type": "string",
+                                  "maxLength": 64
+                                }
+                              },
+                              "required": [
+                                "format",
+                                "blocks"
+                              ]
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "format": {
+                                  "type": "string",
+                                  "enum": [
+                                    "html"
+                                  ]
+                                },
+                                "subject": {
+                                  "default": "",
+                                  "type": "string"
+                                },
+                                "preheader": {
+                                  "default": "",
+                                  "type": "string"
+                                },
+                                "html": {
+                                  "type": "string"
+                                },
+                                "plainText": {
+                                  "type": "string"
+                                },
+                                "plainTextFor": {
+                                  "type": "string",
+                                  "maxLength": 64
+                                }
+                              },
+                              "required": [
+                                "format",
+                                "html"
+                              ]
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "format": {
+                                  "type": "string",
+                                  "enum": [
+                                    "text"
+                                  ]
+                                },
+                                "subject": {
+                                  "default": "",
+                                  "type": "string"
+                                },
+                                "preheader": {
+                                  "default": "",
+                                  "type": "string"
+                                },
+                                "text": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "format",
+                                "text"
+                              ]
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "revision"
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "default": "blocks",
+              "type": "string",
+              "enum": [
+                "blocks",
+                "markdown"
+              ]
+            },
+            "in": "query",
+            "name": "body",
+            "required": false,
+            "description": "EM-400: how the bodies of the format `blocks` are answered."
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "path",
+            "name": "databaseId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "in": "path",
+            "name": "listId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "listId": {
+                      "type": "string"
+                    },
+                    "ownWords": {
+                      "type": "boolean",
+                      "description": "False: Inlet’s own words."
+                    },
+                    "content": {
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string"
+                      },
+                      "additionalProperties": {
+                        "type": "object",
+                        "properties": {
+                          "format": {
+                            "type": "string",
+                            "enum": [
+                              "blocks",
+                              "html",
+                              "text"
+                            ]
+                          },
+                          "subject": {
+                            "type": "string"
+                          },
+                          "preheader": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "format",
+                          "subject",
+                          "preheader"
+                        ],
+                        "additionalProperties": {}
+                      },
+                      "description": "By language: `{format, subject, preheader, blocks | markdown | html | text, plainText?}`."
+                    },
+                    "revision": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991,
+                      "description": "EM-405: send it back with a save or a publication."
+                    },
+                    "checks": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "check": {
+                            "type": "string",
+                            "enum": [
+                              "subject",
+                              "body",
+                              "tags",
+                              "unsubscribe",
+                              "links",
+                              "size",
+                              "images",
+                              "plain_text",
+                              "languages",
+                              "words"
+                            ]
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "pass",
+                              "warning",
+                              "failure"
+                            ]
+                          },
+                          "findings": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "status": {
+                                  "type": "string",
+                                  "enum": [
+                                    "warning",
+                                    "failure"
+                                  ]
+                                },
+                                "language": {
+                                  "type": "string"
+                                },
+                                "variant": {
+                                  "type": "string",
+                                  "enum": [
+                                    "b"
+                                  ]
+                                },
+                                "path": {
+                                  "type": "string"
+                                },
+                                "line": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "column": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "message": {
+                                  "type": "string",
+                                  "description": "What is wrong and what to do."
+                                }
+                              },
+                              "required": [
+                                "status",
+                                "language",
+                                "message"
+                              ],
+                              "additionalProperties": false
+                            }
+                          }
+                        },
+                        "required": [
+                          "check",
+                          "status",
+                          "findings"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "The content rows of EM-440. A failure stops a sending; a warning does not."
+                    },
+                    "sendable": {
+                      "type": "boolean",
+                      "description": "False when a check fails: the draft is kept, and cannot be published."
+                    },
+                    "publishedAt": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Null: never published, so people receive Inlet’s words."
+                    },
+                    "hasUnpublishedChanges": {
+                      "type": "boolean"
+                    },
+                    "updateAvailable": {
+                      "type": "boolean",
+                      "description": "EM-453: the brand, the sender or the layout changed since. Publish again to take them."
+                    },
+                    "on": {
+                      "type": "boolean",
+                      "description": "EM-465: whether it is sent. `PATCH …/lists/{id}` with `welcomeOn` switches it."
+                    }
+                  },
+                  "required": [
+                    "listId",
+                    "ownWords",
+                    "content",
+                    "revision",
+                    "checks",
+                    "sendable",
+                    "publishedAt",
+                    "hasUnpublishedChanges",
+                    "updateAvailable",
+                    "on"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/email-databases/{databaseId}/lists/{listId}/welcome/publish": {
+      "post": {
+        "summary": "Publish the welcome message",
+        "tags": [
+          "Email lists"
+        ],
+        "description": "EM-453, EM-150. Creator or Admin. From now on, whoever joins the list receives the draft, with the brand and the sender of the list as they are now, while the message is on. A key needs key sending: `403 key_sending_disabled` otherwise, with the page where a person can do it. `content_invalid` lists what to correct.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991,
+                    "description": "The revision you read: what you publish is what you saw."
+                  }
+                },
+                "required": [
+                  "revision"
+                ]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "default": "blocks",
+              "type": "string",
+              "enum": [
+                "blocks",
+                "markdown"
+              ]
+            },
+            "in": "query",
+            "name": "body",
+            "required": false,
+            "description": "EM-400: how the bodies of the format `blocks` are answered."
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "path",
+            "name": "databaseId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "in": "path",
+            "name": "listId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "listId": {
+                      "type": "string"
+                    },
+                    "ownWords": {
+                      "type": "boolean",
+                      "description": "False: Inlet’s own words."
+                    },
+                    "content": {
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string"
+                      },
+                      "additionalProperties": {
+                        "type": "object",
+                        "properties": {
+                          "format": {
+                            "type": "string",
+                            "enum": [
+                              "blocks",
+                              "html",
+                              "text"
+                            ]
+                          },
+                          "subject": {
+                            "type": "string"
+                          },
+                          "preheader": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "format",
+                          "subject",
+                          "preheader"
+                        ],
+                        "additionalProperties": {}
+                      },
+                      "description": "By language: `{format, subject, preheader, blocks | markdown | html | text, plainText?}`."
+                    },
+                    "revision": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991,
+                      "description": "EM-405: send it back with a save or a publication."
+                    },
+                    "checks": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "check": {
+                            "type": "string",
+                            "enum": [
+                              "subject",
+                              "body",
+                              "tags",
+                              "unsubscribe",
+                              "links",
+                              "size",
+                              "images",
+                              "plain_text",
+                              "languages",
+                              "words"
+                            ]
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "pass",
+                              "warning",
+                              "failure"
+                            ]
+                          },
+                          "findings": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "status": {
+                                  "type": "string",
+                                  "enum": [
+                                    "warning",
+                                    "failure"
+                                  ]
+                                },
+                                "language": {
+                                  "type": "string"
+                                },
+                                "variant": {
+                                  "type": "string",
+                                  "enum": [
+                                    "b"
+                                  ]
+                                },
+                                "path": {
+                                  "type": "string"
+                                },
+                                "line": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "column": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "message": {
+                                  "type": "string",
+                                  "description": "What is wrong and what to do."
+                                }
+                              },
+                              "required": [
+                                "status",
+                                "language",
+                                "message"
+                              ],
+                              "additionalProperties": false
+                            }
+                          }
+                        },
+                        "required": [
+                          "check",
+                          "status",
+                          "findings"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "The content rows of EM-440. A failure stops a sending; a warning does not."
+                    },
+                    "sendable": {
+                      "type": "boolean",
+                      "description": "False when a check fails: the draft is kept, and cannot be published."
+                    },
+                    "publishedAt": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Null: never published, so people receive Inlet’s words."
+                    },
+                    "hasUnpublishedChanges": {
+                      "type": "boolean"
+                    },
+                    "updateAvailable": {
+                      "type": "boolean",
+                      "description": "EM-453: the brand, the sender or the layout changed since. Publish again to take them."
+                    },
+                    "on": {
+                      "type": "boolean",
+                      "description": "EM-465: whether it is sent. `PATCH …/lists/{id}` with `welcomeOn` switches it."
+                    }
+                  },
+                  "required": [
+                    "listId",
+                    "ownWords",
+                    "content",
+                    "revision",
+                    "checks",
+                    "sendable",
+                    "publishedAt",
+                    "hasUnpublishedChanges",
+                    "updateAvailable",
+                    "on"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/email-databases/{databaseId}/lists/{listId}/subscriptions": {
       "post": {
         "summary": "Change one contact’s subscription",
         "tags": [
           "Email lists"
         ],
-        "description": "EM-031 to EM-033. Creator or Admin. Names an existing contact by `contactId`, `address` or `userId`. `subscribed` on a list with double opt-in leaves it `pending` and sends the person a message to confirm (EM-033), unless `consent` says where they already did. `contact_unsubscribed` for a person who left: only they can come back, and `askAgain: true` asks them. `recipient_suppressed` for an address that receives nothing. An address is asked at most once an hour and three times a day: beyond, the answer is the same and nothing is sent (EM-035).",
+        "description": "EM-031 to EM-033. Creator or Admin. Names an existing contact by `contactId`, `address` or `userId`. `subscribed` on a list with double opt-in leaves it `pending` and sends the person a message to confirm (EM-033), unless `consent` says where they already did. `contact_unsubscribed` for a person who left: only they can come back, and `askAgain: true` asks them. `recipient_suppressed` for an address that receives nothing. An address is asked at most once an hour and three times a day: beyond, the answer is the same and nothing is sent (EM-035). Whoever becomes `subscribed` receives the welcome message, once, where it is on (EM-465).",
         "requestBody": {
           "required": true,
           "content": {
@@ -51317,13 +52345,20 @@
                         }
                       ],
                       "description": "The state it is in now; null when the contact is not on the list."
+                    },
+                    "automaticMessagesHeld": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991,
+                      "description": "How many of the messages this call caused by itself, such as a welcome, wait for a person: with key sending off, a key causes them for so many people an hour and a day. `GET …/held` lists them."
                     }
                   },
                   "required": [
                     "contactId",
                     "listId",
                     "listKey",
-                    "state"
+                    "state",
+                    "automaticMessagesHeld"
                   ],
                   "additionalProperties": false
                 }
@@ -53066,7 +54101,7 @@
         "tags": [
           "Email contacts"
         ],
-        "description": "EM-022, EM-024. Creator or Admin; `delete` takes a database or project Admin. On `contactIds`, or on everything a `filter` matches. The first request answers `contacts`, how many it concerns, and changes nothing. Send it again with `confirmContactCount` set to that number: `409 recipient_count_mismatch` gives the new one when it has changed. Up to 500 contacts are changed by request: send the same body with `cursor` until `nextCursor` is null. A person who left a list, or is suppressed, is refused and stays as they are. No message is sent, unless `sendConfirmations` asks people to confirm that they want to be on the list: then repeat `recipients` as `confirmRecipientCount` too, and a key needs key sending (`403 key_sending_disabled`). The activity keeps the figures of the run, unfinished ones included.",
+        "description": "EM-022, EM-024. Creator or Admin; `delete` takes a database or project Admin. On `contactIds`, or on everything a `filter` matches. The first request answers `contacts`, how many it concerns, and changes nothing. Send it again with `confirmContactCount` set to that number: `409 recipient_count_mismatch` gives the new one when it has changed. Up to 500 contacts are changed by request: send the same body with `cursor` until `nextCursor` is null. A person who left a list, or is suppressed, is refused and stays as they are. No message is sent, unless `sendConfirmations` asks people to confirm that they want to be on the list: then repeat `recipients` as `confirmRecipientCount` too, and a key needs key sending (`403 key_sending_disabled`). `sendWelcome` with a `consent` sends those it subscribes the welcome message, under the same rule. The activity keeps the figures of the run, unfinished ones included.",
         "requestBody": {
           "required": true,
           "content": {
@@ -53288,6 +54323,10 @@
                     "description": "EM-024, of `subscribe`: in place of `consent`, ask each person to confirm by message. A sending to many: state its number in `confirmRecipientCount`.",
                     "type": "boolean"
                   },
+                  "sendWelcome": {
+                    "description": "EM-024, of `subscribe` with a `consent`: send those it subscribes the welcome message of the list, and of the lists it brings, where it is on. A sending to many too.",
+                    "type": "boolean"
+                  },
                   "confirmRecipientCount": {
                     "description": "EM-151: the `recipients` of the first request.",
                     "type": "integer",
@@ -53338,7 +54377,7 @@
                           "type": "null"
                         }
                       ],
-                      "description": "With `sendConfirmations`: how many would receive a message now. Null otherwise."
+                      "description": "With `sendConfirmations` or `sendWelcome`: how many would receive a message now. Null otherwise."
                     },
                     "started": {
                       "type": "boolean",
@@ -53457,6 +54496,484 @@
             }
           },
           "503": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/email-databases/{databaseId}/held": {
+      "get": {
+        "summary": "List the automatic messages that wait",
+        "tags": [
+          "Email messages"
+        ],
+        "description": "EM-153. Viewer or above. With key sending off, what a key causes by itself, such as the welcome of a customer it subscribes, leaves for `keyLimits.automaticPerHour` people an hour and `automaticPerDay` a day. The rest waits here for a person, the oldest first, and is dropped after seven days.",
+        "parameters": [
+          {
+            "schema": {
+              "default": 50,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            },
+            "in": "query",
+            "name": "limit",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 2000
+            },
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "description": "The `nextCursor` of the previous page."
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "path",
+            "name": "databaseId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "messages": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "type": "string",
+                            "description": "`welcome`, or `confirmation` for a person who left and is asked to come back."
+                          },
+                          "contactId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "to": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "listId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "listName": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "causedBy": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "key"
+                                    ]
+                                  },
+                                  "id": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "id"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "createdAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "heldAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "dropsAt": {
+                            "description": "When it is dropped if nobody releases it.",
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "kind",
+                          "contactId",
+                          "to",
+                          "listId",
+                          "listName",
+                          "causedBy",
+                          "createdAt",
+                          "heldAt",
+                          "dropsAt"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "people": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991,
+                      "description": "How many people all of them are for, on every page: the number that dropping them asks for."
+                    },
+                    "recipients": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991,
+                      "description": "Of these, how many would receive one now: not who has left since. The number that releasing them asks for."
+                    },
+                    "nextCursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "messages",
+                    "people",
+                    "recipients",
+                    "nextCursor"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/email-databases/{databaseId}/held/release": {
+      "post": {
+        "summary": "Send automatic messages that wait",
+        "tags": [
+          "Email messages"
+        ],
+        "description": "EM-153, EM-151. A signed-in Creator or Admin, never a key. `confirmRecipientCount` is how many people would receive one now. Whoever left the list meanwhile, or was suppressed, receives nothing, and their message says why.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "messageIds": {
+                    "description": "These, one or several.",
+                    "minItems": 1,
+                    "maxItems": 1000,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    }
+                  },
+                  "all": {
+                    "description": "Or every one that waits.",
+                    "type": "boolean",
+                    "enum": [
+                      true
+                    ]
+                  },
+                  "confirmRecipientCount": {
+                    "description": "EM-151: the exact number of people. `409 recipient_count_mismatch` gives it.",
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "path",
+            "name": "databaseId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "released": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "skipped": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991,
+                      "description": "Messages to people who may not receive them any more."
+                    }
+                  },
+                  "required": [
+                    "released",
+                    "skipped"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/email-databases/{databaseId}/held/drop": {
+      "post": {
+        "summary": "Drop automatic messages that wait",
+        "tags": [
+          "Email messages"
+        ],
+        "description": "EM-153. A signed-in Creator or Admin, never a key. They are never sent: a welcome is once for each contact and list, so it is not made again either. `confirmRecipientCount` is how many people they are for.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "messageIds": {
+                    "description": "These, one or several.",
+                    "minItems": 1,
+                    "maxItems": 1000,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    }
+                  },
+                  "all": {
+                    "description": "Or every one that waits.",
+                    "type": "boolean",
+                    "enum": [
+                      true
+                    ]
+                  },
+                  "confirmRecipientCount": {
+                    "description": "EM-151: the exact number of people. `409 recipient_count_mismatch` gives it.",
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "path",
+            "name": "databaseId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "dropped": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "dropped"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
             "description": "Default Response",
             "content": {
               "application/json": {
@@ -54422,8 +55939,12 @@
                     "description": "EM-024: in place of `consent`, ask each person the file would subscribe to confirm by message. A sending to many: state its number in `confirmRecipientCount`.",
                     "type": "boolean"
                   },
+                  "sendWelcome": {
+                    "description": "EM-024, with a `consent`: send those the file subscribes the welcome message of their lists, where it is on. A sending to many too.",
+                    "type": "boolean"
+                  },
                   "confirmRecipientCount": {
-                    "description": "EM-151: how many people would receive a confirmation now. Left out or wrong, `recipient_count_mismatch` gives the number, and nothing is started.",
+                    "description": "EM-151: how many people would receive a message now. Left out or wrong, `recipient_count_mismatch` gives the number, and nothing is started.",
                     "type": "integer",
                     "minimum": 0,
                     "maximum": 9007199254740991
@@ -56669,7 +58190,7 @@
                     ]
                   },
                   "listId": {
-                    "description": "With `kind: confirmation`: the list it is for, whose name and sender it shows.",
+                    "description": "With `kind` `confirmation`, or `marketing` for its welcome message: the list it is for, whose name and sender it shows.",
                     "type": "string",
                     "maxLength": 64
                   },
@@ -78150,6 +79671,7 @@
                               "events_missing",
                               "guard",
                               "key_ceiling",
+                              "automatic_held",
                               "webhook"
                             ]
                           },
@@ -85966,6 +87488,20 @@
                                         "type": "integer",
                                         "minimum": -9007199254740991,
                                         "maximum": 9007199254740991
+                                      },
+                                      "waveHeld": {
+                                        "description": "Once confirmed, its next wave is on hold again.",
+                                        "type": "boolean",
+                                        "enum": [
+                                          true
+                                        ]
+                                      },
+                                      "guard": {
+                                        "description": "The guard had paused it: confirming it goes past that.",
+                                        "type": "boolean",
+                                        "enum": [
+                                          true
+                                        ]
                                       }
                                     },
                                     "additionalProperties": false,
@@ -89683,6 +91219,20 @@
                                   "type": "integer",
                                   "minimum": -9007199254740991,
                                   "maximum": 9007199254740991
+                                },
+                                "waveHeld": {
+                                  "description": "Once confirmed, its next wave is on hold again.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
+                                },
+                                "guard": {
+                                  "description": "The guard had paused it: confirming it goes past that.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
                                 }
                               },
                               "additionalProperties": false,
@@ -91488,6 +93038,20 @@
                                   "type": "integer",
                                   "minimum": -9007199254740991,
                                   "maximum": 9007199254740991
+                                },
+                                "waveHeld": {
+                                  "description": "Once confirmed, its next wave is on hold again.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
+                                },
+                                "guard": {
+                                  "description": "The guard had paused it: confirming it goes past that.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
                                 }
                               },
                               "additionalProperties": false,
@@ -96239,6 +97803,20 @@
                                   "type": "integer",
                                   "minimum": -9007199254740991,
                                   "maximum": 9007199254740991
+                                },
+                                "waveHeld": {
+                                  "description": "Once confirmed, its next wave is on hold again.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
+                                },
+                                "guard": {
+                                  "description": "The guard had paused it: confirming it goes past that.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
                                 }
                               },
                               "additionalProperties": false,
@@ -100602,6 +102180,20 @@
                                   "type": "integer",
                                   "minimum": -9007199254740991,
                                   "maximum": 9007199254740991
+                                },
+                                "waveHeld": {
+                                  "description": "Once confirmed, its next wave is on hold again.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
+                                },
+                                "guard": {
+                                  "description": "The guard had paused it: confirming it goes past that.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
                                 }
                               },
                               "additionalProperties": false,
@@ -102389,6 +103981,20 @@
                                   "type": "integer",
                                   "minimum": -9007199254740991,
                                   "maximum": 9007199254740991
+                                },
+                                "waveHeld": {
+                                  "description": "Once confirmed, its next wave is on hold again.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
+                                },
+                                "guard": {
+                                  "description": "The guard had paused it: confirming it goes past that.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
                                 }
                               },
                               "additionalProperties": false,
@@ -104678,6 +106284,20 @@
                                   "type": "integer",
                                   "minimum": -9007199254740991,
                                   "maximum": 9007199254740991
+                                },
+                                "waveHeld": {
+                                  "description": "Once confirmed, its next wave is on hold again.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
+                                },
+                                "guard": {
+                                  "description": "The guard had paused it: confirming it goes past that.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
                                 }
                               },
                               "additionalProperties": false,
@@ -106520,6 +108140,20 @@
                                   "type": "integer",
                                   "minimum": -9007199254740991,
                                   "maximum": 9007199254740991
+                                },
+                                "waveHeld": {
+                                  "description": "Once confirmed, its next wave is on hold again.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
+                                },
+                                "guard": {
+                                  "description": "The guard had paused it: confirming it goes past that.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
                                 }
                               },
                               "additionalProperties": false,
@@ -108320,6 +109954,20 @@
                                   "type": "integer",
                                   "minimum": -9007199254740991,
                                   "maximum": 9007199254740991
+                                },
+                                "waveHeld": {
+                                  "description": "Once confirmed, its next wave is on hold again.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
+                                },
+                                "guard": {
+                                  "description": "The guard had paused it: confirming it goes past that.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
                                 }
                               },
                               "additionalProperties": false,
@@ -110150,6 +111798,20 @@
                                   "type": "integer",
                                   "minimum": -9007199254740991,
                                   "maximum": 9007199254740991
+                                },
+                                "waveHeld": {
+                                  "description": "Once confirmed, its next wave is on hold again.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
+                                },
+                                "guard": {
+                                  "description": "The guard had paused it: confirming it goes past that.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
                                 }
                               },
                               "additionalProperties": false,
@@ -111980,6 +113642,20 @@
                                   "type": "integer",
                                   "minimum": -9007199254740991,
                                   "maximum": 9007199254740991
+                                },
+                                "waveHeld": {
+                                  "description": "Once confirmed, its next wave is on hold again.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
+                                },
+                                "guard": {
+                                  "description": "The guard had paused it: confirming it goes past that.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
                                 }
                               },
                               "additionalProperties": false,
@@ -113824,6 +115500,20 @@
                                   "type": "integer",
                                   "minimum": -9007199254740991,
                                   "maximum": 9007199254740991
+                                },
+                                "waveHeld": {
+                                  "description": "Once confirmed, its next wave is on hold again.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
+                                },
+                                "guard": {
+                                  "description": "The guard had paused it: confirming it goes past that.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
                                 }
                               },
                               "additionalProperties": false,
@@ -115652,6 +117342,20 @@
                                   "type": "integer",
                                   "minimum": -9007199254740991,
                                   "maximum": 9007199254740991
+                                },
+                                "waveHeld": {
+                                  "description": "Once confirmed, its next wave is on hold again.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
+                                },
+                                "guard": {
+                                  "description": "The guard had paused it: confirming it goes past that.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
                                 }
                               },
                               "additionalProperties": false,
@@ -117454,6 +119158,20 @@
                                   "type": "integer",
                                   "minimum": -9007199254740991,
                                   "maximum": 9007199254740991
+                                },
+                                "waveHeld": {
+                                  "description": "Once confirmed, its next wave is on hold again.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
+                                },
+                                "guard": {
+                                  "description": "The guard had paused it: confirming it goes past that.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
                                 }
                               },
                               "additionalProperties": false,
@@ -119281,6 +120999,20 @@
                                   "type": "integer",
                                   "minimum": -9007199254740991,
                                   "maximum": 9007199254740991
+                                },
+                                "waveHeld": {
+                                  "description": "Once confirmed, its next wave is on hold again.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
+                                },
+                                "guard": {
+                                  "description": "The guard had paused it: confirming it goes past that.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
                                 }
                               },
                               "additionalProperties": false,
@@ -121149,6 +122881,20 @@
                                   "type": "integer",
                                   "minimum": -9007199254740991,
                                   "maximum": 9007199254740991
+                                },
+                                "waveHeld": {
+                                  "description": "Once confirmed, its next wave is on hold again.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
+                                },
+                                "guard": {
+                                  "description": "The guard had paused it: confirming it goes past that.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
                                 }
                               },
                               "additionalProperties": false,
@@ -122971,6 +124717,20 @@
                                   "type": "integer",
                                   "minimum": -9007199254740991,
                                   "maximum": 9007199254740991
+                                },
+                                "waveHeld": {
+                                  "description": "Once confirmed, its next wave is on hold again.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
+                                },
+                                "guard": {
+                                  "description": "The guard had paused it: confirming it goes past that.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
                                 }
                               },
                               "additionalProperties": false,
@@ -124789,6 +126549,20 @@
                                   "type": "integer",
                                   "minimum": -9007199254740991,
                                   "maximum": 9007199254740991
+                                },
+                                "waveHeld": {
+                                  "description": "Once confirmed, its next wave is on hold again.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
+                                },
+                                "guard": {
+                                  "description": "The guard had paused it: confirming it goes past that.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
                                 }
                               },
                               "additionalProperties": false,
@@ -126591,6 +128365,20 @@
                                   "type": "integer",
                                   "minimum": -9007199254740991,
                                   "maximum": 9007199254740991
+                                },
+                                "waveHeld": {
+                                  "description": "Once confirmed, its next wave is on hold again.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
+                                },
+                                "guard": {
+                                  "description": "The guard had paused it: confirming it goes past that.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
                                 }
                               },
                               "additionalProperties": false,
@@ -130971,6 +132759,20 @@
                                         "type": "integer",
                                         "minimum": -9007199254740991,
                                         "maximum": 9007199254740991
+                                      },
+                                      "waveHeld": {
+                                        "description": "Once confirmed, its next wave is on hold again.",
+                                        "type": "boolean",
+                                        "enum": [
+                                          true
+                                        ]
+                                      },
+                                      "guard": {
+                                        "description": "The guard had paused it: confirming it goes past that.",
+                                        "type": "boolean",
+                                        "enum": [
+                                          true
+                                        ]
                                       }
                                     },
                                     "additionalProperties": false,
@@ -134699,6 +136501,20 @@
                                   "type": "integer",
                                   "minimum": -9007199254740991,
                                   "maximum": 9007199254740991
+                                },
+                                "waveHeld": {
+                                  "description": "Once confirmed, its next wave is on hold again.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
+                                },
+                                "guard": {
+                                  "description": "The guard had paused it: confirming it goes past that.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
                                 }
                               },
                               "additionalProperties": false,
@@ -136514,6 +138330,20 @@
                                   "type": "integer",
                                   "minimum": -9007199254740991,
                                   "maximum": 9007199254740991
+                                },
+                                "waveHeld": {
+                                  "description": "Once confirmed, its next wave is on hold again.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
+                                },
+                                "guard": {
+                                  "description": "The guard had paused it: confirming it goes past that.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
                                 }
                               },
                               "additionalProperties": false,
@@ -141217,6 +143047,20 @@
                                   "type": "integer",
                                   "minimum": -9007199254740991,
                                   "maximum": 9007199254740991
+                                },
+                                "waveHeld": {
+                                  "description": "Once confirmed, its next wave is on hold again.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
+                                },
+                                "guard": {
+                                  "description": "The guard had paused it: confirming it goes past that.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
                                 }
                               },
                               "additionalProperties": false,
@@ -143138,6 +144982,20 @@
                                   "type": "integer",
                                   "minimum": -9007199254740991,
                                   "maximum": 9007199254740991
+                                },
+                                "waveHeld": {
+                                  "description": "Once confirmed, its next wave is on hold again.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
+                                },
+                                "guard": {
+                                  "description": "The guard had paused it: confirming it goes past that.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
                                 }
                               },
                               "additionalProperties": false,
@@ -144930,6 +146788,20 @@
                                   "type": "integer",
                                   "minimum": -9007199254740991,
                                   "maximum": 9007199254740991
+                                },
+                                "waveHeld": {
+                                  "description": "Once confirmed, its next wave is on hold again.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
+                                },
+                                "guard": {
+                                  "description": "The guard had paused it: confirming it goes past that.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
                                 }
                               },
                               "additionalProperties": false,
@@ -146867,6 +148739,20 @@
                                   "type": "integer",
                                   "minimum": -9007199254740991,
                                   "maximum": 9007199254740991
+                                },
+                                "waveHeld": {
+                                  "description": "Once confirmed, its next wave is on hold again.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
+                                },
+                                "guard": {
+                                  "description": "The guard had paused it: confirming it goes past that.",
+                                  "type": "boolean",
+                                  "enum": [
+                                    true
+                                  ]
                                 }
                               },
                               "additionalProperties": false,

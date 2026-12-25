@@ -79,10 +79,13 @@ const contactDetailSchema = contactSchema.extend({
 
 const subscriptionAnswer = z.object({ listId: z.string(), listKey: z.string(), state: subscriptionState.nullable().describe('Null when the contact is not on the list.') });
 const outcome = z.enum(['created', 'updated', 'unchanged']);
+/** EM-153. */
+export const automaticMessagesHeld = z.int().describe('How many of the messages this call caused by itself, such as a welcome, wait for a person: with key sending off, a key causes them for so many people an hour and a day. `GET …/held` lists them.');
 const writtenSchema = z.object({
   outcome,
   contact: contactDetailSchema,
   subscriptions: z.array(subscriptionAnswer).describe('Each list the request named, with the state it is in now. `pending`: a confirmation is awaited.'),
+  automaticMessagesHeld,
 });
 
 export const contactRefSchema = z
@@ -98,7 +101,7 @@ const BATCH_BODY_LIMIT = 24 * 1024 * 1024;
 
 export function emailContactRoutes(ctx: AppContext): FastifyPluginAsyncZod {
   return async (app) => {
-    const written = async (databaseId: string, { outcome: what, contactId, subscriptions }: WrittenContact) => ({ outcome: what, contact: await readContact(ctx, databaseId, contactId), subscriptions });
+    const written = async (databaseId: string, { outcome: what, contactId, subscriptions, automaticMessagesHeld: held }: WrittenContact & { automaticMessagesHeld: number }) => ({ outcome: what, contact: await readContact(ctx, databaseId, contactId), subscriptions, automaticMessagesHeld: held });
 
     app.post(
       '/email-databases/:databaseId/contacts',
@@ -129,11 +132,12 @@ export function emailContactRoutes(ctx: AppContext): FastifyPluginAsyncZod {
           tags: ['Email contacts'],
           summary: 'Create or update up to 1,000 contacts',
           description:
-            'EM-016, EM-024. Creator or Admin. Each item is the body of `POST /contacts`, and succeeds or fails alone, in order. It sends no message, so an item that joins a list with double opt-in must state `consent`; without it, or for a person who left, the contact is written and its `subscriptions` entry carries the error. `changeAddress` and `askAgain` are for one contact at a time.\n\n`sendConfirmations: true` asks each person who joins a list without a `consent` to confirm by message. That is a sending to many: `409 recipient_count_mismatch` gives the number of people, to repeat in `confirmRecipientCount`, and a key needs key sending (`403 key_sending_disabled`).',
+            'EM-016, EM-024. Creator or Admin. Each item is the body of `POST /contacts`, and succeeds or fails alone, in order. It sends no message, so an item that joins a list with double opt-in must state `consent`; without it, or for a person who left, the contact is written and its `subscriptions` entry carries the error. `changeAddress` and `askAgain` are for one contact at a time.\n\n`sendConfirmations: true` asks each person who joins a list without a `consent` to confirm by message. That is a sending to many: `409 recipient_count_mismatch` gives the number of people, to repeat in `confirmRecipientCount`, and a key needs key sending (`403 key_sending_disabled`). `sendWelcome: true` sends those who become subscribed the welcome message of their lists, where it is on, under the same rule; the number is then of everybody who would receive one or the other.',
           params: databaseIdParam,
           body: z.object({
             contacts: z.array(z.record(z.string(), z.unknown())).min(1).max(CONTACT_BATCH_MAX).describe('Each as `POST /contacts` takes it.'),
             sendConfirmations: z.boolean().optional(),
+            sendWelcome: z.boolean().optional(),
             confirmRecipientCount: z.int().min(0).optional(),
           }),
           response: {

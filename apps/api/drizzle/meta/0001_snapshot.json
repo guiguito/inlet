@@ -1,5 +1,5 @@
 {
-  "id": "15240d24-c603-4a37-8396-9ed531dd1f10",
+  "id": "363c84f0-2a36-442d-80f7-75a9f6bc1f6c",
   "prevId": "3dd5663b-6722-48ce-afb8-73b20e2d8a05",
   "version": "7",
   "dialect": "postgresql",
@@ -11023,6 +11023,34 @@
           "method": "btree",
           "with": {}
         },
+        "email_messages_held_idx": {
+          "name": "email_messages_held_idx",
+          "columns": [
+            {
+              "expression": "email_database_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "state_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"email_messages\".\"state\" = 'pending' and \"email_messages\".\"wait_reason\" = 'automatic_held'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "email_messages_wave_idx": {
           "name": "email_messages_wave_idx",
           "columns": [
@@ -14126,6 +14154,89 @@
         }
       },
       "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.email_welcomed": {
+      "name": "email_welcomed",
+      "schema": "",
+      "columns": {
+        "contact_id": {
+          "name": "contact_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "list_id": {
+          "name": "list_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "email_welcomed_list_idx": {
+          "name": "email_welcomed_list_idx",
+          "columns": [
+            {
+              "expression": "list_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "email_welcomed_contact_id_email_contacts_id_fk": {
+          "name": "email_welcomed_contact_id_email_contacts_id_fk",
+          "tableFrom": "email_welcomed",
+          "tableTo": "email_contacts",
+          "columnsFrom": [
+            "contact_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "email_welcomed_list_id_email_lists_id_fk": {
+          "name": "email_welcomed_list_id_email_lists_id_fk",
+          "tableFrom": "email_welcomed",
+          "tableTo": "email_lists",
+          "columnsFrom": [
+            "list_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "email_welcomed_contact_id_list_id_pk": {
+          "name": "email_welcomed_contact_id_list_id_pk",
+          "columns": [
+            "contact_id",
+            "list_id"
+          ]
+        }
+      },
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},

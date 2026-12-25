@@ -32,6 +32,10 @@ export const sv: Words = {
     body: 'Den här adressen har angetts igen för en prenumeration på {list}. Du prenumererar redan och behöver inte göra något.',
     button: 'Hantera mina inställningar',
   },
+  welcomeMessage: {
+    subject: 'Din prenumeration på {list} är aktiv',
+    body: 'Din prenumeration på {list} är registrerad. Från och med nu kommer meddelandena till den här adressen.',
+  },
   preferencesPage: {
     title: 'Dina e-postinställningar',
     intro: 'Valen gäller för {email}.',

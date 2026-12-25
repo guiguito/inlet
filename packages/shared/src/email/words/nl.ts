@@ -32,6 +32,10 @@ export const nl: Words = {
     body: 'Dit adres is opnieuw opgegeven voor {list}. U bent al aangemeld en hoeft niets te doen.',
     button: 'Mijn voorkeuren beheren',
   },
+  welcomeMessage: {
+    subject: 'Uw aanmelding voor {list} is actief',
+    body: 'Uw aanmelding voor {list} is verwerkt. Vanaf nu ontvangt u de berichten op dit adres.',
+  },
   preferencesPage: {
     title: 'Uw e-mailvoorkeuren',
     intro: 'Deze keuzes gelden voor {email}.',

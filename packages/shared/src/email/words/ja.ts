@@ -32,6 +32,10 @@ export const ja: Words = {
     body: 'このアドレスで{list}への登録が再度申し込まれました。すでに登録済みのため、お手続きは不要です。',
     button: '配信設定を変更する',
   },
+  welcomeMessage: {
+    subject: '{list}への登録が完了しました',
+    body: '{list}への登録を受け付けました。今後のお知らせはこのアドレスにお届けします。',
+  },
   preferencesPage: {
     title: 'メール配信の設定',
     intro: 'この設定は {email} に適用されます。',

@@ -292,7 +292,7 @@ with a contact (`contactId`), with fields you type (`contact`), or with neither:
 Lovelace. `emptyValues` lists the tags that stay empty for that reader.
 
 A look can be tried before it is saved: `brand` takes what `POST …/brands` takes, in place of `brandId`, and stores nothing. With
-`"kind": "confirmation"`, `listId` shows the message with the name and the sender of that list.
+`"kind": "confirmation"`, or `"marketing"` for a welcome message, `listId` shows the message with the name and the sender of that list.
 
 The links that act for a reader, to unsubscribe, to confirm, to change preferences, lead nowhere in a
 preview, so that nobody can answer in someone's place.
@@ -404,6 +404,7 @@ unsubscribing leaves that list.
 | `doubleOptIn` | On unless you turn it off. The person confirms by a message, which proves that the address is theirs |
 | `alsoSubscribeTo` | Other lists that new subscribers of this one join at the same time |
 | `senderId` | Who its messages come from |
+| `welcomeOn` | Whether whoever joins receives [its welcome message](#the-welcome-message) |
 
 A contact on a list is in one of three states: `pending` until they confirm, `subscribed`, or `unsubscribed`.
 To change one contact:
@@ -462,6 +463,46 @@ everybody who joins.
 request is refused with `recipient_count_mismatch` and the number of people who would receive a message (a bulk
 action answers it as `recipients`). Repeat it as `confirmRecipientCount`. Those already subscribed, who left, who are
 suppressed or who were asked in the last hour are not in the number. A key needs key sending for it.
+
+### The welcome message
+
+A list, that of a newsletter included, can welcome whoever joins it. It is off until you switch it on:
+
+```bash
+curl -s "$API/lists/lst_…/welcome?body=markdown" -H "$AUTH"             # what it says, whether it is `on`, and its checks
+curl -s -X PATCH "$API/lists/lst_…" -H "$AUTH" -H "$JSON" -d '{"welcomeOn": true}'
+```
+
+It says what Inlet wrote, in 18 languages, until you save a draft and publish it, as you do for the confirmation: `PUT …/welcome`, then
+`POST …/welcome/publish`. A key may write the draft. It publishes it, or switches it on, only while key sending is on.
+
+- **Once for each person and list, for good.** Somebody who leaves and comes back does not get it again, nor does somebody who confirms a new address. A contact you delete
+  and create again is another person.
+- **When they are subscribed**: at once on a list that asks for nothing, and otherwise once they have confirmed. Each list sends its own, those of `alsoSubscribeTo` included.
+- **It is a marketing message.** It needs a sender with a postal address, can be left in one press, waits for the morning when quiet hours are on, and does not count toward the frequency cap.
+- **A batch, a bulk action and an import send none**, unless you ask with `sendWelcome: true` and the number of people in `confirmRecipientCount`, which the refusal gives. Those you ask to confirm
+  are welcomed once they have.
+- If it cannot be made any more, because its sender lost its postal address for example, people join all the same and receive none: its page says what is wrong.
+
+### What a key may cause
+
+With key sending off, a key writes to nobody by the hundred. It can still sign up your customers one at a time, and what follows by itself is counted: at most **100 people an hour and 500 a
+day**, over all the keys of the email database, receive a welcome message, or a question whether they want to come back (`askAgain`), because of its calls. An Admin can raise both (`keyLimits`).
+What a person does is never counted: a signed-in user who adds a contact, or a customer who confirms. So with double opt-in, 150 customers in an hour all get their confirmation and then their welcome.
+
+Beyond that the messages wait. The call succeeds, with `automaticMessagesHeld` in its answer, and your team is told once.
+
+```bash
+curl -s "$API/held" -H "$AUTH"                                          # {"messages": […], "people": 12, "recipients": 11, …}
+curl -s -X POST "$API/held/release" -H "Cookie: $SESSION" -H "$JSON" -d '{"all": true, "confirmRecipientCount": 11}'
+curl -s -X POST "$API/held/drop" -H "Cookie: $SESSION" -H "$JSON" -d '{"messageIds": ["msg_…"], "confirmRecipientCount": 1}'
+```
+
+Only a signed-in Creator or Admin releases or drops them, with the exact number: `recipients` to release, `people` to drop. Whoever left the list meanwhile receives nothing. **After seven days**
+they are dropped, and the activity says so. A welcome that was dropped is not made again.
+
+**Turning key sending off** also holds, at once, every issue and campaign that a key scheduled, released or resumed and that has messages left, those already released included, and the welcome messages a key
+asked for that have not left. A person confirms each campaign, with the number: one whose time has not come goes back to waiting for it. What a person updated, moved or confirmed is theirs, and goes on.
 
 ## What your readers can do
 
@@ -629,7 +670,7 @@ refused: ask for the number again.
 | `action.do` | With | What it does |
 | --- | --- | --- |
 | `add_tags`, `remove_tags` | `tags` | |
-| `subscribe` | `list`, `consent` | `consent` says where these people agreed, and is kept on each. With `sendConfirmations` in its place, [each is asked](#asking-people-to-confirm) |
+| `subscribe` | `list`, `consent` | `consent` says where these people agreed, and is kept on each. With `sendConfirmations` in its place, [each is asked](#asking-people-to-confirm). `sendWelcome` [welcomes](#the-welcome-message) those it subscribes |
 | `unsubscribe` | `list` | Records that they asked to leave: only they can come back |
 | `take_off` | `list` | Corrects a mistake of yours: you can put them back |
 | `delete` | | For an Admin. What each one left is remembered |

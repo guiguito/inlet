@@ -86,7 +86,7 @@ export async function sendTest(ctx: AppContext, database: EmailDatabaseRow, prin
         causedBy: principal, to, contactId: (await contactAt(tx, database.id, to))?.id ?? null, sendingKind: 'test', stream: 'transactional', language: template.language,
         content: { inline: { template, sender } }, values: keepRead(template, values), senderId, senderAddress: `@${senderDomain}`, connectionId, showsContactId: request.contactId ?? null,
       });
-      sent.push({ id, to: to.address, state });
+      sent.push({ id, to: to.address, state: state === 'skipped' ? state : ('queued' as const) });
     }
     await recordEmailActivity(tx, { databaseId: database.id, kind: 'test_sent', principal, details: { messages: sent.length } });
     return sent;

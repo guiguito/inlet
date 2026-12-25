@@ -32,6 +32,10 @@ export const it: Words = {
     body: 'Questo indirizzo è stato indicato di nuovo per l’iscrizione a {list}. È già iscritto, quindi non deve fare nulla.',
     button: 'Gestisci le mie preferenze',
   },
+  welcomeMessage: {
+    subject: 'La sua iscrizione a {list} è attiva',
+    body: 'La sua iscrizione a {list} è stata registrata. Da ora in poi riceverà i messaggi a questo indirizzo.',
+  },
   preferencesPage: {
     title: 'Le sue preferenze e-mail',
     intro: 'Queste scelte valgono per {email}.',

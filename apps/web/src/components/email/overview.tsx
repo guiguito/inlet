@@ -177,7 +177,7 @@ function ScoreCard({ reputation }: { reputation: Overview['reputation'] }) {
   );
 }
 
-const ABOUT: Record<string, string> = { hold: 'Held after a restore', connection: 'Connection', domain: 'Domain', link_domain: 'Link domain', events_missing: 'No news', guard: 'Limit passed', key_ceiling: 'API key', webhook: 'Webhook' };
+const ABOUT: Record<string, string> = { hold: 'Held after a restore', connection: 'Connection', domain: 'Domain', link_domain: 'Link domain', events_missing: 'No news', guard: 'Limit passed', key_ceiling: 'API key', automatic_held: 'Waiting for you', webhook: 'Webhook' };
 /** What needs a person, each with the way to where it is put right. */
 function Attention({ attention }: { attention: Overview['attention'] }) {
   const { to } = usePlace();
@@ -195,6 +195,7 @@ function Attention({ attention }: { attention: Overview['attention'] }) {
       case 'guard':
         return { href: place('delivery', 'health'), words: 'See what lowered it' };
       case 'key_ceiling':
+      case 'automatic_held':
         return { href: place('settings', 'keys'), words: 'See the limits' };
       case 'webhook':
         return { href: place('settings', 'webhooks', one.subjectId), words: 'Open the webhook' };

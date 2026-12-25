@@ -32,6 +32,10 @@ export const zh: Words = {
     body: '有人再次使用此地址订阅{list}。您已经订阅，无需进行任何操作。',
     button: '管理我的偏好',
   },
+  welcomeMessage: {
+    subject: '您已成功订阅{list}',
+    body: '您对{list}的订阅已登记。今后的邮件将发送到此地址。',
+  },
   preferencesPage: {
     title: '您的邮件偏好设置',
     intro: '以下设置适用于 {email}。',

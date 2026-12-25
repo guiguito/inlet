@@ -748,7 +748,8 @@ and goes, such as a quota that frees a little every quarter of an hour, is told 
 | `email_transactional_guard` | Too many transactional messages bounced or were reported as spam in seven days. Nothing is stopped |
 | `email_key_ceiling` | An API key near the number of people it may write to in a day |
 | `email_webhook_disabled` | An outbound webhook that failed for three days |
-| `email_sending_finished`, `email_sending_paused`, `email_sending_held`, `email_sending_failed`, `email_automatic_held` | Nothing yet: the choice is kept for issues, campaigns and automatic messages |
+| `email_automatic_held` | Automatic messages that API keys caused wait for a person. Told once, until none waits any more |
+| `email_sending_finished`, `email_sending_paused`, `email_sending_held`, `email_sending_failed` | Nothing yet: the choice is kept for issues and campaigns |
 
 Its messages never carry an address, a contact, a subject or a user ID.
 
@@ -3010,7 +3011,7 @@ insufficient_scope`.
 
 ```
 POST   …/contacts                         one contact, by address or userId → {outcome, contact, subscriptions}
-POST   …/contacts/batch                   {contacts: [up to 1,000], sendConfirmations?, confirmRecipientCount?} → {results, counts}
+POST   …/contacts/batch                   {contacts: [up to 1,000], sendConfirmations?, sendWelcome?, confirmRecipientCount?} → {results, counts}
 POST   …/contacts/search                  {search?, list?, subscription?, tag?, language?, suppression?, source?,
                                            segment?, sort?: "created" | "lastMessage", limit?, cursor?} → {contacts, total, nextCursor}
 POST   …/contacts/find                    {address} or {userId} or {contactId} → the contact
@@ -3028,12 +3029,16 @@ GET    …/event-names                      {events: [{name, params: {plan: ["st
 GET    …/lists                            {lists}, each with its counts
 POST   …/lists                            {name, key?, description?, translations?, senderId?, public?, doubleOptIn?, alsoSubscribeTo?}
 GET    …/lists/{listId}                   with usedBy
-PATCH  …/lists/{listId}                   what changes, the key excepted
+PATCH  …/lists/{listId}                   what changes, the key excepted, and welcomeOn
 DELETE …/lists/{listId}                   ?confirm=<exact name>
 GET    …/lists/{listId}/confirmation      ?body=blocks|markdown → the message that asks people to confirm, with revision and checks
 PUT    …/lists/{listId}/confirmation      {revision, content | null}
 POST   …/lists/{listId}/confirmation/publish   {revision}
-POST   …/lists/{listId}/subscriptions     {contactId | address | userId, state?, consent?, askAgain?} → {contactId, listId, listKey, state}
+GET|PUT …/lists/{listId}/welcome, POST …/publish   the same for its welcome message, with `on`
+POST   …/lists/{listId}/subscriptions     {contactId | address | userId, state?, consent?, askAgain?} → {contactId, listId, listKey, state, automaticMessagesHeld}
+GET    …/held                             ?cursor=&limit= → {messages, people, recipients, nextCursor}: the automatic messages that wait for a person
+POST   …/held/release                     {messageIds | all: true, confirmRecipientCount} → {released, skipped}. Never a key
+POST   …/held/drop                        {messageIds | all: true, confirmRecipientCount} → {dropped}. Never a key
 
 POST   …/suppressions                     {address, reason?: "manual" | "unsubscribed_all", note?} → {added, inForce}
 POST   …/suppressions/search              {search?, reason?, limit?, cursor?} → {suppressions, total, nextCursor}
@@ -3069,11 +3074,16 @@ written all the same, with the reason beside that list:
 Joining a list with double opt-in in a batch needs `consent` for each contact, since a batch sends no
 confirmation by itself. `sendConfirmations: true` asks each person who has none by message. That is a sending to many:
 without the exact number of people in `confirmRecipientCount` it is refused with `409 recipient_count_mismatch`, whose
-`details[0].message` is the number, and nothing is written. A key also needs key sending (`403 key_sending_disabled`).
+`details[0].message` is the number, and nothing is written. A key also needs key sending (`403 key_sending_disabled`). `sendWelcome: true` sends whoever
+becomes subscribed the welcome message of their lists, where it is on, under the same rule; with both, the number is of everybody who receives one or the other.
 
 A single subscription without `consent` sends its confirmation at once. An address is asked at most once an hour and three
 times a day; beyond that the answer is the same and nothing is sent. A key's confirmations count toward its ceilings, so
 `429 rate_limit_exceeded` can answer, and nothing is then written.
+
+**`automaticMessagesHeld`**, in the answer about one contact, is how many of the messages that the call caused by itself wait for a person. With key sending off, the calls of all
+keys together cause them for `keyLimits.automaticPerHour` people in an hour and `automaticPerDay` in 24, each counted once: the welcome of whoever joins without a confirmation, and
+`askAgain`. The contact is subscribed all the same. What a signed-in user does, and what follows once a person has confirmed, never waits. [`docs/EMAIL.md`](EMAIL.md#what-a-key-may-cause) says what to do with them.
 
 A batch holds at most 24 MB, which the proxy settings of [DEPLOYMENT.md](DEPLOYMENT.md) let
 through: check yours if a large one is refused with an answer that is not Inlet's.
@@ -3089,12 +3099,12 @@ GET|PATCH|DELETE …/segments/{segmentId}
 POST   …/segments/{segmentId}/duplicate
 POST   …/segments/preview                 {segmentId} or {definition} → {total, contacts, tracking}
 
-POST   …/contacts/bulk                    {contactIds | filter, action, confirmContactCount?, sendConfirmations?, confirmRecipientCount?, cursor?}
+POST   …/contacts/bulk                    {contactIds | filter, action, confirmContactCount?, sendConfirmations?, sendWelcome?, confirmRecipientCount?, cursor?}
                                           → {contacts, recipients, started, changed, unchanged, refused, refusals, nextCursor}
 
 POST   …/imports                          ?kind=contacts|suppressions&separator=   multipart: file, or {csv} → the import, with preview
 POST   …/imports/{importId}/start         {columns?, list?, consent?, statuses?, reason?, tags?, trackingConsent?, header?,
-                                           sendConfirmations?, confirmRecipientCount?} → 202
+                                           sendConfirmations?, sendWelcome?, confirmRecipientCount?} → 202
 GET    …/imports                          ?cursor=&limit= → {imports, nextCursor}
 GET    …/imports/{importId}               state, records, processed, counts
 GET    …/imports/{importId}/problems      ?cursor=&limit= → {problems: [{line, refused, column, code, message}], nextCursor}
@@ -3279,7 +3289,7 @@ an event of an analytics database is saved, and refused with `validation_failed`
 
 **A plan** is `{steps, release, everyMinutes}`, whose steps are `{percent}`, `{people}` and last `{rest: true}`, each with a `release` of its own when it has one; or `{warmup: true}`.
 Once people are drawn, the campaign has `waves` with their figures, `nextWave` (`number`, `people`, `release`, `at`), `guard`, what the guard sees beside its limits, and `news`, of how many of the messages accepted nothing was heard.
-`wave` is the `nextWave.number` you read: once it is released, by somebody else or by the same request sent before, a release is `409 sending_state_conflict` and not the wave after it. `held.reason` `events_missing` has `accepted` and `silent` in its `details`, or `failed` and `unknown` when none was accepted; `paused.figures` has what the
+`wave` is the `nextWave.number` you read: once it is released, by somebody else or by the same request sent before, a release is `409 sending_state_conflict` and not the wave after it. `held.reason` `events_missing` has `accepted` and `silent` in its `details`, or `failed` and `unknown` when none was accepted. `key_sending_off`: key sending was turned off, and a key had made it leave. A signed-in person alone confirms it (`403 insufficient_scope` for a key, even once key sending is on again); `paused.figures` has what the
 guard found. A plan that follows by itself is not a promise of a time: `nextWave.at` passes while too little was heard.
 
 ### Public pages and tracked links
@@ -3470,7 +3480,8 @@ database, or one to the project made by a key); `contacts_batch`
 (`details` has its name and its counts) and `suppression_lifted` (`details.reason`); `contacts_bulk` (`details` has the action, how
 many contacts it was confirmed for, its figures, and `finished`, false while its cursor has not been followed to the end), with
 the list as subject; `import_finished` and `import_failed`, with the import as subject and its figures;
-`confirmation_published`, with the list as subject (`details.ownWords` is false when it went back to Inlet's words); `connection_added`, `connection_changed`,
+`confirmation_published`, with the list as subject (`details.ownWords` is false when it went back to Inlet's words), and `welcome_published` alike; `welcome_switched` (`details.on`); `automatic_released`
+(`details.messages`, and `skipped`, of people who left meanwhile) and `automatic_dropped` (`details.messages`, and `days` when Inlet itself dropped them); `connection_added`, `connection_changed`,
 `connection_deleted`, `connection_paused` and `connection_resumed`, with the connection as subject; `stream_assigned`;
 `domain_added`, `domain_changed`, `domain_deleted`, `domain_paused` and `domain_resumed` (the last two by Inlet itself too), with the domain as subject; `link_domain_changed`
 (`details.before` and `.after`); `provider_suppressions_read`, with the connection as subject and the counts, when something was new;

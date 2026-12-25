@@ -32,6 +32,10 @@ export const en: Words = {
     body: 'This address was given again to subscribe to {list}. You are already subscribed, so there is nothing to do.',
     button: 'Manage my preferences',
   },
+  welcomeMessage: {
+    subject: 'You are now subscribed to {list}',
+    body: 'Your subscription to {list} is confirmed. From now on, its messages come to this address.',
+  },
   preferencesPage: {
     title: 'Your email preferences',
     intro: 'These choices apply to {email}.',

@@ -73,11 +73,11 @@ async function hold(tx: Db, id: string, label: string): Promise<void> {
     where d.id = ${id}`);
   // What the providers refuse is read whole while the team looks at what waits, and again at the release.
   await tx.update(emailConnections).set({ suppressionsReadAt: null, suppressionsNextAt: null, suppressionsProblem: null }).where(eq(emailConnections.emailDatabaseId, id));
-  // An import that asks people to confirm may have gone on after the backup: it would ask them twice.
+  // An import that writes to people may have gone on after the backup: it would write to them twice.
   const stopped = await tx.execute<{ id: string; actor_user_id: string | null; actor_credential_id: string | null }>(sql`
     update email_imports set state = 'failed', finished_at = now(), lease_expires_at = null,
-      error = 'This import was asking people to confirm when the backup was taken, and may have asked more of them since. What it wrote stays. Upload the file again to go on.'
-    where email_database_id = ${id} and state = 'running' and mapping ->> 'sendConfirmations' = 'true' returning id, actor_user_id, actor_credential_id`);
+      error = 'This import was writing to people when the backup was taken, and may have written to more of them since. What it wrote stays. Upload the file again to go on.'
+    where email_database_id = ${id} and state = 'running' and 'true' in (mapping ->> 'sendConfirmations', mapping ->> 'sendWelcome') returning id, actor_user_id, actor_credential_id`);
   for (const one of stopped.rows) await recordEmailActivity(tx, { databaseId: id, kind: 'import_failed', principal: null, actor: { userId: one.actor_user_id, credentialId: one.actor_credential_id }, subjectId: one.id, details: { reason: RESTORED } });
 }
 

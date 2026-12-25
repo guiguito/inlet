@@ -449,6 +449,24 @@ export const emailSubscriptions = pgTable(
   ],
 );
 
+/**
+ * EM-465: that a contact had the welcome message of a list, or was on it before they changed address, so that it is sent once for good. Neither the subscription, which
+ * goes when they are taken off, nor the message, which goes with time, could say it. It goes with the contact: added again, they are another person.
+ */
+export const emailWelcomed = pgTable(
+  'email_welcomed',
+  {
+    contactId: text('contact_id')
+      .notNull()
+      .references(() => emailContacts.id, { onDelete: 'cascade' }),
+    listId: text('list_id')
+      .notNull()
+      .references(() => emailLists.id, { onDelete: 'cascade' }),
+    createdAt,
+  },
+  (table) => [primaryKey({ columns: [table.contactId, table.listId] }), index('email_welcomed_list_idx').on(table.listId)],
+);
+
 /** EM-104: subscriptions gained and lost per list and day (the email database's), which survive a contact's deletion. */
 export const emailListDaily = pgTable(
   'email_list_daily',
@@ -1177,8 +1195,10 @@ export const emailMessages = pgTable(
     index('email_messages_bound_idx').on(table.connectionId, table.priority, table.notBefore, table.place).where(sql`${table.state} = 'queued' and ${table.connectionId} is not null`),
     // The leases that ended (EM-224).
     index('email_messages_lease_idx').on(table.leaseExpiresAt).where(sql`${table.state} = 'sending'`),
-    // The release of a wave (EM-604), and the automatic messages held for a person (EM-153).
+    // The release of a wave (EM-604).
     index('email_messages_pending_idx').on(table.emailDatabaseId, table.sendingId, table.wave, table.place).where(sql`${table.state} = 'pending'`),
+    // The automatic messages that wait for a person (EM-153), the oldest first.
+    index('email_messages_held_idx').on(table.emailDatabaseId, table.stateAt, table.id).where(sql`${table.state} = 'pending' and ${table.waitReason} = 'automatic_held'`),
     // Whether a wave is handed over (EM-612), and whether a sending has anything left to leave.
     index('email_messages_wave_idx').on(table.sendingId, table.wave).where(sql`${table.state} in ('queued', 'sending') and ${table.sendingKind} in ('issue', 'campaign')`),
     // EM-620, read at each attempt for each contact of a batch, and for everybody a sending is counted for. By the last attempt, which is the one that was taken: the

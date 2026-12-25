@@ -25,11 +25,12 @@ export type MessageState = EmailMessageRow['state'];
  * EM-220's table. An event is proof that a message left, wherever its state had got to, so from
  * `queued` after an attempt, `sending`, `unknown` and `failed` it leads to what it proves, and so it does from `skipped` and `canceled` when it had been
  * attempted before: put off or refused once, and withdrawn before it went again. From `queued`
- * and `sending` a critical message refused before its second attempt goes back to `unknown`.
+ * and `sending` a critical message refused before its second attempt goes back to `unknown`. A welcome message a key
+ * asked for goes back from `queued` to `pending` when key sending is turned off (EM-153).
  */
 const NEXT: Record<MessageState, readonly MessageState[]> = {
   pending: ['queued', 'skipped', 'canceled', 'unknown'],
-  queued: ['sending', 'skipped', 'canceled', 'unknown', 'accepted', 'delivered', 'bounced', 'failed'],
+  queued: ['pending', 'sending', 'skipped', 'canceled', 'unknown', 'accepted', 'delivered', 'bounced', 'failed'],
   sending: ['accepted', 'failed', 'queued', 'unknown', 'skipped', 'canceled', 'delivered', 'bounced'],
   accepted: ['delivered', 'bounced', 'failed'],
   delivered: ['bounced'],

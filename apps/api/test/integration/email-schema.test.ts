@@ -67,6 +67,7 @@ const READS: [string, string, SQL][] = [
   ['the sendings of a database in some state (EM-478)', 'email_sendings_state_idx', sql`select id from email_sendings where email_database_id = ${D} and state = 'held'`],
   ['the sendings that are not over, for each look of the queue (EM-229)', 'email_sendings_open_idx', sql`select id from email_sendings where email_database_id = ${D} and finished_at is null and state <> 'draft' and state <> 'sending'`],
   ['the messages of a wave that are not released (EM-604)', 'email_messages_pending_idx', sql`select id from email_messages where email_database_id = ${D} and sending_id = 'cmp_1' and state = 'pending' and wave is null and place between 1 and 500`],
+  ['the automatic messages that wait for a person (EM-153)', 'email_messages_held_idx', sql`select id from email_messages where email_database_id = ${D} and state = 'pending' and wait_reason = 'automatic_held' order by state_at, id limit 50`],
   ['the next places of an audience (EM-604)', 'email_audience_place_idx', sql`select contact_id from email_audience where sending_id = 'cmp_1' and place > 1000 order by place limit 1000`],
   ['the sendings a contact was drawn for', 'email_audience_contact_idx', sql`select sending_id from email_audience where contact_id = 'ctc_1'`],
   ['what counts toward the cap of a contact (EM-620)', 'email_messages_cap_idx', sql`select ${overCapSql({ messages: 2, days: 7 }, sql`'ctc_1'`, new Date(), sql`'msg_1'`)}`],

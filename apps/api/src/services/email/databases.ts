@@ -22,6 +22,7 @@ import { actorOf } from '../config-databases.js';
 import { deleteNotificationRows } from '../projects.js';
 import { queueClickRemoval } from './analytics-link.js';
 import { recordEmailActivity } from './activity.js';
+import { holdForKeySending } from './automatic.js';
 import { capOf, nightOf } from './cap.js';
 import { longestOpenGoal } from './goals.js';
 import { here } from './hold.js';
@@ -202,9 +203,7 @@ const RETENTION_WORDS = {
  * and the bounds. The row is locked, though not against who queues messages, so that turning key
  * sending off never waits for a staging to end. What a request repeats without changing is no
  * change: a key that sends back the settings it read is refused nothing, and the activity says
- * nothing.
- *
- * Release 11 adds what EM-153 asks of turning key sending off: holding what a key scheduled.
+ * nothing. Turning key sending off holds what a key scheduled or released (EM-153).
  */
 export async function updateEmailDatabase(ctx: AppContext, databaseId: string, principal: Principal, patch: EmailDatabasePatch): Promise<EmailDatabaseRow> {
   const limits = ctx.env.limits;
@@ -266,6 +265,7 @@ export async function updateEmailDatabase(ctx: AppContext, databaseId: string, p
       if (byKey && patch.keySending) throw personOnly('let keys send to many people');
       set.keySending = patch.keySending;
       await record('key_sending_changed', { keySending: patch.keySending });
+      if (!patch.keySending) await holdForKeySending(tx, databaseId, principal);
     }
 
     const before = effectiveEmailKeyLimits(database, limits);

@@ -23,7 +23,9 @@ export const HELD_REASONS = ['audience_grew', 'preflight_failed', 'events_missin
 export type HeldReason = (typeof HELD_REASONS)[number];
 
 /** What is kept beside the reason: the checks that failed, the number confirmed and the one there is now, or what is known of its messages. */
-export type HeldDetails = { checks?: { check: string; message: string }[]; confirmed?: number; recipients?: number; accepted?: number; silent?: number; failed?: number; unknown?: number };
+export type HeldDetails = { checks?: { check: string; message: string }[]; confirmed?: number; recipients?: number; accepted?: number; silent?: number; failed?: number; unknown?: number;
+  /** EM-153, of one held because key sending was turned off: what it goes back to once confirmed. Its next wave was on hold; the guard had paused it. */
+  waveHeld?: true; guard?: true };
 
 /** EM-263: why the guard paused a sending: what passed which limit, and where most of it came from. A source is named when its own share passes the limit. */
 export type GuardPause = Record<GuardMeasure, { crossed: boolean; count: number; of: number; limitPercent: number }> & {

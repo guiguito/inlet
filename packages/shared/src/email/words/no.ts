@@ -32,6 +32,10 @@ export const no: Words = {
     body: 'Denne adressen er oppgitt på nytt for å abonnere på {list}. Du abonnerer allerede og trenger ikke å gjøre noe.',
     button: 'Administrer innstillingene mine',
   },
+  welcomeMessage: {
+    subject: 'Abonnementet ditt på {list} er aktivt',
+    body: 'Abonnementet ditt på {list} er registrert. Fra nå av kommer meldingene til denne adressen.',
+  },
   preferencesPage: {
     title: 'E-postinnstillingene dine',
     intro: 'Valgene gjelder for {email}.',

@@ -32,6 +32,10 @@ export const pt: Words = {
     body: 'Este endereço foi informado novamente para inscrição em {list}. Você já está inscrito e não precisa fazer nada.',
     button: 'Gerenciar minhas preferências',
   },
+  welcomeMessage: {
+    subject: 'Sua inscrição em {list} está ativa',
+    body: 'Sua inscrição em {list} foi registrada. A partir de agora, as mensagens chegarão a este endereço.',
+  },
   preferencesPage: {
     title: 'Suas preferências de e-mail',
     intro: 'Estas opções valem para {email}.',

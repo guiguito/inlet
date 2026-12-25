@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { alreadySubscribedEdition, canonicalLanguage, canonicalTimezone, confirmationEdition, fillWords, formatDate, formatList, formatMinutes, languageDirection, resolveLanguage, WORDS_LANGUAGES, wordsFor } from '@inlet/shared/email';
+import { alreadySubscribedEdition, canonicalLanguage, canonicalTimezone, confirmationEdition, fillWords, formatDate, formatList, formatMinutes, languageDirection, resolveLanguage, welcomeEdition, WORDS_LANGUAGES, wordsFor } from '@inlet/shared/email';
 import { LINKS, render } from './email-fixtures.js';
 
 function strings(value: object, path = ''): Array<[string, string]> {
@@ -35,6 +35,10 @@ describe('EM-450: the words of 18 languages', () => {
     const confirmation = render(confirmationEdition(language), { list_name: list }, { language, kind: 'confirmation' });
     expect(confirmation.subject).toContain(list);
     expect(confirmation.text).toContain(LINKS.confirm_url);
+    const welcome = render(welcomeEdition(language), { list_name: list }, { language, kind: 'marketing' });
+    expect(welcome.subject).toContain(list);
+    expect(welcome.text).toContain(list);
+    expect(welcome.text).toContain(LINKS.unsubscribe_url);
     const already = render(alreadySubscribedEdition(language, list), {}, { language, kind: 'service' });
     expect(already.subject).toContain(list.replace('\\', ''));
     expect(already.text).toContain(list);

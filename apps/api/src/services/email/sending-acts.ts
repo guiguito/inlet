@@ -51,6 +51,7 @@ async function act(ctx: AppContext, database: EmailDatabaseRow, principal: Princ
   const seen = await findSending(ctx.db, database.id, id);
   const what = `${verb} this ${wordOf(seen)}`;
   if (sends) await assertMaySend(ctx, database, principal, seen, what, sends.promotesNothing);
+  if (sends) assertPersonEnds(principal, seen, what);
   if (!from.includes(seen.state)) throw stateConflict(seen, passive);
   // What an issue takes from its newsletter, and the name of a list, are no part of the revision.
   const takes = async (db: Db, sending: SendingRow) => {
@@ -65,6 +66,7 @@ async function act(ctx: AppContext, database: EmailDatabaseRow, principal: Princ
     // An Admin may have turned key sending off meanwhile.
     if (sends) assertMaySendToMany(ctx, now!, principal, what, SENDINGS_PAGE);
     const sending = await findSending(tx, database.id, id, true);
+    if (sends) assertPersonEnds(principal, sending, what);
     if (!from.includes(sending.state)) throw stateConflict(sending, passive);
     // What was checked and counted is what is sent.
     if (confirms && sending.revision !== seen.revision) throw staleRevision(sending, seen.revision);
@@ -94,7 +96,14 @@ async function confirmed(ctx: AppContext, database: EmailDatabaseRow, sending: S
   return recipients;
 }
 
-const leavesAt = ({ state, scheduledAt }: SendingRow): Date | null => (state === 'scheduled' ? scheduledAt : null);
+/** One that was held before its time goes back to it (`confirmHeld`). */
+const heldEarly = ({ state, scheduledAt, audienceSize }: SendingRow): boolean => state === 'held' && audienceSize === null && scheduledAt !== null && scheduledAt.getTime() > Date.now();
+const leavesAt = (sending: SendingRow): Date | null => (sending.state === 'scheduled' || heldEarly(sending) ? sending.scheduledAt : null);
+
+/** EM-153: what was held because key sending was turned off goes on when a person says so, even once it is on again. */
+function assertPersonEnds(principal: Principal, sending: SendingRow, what: string): void {
+  if (principal.kind === 'credential' && sending.state === 'held' && sending.heldReason === 'key_sending_off') throw apiError('insufficient_scope', `A key cannot ${what}: it was held because key sending was turned off, and only a signed-in person lets it go on.`);
+}
 
 /** EM-440 of what is written, or of the version that waits, with the number that confirming it asks for: of who may receive it when it leaves. */
 export async function preflightOf(ctx: AppContext, database: EmailDatabaseRow, sending: SendingRow, of: Counted, at: Date | null = leavesAt(sending)): Promise<SendingPreflight> {
@@ -164,15 +173,18 @@ export const updateScheduled = (ctx: AppContext, database: EmailDatabaseRow, pri
 
 /**
  * EM-151, EM-217: a person has read why it is held, and it goes on: at once when it was held at its time. The number is of who would receive it now, or, once
- * they are drawn, of who has not been sent theirs. Without news of its messages, the guard then judges only what leaves afterwards.
+ * they are drawn, of who has not been sent theirs. Without news of its messages, the guard then judges only what leaves afterwards. One held because key sending
+ * was turned off goes back to what it was: scheduled, when its time has not come; or with its next wave on hold.
  */
 export const confirmHeld = (ctx: AppContext, database: EmailDatabaseRow, principal: Principal, id: string, input: Confirmed): Promise<SendingRow> =>
-  act(ctx, database, principal, id, { what: ['confirm', 'be confirmed'], from: ['held'], sends: input, confirms: { input, of: versionCounted }, activity: 'sending_confirmed' }, async (tx, sending, recipients) => ({
-    row: await moveSending(tx, id, ['held'], {
-      ...(await keepChanges(tx, sending)), state: 'sending', startedAt: sending.startedAt ?? new Date(), ...(sending.audienceSize === null ? { confirmedCount: recipients } : {}), ...(sending.heldReason === 'events_missing' ? { guardSince: new Date() } : {}), ...startedBy(principal),
-    }),
-    details: { reason: sending.heldReason, recipients },
-  })).then(goesOn(ctx));
+  act(ctx, database, principal, id, { what: ['confirm', 'be confirmed'], from: ['held'], sends: input, confirms: { input, of: versionCounted }, activity: 'sending_confirmed' }, async (tx, sending, recipients) => {
+    const details = { reason: sending.heldReason, recipients };
+    if (heldEarly(sending)) return { row: await moveSending(tx, id, ['held'], { state: 'scheduled', confirmedCount: recipients, ...startedBy(principal) }), details };
+    const row = await moveSending(tx, id, ['held'], {
+      ...(await keepChanges(tx, sending)), state: 'sending', startedAt: sending.startedAt ?? new Date(), ...(sending.audienceSize === null ? { confirmedCount: recipients } : {}), ...(sending.heldReason === 'events_missing' || sending.heldDetails?.guard ? { guardSince: new Date() } : {}), ...startedBy(principal),
+    });
+    return { row: row && sending.heldDetails?.waveHeld ? await moveSending(tx, id, ['sending'], WAVE_HELD()) : row, details };
+  }).then(goesOn(ctx));
 
 /** EM-229, EM-604: no attempt begins once this has committed. With an end, it is also what makes it leave again (EM-150). */
 export async function pause(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, id: string, { until, promotesNothing }: { until?: Date | undefined; promotesNothing?: boolean | undefined } = {}): Promise<SendingRow> {

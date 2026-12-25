@@ -32,6 +32,10 @@ export const da: Words = {
     body: 'Denne adresse er angivet igen for at abonnere på {list}. Du abonnerer allerede og skal ikke gøre noget.',
     button: 'Administrer mine indstillinger',
   },
+  welcomeMessage: {
+    subject: 'Dit abonnement på {list} er aktivt',
+    body: 'Dit abonnement på {list} er registreret. Fra nu af kommer beskederne til denne adresse.',
+  },
   preferencesPage: {
     title: 'Dine e-mailindstillinger',
     intro: 'Valgene gælder for {email}.',

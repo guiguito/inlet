@@ -32,6 +32,10 @@ export const ko: Words = {
     body: '이 주소로 {list} 구독 신청이 다시 접수되었습니다. 이미 구독 중이므로 따로 하실 일은 없습니다.',
     button: '설정 관리',
   },
+  welcomeMessage: {
+    subject: '{list} 구독이 시작되었습니다',
+    body: '{list} 구독이 등록되었습니다. 앞으로 메시지가 이 주소로 발송됩니다.',
+  },
   preferencesPage: {
     title: '이메일 설정',
     intro: '이 설정은 {email} 주소에 적용됩니다.',

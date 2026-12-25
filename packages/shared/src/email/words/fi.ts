@@ -32,6 +32,10 @@ export const fi: Words = {
     body: 'Tämä osoite annettiin uudelleen listan {list} tilaamista varten. Olet jo tilaaja, joten sinun ei tarvitse tehdä mitään.',
     button: 'Hallitse asetuksiani',
   },
+  welcomeMessage: {
+    subject: 'Tilauksesi listalle {list} on voimassa',
+    body: 'Tilauksesi listalle {list} on tallennettu. Viestit saapuvat tästä lähtien tähän osoitteeseen.',
+  },
   preferencesPage: {
     title: 'Sähköpostiasetuksesi',
     intro: 'Nämä valinnat koskevat osoitetta {email}.',

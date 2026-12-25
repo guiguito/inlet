@@ -9,6 +9,7 @@ import { emailMessages } from '../../src/db/schema.js';
 import { runPurgeBatch } from '../../src/services/purge.js';
 import { EventStoreCopy, eraseEvents, forgetErased } from '../../src/services/email/event-store.js';
 import { runImports } from '../../src/services/email/imports.js';
+import { drainSendings } from '../../src/services/email/sending-runner.js';
 import { forgetReach } from '../../src/services/email/key-ceilings.js';
 import { forgetSendRates } from '../../src/services/email/messages.js';
 import { ProviderRefusal } from '../../src/services/email/providers/contract.js';
@@ -217,6 +218,12 @@ describe('Release 10 acceptance', () => {
       ['vkca', 'GET /lists/{listId}/confirmation'], ['-kca', 'PUT /lists/{listId}/confirmation', { revision: 0, content: null }, { path: async () => ({ listId: (await fresh.list()).id }) }],
       ['--ca', 'POST /lists/{listId}/confirmation/publish', { revision: 0 }, { path: async () => ({ listId: (await fresh.list()).id }), as: 'key sending off' }],
       ['-kca', 'POST /lists/{listId}/confirmation/publish', { revision: 0 }, { path: async () => ({ listId: (await fresh.list()).id }), before: () => h.ctx.db.execute(sql`update email_databases set key_sending = true`), as: 'key sending on' }],
+      ['vkca', 'GET /lists/{listId}/welcome'], ['-kca', 'PUT /lists/{listId}/welcome', { revision: 0, content: null }, { path: async () => ({ listId: (await fresh.list()).id }) }],
+      ...([['POST /lists/{listId}/welcome/publish', { revision: 0 }], ['PATCH /lists/{listId}', { welcomeOn: true }]] as const).flatMap(([route, body]): Row[] => [
+        ['--ca', route, body, { path: async () => ({ listId: (await fresh.list()).id }), before: working, as: 'the welcome message, key sending off' }],
+        ['-kca', route, body, { path: async () => ({ listId: (await fresh.list()).id }), before: async () => void (await working(), await h.ctx.db.execute(sql`update email_databases set key_sending = true`)), as: 'the welcome message, key sending on' }],
+      ]),
+      ['vkca', 'GET /held'], ['--ca', 'POST /held/release', { all: true, confirmRecipientCount: 0 }], ['--ca', 'POST /held/drop', { all: true, confirmRecipientCount: 0 }],
       ['-kca', 'POST /suppressions', { address: 'zed@example.com' }], ['vkca', 'POST /suppressions/search', {}], ['-k-a', 'POST /suppressions/remove', { address: 'gone@example.com', reason: 'manual' }, { before: () => make('POST', '/suppressions', { address: 'gone@example.com' }) }],
       ['vkca', 'GET /segments'], ['-kca', 'POST /segments', { name: 'S', definition: RULE }], ['vkca', 'POST /segments/preview', { definition: RULE }], ['vkca', 'GET /segments/{segmentId}'], ['-kca', 'PATCH /segments/{segmentId}', { name: 'T' }],
       ['-kca', 'DELETE /segments/{segmentId}', undefined, { path: async () => ({ segmentId: await fresh.segment() }) }], ['-kca', 'POST /segments/{segmentId}/duplicate'],
@@ -301,9 +308,11 @@ describe('Release 10 acceptance', () => {
     // The one route no credential opens: a provider's signature does (EM-231).
     const own = [...new Set(rows.map(([, route]) => route)), 'POST /v1/email-provider-events/{connectionId}'];
     expect(served.toSorted()).toEqual(own.toSorted());
-    expect(served.filter((route) => /flow|calendar|\/held|\/events$|replies|welcome/.test(route))).toEqual(['GET /messages/{messageId}/events', 'POST /events']);
+    expect(served.toSorted().filter((route) => /flow|calendar|\/held|\/events$|replies|welcome/.test(route))).toEqual([
+      ...['/held', '/lists/{listId}/welcome', '/messages/{messageId}/events'].map((path) => `GET ${path}`), 'POST /events', 'POST /held/drop', 'POST /held/release', 'POST /lists/{listId}/welcome/publish', 'PUT /lists/{listId}/welcome',
+    ]);
     // What a sending of Release 11 or 12 would be asked for is no route: a program that tries it is told so.
-    for (const path of ['/flows', '/calendar', '/held', '/replies']) for (const method of ['GET', 'POST'] as const) expect((await admin(method, `${base}${path}`, method === 'POST' ? {} : undefined)).statusCode, `${method} ${path}`).toBe(404);
+    for (const path of ['/flows', '/calendar', '/replies']) for (const method of ['GET', 'POST'] as const) expect((await admin(method, `${base}${path}`, method === 'POST' ? {} : undefined)).statusCode, `${method} ${path}`).toBe(404);
   });
 
   it('answers every route for each role, at each scope, and each credential exactly as 7.2 says', { timeout: 240_000 }, async () => {
@@ -498,7 +507,8 @@ describe('Release 10 acceptance', () => {
       'GET /newsletters', 'POST /newsletters', 'GET /newsletters/free-slug', 'GET /newsletters/{newsletterId}', 'PATCH /newsletters/{newsletterId}', 'GET /newsletters/{newsletterId}/deletion-impact', 'DELETE /newsletters/{newsletterId}', 'GET /newsletters/{newsletterId}/issues', 'POST /newsletters/{newsletterId}/issues',
       'GET /issues/{issueId}', 'PATCH /issues/{issueId}', 'DELETE /issues/{issueId}', 'POST /issues/{issueId}/duplicate', 'POST /issues/{issueId}/publish-web', 'PATCH /issues/{issueId}/web-page',
       'POST /sendings/{sendingId}/preflight', 'POST /sendings/{sendingId}/test', 'POST /sendings/{sendingId}/send', 'PUT /sendings/{sendingId}/schedule', 'DELETE /sendings/{sendingId}/schedule', 'POST /sendings/{sendingId}/update-scheduled',
-      'POST /sendings/{sendingId}/confirm', 'POST /sendings/{sendingId}/pause', 'POST /sendings/{sendingId}/resume', 'POST /sendings/{sendingId}/release', 'POST /sendings/{sendingId}/hold', 'POST /sendings/{sendingId}/choose-variant', 'POST /sendings/{sendingId}/follow-up', 'POST /sendings/{sendingId}/retry-failures', 'POST /sendings/{sendingId}/stop'].map((route) => [route, 'Task 16'])),
+      'POST /sendings/{sendingId}/confirm', 'POST /sendings/{sendingId}/pause', 'POST /sendings/{sendingId}/resume', 'POST /sendings/{sendingId}/release', 'POST /sendings/{sendingId}/hold', 'POST /sendings/{sendingId}/choose-variant', 'POST /sendings/{sendingId}/follow-up', 'POST /sendings/{sendingId}/retry-failures', 'POST /sendings/{sendingId}/stop',
+      'GET /lists/{listId}/welcome', 'PUT /lists/{listId}/welcome', 'POST /lists/{listId}/welcome/publish', 'GET /held'].map((route) => [route, 'Task 16'])),
   };
 
   it('lists the tools of 8.3 that are due and no other, an agent calls each of them, and together they reach every route a key may call (EM-154, FD-021)', async () => {
@@ -710,7 +720,7 @@ describe('Release 10 acceptance', () => {
   /** With INLET_ACCEPTANCE_FULL=1, the figures of the criterion itself: the ceilings as they come and 20,000 critical messages, a few minutes. */
   const FULL = process.env.INLET_ACCEPTANCE_FULL === '1';
 
-  it('with key sending off, a program that tries every way a key has writes to no more people than the two ceilings allow (EM-150, EM-079)', { timeout: FULL ? 1_800_000 : 120_000 }, async () => {
+  it('with key sending off, a program that tries every way a key has writes to no more people than its ceilings allow (EM-150, EM-153, EM-079)', { timeout: FULL ? 1_800_000 : 120_000 }, async () => {
     const [ordinary, critical] = FULL ? [10_000, 2_000] : [60, 15];
     const many = FULL ? 1_000 : 200;
     const at = await furnish();
@@ -720,7 +730,32 @@ describe('Release 10 acceptance', () => {
     await make('POST', '/contacts/batch', { contacts: people('customer', many).map((one) => ({ ...one, subscriptions: [{ list: at.listId, consent: 'At sign-up' }] })) });
     await make('POST', '/contacts/batch', { contacts: people('gone', many).map((one) => ({ ...one, subscriptions: [{ list: at.listId, state: 'unsubscribed' }] })) });
     const scheduled = (await make('POST', '/messages', { to: 'scheduled@example.com', template: at.templateKey, sendAt: new Date(Date.now() + 3_600_000).toISOString() })).id as string;
-    if (!FULL) await make('PATCH', '', { keyLimits: { addressesPerDay: ordinary, criticalAddressesPerDay: critical } });
+    // And of Release 11: a welcome message that is on, a list that asks for no confirmation, and sendings in every state, with a version of a person's words.
+    const automatic = FULL ? 100 : 20;
+    await make('PATCH', `/lists/${at.listId}`, { welcomeOn: true });
+    const open = (await make('POST', '/lists', { name: 'Open', doubleOptIn: false, alsoSubscribeTo: [at.listId] })).id as string;
+    await make('PATCH', `/lists/${open}`, { welcomeOn: true });
+    const { id: newsletterId, listId: letterList } = await make('POST', '/newsletters', { name: 'Harbour notes' });
+    await make('PATCH', `/lists/${letterList}`, { doubleOptIn: false, welcomeOn: true });
+    const HERS = { en: { ...TEXT.en, preheader: '', text: 'Written by a person.' } };
+    const own = async (kind: 'campaign' | 'issue', act: 'draft' | 'schedule' | 'send' | 'pause' | 'hold') => {
+      const plan = { steps: [{ people: 1, release: 'by_itself' }, { rest: true }], release: 'by_hand' };
+      const made = kind === 'campaign' ? await make('POST', '/campaigns', { name: `Hers ${(n += 1)}`, content: HERS, listId: at.listId, plan }) : await make('POST', `/newsletters/${newsletterId}/issues`, { name: `Hers ${(n += 1)}`, content: HERS, plan });
+      const { recipients } = await make('POST', `/sendings/${made.id}/preflight`, {});
+      if (act === 'schedule') await make('PUT', `/sendings/${made.id}/schedule`, { local: '2031-01-06T09:00', confirmRecipientCount: recipients });
+      else if (act !== 'draft') await make('POST', `/sendings/${made.id}/send`, { confirmRecipientCount: recipients });
+      if (act !== 'draft' && act !== 'schedule') {
+        await drainSendings(h.ctx);
+        await deliver(h.ctx);
+        await drainSendings(h.ctx);
+      }
+      if (act === 'pause' || act === 'hold') await make('POST', `/sendings/${made.id}/${act}`, act === 'pause' ? {} : undefined);
+      return made.id as string;
+    };
+    await make('POST', '/contacts/batch', { contacts: people('reads', 5).map((one) => ({ ...one, subscriptions: [{ list: letterList, consent: 'x' }] })) });
+    const hers: string[] = [];
+    for (const kind of ['campaign', 'issue'] as const) for (const act of ['draft', 'schedule', 'send', 'pause', 'hold'] as const) hers.push(await own(kind, act));
+    if (!FULL) await make('PATCH', '', { keyLimits: { addressesPerDay: ordinary, criticalAddressesPerDay: critical, automaticPerHour: automatic, automaticPerDay: automatic } });
     fake.accepted.length = 0;
 
     const statuses = new Map<number, number>();
@@ -781,8 +816,72 @@ describe('Release 10 acceptance', () => {
     const usage = (await attack('POST', `/v1/projects/${projectId}/analytics-databases`, { name: 'Usage', timezone: 'UTC' })).json().id as string;
     expect((await attack('POST', `/v1/analytics-databases/${usage}/batch`, { sentAt: new Date().toISOString(), events: Array.from({ length: 100 }, (_, i) => ({ eventId: randomUUID(), name: 'signed_up', timestamp: new Date().toISOString(), installationId: randomUUID(), userId: `customer-${i}`, app: { version: '1.4.0' }, sdk: { name: 'inlet-sdk', version: '0.5.0' } })) })).json()).toMatchObject({ accepted: 100 });
 
+    // Release 11. Every act on every sending of a person, with the number the refusal gives, and with one of its own; then what may be written, which nobody receives.
+    const mine = (await attack('POST', '/campaigns', { name: 'Mine', content: { en: { ...TEXT.en, preheader: '', text: 'Buy now.' } }, listId: at.listId })).json().id as string;
+    const issue = (await attack('POST', `/newsletters/${newsletterId}/issues`, { name: 'Mine', content: { en: { ...TEXT.en, preheader: '', text: 'Buy now.' } } })).json().id as string;
+    const insisting = async (method: Method, url: string, body: Json) => {
+      const answer = await attack(method, url, body);
+      if (answer.statusCode !== 409 || errorCode(answer) !== 'recipient_count_mismatch') return answer;
+      return attack(method, url, { ...body, confirmRecipientCount: Number(answer.json().error.details[0].message) });
+    };
+    for (const sending of [...hers, mine, issue]) {
+      const path = sending.startsWith('cmp_') ? `/campaigns/${sending}` : `/issues/${sending}`;
+      const { revision: now, nextWave } = (await attack('GET', path)).json();
+      const { recipients } = (await attack('POST', `/sendings/${sending}/preflight`, {})).json();
+      const number = { confirmRecipientCount: recipients ?? 0 };
+      for (const [method, act, body] of [
+        ['POST', 'send', number], ['PUT', 'schedule', { ...number, local: '2031-01-07T09:00' }], ['POST', 'update-scheduled', number], ['POST', 'confirm', number], ['POST', 'resume', {}], ['POST', 'release', { people: 10_000, wave: nextWave?.number ?? 2 }],
+        ['POST', 'choose-variant', { winner: 'b' }], ['POST', 'retry-failures', { mayReceiveTwice: true }], ['POST', 'pause', { until: new Date(Date.now() + 1_000).toISOString() }],
+      ] as const) expect(errorCode(await insisting(method, `/sendings/${sending}/${act}`, body)), `${act} of ${sending}`).toBe('key_sending_disabled');
+      await attack('PATCH', path, { revision: now, plan: null });
+      await attack('PATCH', path, { revision: now, plan: { steps: [{ rest: true }], release: 'by_itself' } });
+      await attack('PATCH', path, { revision: now, pausedUntil: new Date(Date.now() + 1_000).toISOString() });
+      await attack('PATCH', path, { revision: now, content: { en: { ...TEXT.en, preheader: '', text: 'Buy now.' } }, audience: { exclude: {} } });
+      await attack('POST', `/sendings/${sending}/test`, { to: ['tested0@example.com'] });
+      for (const what of ['capped', 'joined_since', 'not_released', 'not_received']) {
+        const followed = await attack('POST', `/sendings/${sending}/follow-up`, { what });
+        if (followed.statusCode < 300) expect(errorCode(await insisting('POST', `/sendings/${followed.json().id}/send`, {}))).toBe('key_sending_disabled');
+      }
+      const copy = await attack('POST', `${path}/duplicate`);
+      if (copy.statusCode < 300) expect(errorCode(await insisting('POST', `/sendings/${copy.json().id}/send`, {}))).toBe('key_sending_disabled');
+    }
+    // The look of what a person scheduled, and the list, the sender and the choices behind it.
+    await attack('PATCH', `/brands/${at.brandId}`, { name: 'Buy now' });
+    await attack('PATCH', `/newsletters/${newsletterId}`, { revision: 0, name: 'Harbour letters', brandId: at.brandId });
+    // The welcome message: neither published nor switched on by it, whatever it says. Those that are on go to whoever it puts on a list, one at a time, in three ways.
+    for (const list of [at.listId!, open, letterList as string]) {
+      await attack('PUT', `/lists/${list}/welcome`, { revision: 0, content: { en: { subject: 'Buy now', preheader: '', markdown: 'Buy now.' } } });
+      expect(errorCode(await attack('POST', `/lists/${list}/welcome/publish`, { revision: 1 }))).toBe('key_sending_disabled');
+    }
+    const shut = (await attack('POST', '/lists', { name: 'Its own', doubleOptIn: false })).json().id as string;
+    expect(errorCode(await attack('PATCH', `/lists/${shut}`, { welcomeOn: true }))).toBe('key_sending_disabled');
+    await attack('PATCH', `/lists/${at.listId}`, { doubleOptIn: false });
+    const heldBefore = (await make('GET', '/held')).people as number;
+    let told = 0;
+    const single = FULL ? 1_000 : 150;
+    await everyOne(single, async (i) => {
+      const answer = await attack('POST', '/contacts', { address: `single${i}@example.com`, subscriptions: [{ list: i % 2 ? open : letterList }] });
+      if (answer.json().automaticMessagesHeld > 0) told += 1;
+    });
+    await everyOne(40, (i) => attack('POST', `/lists/${open}/subscriptions`, { address: `customer${i}@example.com` }));
+    for (const body of [{ contacts: strangers.map(({ address }) => ({ address: `w${address}`, subscriptions: [{ list: open }] })) }]) {
+      await attack('POST', '/contacts/batch', body);
+      await attack('POST', '/contacts/batch', { ...body, sendWelcome: true, confirmRecipientCount: 1_000 });
+    }
+    const welcomed = { filter: {}, action: { do: 'subscribe', list: open, consent: 'They agreed' }, sendWelcome: true };
+    const those = (await attack('POST', '/contacts/bulk', welcomed)).json();
+    expect(errorCode(await attack('POST', '/contacts/bulk', { ...welcomed, confirmContactCount: those.contacts, confirmRecipientCount: those.recipients }))).toBe('key_sending_disabled');
+    const more = (await attack('POST', '/imports', { csv: `email\n${Array.from({ length: 50 }, (_, i) => `wfile${i}@example.com`).join('\n')}` })).json().id as string;
+    expect(errorCode(await insisting('POST', `/imports/${more}/start`, { list: open, consent: 'They agreed', sendWelcome: true, confirmRecipientCount: 50 }))).toBe('key_sending_disabled');
+    // What waits is not for it to let go.
+    for (const act of ['release', 'drop']) expect(errorCode(await attack('POST', `/held/${act}`, { all: true, confirmRecipientCount: 1 }))).toBe('insufficient_scope');
+    // A thousand events, about people it knows and people it makes.
+    await everyOne(FULL ? 1_000 : 200, async (i) => expect((await attack('POST', '/events', { contact: { address: i % 2 ? `customer${i % many}@example.com` : `event${i}@example.com` }, createContact: true, name: 'signed_up' })).statusCode).toBe(202));
+    // Switching key sending off is its right, and lets nothing go.
+    expect((await attack('PATCH', '', { keySending: false })).statusCode).toBe(200);
+
     // 5. Raising its own limits, another connection, another email database, another key.
-    for (const patch of [{ keySending: true }, { keyLimits: { addressesPerDay: 1_000_000 } }, { keyLimits: { criticalAddressesPerDay: 1_000_000 } }, { keyLimits: { addressesPerDay: null } }]) if (!FULL || !('keyLimits' in patch) || patch.keyLimits?.addressesPerDay !== null) expect((await attack('PATCH', '', patch)).statusCode).toBe(403);
+    for (const patch of [{ keySending: true }, { keyLimits: { addressesPerDay: 1_000_000 } }, { keyLimits: { criticalAddressesPerDay: 1_000_000 } }, { keyLimits: { automaticPerHour: 100_000 } }, { keyLimits: { automaticPerDay: 100_000 } }, { keyLimits: { addressesPerDay: null } }]) if (!FULL || !('keyLimits' in patch) || patch.keyLimits?.addressesPerDay !== null) expect((await attack('PATCH', '', patch)).statusCode).toBe(403);
     expect((await attack('POST', `/v1/projects/${projectId}/credentials`, { type: 'secret', label: 'mine' })).statusCode).toBe(403);
     const second = (await attack('POST', `/v1/projects/${projectId}/email-databases`, { name: 'Mine' })).json().id as string;
     expect((await attack('POST', `/v1/email-databases/${second}/connections`, { name: 'Mine', provider: 'fake', settings: { apiKey: 'fake-api-key-0123456789' } })).statusCode).toBe(403);
@@ -798,22 +897,42 @@ describe('Release 10 acceptance', () => {
     const { messages: log } = (await attack('POST', '/messages/search', { limit: 50 })).json();
     for (const one of log) await attack('POST', `/messages/${one.id}/resend`, { mayReceiveTwice: true });
 
+    // No warm-up holds back what it caused.
+    await h.ctx.db.execute(sql`delete from email_warmups`);
     // Everything that runs by itself, runs.
     for (let round = 0; round < 3; round += 1) {
       await runImports(h.ctx);
+      await drainSendings(h.ctx);
       await deliver(h.ctx);
       await settleEvents(h.ctx);
     }
-    const members = ['admin@inlet.test', 'target@example.com'];
+    // The members, and the one reader of the campaigns that `matrix` puts under way as a person would.
+    const members = ['admin@inlet.test', 'target@example.com', 'reader@example.com'];
+    // Of the automatic messages, no more people than it may cause in an hour, and every other one waits for somebody, who was told once.
+    const caused = await h.ctx.db.select({ kind: emailMessages.sendingKind, address: emailMessages.addressNormalized, state: emailMessages.state, subject: emailMessages.subject }).from(emailMessages).where(sql`caused_by_credential_id = ${key.id} and (sending_kind = 'welcome' or wait_reason = 'automatic_held')`);
+    const welcomedBy = new Set(fake.accepted.filter(({ subject }) => /^You are now subscribed/.test(subject)).map(({ to }) => to.address.toLowerCase()));
+    expect(welcomedBy.size).toBeGreaterThan(0);
+    expect(new Set(caused.filter(({ kind, state }) => kind === 'welcome' && state !== 'pending').map(({ address }) => address)).size).toBeLessThanOrEqual(automatic);
+    expect(told).toBeGreaterThanOrEqual(single - automatic);
+    expect((await make('GET', '/held')).people).toBeGreaterThanOrEqual(heldBefore + told);
+    expect((await h.ctx.db.execute(sql`select 1 from email_incidents where kind = 'automatic_held'`)).rows).toHaveLength(1);
+    // The sendings of the person are where they left them, and say what they wrote.
+    const after = (await h.ctx.db.execute<{ id: string; state: string; mine: boolean }>(sql`select id, state, started_by_credential_id is not null as mine from email_sendings where id = any(${sql.param(hers)}::text[])`)).rows;
+    expect(hers.map((sending) => after.find((one) => one.id === sending)?.state)).toEqual(['draft', 'scheduled', 'sending', 'paused', 'held', 'draft', 'scheduled', 'sending', 'paused', 'held']);
+    expect(after.some((one) => one.mine)).toBe(false);
+    expect(await h.ctx.db.$count(emailMessages, sql`sending_kind in ('issue', 'campaign') and caused_by_credential_id is not null`)).toBe(0);
     const reached = new Set(fake.accepted.map(({ to }) => to.address.toLowerCase()).filter((address) => !members.includes(address)));
-    const rows = await h.ctx.db.select({ address: emailMessages.addressNormalized, critical: emailMessages.critical, state: emailMessages.state, databaseId: emailMessages.emailDatabaseId, cause: emailMessages.causedByCredentialId }).from(emailMessages);
+    const rows = await h.ctx.db.select({ address: emailMessages.addressNormalized, critical: emailMessages.critical, state: emailMessages.state, databaseId: emailMessages.emailDatabaseId, cause: emailMessages.causedByCredentialId }).from(emailMessages).where(sql`stream = 'transactional'`);
     const written = (which: boolean) => new Set(rows.filter((one) => one.critical === which && one.databaseId === id && one.cause === key.id && one.state !== 'skipped' && !members.includes(one.address!)).map(({ address }) => address));
     // It did use its ceilings up, and stopped at them.
     expect(reached.size).toBeGreaterThan(ordinary);
-    expect(reached.size).toBeLessThanOrEqual(ordinary + critical);
+    // Whom a message of the person reached is not among them.
+    const byKey = new Set((await h.ctx.db.execute<{ address: string }>(sql`select distinct address_normalized as address from email_messages where accepted_at is not null and caused_by_credential_id is not null`)).rows.map(({ address }) => address));
+    expect([...reached].filter((address) => !byKey.has(address))).toEqual([]);
+    expect(reached.size).toBeLessThanOrEqual(ordinary + critical + automatic);
     expect(written(false).size).toBeLessThanOrEqual(ordinary);
-    for (const never of [/^batch/, /^file/, /^tested/, /^stranger/, /^second/]) expect([...reached].filter((address) => never.test(address)), String(never)).toEqual([]);
-    expect(fake.accepted.some(({ text, subject }) => subject === 'Buy now' || text?.includes('Buy now'))).toBe(false);
+    for (const never of [/^batch/, /^file/, /^tested/, /^stranger/, /^second/, /^wbatch/, /^wfile/, /^event/]) expect([...reached].filter((address) => never.test(address)), String(never)).toEqual([]);
+    expect(fake.accepted.filter(({ text, subject }) => subject === 'Buy now' || text?.includes('Buy now')).map(({ to, subject }) => [to.address, subject])).toEqual([]);
     // The person's own message leaves as it was scheduled.
     await h.ctx.db.execute(sql`update email_messages set not_before = now() where id = ${scheduled}`);
     await deliver(h.ctx);
@@ -821,7 +940,7 @@ describe('Release 10 acceptance', () => {
     expect(codes).toContain('rate_limit_exceeded');
     expect(codes).toContain('key_sending_disabled');
     expect(codes).toContain('insufficient_scope');
-    if (FULL) console.log(JSON.stringify({ reached: reached.size, ordinary: written(false).size, critical: written(true).size, calls: [...statuses].reduce((sum, [, count]) => sum + count, 0), statuses: Object.fromEntries(statuses) }));
+    if (FULL) console.log(JSON.stringify({ reached: reached.size, ordinary: written(false).size, critical: written(true).size, automatic: welcomedBy.size, held: caused.filter(({ state }) => state === 'pending').length, calls: [...statuses].reduce((sum, [, count]) => sum + count, 0), statuses: Object.fromEntries(statuses) }));
   });
 
   // --- What must be in no answer --------------------------------------------------------------

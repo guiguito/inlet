@@ -328,9 +328,9 @@ When its time comes: held if pre-flight fails or the audience grew (`audienceGre
 
 **Interfaces, produces:** `welcomeListener(tx, change)`: a subscription that becomes `subscribed`, `many` false, once for each contact and list, message of kind `welcome`, stream `marketing`. `countAutomatic(tx, database, credentialId | null, addressHash): 'send' | 'hold'`: the limits of EM-153 over `email_key_reach` purpose `automatic`; what follows a person's own confirmation passes null and is never held. Held: state `pending`, `wait_reason: 'automatic_held'`; the call's answer says `automaticMessagesHeld`; one notification. `GET …/held`, `POST …/held/release`, `/drop`: a person only, with the number. `holdForKeySending(tx, databaseId)`: turning it off holds every sending whose `started_by_credential_id` is set and that has messages left, those released included.
 
-- [ ] **Red:** "a welcome is sent once, when they confirm, and again never, even after leaving and returning"; "an import and a batch send none unless a person asks, with the number"; "150 customers signed up by a key in an hour each get their confirmation, and after confirming their welcome, with key sending off"; "with single opt-in the 101st welcome in an hour waits for a person, who releases or drops it"; "turning key sending off holds what a key started, the wave on its way included, and nothing a person did"; the program of `email-acceptance.test.ts` that tries every way a key has: add every act of Tasks 5 to 12, 1,000 subscriptions one by one and 1,000 custom events.
-- [ ] **Green**, **Whole**, **Record**
-- [ ] **Commit** `A welcome, once, and what a key causes held at a number a person can read`
+- [x] **Red:** "a welcome is sent once, when they confirm, and again never, even after leaving and returning"; "an import and a batch send none unless a person asks, with the number"; "150 customers signed up by a key in an hour each get their confirmation, and after confirming their welcome, with key sending off"; "with single opt-in the 101st welcome in an hour waits for a person, who releases or drops it"; "turning key sending off holds what a key started, the wave on its way included, and nothing a person did"; the program of `email-acceptance.test.ts` that tries every way a key has: add every act of Tasks 5 to 12, 1,000 subscriptions one by one and 1,000 custom events.
+- [x] **Green**, **Whole**, **Record**
+- [x] **Commit** `A welcome, once, and what a key causes held at a number a person can read`
 
 ### Task 13: The subscribe page and its embed
 
@@ -606,3 +606,15 @@ Each task appends what the next ones build on.
 - **Task 16**: the routes are in `WITHOUT_TOOL`. `DELETE /issues/{id}` answers `deleted: false` when it kept the report.
 - **Task 18**: a save of an issue refuses `stream`, `listId`, `senderId`, `senderName` and `brandId`, which a read shows: take them out of what is sent back. `GET /newsletters/free-slug?name=` proposes an address. `POST …/preflight` counts an issue; `/audience` is of campaigns alone. A list has `newsletterId`: its page should not offer its name, its description, its sender or its deletion. A use of a file (`usedIn`) may be an `issue` or a `campaign`, whose links the media page does not have yet.
 - **For tests**: `startedSending` with a `newsletterId` freezes the choices the newsletter has then.
+
+### From task 12
+
+- **`subscriptionListeners` has the welcome** (`list-welcome.ts`). A `SubscriptionChange` has `welcome` beside `many`: one of many for whom somebody asked for it. **Release 12**: a flow starts there as well, through `atTheEnd(tx, act)`, and asks `countAutomatic` once before it enrols.
+- **`queueMessage` takes `automatic: 'one' | 'many'`**, in `contactTransaction` alone, and answers `pending` when it waits. `noteOf(tx)` is what the answer of a call says beside: `automaticMessagesHeld`. Whatever a key causes later (an event, a submission, a crash report) sets it, and its route answers it.
+- **`holdForKeySending(tx, databaseId, principal)`** is called by the switch. Release 12 pauses there the flows that a key activated or published last.
+- **Task 13**: the page calls `writeContact` with a `Proof` whose `actor` is nobody, and the welcome follows by itself, never held. Somebody already subscribed gets none, so `alreadySubscribedEdition` is a message of its own.
+- **Task 15**: `automatic_held` is an incident (`notices.ts`), told and closed; `sending_held` with `key_sending_off` is an entry of the activity for each sending, by who turned the switch. `REPORT_KINDS` has no `welcome` yet: its counters are there, under the list's ID and its kind, as those of a confirmation. A restore stops an import that welcomes as it does one that asks.
+  When `releaseHold` holds sendings, `confirmHeld` puts one whose time has not come back to `scheduled` (`heldEarly`).
+- **Task 16**: `GET /held` (`list_held_email_messages`), `GET` and `PUT .../lists/{id}/welcome` and `/publish` wait in `WITHOUT_TOOL`; `save_email_list` can pass `welcomeOn` to `PATCH`. `publish_email_list_message` needs to know which of the two messages. `sendWelcome` and `automaticMessagesHeld` are to be described on the tools of contacts.
+- **Task 18**: the welcome message of a newsletter is `/lists/{listId}/welcome`, its switch `welcomeOn` on the list; the editor of the confirmation (`web/confirmation.tsx`) serves for both. A preview is `kind: marketing` with `listId`.
+- **Task 19**: `web/held.tsx` reads `GET /held`: `recipients` for the button that sends, `people` for the one that drops. The links of the Overview, of Deliverability and of Slack lead to Settings, Keys and agents. `held.reason` `key_sending_off` has `waveHeld` and `guard` in its details.

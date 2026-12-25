@@ -119,7 +119,7 @@ function sentence({ kind, details: d }: ActivityEntry, subject?: string): string
     case 'cap_changed': return d.after ? `The frequency cap is now ${pluralize(n(facts(d.after).messages), 'marketing message')} to one person in ${pluralize(n(facts(d.after).days), 'day')}.` : 'The frequency cap was switched off.';
     case 'quiet_hours_changed': return d.after ? `Quiet hours are now from ${t(facts(d.after).from)} to ${t(facts(d.after).to)}.` : 'Quiet hours were switched off.';
     case 'member_invited': return `Somebody was invited as ${t(d.role)}${d.scope === 'project' ? ' of the project' : ''}.`;
-    case 'contacts_batch': return `Contacts written together: ${counts(d)}.${n(d.confirmations) > 0 ? ` ${pluralize(n(d.confirmations), 'person', 'people')} asked to confirm.` : ''}`;
+    case 'contacts_batch': return `Contacts written together: ${counts(d)}.${n(d.confirmations) > 0 ? ` ${pluralize(n(d.confirmations), 'person', 'people')} asked to confirm.` : ''}${n(d.welcomes) > 0 ? ` ${pluralize(n(d.welcomes), 'person', 'people')} welcomed.` : ''}`;
     case 'contacts_bulk': return `${BULK[t(d.action)] ?? 'Changed:'} ${pluralize(n(d.changed), 'contact')}${n(d.refused) > 0 ? `, ${n(d.refused).toLocaleString()} refused` : ''}.${d.finished === false ? ' It was not finished.' : ''}`;
     case 'contact_deleted': return `${pluralize(Math.max(1, n(d.contacts)), 'contact')} deleted.`;
     case 'newsletter_deleted': return `The newsletter ${name} was deleted, with its list, ${pluralize(n(d.subscribed), 'subscription')} and ${pluralize(n(d.issues), 'issue')}.`;
@@ -129,6 +129,10 @@ function sentence({ kind, details: d }: ActivityEntry, subject?: string): string
     case 'import_finished': return `An import of ${t(d.kind, 'contacts')} finished: ${counts(d) || 'nothing changed'}.`;
     case 'import_failed': return `An import stopped before its end${counts(d) ? `: ${counts(d)}` : ''}.`;
     case 'confirmation_published': return `The confirmation message of ${name} was published.`;
+    case 'welcome_published': return `The welcome message of ${name} was published.`;
+    case 'welcome_switched': return `The welcome message of ${name} was switched ${d.on ? 'on' : 'off'}.`;
+    case 'automatic_released': return `${pluralize(n(d.messages), 'automatic message')} that waited ${n(d.messages) === 1 ? 'was' : 'were'} sent${n(d.skipped) > 0 ? `, and ${n(d.skipped).toLocaleString()} not, to people who left since` : ''}.`;
+    case 'automatic_dropped': return `${pluralize(n(d.messages), 'automatic message')} ${n(d.messages) === 1 ? 'was' : 'were'} dropped${d.days ? `, after waiting ${pluralize(n(d.days), 'day')}` : ''}.`;
     case 'connection_added': return `The connection ${name} was added.`;
     case 'connection_changed': return `${connection} was changed: ${list(d.changed)}.`;
     case 'connection_deleted': return `The connection ${name} was deleted.`;

@@ -194,6 +194,13 @@ CREATE TABLE "email_waves" (
 	CONSTRAINT "email_waves_one_actor" CHECK (num_nonnulls("email_waves"."released_by_user_id", "email_waves"."released_by_credential_id") <= 1)
 );
 --> statement-breakpoint
+CREATE TABLE "email_welcomed" (
+	"contact_id" text NOT NULL,
+	"list_id" text NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "email_welcomed_contact_id_list_id_pk" PRIMARY KEY("contact_id","list_id")
+);
+--> statement-breakpoint
 ALTER TABLE "analytics_pending_erasures" ADD COLUMN "credential_id" text;--> statement-breakpoint
 ALTER TABLE "notification_deliveries" ADD COLUMN "email_activity_id" integer;--> statement-breakpoint
 ALTER TABLE "email_content_versions" ADD COLUMN "sender_names" jsonb;--> statement-breakpoint
@@ -224,6 +231,8 @@ ALTER TABLE "email_page_counters" ADD CONSTRAINT "email_page_counters_newsletter
 ALTER TABLE "email_sendings" ADD CONSTRAINT "email_sendings_email_database_id_email_databases_id_fk" FOREIGN KEY ("email_database_id") REFERENCES "public"."email_databases"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "email_sendings" ADD CONSTRAINT "email_sendings_newsletter_id_email_newsletters_id_fk" FOREIGN KEY ("newsletter_id") REFERENCES "public"."email_newsletters"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "email_waves" ADD CONSTRAINT "email_waves_sending_id_email_sendings_id_fk" FOREIGN KEY ("sending_id") REFERENCES "public"."email_sendings"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "email_welcomed" ADD CONSTRAINT "email_welcomed_contact_id_email_contacts_id_fk" FOREIGN KEY ("contact_id") REFERENCES "public"."email_contacts"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "email_welcomed" ADD CONSTRAINT "email_welcomed_list_id_email_lists_id_fk" FOREIGN KEY ("list_id") REFERENCES "public"."email_lists"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "email_audience_place_idx" ON "email_audience" USING btree ("sending_id","place");--> statement-breakpoint
 CREATE INDEX "email_audience_contact_idx" ON "email_audience" USING btree ("contact_id");--> statement-breakpoint
 CREATE INDEX "email_click_removals_created_idx" ON "email_click_removals" USING btree ("created_at");--> statement-breakpoint
@@ -239,11 +248,13 @@ CREATE INDEX "email_newsletters_brand_idx" ON "email_newsletters" USING btree ("
 CREATE INDEX "email_sendings_state_idx" ON "email_sendings" USING btree ("email_database_id","state");--> statement-breakpoint
 CREATE UNIQUE INDEX "email_sendings_slug_idx" ON "email_sendings" USING btree ("newsletter_id","slug");--> statement-breakpoint
 CREATE INDEX "email_sendings_open_idx" ON "email_sendings" USING btree ("email_database_id") WHERE "email_sendings"."finished_at" is null and "email_sendings"."state" <> 'draft';--> statement-breakpoint
+CREATE INDEX "email_welcomed_list_idx" ON "email_welcomed" USING btree ("list_id");--> statement-breakpoint
 ALTER TABLE "notification_deliveries" ADD CONSTRAINT "notification_deliveries_email_activity_id_email_activity_id_fk" FOREIGN KEY ("email_activity_id") REFERENCES "public"."email_activity"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "email_databases" ADD CONSTRAINT "email_databases_analytics_database_id_analytics_databases_id_fk" FOREIGN KEY ("analytics_database_id") REFERENCES "public"."analytics_databases"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "notification_deliveries_email_activity_idx" ON "notification_deliveries" USING btree ("email_activity_id") WHERE "notification_deliveries"."email_activity_id" is not null;--> statement-breakpoint
 CREATE INDEX "email_databases_analytics_idx" ON "email_databases" USING btree ("analytics_database_id");--> statement-breakpoint
 CREATE INDEX "email_message_events_analytics_idx" ON "email_message_events" USING btree ("email_database_id","recorded_at") WHERE "email_message_events"."copied_to_analytics" = false;--> statement-breakpoint
+CREATE INDEX "email_messages_held_idx" ON "email_messages" USING btree ("email_database_id","state_at","id") WHERE "email_messages"."state" = 'pending' and "email_messages"."wait_reason" = 'automatic_held';--> statement-breakpoint
 CREATE INDEX "email_messages_wave_idx" ON "email_messages" USING btree ("sending_id","wave") WHERE "email_messages"."state" in ('queued', 'sending') and "email_messages"."sending_kind" in ('issue', 'campaign');--> statement-breakpoint
 CREATE INDEX "email_messages_cap_idx" ON "email_messages" USING btree ("contact_id",coalesce("last_attempt_at", "state_at")) WHERE "email_messages"."counts_toward_cap";--> statement-breakpoint
 CREATE INDEX "email_messages_goal_idx" ON "email_messages" USING btree ("contact_id","goal_reached_at") WHERE "email_messages"."goal_reached_at" is not null;

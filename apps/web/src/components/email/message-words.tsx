@@ -7,7 +7,7 @@ import { peopleKey, usePeople } from './parts';
 
 export const inWords = (code: string) => code.replaceAll('_', ' ').replace(/^./, (first) => first.toUpperCase());
 
-export const KIND_WORDS: Record<string, string> = { transactional: 'Message', confirmation: 'Confirmation message', test: 'Test message', diagnostic: 'Diagnostic message' };
+export const KIND_WORDS: Record<string, string> = { transactional: 'Message', confirmation: 'Confirmation message', welcome: 'Welcome message', test: 'Test message', diagnostic: 'Diagnostic message' };
 type Tone = 'good' | 'warn' | 'bad' | 'paused' | 'waiting';
 export const MESSAGE_STATES: Record<MessageState, { words: string; tone: Tone; explains: string }> = {
   pending: { words: 'Held', tone: 'paused', explains: 'It waits for a person.' },
@@ -24,7 +24,7 @@ export const MESSAGE_STATES: Record<MessageState, { words: string; tone: Tone; e
 export const stateWords = (state: string) => MESSAGE_STATES[state as MessageState]?.words ?? inWords(state);
 const WHY: Record<string, string> = {
   canceled: 'by your team', connection_deleted: 'its connection was deleted', address_changed: 'the address changed', content_invalid: 'its content could not be made', rejected: 'refused by the provider', retries_exhausted: 'every attempt failed', authentication: 'refused for its authentication',
-   suppressed: 'suppressed', not_subscribed: 'not subscribed', marketing_paused: 'marketing paused', frequency_cap: 'over the frequency cap', contact_deleted: 'contact deleted', restored_from_backup: 'restored from a backup', content_expired: 'its content was not to be kept longer',
+   suppressed: 'suppressed', not_subscribed: 'not subscribed', marketing_paused: 'marketing paused', frequency_cap: 'over the frequency cap', contact_deleted: 'contact deleted', restored_from_backup: 'restored from a backup', content_expired: 'its content was not to be kept longer', dropped: 'dropped by your team', held_too_long: 'nobody released it in seven days',
 };
 export const whyWords = (reason: string) => WHY[reason] ?? inWords(reason).toLowerCase();
 export const EVENT_WORDS: Record<string, string> = {

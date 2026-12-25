@@ -70,6 +70,13 @@ export interface Words {
     body: string;
     button: string;
   };
+  /** EM-465: marketing, so its footer says who writes and how to leave. */
+  welcomeMessage: {
+    /** `{list}`. */
+    subject: string;
+    /** `{list}`. */
+    body: string;
+  };
   preferencesPage: {
     title: string;
     /** `{email}`. */

@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
 import { newId } from '@inlet/shared';
-import { confirmationContent, confirmationEdition, RENDERER_VERSION, resolveLanguage, type Content } from '@inlet/shared/email';
+import { confirmationContent, confirmationEdition, RENDERER_VERSION, resolveLanguage, type Content, type Edition } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
 import { emailConfirmations, emailContacts, emailContentVersions, emailDatabases, emailLists, emailSubscriptions, type EmailContactRow, type EmailDatabaseRow, type EmailListRow, type EmailMessageRow } from '../../db/schema.js';
@@ -43,7 +43,7 @@ export type ConfirmationRequest = {
   proof: Proof;
   /** The person had left the list, or everything: at most once in 30 days when somebody else asks (EM-032). */
   returning: boolean;
-  /** One of a sending to many, whose number was confirmed (EM-024): the queue decides on its pace. */
+  /** One of a sending to many, whose number was confirmed (EM-024): the queue decides on its pace, and it waits for a person when a key asked and may not any more. */
   many?: boolean;
 };
 
@@ -64,7 +64,7 @@ export const askedLatelySql = (databaseId: string, person: { key: SQL | string; 
 /**
  * The one place that asks a person to confirm, in the transaction that made the subscription `pending`. The
  * limits of EM-035 send nothing and say nothing; that of EM-032 throws `contact_unsubscribed`, and the ceilings
- * of a key `rate_limit_exceeded` (EM-079). The caller has checked that no suppression stops the message (EM-051).
+ * of a key `rate_limit_exceeded` (EM-079). A key that asks people to come back counts toward EM-153 as well, and beyond it the message waits for a person. The caller has checked that no suppression stops the message (EM-051).
  */
 export async function requestConfirmation(tx: Db, { database, contact, list, proof, returning, many = false }: ConfirmationRequest): Promise<void> {
   const ctx = contextOf(tx);
@@ -88,7 +88,7 @@ export async function requestConfirmation(tx: Db, { database, contact, list, pro
   const values = keepRead(template, { ...contactTemplateValues((await readContactValues(tx, database.id, contact.id))!), list_name: listWords(database, list, wanted).name });
   const id = newId('emailMessage');
   const { refusal } = await queueMessage(ctx, tx, database, {
-    id, causedBy: actor, to: { address: contact.address, key: contact.addressNormalized }, contactId: contact.id, sendingKind: 'confirmation', sendingId: list.id, stream: 'transactional', listId: list.id,
+    id, causedBy: actor, automatic: many ? 'many' : returning ? 'one' : undefined, to: { address: contact.address, key: contact.addressNormalized }, contactId: contact.id, sendingKind: 'confirmation', sendingId: list.id, stream: 'transactional', listId: list.id,
     language: template.language, content: { versionId }, values, senderId: sender.id, senderAddress: sender.fromAddress,
   });
   if (refusal) return;
@@ -118,7 +118,8 @@ export function listWords(database: Pick<EmailDatabaseRow, 'defaultLanguage'>, l
 }
 
 /** Inlet's own words (EM-464), in English under a default language that Inlet does not speak. */
-export const inletConfirmation = (defaultLanguage: string): Content => ({ ...confirmationContent(), ...(Object.hasOwn(confirmationContent(), defaultLanguage) ? {} : { [defaultLanguage]: confirmationEdition(defaultLanguage) }) });
+export const inletWords = (defaultLanguage: string, content: Content, edition: (language: string) => Edition): Content => ({ ...content, ...(Object.hasOwn(content, defaultLanguage) ? {} : { [defaultLanguage]: edition(defaultLanguage) }) });
+export const inletConfirmation = (defaultLanguage: string): Content => inletWords(defaultLanguage, confirmationContent(), confirmationEdition);
 
 /** What a confirmation of a list is frozen from. */
 export const freezingOf = (list: Pick<EmailListRow, 'id' | 'senderId'>, content: Content): FreezeInput => ({ sendingKind: 'confirmation', sendingId: list.id, kind: 'confirmation', listSenderId: list.senderId, content });
@@ -128,10 +129,13 @@ const own = new Lru<string, string>(1_000);
 
 /** EM-453: the published version, else Inlet's words with the brand and the sender of now. */
 async function confirmationVersion(ctx: AppContext, tx: Db, database: EmailDatabaseRow, list: EmailListRow, address: string): Promise<string> {
-  if (list.confirmationVersionId !== null) return leavingFrom(tx, list.confirmationVersionId, address);
-  const input = freezingOf(list, inletConfirmation(database.defaultLanguage));
+  return list.confirmationVersionId !== null ? leavingFrom(tx, list.confirmationVersionId, address) : ownVersion(ctx, tx, database, freezingOf(list, inletConfirmation(database.defaultLanguage)));
+}
+
+/** The content version of Inlet's own words, for a message of a list. */
+export async function ownVersion(ctx: AppContext, tx: Db, database: EmailDatabaseRow, input: FreezeInput): Promise<string> {
   const { sender, brand } = await compileContext(ctx, tx, database, {}, input);
-  const key = canonicalJson([database.id, list.id, database.defaultLanguage, RENDERER_VERSION, sender, brand]);
+  const key = canonicalJson([database.id, input.sendingKind, input.sendingId, database.defaultLanguage, RENDERER_VERSION, sender, brand]);
   const known = own.get(key);
   if (known) return known;
   const id = await freezeContent(ctx, tx, database, input);

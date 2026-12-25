@@ -32,6 +32,10 @@ export const tr: Words = {
     body: 'Bu adres, {list} aboneliği için yeniden girildi. Zaten abonesiniz, bir şey yapmanız gerekmez.',
     button: 'Tercihlerimi yönet',
   },
+  welcomeMessage: {
+    subject: '{list} aboneliğiniz başladı',
+    body: '{list} aboneliğiniz kaydedildi. Bundan sonra iletiler bu adrese gelecek.',
+  },
   preferencesPage: {
     title: 'E-posta tercihleriniz',
     intro: 'Bu seçimler {email} için geçerlidir.',
