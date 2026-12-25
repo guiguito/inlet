@@ -1,0 +1,327 @@
+import { and, asc, desc, eq, gt, isNull, lte, ne, sql, type SQL } from 'drizzle-orm';
+import type { ApiErrorBody } from '@inlet/shared';
+import { savedReplyGaps, SUPPORT_LIMITS, type ClientAttachment, type SupportCause } from '@inlet/shared/support-core';
+import { replyText } from '@inlet/shared/support-markdown';
+import type { AppContext } from '../../context.js';
+import type { Db } from '../../db/index.js';
+import { projectCredentials, supportAttachments, supportConversations, supportDrafts, supportEntries, supportMentions, supportParticipants, users, type ReplyUndo, type SupportConversationRow, type SupportEntryRow } from '../../db/schema.js';
+import { ApiError, apiError, errors } from '../../lib/errors.js';
+import { supportDatabaseRoleOf, type Principal, type SupportDatabaseAccess } from '../access.js';
+import { invalidField } from '../email/databases.js';
+import { personSees } from './live.js';
+import { appendActivity, appendEntry, applyCause, endOf, endSnooze, keepUndo, lockConversation, releaseEntry, removeReply, updateConversation } from './timeline.js';
+import { conversationActor, readersOf } from './triage.js';
+import { earlier, situationColumns, situationOf, without } from './undo.js';
+import { memberKey } from './uploads.js';
+
+/**
+ * The team's side of a conversation: replies, notes and drafts (SU-080 to SU-086).
+ *
+ * A reply is written at once, with its state, and reaches the person ten seconds later (Appendix B).
+ * Sending, taking back and releasing each lock the conversation first, so that whichever comes second
+ * finds what the first one did: a reply is taken back or released, never both.
+ */
+
+const e = supportEntries;
+const UNDO_MS = SUPPORT_LIMITS.undoSeconds * 1_000;
+/** SU-081. */
+const IMAGES_BYTES_MAX = 10 * 1024 * 1024;
+
+// --- What the team is shown -------------------------------------------------------------------------
+
+const viewColumns = {
+  id: e.id,
+  position: e.position,
+  kind: e.kind,
+  createdAt: e.createdAt,
+  participantId: e.participantId,
+  userId: e.userId,
+  credentialId: e.credentialId,
+  name: sql<string | null>`coalesce(${users.displayName}, ${projectCredentials.label}, ${supportParticipants.name})`,
+  shownName: e.authorName,
+  preparedByCredentialId: e.preparedByCredentialId,
+  text: e.text,
+  markdown: e.markdown,
+  clientPosition: e.clientPosition,
+  leavesAt: e.leavesAt,
+  releasedAt: e.releasedAt,
+  activityKind: e.activityKind,
+  details: e.details,
+  readTo: sql<number>`(select coalesce(max(r.read_client_position), 0) from support_participants r where r.conversation_id = support_entries.conversation_id and r.is_requester)`,
+  mentions: sql<string[]>`array(select m.user_id from support_mentions m where m.entry_id = support_entries.id order by m.user_id)`,
+  attachments: sql<ClientAttachment[]>`(select coalesce(json_agg(json_build_object('id', a.id, 'name', a.name, 'width', a.width, 'height', a.height) order by a.position), '[]') from support_attachments a where a.entry_id = support_entries.id)`,
+};
+
+/** An entry as the team sees it: never for a client, who has `ClientEntry`. */
+export type EntryView = Pick<SupportEntryRow, 'id' | 'position' | 'kind' | 'createdAt' | 'text' | 'markdown' | 'preparedByCredentialId' | 'leavesAt' | 'releasedAt'> & {
+  author: { kind: 'person' | 'user' | 'key' | 'inlet'; id: string | null; name: string | null };
+  /** Of a reply: the name the person sees (SU-083). */
+  shownName: string | null;
+  /** Of a reply. */
+  status: 'leaving' | 'sent' | 'read' | null;
+  activity: { kind: string; details: Record<string, unknown> } | null;
+  mentions: string[];
+  attachments: ClientAttachment[];
+};
+
+/** The latest entries of a conversation that meet `where`, in their order. */
+export async function entryViews(db: Db, conversationId: string, where: SQL | undefined, limit: number): Promise<EntryView[]> {
+  const rows = await db
+    .select(viewColumns)
+    .from(e)
+    .leftJoin(users, eq(users.id, e.userId))
+    .leftJoin(projectCredentials, eq(projectCredentials.id, e.credentialId))
+    .leftJoin(supportParticipants, eq(supportParticipants.id, e.participantId))
+    .where(and(eq(e.conversationId, conversationId), where))
+    .orderBy(desc(e.position))
+    .limit(limit);
+  return rows.reverse().map(({ participantId, userId, credentialId, name, clientPosition, readTo, activityKind, details, ...row }) => ({
+    ...row,
+    author: { kind: participantId ? 'person' : userId ? 'user' : credentialId ? 'key' : 'inlet', id: participantId ?? userId ?? credentialId, name },
+    status: row.kind !== 'reply' ? null : clientPosition === null ? 'leaving' : clientPosition <= readTo ? 'read' : 'sent',
+    activity: activityKind === null ? null : { kind: activityKind, details: details ?? {} },
+  }));
+}
+
+const viewOf = async (tx: Db, entry: SupportEntryRow): Promise<EntryView> => (await entryViews(tx, entry.conversationId, eq(e.id, entry.id), 1))[0]!;
+
+// --- What replies and notes share ---------------------------------------------------------------------
+
+/** One transaction under the conversation's lock, after which the person's remembered answers are forgotten. */
+async function changing<T>(ctx: AppContext, databaseId: string, conversationId: string, work: (tx: Db, conversation: SupportConversationRow) => Promise<T>): Promise<T> {
+  let id: string | null = null;
+  try {
+    return await ctx.db.transaction(async (tx) => {
+      const conversation = await lockConversation(tx, databaseId, conversationId);
+      id = conversation.id;
+      return work(tx, conversation);
+    });
+  } finally {
+    // Asked after the commit: a device that was claimed while this was under way is its user by then.
+    if (id !== null) personSees(await readersOf(ctx.db, databaseId, [id]), id);
+  }
+}
+
+type TeamText = { markdown: string; attachmentIds: string[] };
+
+/** Before anything is locked: what is written must say something, whatever its marks. */
+function plainText({ markdown, attachmentIds }: TeamText): string {
+  if (markdown.length > SUPPORT_LIMITS.replyMax) throw invalidField('markdown', `Write at most ${SUPPORT_LIMITS.replyMax.toLocaleString('en-US')} characters.`);
+  if (attachmentIds.length > SUPPORT_LIMITS.imagesPerReply) throw invalidField('attachmentIds', `Attach at most ${SUPPORT_LIMITS.imagesPerReply} images.`);
+  const text = replyText(markdown);
+  if (text.trim() === '') throw invalidField('markdown', 'Write something.');
+  return text;
+}
+
+/** SU-081: by what is stored, once the entry holds them. */
+async function requireImagesFit(tx: Db, entryId: string): Promise<void> {
+  const a = supportAttachments;
+  const [row] = await tx.select({ bytes: sql<number>`coalesce(sum(${a.bytes}), 0)::float8` }).from(a).where(eq(a.entryId, entryId));
+  if (row!.bytes > IMAGES_BYTES_MAX) throw invalidField('attachmentIds', 'The images weigh more than 10 MB together. Attach fewer.');
+}
+
+/** Whose uploads they are (`memberKey`): this member's or this key's. */
+export const teamOwner = (principal: Principal): string => (principal.kind === 'user' ? principal.userId : principal.credential.id);
+const authorOf = (principal: Principal) => (principal.kind === 'user' ? { kind: 'user' as const, id: principal.userId } : { kind: 'key' as const, id: principal.credential.id });
+const isAuthor = (principal: Principal, entry: Pick<SupportEntryRow, 'userId' | 'credentialId'>) => (principal.kind === 'user' ? entry.userId === principal.userId : entry.credentialId === principal.credential.id);
+
+/** One's own unsent text of that kind has been sent. The other kind stays: it was not. */
+async function clearDraft(tx: Db, principal: Principal, conversationId: string, kind: 'reply' | 'note'): Promise<void> {
+  const d = supportDrafts;
+  if (principal.kind === 'user') await tx.delete(d).where(and(eq(d.conversationId, conversationId), eq(d.userId, principal.userId), eq(d.kind, kind)));
+}
+
+// --- Replies (SU-082) -----------------------------------------------------------------------------------
+
+export type ReplyInput = { markdown: string; attachmentIds: string[]; then: 'wait' | 'solve' | 'open'; lastSeen: number; assign: boolean };
+
+const CAUSES = { wait: 'reply', solve: 'reply_and_solve', open: 'reply_and_open' } as const satisfies Record<ReplyInput['then'], SupportCause>;
+
+/** The entries a refusal shows. More are read in the conversation. */
+const CHANGES_SHOWN = 50;
+
+/** SU-082. Its details are the entries themselves, and the conversation they are in now. */
+class ConversationChanged extends ApiError {
+  constructor(private readonly changes: { conversationId: string; entries: EntryView[] }) {
+    super('conversation_changed', 'Somebody wrote in this conversation since you last looked. Read it, then send again or change your reply.');
+  }
+  override toBody(): ApiErrorBody {
+    return { error: { code: this.code, message: this.message, details: this.changes as never } };
+  }
+}
+
+/** Activities do not count: nobody answers them. Of a conversation merged since, the position is of another numbering, and says nothing. */
+async function requireSeen(tx: Db, conversation: SupportConversationRow, asked: string, principal: Principal, lastSeen: number): Promise<void> {
+  const merged = conversation.id !== asked;
+  const own = principal.kind === 'user' ? e.userId : e.credentialId;
+  const entries = await entryViews(tx, conversation.id, and(merged ? undefined : gt(e.position, lastSeen), ne(e.kind, 'activity'), sql`${own} is distinct from ${authorOf(principal).id}`), CHANGES_SHOWN);
+  if (merged || entries.length > 0) throw new ConversationChanged({ conversationId: conversation.id, entries });
+}
+
+/** SU-065: they read it in the application, by a proven user ID or a device whose secret still works. */
+async function requireReachable(tx: Db, conversationId: string): Promise<void> {
+  const { rows } = await tx.execute(sql`
+    select 1 from support_participants p left join support_devices d on d.id = p.device_id and d.claimed_at is null
+     where p.conversation_id = ${conversationId} and p.is_requester and ((p.user_id is not null and p.user_id_verified) or d.id is not null) limit 1`);
+  if (rows.length === 0) throw apiError('recipient_unreachable', 'Nobody would receive this reply: the person has neither a verified user ID nor a device that can still read this conversation.');
+}
+
+/**
+ * Appendix B, steps 1 and 2. `preparedBy` is the key whose proposal it is (SU-150).
+ *
+ * One to a filtered conversation is refused: bringing it back is a decision of its own, which needs room
+ * (SU-005) and makes it `new`, and taking the reply back would have to undo it.
+ */
+export async function sendReply(ctx: AppContext, { database }: SupportDatabaseAccess, principal: Principal, conversationId: string, input: ReplyInput, preparedBy?: string): Promise<EntryView> {
+  // SU-151: until keys may, whatever the setting says.
+  if (principal.kind === 'credential') throw apiError('key_replies_disabled', 'An API key cannot reply to people here. Propose the reply with propose_reply, and a member sends it.');
+  const text = plainText(input);
+  const gaps = savedReplyGaps(input.markdown);
+  if (gaps.length > 0) throw invalidField('markdown', `Fill in ${gaps.map((name) => `{{${name}}}`).join(', ')} before sending.`);
+
+  return changing(ctx, database.id, conversationId, async (tx, conversation) => {
+    await requireSeen(tx, conversation, conversationId, principal, input.lastSeen);
+    if (conversation.filteredReason) throw invalidField('conversationId', 'This conversation is in Filtered. Bring it back to the inbox, then reply.');
+    await requireReachable(tx, conversation.id);
+
+    const actor = conversationActor(principal);
+    const before = situationOf(conversation);
+    const entry = await appendEntry(tx, conversation, {
+      kind: 'reply',
+      author: authorOf(principal),
+      // SU-083: the member's own name comes with the names people are shown.
+      authorName: 'Support',
+      text,
+      markdown: input.markdown,
+      preparedByCredentialId: preparedBy ?? null,
+      leavesAt: new Date(ctx.now() + UNDO_MS),
+      attachments: { ownerKey: memberKey(teamOwner(principal)), ids: input.attachmentIds },
+      limit: ctx.env.limits.supportEntriesMax,
+    });
+    await requireImagesFit(tx, entry.id);
+    await updateConversation(tx, conversation, { awaitingSince: null });
+    await applyCause(tx, conversation, CAUSES[input.then], actor);
+    if (input.assign && conversation.assigneeId === null) {
+      await updateConversation(tx, conversation, { assigneeId: principal.userId });
+      await appendActivity(tx, conversation, actor, 'assigned', { from: null, to: principal.userId });
+    }
+    const written = await tx.select({ id: e.id }).from(e).where(and(eq(e.conversationId, conversation.id), gt(e.position, entry.position)));
+    await keepUndo(tx, entry.id, { conversationId: conversation.id, before, after: situationOf(conversation), activities: written.map(({ id }) => id) });
+    await clearDraft(tx, principal, conversation.id, 'reply');
+    return viewOf(tx, entry);
+  });
+}
+
+/**
+ * SU-082: by its author, until it is released, even when that comes late. The entry goes with its
+ * activities, and the conversation is as if it had never been. The text is returned and is a draft again,
+ * unless another was begun; the images are unused uploads of their author again.
+ */
+export async function undoReply(ctx: AppContext, { database }: SupportDatabaseAccess, principal: Principal, conversationId: string, entryId: string): Promise<{ markdown: string; attachments: ClientAttachment[] }> {
+  return changing(ctx, database.id, conversationId, async (tx, conversation) => {
+    const columns = { id: e.id, position: e.position, userId: e.userId, credentialId: e.credentialId, releasedAt: e.releasedAt, markdown: e.markdown, undo: e.undo };
+    const isReply = and(eq(e.conversationId, conversation.id), eq(e.kind, 'reply'));
+    const [reply] = await tx.select(columns).from(e).where(and(isReply, eq(e.id, entryId)));
+    if (!reply) throw apiError('not_found', 'That reply does not exist, or was taken back.');
+    if (!isAuthor(principal, reply)) throw errors.forbidden('Only who sent a reply can take it back.');
+    if (reply.releasedAt || !reply.undo) throw apiError('reply_already_sent', 'That reply has left, and can no longer be taken back.');
+
+    const { undo } = reply;
+    const [next] = await tx.select(columns).from(e).where(and(isReply, gt(e.position, reply.position))).orderBy(asc(e.position)).limit(1);
+    const images = await removeReply(tx, conversation, reply.id, undo.activities);
+    if (undo.conversationId === conversation.id) {
+      await updateConversation(tx, conversation, situationColumns(without(situationOf(conversation), undo, next !== undefined)));
+      // Taking the next one back must not bring back what this one had made. Who has it is settled above.
+      if (next?.undo && !next.releasedAt) await keepUndo(tx, next.id, { ...next.undo, before: { ...without(next.undo.before, undo, false), assigneeId: next.undo.before.assigneeId } });
+    } else if (!next && undo.before.awaitingSince !== null) {
+      // Merged since (SU-017): what it was is of another conversation, but the person waits again, in this one.
+      const wait = earlier(undo.before.awaitingSince, situationOf(conversation).awaitingSince)!;
+      if (conversation.state !== 'new') await applyCause(tx, conversation, 'merged_for_team', conversationActor(principal));
+      await endSnooze(tx, conversation, conversationActor(principal));
+      await updateConversation(tx, conversation, { awaitingSince: new Date(wait) });
+    }
+    if (principal.kind === 'user') await tx.insert(supportDrafts).values({ conversationId: conversation.id, userId: principal.userId, kind: 'reply', markdown: reply.markdown! }).onConflictDoNothing();
+    return { markdown: reply.markdown!, attachments: images.map(({ id, name, width, height }) => ({ id, name, width, height })) };
+  });
+}
+
+/** ponytail: this many conversations a pass, one after the other; the next pass is a second later. */
+const RELEASE_BATCH = 500;
+
+/**
+ * Appendix B, step 3: every reply whose ten seconds are over, a conversation at a time and in the order
+ * they were sent. Whatever happened to the conversation meanwhile, short of its deletion, what was sent and
+ * not taken back leaves: a block lets people read, and to be filtered is never told to them. Returns how
+ * many left.
+ */
+export async function releaseDueReplies(ctx: AppContext, now: number = ctx.now()): Promise<number> {
+  const at = new Date(now);
+  const isDue = and(eq(e.kind, 'reply'), isNull(e.releasedAt), lte(e.leavesAt, at));
+  const due = await ctx.db
+    .select({ databaseId: e.supportDatabaseId, conversationId: e.conversationId })
+    .from(e)
+    .where(isDue)
+    .groupBy(e.supportDatabaseId, e.conversationId)
+    .orderBy(asc(sql`min(${e.leavesAt})`))
+    .limit(RELEASE_BATCH);
+  let released = 0;
+  for (const { databaseId, conversationId } of due) {
+    try {
+      released += await changing(ctx, databaseId, conversationId, async (tx, conversation) => {
+        const replies = await tx.select({ id: e.id }).from(e).where(and(isDue, eq(e.conversationId, conversation.id))).orderBy(asc(e.position));
+        for (const { id } of replies) await releaseEntry(tx, conversation, id, at);
+        if (replies.length > 0) await updateConversation(tx, conversation, { firstRepliedAt: conversation.firstRepliedAt ?? at, lastRepliedAt: at });
+        return replies.length;
+      });
+    } catch (error) {
+      // One that was deleted at this moment, or that fails, keeps no other back.
+      ctx.log.error({ err: error, conversationId }, 'the replies of a conversation could not be released');
+    }
+  }
+  return released;
+}
+
+// --- Notes and drafts (SU-085) -----------------------------------------------------------------------------
+
+/** Changes no state, and is never told to the person (SU-012, SU-039). Of `mentions`, those who can read the database are named. */
+export async function writeNote(ctx: AppContext, { database }: SupportDatabaseAccess, principal: Principal, conversationId: string, input: TeamText & { mentions: string[] }): Promise<EntryView> {
+  const text = plainText(input);
+  const readers: string[] = [];
+  for (const userId of new Set(input.mentions)) if (await supportDatabaseRoleOf(ctx.db, { kind: 'user', userId, email: '' }, database)) readers.push(userId);
+  return ctx.db.transaction(async (tx) => {
+    const conversation = await lockConversation(tx, database.id, conversationId);
+    const entry = await appendEntry(tx, conversation, {
+      kind: 'note',
+      author: authorOf(principal),
+      text,
+      markdown: input.markdown,
+      attachments: { ownerKey: memberKey(teamOwner(principal)), ids: input.attachmentIds },
+      limit: ctx.env.limits.supportEntriesMax,
+    });
+    await requireImagesFit(tx, entry.id);
+    if (readers.length > 0) await tx.insert(supportMentions).values(readers.map((userId) => ({ entryId: entry.id, userId })));
+    await clearDraft(tx, principal, conversation.id, 'note');
+    return viewOf(tx, entry);
+  });
+}
+
+/** The conversation of this database that an ID leads to (SU-017), without locking it. */
+export async function findConversation(db: Db, databaseId: string, conversationId: string): Promise<string> {
+  const c = supportConversations;
+  const [row] = await db.select({ id: c.id }).from(c).where(eq(c.id, endOf(databaseId, conversationId)));
+  if (!row) throw apiError('conversation_not_found', 'That conversation does not exist.');
+  return row.id;
+}
+
+/** One a member and conversation. Null, or an empty text, removes it. The caller has checked that they may write there. */
+export async function saveDraft(ctx: AppContext, userId: string, conversationId: string, input: { kind: 'reply' | 'note'; markdown: string } | null): Promise<void> {
+  const d = supportDrafts;
+  await ctx.db.transaction(async (tx) => {
+    // The conversation first: a draft half written would ask for it through its foreign key, while who holds it waits for the draft.
+    const { rows } = await tx.execute(sql`select id from support_conversations where id = ${conversationId} for key share`);
+    if (rows.length === 0) throw apiError('conversation_not_found', 'That conversation does not exist.');
+    if (!input?.markdown) return void (await tx.delete(d).where(and(eq(d.conversationId, conversationId), eq(d.userId, userId))));
+    const values = { ...input, updatedAt: new Date() };
+    await tx.insert(d).values({ conversationId, userId, ...values }).onConflictDoUpdate({ target: [d.conversationId, d.userId], set: values });
+  });
+}

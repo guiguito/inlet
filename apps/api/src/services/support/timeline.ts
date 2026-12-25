@@ -1,4 +1,4 @@
-import { and, eq, gt, inArray, isNull, lte, sql, type SQL } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, isNull, lte, sql, type SQL } from 'drizzle-orm';
 import type { PgUpdateSetSource } from 'drizzle-orm/pg-core';
 import { newId } from '@inlet/shared';
 import { nextState, type SupportCause } from '@inlet/shared/support-core';
@@ -10,6 +10,8 @@ import {
   supportEntries,
   supportEntryColumns,
   supportParticipants,
+  type ReplyUndo,
+  type SupportAttachmentRow,
   type SupportConversationRow,
   type SupportEntryRow,
   type SupportParticipantRow,
@@ -41,7 +43,7 @@ import { apiError } from '../../lib/errors.js';
 export type Actor = { kind: 'person'; participantId: string } | { kind: 'user'; id: string } | { kind: 'key'; id: string } | { kind: 'inlet' };
 
 /** SU-016. Every piece adds the kinds of what it records. */
-export type ConversationActivityKind = 'state_changed' | 'snooze_ended' | 'filtered' | 'restored';
+export type ConversationActivityKind = 'state_changed' | 'assigned' | 'snooze_ended' | 'filtered' | 'restored';
 
 type ConversationInsert = typeof supportConversations.$inferInsert;
 type ParticipantInsert = typeof supportParticipants.$inferInsert;
@@ -66,7 +68,7 @@ type Attached = { ownerKey: string; ids: string[] };
 /** What `appendEntry` takes. An activity is written by `appendActivity`, and carries no text. `limit` is `limits.supportEntriesMax`. */
 export type NewEntry = { limit: number; attachments?: Attached } & (
   | { kind: 'message'; participantId: string; authorName?: string | null; text: string; sent?: Sent }
-  | (TeamText & { kind: 'reply'; leavesAt: Date; undo?: Record<string, unknown> | null })
+  | (TeamText & { kind: 'reply'; leavesAt: Date; undo?: ReplyUndo | null })
   | (TeamText & { kind: 'note' })
 );
 
@@ -405,4 +407,25 @@ export async function releaseEntry(tx: Db, conversation: SupportConversationRow,
   if (!row) return null;
   await updateConversation(tx, conversation, { lastClientPosition: clientPosition });
   return row;
+}
+
+/** SU-082: what taking a reply back restores, known once all that the reply does is done. */
+export async function keepUndo(tx: Db, entryId: string, undo: ReplyUndo): Promise<void> {
+  await tx.update(supportEntries).set({ undo }).where(eq(supportEntries.id, entryId));
+}
+
+/**
+ * SU-082: removes a reply that was not released, with the activities it wrote. Under the conversation's
+ * lock. Its images are its author's again, for another hour, and are returned in their order: an image
+ * left on the entry would go with it, and its file would stay for good.
+ */
+export async function removeReply(tx: Db, conversation: SupportConversationRow, entryId: string, activities: string[]): Promise<SupportAttachmentRow[]> {
+  const a = supportAttachments;
+  const images = await tx.select().from(a).where(eq(a.entryId, entryId)).orderBy(asc(a.position));
+  if (images.length > 0) await tx.update(a).set({ entryId: null, position: null, createdAt: new Date() }).where(eq(a.entryId, entryId));
+  await tx.delete(supportEntries).where(and(eq(supportEntries.conversationId, conversation.id), inArray(supportEntries.id, [entryId, ...activities])));
+  await updateConversation(tx, conversation, {
+    lastEntryAt: sql`coalesce((select max(e.created_at) from support_entries e where e.conversation_id = ${conversation.id}), ${supportConversations.createdAt})`,
+  });
+  return images;
 }

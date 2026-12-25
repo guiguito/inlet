@@ -904,3 +904,10 @@ What later stages stand on. Each task adds what it leaves: modules, functions, t
 - Erasure (Task 15) replaces `support_blocks.value` by a keyed hash: `blockedSql` must then compare both, and so must the move of a block in `claimDevice`.
 - An upload is refused with `rate_limit_exceeded` when the text would still be taken, and an image named in `attachmentIds` may be missing from `entry.attachments`: the SDK (Task 17) sends the text alone and says so. `canWrite: false` is a block.
 - Another pass of the support worker is a line in `passes` of `worker.ts`.
+- **Replies (Task 9, DECISIONS 38.9).** `changing` of `replies.ts` is the frame of a write the person may see: the lock, then `personSees` after the commit. `entryViews` gives entries as the team sees them, with `entryViewSchema` in the routes (Task 11). `findConversation` resolves an ID without a lock.
+- A state set beside a reply goes through `applyCause`, which sets `state_since`: taking back and `stateToTell` compare both. Never write `state` alone.
+- **A merge (Task 10)** moves replies on their way with their `undo` as it is, and gives the target's entries positions above both `last_position`, so that a `lastSeen` from before meets `conversation_changed`. While a reply is on its way, judge the source by `stateToTell`, not by `state`: its person may still be waiting, and the client must not read `answered` early. It moves drafts too, whose key is conversation and user.
+- `details` of `conversation_changed` is an object: `ApiError` of `apps/web/src/lib/api.ts` types it as a list (Task 19).
+- **Task 12** replaces the `'Support'` of `sendReply` by the shown name. **Task 13** lifts the refusal of keys at its top; the rest of `sendReply` and `undoReply` takes a key but for the assignment. `savedReplyGaps` refuses the four names with a fallback too.
+- The client of the interface stops saving a draft before it sends: a save that arrives after the reply brings the draft back.
+- Unread mentions: `support_mentions.seen_at is null` (Task 11).

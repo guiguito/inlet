@@ -604,6 +604,11 @@ describe('the client routes of a support database', () => {
       const { conversation, participantSecret } = await s.openAs();
       const owner = await device();
       const [admin] = (await h.ctx.db.execute<{ id: string }>(sql`select id from users limit 1`)).rows;
+      // On its way, with the state it makes, for as long as this test runs.
+      h.ctx.now = () => Date.now() + DAY;
+      const sent = await asAdmin(h, 'POST', `${s.base}/conversations/${conversation.id}/replies`, { markdown: 'SENT-TEXT', then: 'solve', lastSeen: 1 });
+      h.ctx.now = Date.now;
+      expect(sent.statusCode).toBe(201);
       const hidden = await s.asTeam(conversation.id, owner, async (tx, row) => {
         const by = { kind: 'user', id: admin!.id } as const;
         const seen = await appendEntry(tx, row, { kind: 'reply', author: by, authorName: 'Ada', text: 'Seen', markdown: 'Seen', leavesAt: new Date(Date.now() - 1), sent: { authorKey: 'k:cred_key', clientMessageId: 'IDEMPOTENCY-KEY', clientPayloadHash: 'x' }, limit });
@@ -612,7 +617,7 @@ describe('the client routes of a support database', () => {
         const leaving = await appendEntry(tx, row, { kind: 'reply', author: { kind: 'key', id: 'cred_key' }, authorName: 'LEAVING-AUTHOR', text: 'LEAVING-TEXT', markdown: 'LEAVING-MARKDOWN', leavesAt: new Date(Date.now() + DAY), limit });
         await appendActivity(tx, row, by, 'state_changed', { why: 'ACTIVITY-DETAIL' });
         await tx.update(supportConversations).set({ assigneeId: admin!.id, priority: 'urgent', sourceLabel: 'SOURCE-LABEL', snoozedUntil: new Date('2031-01-01'), filteredReason: 'FILTERED-REASON' }).where(eq(supportConversations.id, row.id));
-        return [note.id, leaving.id, admin!.id, 'cred_key', 'admin@inlet.test', 'state_changed', 'urgent', '2031', 'snooze', 'assign', 'NOTE-', 'LEAVING-', 'ACTIVITY-', 'SOURCE-', 'FILTERED-', 'IDEMPOTENCY-'];
+        return [sent.json().id, 'SENT-', 'solved', 'answered', note.id, leaving.id, admin!.id, 'cred_key', 'admin@inlet.test', 'state_changed', 'urgent', '2031', 'snooze', 'assign', 'NOTE-', 'LEAVING-', 'ACTIVITY-', 'SOURCE-', 'FILTERED-', 'IDEMPOTENCY-'];
       });
       const answers = await everyClientAnswer(s, { secret: participantSecret! }, conversation.id);
       expect(answers.join()).toContain('Seen');

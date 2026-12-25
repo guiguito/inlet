@@ -5,7 +5,7 @@ import { emailAddressSchema, normalizeAddress } from '@inlet/shared/email';
 import { clientState, subjectFrom, SUPPORT_LIMITS, type ClientAttachment, type ClientConversation, type ClientEntry, type ClientList, type ClientRead, type NotModified } from '@inlet/shared/support-core';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { supportConversations, supportDevices, supportEntries, supportParticipants, type SupportConversationRow, type SupportEntryRow, type SupportParticipantRow } from '../../db/schema.js';
+import { supportConversations, supportDevices, supportEntries, supportParticipants, type ReplyUndo, type SupportConversationRow, type SupportEntryRow, type SupportParticipantRow } from '../../db/schema.js';
 import { payloadHash } from '../../lib/crypto.js';
 import { apiError } from '../../lib/errors.js';
 import { holdsNow, releaseOpening, spend, type Undo } from './client-limits.js';
@@ -13,6 +13,7 @@ import { conversationKey, isCurrent, listKey, personSees, remember, type Owner }
 import { authorKey, claimDevice, deviceOwner, holdDevice, newDevice, replaceSecret, type SupportProof } from './proof.js';
 import { appendEntry, applyCause, createConversation, endOf, lockConversation, shareDatabase, type NewConversation } from './timeline.js';
 import { blockedSql, isBlocked, refuseBlocked, trimHeld } from './triage.js';
+import { stateToTell } from './undo.js';
 
 /**
  * What a person does from the application (SU-030 to SU-040): open, list, read, send, mark as read.
@@ -144,6 +145,7 @@ async function views(tx: Db, owner: Owner, now: number, conversationId?: string)
       number: c.number,
       subject: c.subject,
       state: c.state,
+      stateSince: c.stateSince,
       solvedAt: c.solvedAt,
       createdAt: c.createdAt,
       continues: c.continues,
@@ -151,6 +153,7 @@ async function views(tx: Db, owner: Owner, now: number, conversationId?: string)
       last: c.lastClientPosition,
       blocked: blockedSql(owner),
       unread: sql<number>`(select count(*)::int from support_entries r where r.conversation_id = ${c.id} and r.kind = 'reply' and r.client_position > ${p.readClientPosition})`,
+      leaving: sql<ReplyUndo[] | null>`(select json_agg(r.undo order by r.position desc) from support_entries r where r.conversation_id = ${c.id} and r.kind = 'reply' and r.released_at is null and r.undo is not null)`,
       entry: seenColumns,
     })
     .from(p)
@@ -160,21 +163,24 @@ async function views(tx: Db, owner: Owner, now: number, conversationId?: string)
     // By what the person saw last. `last_entry_at` moves with a note.
     .orderBy(desc(sql`coalesce(${e.releasedAt}, ${e.createdAt}, ${c.createdAt})`), desc(c.number))
     .limit(LISTED);
-  return rows.map(({ epoch, last, entry, solvedAt, blocked, ...row }) => ({
-    epoch,
-    last,
-    conversation: {
-      id: row.id,
-      number: row.number,
-      subject: row.subject,
-      state: clientState(row.state),
-      writable: !blocked && !closed({ state: row.state, solvedAt }, now),
-      createdAt: row.createdAt.toISOString(),
-      unread: row.unread,
-      continues: row.continues,
-      lastEntry: entry && clientEntry(entry, owner),
-    },
-  }));
+  return rows.map(({ epoch, last, entry, blocked, leaving, ...row }) => {
+    const told = stateToTell(row, leaving ?? []);
+    return {
+      epoch,
+      last,
+      conversation: {
+        id: row.id,
+        number: row.number,
+        subject: row.subject,
+        state: clientState(told.state),
+        writable: !blocked && !closed(told, now),
+        createdAt: row.createdAt.toISOString(),
+        unread: row.unread,
+        continues: row.continues,
+        lastEntry: entry && clientEntry(entry, owner),
+      },
+    };
+  });
 }
 
 async function viewOf(tx: Db, owner: Owner, now: number, conversationId: string): Promise<View> {

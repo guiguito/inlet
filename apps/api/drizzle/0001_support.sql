@@ -118,6 +118,15 @@ CREATE TABLE "support_devices" (
 	CONSTRAINT "support_devices_secret_hash_unique" UNIQUE("secret_hash")
 );
 --> statement-breakpoint
+CREATE TABLE "support_drafts" (
+	"conversation_id" text NOT NULL,
+	"user_id" text NOT NULL,
+	"kind" text NOT NULL,
+	"markdown" text NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "support_drafts_conversation_id_user_id_pk" PRIMARY KEY("conversation_id","user_id")
+);
+--> statement-breakpoint
 CREATE TABLE "support_entries" (
 	"id" text PRIMARY KEY NOT NULL,
 	"support_database_id" text NOT NULL,
@@ -147,6 +156,13 @@ CREATE TABLE "support_entries" (
 	CONSTRAINT "support_entries_activity" CHECK (("support_entries"."kind" = 'activity') = ("support_entries"."text" is null) and ("support_entries"."kind" = 'activity') = ("support_entries"."activity_kind" is not null)),
 	CONSTRAINT "support_entries_reply_leaves" CHECK ("support_entries"."kind" <> 'reply' or "support_entries"."leaves_at" is not null),
 	CONSTRAINT "support_entries_client_sees" CHECK ("support_entries"."client_position" is null or "support_entries"."kind" in ('message', 'reply'))
+);
+--> statement-breakpoint
+CREATE TABLE "support_mentions" (
+	"entry_id" text NOT NULL,
+	"user_id" text NOT NULL,
+	"seen_at" timestamp with time zone,
+	CONSTRAINT "support_mentions_entry_id_user_id_pk" PRIMARY KEY("entry_id","user_id")
 );
 --> statement-breakpoint
 CREATE TABLE "support_participants" (
@@ -180,8 +196,12 @@ ALTER TABLE "support_database_memberships" ADD CONSTRAINT "support_database_memb
 ALTER TABLE "support_databases" ADD CONSTRAINT "support_databases_project_id_projects_id_fk" FOREIGN KEY ("project_id") REFERENCES "public"."projects"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "support_databases" ADD CONSTRAINT "support_databases_created_by_users_id_fk" FOREIGN KEY ("created_by") REFERENCES "public"."users"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "support_devices" ADD CONSTRAINT "support_devices_support_database_id_support_databases_id_fk" FOREIGN KEY ("support_database_id") REFERENCES "public"."support_databases"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "support_drafts" ADD CONSTRAINT "support_drafts_conversation_id_support_conversations_id_fk" FOREIGN KEY ("conversation_id") REFERENCES "public"."support_conversations"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "support_drafts" ADD CONSTRAINT "support_drafts_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "support_entries" ADD CONSTRAINT "support_entries_support_database_id_support_databases_id_fk" FOREIGN KEY ("support_database_id") REFERENCES "public"."support_databases"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "support_entries" ADD CONSTRAINT "support_entries_conversation_id_support_conversations_id_fk" FOREIGN KEY ("conversation_id") REFERENCES "public"."support_conversations"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "support_mentions" ADD CONSTRAINT "support_mentions_entry_id_support_entries_id_fk" FOREIGN KEY ("entry_id") REFERENCES "public"."support_entries"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "support_mentions" ADD CONSTRAINT "support_mentions_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "support_participants" ADD CONSTRAINT "support_participants_support_database_id_support_databases_id_fk" FOREIGN KEY ("support_database_id") REFERENCES "public"."support_databases"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "support_participants" ADD CONSTRAINT "support_participants_conversation_id_support_conversations_id_fk" FOREIGN KEY ("conversation_id") REFERENCES "public"."support_conversations"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "support_activity_db_idx" ON "support_activity" USING btree ("support_database_id","id");--> statement-breakpoint
@@ -204,6 +224,7 @@ CREATE UNIQUE INDEX "support_entries_client_position_idx" ON "support_entries" U
 CREATE UNIQUE INDEX "support_entries_client_message_idx" ON "support_entries" USING btree ("support_database_id","client_message_id","author_key");--> statement-breakpoint
 CREATE INDEX "support_entries_search_idx" ON "support_entries" USING gin ("search");--> statement-breakpoint
 CREATE INDEX "support_entries_due_idx" ON "support_entries" USING btree ("leaves_at") WHERE "support_entries"."kind" = 'reply' and "support_entries"."released_at" is null;--> statement-breakpoint
+CREATE INDEX "support_mentions_unseen_idx" ON "support_mentions" USING btree ("user_id") WHERE "support_mentions"."seen_at" is null;--> statement-breakpoint
 CREATE INDEX "support_participants_conversation_idx" ON "support_participants" USING btree ("conversation_id");--> statement-breakpoint
 CREATE INDEX "support_participants_user_idx" ON "support_participants" USING btree ("support_database_id","user_id");--> statement-breakpoint
 CREATE INDEX "support_participants_device_idx" ON "support_participants" USING btree ("support_database_id","device_id");--> statement-breakpoint

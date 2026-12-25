@@ -120,7 +120,7 @@ export const markSpam = (ctx: AppContext, databaseId: string, principal: Princip
   });
 
 /** Whoever can read the conversations `ids` in the application. */
-async function readersOf(tx: Db, databaseId: string, ids: string[]): Promise<Owner[]> {
+export async function readersOf(tx: Db, databaseId: string, ids: string[]): Promise<Owner[]> {
   const p = supportParticipants;
   const rows = await tx.select().from(p).where(and(inArray(p.conversationId, ids), eq(p.isRequester, true)));
   return rows.flatMap(({ deviceId, userId, userIdVerified }) => [...(deviceId ? [deviceOwner(databaseId, deviceId)] : []), ...(userId && userIdVerified ? [userOwner(databaseId, userId)] : [])]);

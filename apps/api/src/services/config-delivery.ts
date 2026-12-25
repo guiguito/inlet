@@ -67,7 +67,8 @@ export function credentialFor(ctx: AppContext, presented: string, now = Date.now
   const key = credentialKey(value);
   const hit = credentials.get(key);
   if (hit && hit.expires > now) return hit.value;
-  const entry: Timed<ProjectCredentialRow> = { expires: now + CONFIG_CACHE_TTL_MS, value: findCredential(ctx.db, value) };
+  // A key that was known stays so while it is read again.
+  const entry: Timed<ProjectCredentialRow> = { expires: now + CONFIG_CACHE_TTL_MS, value: findCredential(ctx.db, value), ...(hit?.id && { id: hit.id }) };
   credentials.set(key, entry);
   entry.value.then(
     (row) => (entry.id = row.id),

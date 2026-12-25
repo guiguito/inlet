@@ -55,6 +55,11 @@ export function subjectFrom(text: string): string {
   return Array.from(line).slice(0, 80).join('').trimEnd();
 }
 
+/** SU-086: the values a saved reply may hold that still stand in a text, each once, with a fallback or without. Other braces are what somebody wrote. */
+export function savedReplyGaps(text: string): string[] {
+  return [...new Set(Array.from(text.matchAll(/\{\{\s*(name|agent|number|appVersion)\s*(?:\|[^{}]*)?\}\}/g), (match) => match[1]!))];
+}
+
 export const SUPPORT_LIMITS = {
   textMax: 10_000,
   replyMax: 20_000,

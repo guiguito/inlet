@@ -1,5 +1,5 @@
 {
-  "id": "12008d18-f53c-42c7-b8f4-5cdcfaa3689b",
+  "id": "4f1279c5-6391-4964-8420-503b9dab016a",
   "prevId": "3dd5663b-6722-48ce-afb8-73b20e2d8a05",
   "version": "7",
   "dialect": "postgresql",
@@ -13477,6 +13477,85 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.support_drafts": {
+      "name": "support_drafts",
+      "schema": "",
+      "columns": {
+        "conversation_id": {
+          "name": "conversation_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "markdown": {
+          "name": "markdown",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "support_drafts_conversation_id_support_conversations_id_fk": {
+          "name": "support_drafts_conversation_id_support_conversations_id_fk",
+          "tableFrom": "support_drafts",
+          "tableTo": "support_conversations",
+          "columnsFrom": [
+            "conversation_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "support_drafts_user_id_users_id_fk": {
+          "name": "support_drafts_user_id_users_id_fk",
+          "tableFrom": "support_drafts",
+          "tableTo": "users",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "support_drafts_conversation_id_user_id_pk": {
+          "name": "support_drafts_conversation_id_user_id_pk",
+          "columns": [
+            "conversation_id",
+            "user_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.support_entries": {
       "name": "support_entries",
       "schema": "",
@@ -13785,6 +13864,89 @@
           "value": "\"support_entries\".\"client_position\" is null or \"support_entries\".\"kind\" in ('message', 'reply')"
         }
       },
+      "isRLSEnabled": false
+    },
+    "public.support_mentions": {
+      "name": "support_mentions",
+      "schema": "",
+      "columns": {
+        "entry_id": {
+          "name": "entry_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "seen_at": {
+          "name": "seen_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "support_mentions_unseen_idx": {
+          "name": "support_mentions_unseen_idx",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"support_mentions\".\"seen_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "support_mentions_entry_id_support_entries_id_fk": {
+          "name": "support_mentions_entry_id_support_entries_id_fk",
+          "tableFrom": "support_mentions",
+          "tableTo": "support_entries",
+          "columnsFrom": [
+            "entry_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "support_mentions_user_id_users_id_fk": {
+          "name": "support_mentions_user_id_users_id_fk",
+          "tableFrom": "support_mentions",
+          "tableTo": "users",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "support_mentions_entry_id_user_id_pk": {
+          "name": "support_mentions_entry_id_user_id_pk",
+          "columns": [
+            "entry_id",
+            "user_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.support_participants": {

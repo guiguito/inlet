@@ -1,4 +1,4 @@
-import { clientState, nextState, subjectFrom, type SupportCause, type SupportState } from '@inlet/shared/support-core';
+import { clientState, nextState, savedReplyGaps, subjectFrom, type SupportCause, type SupportState } from '@inlet/shared/support-core';
 import { describe, expect, it } from 'vitest';
 
 /**
@@ -41,5 +41,12 @@ describe('the subject of a conversation (SU-010)', () => {
     expect(subjectFrom('Hi\nthere')).toBe('Hi');
     expect(subjectFrom('Hi\r\nthere')).toBe('Hi');
     expect(subjectFrom('\n  Hello ')).toBe('Hello');
+  });
+});
+
+describe('the gaps of a saved reply (SU-086)', () => {
+  it('finds the four names, with a fallback or without, and no other braces', () => {
+    expect(savedReplyGaps('Hi {{name}}, {{ agent | "us" }} on {{number}} v{{appVersion|""}}, {{name}} again')).toEqual(['name', 'agent', 'number', 'appVersion']);
+    expect(savedReplyGaps('{{ other }} {name} {{names}} {{first_name}} {{name.x}} {{Name}} {{name')).toEqual([]);
   });
 });

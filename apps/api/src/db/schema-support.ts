@@ -198,6 +198,20 @@ export const supportConversations = pgTable(
   ],
 );
 
+/** What a reply changes in its conversation, its dates as ISO strings since it is kept as JSON (SU-012). */
+export type ReplySituation = {
+  state: SupportState;
+  stateSince: string;
+  solvedAt: string | null;
+  timesReopened: number;
+  assigneeId: string | null;
+  snoozedUntil: string | null;
+  snoozedUntilReply: boolean;
+  awaitingSince: string | null;
+};
+/** SU-082: what taking a reply back restores. `conversationId` tells whether it was merged since; `activities` are the entries the reply wrote. */
+export type ReplyUndo = { conversationId: string; before: ReplySituation; after: ReplySituation; activities: string[] };
+
 const conversationId = () =>
   text('conversation_id')
     .notNull()
@@ -270,7 +284,7 @@ export const supportEntries = pgTable(
     /** SU-082: when a reply may be released, when it was, and what taking it back restores. */
     leavesAt: timestamp('leaves_at', { withTimezone: true }),
     releasedAt: timestamp('released_at', { withTimezone: true }),
-    undo: jsonb('undo').$type<Record<string, unknown>>(),
+    undo: jsonb('undo').$type<ReplyUndo>(),
     createdAt,
     /** SU-111: without stemming. Never selected: see `supportEntryColumns`. */
     search: tsvector('search').generatedAlwaysAs((): SQL => sql`to_tsvector('simple', ${supportEntries.text})`),
@@ -319,6 +333,36 @@ export const supportAttachments = pgTable(
     index('support_attachments_owner_idx').on(table.supportDatabaseId, table.ownerKey),
     index('support_attachments_unused_idx').on(table.createdAt).where(sql`${table.entryId} is null`),
   ],
+);
+
+/** SU-085: the unsent text of a member in one conversation. */
+export const supportDrafts = pgTable(
+  'support_drafts',
+  {
+    conversationId: conversationId(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    kind: text('kind').$type<'reply' | 'note'>().notNull(),
+    markdown: text('markdown').notNull(),
+    updatedAt,
+  },
+  (table) => [primaryKey({ columns: [table.conversationId, table.userId] })],
+);
+
+/** SU-085: the members a note names, and when each saw it. */
+export const supportMentions = pgTable(
+  'support_mentions',
+  {
+    entryId: text('entry_id')
+      .notNull()
+      .references(() => supportEntries.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    seenAt: timestamp('seen_at', { withTimezone: true }),
+  },
+  (table) => [primaryKey({ columns: [table.entryId, table.userId] }), index('support_mentions_unseen_idx').on(table.userId).where(sql`${table.seenAt} is null`)],
 );
 
 const { search: _search, ...entryColumns } = getTableColumns(supportEntries);

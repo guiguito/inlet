@@ -5,6 +5,7 @@ import type { LightMyRequestResponse } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { storagePurgeQueue, supportActivity, supportAttachments, supportBlocks, supportConversations, supportDatabases, supportDevices, supportEntries } from '../../src/db/schema.js';
 import { processScreenshot } from '../../src/lib/images.js';
+import { credentialFor, isKnownCredential } from '../../src/services/config-delivery.js';
 import { claimDevice } from '../../src/services/support/proof.js';
 import { applyCause, lockConversation } from '../../src/services/support/timeline.js';
 import { deleteConversation } from '../../src/services/support/triage.js';
@@ -467,6 +468,15 @@ describe('limits by address, behind a trusted proxy (SU-041)', () => {
     for (let i = 0; i < 12; i += 1) expect((await from('198.51.100.1')).statusCode).toBe(201);
     await from('198.51.100.2');
     expect((await h.ctx.db.select().from(supportConversations).orderBy(supportConversations.number)).map((row) => row.filteredReason)).toEqual([...Array<null>(10).fill(null), 'held', 'held', null]);
+  });
+
+  it('still knows a key while it reads it again', async () => {
+    const { key } = await setupSupport(h);
+    await credentialFor(h.ctx, key);
+    const again = credentialFor(h.ctx, key, Date.now() + 11_000);
+    expect(isKnownCredential(key)).toBe(true);
+    await again;
+    expect(isKnownCredential(key)).toBe(true);
   });
 
   it('refuses requests past the ceiling, but none that a user token proves', async () => {

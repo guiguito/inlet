@@ -8215,3 +8215,34 @@ touch it.
 - **A conversation is deleted with all that was merged into it**, those locked first: a writer who waited for a merge
   holds the merged row and asks for the next one.
 - **Bringing one back needs room** (SU-005), since it counts again.
+
+### 38.9 Replies, notes and drafts
+
+- **A reply is written with its state at once, and released later by the worker**, a pass each second. Sending, taking
+  back and releasing lock the conversation first, so a reply is taken back or released, never both, and twice the
+  worker releases it once. It can be taken back until it is released, even when that comes late.
+- **What was sent leaves**, though the conversation was filtered, merged or its person blocked since: they are told of
+  none of these, and its author did not take it back. Only a deletion stops it.
+- **For its ten seconds the client is told the state from before**, worked out at each read from the `undo` of the
+  replies on their way. `answered` would announce a reply nobody can read yet. It costs no column and no second write.
+  A message sent to a conversation closed for more than 30 days, in the ten seconds of the reply that reopens it, goes
+  into that conversation instead of opening another, where the reply would be missing.
+- **`undo` holds the time of the state, `solved_at` and the count of reopenings too**, or a reply that solved and was
+  taken back would leave them in the figures (SU-121). The state goes back only if nobody set it since, even to the
+  same one: its time tells.
+- **The wait goes back to the first message no reply answered** (SU-124), also when the person wrote again meanwhile.
+  The plan kept the later one. A conversation that is solved is given back neither its wait nor its snooze.
+- **With a second reply on its way, the first is taken out from under it**: the second keeps its state, and its `undo`
+  receives what the first had saved.
+- **After a merge, taking back restores nothing of the source**, and makes the target `open`, without a snooze, when
+  the person was waiting.
+- **Taking back returns the images to their author**, unused for another hour, and makes the text a draft again unless
+  another was begun. Nothing is purged that they may want to send again.
+- **A reply to a filtered conversation is refused**, with `validation_failed`. To bring it back needs room (SU-005),
+  makes it `new` and says that it is no spam: a decision of its own, which taking the reply back could not undo.
+- **`conversation_changed` puts an object in `details`**, `{ conversationId, entries }`, where every other error has a
+  list. It shows the latest 50 entries. A conversation merged since the author looked is always refused: their position
+  is of another numbering.
+- **A member who may not read the database is left out of a note's mentions**, not refused; the answer names those kept.
+- **The remembered answers are forgotten for whoever can read the conversation after the commit**, asked then: a device
+  claimed during the release is a user by that time.
