@@ -250,7 +250,7 @@ function Ledger({ ledger, days }: { ledger: Deliverability['ledger']; days: numb
           <TableBody>
             {ledger.map((line) => (
               <TableRow key={`${line.sendingKind} ${line.sendingId}`}>
-                <TableCell className="min-w-48 font-medium">{SENDINGS[line.sendingKind] ?? line.sendingKind}</TableCell>
+                <TableCell className="min-w-48 break-words font-medium">{line.sendingName ?? SENDINGS[line.sendingKind] ?? line.sendingKind}</TableCell>
                 <TableCell className="whitespace-nowrap">
                   <State tone={EFFECTS[line.effect].tone}>{EFFECTS[line.effect].words}</State>
                 </TableCell>
@@ -326,6 +326,14 @@ function told({ kind, subject, figures }: Incident, { canEdit, isAdmin, domainId
       return { title: 'Automatic messages wait for somebody', words: 'API keys caused more of them than they may, or key sending was turned off before they left.', way: toSettings('keys') };
     case 'webhook':
       return { title: `The webhook ${text(figures.webhook)} is disabled`, words: 'It failed for three days.', meanwhile: 'Its events wait, for 30 days at most, until an Admin resumes it.', way: isAdmin ? toSettings('webhooks') : undefined };
+    case 'sending_paused':
+      return {
+        title: `${text(figures.sending)} was paused by the guard`,
+        words: `${n(figures.count)} of ${n(figures.of)} messages ${figures.measure === 'complaints' ? 'were reported as spam' : 'bounced for good'}, above the limit of ${String(figures.limitPercent)}%.`,
+        meanwhile: 'Nothing more of it leaves until somebody resumes it.',
+      };
+    case 'sending_held':
+      return { title: `${text(figures.sending)} waits for somebody`, words: figures.code === 'restored_from_backup' ? 'A backup brought it back, and it may have left since. Say whether it had.' : figures.code === 'audience_grew' ? `${n(figures.recipients)} people would receive it, and ${n(figures.confirmed)} were confirmed.` : text(figures.message) || 'It sends nothing more by itself.' };
     default:
       return { title: kind, words: '' };
   }

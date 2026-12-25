@@ -9,8 +9,9 @@ import { isSimulated } from './provider-clients.js';
 import { sendingAttention } from '../email-slack-message.js';
 import { ratesOf, sumCounters, trackedIn, trackedOf, within } from './reports.js';
 import { readIncidents, readReputation } from './reputation.js';
+import { readSendings } from './sending-reports.js';
 
-/** The Overview (EM-104). Release 11 adds the sendings in progress, scheduled and last. The test connection is in none of it (EM-202). */
+/** The Overview (EM-104). The test connection is in none of it (EM-202). */
 
 export type Attention = { about: 'hold' | 'connection' | 'domain' | 'link_domain' | 'events_missing' | 'guard' | 'key_ceiling' | 'automatic_held' | 'webhook' | 'sending'; subjectId: string; name: string | null; message: string; since: Date | null };
 
@@ -61,7 +62,7 @@ export async function readOverview(ctx: AppContext, database: EmailDatabaseRow, 
   const before = rangeBefore(range);
   const real = (of: DayRange) => sql`${within(database.id, 'total', of)} and not c.on_test_connection`;
   const instants = instantsOf(range, database.timezone);
-  const [[now], [then], days, versions, people, lists, daily, reputation, attention, assignments, connections] = await Promise.all([
+  const [[now], [then], days, versions, people, lists, daily, reputation, attention, assignments, connections, sendings] = await Promise.all([
     sumCounters(db, real(range)),
     sumCounters(db, real(before)),
     sumCounters(db, real(range), { day: sql`c.day`, stream: sql`c.stream` }),
@@ -77,6 +78,7 @@ export async function readOverview(ctx: AppContext, database: EmailDatabaseRow, 
     readAttention(ctx, database),
     listAssignments(db, database.id),
     db.select({ id: emailConnections.id, provider: emailConnections.provider }).from(emailConnections).where(eq(emailConnections.emailDatabaseId, database.id)),
+    readSendings(db, database.id),
   ]);
   const moved = (list: string, earlier: boolean) => {
     const row = daily.rows.find((one) => one.list_id === list && one.before === earlier);
@@ -97,6 +99,7 @@ export async function readOverview(ctx: AppContext, database: EmailDatabaseRow, 
       total: people.rows[0]!.total, added: people.rows[0]!.added,
       lists: lists.map(({ id, name, counts }) => ({ id, name, subscribed: counts.subscribed, ...moved(id, false), before: moved(id, true) })),
     },
+    sendings,
     reputation: reputation.overall,
     attention,
     onTestConnection: assignments.filter(({ connectionId }) => connections.some((one) => one.id === connectionId && isSimulated(one))).map(({ stream }) => stream),

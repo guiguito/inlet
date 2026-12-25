@@ -171,10 +171,10 @@ describe('email reports', () => {
       expect(behind.map(({ address }) => address)).toEqual(['ada@gmail.com', 'cleo@gmail.com']);
       const page = (await call('POST', '/export/messages', { sending: 'inline', limit: 1 })).json();
       expect((await call('POST', '/export/messages', { sending: 'inline', limit: 1, cursor: page.nextCursor })).json()).toMatchObject({ items: [{ address: 'cleo@gmail.com' }], nextCursor: null });
-      for (const path of ['/export/report', '/export/report?kind=transactional', '/export/report?kind=transactional&sending=inline&tag=x', '/export/contacts?kind=label', '/export/contacts?preset=today', '/reports/campaign/cmp_1', '/reports/transactional/inline?preset=never', '/reports/transactional/inline?from=2026-01-01', '/reports/transactional/inline?from=2026-02-30&to=2026-03-01', '/reports/transactional/inline?from=2026-02-02&to=2026-02-01', '/reports/transactional/inline?days=3', '/overview?test=true']) {
+      for (const path of ['/export/report', '/export/report?kind=transactional', '/export/report?kind=transactional&sending=inline&tag=x', '/export/contacts?kind=label', '/export/contacts?preset=today', '/reports/flow/flw_1', '/reports/transactional/inline?preset=never', '/reports/transactional/inline?from=2026-01-01', '/reports/transactional/inline?from=2026-02-30&to=2026-03-01', '/reports/transactional/inline?from=2026-02-02&to=2026-02-01', '/reports/transactional/inline?days=3', '/overview?test=true']) {
         expect((await call('GET', path)).statusCode, path).toBe(400);
       }
-      for (const path of ['/reports/transactional/tpl_none', '/reports/label/none', '/reports/confirmation/lst_none']) expect((await call('GET', path)).statusCode, path).toBe(404);
+      for (const path of ['/reports/transactional/tpl_none', '/reports/label/none', '/reports/confirmation/lst_none', '/reports/campaign/cmp_1', '/reports/issue/iss_1']) expect((await call('GET', path)).statusCode, path).toBe(404);
     });
   });
 

@@ -51,7 +51,7 @@ export async function assertNoEmailSendingInProgress(tx: Db, databaseIds: SQL): 
 // --- Reading ---------------------------------------------------------------------
 
 export const same = (a: unknown, b: unknown): boolean => canonicalJson(a) === canonicalJson(b);
-const actorView = (userId: string | null, credentialId: string | null) => (userId ? { kind: 'user' as const, id: userId } : credentialId ? { kind: 'key' as const, id: credentialId } : null);
+export const actorView = (userId: string | null, credentialId: string | null) => (userId ? { kind: 'user' as const, id: userId } : credentialId ? { kind: 'key' as const, id: credentialId } : null);
 
 /** EM-472: "Changes not in the scheduled version". */
 const changed = ({ kind, version, draft }: Pick<SendingRow, 'kind' | 'version' | 'draft'>): boolean => version !== null && !same(writtenOf(kind, version), writtenOf(kind, draft));

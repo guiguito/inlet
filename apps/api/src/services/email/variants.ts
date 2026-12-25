@@ -4,7 +4,7 @@ import type { Db } from '../../db/index.js';
 import { emailSendings, type EmailDatabaseRow } from '../../db/schema.js';
 import { variantsOf } from './content.js';
 import { comparedShares, goalReadSince, readGoal, stillLinked, type ComparedShares, type GoalFigures, type Group } from './goals.js';
-import { sumCounters } from './reports.js';
+import { sumCounters, trackedIn, trackedOf } from './reports.js';
 import { heardEnough, mayContinue, newsOf } from './sending-guard.js';
 import { maySend, moveSending, type SendingRow } from './sending-states.js';
 import { lastLeft, nextWave, nextWaveAt, WAVE_FIGURES, type NextWave } from './waves.js';
@@ -97,6 +97,21 @@ export async function setWinner(tx: Db, sending: SendingRow, { winner, by }: Win
   return moveSending(tx, sending.id, [sending.state], { ...won, ...(under ? { ...more, nextWaveAt: await nextWaveAt(tx, { ...sending, ...won }) } : {}) }, isNull(emailSendings.winner));
 }
 
+/**
+ * EM-618: clicks and openings counted in total, by version, each null where nobody counts it. They are of no message, so of no wave: once anybody outside the test has received the version that won, those of the
+ * test cannot be told from theirs, and the answer is null.
+ */
+async function countedInTotal(db: Db, database: EmailDatabaseRow, { id, emailDatabaseId, releasedPlace, testSize }: SendingRow): Promise<Record<Variant, { clicks: number | null; opens: number | null }> | null> {
+  if (releasedPlace > testSize) return null;
+  const [rows, tracked] = await Promise.all([sumCounters(db, sql`c.email_database_id = ${emailDatabaseId} and c.sending_id = ${id} and c.dimension = 'total'`, { variant: sql`c.variant` }), trackedIn(db, database, [id])]);
+  const of = (variant: Variant) => {
+    const { clicks = 0, opens = 0 } = rows.find((row) => row.variant === variant) ?? {};
+    const counts = rows.map((row) => trackedOf(row, tracked.values()));
+    return { clicks: counts.some((one) => one.clicks) ? clicks : null, opens: counts.some((one) => one.opens) ? opens : null };
+  };
+  return { a: of('a'), b: of('b') };
+}
+
 /** On the page of a sending: null without a test, and until people are drawn. */
 export async function testOf(db: Db, database: EmailDatabaseRow, sending: SendingRow, next: NextWave | null, goal: GoalFigures | null) {
   const { version, audienceSize, testSize: size, winner, winnerBy, winnerAt } = sending;
@@ -110,6 +125,7 @@ export async function testOf(db: Db, database: EmailDatabaseRow, sending: Sendin
     size, waiting, winner, winnerBy, winnerAt,
     decidesAt: decides,
     note: winnerBy === 'unclear' ? 'Not enough people to tell the versions apart, so version A leaves.' : never ? 'The rule reads a goal of an analytics database that is not linked any more, so it cannot decide. A person must choose.' : unread ? 'The time of the rule has come, and it waits for the figures of the goal, which the event store has. A person may choose meanwhile.' : null,
+    counted: await countedInTotal(db, database, sending),
     ...(await testFigures(db, sending, goal)),
   };
 }

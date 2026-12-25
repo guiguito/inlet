@@ -261,6 +261,7 @@ describe('Release 10 acceptance', () => {
           ['---a', route, { ...sent, promotesNothing: true }, { ...more, path: () => ready('service'), before: on, as: `${state}, a service campaign` }],
         ];
       }),
+      ...([['POST', 'confirm', { hadLeft: true }], ['DELETE', 'schedule', undefined, '?hadLeft=false']] as const).map(([method, act, body, query]): Row => ['--ca', `${method} /sendings/{sendingId}/${act}`, body, { path: async () => { const made = await campaign('held'); await h.ctx.db.execute(sql`update email_sendings set held_reason = 'restored_from_backup', held_at = now() where id = ${made.sendingId}`); return made; }, before: () => h.ctx.db.execute(sql`update email_databases set key_sending = true`), ...(query ? { query } : {}), as: 'brought back by a backup' }]),
       ['-kca', 'DELETE /sendings/{sendingId}/schedule', undefined, { path: () => campaign('scheduled') }], ['-kca', 'POST /sendings/{sendingId}/pause', {}, { path: () => campaign('sending') }], ['--ca', 'POST /sendings/{sendingId}/pause', { until: '2030-01-01T09:00:00Z' }, { path: () => campaign('sending'), as: 'with an end' }],
       ['-kca', 'POST /sendings/{sendingId}/stop', undefined, { path: () => campaign('sending') }], ['-kca', 'POST /sendings/{sendingId}/follow-up', { what: 'capped' }, { path: over }], ['-kca', 'POST /sendings/{sendingId}/hold', undefined, { path: () => campaign('sending') }],
       // Newsletters and their issues. Publishing on the web sends nothing, so a key may.
@@ -272,7 +273,7 @@ describe('Release 10 acceptance', () => {
       ['-kca', 'DELETE /issues/{issueId}', undefined, { path: letter, as: 'a draft' }], ['-kca', 'DELETE /issues/{issueId}', undefined, { path: () => letter('sent'), as: 'one that was sent, its report kept' }], ['-k-a', 'DELETE /issues/{issueId}', undefined, { path: () => letter('sent'), query: '?report=true', as: 'its report too' }],
       ['-kca', 'POST /issues/{issueId}/duplicate'], ['-kca', 'POST /issues/{issueId}/publish-web', { revision: 0 }, { path: letter }], ['-kca', 'PATCH /issues/{issueId}/web-page', { revision: 0, title: 'K' }, { path: () => letter('sent') }],
       // Reports.
-      ['vkca', 'GET /overview'], ['vkca', 'GET /reports/{kind}'], ['vkca', 'GET /reports/{kind}/{sendingId}'], ['vkca', 'GET /reports/{kind}/{sendingId}/hours'], ['vkca', 'GET /reports/{kind}/{sendingId}/time-to-click'], ['vkca', 'GET /history/sendings'], ['vkca', 'GET /history/recipient-domains'],
+      ['vkca', 'GET /overview'], ['vkca', 'GET /calendar', undefined, { query: '?from=2030-01-01&to=2030-01-31' }], ['vkca', 'GET /reports/{kind}'], ['vkca', 'GET /reports/{kind}/{sendingId}'], ['vkca', 'GET /reports/{kind}/{sendingId}/hours'], ['vkca', 'GET /reports/{kind}/{sendingId}/time-to-click'], ['vkca', 'GET /history/sendings'], ['vkca', 'GET /history/recipient-domains'],
       // Delivery.
       ['-kca', 'GET /providers'], ['-kca', 'GET /connections'], ['---a', 'POST /connections', { name: 'Fresh too', provider: 'fake', settings: { apiKey: 'fake-api-key-0123456789' } }, { before: () => h.ctx.db.execute(sql`delete from email_connections where name like 'Fresh%'`) }], ['-kca', 'GET /connections/{connectionId}'],
       ['---a', 'PATCH /connections/{connectionId}', { name: 'Account' }], ['---a', 'DELETE /connections/{connectionId}', undefined, { path: async () => ({ connectionId: await fresh.connection() }) }], ['-kca', 'POST /connections/{connectionId}/check'], ['-kca', 'POST /connections/{connectionId}/pause'],
@@ -309,10 +310,10 @@ describe('Release 10 acceptance', () => {
     const own = [...new Set(rows.map(([, route]) => route)), 'POST /v1/email-provider-events/{connectionId}'];
     expect(served.toSorted()).toEqual(own.toSorted());
     expect(served.toSorted().filter((route) => /flow|calendar|\/held|\/events$|replies|welcome/.test(route))).toEqual([
-      ...['/held', '/lists/{listId}/welcome', '/messages/{messageId}/events'].map((path) => `GET ${path}`), 'POST /events', 'POST /held/drop', 'POST /held/release', 'POST /lists/{listId}/welcome/publish', 'PUT /lists/{listId}/welcome',
+      ...['/calendar', '/held', '/lists/{listId}/welcome', '/messages/{messageId}/events'].map((path) => `GET ${path}`), 'POST /events', 'POST /held/drop', 'POST /held/release', 'POST /lists/{listId}/welcome/publish', 'PUT /lists/{listId}/welcome',
     ]);
     // What a sending of Release 11 or 12 would be asked for is no route: a program that tries it is told so.
-    for (const path of ['/flows', '/calendar', '/replies']) for (const method of ['GET', 'POST'] as const) expect((await admin(method, `${base}${path}`, method === 'POST' ? {} : undefined)).statusCode, `${method} ${path}`).toBe(404);
+    for (const path of ['/flows', '/replies']) for (const method of ['GET', 'POST'] as const) expect((await admin(method, `${base}${path}`, method === 'POST' ? {} : undefined)).statusCode, `${method} ${path}`).toBe(404);
   });
 
   it('answers every route for each role, at each scope, and each credential exactly as 7.2 says', { timeout: 240_000 }, async () => {
@@ -508,7 +509,7 @@ describe('Release 10 acceptance', () => {
       'GET /issues/{issueId}', 'PATCH /issues/{issueId}', 'DELETE /issues/{issueId}', 'POST /issues/{issueId}/duplicate', 'POST /issues/{issueId}/publish-web', 'PATCH /issues/{issueId}/web-page',
       'POST /sendings/{sendingId}/preflight', 'POST /sendings/{sendingId}/test', 'POST /sendings/{sendingId}/send', 'PUT /sendings/{sendingId}/schedule', 'DELETE /sendings/{sendingId}/schedule', 'POST /sendings/{sendingId}/update-scheduled',
       'POST /sendings/{sendingId}/confirm', 'POST /sendings/{sendingId}/pause', 'POST /sendings/{sendingId}/resume', 'POST /sendings/{sendingId}/release', 'POST /sendings/{sendingId}/hold', 'POST /sendings/{sendingId}/choose-variant', 'POST /sendings/{sendingId}/follow-up', 'POST /sendings/{sendingId}/retry-failures', 'POST /sendings/{sendingId}/stop',
-      'GET /lists/{listId}/welcome', 'PUT /lists/{listId}/welcome', 'POST /lists/{listId}/welcome/publish', 'GET /held'].map((route) => [route, 'Task 16'])),
+      'GET /lists/{listId}/welcome', 'PUT /lists/{listId}/welcome', 'POST /lists/{listId}/welcome/publish', 'GET /held', 'GET /calendar'].map((route) => [route, 'Task 16'])),
   };
 
   it('lists the tools of 8.3 that are due and no other, an agent calls each of them, and together they reach every route a key may call (EM-154, FD-021)', async () => {

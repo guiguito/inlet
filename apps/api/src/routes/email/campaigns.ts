@@ -67,7 +67,7 @@ export function emailCampaignRoutes(ctx: AppContext): FastifyPluginAsyncZod {
 
     app.get(
       `${base}/:campaignId`,
-      { schema: { tags, summary: 'Read a campaign', description: 'Viewer or above. What is written, its state and why, and its waves. `GET /reports/campaign/{campaignId}` will have its figures.', params, querystring: bodyAsSchema, response: { 200: sendingSchema, ...errorsFor(401, 403, 404) } } },
+      { schema: { tags, summary: 'Read a campaign', description: 'Viewer or above. What is written, its state and why, and its waves. `GET /reports/campaign/{campaignId}` has its figures.', params, querystring: bodyAsSchema, response: { 200: sendingSchema, ...errorsFor(401, 403, 404) } } },
       async (request) => {
         const { database } = await access(request, 'viewer');
         return presentSending(ctx, database, await findCampaign(ctx, database.id, request.params.campaignId), request.query.body);

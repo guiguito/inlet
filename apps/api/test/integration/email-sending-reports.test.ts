@@ -151,18 +151,15 @@ describe('reports of issues and campaigns', () => {
     const [kept, gone] = [await send({ name: 'Kept' }, 2), await send({ name: 'Gone' }, 2)];
     await c.leave();
     expect((await c.ok('GET', '/reports/campaign')).reports).toHaveLength(2);
-    const [first, second] = [await c.ok('GET', '/deliverability'), await c.ok('GET', '/overview')];
-    expect(first.ledger).toEqual([]);
-    expect(second.sendings.last.map(({ name }: Json) => name).toSorted()).toEqual(['Gone', 'Kept']);
+    expect((await c.ok('GET', '/overview')).sendings.last.map(({ name }: Json) => name).toSorted()).toEqual(['Gone', 'Kept']);
     await c.ok('DELETE', `/campaigns/${gone}`);
     expect(await c.ok('GET', '/reports/campaign')).toMatchObject({ total: 1, reports: [{ id: kept, name: 'Kept', figures: { recipients: 2 } }] });
     expect((await c.ask('GET', `/reports/campaign/${gone}`)).statusCode).toBe(404);
     // Of the other kind it is none either.
     expect((await c.ask('GET', `/reports/issue/${kept}`)).statusCode).toBe(404);
     expect((await c.ok('GET', '/overview')).sendings.last.map(({ name }: Json) => name)).toEqual(['Kept']);
-    // An hour later the score counts them: the ledger names the one there is.
-    await h.ctx.db.execute(sql`update email_messages set accepted_at = accepted_at - interval '2 hours', created_at = created_at - interval '2 hours'`);
-    expect((await c.ok('GET', '/deliverability')).ledger.find((one: Json) => one.sendingId === kept)).toMatchObject({ sendingName: 'Kept' });
+    // What it did to the score stays, and it has no name any more.
+    expect(Object.fromEntries((await c.ok('GET', '/deliverability')).ledger.map((one: Json) => [one.sendingId, one.sendingName]))).toEqual({ [kept]: 'Kept', [gone]: null });
   });
 
   it('has the report of what follows it beside its own, and of an issue as of a campaign', async () => {
@@ -184,12 +181,12 @@ describe('reports of issues and campaigns', () => {
   });
 
   it('gives everybody a sending was for, with what became of their message, to whoever may export contacts (EM-671)', async () => {
-    const all = await people(6);
-    await h.ctx.db.execute(sql`update email_contacts set user_id = '=cmd()' where id = ${all[0]!}`);
+    await people(6);
     const id = await send({ holdoutPercent: 17, plan: { steps: [{ people: 3 }, { rest: true }], release: 'by_hand' } }, 5);
     await release(id, 3);
     await c.heard(id, { bounced: 1 });
     const audience = await audienceOf(h.ctx, id);
+    await h.ctx.db.execute(sql`update email_contacts set user_id = '=cmd()' where id = ${audience[0]!.contactId}`);
     const deleted = audience.find(({ heldOut, place }) => !heldOut && place > 4)!;
     await c.ok('DELETE', `/contacts/${deleted.contactId}`);
     const { items, nextCursor } = await c.ok('POST', '/export/people', { sending: id, limit: 4 });
@@ -261,7 +258,7 @@ describe('reports of issues and campaigns', () => {
     await c.leave();
     await c.heard(id, { bounced: 1 });
     const { id: later } = await c.write({ name: 'Later' });
-    await c.ok('PUT', `/sendings/${later}/schedule`, { local: '2090-01-01T09:00', confirmRecipientCount: 4 });
+    await c.ok('PUT', `/sendings/${later}/schedule`, { local: '2090-01-01T09:00', confirmRecipientCount: 3 });
     expect((await report(id)).figures).toMatchObject({ recipients: 4, accepted: 2, delivered: 1, bouncedHard: 1 });
     expect((await c.ok('GET', '/overview')).sendings).toMatchObject({ inProgress: [{ id, state: 'sending', audience: 4, accepted: 2 }], scheduled: [{ id: later, state: 'scheduled' }], last: [] });
     for (const path of ['/reports/campaign', '/reports/issue', '/deliverability', '/calendar?from=2089-12-31&to=2090-01-01', `/export/report?kind=campaign&sending=${id}`, `/export/people?sending=${id}`, `/export/messages?sending=${id}`, `/campaigns/${id}`, '/campaigns']) expect([path, (await c.ask('GET', path)).statusCode]).toEqual([path, 200]);

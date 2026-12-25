@@ -34,7 +34,7 @@ const deliverabilitySchema = z.object({
   ledger: z
     .array(
       z.object({
-        sendingKind: z.string(), sendingId: z.string().nullable().describe('Null for the transactional stream, which is one line.'), lastDay: z.string(), effect: z.enum(['none', 'watch', 'harmful']), accepted: n,
+        sendingKind: z.string(), sendingId: z.string().nullable().describe('Null for the transactional stream, which is one line.'), sendingName: z.string().nullable().describe('Of an issue or a campaign. Null once it is deleted.'), lastDay: z.string(), effect: z.enum(['none', 'watch', 'harmful']), accepted: n,
         rates: z.object({ delivery: n.nullable(), hardBounce: n.nullable(), complaint: n.nullable(), unsubscribe: n.nullable() }),
       }),
     )

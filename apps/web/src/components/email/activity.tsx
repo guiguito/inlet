@@ -173,7 +173,7 @@ function sentence({ kind, details: d }: ActivityEntry, subject?: string): string
     case 'sending_scheduled': return `${titled} was ${d.moved ? 'moved' : 'scheduled'} to ${formatDateTime(t(d.at))}, for ${pluralize(n(d.recipients), 'person', 'people')}.`;
     case 'sending_unscheduled': return d.heldDays ? `${titled} was held for ${pluralize(n(d.heldDays), 'day')} and is a draft again.` : `${titled} is a draft again.`;
     case 'sending_updated': return `The scheduled version of ${subject ?? 'a sending'} was updated, for ${pluralize(n(d.recipients), 'person', 'people')}.`;
-    case 'sending_confirmed': return `${titled} was held, and goes on for ${pluralize(n(d.recipients), 'person', 'people')}.`;
+    case 'sending_confirmed': return d.hadLeft === true ? `${titled} had left before the restore: ${pluralize(n(d.unknown), 'message')} marked as unknown, and it is over.` : `${titled} was held, and goes on for ${pluralize(n(d.recipients), 'person', 'people')}.`;
     case 'sending_retried': return `The failed messages of ${subject ?? 'a sending'} were sent again, to ${pluralize(n(d.recipients), 'person', 'people')}.`;
     case 'sending_paused': return `${titled} was paused${d.by === 'guard' ? ` by the guard${passed(d)}` : ''}${d.until ? ` until ${formatDateTime(t(d.until))}` : ''}.`;
     case 'sending_resumed': return `${titled} was resumed.`;

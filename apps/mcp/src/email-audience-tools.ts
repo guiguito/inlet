@@ -176,13 +176,13 @@ export function registerEmailAudienceTools(server: McpServer, client: InletClien
     {
       title: 'Export contacts, suppressions, messages, templates or a report',
       description:
-        '`contacts` with their lists, consent and suppressions, those `filter` matches; `suppressions` with who left which list, which any tool that writes to these people next must have; `messages` of one `sending`, without their content; `templates` with their drafts; `report`, the figures of get_email_report as rows, for `kind` and `sending`; `contact`, everything held of the one named by contactId, to answer a person who asks. As JSON, a page at a time: follow nextCursor until it is null. The interface and GET …/export/{what} give whole files, as CSV too.',
+        '`contacts` with their lists, consent and suppressions, those `filter` matches; `suppressions` with who left which list, which any tool that writes to these people next must have; `messages` of one `sending`, without their content; `people`, everybody an issue or a campaign was drawn for, with what became of their message; `templates` with their drafts; `report`, the figures of get_email_report as rows, for `kind` and `sending`; `contact`, everything held of the one named by contactId, to answer a person who asks. As JSON, a page at a time: follow nextCursor until it is null. The interface and GET …/export/{what} give whole files, as CSV too.',
       inputSchema: {
         emailDatabaseId,
-        what: z.enum(['contacts', 'suppressions', 'messages', 'templates', 'report', 'contact']),
+        what: z.enum(['contacts', 'suppressions', 'messages', 'people', 'templates', 'report', 'contact']),
         contactId: z.string().optional().describe('For `contact`.'),
-        sending: z.string().optional().describe('For `messages`: the ID of a template, of a list for its confirmations, or `inline` for transactional messages without a template. For `report`: the same, or a label.'),
-        kind: z.enum(['transactional', 'confirmation', 'label']).optional().describe('For `report`.'),
+        sending: z.string().optional().describe('For `messages`: the ID of a template, of a list for its confirmations, of an issue or a campaign, or `inline` for transactional messages without a template. For `people`: of an issue or a campaign. For `report`: the same, or a label.'),
+        kind: z.enum(['transactional', 'confirmation', 'issue', 'campaign', 'label']).optional().describe('For `report`.'),
         preset: z.string().optional().describe('For `report`: a range as get_email_report has them.'),
         filter: filter.optional().describe('For `contacts`.'),
         limit: z.int().min(1).max(1_000).optional().describe('Default 100, and at most 20 for templates.'),

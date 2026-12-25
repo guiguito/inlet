@@ -251,6 +251,10 @@ const EVENT_WORDS: Record<WebhookEventName, string> = {
   'message.complained': 'A message is reported as spam',
   'message.clicked': 'Somebody who agreed to it clicks',
   'message.failed': 'A message is given up',
+  'sending.finished': 'An issue or a campaign is over',
+  'sending.paused': 'An issue or a campaign is paused',
+  'sending.held': 'An issue or a campaign waits for somebody',
+  'sending.failed': 'An issue or a campaign fails',
 };
 
 type Form = { name: string; url: string; all: boolean; events: string[]; listIds: string[]; streams: Stream[]; labels: string };

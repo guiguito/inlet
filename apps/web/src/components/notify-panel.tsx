@@ -290,12 +290,12 @@ export function NotifyPanel({
           <CardHeader>
             <CardTitle>What is announced</CardTitle>
             <CardDescription>
-              When something goes wrong, and again when it is over. Never a message, a contact or an unsubscribe, and
+              When a sending is over, and when something goes wrong, and again when that ends. Never a message, a contact or an unsubscribe, and
               never an address.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            {EMAIL_NOTIFICATION_KINDS.filter((kind) => !NOT_ANNOUNCED_YET.includes(kind)).map((kind) => (
+            {EMAIL_NOTIFICATION_KINDS.map((kind) => (
               <div key={kind} className="flex items-start gap-3">
                 <Switch
                   id={kind}
@@ -438,7 +438,7 @@ const EMAIL_KINDS: Record<EmailNotificationKind, { label: string; note: string }
   },
   email_sending_held: {
     label: 'An issue or a campaign waits for somebody',
-    note: 'Its audience grew, a check failed at its time, or no news of its messages comes back.',
+    note: 'Its audience grew, a check failed at its time, no news of its messages comes back, key sending was turned off, its next wave was put on hold, or a backup brought it back.',
   },
   email_sending_failed: {
     label: 'An issue or a campaign failed',
@@ -449,9 +449,6 @@ const EMAIL_KINDS: Record<EmailNotificationKind, { label: string; note: string }
     note: 'An API key caused more of them than it may in an hour or a day. You send them or drop them.',
   },
 };
-
-/** Nothing announces these yet, and a switch that does nothing is not shown. Task 15 of docs/plans/email-release-11.md removes this. */
-const NOT_ANNOUNCED_YET: readonly EmailNotificationKind[] = ['email_sending_finished', 'email_sending_paused', 'email_sending_held', 'email_sending_failed'];
 
 /** The fields the Save button sends. The enable switch and the webhook save on their own. */
 const DIRTY_FIELDS = [

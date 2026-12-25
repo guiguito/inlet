@@ -16,7 +16,7 @@ import { effectiveEmailRetention } from './databases.js';
 import { dayStart, today, type DayRange } from './days.js';
 import { statusOf } from './domain-inspection.js';
 import { guardBack, guardCrossed } from './notices.js';
-import { ratesOf, sumCounters, within } from './reports.js';
+import { namesOf, ratesOf, sumCounters, within } from './reports.js';
 
 /**
  * Deliverability (EM-260, EM-261, EM-270 to EM-272): the score of each sending domain and of the whole, the ledger, and the
@@ -121,9 +121,9 @@ export async function readReputation(db: Db, database: EmailDatabaseRow, now = D
 
 // --- The ledger (EM-271) --------------------------------------------------------------------
 
-export type LedgerEntry = { sendingKind: string; sendingId: string | null; lastDay: string; effect: LedgerEffect; accepted: number; rates: { delivery: number | null; hardBounce: number | null; complaint: number | null; unsubscribe: number | null } };
+export type LedgerEntry = { sendingKind: string; sendingId: string | null; /** Of an issue or a campaign, unless it is deleted. */ sendingName: string | null; lastDay: string; effect: LedgerEffect; accepted: number; rates: { delivery: number | null; hardBounce: number | null; complaint: number | null; unsubscribe: number | null } };
 
-/** Newest first: by the last day anything of it was accepted. Release 11 adds the names of issues and campaigns. */
+/** Newest first: by the last day anything of it was accepted. */
 export async function readLedger(db: Db, database: EmailDatabaseRow, now = Date.now()): Promise<LedgerEntry[]> {
   const range = lastDays(database, REPUTATION.days, now);
   const real = sql`${within(database.id, 'total', range)} and not c.on_test_connection`;
@@ -132,13 +132,14 @@ export async function readLedger(db: Db, database: EmailDatabaseRow, now = Date.
     sumCounters(db, real, { sending: SENDING('c') }),
     db.execute<{ sending: string; day: string }>(sql`select ${SENDING('c')} as sending, max(c.day)::text as day from email_counters c where ${real} and c.accepted > 0 group by 1`),
   ]);
+  const names = new Map<string, string>((await Promise.all((['issue', 'campaign'] as const).map((kind) => namesOf(db, database.id, kind, [...judged].filter(([, one]) => one.kind === kind).map(([id]) => id))))).flatMap((some) => [...some]));
   const last = new Map(days.rows.map(({ sending, day }) => [sending, day]));
   return whole
     .filter((row) => row.accepted > 0)
     .map((row): LedgerEntry => {
       const one = judged.get(row.sending)!;
       const rates = ratesOf(row);
-      return { sendingKind: one.kind, sendingId: row.sending || null, lastDay: last.get(row.sending) ?? range.to, effect: ledgerEffect(one), accepted: row.accepted, rates: { delivery: rates.delivery!.value, hardBounce: rates.hardBounce!.value, complaint: rates.complaint!.value, unsubscribe: rates.unsubscribe!.value } };
+      return { sendingKind: one.kind, sendingId: row.sending || null, sendingName: names.get(row.sending) ?? null, lastDay: last.get(row.sending) ?? range.to, effect: ledgerEffect(one), accepted: row.accepted, rates: { delivery: rates.delivery!.value, hardBounce: rates.hardBounce!.value, complaint: rates.complaint!.value, unsubscribe: rates.unsubscribe!.value } };
     })
     .sort((a, b) => (a.lastDay === b.lastDay ? b.accepted - a.accepted : a.lastDay < b.lastDay ? 1 : -1));
 }

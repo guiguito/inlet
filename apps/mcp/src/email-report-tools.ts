@@ -36,11 +36,11 @@ export function registerEmailReportTools(server: McpServer, client: InletClient)
     {
       title: 'Read an email report',
       description:
-        'What became of the messages of a template (`transactional`), of the confirmations of a list (`confirmation`), or of a `label`. Without `sending`, every one of that kind with messages in the range. Quote a rate with its `says`: clicks and opens in total are counts and not people, and a null figure means not counted, never zero. A rate without a value says why. `view` asks for detail by hour, the time to a click, sendings side by side, or recipient domains over time; those need the event store, and `analytics_not_enabled` says how to enable it: tell the user, and use the report.',
+        'What became of the messages of a template (`transactional`), of the confirmations of a list (`confirmation`), of an `issue`, of a `campaign`, or of a `label`. An issue or a campaign has its waves, its test, its goal, who was left out and its follow-ups beside, over its whole life when no range is given; `test.counted` null means that clicks in total cannot be told apart any more. Without `sending`, every one of that kind with messages in the range. Quote a rate with its `says`: clicks and opens in total are counts and not people, and a null figure means not counted, never zero. A rate without a value says why. `view` asks for detail by hour, the time to a click, sendings side by side, or recipient domains over time; those need the event store, and `analytics_not_enabled` says how to enable it: tell the user, and use the report.',
       inputSchema: {
         emailDatabaseId,
-        kind: z.enum(['transactional', 'confirmation', 'label']).default('transactional'),
-        sending: z.string().optional().describe('The ID of a template or of a list, a label, or `inline` for transactional messages without a template.'),
+        kind: z.enum(['transactional', 'confirmation', 'issue', 'campaign', 'label']).default('transactional'),
+        sending: z.string().optional().describe('The ID of a template, of a list, of an issue or of a campaign, a label, or `inline` for transactional messages without a template.'),
         view: z.enum(['report', 'hours', 'time_to_click', 'compare', 'recipient_domains']).default('report').describe('`hours` and `time_to_click` need `sending`; `hours` takes 31 days at most.'),
         ...range,
         domain: z.string().optional().describe('For recipient_domains: one, such as gmail.com.'),

@@ -119,7 +119,7 @@ export type LinkDomain = {
 export type Reputation = { score: number | null; level: ReputationLevel | null; messages: number; causes: ReputationCause[] };
 export type GuardMeasure = { crossed: boolean; count: number; of: number; minimum: number; limitPercent: number };
 export type Incident = { id: string; kind: string; subject: string; figures: Record<string, unknown>; openedAt: string; closedAt: string | null };
-export type LedgerLine = { sendingKind: string; sendingId: string | null; lastDay: string; effect: LedgerEffect; accepted: number; rates: Record<'delivery' | 'hardBounce' | 'complaint' | 'unsubscribe', number | null> };
+export type LedgerLine = { sendingKind: string; sendingId: string | null; sendingName: string | null; lastDay: string; effect: LedgerEffect; accepted: number; rates: Record<'delivery' | 'hardBounce' | 'complaint' | 'unsubscribe', number | null> };
 export type Deliverability = {
   days: number;
   minimumMessages: number;

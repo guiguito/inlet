@@ -58,6 +58,7 @@ import { emailDatabaseRoutes } from './routes/email/databases.js';
 import { emailListRoutes } from './routes/email/lists.js';
 import { emailSuppressionRoutes } from './routes/email/suppressions.js';
 import { emailCustomEventRoutes } from './routes/email/custom-events.js';
+import { emailCalendarRoutes } from './routes/email/calendar.js';
 import { emailCampaignRoutes } from './routes/email/campaigns.js';
 import { emailIssueRoutes } from './routes/email/issues.js';
 import { emailNewsletterRoutes } from './routes/email/newsletters.js';
@@ -254,6 +255,7 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
       // Release 11: campaigns, and what is done with any sending (EM-600 to EM-606, EM-217, EM-440, EM-471).
       await v1.register(emailCustomEventRoutes(ctx));
       await v1.register(emailCampaignRoutes(ctx));
+      await v1.register(emailCalendarRoutes(ctx));
       await v1.register(emailSendingRoutes(ctx));
       // Newsletters and their issues (EM-460, EM-470 to EM-478).
       await v1.register(emailNewsletterRoutes(ctx));

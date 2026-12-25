@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { FastifyReply } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
-import { RATE_BASES, RATE_NAMES, REPUTATION_LEVELS, REPUTATION_SIGNALS } from '@inlet/shared/email';
+import { HELD_REASONS, RATE_BASES, RATE_NAMES, REPUTATION_LEVELS, REPUTATION_SIGNALS } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import { emailStreamEnum } from '../../db/schema.js';
 import { requireEmailDatabase } from '../../services/access.js';
@@ -9,9 +9,12 @@ import { clientGoneSignal } from '../../services/analytics-query.js';
 import { rangeFields, testInQuery } from '../../services/email/days.js';
 import { compareSendings, HISTORY_KINDS, readDomainTrend, readHours, readTimeToClick } from '../../services/email/event-store-reads.js';
 import { readOverview } from '../../services/email/overview.js';
-import { listReports, readReport, REPORT_FIGURES, REPORT_KINDS, type ReportFigure } from '../../services/email/reports.js';
+import { readWholeReport } from '../../services/email/sending-reports.js';
+import { listReports, REPORT_FIGURES, REPORT_KINDS, type ReportFigure } from '../../services/email/reports.js';
 import { requireManagementPrincipal } from '../../services/principal.js';
+import { FOLLOW_UPS } from '../../services/email/follow-ups.js';
 import { databaseIdParam, errorsFor } from '../schemas.js';
+import { actor, sendingSchema, sendingStateSchema } from './sendings.js';
 
 /** Reports, the Overview, and what the event store adds to them (EM-080, EM-081, EM-100 to EM-108). Everything reads, for a Viewer or above, a key included. */
 
@@ -21,7 +24,7 @@ const range = dayRange.extend({ timezone: z.string() }).describe('Both days incl
 
 const FIGURE_WORDS: Partial<Record<ReportFigure, string>> = {
   recipients: 'Messages written, whatever became of them.', attempted: 'Accepted, failed or of unknown outcome: the basis of those two rates.', bouncedSuppressed: 'Refused by the provider’s own list, so in no rate.',
-  skipped: 'Of every reason.', clicks: 'Clicks, not people. Null: not counted, or not told apart here.', machineClicks: 'By scanners and the like; in no rate.', opens: 'As clicks.',
+  skipped: 'Of every reason.', skippedHeldOut: 'Of a flow. Whoever a campaign holds out has no message, and is in none of these figures.', goalReached: 'EM-625: people who did it after their message was accepted.', clicks: 'Clicks, not people. Null: not counted, or not told apart here.', machineClicks: 'By scanners and the like; in no rate.', opens: 'As clicks.',
   trackedDelivered: 'Delivered to readers who accept individual tracking: the basis of the click and open rates.',
 };
 const figures = z
@@ -52,8 +55,12 @@ const reportSchema = z.object({
   labels: rows.nullable(),
   links: z.array(z.object({ url: z.string(), tracked: z.boolean(), clicks: n.nullable(), machineClicks: n.nullable() })).nullable().describe('The 200 most clicked, by address, over every version of the content. `tracked` false: nobody counts its clicks.'),
   templates: rows.nullable().describe('For a label: the templates it was on.'),
-  waves: rows.nullable(),
-  variants: rows.nullable(),
+  waves: z.array(rows.element.extend({ release: z.object({ people: n, releasedBy: actor.describe('Null: by itself.'), releasedAt: z.date(), handedOverAt: z.date().nullable() }).nullable().describe('EM-615. Of an issue or a campaign.') })).nullable(),
+  variants: rows.nullable().describe('Of a test of two versions, everybody who received each, after the choice too. `test` has those of the test alone.'),
+  test: sendingSchema.shape.test,
+  goal: sendingSchema.shape.goal,
+  leftOut: z.record(z.string(), n).nullable().describe('Of an issue or a campaign: by reason, how many were refused when its people were drawn, and have no message.'),
+  followUps: z.array(z.object({ id: z.string(), name: z.string(), state: sendingStateSchema, followsId: z.string(), what: z.enum(FOLLOW_UPS), startedAt: z.date().nullable(), figures, rates: rateValues })).nullable().describe('EM-218: those that follow it, over their whole life.'),
 });
 
 export const reputationSchema = z.object({
@@ -65,6 +72,10 @@ export const reputationSchema = z.object({
 
 const streamDay = z.object({ accepted: n, delivered: n });
 const moved = { gained: n, lost: n.describe('Who left, and whom the team took off or deleted.') };
+const sendingLine = z.object({
+  id: z.string(), kind: z.enum(['issue', 'campaign']), name: z.string(), state: sendingStateSchema, heldReason: z.enum(HELD_REASONS).nullable(), scheduledAt: z.date().nullable(), startedAt: z.date().nullable(), finishedAt: z.date().nullable(),
+  audience: n.nullable().describe('Who it is for, without those held out; before they are drawn, the number confirmed.'), accepted: n, delivered: n,
+});
 const overviewSchema = z.object({
   range,
   rangeBefore: dayRange.describe('As many days, just before.'),
@@ -72,6 +83,7 @@ const overviewSchema = z.object({
   rates,
   ratesBefore: rates,
   contacts: z.object({ total: n, added: n.describe('Created in the range and still there.'), lists: z.array(z.object({ id: z.string(), name: z.string(), subscribed: n.describe('Now.'), ...moved, before: z.object(moved) })) }),
+  sendings: z.object({ inProgress: z.array(sendingLine), scheduled: z.array(sendingLine).describe('Held before they began too.'), last: z.array(sendingLine).describe('The five that ended last.') }).describe('EM-104: issues and campaigns, whatever the range.'),
   reputation: reputationSchema.describe('EM-270, over the last 30 days whatever the range.'),
   attention: z
     .array(z.object({ about: z.enum(['hold', 'connection', 'domain', 'link_domain', 'events_missing', 'guard', 'key_ceiling', 'automatic_held', 'webhook', 'sending']), subjectId: z.string(), name: z.string().nullable(), message: z.string(), since: z.date().nullable() }))
@@ -79,8 +91,8 @@ const overviewSchema = z.object({
   onTestConnection: z.array(z.enum(emailStreamEnum.enumValues)).describe('EM-202: the streams that deliver nothing, since they leave through the test connection. None of their messages is counted above.'),
 });
 
-const kindParam = databaseIdParam.extend({ kind: z.enum(REPORT_KINDS).describe('`transactional`: a template. `confirmation`: the confirmations of a list. `label`: every message with it.') });
-const reportParam = kindParam.extend({ sendingId: z.string().min(1).max(100).describe('The ID of the template or of the list, or the label. `inline`: transactional messages that had no template.') });
+const kindParam = databaseIdParam.extend({ kind: z.enum(REPORT_KINDS).describe('`transactional`: a template. `confirmation`: the confirmations of a list. `issue`, `campaign`: one of them. `label`: every message with it.') });
+const reportParam = kindParam.extend({ sendingId: z.string().min(1).max(100).describe('The ID of the template, of the list, of the issue or of the campaign, or the label. `inline`: transactional messages that had no template.') });
 const historyParam = databaseIdParam.extend({ kind: z.enum(HISTORY_KINDS), sendingId: reportParam.shape.sendingId });
 const historyKind = z.enum(HISTORY_KINDS);
 const query = z.object({ ...rangeFields, test: testInQuery }).strict();
@@ -114,7 +126,7 @@ export function emailReportRoutes(ctx: AppContext): FastifyPluginAsyncZod {
       `${base}/reports/:kind`,
       {
         schema: {
-          tags, summary: 'List the reports of a kind', description: 'EM-081. Every template, list or label with messages in the range, the most used first, 200 at most.', params: kindParam, querystring: query,
+          tags, summary: 'List the reports of a kind', description: 'EM-081. Every template, list, issue, campaign or label with messages in the range, the most used first, 200 at most.', params: kindParam, querystring: query,
           response: { 200: z.object({ kind: z.enum(REPORT_KINDS), range, testConnection: z.boolean(), total: z.int(), reports: z.array(z.object({ id: z.string(), name: z.string().nullable(), figures, rates: rateValues })) }), ...errorsFor(400, 401, 403, 404) },
         },
       },
@@ -126,11 +138,11 @@ export function emailReportRoutes(ctx: AppContext): FastifyPluginAsyncZod {
       {
         schema: {
           tags, summary: 'Read a report',
-          description: 'EM-100 to EM-103. What became of the messages of a template, of the confirmations of a list, or of a label, with every rate and what it is a rate of, by day, language, link and recipient domain. Read from counters, which stay when the messages are deleted. `GET …/export/report?kind=…&sending=…` gives it as a file.',
+          description: 'EM-100 to EM-103. What became of the messages of a template, of the confirmations of a list, of an issue, of a campaign, or of a label, with every rate and what it is a rate of, by day, language, link and recipient domain. Read from counters, which stay when the messages are deleted. Of an issue or a campaign, its whole life when no range is given, with its waves, its test, its goal, who was left out and what follows it; it goes when it is deleted. `GET …/export/report?kind=…&sending=…` gives it as a file.',
           params: reportParam, querystring: query, response: { 200: reportSchema, ...errorsFor(400, 401, 403, 404) },
         },
       },
-      async (request) => readReport(ctx, (await viewer(request)).database, request.params.kind, request.params.sendingId, request.query),
+      async (request) => readWholeReport(ctx, (await viewer(request)).database, request.params.kind, request.params.sendingId, request.query),
     );
 
     const counts = { accepted: n, delivered: n, bouncedHard: n, complained: n };

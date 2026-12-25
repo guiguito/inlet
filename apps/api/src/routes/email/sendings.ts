@@ -20,7 +20,7 @@ import { bodyAsSchema, contentBodySchema, contentSchemaOut, presentContent } fro
 
 /** What is done with an issue or a campaign (Email Content and Newsletters 4), and how both are answered. */
 
-const actor = z.object({ kind: z.enum(['user', 'key']), id: z.string() }).nullable();
+export const actor = z.object({ kind: z.enum(['user', 'key']), id: z.string() }).nullable();
 const measured = { crossed: z.boolean(), count: z.int(), of: z.int(), limitPercent: z.number() };
 const guardPause = z.object({
   bounces: z.object(measured), complaints: z.object(measured),
@@ -31,6 +31,7 @@ const judged = z.object({ ...measured, minimum: z.int().describe('Fewer pause no
 const grouped = z.object({ count: z.int().describe('Who reached the goal.'), of: z.int() });
 const variantShare = z.object({ count: z.int(), of: z.int() });
 const variantFigures = z.object(Object.fromEntries(TEST_FIGURES.map((name) => [name, z.int()])) as Record<(typeof TEST_FIGURES)[number], z.ZodInt>);
+const inTotal = z.object({ clicks: z.int().nullable().describe('Null: nobody counts them.'), opens: z.int().nullable() });
 const variantComparison = z.object({
   a: variantShare, b: variantShare, difference: z.number().nullable().describe('B minus A, with its 95% interval. Null below 30 people for either.'), low: z.number().nullable(), high: z.number().nullable(), clear: z.boolean().nullable().describe('False: not enough people to tell.'),
 });
@@ -92,6 +93,7 @@ export const sendingSchema = z.object({
     waiting: z.boolean().describe('The test is out, and the others wait for the winner: `POST /choose-variant`, or the rule.'),
     winner: z.enum(['a', 'b']).nullable(), winnerBy: z.enum(['person', 'rule', 'unclear']).nullable().describe('`unclear`: the rule could not tell, and A leaves.'), winnerAt: z.date().nullable(),
     decidesAt: z.date().nullable().describe('When the rule decides, once the last message of the test has left. Later while too little was heard of them. Null when a person chooses.'), note: z.string().nullable().describe('What to say of a choice that was not clear, or of a rule that waits for the figures of the goal.'),
+    counted: z.object({ a: inTotal, b: inTotal }).nullable().describe('EM-618: clicks and openings in total, which are of no person and decide nothing. Null once anybody outside the test has received the version that won: they cannot be told apart from theirs.'),
     figures: z.object({ a: variantFigures, b: variantFigures }).describe('Of the test alone: what leaves after the choice is not in them.'),
     clicks: variantComparison.describe('People who clicked, of those tracked individually whose message was delivered.'), goal: variantComparison.nullable().describe('People who reached the goal after their message, of those delivered. Null without a goal.'),
   }).nullable().describe('EM-617 to EM-619. Null without a test, and until people are drawn.'),
