@@ -8,7 +8,7 @@
  *   node scripts/email-load.mjs campaign   # 100,000 marketing messages, with receipts, pages of the interface and 100 crash reports a second
  *
  * `setup` writes straight into PostgreSQL. The campaign is written and sent through the API, with the content of a published template, to
- * everybody at once; a holdout, at most half, brings the list down to its size. Its audience, queue, renderer and test connection are the product's.
+ * everybody at once; a holdout, at most half, brings the list down to its size, and LOAD_CAMPAIGN=1 writes to one person. Its audience, queue, renderer and test connection are the product's.
  *
  * Environment: LOAD_API (http://127.0.0.1:3000), LOAD_ADMIN_EMAIL, LOAD_ADMIN_PASSWORD, LOAD_DATABASE_URL (the same PostgreSQL),
  * LOAD_STATE (.dev/email-load.json), LOAD_CONTACTS (200000), LOAD_MESSAGES (2000000), LOAD_RECEIVED (30 past campaigns for each contact), LOAD_CAMPAIGN (100000),
@@ -160,7 +160,8 @@ async function campaign() {
   const key = { authorization: `Bearer ${s.secret}` };
   const sample = (await made('GET', `${base}/senders`)).senders.find((one) => one.sample);
   await made('PATCH', `${base}/senders/${sample.id}`, { postalAddress: '1 Quay Street' });
-  const { id: run } = await made('POST', `${base}/campaigns`, { name: 'Launch', listId: s.list, templateId: s.template, skipFirstTenth: true, holdoutPercent: Math.min(50, Math.max(0, 100 - Math.round((CAMPAIGN * 100) / CONTACTS))) });
+  const { id: run } = await made('POST', `${base}/campaigns`, { name: 'Launch', listId: s.list, templateId: s.template, skipFirstTenth: true,
+    ...(CAMPAIGN === 1 ? { audience: { rules: { groups: [{ rules: [{ field: 'address', operator: 'equals', value: 'first@example.com' }] }] } } } : { holdoutPercent: Math.min(50, Math.max(0, 100 - Math.round((CAMPAIGN * 100) / CONTACTS))) }) });
   if (PROBE) await fetch(`${PROBE}/reset`, { method: 'POST' });
   await sleep(5_000);
 
