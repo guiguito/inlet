@@ -55,7 +55,7 @@ const EVERY_MS = 4_000;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const pick = (list) => list[Math.floor(Math.random() * list.length)];
-const percentile = (sorted, share) => (sorted.length === 0 ? null : Math.round(sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * share) - 1)] * 10) / 10);
+const percentile = (sorted, share) => (sorted.length === 0 ? null : Math.round(sorted[Math.max(0, Math.min(sorted.length - 1, Math.ceil(sorted.length * share) - 1))] * 10) / 10);
 const told = (values) => {
   const sorted = Float64Array.from(values).sort();
   return { n: sorted.length, p50: percentile(sorted, 0.5), p95: percentile(sorted, 0.95), p99: percentile(sorted, 0.99), max: percentile(sorted, 1) };
@@ -236,6 +236,8 @@ async function run() {
   for (let i = 1; i <= MEMBERS; i += 1) members.push({ i, headers: { cookie: await signIn(memberEmail(i), 15_000_000 + Math.floor(Math.random() * 900_000)), 'x-forwarded-for': address(OFFICE ? 14_000_000 : 14_000_000 + i) }, conversation: s.apps[i - 1].id, view: i <= MEMBERS / 2 ? 'all' : VIEWS[i % VIEWS.length] });
 
   let took = {};
+  /** Each answer to a poll with nothing new, and the load of the machine: [seconds into the phase, value]. */
+  let [polls, loads, began] = [[], [], 0];
   let refused = {};
   const note = (what, ms) => (took[what] ??= []).push(ms);
   const refuse = (what, status) => (refused[`${what}: ${status}`] = (refused[`${what}: ${status}`] ?? 0) + 1);
@@ -252,6 +254,7 @@ async function run() {
         if (answer.status !== 200) return refuse('poll', answer.status);
         const body = answer.json();
         note(body.notModified ? 'nothing new' : 'something new', performance.now() - due);
+        if (body.notModified) polls.push([(due - began) / 1000, performance.now() - due]);
         if (body.notModified) return;
         app.cursor = body.cursor;
         const reply = app.known && body.entries.findLast(({ kind }) => kind === 'reply');
@@ -278,7 +281,10 @@ async function run() {
     const counts = await canCount();
     await probe('POST', '/reset');
     const before = loadNow();
+    [polls, loads, began] = [[], [], performance.now()];
+    const sampler = setInterval(() => loads.push([(performance.now() - began) / 1000, loadNow()[0]]), 5_000);
     await work();
+    clearInterval(sampler);
     await sleep(1_000);
     const server = await probe('GET', '/read');
     const queries = counts ? await statements() : null;
@@ -291,9 +297,16 @@ async function run() {
       if (worst) figures[`client reads, on the server, the worst ten seconds (from ${at} s)`] = worst;
     }
     const used = server?.seconds.length ? { cpuPercent: told(server.seconds.map((one) => one.cpuPercent)).p50, rssMb: told(server.seconds.map((one) => one.rssMb)).max, loopP99Ms: told(server.seconds.map((one) => one.loopP99Ms)).p50 } : null;
-    report.phases[name] = { seconds, load: [before, loadNow()], figures, refused, process: used, queries: queries?.slice(0, 60) };
+    const minutes = [];
+    for (let minute = 0; minute * 60 < seconds; minute += 1) {
+      const during = (list, unit) => list.filter(([at]) => at >= minute * 60 * unit && at < (minute + 1) * 60 * unit).map(([, value]) => value);
+      const [client, load] = [told(during(polls, 1)), told(during(loads, 1))];
+      minutes.push({ minute, 'nothing new, p95': client.p95, max: client.max, 'on the server, p95': server ? told(during(server.fetches, 1_000)).p95 : null, 'cpu %': server ? told(during(server.seconds.map((one) => [one.at, one.cpuPercent]), 1_000)).p50 : null, 'load, from': percentile(during(loads, 1).sort((a, b) => a - b), 0), 'load, to': load.max });
+    }
+    report.phases[name] = { seconds, minutes, load: [before, loadNow()], figures, refused, process: used, queries: queries?.slice(0, 60) };
     console.log(`\n${name}, ${seconds} s. Load average ${before.join(' ')} before, ${loadNow().join(' ')} after.`, used ?? '');
     console.table(figures);
+    if (minutes.length > 1) console.table(minutes);
     if (Object.keys(refused).length > 0) {
       console.log('Refused:', refused);
       process.exitCode = 1;

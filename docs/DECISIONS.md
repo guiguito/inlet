@@ -8708,45 +8708,43 @@ What the inbox asks every four seconds, for a conversation of 200 entries (140 m
 
 **Measured on the bundled stack held to 2 vCPU and 4 GB**, without ClickHouse, with `scripts/support-load.mjs` (`CONTRIBUTING.md`, "Load tests"), December 25, 2026: PostgreSQL, RustFS and Inlet pinned to the same two processors of Docker's virtual machine on an
 Apple M5, with 1.5, 0.5 and 2 GB; 200,000 conversations and 1,503,858 entries, 2 GB. All of it at once: 400 polls a second from 2,000 applications, 20 members whose list, conversation of 200 entries and presence are asked every four seconds and who open another
-conversation twice a minute, 2 messages a second (the reference day has 0.1 on average), replies, a search every two seconds. The client ran on the same laptop, which others used too. At the 95th percentile, in milliseconds:
+conversation twice a minute, 2 messages a second (the reference day has 0.1 on average), replies, a search every two seconds. In the two runs that decide, each application also asks for its list once a minute and marks a reply as read. The client ran on the same laptop, which others used too. At the 95th percentile, in milliseconds:
 
-| Budget of 9.4 | Asked | Three runs of 2 minutes | 11 minutes | 12 minutes, before the ceiling below was fixed |
+| Budget of 9.4 | Asked | Two runs of 11 minutes, quiet machine | 11 minutes, busy machine | 12 minutes, before the ceiling below was fixed |
 | --- | --- | --- | --- | --- |
-| Load average, at the start and the end | | 7 to 4, 4 to 8, 6 to 11 | 9 to 10, 15 in between | 26 to 12 |
-| Client request with nothing new, on the server | 10 | 0.7, 0.9, 0.8 | 2.1 | 1.3 |
-| The same, seen from the client: **open** | 10 | 2.1, 3.4, 3.5 | 12.7 | 5.5 |
-| Message stored | 150 | 23, 38, 33 | 124 | 48 |
-| Visible in an open inbox | 5,000 | 3,840, 3,793, 3,830 | 3,908 | **7,693** |
-| A view with its counts | 300 | 21, 28, 32 | 133 | 66 |
-| A conversation of 200 entries | 200 | 20, 26, 28 | 150 | 44 |
-| Search, the seven kinds together | 1,000 | 88, 142, 205 | 483 | 260 |
-| … an ordinary word | 1,000 | 205, 275, 250 | 975 | 643 |
-| … an address | 1,000 | 49, 105, 76 | 611 | 213 |
-| … a word of one conversation; the beginning of a name | 1,000 | 51, 171, 71; 24, 46, 134 | 186; 176 | 88; 93 |
-| … a common word; two; words that never meet | 1,000 | 24 to 89 | 120; 146; 41 | 66; 71; 26 |
+| Load average during the run | | 1.1 to 5.1, 1.0 to 2.9 | 9 to 10 at its ends, 15 in between | 26 to 12 |
+| Client request with nothing new, on the server | 10 | 0.6, 0.4 | 2.1 | 1.3 |
+| The same, seen from the client | 10 | 1.9, 1.8 | 12.7 | 5.5 |
+| Message stored | 150 | 21, 18 | 124 | 48 |
+| Visible in an open inbox | 5,000 | 3,840, 3,819 | 3,908 | **7,693** |
+| A view with its counts | 300 | 17, 16 | 133 | 66 |
+| A conversation of 200 entries | 200 | 16, 13 | 150 | 44 |
+| Search, the seven kinds together | 1,000 | 82, 61 | 483 | 260 |
+| … an ordinary word | 1,000 | 189, 115 | 975 | 643 |
+| … an address | 1,000 | 52, 36 | 611 | 213 |
+| … a word of one conversation; the beginning of a name | 1,000 | 42, 44; 58, 46 | 186; 176 | 88; 93 |
+| … a common word; two; words that never meet | 1,000 | 21, 18; 28, 21; 9, 9 | 120; 146; 41 | 66; 71; 26 |
 
-A kind of search was asked 8 or 9 times in a short run, so its figure there is the slowest, and about 46 times in a long one. The process of Inlet used 13 to 16% of one processor in the short runs, 30 and 23% in the long ones; what PostgreSQL used was not noted.
+Each kind of search was asked about 47 times in a run. The process of Inlet used 10 to 11% of one processor in the quiet runs, 30 and 23% in the others; what PostgreSQL used was not noted.
 Stage A has neither inbound email nor the context panel: their two budgets are not measured.
 
-- **"Nothing new", seen from the client, is not settled.** It was 12.7 ms in the 11 minutes, over the budget. The load of the machine does not explain it by itself: the 12 minutes ran beside more, and were faster. Everything in the 11 minutes was slower at once, on the server too. Two long runs on a quiet machine are to decide.
+- **Every budget of stage A holds on a quiet machine**, and nothing grows with time: "nothing new" was between 1.6 and 2.2 ms at the client in each of the 22 minutes, the ten-minute mark included, where all the remembered answers end. On the busy machine it missed, with everything else two to eight times as slow. How much of that was
+  the machine and how much the client on it was not taken apart.
 - **"Visible in an open inbox" is the interval.** The page asks four seconds after its last answer, so 3.8 s of it are the wait. The query of the list reads 51 rows of `support_conversations_latest_idx` in 0.04 ms, the rows take 1.3 ms and the counts 3.1.
-- **"No database read" is of the conversations, not of the proof.** Counted at PostgreSQL over 12,000 polls: no query on a conversation or an entry but the worker's one a second. The proof of a device is held for ten seconds (SU-040), and it asks every five,
+- **"No database read" is of the conversations, not of the proof.** Counted at PostgreSQL over 12,000 polls with nothing new: no query on a conversation or an entry but the worker's one a second. The proof of a device is held for ten seconds (SU-040), and it asks every five,
   so every second poll of a device looks up its row, in 0.04 ms: 2,939 queries. A user token asks for none of its own. The key, the database and the project's secret make three each in thirty seconds, whoever asks.
-- **The slowest search is for an ordinary word**, in 1,500 to 16,000 entries: 975 ms in the 11 minutes, near the budget, and 127 and 226 with nothing else running. Its plan reads each entry that has the word from the table (15,070 pages for 16,144), so it
-  depends on what PostgreSQL holds in memory. *Rejected*: making it walk from the latest conversation instead, which is faster for these and takes seconds for a word found in the oldest only (38.11).
-- **After a start nobody's answer is in memory**, and 2,000 applications are read again within five seconds: 0.5 to 1.9 s on the server at the 95th percentile when Inlet had just begun, 4 and 8 ms when it had run for a while. Ten minutes later they are all read again at once, which showed as
-  7.6 ms in the worst ten seconds of the 12 minutes. Spreading that is one line if it ever matters.
+- **The slowest search is for an ordinary word**, in 1,500 to 16,000 entries. It is far from its budget on a quiet machine and at it on the busy one: its plan reads each entry that has the word from the table (15,070 pages for 16,144), so it
+  depends on what PostgreSQL holds in memory and on the disk. *Rejected*: making it walk from the latest conversation instead, which is faster for these and takes seconds for a word found in the oldest only (38.11).
+- **After a start nobody's answer is in memory**, and 2,000 applications are read again within five seconds: 6 and 7 ms on the server at the 95th percentile, 0.5 to 1.9 s when the machine was busy.
 
 **The ceiling of a thousand requests a minute counted an office as one.** Twenty members ask 900 times a minute before anybody opens a second conversation. In the first long run 1,381 of their requests were refused, and a new message was visible after
 7.7 s, a budget missed. The same happens to everybody at once behind a proxy that Inlet was not told of. The ceiling now counts a signed-in session of its own (`keyGenerator` in `app.ts`), by its signed cookie and without a query, and no tighter
 limit does: with ten more attempts for each session, signing in would bring more sessions without end. *Rejected*: a higher ceiling, which a larger team meets again; asking less often, which the five seconds for a new message to be visible do not leave room for.
 
-**Killed a hundred times with `SIGKILL`** in 16 minutes, while 20 clients wrote and 5 members replied, each request sent again unchanged until it was answered (8,674 times): 5,231 messages in 505 conversations, each stored once; 1,437 replies, each released once, as a trigger in
-PostgreSQL wrote them down; 471 taken back, none of them released; each person held exactly what was sent, once; every conversation then took a message and a reply. Nine requests had been done though their answer was lost. Ten Slack messages were held by a worker that died, and
-left after the lease of a minute.
+**Killed a hundred times with `SIGKILL`** while 20 clients wrote and 5 members replied, each request sent again unchanged until it was answered (6,452 times): 7,197 messages in 652 conversations, each stored once; 1,978 replies, each released once, as a trigger in
+PostgreSQL wrote them down; 793 taken back, none of them released; each person held exactly what was sent, once; every conversation then took a message and a reply; no answer was a 500, and all 1,023 announcements left. Nine requests had been done though their answer was lost.
+A first run of a hundred gave the same (5,231 messages, 1,437 replies, 471 taken back). In it ten Slack messages were held by a worker that died, and left after the lease of a minute. It ended with 1 on its last check, which gave up on Slack's queue after four minutes; the check now waits for as long as the queue gets shorter.
 
-- **That run ended with 1 all the same**, on its last check: it had stopped waiting for Slack's queue after four minutes, and found 539 announcements that no worker had begun to send. None was held. The check now waits for as long as the queue gets shorter, and also fails on an answer of 500, which that run did not count. It is to
-  run again so.
 - **Slack takes about 40 announcements a minute**: ten, a second apart, at every third turn of five seconds. A burst of 750 takes 20 minutes to be told. No announcement leaves while Inlet lives less than five seconds, the time to its first turn.
 
 **The version before runs on the migrated database, and does not know support.** Checked with the image of `main` (Release 10) on data of every capability, then this version, then `main`, then this version. What to avoid meanwhile is in `docs/DEPLOYMENT.md`, "Going back from it": a member
