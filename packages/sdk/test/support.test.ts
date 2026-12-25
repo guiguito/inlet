@@ -833,6 +833,98 @@ describe('who is asking', () => {
   });
 });
 
+describe('a store that cannot be read for a while', () => {
+  /** What an earlier run left, and a run that begins while it cannot be read. */
+  async function leftBehind() {
+    inlet.offline = true;
+    init(options()).openConversation({ text: 'before' });
+    await settle();
+    store.unreadable = true;
+  }
+
+  it('keeps what an earlier run left when something is written meanwhile, and sends both', async () => {
+    await leftBehind();
+    restart().openConversation({ text: 'now' });
+    await settle();
+    expect(store.dump()).toContain('before');
+    store.unreadable = false;
+    await settle(20_000);
+    for (const text of ['before', 'now']) expect(store.dump()).toContain(text);
+    inlet.offline = false;
+    await settle(600_000);
+    expect(inlet.conversations.map((c) => c.subject).toSorted()).toEqual(['before', 'now']);
+    expect(store.dump()).not.toMatch(/before|now/);
+  });
+
+  it('gives it to the first who signed in meanwhile, and not to the next', async () => {
+    await leftBehind();
+    const client = restart(signedIn());
+    await settle();
+    client.setUserId('A');
+    await settle();
+    client.setUserId('B');
+    store.unreadable = false;
+    inlet.offline = false;
+    await settle(600_000);
+    expect(inlet.conversations).toEqual([]);
+    client.setUserId('A');
+    await settle(600_000);
+    expect(inlet.messagesOf('A')).toEqual(['before']);
+  });
+
+  it('and to whoever is still there', async () => {
+    await leftBehind();
+    const client = restart(signedIn());
+    await settle();
+    client.setUserId('A');
+    await settle();
+    store.unreadable = false;
+    inlet.offline = false;
+    await settle(20_000);
+    expect(inlet.messagesOf('A')).toEqual(['before']);
+  });
+
+  it('forgets once it can, also when it is writing that fails', async () => {
+    await leftBehind();
+    store.unreadable = false;
+    store.full = true;
+    const client = restart();
+    await settle();
+    await Promise.all([client.forget(), settle()]);
+    store.full = false;
+    await settle(20_000);
+    expect(store.dump()).not.toContain('before');
+  });
+
+  it('forgets once it can, sends nothing of it until then, and does not say that it did', async () => {
+    await leftBehind();
+    const said: string[] = [];
+    const client = restart(options({ debug: (message) => said.push(message) }));
+    await Promise.all([client.forget(), settle()]);
+    expect(said.filter((line) => /forgotten/i.test(line))).toHaveLength(1);
+    client.openConversation({ text: 'after' });
+    await settle();
+    store.unreadable = false;
+    inlet.offline = false;
+    await settle(600_000);
+    expect(inlet.conversations.map((c) => c.subject)).toEqual(['after']);
+    expect(store.dump()).not.toContain('before');
+    restart();
+    await settle(600_000);
+    expect(inlet.conversations).toHaveLength(1);
+  });
+
+  it('forgets also when it was closed meanwhile', async () => {
+    await leftBehind();
+    const client = restart();
+    await Promise.all([client.forget(), settle()]);
+    client.close();
+    store.unreadable = false;
+    await settle(20_000);
+    expect(store.dump()).not.toContain('before');
+  });
+});
+
 describe('whatever happens on a shared device', () => {
   /** Reproducible: each seed is one story. */
   const random = (seed: number) => () => {
@@ -879,7 +971,10 @@ describe('whatever happens on a shared device', () => {
         }
         for (const { subject } of client.getSnapshot().conversations) if (!mayBe(subject, who)) throw new Error(`seed ${seed}: ${who} saw the subject "${subject}"`);
       };
+      const fails = next() < 0.5;
       for (let step = 0; step < 40; step += 1) {
+        // Now and then, for as long as a step or two.
+        store.unreadable = fails && next() < 0.3;
         // SU-163: beyond 20 waiting, those written first are not kept through a restart.
         const full = written.length - inlet.stored.length >= 20;
         const act = pick(full ? ['person', 'network', 'wait', 'restart'] : ['write', 'write', 'send', 'person', 'person', 'network', 'lose', 'restart', 'wait', 'wait', 'show']);
@@ -900,13 +995,17 @@ describe('whatever happens on a shared device', () => {
         else if (act === 'lose') inlet.loseAnswers = 1;
         else if (act === 'show') pick([client, ...open]).subscribe(look);
         else if (act === 'restart') {
-          await settle(10);
+          // What is in memory alone dies with it: it had the time to be stored.
+          store.unreadable = false;
+          await settle(fails ? 6_000 : 10);
+          store.unreadable = fails && next() < 0.3;
           client = restart(made());
           open = [];
           who = null;
         } else await settle(next() * 20_000);
         look();
       }
+      store.unreadable = false;
       inlet.offline = false;
       inlet.loseAnswers = 0;
       client.subscribe(look);

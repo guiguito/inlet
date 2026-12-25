@@ -1396,7 +1396,8 @@ function onSignedOut() {
 - A change of person drops the snapshot at once. Messages of the person before wait, unseen, for their return,
   for seven days.
 - `forget()` deletes the secret of the device and every message that waits. **A conversation written without a
-  token can then be continued by email only.**
+  token can then be continued by email only.** Where the storage cannot be read at that moment, `debug` says that it is not forgotten
+  yet, and it is tried again until it is, for as long as the page or process lives; nothing of it is sent meanwhile.
 
 ## Showing it
 
@@ -1480,7 +1481,7 @@ export function useConversation(id: string) {
 | `inlet-sdk/support/react-native` | React Native 0.74 or later | The AsyncStorage-compatible store you give it |
 | `inlet-sdk/support` | Any other runtime with `fetch` | Memory, or the `store` you give it |
 
-**The browser entry is 15.7 KB minified and gzipped**, and the build fails past 16 KB. The module asks for
+**The browser entry is 15.9 KB minified and gzipped**, and the build fails past 16 KB. The module asks for
 nothing until the person writes, or until you subscribe or call `refresh` for somebody who has written or
 is signed in. It then asks every 5 seconds for a conversation that is shown and every 60 for the list, and not
 at all in the background.

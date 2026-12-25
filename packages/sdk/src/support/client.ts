@@ -7,7 +7,7 @@ import { sharedIdentity, type Identity } from '../identity.js';
 import { MemoryIdentityStorage, watchUserId, type IdentityStorage } from '../identity-keys.js';
 import { MemoryStore } from '../store.js';
 import { notifyAll, SupportConversation, unchanged, type Person } from './conversation.js';
-import { isOpened, Outbox, OUTBOX_MAX, storageKeys, type Item, type ItemImage, type Tab } from './outbox.js';
+import { isOpened, Outbox, OUTBOX_MAX, storageKeys, unref, type Item, type ItemImage, type Tab } from './outbox.js';
 import type { ConversationSnapshot, OpenConversationInput, OutgoingMessage, PendingEntry, SupportErrorReason, SupportImage, SupportInitOptions, SupportSnapshot } from './types.js';
 
 export const SDK_NAME = 'inlet-sdk';
@@ -92,7 +92,6 @@ const REFUSED = { value: null, until: 0 };
 const LEFT = new Error('left');
 
 const hashOf = (value: string) => sha256Hex(new TextEncoder().encode(`inlet-support:${value}`));
-const unref = (timer: ReturnType<typeof setTimeout>) => ((timer as { unref?: () => void }).unref?.(), timer);
 const jitter = (ms: number) => ms * (0.9 + Math.random() * 0.2);
 const backoff = (failures: number) => Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** (failures - 1)) * (0.5 + Math.random() / 2);
 const seconds = (value: unknown, fallback: number) => (typeof value === 'number' && value >= 1 ? value : fallback);
@@ -239,6 +238,8 @@ export class SupportClient {
         this.#kick();
       },
       opened: (key, conversation) => {
+        // SU-167: nobody here shows it. Whoever comes to is led there.
+        if (![...this.#shown].some((by) => by.key === key) && !this.#outbox.items.some((item) => item.conversation === key)) return void this.moves.push([key, conversation]);
         this.#move(key, conversation);
         this.#active = true;
         this.#changed();
@@ -345,6 +346,7 @@ export class SupportClient {
     this.#wipe();
     await this.#boot;
     await this.#outbox.saved;
+    if (this.#outbox.isClearing) this.#debug('Not forgotten yet: storage unavailable.');
   }
 
   /** Sends what waits, and resolves when it is sent, when something stops it, or after `timeoutMs`. */
@@ -681,7 +683,7 @@ export class SupportClient {
       // It is of somebody who is signed in in another tab, and nobody is here, or they have another already.
       if (other && other.owner !== null && other.secret !== device!.secret && (device!.owner ?? other.owner) === other.owner) {
         this.#unstored = device;
-        return this.#debug('Another tab holds the secret of who is signed in there: this one is in memory.');
+        return this.#debug('The secret of somebody signed in stays: this one is in memory.');
       }
       this.#storage.write(participant, value);
       if ((this.#storage.read(participant) || null) === value) return;

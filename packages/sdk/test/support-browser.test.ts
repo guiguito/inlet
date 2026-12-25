@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sharedIdentity } from '../src/identity.js';
 import { init } from '../src/support/browser.js';
+import { queueKey } from '../src/support/client.js';
 import { MessageStore } from '../src/support/message-store.js';
 import type { SupportClient, SupportInitOptions } from '../src/support/index.js';
 import { browserSize } from '../build-checks.mjs';
@@ -39,6 +40,8 @@ class Origin {
   private readonly views = new Map<Map<string, string>, Page | undefined>();
   private readonly channels = new Set<{ name: string; onmessage: ((event: { data: unknown }) => void) | null }>();
   full = false;
+  /** The messages that wait cannot be read. */
+  unreadable = false;
   constructor(readonly lag = 0) {}
 
   private readonly mapOf = new Map<Storage, Map<string, string>>();
@@ -68,7 +71,10 @@ class Origin {
         return mine.size;
       },
       key: (at: number) => [...mine.keys()][at] ?? null,
-      getItem: (key: string) => mine.get(key) ?? null,
+      getItem: (key: string) => {
+        if (this.unreadable && key.includes('queue')) throw new DOMException('no', 'InvalidStateError');
+        return mine.get(key) ?? null;
+      },
       setItem: (key: string, value: string) => {
         if (this.full) throw new DOMException('full', 'QuotaExceededError');
         write(key, (map) => map.set(key, value));
@@ -272,6 +278,76 @@ describe('several tabs that write', () => {
     await settle();
     expect(subjects(client)).toEqual(['Hello']);
     expect(inlet.conversations).toHaveLength(1);
+  });
+
+  it('what a tab writes while it cannot read the store takes nothing of another tab away, and is stored soon after', async () => {
+    const origin = new Origin();
+    inlet.offline = true;
+    const [a, b] = [open(origin), open(origin)];
+    await settle();
+    b.openConversation({ text: 'of B' });
+    await settle();
+    origin.unreadable = true;
+    a.openConversation({ text: 'of A' });
+    await settle();
+    expect(JSON.stringify([...origin.disk])).toContain('of B');
+    origin.unreadable = false;
+    await settle(15_000);
+    for (const text of ['of A', 'of B']) expect(JSON.stringify([...origin.disk])).toContain(text);
+    expect(subjects(a)).toEqual(['of A']);
+  });
+
+  it('what was sent while the store could not be read is not taken for something that waits', async () => {
+    const origin = new Origin();
+    inlet.offline = true;
+    const client = open(origin);
+    const c = client.openConversation({ text: 'Look', images: [new File([new Uint8Array([1])], 'a.png')] });
+    await settle();
+    origin.unreadable = true;
+    inlet.offline = false;
+    client.page.fire('online');
+    await settle(3_000);
+    expect(c.getSnapshot().entries).toMatchObject([{ text: 'Look', status: 'sent' }]);
+    origin.unreadable = false;
+    await settle(15_000);
+    expect(inlet.asked('POST', '/conversations')).toHaveLength(1);
+    expect(client.getSnapshot().conversations).toHaveLength(1);
+    expect(JSON.stringify([...origin.disk])).not.toContain('Look');
+  });
+
+  it('forget at a launch where the store cannot be read is done once it can, also when the client was closed since', async () => {
+    for (const closes of [false, true]) {
+      const origin = new Origin();
+      inlet.offline = true;
+      const before = open(origin);
+      before.openConversation({ text: 'old' });
+      await settle();
+      before.close();
+      origin.unreadable = true;
+      const client = open(origin);
+      await done(client.forget());
+      if (closes) client.close();
+      origin.unreadable = false;
+      inlet.offline = false;
+      await settle(20_000);
+      expect(JSON.stringify([...origin.disk]), String(closes)).not.toContain('old');
+      expect(inlet.conversations).toEqual([]);
+    }
+  });
+
+  it('forget leaves what another tab writes after it, also when it could be done only later', async () => {
+    const origin = new Origin();
+    inlet.offline = true;
+    const [a, b] = [open(origin), open(origin)];
+    a.openConversation({ text: 'old' });
+    await settle();
+    origin.unreadable = true;
+    await done(a.forget());
+    origin.unreadable = false;
+    b.openConversation({ text: 'new' });
+    await settle(15_000);
+    expect(JSON.stringify([...origin.disk])).not.toContain('old');
+    expect(JSON.stringify([...origin.disk])).toContain('new');
   });
 
   it('goes on without the lock when none can be had, and does the work once', async () => {
@@ -523,6 +599,55 @@ describe('several tabs, and a message that waits', () => {
     }
   });
 
+  it('what says that a conversation was opened makes no page ask that did not show it (SU-167), and is not written again once forgotten', async () => {
+    const origin = new Origin();
+    inlet.offline = true;
+    const a = suspendable(origin);
+    a.openConversation({ text: 'Hello' }).send({ text: 'and more' });
+    await settle();
+    a.suspend();
+    const c = open(origin);
+    await settle();
+    inlet.offline = false;
+    c.page.fire('online');
+    await settle(5_000);
+    const notes = () => [...origin.disk].filter(([key, value]) => key.includes(queueKey({ baseUrl: 'https://inlet.example.com', databaseId: DATABASE } as SupportInitOptions)) && JSON.parse(value).left);
+    expect(notes()).toHaveLength(1);
+    c.page.show(false);
+    const before = inlet.requests.length;
+    const idle = open(origin);
+    await minutes(10);
+    expect(inlet.requests.length).toBe(before);
+    expect(idle.getSnapshot().status).toBe('idle');
+
+    await done(idle.forget());
+    expect(notes()).toEqual([]);
+    c.page.show(true);
+    c.openConversation({ text: 'Another' });
+    await settle(5_000);
+    expect(notes()).toEqual([]);
+  });
+
+  it('one taken over goes to the conversation that was opened meanwhile', async () => {
+    const origin = new Origin();
+    inlet.offline = true;
+    const c = open(origin);
+    c.openConversation({ text: 'Hello' });
+    await settle();
+    const [[name, stored]] = waiting(origin) as [[string, string]];
+    inlet.offline = false;
+    c.page.fire('online');
+    await settle(3_000);
+    expect(arrived()).toEqual([[['Hello', 0]]]);
+    // What a tab that is gone had written after it, under the key it knew.
+    const item = JSON.parse(stored) as { messageId: string; at: number; body: object };
+    const messageId = 'b0e42fe7-31a5-4894-a441-007e5256afea';
+    origin.storage().setItem(name.replace(item.messageId, messageId), JSON.stringify({ ...item, messageId, at: item.at + 1, by: 'gone', body: { ...item.body, text: 'More' } }));
+    c.page.fire('online');
+    await settle(10_000);
+    expect(arrived()).toEqual([[['Hello', 0], ['More', 0]]]);
+  });
+
   it('what is written elsewhere under a message whose image waits opens the one conversation', async () => {
     const origin = new Origin();
     const a = suspendable(origin);
@@ -656,6 +781,7 @@ describe('random stories of several tabs', () => {
       const withLocks = roll() < 0.5;
       const go = () => suspendable(origin, {}, withLocks ? {} : { locks: null });
       let here = [go()];
+      let broke = false;
       const wrote: string[] = [];
       /** Each beside one that was shown in its conversation. */
       const together: [string, string][] = [];
@@ -686,6 +812,11 @@ describe('random stories of several tabs', () => {
         else if (act < 0.5 && here.length < 4) here.push(go());
         else if (act < 0.6 && here.length > 1) {
           const gone = pick(here);
+          // What is in memory alone dies with it: it had the time to be stored.
+          if (broke) {
+            origin.unreadable = broke = false;
+            await settle(6_000);
+          }
           here = here.filter((one) => one !== gone);
           for (const [text, by] of withImage) if (by === gone) lost.add(text);
           gone.close();
@@ -695,11 +826,14 @@ describe('random stories of several tabs', () => {
         else if (act < 0.8) inlet.loseAnswers += 1;
         else if (act < 0.9) pick(here).page.show(roll() < 0.5);
         else if (act < 0.95) pick(here).suspend();
+        else if (act < 0.97) origin.unreadable = broke = true;
         else pick(here).wake();
         await settle(pick([0, 1, 40, 400, 3_000]));
+        if (roll() < 0.5) origin.unreadable = false;
       }
       inlet.offline = false;
       inlet.loseAnswers = 0;
+      origin.unreadable = false;
       for (const client of here) {
         client.wake();
         client.page.show(true);
@@ -707,15 +841,21 @@ describe('random stories of several tabs', () => {
       await minutes(12);
       for (const { page } of here) page.fire('online');
       await minutes(2);
-      const arrived = new Map(inlet.conversations.flatMap((c) => c.entries.map((entry) => [entry.text, c.id] as const)));
-      expect(inlet.conversations.flatMap((c) => c.entries), `seed ${seed}: once`).toHaveLength(arrived.size);
+      // A tab closed before the answer to its very first message took its device along: that message is sent again as another's
+      // (DECISIONS 38.17), and nothing else is there twice, or out of reach.
+      const secret = JSON.parse([...origin.disk].find(([key]) => key.includes('participant'))![1]).secret;
+      const device = inlet.devices.find((one) => one.secret === secret)!;
+      const readable = inlet.conversations.filter((c) => c.owner === `d:${device.id}`);
+      const arrived = new Map(readable.flatMap((c) => c.entries.map((entry) => [entry.text, c.id] as const)));
+      expect(readable.flatMap((c) => c.entries), `seed ${seed}: once`).toHaveLength(arrived.size);
+      for (const c of inlet.conversations) if (!readable.includes(c)) expect(c.entries.filter(({ text }) => !arrived.has(text)), `seed ${seed}: out of reach`).toEqual([]);
       expect(wrote.filter((text) => !arrived.has(text) && !lost.has(text)), `seed ${seed}: lost`).toEqual([]);
       for (const [one, two] of together) if (arrived.has(one) && arrived.has(two)) expect([one, two, arrived.get(two)], `seed ${seed}`).toEqual([one, two, arrived.get(one)]);
       expect([...origin.disk].filter(([key, value]) => key.includes('queue') && !JSON.parse(value).left && !lost.has(JSON.parse(value).body.text)), `seed ${seed}`).toEqual([]);
       // All of them can be read, also where a lost answer had the server make a second device.
       for (const client of here) {
         await done(client.refresh());
-        expect(client.getSnapshot().conversations.filter(({ number }) => number > 0), `seed ${seed}`).toHaveLength(inlet.conversations.length);
+        expect(client.getSnapshot().conversations.filter(({ number }) => number > 0), `seed ${seed}`).toHaveLength(readable.length);
       }
       for (const tab of tabs.splice(0)) tab.close();
     }

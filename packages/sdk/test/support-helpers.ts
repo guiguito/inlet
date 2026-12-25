@@ -332,13 +332,18 @@ export class FakeSupport {
 /** A store that outlives a client, as a disk does. */
 export class DiskStore {
   readonly map = new Map<string, string>();
+  /** The messages that wait cannot be read. */
+  unreadable = false;
+  full = false;
   /** How long a read takes. */
   constructor(private readonly ms = 0) {}
   async get(key: string): Promise<string | null> {
     if (this.ms > 0) await new Promise((resolve) => setTimeout(resolve, this.ms));
+    if (this.unreadable && key.includes('queue')) throw new Error('the store cannot be read');
     return this.map.get(key) ?? null;
   }
   async set(key: string, value: string): Promise<void> {
+    if (this.full) throw new Error('the store is full');
     this.map.set(key, value);
   }
   /** What is on it, whole. */

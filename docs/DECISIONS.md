@@ -8581,7 +8581,8 @@ percentile, of 40 calls for a view or a conversation, of 10 when narrowed, and t
   after seven days. In the meantime another tab may write in that conversation, which opens it, and the tab that comes back goes on there; if both open it at
   the same moment there are two conversations, and nothing is lost.
 - **Whoever opens a conversation taken from another tab leaves a line in the store**: which key it had, and which conversation it became. A view that was open
-  under the key follows it. The line holds IDs and no text, and goes after seven days or with `forget`.
+  under the key follows it, and a page that shows nothing of it asks for nothing. The line holds IDs and no text, is written once, and goes after seven days or
+  with `forget`.
 - **The messages of one conversation are not split between tabs**: one is not taken while somebody who lives holds an earlier one.
 - **Whether a tab lives is asked over the channel**, and one that says nothing for a second does not. A lock held for the life of a page would tell at once, and may
   keep the page out of the browser's back and forward cache. A process lives if its number does, since the same start of the machine. Taking over happens at launch, on the return
@@ -8606,5 +8607,7 @@ percentile, of 40 calls for a view or a conversation, of 10 when narrowed, and t
   change. A renderer signs nobody in: `setUserId`, `setAttributes` and `forget` are main's, unlike the config module's, since they decide whose conversations are read (SU-169).
 - **What a window sends is cut one past its limit**, so that the client refuses it and shows it as refused. An image is at most 25 MB there; the server has its own limit.
 - **React Native keeps a message under its ID and a hash of its content**, because `ReactNativeStore` writes an item once, and a message that waits changes.
-- **The browser entry is 15.7 KB, under a limit of 16** (ruling R34, after the 15 of R31). 12 is out of reach without losing a function: by share of the minified code, the client is about 11.1 KB, the shared
+- **A store that cannot be read is not an empty one.** Nothing is written over it: what waits stays in memory and is tried again after five seconds, and at each change. What `forget`
+  is to take away is what was written until then; it is neither shown nor sent, and `debug` says that it is still there, until the store was read and emptied.
+- **The browser entry is 15.9 KB, under a limit of 16** (ruling R34, after the 15 of R31). 12 is out of reach without losing a function: by share of the minified code, the client is about 11.3 KB, the shared
   identity with its SHA-256 and UUIDs about 2.6, the context and the health probe about 0.8, and the storage, locks and channel about 1.1.
