@@ -864,7 +864,7 @@ What the PRD fixes and the eye must check: who receives the reply is said before
 What later stages stand on. Each task adds what it leaves: modules, functions, traps.
 
 - **Migrations (Task 1, DECISIONS 38.1).** `npm run db:generate -w @inlet/api -- --name support` writes `0001_support.sql`; while it is undeployed, later tasks delete it, its snapshot and its journal entry and generate it again. Never edit `0000`.
-- A column that `0001` adds to a table that existed before Email belongs in the list `contents()` of `upgrade-to-email.test.ts` leaves out, or that test fails.
+- A column that `0001` adds to a table that existed before belongs in `ADDED` of `upgrade-to-email.test.ts` and of `upgrade-to-support.test.ts`, or they fail. Both compare with `test/setup/catalog.ts`.
 - `npm run test:integration -w @inlet/api -- <file>` runs the whole suite (the filters are OR). For one file: `npx vitest run <file>` in `apps/api`.
 - **The support database (Task 2, DECISIONS 38.2).** Tables go in `db/schema-support.ts`, and in `TABLES` of the test harness. `requireSupportDatabase` and `requireClientSupportDatabase` answer the whole row, `secret` included: present field by field. The retention in force is `effectiveSupportRetention`, never the column.
 - The activity is written with `recordSupportActivity`. A new kind goes in `SUPPORT_ACTIVITY_KINDS` and has its sentence in `supportActivityWords`, or it does not compile. `GET …/activity` gives it as `summary`, for the interface and MCP alike.
