@@ -35,7 +35,6 @@ export const ja: Words = {
     title: '登録の確認',
     body: '{list}を受信するには、「確定する」を押してください。',
     button: '確定する',
-    alsoAgreed: '登録を確定すると、次の内容にも同意したことになります。',
     doneTitle: '登録が確定しました。',
     doneBody: '今後、{list}をお届けします。',
     expiredTitle: 'このリンクは使用できません。',

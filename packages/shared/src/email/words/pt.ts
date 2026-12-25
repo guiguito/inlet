@@ -35,7 +35,6 @@ export const pt: Words = {
     title: 'Confirme sua inscrição',
     body: 'Pressione Confirmar para receber {list}.',
     button: 'Confirmar',
-    alsoAgreed: 'Ao confirmar, você também concorda com o seguinte:',
     doneTitle: 'Sua inscrição está confirmada.',
     doneBody: 'Você receberá {list}.',
     expiredTitle: 'Este link não funciona mais.',

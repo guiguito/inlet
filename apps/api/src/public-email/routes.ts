@@ -258,13 +258,14 @@ export function publicEmailRoutes(ctx: AppContext): FastifyPluginAsync {
       const open = await openConfirmation(ctx, token);
       if (!open) return invalid(request, reply);
       const { database, contact } = open;
-      if ((await readForm(request)).get('act') === 'again') {
+      const form = await readForm(request);
+      if (form.get('act') === 'again') {
         await askAgain(ctx, open, token);
         return confirmationPage(request, reply, open, open.state === 'expired' ? 'asked' : open.state);
       }
       const { language, words } = wordsFor(contact.language ?? open.confirmation.language ?? database.defaultLanguage);
       const wording = fillWords(words.confirmationPage.body, { list: views.namesOf(await listsConfirmed(ctx.db, open, false), database, language) });
-      return confirmationPage(request, reply, open, await confirm(ctx, open, token, { wording, language, pageAddress: emailPublicUrl(ctx, database, '/e/c') }));
+      return confirmationPage(request, reply, open, await confirm(ctx, open, token, { wording, language, pageAddress: emailPublicUrl(ctx, database, '/e/c'), tracking: form.get('tracking') === '1' }));
     });
 
     // --- The message as a page (EM-466, EM-469) --------------------------------------------

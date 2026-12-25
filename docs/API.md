@@ -3318,7 +3318,7 @@ POST   /n/{slug}/subscribe   a plain HTML form, from any site: email, first_name
 ```
 
 They are `404` when there is no such newsletter, its subscribe page is off or its list is private. A former slug redirects with `302`, and a form posted to it is taken. An address that is not one is `400`, with the form
-as it was filled. `POST` is `429` with `Retry-After` past `INLET_LIMIT_EMAIL_SUBSCRIBE_PER_ADDRESS_PER_MINUTE` for a client address where the proxy is named, else past 1,000 a minute for one newsletter. Whatever the address is to you, the answer is the same `200`, the same
+as it was filled. `POST` is `429` with `Retry-After` past `INLET_LIMIT_EMAIL_SUBSCRIBE_PER_ADDRESS_PER_MINUTE` for a client address where the proxy is named, else past 1,000 a minute for one newsletter. It is `503` with `Retry-After`, and the form as it was filled, while more forms wait than the server takes at once. Whatever the address is to you, the answer is the same `200`, the same
 page and the same delay. The messages it causes are of the kinds `confirmation` and `already_subscribed`, the second on the service stream.
 
 A token that Inlet did not write is `404`, and `429` past `INLET_LIMIT_EMAIL_FAILURES_PER_MINUTE` a minute from one address. A

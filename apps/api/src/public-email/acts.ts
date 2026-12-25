@@ -327,7 +327,7 @@ async function heldConfirmation(tx: Db, { contact, database }: OpenConfirmation,
 }
 
 /** EM-035, EM-036: once, for the list and those the page named. What follows is the person's, whoever had asked (EM-153). */
-export const confirm = (ctx: AppContext, open: OpenConfirmation, secret: string, shown: { wording: string; language: string; pageAddress: string }): Promise<OpenConfirmation['state']> =>
+export const confirm = (ctx: AppContext, open: OpenConfirmation, secret: string, shown: { wording: string; language: string; pageAddress: string; /** Its box for individual tracking, where it had one, was ticked. */ tracking: boolean }): Promise<OpenConfirmation['state']> =>
   contactTransaction(ctx, async (tx) => {
     const now = await heldConfirmation(tx, open, secret);
     if (now?.state !== 'open') return now?.state ?? 'over';
@@ -340,8 +340,8 @@ export const confirm = (ctx: AppContext, open: OpenConfirmation, secret: string,
         pageAddress: confirmation.pageAddress ?? shown.pageAddress, requestedAt: confirmation.requestedAt, messageId: confirmation.messageId,
       },
     });
-    // EM-463: the page named it, and only now is it known to be theirs to give, a former refusal included (EM-032).
-    if (confirmation.trackingWording !== null) {
+    // EM-463, EM-032: their own tick, beside these words, and nothing less: a refusal ends by it alone.
+    if (shown.tracking && confirmation.trackingWording !== null) {
       const { source, placement, wordingVersion, language, pageAddress, requestedAt, messageId } = confirmation;
       await chooseTracking(tx, contact, 'granted', { source, actor: NOBODY, placement, wordingVersion, wording: confirmation.trackingWording, language, pageAddress, requestedAt, messageId });
     }

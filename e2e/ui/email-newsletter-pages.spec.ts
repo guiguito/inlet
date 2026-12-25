@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { expect, test, type APIRequestContext, type Frame, type Page } from '@playwright/test';
 import { Client } from 'pg';
-import { wordsFor } from '@inlet/shared/email';
+import { fillWords, wordsFor } from '@inlet/shared/email';
 import { confirmSecret } from '../../apps/api/src/services/email/public-tokens.js';
 import { E2E } from '../env';
 
@@ -125,11 +125,17 @@ for (const theme of ['light', 'dark'] as const) {
         const found = await (await api.post(at('/contacts/find'), { data: { address } })).json();
         expect(found.contact ?? found).toMatchObject({ firstName: 'Zoé', language, subscriptions: [{ state: 'pending' }] });
 
-        // The page of the confirmation says what else is agreed to.
+        // The page of the confirmation asks again, in a box that is empty: the first tick may have been anybody's.
         const [{ id: messageId }] = (await (await api.post(at('/messages/search'), { data: { address } })).json()).messages;
         await page.goto(`/e/c/${confirmSecret({ id: databaseId, signingSecret }, messageId)}`);
-        await expect(page.getByText(wordsFor(language).words.confirmationPage.alsoAgreed)).toBeVisible();
+        await expect(page.getByRole('checkbox')).not.toBeChecked();
         await shot('confirm');
+        // The page by a tick, the embed without one.
+        if (where === 'page') await page.getByRole('checkbox', { name: fillWords(w.trackingConsent, { sender: 'Harbour' }) }).check();
+        await page.getByRole('button', { name: wordsFor(language).words.confirmationPage.button, exact: true }).click();
+        await expect(page.getByRole('heading', { level: 1 })).toHaveText(wordsFor(language).words.confirmationPage.doneTitle);
+        const confirmed = await (await api.post(at('/contacts/find'), { data: { address } })).json();
+        expect(JSON.stringify(confirmed.contact ?? confirmed)).toContain(where === 'page' ? '"granted"' : '"unknown"');
       }
     }
     expect(await page.context().cookies()).toEqual([]);

@@ -35,7 +35,6 @@ export const it: Words = {
     title: 'Confermi la sua iscrizione',
     body: 'Prema Conferma per ricevere {list}.',
     button: 'Conferma',
-    alsoAgreed: 'Confermando, accetta anche quanto segue:',
     doneTitle: 'La sua iscrizione è confermata.',
     doneBody: 'Riceverà {list}.',
     expiredTitle: 'Questo link non funziona più.',

@@ -35,7 +35,6 @@ export const ko: Words = {
     title: '구독 확인',
     body: '{list} 수신을 시작하려면 확인을 눌러 주세요.',
     button: '확인',
-    alsoAgreed: '구독을 확인하시면 다음 내용에도 동의하시게 됩니다.',
     doneTitle: '구독이 확인되었습니다.',
     doneBody: '앞으로 {list} 이메일을 보내 드립니다.',
     expiredTitle: '이 링크는 더 이상 사용할 수 없습니다.',

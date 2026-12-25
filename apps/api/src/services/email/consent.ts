@@ -18,7 +18,7 @@ export type Proof = {
   source: EmailSource;
   /** Who made the request. Both null when the person acted: what follows is then theirs, not a key's (EM-153). */
   actor: { userId: string | null; credentialId: string | null };
-  /** EM-463: the words of the box for tracking that came ticked with a request to subscribe. A confirmation keeps them, and they are agreed to when it is given. */
+  /** EM-463: the words of the box for tracking that came ticked with a request to subscribe. A confirmation keeps them, and its page asks again beside them. */
   trackingWording?: string | null | undefined;
 } & Partial<Pick<ConsentRow, 'placement' | 'wordingVersion' | 'wording' | 'language' | 'pageAddress' | 'requestedAt' | 'reason' | 'messageId' | 'importId'>>;
 

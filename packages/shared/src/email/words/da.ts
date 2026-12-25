@@ -35,7 +35,6 @@ export const da: Words = {
     title: 'Bekræft dit abonnement',
     body: 'Tryk på Bekræft for at modtage {list}.',
     button: 'Bekræft',
-    alsoAgreed: 'Når du bekræfter, accepterer du også følgende:',
     doneTitle: 'Dit abonnement er bekræftet.',
     doneBody: 'Du vil modtage {list}.',
     expiredTitle: 'Dette link virker ikke længere.',

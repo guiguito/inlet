@@ -12,7 +12,7 @@ import { loadBrand } from '../services/email/brands.js';
 import { senderOfList } from '../services/email/content.js';
 import { newsletterAt, publicIssues } from '../services/email/issues.js';
 import { emailPublicUrl } from '../services/email/public-url.js';
-import { signUp } from '../services/email/sign-up.js';
+import { signUp, tooManySignUps } from '../services/email/sign-up.js';
 import { frameHeaders } from '../services/hosted-forms.js';
 import { NOBODY } from './acts.js';
 import * as pages from './newsletter-views.js';
@@ -30,8 +30,6 @@ import * as views from './views.js';
 const BODY_LIMIT = 16 * 1024;
 /** EM-461. */
 const LATEST = 6;
-/** What is done for one address and not for another takes some tens of milliseconds, and is over long before. */
-const BEAT_MS = 400;
 /** The number of readers of a list of a million is not counted for each visitor. */
 const COUNTED_FOR_MS = 60_000;
 
@@ -41,12 +39,13 @@ const one = (value: unknown): string => (typeof value === 'string' ? value : '')
 /** EM-463: whoever ticked the box of a page opened before its words were changed has not read the new ones. */
 const keyOf = (wording: string): string => sha256(wording).slice(0, 16);
 
-/** Answers with the work, once a whole number of beats has passed. */
-async function onTheBeat(work: Promise<void> | null): Promise<void> {
-  const began = performance.now();
-  await work;
-  await new Promise((resolve) => setTimeout(resolve, BEAT_MS - ((performance.now() - began) % BEAT_MS)));
-}
+/** A name goes in messages: one that is a web address is somebody's advertisement, sent through this form to people they choose. */
+const IS_ADDRESS = /:\/\/|www\./i;
+const HAS_HOST = /[\w-]\.[a-z]{2,}(?:[/\s]|$)/;
+const nameIn = (typed: string): string | null => (IS_ADDRESS.test(typed) || HAS_HOST.test(typed) ? null : (contactNameSchema.safeParse(typed).data ?? null));
+
+/** Nothing is in this page, so any site may frame it. */
+const ANYWHERE = { 'content-security-policy': 'frame-ancestors *' };
 
 export function newsletterRoutes(ctx: AppContext): FastifyPluginAsync {
   const limits = !ctx.env.INLET_DISABLE_RATE_LIMITS;
@@ -55,20 +54,29 @@ export function newsletterRoutes(ctx: AppContext): FastifyPluginAsync {
   const filled = createAddressCeiling({ name: 'the subscribe forms of newsletters', limitPerMinute: emailPublicSubscribePerMinute, trustProxy, log: ctx.log });
   /** Where no proxy is named, nobody's address is known, and a form has one limit for all (hub 7.1). */
   const forms = new BucketedCounters(10_000, 6, 10_000);
-  const formWait = (newsletterId: string): number | null => {
+  const formWait = (address: string): number | null => {
     if (trustProxy !== false) return null;
-    const wait = forms.waitMs(newsletterId, 1, PLATFORM_CEILING, Date.now());
+    const [slug, now] = [address.slice(0, 64), Date.now()];
+    const wait = forms.waitMs(slug, 1, PLATFORM_CEILING, now);
     if (wait > 0) return Math.ceil(wait / 1000);
-    forms.add(newsletterId, 1, Date.now());
+    forms.add(slug, 1, now);
     return null;
   };
+  /** Before anything is read of the newsletter. */
+  const tooMany = (request: SlugRequest, reply: FastifyReply, wait: number, framed: boolean) => {
+    const plain = plainLook(request);
+    const look = one(request.query.language) ? { ...plain, ...wordsFor(one(request.query.language)) } : plain;
+    return send(reply.header('retry-after', String(wait)), { ...views.tooMany(look, wait), ...(framed ? { frame: ANYWHERE } : {}) });
+  };
 
-  const counts = new Lru<string, { at: number; readers: number }>(1_000);
-  async function readersOf(listId: string): Promise<number> {
+  const counts = new Lru<string, { at: number; readers: Promise<number> }>(1_000);
+  /** The promise is kept, so that a thousand visitors at once count once. */
+  function readersOf(listId: string): Promise<number> {
     const known = counts.get(listId);
     if (known && performance.now() - known.at < COUNTED_FOR_MS) return known.readers;
-    const readers = await ctx.db.$count(emailSubscriptions, and(eq(emailSubscriptions.listId, listId), eq(emailSubscriptions.state, 'subscribed')));
+    const readers = ctx.db.$count(emailSubscriptions, and(eq(emailSubscriptions.listId, listId), eq(emailSubscriptions.state, 'subscribed'))).then(Number);
     counts.set(listId, { at: performance.now(), readers });
+    readers.catch(() => counts.delete(listId));
     return readers;
   }
 
@@ -95,7 +103,7 @@ export function newsletterRoutes(ctx: AppContext): FastifyPluginAsync {
 
   async function show(request: SlugRequest, reply: FastifyReply, embed: boolean) {
     const wait = limits ? opened.check(request.ip) : null;
-    if (wait !== null) return send(reply.header('retry-after', String(wait)), views.tooMany(plainLook(request), wait));
+    if (wait !== null) return tooMany(request, reply, wait, embed);
     const found = await open(request);
     if (!found) return missing(request, reply);
     const { shown, moved } = found;
@@ -112,21 +120,23 @@ export function newsletterRoutes(ctx: AppContext): FastifyPluginAsync {
   }
 
   async function subscribe(request: SlugRequest, reply: FastifyReply) {
+    const placement: SignUpPlacement = SIGN_UP_PLACEMENTS.find((known) => known === request.query.from) ?? 'form';
+    const wait = limits ? (filled.check(request.ip) ?? formWait(request.params.slug)) : null;
+    if (wait !== null) return tooMany(request, reply, wait, placement === 'embed');
     const found = await open(request);
-    const wait = limits ? (filled.check(request.ip) ?? (found && formWait(found.shown.newsletter.id))) : null;
-    if (!found) return wait === null ? missing(request, reply) : send(reply.header('retry-after', String(wait)), views.tooMany(plainLook(request), wait));
+    if (!found) return missing(request, reply);
     // One that was open at a former address is taken as it is: a redirect could lose what was typed (EM-460).
     const { shown } = found;
     const { look, language, database, newsletter, asks } = shown;
-    const placement: SignUpPlacement = SIGN_UP_PLACEMENTS.find((known) => known === request.query.from) ?? 'form';
     const frame = placement === 'embed' ? frameOf(shown) : undefined;
     const form = await readForm(request);
     const wording = pages.wordingOf(shown);
     const typed: pages.Typed = { email: one(form.get('email')).slice(0, 320), firstName: one(form.get('first_name')).slice(0, 200), language: one(form.get('language')), tracking: form.get('tracking') === '1' };
     const again = (status: number, problem: string) => send(reply, pages.subscribe(shown, { placement: placement === 'form' ? 'subscribe_page' : placement, trackingKey: keyOf(wording.tracking), frame, typed, problem, status }));
-    if (wait !== null) {
-      reply.header('retry-after', String(wait));
-      return again(429, `${look.words.errors.tooManyTitle} ${views.waiting(look, wait)}`);
+    // Whatever was typed, so before it is looked at.
+    if (tooManySignUps()) {
+      reply.header('retry-after', '60');
+      return again(503, `${look.words.errors.tooManyTitle} ${views.waiting(look, 60)}`);
     }
     const address = normalizeAddress(typed.email);
     if (!address) return again(400, look.words.subscribePage.invalidAddress);
@@ -135,15 +145,14 @@ export function newsletterRoutes(ctx: AppContext): FastifyPluginAsync {
     const inletShowed = placement !== 'form';
     const agreed = asks.trackingConsent && typed.tracking && inletShowed && form.get('tracking_words') === keyOf(wording.tracking);
     const chosen = newsletter.languages.length > 1 ? (asks.language && newsletter.languages.includes(typed.language) ? typed.language : language) : null;
-    const firstName = asks.firstName ? contactNameSchema.safeParse(typed.firstName) : null;
     const byProgram = one(form.get('homepage')) !== '';
-    await onTheBeat(byProgram ? null : signUp(ctx, database, newsletter, {
-      address, language: chosen, firstName: firstName?.data ?? null, trackingWording: agreed ? wording.tracking : null,
+    await signUp(ctx, database, newsletter, byProgram ? null : {
+      address, language: chosen, firstName: asks.firstName ? nameIn(typed.firstName) : null, trackingWording: agreed ? wording.tracking : null,
       proof: {
         source: 'public_page', actor: NOBODY, placement, language,
         ...(inletShowed ? { wording: wording.subscription, wordingVersion: `newsletter-${newsletter.revision}`, pageAddress: emailPublicUrl(ctx, database, `/n/${newsletter.slug}${frame ? '/embed' : ''}`) } : {}),
       },
-    }));
+    });
     return send(reply, pages.subscribed(shown, frame));
   }
 

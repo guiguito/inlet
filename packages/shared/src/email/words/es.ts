@@ -35,7 +35,6 @@ export const es: Words = {
     title: 'Confirme su suscripción',
     body: 'Pulse Confirmar para recibir {list}.',
     button: 'Confirmar',
-    alsoAgreed: 'Al confirmar, también acepta lo siguiente:',
     doneTitle: 'Su suscripción está confirmada.',
     doneBody: 'Recibirá {list}.',
     expiredTitle: 'Este enlace ya no funciona.',

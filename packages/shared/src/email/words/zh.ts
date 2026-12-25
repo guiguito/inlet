@@ -35,7 +35,6 @@ export const zh: Words = {
     title: '确认订阅',
     body: '点击“确认”即可接收{list}。',
     button: '确认',
-    alsoAgreed: '确认订阅即表示您也同意以下内容：',
     doneTitle: '您的订阅已确认。',
     doneBody: '您将收到{list}。',
     expiredTitle: '此链接已失效。',

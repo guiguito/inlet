@@ -35,7 +35,6 @@ export const tr: Words = {
     title: 'Aboneliğinizi onaylayın',
     body: '{list} e-postalarını almak için Onayla düğmesine basın.',
     button: 'Onayla',
-    alsoAgreed: 'Onayladığınızda şunu da kabul etmiş olursunuz:',
     doneTitle: 'Aboneliğiniz onaylandı.',
     doneBody: '{list} e-postalarını alacaksınız.',
     expiredTitle: 'Bu bağlantı artık çalışmıyor.',

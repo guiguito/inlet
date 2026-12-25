@@ -75,8 +75,6 @@ export interface Words {
     /** `{list}`, which may name several. */
     body: string;
     button: string;
-    /** Before the words of the box for tracking that was ticked with the request (EM-463). */
-    alsoAgreed: string;
     doneTitle: string;
     /** `{list}`. */
     doneBody: string;

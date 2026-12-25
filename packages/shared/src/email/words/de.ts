@@ -35,7 +35,6 @@ export const de: Words = {
     title: 'Bestätigen Sie Ihr Abonnement',
     body: 'Klicken Sie auf „Bestätigen“, um {list} zu erhalten.',
     button: 'Bestätigen',
-    alsoAgreed: 'Mit der Bestätigung stimmen Sie auch Folgendem zu:',
     doneTitle: 'Ihr Abonnement ist bestätigt.',
     doneBody: 'Sie erhalten künftig {list}.',
     expiredTitle: 'Dieser Link funktioniert nicht mehr.',

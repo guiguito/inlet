@@ -18,8 +18,7 @@ import { addressHash, optOutsOf } from './suppressions.js';
 /**
  * What a subscribe form asks for (EM-462): whoever has the address, in one transaction, and never told to whoever filled the form.
  *
- * A form proves nothing of who filled it. So it writes a name and a language on a contact that it creates and on no other, never turns a refusal of tracking
- * into an agreement, and what it does to somebody who is subscribed is to tell them.
+ * A form proves nothing of who filled it. So it writes a name, a language and an agreement to tracking on a contact that it creates and on no other, and what it does to somebody who is subscribed is to tell them. Nor does it hold up anybody else: a few are written at a time, and none waits long.
  */
 
 export type SignUp = {
@@ -32,21 +31,54 @@ export type SignUp = {
   proof: Proof;
 };
 
-/** A list or an email database deleted meanwhile, whoever asks. */
-const GONE: readonly string[] = ['not_found', 'email_database_not_found'];
+/** Of the ten connections of the process, those that forms may hold, and how many forms may wait for one. A form takes some milliseconds, so forty are no wait to speak of. */
+const [AT_ONCE, WAITING_MOST] = [3, 40];
+/** For one lock: shorter than a beat, so that an address somebody is writing at this moment is not told by the time either. */
+const LOCK_TIMEOUT = '300ms';
+const BEAT_MS = 400;
 
-export async function signUp(ctx: AppContext, database: EmailDatabaseRow, newsletter: EmailNewsletterRow, asked: SignUp): Promise<void> {
+let running = 0;
+const waiting: (() => void)[] = [];
+/** To be asked before anything else is done for a form: whoever comes now is told to try again, whatever the address. */
+export const tooManySignUps = (): boolean => running >= AT_ONCE && waiting.length >= WAITING_MOST;
+
+/** A place, before a connection is taken: at once, or when one is given back, in the order they came. */
+async function place(): Promise<() => void> {
+  if (running < AT_ONCE) running += 1;
+  else await new Promise<void>((resolve) => void waiting.push(resolve));
+  return () => {
+    const next = waiting.shift();
+    if (next) next();
+    else running -= 1;
+  };
+}
+
+/** What is missing until a whole number of beats, at least one. */
+const untilBeat = (ms: number): number => BEAT_MS - (ms % BEAT_MS);
+
+/**
+ * Settles on a beat, whatever was done, and never fails: an answer that did would say something of the address. The wait for a place and the work are rounded
+ * up each by itself, or what the one leaves of a beat would show in the other. `asked` null: a program filled the form, and nothing is done for as long.
+ */
+export async function signUp(ctx: AppContext, database: EmailDatabaseRow, newsletter: EmailNewsletterRow, asked: SignUp | null): Promise<void> {
+  const came = performance.now();
+  const queued = running >= AT_ONCE;
+  const leave = await place();
+  const began = performance.now();
   try {
-    await contactTransaction(ctx, (tx) => write(tx, ctx, database, newsletter, asked));
+    if (asked) await contactTransaction(ctx, (tx) => write(tx, ctx, database, newsletter, asked));
   } catch (error) {
-    if (!(error instanceof ApiError) || GONE.includes(error.code)) throw error;
-    // An answer that said so would say something of the address. A suppressed one receives nothing, and that is no fault; anything else is for the operator to read.
-    if (error.code !== 'recipient_suppressed') ctx.log.error({ code: error.code, databaseId: database.id, newsletterId: newsletter.id }, 'somebody could not be subscribed by the page of a newsletter');
+    // A suppressed address receives nothing, and that is no fault. Anything else is for the operator to read: a database that does not answer at all has failed the page before.
+    if (!(error instanceof ApiError && error.code === 'recipient_suppressed')) ctx.log.error({ err: error, databaseId: database.id, newsletterId: newsletter.id }, 'somebody could not be subscribed by the page of a newsletter');
+  } finally {
+    leave();
+    await new Promise((resolve) => setTimeout(resolve, untilBeat(performance.now() - began) + (queued ? untilBeat(began - came) : 0)));
   }
 }
 
 async function write(tx: Db, ctx: AppContext, database: EmailDatabaseRow, newsletter: EmailNewsletterRow, { address, firstName, language, trackingWording, proof }: SignUp): Promise<void> {
   const { listId } = newsletter;
+  await tx.execute(sql.raw(`set local lock_timeout = '${LOCK_TIMEOUT}'`));
   await lockEmailDatabase(tx, database.id);
   await lockAddress(tx, addressHash(database, address));
   const find = async () => (await tx.select().from(emailContacts).where(and(eq(emailContacts.emailDatabaseId, database.id), eq(emailContacts.addressNormalized, address.key))).for('update'))[0];
@@ -56,10 +88,8 @@ async function write(tx: Db, ctx: AppContext, database: EmailDatabaseRow, newsle
     if (on?.state === 'subscribed') return tellSubscribed(ctx, tx, database, newsletter, known, proof);
   }
   const { subscriptions } = await writeContact(tx, ctx, database, { address: address.address, ...(known ? {} : { firstName, language }), subscriptions: [{ list: listId, state: 'subscribed', askAgain: true }] }, { proof: { ...proof, trackingWording }, many: false });
-  // Where a confirmation is asked, it is agreed to with it.
-  if (trackingWording === null || subscriptions[0]?.state !== 'subscribed') return;
-  const contact = (await find())!;
-  if (contact.trackingChoice !== 'refused') await chooseTracking(tx, contact, 'granted', { ...proof, wording: trackingWording });
+  // Where a confirmation is asked, its page asks for this again. Where none is, only of a contact that this form creates: another's may be anybody's.
+  if (trackingWording !== null && !known && subscriptions[0]?.state === 'subscribed') await chooseTracking(tx, (await find())!, 'granted', { ...proof, wording: trackingWording });
 }
 
 /** EM-462: a service message, once a day for an address and a list, with a link to the preferences. */

@@ -126,12 +126,11 @@ ${lists.length === 0 ? null : html`<fieldset><legend>${p.listsTitle}</legend><di
 
 // --- Confirming -----------------------------------------------------------------------------
 
+/** `asked`: the words of the box for tracking that came ticked with the request (EM-463). Here is a box of its own, empty, since whoever ticked the first may have been anybody. */
 export const confirming = (look: Look, state: 'open' | 'expired' | 'confirmed' | 'over' | 'asked', list: string, preferences: string | null, asked: { trackingWording: string | null; language: string | null } = { trackingWording: null, language: null }): Page => {
   const { confirmationPage: c, preferencesPage: p, unsubscribePage: u } = look.words;
   if (state === 'open') return page(look, c.title, html`<p>${say(c.body, { list })}</p>
-${asked.trackingWording === null ? null : html`<p>${c.alsoAgreed}</p>
-<p class="text"${spokenIn(look, asked.language ?? look.language)}>${asked.trackingWording}</p>`}
-${button('confirm', c.button)}`);
+${button('confirm', c.button, asked.trackingWording === null ? {} : { more: html`<label class="choice"><input type="checkbox" name="tracking" value="1"><span class="text"${spokenIn(look, asked.language ?? look.language)}>${asked.trackingWording}</span></label>` })}`);
   if (state === 'confirmed') return page(look, c.doneTitle, html`<p>${say(c.doneBody, { list })}</p>
 ${preferences ? html`<p class="end"><a href="${preferences}">${u.managePreferences}</a></p>` : null}`);
   if (state === 'asked') return page(look, c.title, html`<p class="status" role="status">${p.checkInbox}</p>`);

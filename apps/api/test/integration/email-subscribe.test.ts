@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { createHash } from 'node:crypto';
 import { and, eq, sql } from 'drizzle-orm';
 import { WORDS_LANGUAGES, wordsFor } from '@inlet/shared/email';
+import { createDb } from '../../src/db/index.js';
 import { emailConfirmations, emailConsentRecords, emailContacts, emailMessages, emailSubscriptions } from '../../src/db/schema.js';
 import { forgetReach } from '../../src/services/email/key-ceilings.js';
 import { forgetSendRates } from '../../src/services/email/messages.js';
@@ -54,11 +55,14 @@ describe('the subscribe page of a newsletter', () => {
   const on = (address: string, more: Json = {}) => c.ok('POST', '/contacts', { address, subscriptions: [{ list: n.listId, consent: 'At the counter' }], ...more });
   const leaves = (address: string) => c.ok('POST', '/contacts', { address, subscriptions: [{ list: n.listId, state: 'unsubscribed' }] });
   const suppress = (address: string) => c.ok('POST', '/suppressions', { address });
-  const confirm = async (address: string) => {
-    const link = /https:\/\/[^\s"]+(\/e\/c\/[\w-]+)/.exec(to(address).at(-1)!.text)![1]!;
-    const shown = await visit(h.app, link);
-    return { shown: shown.body, answer: await press(h.app, link, { act: 'confirm' }) };
+  const confirmLink = (address: string) => /https:\/\/[^\s"]+(\/e\/c\/[\w-]+)/.exec(to(address).at(-1)!.text)![1]!;
+  /** As a browser does it: the form of the page, untouched but for `changes`. */
+  const confirm = async (address: string, changes: Record<string, string> = {}) => {
+    const link = confirmLink(address);
+    const { body: shown } = await visit(h.app, link);
+    return { shown, answer: await press(h.app, link, fill(shown, 'confirm', changes)) };
   };
+  const choice = async (address: string) => (await contact(address))!.trackingChoice;
   const ago = (days: number) => h.ctx.db.execute(sql`update email_messages set created_at = created_at - make_interval(days => ${days}), first_attempt_at = first_attempt_at - make_interval(days => ${days})`);
 
   it('answers the same to a new, a subscribed, a suppressed and a refused address, in the same words and status', async () => {
@@ -174,10 +178,11 @@ describe('the subscribe page of a newsletter', () => {
     // Nobody has proved that the address is theirs yet.
     expect((await contact('yes@example.com'))!.trackingChoice).not.toBe('granted');
     await deliver(h.ctx);
-    const { shown } = await confirm('yes@example.com');
-    expect(shown).toContain('By confirming, you also agree to this:');
-    expect(shown).toContain('what I &lt;open&gt;.');
-    expect((await confirm('no@example.com')).shown).not.toContain('By confirming, you also agree');
+    // Asked again there, beside the same words, and empty again: whoever ticked it may have been anybody.
+    const { shown } = await confirm('yes@example.com', { tracking: '1' });
+    expect(shown).toMatch(/<form method="post"[^>]*><input[^>]*value="confirm"><label class="choice"><input type="checkbox" name="tracking" value="1"><span class="text">Harbour may count\nwhat I &lt;open&gt;\.<\/span><\/label><button/);
+    // Nobody is asked who did not tick it, nor agrees by saying so.
+    expect((await confirm('no@example.com', { tracking: '1' })).shown).not.toContain('name="tracking"');
     expect([(await contact('yes@example.com'))!.trackingChoice, (await contact('no@example.com'))!.trackingChoice]).toEqual(['granted', 'unknown']);
     expect(await records('yes@example.com')).toMatchObject([
       { state: 'pending', source: 'public_page', placement: 'subscribe_page', language: 'en', pageAddress: 'https://inlet.example.com/n/harbour-notes', wording: 'You will receive Harbour Notes. You can unsubscribe at any time.', wordingVersion: `newsletter-${n.revision}`, actorUserId: null, actorCredentialId: null },
@@ -190,12 +195,105 @@ describe('the subscribe page of a newsletter', () => {
     await send('single@example.com', { tracking: '1' });
     expect((await records('single@example.com')).map(({ state }) => state)).toEqual(['subscribed', 'granted']);
     await c.ok('POST', '/contacts', { address: 'refused@example.com', tracking: { choice: 'refused' } });
-    await send('refused@example.com', { tracking: '1' });
-    expect([(await contact('refused@example.com'))!.trackingChoice, await stateOf('refused@example.com')]).toEqual(['refused', 'subscribed']);
+    await c.ok('POST', '/contacts', { address: 'known@example.com' });
+    for (const address of ['refused@example.com', 'known@example.com']) await send(address, { tracking: '1' });
+    expect([await choice('refused@example.com'), await stateOf('refused@example.com')]).toEqual(['refused', 'subscribed']);
+    // Nor agrees for a contact who was there before: the form does not prove that it is theirs.
+    expect([await choice('known@example.com'), await stateOf('known@example.com')]).toEqual(['unknown', 'subscribed']);
+    expect((await records('known@example.com')).map(({ state }) => state)).toEqual(['subscribed']);
     // Nor does a stranger decide for somebody who is subscribed.
     await on('on@example.com');
     await send('on@example.com', { tracking: '1' });
     expect((await contact('on@example.com'))!.trackingChoice).toBe('unknown');
+  });
+
+  it('a stranger’s tick grants nothing: only the box of the confirmation does, a refusal made since included', async () => {
+    await change({ asks: { trackingConsent: true } });
+    const people = ['unknown.no', 'unknown.yes', 'refused.no', 'refused.yes', 'later.no', 'later.yes'].map((one) => `${one}@example.com`);
+    for (const address of people) {
+      await c.ok('POST', '/contacts', { address, ...(address.startsWith('refused') ? { tracking: { choice: 'refused' } } : {}) });
+      await send(address, { tracking: '1' });
+      if (address.startsWith('later')) await c.ok('POST', '/contacts', { address, tracking: { choice: 'refused' } });
+    }
+    await deliver(h.ctx);
+    for (const address of people) {
+      expect((await confirm(address, address.includes('yes') ? { tracking: '1' } : {})).answer.statusCode).toBe(200);
+      expect(await stateOf(address)).toBe('subscribed');
+    }
+    expect(await Promise.all(people.map(choice))).toEqual(['unknown', 'granted', 'refused', 'granted', 'refused', 'granted']);
+    // A press of an old button, or by a program, is no tick.
+    await send('bare@example.com', { tracking: '1' });
+    await deliver(h.ctx);
+    await press(h.app, confirmLink('bare@example.com'), {});
+    expect([await stateOf('bare@example.com'), await choice('bare@example.com')]).toEqual(['subscribed', 'unknown']);
+  });
+
+  it('forms that wait for one contact hold up nobody else, and answer as any other', async () => {
+    await on('held@example.com');
+    const same = await send('other@example.com');
+    const outside = createDb(h.ctx.env.INLET_DATABASE_URL);
+    let letGo!: () => void;
+    const until = new Promise<void>((resolve) => { letGo = resolve; });
+    // Whatever hangs, the tests after this one do not.
+    const safety = setTimeout(() => letGo(), 8_000);
+    let held!: () => void;
+    const isHeld = new Promise<void>((resolve) => { held = resolve; });
+    const holding = outside.db.transaction(async (tx) => {
+      await tx.execute(sql`select 1 from email_contacts where address_normalized = 'held@example.com' for update`);
+      held();
+      await until;
+    });
+    try {
+      await isHeld;
+      const began = performance.now();
+      const forms = Array.from({ length: 12 }, () => press(h.app, `${ACT}?from=subscribe_page&language=en`, { email: 'held@example.com' }));
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      const opened = performance.now();
+      expect((await page('/e/u/not-a-link')).statusCode).toBe(404);
+      for (let i = 0; i < 5; i += 1) expect((await page()).statusCode).toBe(200);
+      expect(performance.now() - opened).toBeLessThan(400);
+      for (const answer of await Promise.all(forms)) expect([answer.statusCode, answer.body]).toEqual([same.statusCode, same.body]);
+      // Though nobody let go of it.
+      expect(performance.now() - began).toBeLessThan(5_000);
+
+      // More than may wait are told to try again, whoever they are, and what they typed stays.
+      const crowd = Array.from({ length: 100 }, () => press(h.app, ACT, { email: 'held@example.com' }));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const over = await Promise.all(['held@example.com', 'new@example.com'].map((email) => press(h.app, ACT, { email, first_name: 'Ada' })));
+      for (const [i, answer] of over.entries()) {
+        expect([answer.statusCode, answer.headers['retry-after']]).toEqual([503, '60']);
+        expect(answer.body).toContain('Wait a minute, then try again.');
+        expect(answer.body.replace('new@', 'held@')).toBe(over[0]!.body);
+        expect(fill(answer.body, 'subscribe')).toMatchObject({ email: i === 0 ? 'held@example.com' : 'new@example.com', first_name: 'Ada' });
+      }
+      expect(await contact('new@example.com')).toBeUndefined();
+      expect(new Set((await Promise.all(crowd)).map(({ statusCode }) => statusCode))).toEqual(new Set([200, 503]));
+    } finally {
+      clearTimeout(safety);
+      letGo();
+      await holding;
+      await outside.pool.end();
+    }
+    // And the places are free again.
+    expect((await send('after@example.com')).statusCode).toBe(200);
+    expect(await stateOf('after@example.com')).toBe('pending');
+  });
+
+  it('a failure of any kind waits for the beat, and tells no address from another', async () => {
+    const same = await send('one@example.com');
+    const begin = vi.spyOn(h.ctx.db, 'transaction').mockRejectedValue(new Error('the connection was lost'));
+    const began = performance.now();
+    const answer = await press(h.app, `${ACT}?from=subscribe_page&language=en`, { email: 'two@example.com' }).finally(() => begin.mockRestore());
+    expect(performance.now() - began).toBeGreaterThan(390);
+    expect([answer.statusCode, answer.body]).toEqual([same.statusCode, same.body]);
+  });
+
+  it('a first name that is a web address is not kept', async () => {
+    const names = { 'https://spam.example/win': null, 'Win at WWW.spam.example': null, 'spam.com': null, 'Go to spam.example/x now': null, 'St.John': 'St.John', 'J. R.': 'J. R.', 'Zoé': 'Zoé' };
+    for (const [i, [name, kept]] of Object.entries(names).entries()) {
+      await send(`n${i}@example.com`, { first_name: name });
+      expect((await contact(`n${i}@example.com`))!.firstName, name).toBe(kept);
+    }
   });
 
   it('words changed since the page was opened are not agreed to', async () => {
@@ -462,14 +560,17 @@ describe('how often it may be asked', () => {
   };
   afterAll(() => void vi.restoreAllMocks());
 
-  it('behind a proxy that is named, so many times a minute for each client address, and what was typed stays', async () => {
+  it('behind a proxy that is named, so many times a minute for each client address', async () => {
     const h = await start({ INLET_TRUSTED_PROXIES: 'true' });
     const from = (ip: string, email: string) => press(h.app, `${ACT}?from=subscribe_page`, { email, first_name: 'Ada' }, { 'x-forwarded-for': ip });
     for (let i = 0; i < 3; i += 1) expect((await from('203.0.113.1', `p${i}@example.com`)).statusCode).toBe(200);
     const over = await from('203.0.113.1', 'p3@example.com');
     expect([over.statusCode, Number(over.headers['retry-after'])]).toEqual([429, expect.any(Number)]);
     expect(over.body).toContain('Too many requests.');
-    expect(fill(over.body, 'subscribe')).toMatchObject({ email: 'p3@example.com', first_name: 'Ada' });
+    // Refused before anything is read, a newsletter that is not there included, and shown in a frame too.
+    expect((await press(h.app, '/n/no-such-letter/subscribe', { email: 'x@example.com' }, { 'x-forwarded-for': '203.0.113.1' })).statusCode).toBe(429);
+    const framed = await press(h.app, `${ACT}?from=embed&language=fr`, { email: 'x@example.com' }, { 'x-forwarded-for': '203.0.113.1' });
+    expect([framed.statusCode, framed.headers['content-language'], framed.headers['x-frame-options'], String(framed.headers['content-security-policy']).endsWith('frame-ancestors *')]).toEqual([429, 'fr', undefined, true]);
     expect((await from('203.0.113.2', 'p4@example.com')).statusCode).toBe(200);
     const opened = [];
     for (let i = 0; i < 6; i += 1) opened.push((await visit(h.app, PAGE, { 'x-forwarded-for': '203.0.113.9' })).statusCode);

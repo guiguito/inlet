@@ -35,7 +35,6 @@ export const nl: Words = {
     title: 'Bevestig uw aanmelding',
     body: 'Druk op Bevestigen om {list} te ontvangen.',
     button: 'Bevestigen',
-    alsoAgreed: 'Door te bevestigen gaat u ook akkoord met het volgende:',
     doneTitle: 'Uw aanmelding is bevestigd.',
     doneBody: 'U ontvangt voortaan {list}.',
     expiredTitle: 'Deze link werkt niet meer.',

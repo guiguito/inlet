@@ -35,7 +35,6 @@ export const sv: Words = {
     title: 'Bekräfta din prenumeration',
     body: 'Tryck på Bekräfta för att få {list}.',
     button: 'Bekräfta',
-    alsoAgreed: 'När du bekräftar godkänner du också följande:',
     doneTitle: 'Din prenumeration är bekräftad.',
     doneBody: 'Du kommer att få {list}.',
     expiredTitle: 'Den här länken fungerar inte längre.',

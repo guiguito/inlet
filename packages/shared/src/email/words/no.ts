@@ -35,7 +35,6 @@ export const no: Words = {
     title: 'Bekreft abonnementet ditt',
     body: 'Trykk på Bekreft for å motta {list}.',
     button: 'Bekreft',
-    alsoAgreed: 'Når du bekrefter, godtar du også dette:',
     doneTitle: 'Abonnementet ditt er bekreftet.',
     doneBody: 'Du kommer til å motta {list}.',
     expiredTitle: 'Denne lenken virker ikke lenger.',

@@ -35,7 +35,6 @@ export const en: Words = {
     title: 'Confirm your subscription',
     body: 'Press Confirm to receive {list}.',
     button: 'Confirm',
-    alsoAgreed: 'By confirming, you also agree to this:',
     doneTitle: 'Your subscription is confirmed.',
     doneBody: 'You will receive {list}.',
     expiredTitle: 'This link no longer works.',

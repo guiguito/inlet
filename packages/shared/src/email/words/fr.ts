@@ -35,7 +35,6 @@ export const fr: Words = {
     title: 'Confirmez votre abonnement',
     body: 'Appuyez sur Confirmer pour recevoir {list}.',
     button: 'Confirmer',
-    alsoAgreed: 'En confirmant, vous acceptez aussi ceci\u00a0:',
     doneTitle: 'Votre abonnement est confirmé.',
     doneBody: 'Vous recevrez {list}.',
     expiredTitle: 'Ce lien ne fonctionne plus.',

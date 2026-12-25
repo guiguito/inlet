@@ -35,7 +35,6 @@ export const pl: Words = {
     title: 'Potwierdzenie subskrypcji',
     body: 'Prosimy nacisnąć „Potwierdź”, aby otrzymywać: {list}.',
     button: 'Potwierdź',
-    alsoAgreed: 'Potwierdzenie oznacza również zgodę na poniższe:',
     doneTitle: 'Subskrypcja jest potwierdzona.',
     doneBody: 'Będą Państwo otrzymywać: {list}.',
     expiredTitle: 'Ten link już nie działa.',

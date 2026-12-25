@@ -35,7 +35,6 @@ export const ar: Words = {
     title: 'تأكيد الاشتراك',
     body: 'يُرجى الضغط على «تأكيد» لتلقي {list}.',
     button: 'تأكيد',
-    alsoAgreed: 'عند التأكيد، فإنك توافق أيضًا على ما يلي:',
     doneTitle: 'تم تأكيد اشتراكك.',
     doneBody: 'ستصلك رسائل {list}.',
     expiredTitle: 'لم يعد هذا الرابط يعمل.',

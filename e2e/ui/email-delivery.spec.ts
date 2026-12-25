@@ -745,7 +745,7 @@ test('two people at once: a save sends only what one changed, and what the other
   await expect(page.getByRole('dialog')).toContainText('the text and values of messages older than 10 days');
   await page.getByRole('dialog').getByRole('button', { name: 'Shorten and delete' }).click();
   await expect(page.getByText('Retention saved.')).toBeVisible();
-  expect((await s.api('')).retention).toEqual({ messageMonths: 13, contentDays: 10, eventDays: 60 });
+  expect((await s.api('')).retention).toEqual({ messageMonths: 13, contentDays: 10, eventDays: 60, customEventMonths: 13 });
   await expect(page.getByLabel('Events, in days')).toHaveValue('60');
   await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Renamed by a colleague');
   // Nothing of this person's is unsaved, so leaving asks nothing.

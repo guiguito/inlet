@@ -35,7 +35,6 @@ export const fi: Words = {
     title: 'Vahvista tilauksesi',
     body: 'Paina Vahvista, niin saat listan {list} viestit.',
     button: 'Vahvista',
-    alsoAgreed: 'Vahvistamalla hyväksyt myös seuraavan:',
     doneTitle: 'Tilauksesi on vahvistettu.',
     doneBody: 'Saat jatkossa listan {list} viestit.',
     expiredTitle: 'Tämä linkki ei enää toimi.',

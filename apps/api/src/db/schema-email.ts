@@ -545,7 +545,7 @@ export const emailConfirmations = pgTable(
     wording: text('wording'),
     language: text('language'),
     pageAddress: text('page_address'),
-    /** EM-463: the words of the box for individual tracking that was ticked with the request. Whoever confirms agrees to them. */
+    /** EM-463: the words of the box for individual tracking that was ticked with the request, to ask the person themselves beside them. */
     trackingWording: text('tracking_wording'),
     requestedAt: timestamp('requested_at', { withTimezone: true }).notNull().defaultNow(),
   },
