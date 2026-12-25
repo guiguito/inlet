@@ -748,6 +748,8 @@ curl -s "$API/export/contacts?format=csv" -H "$AUTH" -o contacts.csv
 curl -s "$API/export/suppressions?format=csv" -H "$AUTH" -o suppressions.csv
 curl -s "$API/export/messages?sending=tpl_…&format=json" -H "$AUTH" -o receipts.json     # or sending=inline
 curl -s "$API/export/templates?format=json" -H "$AUTH" -o templates.json
+curl -s "$API/export/people?sending=cmp_…" -H "$AUTH" -o people.csv                       # an issue or a campaign: everybody it was for
+curl -s "$API/export/issues?newsletter=nwl_…&format=json" -H "$AUTH" -o issues.json
 curl -s "$API/contacts/ctc_…/export" -H "$AUTH" -o ada.json
 ```
 

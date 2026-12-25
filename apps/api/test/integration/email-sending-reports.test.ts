@@ -234,6 +234,27 @@ describe('reports of issues and campaigns', () => {
     expect(((await c.ok('POST', '/export/people', { sending: id })).items as Json[]).map(({ state }) => state ?? 'null').toSorted()).toEqual(['deleted', 'held_out', 'null', 'received', 'received', 'received']);
   });
 
+  it('exports the issues of a newsletter, with what was sent or is written of each, a line for each language (EM-143)', async () => {
+    const { id: newsletterId, listId } = await c.ok('POST', '/newsletters', { name: 'Harbour Notes', senderId: c.senderId });
+    await addPeople(h.ctx, c.id, 2, { lists: [listId] });
+    const issue = async (name: string, more: Json = {}) => (await c.ok('POST', `/newsletters/${newsletterId}/issues`, { name, content: { en: edition(name, `About ${name}`), ...more } })).id as string;
+    const sent = await issue('Winter tides', { fr: edition('Marées', '=cmd()') });
+    await c.ok('POST', `/sendings/${sent}/send`, { confirmRecipientCount: 2 });
+    await c.leave();
+    const draft = await issue('Spring');
+    await c.write({ name: 'A campaign' });
+
+    const first = await c.ok('POST', '/export/issues', { newsletter: newsletterId, limit: 1 });
+    const { items, nextCursor } = await c.ok('POST', '/export/issues', { newsletter: newsletterId, limit: 1, cursor: first.nextCursor });
+    expect(nextCursor).toBeNull();
+    expect([...first.items, ...items]).toMatchObject([{ id: draft, title: 'Spring', state: 'draft', startedAt: null }, { id: sent, title: 'Winter tides', state: 'sent', slug: 'winter-tides', content: { en: { subject: 'Winter tides' }, fr: { subject: 'Marées' } }, figures: { accepted: 2 } }]);
+    const csv = (await c.ask('GET', `/export/issues?newsletter=${newsletterId}`)).body as string;
+    expect(csv.trim().split('\r\n')).toHaveLength(4);
+    expect(csv).toContain("'=cmd()");
+    expect(JSON.parse((await c.ask('GET', `/export/issues?newsletter=${newsletterId}&format=json`)).body).issues).toHaveLength(2);
+    for (const [path, status] of [['/export/issues', 400], ['/export/issues?newsletter=nwl_none', 404], [`/export/issues?newsletter=${newsletterId}&sending=${sent}`, 400], [`/export/contacts?newsletter=${newsletterId}`, 400]] as const) expect([path, (await c.ask('GET', path)).statusCode]).toEqual([path, status]);
+  });
+
   it('two sendings on one day are seen in the calendar', async () => {
     await people(2);
     const other = (await c.ok('POST', '/lists', { name: 'Other' })).id as string;

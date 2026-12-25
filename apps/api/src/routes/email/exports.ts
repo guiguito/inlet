@@ -13,8 +13,9 @@ import { databaseIdParam, errorsFor } from '../schemas.js';
 
 /** Exports (Email PRD EM-143, EM-005, 7.1). Viewer or above, as the matrix of 7.2 has every export. */
 
-const exportParam = databaseIdParam.extend({ what: z.enum(EXPORTS).describe('`contacts` with their lists and consent; `suppressions` with who left which list; `messages` of one sending; `people`, everybody an issue or a campaign was drawn for with what became of their message; `templates`; `report`, the figures of one sending or label.') });
+const exportParam = databaseIdParam.extend({ what: z.enum(EXPORTS).describe('`contacts` with their lists and consent; `suppressions` with who left which list; `messages` of one sending; `people`, everybody an issue or a campaign was drawn for with what became of their message; `templates`; `issues` of one newsletter with what is written of each; `report`, the figures of one sending or label.') });
 const sending = z.string().min(1).max(100).optional().describe('For `messages`, needed: the ID of a template, of a list for its confirmations, of an issue or a campaign, or `inline` for transactional messages without a template. For `people`, needed: of an issue or a campaign. For `report`: the same, or a label.');
+const newsletter = z.string().min(1).max(64).optional().describe('For `issues`, needed: the ID of the newsletter.');
 const kind = z.enum(REPORT_KINDS).optional().describe('For `report`, needed.');
 
 const send = (reply: FastifyReply, name: string, format: 'csv' | 'json', text: AsyncGenerator<string>) =>
@@ -33,12 +34,12 @@ export function emailExportRoutes(ctx: AppContext): FastifyPluginAsyncZod {
       {
         schema: {
           tags,
-          summary: 'Export contacts, suppressions, messages, templates or a report',
+          summary: 'Export contacts, suppressions, messages, templates, issues or a report',
           description:
-            'EM-143, EM-005. Viewer or above. A file, streamed. The CSV of `contacts` and that of `suppressions` import again as they are. A cell that a spreadsheet would run as a formula begins with an apostrophe, which an import takes away. `suppressions` holds the opt-outs too: carry it to any tool that writes to these people next. The filters are for `contacts`; a search may hold an address, so it is in the `POST` only. Never the content of a message.',
+            'EM-143, EM-005. Viewer or above. A file, streamed. The CSV of `contacts` and that of `suppressions` import again as they are. A cell that a spreadsheet would run as a formula begins with an apostrophe, which an import takes away. `suppressions` holds the opt-outs too: carry it to any tool that writes to these people next. The filters are for `contacts`; a search may hold an address, so it is in the `POST` only. Never the content of a message; `issues` and `templates` have what is written for everybody.',
           params: exportParam,
           // Strict: a filter misspelt would be none, and the file would hold everybody.
-          querystring: contactFilterSchema.omit({ search: true }).extend({ format: z.enum(['csv', 'json']).default('csv'), sending, kind, ...rangeFields, test: testInQuery }).strict(),
+          querystring: contactFilterSchema.omit({ search: true }).extend({ format: z.enum(['csv', 'json']).default('csv'), sending, newsletter, kind, ...rangeFields, test: testInQuery }).strict(),
           produces: ['text/csv', 'application/json'],
           response: errorsFor(400, 401, 403, 404, 503),
         },
@@ -61,7 +62,7 @@ export function emailExportRoutes(ctx: AppContext): FastifyPluginAsyncZod {
           summary: 'Read an export page by page',
           description: 'EM-143. Viewer or above. The items of the JSON export, with a cursor. A `POST` that changes nothing: a search and a cursor may hold an address.',
           params: exportParam,
-          body: contactFilterSchema.extend({ sending, kind, ...rangeFields, test: z.boolean().optional(), limit: z.int().min(1).max(1_000).default(100).describe('At most 20 for templates.'), cursor: z.string().max(2_000).optional().describe('The `nextCursor` of the previous page.') }).strict(),
+          body: contactFilterSchema.extend({ sending, newsletter, kind, ...rangeFields, test: z.boolean().optional(), limit: z.int().min(1).max(1_000).default(100).describe('At most 20 for templates and issues.'), cursor: z.string().max(2_000).optional().describe('The `nextCursor` of the previous page.') }).strict(),
           response: { 200: z.object({ items: z.array(z.unknown()), nextCursor: z.string().nullable() }), ...errorsFor(400, 401, 403, 404, 503) },
         },
       },

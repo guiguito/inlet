@@ -3114,7 +3114,7 @@ GET    …/imports                          ?cursor=&limit= → {imports, nextCu
 GET    …/imports/{importId}               state, records, processed, counts
 GET    …/imports/{importId}/problems      ?cursor=&limit= → {problems: [{line, refused, column, code, message}], nextCursor}
 
-GET    …/export/{what}                    contacts | suppressions | messages | templates   ?format=csv|json, filters → a file
+GET    …/export/{what}                    contacts | suppressions | messages | people | templates | issues | report   ?format=csv|json, filters → a file
 POST   …/export/{what}                    {limit?, cursor?, …filters} → {items, nextCursor}
 GET    …/contacts/{contactId}/export      all that is held of one contact, as JSON
 ```
@@ -3143,6 +3143,8 @@ the same. A count that takes more than 20 seconds is stopped with `503 query_lim
 
 **`people`** is everybody an issue or a campaign was drawn for, in the order of leaving, with what became of their message in `state`: that of the message, or `held_out`; `deleted`, for a contact who is gone; and, once the message is past its
 retention, `received`, or null for whom it had not left to. Who was refused when they were drawn is counted in the report, in `leftOut`.
+
+**`issues`** needs `newsletter`: its issues, newest first and without those deleted once sent, with their state, dates and address, what was sent, or is written while they are drafts, and in JSON their figures. The CSV has a line for each language.
 
 An export is streamed. If it fails half-way the connection breaks, so a JSON file that does not parse, or a download your
 client reports as incomplete, is not the whole.

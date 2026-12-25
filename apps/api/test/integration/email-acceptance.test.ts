@@ -261,7 +261,7 @@ describe('Release 10 acceptance', () => {
           ['---a', route, { ...sent, promotesNothing: true }, { ...more, path: () => ready('service'), before: on, as: `${state}, a service campaign` }],
         ];
       }),
-      ...([['POST', 'confirm', { hadLeft: true }], ['DELETE', 'schedule', undefined, '?hadLeft=false']] as const).map(([method, act, body, query]): Row => ['--ca', `${method} /sendings/{sendingId}/${act}`, body, { path: async () => { const made = await campaign('held'); await h.ctx.db.execute(sql`update email_sendings set held_reason = 'restored_from_backup', held_at = now() where id = ${made.sendingId}`); return made; }, before: () => h.ctx.db.execute(sql`update email_databases set key_sending = true`), ...(query ? { query } : {}), as: 'brought back by a backup' }]),
+      ...([['POST', 'confirm', { hadLeft: true }], ['DELETE', 'schedule', undefined, '?hadLeft=false']] as const).map(([method, act, body, query]): Row => ['--ca', `${method} /sendings/{sendingId}/${act}`, body, { path: async () => { const made = await campaign(); await working(); await make('PUT', `/sendings/${made.sendingId}/schedule`, { local: '2030-01-01T09:00', timezone: 'UTC', confirmRecipientCount: 1 }); await h.ctx.db.execute(sql`update email_sendings set state = 'held', held_reason = 'restored_from_backup', held_at = now() where id = ${made.sendingId}`); return made; }, before: () => h.ctx.db.execute(sql`update email_databases set key_sending = true`), ...(query ? { query } : {}), as: 'brought back by a backup' }]),
       ['-kca', 'DELETE /sendings/{sendingId}/schedule', undefined, { path: () => campaign('scheduled') }], ['-kca', 'POST /sendings/{sendingId}/pause', {}, { path: () => campaign('sending') }], ['--ca', 'POST /sendings/{sendingId}/pause', { until: '2030-01-01T09:00:00Z' }, { path: () => campaign('sending'), as: 'with an end' }],
       ['-kca', 'POST /sendings/{sendingId}/stop', undefined, { path: () => campaign('sending') }], ['-kca', 'POST /sendings/{sendingId}/follow-up', { what: 'capped' }, { path: over }], ['-kca', 'POST /sendings/{sendingId}/hold', undefined, { path: () => campaign('sending') }],
       // Newsletters and their issues. Publishing on the web sends nothing, so a key may.
@@ -900,8 +900,9 @@ describe('Release 10 acceptance', () => {
     const { messages: log } = (await attack('POST', '/messages/search', { limit: 50 })).json();
     for (const one of log) await attack('POST', `/messages/${one.id}/resend`, { mayReceiveTwice: true });
 
-    // No warm-up holds back what it caused.
+    // No warm-up holds back what it caused, nor, when this runs at night, the quiet hours that `matrix` left.
     await h.ctx.db.execute(sql`delete from email_warmups`);
+    await h.ctx.db.execute(sql`update email_databases set quiet_from = null, quiet_to = null`);
     // Everything that runs by itself, runs.
     for (let round = 0; round < 3; round += 1) {
       await runImports(h.ctx);

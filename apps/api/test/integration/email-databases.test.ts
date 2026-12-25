@@ -450,7 +450,7 @@ describe('email databases', () => {
         ['POST', `/v1/email-databases/${id}/messages/msg_1/cancel`],
         ['POST', `/v1/email-databases/${id}/messages/msg_1/resend`],
         ['GET', `/v1/email-databases/${id}/labels`],
-        ...['overview', 'reports/transactional', 'reports/transactional/tpl_1', 'reports/transactional/tpl_1/hours', 'reports/transactional/tpl_1/time-to-click', 'history/sendings', 'history/recipient-domains', 'deliverability', 'limits', 'warmups', 'warmups/wup_1'].map((path): [Method, string] => ['GET', `/v1/email-databases/${id}/${path}`]),
+        ...['overview', 'reports/transactional', 'reports/transactional/tpl_1', 'reports/transactional/tpl_1/hours', 'reports/transactional/tpl_1/time-to-click', 'history/sendings', 'history/recipient-domains', 'calendar?from=2027-03-01&to=2027-03-31', 'deliverability', 'limits', 'warmups', 'warmups/wup_1'].map((path): [Method, string] => ['GET', `/v1/email-databases/${id}/${path}`]),
         ['PATCH', `/v1/email-databases/${id}/limits`, { guard: { bouncePercent: 1 } }],
         ['POST', `/v1/email-databases/${id}/warmups`, { domainId: 'edm_1', firstVolume: 50, targetVolume: 100, days: 5 }],
         ['PATCH', `/v1/email-databases/${id}/warmups/wup_1`, { state: 'paused' }],

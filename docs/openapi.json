@@ -56979,11 +56979,11 @@
     },
     "/v1/email-databases/{databaseId}/export/{what}": {
       "get": {
-        "summary": "Export contacts, suppressions, messages, templates or a report",
+        "summary": "Export contacts, suppressions, messages, templates, issues or a report",
         "tags": [
           "Email exports"
         ],
-        "description": "EM-143, EM-005. Viewer or above. A file, streamed. The CSV of `contacts` and that of `suppressions` import again as they are. A cell that a spreadsheet would run as a formula begins with an apostrophe, which an import takes away. `suppressions` holds the opt-outs too: carry it to any tool that writes to these people next. The filters are for `contacts`; a search may hold an address, so it is in the `POST` only. Never the content of a message.",
+        "description": "EM-143, EM-005. Viewer or above. A file, streamed. The CSV of `contacts` and that of `suppressions` import again as they are. A cell that a spreadsheet would run as a formula begins with an apostrophe, which an import takes away. `suppressions` holds the opt-outs too: carry it to any tool that writes to these people next. The filters are for `contacts`; a search may hold an address, so it is in the `POST` only. Never the content of a message; `issues` and `templates` have what is written for everybody.",
         "parameters": [
           {
             "schema": {
@@ -57104,6 +57104,17 @@
           {
             "schema": {
               "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "in": "query",
+            "name": "newsletter",
+            "required": false,
+            "description": "For `issues`, needed: the ID of the newsletter."
+          },
+          {
+            "schema": {
+              "type": "string",
               "enum": [
                 "transactional",
                 "confirmation",
@@ -57188,13 +57199,14 @@
                 "messages",
                 "people",
                 "templates",
+                "issues",
                 "report"
               ]
             },
             "in": "path",
             "name": "what",
             "required": true,
-            "description": "`contacts` with their lists and consent; `suppressions` with who left which list; `messages` of one sending; `people`, everybody an issue or a campaign was drawn for with what became of their message; `templates`; `report`, the figures of one sending or label."
+            "description": "`contacts` with their lists and consent; `suppressions` with who left which list; `messages` of one sending; `people`, everybody an issue or a campaign was drawn for with what became of their message; `templates`; `issues` of one newsletter with what is written of each; `report`, the figures of one sending or label."
           }
         ],
         "responses": {
@@ -57357,6 +57369,12 @@
                     "minLength": 1,
                     "maxLength": 100
                   },
+                  "newsletter": {
+                    "description": "For `issues`, needed: the ID of the newsletter.",
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
                   "kind": {
                     "description": "For `report`, needed.",
                     "type": "string",
@@ -57398,7 +57416,7 @@
                   },
                   "limit": {
                     "default": 100,
-                    "description": "At most 20 for templates.",
+                    "description": "At most 20 for templates and issues.",
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 1000
@@ -57433,13 +57451,14 @@
                 "messages",
                 "people",
                 "templates",
+                "issues",
                 "report"
               ]
             },
             "in": "path",
             "name": "what",
             "required": true,
-            "description": "`contacts` with their lists and consent; `suppressions` with who left which list; `messages` of one sending; `people`, everybody an issue or a campaign was drawn for with what became of their message; `templates`; `report`, the figures of one sending or label."
+            "description": "`contacts` with their lists and consent; `suppressions` with who left which list; `messages` of one sending; `people`, everybody an issue or a campaign was drawn for with what became of their message; `templates`; `issues` of one newsletter with what is written of each; `report`, the figures of one sending or label."
           }
         ],
         "responses": {
