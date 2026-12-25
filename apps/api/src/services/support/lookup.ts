@@ -45,7 +45,8 @@ export async function findConversations(ctx: AppContext, principal: Principal, p
   const { rows: ofSessions } = sessionIds.length === 0 ? { rows: [] } : await ctx.db.execute<{ id: string }>(sql`
     select distinct o.id from unnest(${sql.param(sessionIds)}::text[]) s(id)
      cross join lateral (select q.id from support_participants q where q.session_ids @> array[s.id] and q.support_database_id = any(${sql.param(databaseIds)}::text[]) offset 0) o`);
-  const session = inArray(p.id, ofSessions.map(({ id }) => id));
+  // One array, and not a parameter for each: any number of participants may carry a session.
+  const session = sql`${p.id} = any(${sql.param(ofSessions.map(({ id }) => id))}::text[])`;
   // The surest, where several participants or several IDs of a kind match.
   const any = (way: SQL | undefined) => sql<boolean>`coalesce(bool_or(${way}), false)`;
   const found = ctx.db

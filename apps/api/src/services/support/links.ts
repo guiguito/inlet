@@ -109,13 +109,41 @@ const COUNT_MS = 1_000;
 /** For the whole server: however many crash pages are open while support hangs, it holds two connections, and reports have the rest. */
 const COUNTS_AT_ONCE = 2;
 let counting = 0;
+const queue: (() => void)[] = [];
+
+/** A place among the two, waited for without a connection. Whoever `over` ends leaves the queue. */
+async function takePlace(over: AbortSignal): Promise<void> {
+  over.throwIfAborted();
+  if (counting < COUNTS_AT_ONCE) {
+    counting += 1;
+    return;
+  }
+  await new Promise<void>((resolve, reject) => {
+    const enter = () => {
+      over.removeEventListener('abort', leave);
+      resolve();
+    };
+    const leave = () => {
+      queue.splice(queue.indexOf(enter), 1);
+      reject(over.reason as Error);
+    };
+    queue.push(enter);
+    over.addEventListener('abort', leave, { once: true });
+  });
+}
+/** To the next in the queue, or free. */
+function leavePlace(): void {
+  const next = queue.shift();
+  if (next) next();
+  else counting -= 1;
+}
 
 /**
  * CR-122: how many conversations are linked to a group and how many wait for it, in each support database that the principal can
  * read and that has one. Those in Filtered enter no figure (SU-063). The caller has checked that they may read the group.
  *
- * It is on the crash page, which support neither slows nor fails: it has a second for the rights, the wait for a connection and the
- * count, two count at once, and past that, or whatever goes wrong, the answer is null: "not known", and never an empty list. For
+ * It is on the crash page, which support neither slows nor fails: it has a second for the rights, the wait for its turn and for a
+ * connection, and the count. Past that, or whatever goes wrong, the answer is null: "not known", and never an empty list. For
  * who can read no support database nothing is counted.
  */
 export async function supportOf(ctx: AppContext, principal: Principal, groupId: string): Promise<GroupCounts | null> {
@@ -129,11 +157,10 @@ export async function supportOf(ctx: AppContext, principal: Principal, groupId: 
   }
 }
 
-async function countsOf(ctx: AppContext, principal: Principal, groupId: string, over: AbortSignal): Promise<GroupCounts | null> {
+async function countsOf(ctx: AppContext, principal: Principal, groupId: string, over: AbortSignal): Promise<GroupCounts> {
   const readable = await listAccessibleSupportDatabaseIds(ctx.db, principal);
   if (readable.length === 0) return [];
-  if (counting >= COUNTS_AT_ONCE) return null;
-  counting += 1;
+  await takePlace(over);
   try {
     return await ctx.db.transaction(async (tx) => {
       // The connection came too late, and nobody waits for the answer.
@@ -150,6 +177,6 @@ async function countsOf(ctx: AppContext, principal: Principal, groupId: string, 
       return rows;
     });
   } finally {
-    counting -= 1;
+    leavePlace();
   }
 }

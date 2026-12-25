@@ -99,6 +99,13 @@ describe('the conversations that carry an ID', () => {
     expect(await found({ userIds: ['lou'] })).toEqual([[into.id, ['user verified']]]);
   });
 
+  it('finds by a session that more participants carry than a query has parameters', async () => {
+    const sessionId = randomUUID();
+    const { id } = await open({ sessionId });
+    await h.ctx.db.execute(sql`insert into support_participants (id, support_database_id, conversation_id, is_requester, session_ids) select 'prt_x' || i, ${s.databaseId}, ${id}, false, array[${sessionId}::text] from generate_series(1, 70000) i`);
+    expect(await found({ sessionIds: [sessionId] })).toEqual([[id, ['session claimed']]]);
+  });
+
   it('gives the latest 20, across the support databases', async () => {
     const second = await otherDatabase('Second');
     const { id } = await open({ userId: 'zoe' });
@@ -267,6 +274,14 @@ describe('the conversations that carry an ID', () => {
         expect(queries.mock.calls.filter(([query]) => textOf(query).includes('support_crash_links'))).toEqual([]);
       } finally {
         queries.mockRestore();
+      }
+    });
+
+    it('gives each of ten pages at once its counts', async () => {
+      await link(s.databaseId, (await open()).id, true);
+      for (let round = 0; round < 10; round += 1) {
+        const pages = await Promise.all(Array.from({ length: 10 }, () => group(ben)));
+        expect(pages.map(({ support }) => support)).toEqual(Array(10).fill([{ supportDatabaseId: s.databaseId, name: 'Support', linked: 1, waiting: 1 }]));
       }
     });
 
