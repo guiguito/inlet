@@ -24,6 +24,7 @@ const listSchema = z.object({
   public: z.boolean(),
   doubleOptIn: z.boolean(),
   alsoSubscribeTo: z.array(z.string()),
+  newsletterId: z.string().nullable().describe('EM-030: the newsletter it belongs to, which gives it its name, its description and its sender, and with which alone it is deleted.'),
   counts: z.object({ subscribed: z.int(), pending: z.int(), unsubscribed: z.int() }),
   createdAt: z.date(),
   updatedAt: z.date(),
@@ -124,7 +125,7 @@ export function emailListRoutes(ctx: AppContext): FastifyPluginAsyncZod {
         schema: {
           tags: ['Email lists'],
           summary: 'Delete a list',
-          description: 'EM-037. Creator or Admin, with `confirm` set to its exact name (`400 confirmation_mismatch` otherwise). Every subscription to it goes. `409 list_in_use` while a sending depends on it.',
+          description: 'EM-037. Creator or Admin, with `confirm` set to its exact name (`400 confirmation_mismatch` otherwise). Every subscription to it goes. `409 list_in_use` while a sending depends on it, and for the list of a newsletter, which goes with it.',
           params: listIdParam,
           querystring: z.object({ confirm: z.string().max(400).describe('The exact name of the list.') }),
           response: { 200: z.object({ deleted: z.literal(true) }), ...errorsFor(400, 401, 403, 404, 409) },

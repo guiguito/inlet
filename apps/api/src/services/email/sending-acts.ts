@@ -2,7 +2,7 @@ import { eq, sql } from 'drizzle-orm';
 import { canonicalTimezone, instantOf, waveSize, type SendingState } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { emailDatabases, type EmailDatabaseRow } from '../../db/schema.js';
+import { emailDatabases, emailNewsletters, type EmailDatabaseRow } from '../../db/schema.js';
 import { apiError } from '../../lib/errors.js';
 import type { Principal } from '../access.js';
 import { actorOf } from '../config-databases.js';
@@ -12,10 +12,10 @@ import { cappedSql } from './cap.js';
 import { lockEmailDatabase } from './databases.js';
 import { releasedMore } from './delivery.js';
 import { preflightSending, type SendingPreflight } from './preflight.js';
-import { backToDraft, clearDraw, findSending, freezeSending, goesOnHeld, moveSending, stateConflict, versionOf, wordOf, type SendingRow } from './sending-states.js';
+import { backToDraft, clearDraw, findSending, freezeSending, goesOnHeld, moveSending, stateConflict, versionOf, withNewsletter, wordOf, type SendingRow } from './sending-states.js';
 import { assertMaySend, assertMaySendToMany, assertRecipientCount, SENDINGS_PAGE } from './sending-to-many.js';
 import { nudgeSendings } from './sending-runner.js';
-import { assertLater, keepChanges, staleRevision } from './sendings.js';
+import { assertLater, keepChanges, same, staleRevision } from './sendings.js';
 import { setWinner, type Variant } from './variants.js';
 import { assertReleasable, nextWave, receiving, releaseWave } from './waves.js';
 
@@ -52,6 +52,8 @@ async function act(ctx: AppContext, database: EmailDatabaseRow, principal: Princ
   const what = `${verb} this ${wordOf(seen)}`;
   if (sends) await assertMaySend(ctx, database, principal, seen, what, sends.promotesNothing);
   if (!from.includes(seen.state)) throw stateConflict(seen, passive);
+  // What an issue takes from its newsletter is no part of its own revision.
+  const taken = confirms ? await withNewsletter(ctx.db, seen, seen.draft) : null;
   const recipients = confirms ? await confirmed(ctx, database, seen, confirms) : 0;
   const row = await ctx.db.transaction(async (tx) => {
     await lockEmailDatabase(tx, database.id, 'no key update');
@@ -65,6 +67,7 @@ async function act(ctx: AppContext, database: EmailDatabaseRow, principal: Princ
     if (confirms && (['state', 'versionRevision', 'contentVersionId', 'audienceSize'] as const).some((field) => sending[field] !== seen[field])) {
       throw apiError('sending_state_conflict', `Somebody changed this ${wordOf(sending)} meanwhile: it is now ${sending.state === 'draft' ? 'a draft' : sending.state}. Look at it again.`);
     }
+    if (taken && !same(await withNewsletter(tx, sending, sending.draft), taken)) throw apiError('sending_state_conflict', 'Somebody changed the newsletter of this issue meanwhile. Look at it again.');
     const { row: moved, details } = await change(tx, sending, recipients);
     if (!moved) throw stateConflict(await findSending(tx, database.id, id), passive);
     if (activity) await recordEmailActivity(tx, { databaseId: database.id, kind: activity, principal, subjectId: id, ...(details ? { details } : {}) });
@@ -91,7 +94,7 @@ const leavesAt = ({ state, scheduledAt }: SendingRow): Date | null => (state ===
 
 /** EM-440 of what is written, or of the version that waits, with the number that confirming it asks for: of who may receive it when it leaves. */
 export async function preflightOf(ctx: AppContext, database: EmailDatabaseRow, sending: SendingRow, of: Counted, at: Date | null = leavesAt(sending)): Promise<SendingPreflight> {
-  if (of === 'draft' || sending.version === null) return preflightSending(ctx, database, sending, sending.draft, { at });
+  if (of === 'draft' || sending.version === null) return preflightSending(ctx, database, sending, await withNewsletter(ctx.db, sending, sending.draft), { at });
   return preflightSending(ctx, database, sending, sending.version, of === 'left' ? { left: await stillToReceive(ctx.db, database, sending) } : { at });
 }
 /** Of the version of a sending: a new count until it is drawn. */
@@ -104,7 +107,7 @@ function preflightFailed(sending: SendingRow, { checks }: SendingPreflight) {
 
 /** Of one already drawn, who has not been sent theirs, whether their message is made or not, and may receive it as the cap is now (EM-151). */
 export async function stillToReceive(db: Db, database: EmailDatabaseRow, sending: SendingRow): Promise<number> {
-  const over = await cappedSql(db, database, versionOf(sending), sending.newsletterId, sql`a.contact_id`, new Date(), sql`m.id`);
+  const over = cappedSql(database, versionOf(sending), sql`a.contact_id`, new Date(), sql`m.id`);
   const { rows } = await db.execute<{ n: number }>(sql`
     select count(*)::int as n from email_audience a left join email_messages m on m.sending_id = a.sending_id and m.contact_id = a.contact_id and m.sending_kind in ('issue', 'campaign')
     where a.sending_id = ${sending.id} and not a.held_out and not a.capped and ${stillThere(sql`a.contact_id`)} and (a.place > ${sending.stagedPlace} or m.state in ('pending', 'queued')) and not ${over}`);
@@ -128,9 +131,13 @@ export const sendNow = (ctx: AppContext, database: EmailDatabaseRow, principal: 
  * EM-151, EM-471: at the time those clocks show. A draft is frozen as it is; one that is scheduled already, or held before anything left, is moved with the
  * version it has, and the changes beside it stay there (EM-472).
  */
-export async function schedule(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, id: string, input: Confirmed & { local: string; timezone: string }): Promise<SendingRow> {
-  const timezone = canonicalTimezone(input.timezone);
+export async function schedule(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, id: string, input: Confirmed & { local: string; timezone?: string | undefined }): Promise<SendingRow> {
+  const { newsletterId } = await findSending(ctx.db, database.id, id);
+  const [newsletter] = newsletterId === null ? [] : await ctx.db.select({ timezone: emailNewsletters.timezone }).from(emailNewsletters).where(eq(emailNewsletters.id, newsletterId));
+  const timezone = canonicalTimezone(input.timezone ?? newsletter?.timezone ?? database.timezone);
   if (timezone === null) throw apiError('timezone_invalid', `${input.timezone} is not a timezone. Use a name such as Europe/Paris.`, [{ path: 'timezone', code: 'timezone_invalid', message: 'Use a name such as Europe/Paris.' }]);
+  // EM-470. Somebody whose page still shows another one learns it here, and not from the hour their readers get it.
+  if (newsletter && timezone !== newsletter.timezone) throw apiError('validation_failed', `An issue leaves by the clocks of its newsletter, ${newsletter.timezone}. Give the time there, or change the timezone of the newsletter.`, [{ path: 'timezone', code: 'invalid', message: `Leave it out, or give ${newsletter.timezone}.` }]);
   const { at } = instantOf(input.local, timezone);
   if (at.getTime() <= Date.now()) throw apiError('validation_failed', `${input.local.replace('T', ' ')} in ${timezone} has passed. Give a later time, or send it now.`, [{ path: 'local', code: 'invalid', message: 'Give a later time.' }]);
   return act(ctx, database, principal, id, { what: ['schedule', 'be scheduled'], from: ['draft', 'scheduled', 'held'], sends: input, confirms: { input, at, of: ({ state }) => (state === 'draft' ? 'draft' : 'version') }, activity: 'sending_scheduled' }, async (tx, sending, recipients) => {

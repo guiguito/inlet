@@ -42,7 +42,7 @@ export type BrandView = Brand & { id: string; logoMediaId: string | null; iconMe
 export type BrandDraft = Omit<Brand, 'logo' | 'icon'> & { logoMediaId: string | null; iconMediaId: string | null };
 
 export type Media = { id: string; url: string; filename: string; mediaType: string; bytes: number; width: number; height: number; alternativeText: string; createdAt: string };
-export type MediaDetail = Media & { usedIn: { kind: 'template' | 'brand' | 'list'; id: string; name: string; where: string }[]; sent: boolean; warning: string | null };
+export type MediaDetail = Media & { usedIn: { kind: 'template' | 'brand' | 'list' | 'issue' | 'campaign'; id: string; name: string; where: string }[]; sent: boolean; warning: string | null };
 
 export type RenderAsk = {
   content?: Content;

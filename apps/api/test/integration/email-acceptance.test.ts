@@ -149,8 +149,18 @@ describe('Release 10 acceptance', () => {
     return {
       databaseId: id, projectId, connectionId, senderId, listId: list, contactId: contact.id as string, templateId: template.id, templateKey: template.key, messageId, webhookId, domainId: domain!.id,
       deliveryId: (await make('POST', `/webhooks/${webhookId}/test`)).id as string, segmentId: await fresh.segment(), importId: await fresh.import(), brandId: await fresh.brand(), mediaId: await fresh.media(),
-      warmupId: (await make('POST', '/warmups', { domainId: domain!.id, firstVolume: 10, targetVolume: 20, days: 5 })).id as string, number: '1', stream: 'transactional', kind: 'transactional', sendingId: 'inline', what: 'contacts', campaignId: (await make('POST', '/campaigns', { name: 'Spring', content: TEXT, listId: list })).id as string,
+      warmupId: (await make('POST', '/warmups', { domainId: domain!.id, firstVolume: 10, targetVolume: 20, days: 5 })).id as string, number: '1', stream: 'transactional', kind: 'transactional', sendingId: 'inline', what: 'contacts', campaignId: (await make('POST', '/campaigns', { name: 'Spring', content: TEXT, listId: list })).id as string, ...(await letter().then(async (own) => (await make('PATCH', `/newsletters/${own.newsletterId}`, { revision: 0, name: 'Tides' }), { newsletterId: own.newsletterId, issueId: own.issueId }))),
     } as Record<string, string>;
+  }
+
+  /** A newsletter and an issue of it, in this state. Those made before go with their lists, or a database would hold too many: `furnish` renames its own. */
+  async function letter(state = 'draft', more: Json = {}): Promise<{ newsletterId: string; issueId: string; name: string }> {
+    await h.ctx.db.execute(sql`delete from email_newsletters where name like 'Letter %'`);
+    await h.ctx.db.execute(sql`delete from email_lists l where l.name like 'Letter %' and not exists (select 1 from email_newsletters n where n.list_id = l.id)`);
+    const { id: newsletterId, name } = await make('POST', '/newsletters', { name: `Letter ${(n += 1)}` });
+    const { id: issueId } = await make('POST', `/newsletters/${newsletterId}/issues`, { name: 'Tides', content: { en: { ...TEXT.en, preheader: '' } }, ...more });
+    if (state === 'sent') await h.ctx.db.execute(sql`update email_sendings set state = 'sent', version = draft, version_revision = revision, started_at = now(), finished_at = now() where id = ${issueId}`);
+    return { newsletterId, issueId, name };
   }
 
   // --- 7.1 and 7.2 ---------------------------------------------------------------------
@@ -246,6 +256,12 @@ describe('Release 10 acceptance', () => {
       }),
       ['-kca', 'DELETE /sendings/{sendingId}/schedule', undefined, { path: () => campaign('scheduled') }], ['-kca', 'POST /sendings/{sendingId}/pause', {}, { path: () => campaign('sending') }], ['--ca', 'POST /sendings/{sendingId}/pause', { until: '2030-01-01T09:00:00Z' }, { path: () => campaign('sending'), as: 'with an end' }],
       ['-kca', 'POST /sendings/{sendingId}/stop', undefined, { path: () => campaign('sending') }], ['-kca', 'POST /sendings/{sendingId}/follow-up', { what: 'capped' }, { path: over }], ['-kca', 'POST /sendings/{sendingId}/hold', undefined, { path: () => campaign('sending') }],
+      // Newsletters and their issues. Publishing on the web sends nothing, so a key may.
+      ['vkca', 'GET /newsletters'], ['-kca', 'POST /newsletters', { name: 'Notes' }], ['-kca', 'GET /newsletters/free-slug', undefined, { query: '?name=Notes' }], ['vkca', 'GET /newsletters/{newsletterId}'], ['-kca', 'PATCH /newsletters/{newsletterId}', { revision: 0, description: 'x' }, { path: letter }],
+      ['-k-a', 'GET /newsletters/{newsletterId}/deletion-impact'], ['-k-a', 'DELETE /newsletters/{newsletterId}', undefined, { path: letter, query: ({ name }) => `?confirm=${encodeURIComponent(name!)}` }],
+      ['vkca', 'GET /newsletters/{newsletterId}/issues'], ['-kca', 'POST /newsletters/{newsletterId}/issues', { name: 'I' }], ['vkca', 'GET /issues/{issueId}'], ['-kca', 'PATCH /issues/{issueId}', { revision: 0, name: 'J' }, { path: letter }],
+      ['-kca', 'DELETE /issues/{issueId}', undefined, { path: letter, as: 'a draft' }], ['-kca', 'DELETE /issues/{issueId}', undefined, { path: () => letter('sent'), as: 'one that was sent, its report kept' }], ['-k-a', 'DELETE /issues/{issueId}', undefined, { path: () => letter('sent'), query: '?report=true', as: 'its report too' }],
+      ['-kca', 'POST /issues/{issueId}/duplicate'], ['-kca', 'POST /issues/{issueId}/publish-web', { revision: 0 }, { path: letter }], ['-kca', 'PATCH /issues/{issueId}/web-page', { revision: 0, title: 'K' }, { path: () => letter('sent') }],
       // Reports.
       ['vkca', 'GET /overview'], ['vkca', 'GET /reports/{kind}'], ['vkca', 'GET /reports/{kind}/{sendingId}'], ['vkca', 'GET /reports/{kind}/{sendingId}/hours'], ['vkca', 'GET /reports/{kind}/{sendingId}/time-to-click'], ['vkca', 'GET /history/sendings'], ['vkca', 'GET /history/recipient-domains'],
       // Delivery.
@@ -283,9 +299,9 @@ describe('Release 10 acceptance', () => {
     // The one route no credential opens: a provider's signature does (EM-231).
     const own = [...new Set(rows.map(([, route]) => route)), 'POST /v1/email-provider-events/{connectionId}'];
     expect(served.toSorted()).toEqual(own.toSorted());
-    expect(served.filter((route) => /newsletter|issue|flow|calendar|\/held|\/events$|replies|welcome/.test(route))).toEqual(['GET /messages/{messageId}/events', 'POST /events']);
+    expect(served.filter((route) => /flow|calendar|\/held|\/events$|replies|welcome/.test(route))).toEqual(['GET /messages/{messageId}/events', 'POST /events']);
     // What a sending of Release 11 or 12 would be asked for is no route: a program that tries it is told so.
-    for (const path of ['/newsletters', '/flows', '/calendar', '/held', '/replies']) for (const method of ['GET', 'POST'] as const) expect((await admin(method, `${base}${path}`, method === 'POST' ? {} : undefined)).statusCode, `${method} ${path}`).toBe(404);
+    for (const path of ['/flows', '/calendar', '/held', '/replies']) for (const method of ['GET', 'POST'] as const) expect((await admin(method, `${base}${path}`, method === 'POST' ? {} : undefined)).statusCode, `${method} ${path}`).toBe(404);
   });
 
   it('answers every route for each role, at each scope, and each credential exactly as 7.2 says', { timeout: 240_000 }, async () => {
@@ -477,6 +493,8 @@ describe('Release 10 acceptance', () => {
     'GET /senders/{senderId}': 'list_email_senders holds each whole.',
     'GET /warmups/{warmupId}': 'get_email_deliverability holds each whole.',
     ...Object.fromEntries(['GET /analytics-link', 'POST /events', 'GET /event-names', 'GET /campaigns', 'POST /campaigns', 'GET /campaigns/{campaignId}', 'PATCH /campaigns/{campaignId}', 'DELETE /campaigns/{campaignId}', 'POST /campaigns/{campaignId}/audience', 'POST /campaigns/{campaignId}/duplicate', 'POST /campaigns/{campaignId}/archive',
+      'GET /newsletters', 'POST /newsletters', 'GET /newsletters/free-slug', 'GET /newsletters/{newsletterId}', 'PATCH /newsletters/{newsletterId}', 'GET /newsletters/{newsletterId}/deletion-impact', 'DELETE /newsletters/{newsletterId}', 'GET /newsletters/{newsletterId}/issues', 'POST /newsletters/{newsletterId}/issues',
+      'GET /issues/{issueId}', 'PATCH /issues/{issueId}', 'DELETE /issues/{issueId}', 'POST /issues/{issueId}/duplicate', 'POST /issues/{issueId}/publish-web', 'PATCH /issues/{issueId}/web-page',
       'POST /sendings/{sendingId}/preflight', 'POST /sendings/{sendingId}/test', 'POST /sendings/{sendingId}/send', 'PUT /sendings/{sendingId}/schedule', 'DELETE /sendings/{sendingId}/schedule', 'POST /sendings/{sendingId}/update-scheduled',
       'POST /sendings/{sendingId}/confirm', 'POST /sendings/{sendingId}/pause', 'POST /sendings/{sendingId}/resume', 'POST /sendings/{sendingId}/release', 'POST /sendings/{sendingId}/hold', 'POST /sendings/{sendingId}/choose-variant', 'POST /sendings/{sendingId}/follow-up', 'POST /sendings/{sendingId}/retry-failures', 'POST /sendings/{sendingId}/stop'].map((route) => [route, 'Task 16'])),
   };

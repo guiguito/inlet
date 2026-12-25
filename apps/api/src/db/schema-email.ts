@@ -19,7 +19,7 @@ import {
   uuid,
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
-import type { BrandColors, CompiledTemplate, Content, GuardPause, HeldDetails, HeldReason, SegmentDefinition, Sender, SendingDraft, TemplateValues } from '@inlet/shared/email';
+import type { BrandColors, CompiledTemplate, Content, GuardPause, HeldDetails, HeldReason, SegmentDefinition, Sender, SendingDraft, SendingVersion, NewsletterAsks, NewsletterPages, NewsletterWords, TemplateValues } from '@inlet/shared/email';
 import { analyticsDatabases, projects, users } from './schema.js';
 import type { Separator } from '../services/email/import-csv.js';
 import type { ImportCounts, ImportPlan } from '../services/email/import-map.js';
@@ -1491,14 +1491,14 @@ export const emailNewsletters = pgTable(
     defaultLanguage: text('default_language').notNull(),
     languages: text('languages').array().notNull().default(sql`'{}'::text[]`),
     /** The words of its pages, by canonical language tag. */
-    words: jsonb('words').$type<Record<string, Record<string, unknown>>>().notNull().default({}),
+    words: jsonb('words').$type<Record<string, NewsletterWords>>().notNull().default({}),
     /** Each switch of EM-460, EM-468 and EM-469, by name. */
-    pages: jsonb('pages').$type<Record<string, unknown>>().notNull().default({}),
+    pages: jsonb('pages').$type<Partial<NewsletterPages>>().notNull().default({}),
     /** EM-461, as hosted forms have it (FR-135). */
     embedding: embeddingEnum('embedding').notNull().default('anywhere'),
     embedOrigins: text('embed_origins').array().notNull().default(sql`'{}'::text[]`),
-    /** EM-462, EM-463: what the form asks beside the address: the first name, the language, the consent to tracking and its words. */
-    asks: jsonb('asks').$type<Record<string, unknown>>().notNull().default({}),
+    /** EM-462, EM-463: what the form asks beside the address: the first name, the language, the consent to tracking. */
+    asks: jsonb('asks').$type<Partial<NewsletterAsks>>().notNull().default({}),
     /** EM-474: whether its issues count toward the cap and wait for the end of the night. */
     frequencyCap: boolean('frequency_cap').notNull().default(false),
     quietHours: boolean('quiet_hours').notNull().default(false),
@@ -1548,7 +1548,7 @@ export const emailSendings = pgTable(
     draft: jsonb('draft').$type<SendingDraft>().notNull(),
     revision: integer('revision').notNull().default(0),
     // --- Frozen when it is scheduled or sent (EM-472) ---
-    version: jsonb('version').$type<SendingDraft>(),
+    version: jsonb('version').$type<SendingVersion>(),
     /** The revision of the draft it was copied from: another one now means changes that are not in it. */
     versionRevision: integer('version_revision'),
     contentVersionId: text('content_version_id'),
@@ -1561,8 +1561,8 @@ export const emailSendings = pgTable(
     /** Unique in its newsletter. */
     slug: text('slug'),
     public: boolean('public').notNull().default(true),
-    /** What its page shows: as sent, or as corrected since. */
-    web: jsonb('web').$type<Record<string, unknown>>(),
+    /** What was published on the web alone, or corrected since: `pageOf` says when its page shows it, in place of what was sent. */
+    web: jsonb('web').$type<{ title: string; content: Content }>(),
     webPublishedAt: time('web_published_at'),
     webCorrectedAt: time('web_corrected_at'),
     webRemovedAt: time('web_removed_at'),

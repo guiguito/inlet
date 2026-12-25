@@ -1,12 +1,12 @@
 import { randomBytes } from 'node:crypto';
 import { and, eq, inArray, sql, type SQL } from 'drizzle-orm';
-import { completeLanguages, compileContent, groupSizes, mostRecipients, resolveLanguage, tagKey, type CompiledTemplate, type SendingDraft } from '@inlet/shared/email';
+import { completeLanguages, compileContent, groupSizes, mostRecipients, resolveLanguage, tagKey, type CompiledTemplate, type SendingDraft, type SendingVersion } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
 import { emailContacts, emailContentVersions, emailDatabases, emailImports, emailLists, emailSendings, type EmailContentVersionRow, type EmailDatabaseRow } from '../../db/schema.js';
 import { ApiError, apiError } from '../../lib/errors.js';
 import { cappedSql } from './cap.js';
-import { compileContext, variantsOf } from './content.js';
+import { compileContext, variantsOf, readIn } from './content.js';
 import { editionFor } from './outgoing.js';
 import { boundedRead, checkSegment, savedSegmentSql, segmentSql } from './segment-sql.js';
 import { readRefusal, refusalSql, type Refusal } from './suppressions.js';
@@ -38,8 +38,8 @@ async function listNamed(db: Db, databaseId: string, listId: string, path: strin
 }
 
 /** EM-218: a sending, with the one that it takes its audience from when it follows one, and whom of it. */
-export type Follows = Pick<typeof emailSendings.$inferSelect, 'id' | 'newsletterId' | 'followsId' | 'followsWhat'>;
-export const FOLLOWS_NOBODY: Follows = { id: '', newsletterId: null, followsId: null, followsWhat: null };
+export type Follows = Pick<typeof emailSendings.$inferSelect, 'id' | 'followsId' | 'followsWhat'>;
+export const FOLLOWS_NOBODY: Follows = { id: '', followsId: null, followsWhat: null };
 
 /** A sending and those it follows, the nearest first. */
 async function ancestry(db: Db, databaseId: string, id: string): Promise<string[]> {
@@ -189,10 +189,11 @@ async function unprotected(ctx: AppContext, db: Db, database: EmailDatabaseRow, 
  * The one function that computes the number a person confirms. `at`: when it is to leave, if that is later. The cap is asked for then,
  * since whoever has had enough this week has not next week; everything else is of now.
  */
-export async function countAudience(ctx: AppContext, database: EmailDatabaseRow, draft: SendingDraft, follows: Follows, at: Date | null = null): Promise<AudienceCount> {
+export async function countAudience(ctx: AppContext, own: EmailDatabaseRow, draft: SendingVersion, follows: Follows, at: Date | null = null): Promise<AudienceCount> {
+  const database = readIn(own, draft);
   return boundedRead(ctx, async (tx) => {
     const condition = await audienceSql(ctx, tx, database, draft, follows, new Date(ctx.now()));
-    const capped = await cappedSql(tx, database, draft, follows.newsletterId, sql`${emailContacts.id}`, new Date(Math.max(ctx.now(), at?.getTime() ?? 0)));
+    const capped = cappedSql(database, draft, sql`${emailContacts.id}`, new Date(Math.max(ctx.now(), at?.getTime() ?? 0)));
     const editions = await unprotected(ctx, tx, database, draft);
     const refs = [...new Set([...editions.values()].flatMap((all) => [...all]))].flatMap((ref) => (columnOf(ref) ? [{ ref, column: columnOf(ref)! }] : []));
     const { rows } = await tx.execute<{ language: string; refusal: string | null; capped: boolean; people: number; agreed: number; empty: number[] }>(sql`
@@ -316,7 +317,7 @@ export async function drawAudience(ctx: AppContext, tx: Db, sending: Pick<Sendin
   const spoken = await tx.execute<{ language: string }>(sql`select distinct language from email_contacts where email_database_id = ${database.id} and language is not null`);
   const editions = editionsOf(content, ['', ...spoken.rows.map(({ language }) => language)]);
   const [byDefault] = editions;
-  const over = await cappedSql(tx, database, version, read.newsletterId, sql`m.id`, now);
+  const over = cappedSql(database, version, sql`m.id`, now);
   const salt = given ?? randomBytes(16).toString('hex');
   const hash = (word: string) => sql`sha256(convert_to(${`${salt}:${word}:`}::text || id, 'UTF8'))`;
   // The rounding of `groupSizes`, on numbers only this statement knows: a half goes up.

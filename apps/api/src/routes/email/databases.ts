@@ -122,6 +122,7 @@ const updateBodySchema = z
 const deletionImpactSchema = z.object({
   contacts: z.int(),
   subscribedContacts: z.int().describe('Contacts subscribed to at least one list.'),
+  newsletters: z.int().describe('Their public pages answer 404 at once.'),
   messages: z.int().describe('Messages kept.'),
   sendingsInProgress: z.int().describe('EM-005: above 0, deletion is refused with `email_sending_in_progress`.'),
   unsubscribeLinksUntil: z

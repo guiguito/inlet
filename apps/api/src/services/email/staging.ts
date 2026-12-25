@@ -3,7 +3,8 @@ import { newId } from '@inlet/shared';
 import { type Attributes } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { emailContentVersions, emailDatabases, emailLists, emailNewsletters, emailSendings } from '../../db/schema.js';
+import { emailContentVersions, emailDatabases, emailLists, emailSendings } from '../../db/schema.js';
+import { countsTowardCap } from './cap.js';
 import { contactTemplateValues } from './content.js';
 import { lockEmailDatabase } from './databases.js';
 import { keepRead, senderAt } from './messages.js';
@@ -70,7 +71,6 @@ const stageBatch = (ctx: AppContext, sendingId: string): Promise<boolean> =>
 
     const [database] = await tx.select().from(emailDatabases).where(eq(emailDatabases.id, databaseId));
     const [list] = listId === null ? [] : await tx.select().from(emailLists).where(and(eq(emailLists.id, listId), eq(emailLists.emailDatabaseId, databaseId)));
-    const [newsletter] = seen.newsletterId === null ? [] : await tx.select({ counts: emailNewsletters.frequencyCap }).from(emailNewsletters).where(eq(emailNewsletters.id, seen.newsletterId));
     const { senderDomain, onTestConnection } = await leavesFrom(tx, databaseId, { stream, senderAddress: content.sender.address });
     const senderId = version.senderId ?? (await senderAt(tx, databaseId, content.sender.address));
     const createdAt = createdAtOf(ctx, database!, at);
@@ -101,8 +101,7 @@ const stageBatch = (ctx: AppContext, sendingId: string): Promise<boolean> =>
       priority: PRIORITY[stream],
       // `not_before` is PostgreSQL's own time, which the claim compares it with.
       onTestConnection,
-      // EM-620, EM-474: a campaign always, an issue when its newsletter says so. Service messages are outside the cap (EM-623).
-      countsTowardCap: stream === 'marketing' && (seen.kind === 'campaign' || newsletter?.counts === true),
+      countsTowardCap: countsTowardCap(version),
       state: 'pending' as const,
       stateAt: at,
       createdAt,

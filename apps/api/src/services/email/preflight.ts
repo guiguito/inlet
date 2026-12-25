@@ -1,11 +1,11 @@
 import { and, eq, ne } from 'drizzle-orm';
-import { completeLanguages, groupSizes, utmOf, warmupLeft, type CheckStatus, type Content, type ContentCheck, type MessageKind, type SendingDraft, type Variants } from '@inlet/shared/email';
+import { completeLanguages, groupSizes, utmOf, warmupLeft, type CheckStatus, type Content, type ContentCheck, type MessageKind, type SendingDraft, type SendingVersion, type Variants } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import { emailDomains, emailWarmups, type EmailDatabaseRow } from '../../db/schema.js';
 import { ApiError } from '../../lib/errors.js';
 import { countAudience, type AudienceCount } from './audience.js';
 import { gateOf } from './connection-state.js';
-import { checkEmailContent, checkEmailVariants, STREAM_OF_KIND, variantsOf } from './content.js';
+import { checkEmailContent, checkEmailVariants, readIn, STREAM_OF_KIND, variantsOf } from './content.js';
 import { today } from './days.js';
 import { quotaLeft } from './delivery.js';
 import { chooseSender, streamConnection } from './messages.js';
@@ -96,11 +96,12 @@ const LEFT_OUT: Partial<Record<keyof AudienceCount['leftOut'], (n: number) => st
 };
 
 /**
- * EM-440 on every edition and version of `draft`, the sending's own unless another is given, with the number of people it is for, which
+ * EM-440 on every edition and version of `draft`, what is written (`withNewsletter`) or the version, with the number of people it is for, which
  * decides on the quota and DMARC. One already drawn is given `left`, those who are still to receive it, and is not counted again (EM-604). `at`: when it is to leave, if not now.
  * What the draft names that has gone is a failure to read, not an error.
  */
-export async function preflightSending(ctx: AppContext, database: EmailDatabaseRow, sending: Pick<SendingRow, 'id' | 'key' | 'slug' | 'draft' | 'newsletterId' | 'followsId' | 'followsWhat'>, draft: SendingDraft = sending.draft, { left, at = null }: { left?: number | undefined; at?: Date | null } = {}): Promise<SendingPreflight> {
+export async function preflightSending(ctx: AppContext, own: EmailDatabaseRow, sending: Pick<SendingRow, 'id' | 'key' | 'slug' | 'followsId' | 'followsWhat'>, draft: SendingVersion, { left, at = null }: { left?: number | undefined; at?: Date | null } = {}): Promise<SendingPreflight> {
+  const database = readIn(own, draft);
   let audience: AudienceCount | null = null;
   const findings: Finding[] = [];
   if (left === undefined) {

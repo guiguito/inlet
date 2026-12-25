@@ -5,11 +5,11 @@ import { isRfc3339 } from '@inlet/shared';
 import { CONTENT_CHECKS, HELD_REASONS, languageSchema, localTimeSchema, sendingPatchSchema, SENDING_STATES, testSchema } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import { requireEmailDatabase } from '../../services/access.js';
-import { readMarkdown } from '../../services/email/content.js';
+import { readIn, readMarkdown } from '../../services/email/content.js';
 import { FOLLOW_UPS, followUp, retryFailures } from '../../services/email/follow-ups.js';
 import { DELIVERY_CHECKS } from '../../services/email/preflight.js';
 import { chooseVariant, confirmHeld, hold, pause, preflightOf, release, resume, schedule, sendNow, stop, unschedule, updateScheduled, versionCounted } from '../../services/email/sending-acts.js';
-import { findSending, type SendingRow } from '../../services/email/sending-states.js';
+import { findSending, withNewsletter, type SendingRow } from '../../services/email/sending-states.js';
 import { readSending } from '../../services/email/sendings.js';
 import { PROMOTES_NOTHING } from '../../services/email/sending-to-many.js';
 import { sendTest, TEST_RECIPIENTS_MAX, testOfSending } from '../../services/email/test-messages.js';
@@ -52,6 +52,12 @@ const summaryShape = {
   audience: z.object({ size: z.int(), heldOut: z.int(), testSize: z.int(), leftOut: z.record(z.string(), z.int()), released: z.int().describe('The last place released.') }).nullable().describe('Who was drawn, once it has started.'),
   followsId: z.string().nullable().describe('EM-218: the one it follows, from which its audience is taken.'),
   followsWhat: z.enum(FOLLOW_UPS).nullable(),
+  issue: z.object({
+    newsletterId: z.string(), timezone: z.string().describe('Of its newsletter, by whose clocks it is scheduled.'),
+    slug: z.string().nullable().describe('Null for a follow-up, which has no page of its own.'), address: z.string().nullable(), public: z.boolean().describe('False: private.'),
+    onWeb: z.boolean().describe('EM-466: its page is public, once its first message was accepted or it was published there. It answers 404 all the same while the newsletter has its archive or its reader off.'),
+    publishedAt: z.date().nullable(), correctedAt: z.date().nullable().describe('EM-472: its page shows a text corrected since.'), removedAt: z.date().nullable().describe('EM-477: deleted, its report kept.'),
+  }).nullable().describe('Of an issue. Null for a campaign.'),
   startedAt: z.date().nullable(),
   finishedAt: z.date().nullable(),
   archivedAt: z.date().nullable(),
@@ -62,8 +68,8 @@ const summaryShape = {
 export const sendingSummarySchema = z.object(summaryShape);
 export const sendingSchema = z.object({
   ...summaryShape,
-  draft: z.looseObject({ name: z.string(), content: contentSchemaOut, stream: z.enum(['marketing', 'service']), listId: z.string().nullable(), senderId: z.string().nullable(), senderName: z.string().nullable().optional().describe('In place of the name of the sender.'), brandId: z.string().nullable() }).describe('What is written, in the shape that a save takes.'),
-  updateAvailable: z.boolean().describe('EM-453: the brand, the sender or the layout changed since it was scheduled. It leaves as it was until it is updated.'),
+  draft: z.looseObject({ name: z.string(), content: contentSchemaOut, stream: z.enum(['marketing', 'service']), listId: z.string().nullable(), senderId: z.string().nullable(), senderName: z.string().nullable().optional().describe('In place of the name of the sender.'), brandId: z.string().nullable() }).describe('What is written, in the shape that a save takes. An issue shows the list, the sender and the brand of its newsletter, and its `newsletter` choices, none of which a save takes.'),
+  updateAvailable: z.boolean().describe('EM-453: the brand, the sender or the layout changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated.'),
   followUps: z.int().describe('EM-218: how many follow it, those that follow these included. They are deleted with it.'),
   waves: z.array(z.object({ number: z.int(), people: z.int(), releasedBy: actor.describe('Null: by itself.'), releasedAt: z.date(), handedOverAt: z.date().nullable().describe('When its last message was attempted.'),
     figures: z.object({ accepted: z.int(), delivered: z.int(), bouncedHard: z.int(), bouncedSoft: z.int(), complained: z.int(), failed: z.int(), unknown: z.int(), skippedFrequencyCap: z.int().describe('EM-622: they had received enough. A follow-up of `capped` is for them.'), trackedClicked: z.int().describe('People, of those tracked one by one.'), goalReached: z.int() }),
@@ -179,7 +185,8 @@ export function emailSendingRoutes(ctx: AppContext): FastifyPluginAsyncZod {
         const { principal, database } = await access(request);
         const { to, language, variant, contactId } = request.body;
         const sending = await findSending(ctx.db, database.id, request.params.sendingId);
-        return reply.code(202).send({ messages: await sendTest(ctx, database, principal, { ...testOfSending(sending, variant), to, language, contactId }) });
+        const draft = await withNewsletter(ctx.db, sending, sending.draft);
+        return reply.code(202).send({ messages: await sendTest(ctx, readIn(database, draft), principal, { ...testOfSending({ ...sending, draft }, variant), to, language, contactId }) });
       },
     );
 
@@ -198,7 +205,7 @@ export function emailSendingRoutes(ctx: AppContext): FastifyPluginAsyncZod {
         schema: {
           tags, summary: 'Schedule, or move to another time',
           description: `EM-151, EM-471. ${TO_MANY} \`local\` is what the clocks of \`timezone\` show; \`schedule.at\` is the instant it leaves at. A draft is fixed as it is written now. One already scheduled, or held before anything left, is moved with the version it has. When more than a tenth, or ten people, have joined by then, it is held until somebody confirms the new number.`,
-          params, body: z.object({ local: localTimeSchema, timezone: z.string().min(1).max(100), ...confirmedFields }), response: answers,
+          params, body: z.object({ local: localTimeSchema, timezone: z.string().min(1).max(100).optional().describe('Left out: that of the newsletter of an issue, which is the only one it takes, or of the email database.'), ...confirmedFields }), response: answers,
         },
       },
       async (request) => {

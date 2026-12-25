@@ -59,6 +59,8 @@ import { emailListRoutes } from './routes/email/lists.js';
 import { emailSuppressionRoutes } from './routes/email/suppressions.js';
 import { emailCustomEventRoutes } from './routes/email/custom-events.js';
 import { emailCampaignRoutes } from './routes/email/campaigns.js';
+import { emailIssueRoutes } from './routes/email/issues.js';
+import { emailNewsletterRoutes } from './routes/email/newsletters.js';
 import { emailSegmentRoutes } from './routes/email/segments.js';
 import { emailSendingRoutes } from './routes/email/sendings.js';
 import { emailBulkRoutes } from './routes/email/bulk.js';
@@ -250,6 +252,9 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
       await v1.register(emailCustomEventRoutes(ctx));
       await v1.register(emailCampaignRoutes(ctx));
       await v1.register(emailSendingRoutes(ctx));
+      // Newsletters and their issues (EM-460, EM-470 to EM-478).
+      await v1.register(emailNewsletterRoutes(ctx));
+      await v1.register(emailIssueRoutes(ctx));
       // And a fifth time for email databases (EM-121). Their messages carry no content either (EM-122).
       await v1.register(
         slackNotificationRoutes(ctx, async (principal, databaseId) => {

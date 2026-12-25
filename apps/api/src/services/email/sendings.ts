@@ -9,12 +9,13 @@ import { ApiError, apiError, errors } from '../../lib/errors.js';
 import { emailDatabaseRoleOf, type Principal } from '../access.js';
 import { actorOf } from '../config-databases.js';
 import { at, withFollowUps, type Follows } from './audience.js';
-import { compileForFreezing, stampContent } from './content.js';
+import { compileForFreezing, readIn, stampContent } from './content.js';
 import { lockEmailDatabase } from './databases.js';
 import { goalOf } from './goals.js';
+import { assertPage, freeSlug, issuePagesOf, type IssuePage } from './issue-pages.js';
 import { sumCounters } from './reports.js';
 import { guardLimitsOf } from './reputation.js';
-import { clearDraw, findSending, freezingOfSending, hasLeft, moveSending, stateConflict, wordOf, type SendingRow } from './sending-states.js';
+import { clearDraw, findSending, freezingOfSending, hasLeft, moveSending, stateConflict, withNewsletter, wordOf, writtenOf, type SendingRow } from './sending-states.js';
 import { guardOf, newsOf, strictest } from './sending-guard.js';
 import { assertMaySend } from './sending-to-many.js';
 import { checkSegment } from './segment-sql.js';
@@ -48,13 +49,13 @@ export async function assertNoEmailSendingInProgress(tx: Db, databaseIds: SQL): 
 
 // --- Reading ---------------------------------------------------------------------
 
-const same = (a: unknown, b: unknown): boolean => canonicalJson(a) === canonicalJson(b);
+export const same = (a: unknown, b: unknown): boolean => canonicalJson(a) === canonicalJson(b);
 const actorView = (userId: string | null, credentialId: string | null) => (userId ? { kind: 'user' as const, id: userId } : credentialId ? { kind: 'key' as const, id: credentialId } : null);
 
 /** EM-472: "Changes not in the scheduled version". */
-const changed = ({ version, draft }: Pick<SendingRow, 'version' | 'draft'>): boolean => version !== null && !same(version, draft);
+const changed = ({ kind, version, draft }: Pick<SendingRow, 'kind' | 'version' | 'draft'>): boolean => version !== null && !same(writtenOf(kind, version), writtenOf(kind, draft));
 
-const summary = (row: SendingRow) => ({
+const summary = (row: SendingRow, page: IssuePage | null) => ({
   id: row.id,
   kind: row.kind as 'issue' | 'campaign',
   state: row.state,
@@ -70,6 +71,7 @@ const summary = (row: SendingRow) => ({
   audience: row.audienceSize === null ? null : { size: row.audienceSize, heldOut: row.heldOut, testSize: row.testSize, leftOut: row.leftOut, released: row.releasedPlace },
   followsId: row.followsId,
   followsWhat: row.followsWhat,
+  issue: page,
   startedAt: row.startedAt,
   finishedAt: row.finishedAt,
   archivedAt: row.archivedAt,
@@ -86,7 +88,7 @@ async function followUpsOf(db: Db, id: string): Promise<number> {
   return rows[0]!.n;
 }
 
-/** One, with what is written of it, its waves, the next one, and what the guard sees beside its limits (EM-670). `updateAvailable`: the brand, the sender or the layout changed since it was scheduled (EM-453). */
+/** One, with what is written of it, its waves, the next one, and what the guard sees beside its limits (EM-670). `updateAvailable`: the brand, the sender or the layout changed since it was scheduled, or what an issue takes from its newsletter (EM-453). */
 export async function readSending(ctx: AppContext, database: EmailDatabaseRow, row: SendingRow) {
   const waves = await ctx.db.select().from(emailWaves).where(eq(emailWaves.sendingId, row.id)).orderBy(emailWaves.number);
   const byWave = waves.length === 0 ? [] : await sumCounters(ctx.db, sql`c.email_database_id = ${database.id} and c.sending_id = ${row.id} and c.dimension = 'total' and c.wave > 0`, { wave: sql`c.wave` });
@@ -97,8 +99,8 @@ export async function readSending(ctx: AppContext, database: EmailDatabaseRow, r
   const under = hasStarted(row) ? await nextWave(ctx.db, row) : null;
   const goal = await goalOf(ctx, database, row);
   return {
-    ...summary(row),
-    draft: row.draft,
+    ...summary(row, (await issuePagesOf(ctx, database, [row])).get(row.id) ?? null),
+    draft: await withNewsletter(ctx.db, row, row.draft),
     updateAvailable: await updateAvailable(ctx, database, row),
     waves: waves.map(({ number, people, releasedByUserId, releasedByCredentialId, createdAt, handedOverAt }) => ({ number, people, releasedBy: actorView(releasedByUserId, releasedByCredentialId), releasedAt: createdAt, handedOverAt, figures: figuresOf(number) })),
     nextWave: under && { number: under.number, people: under.people, release: under.release, at: await nextWaveAt(ctx.db, row, under) },
@@ -115,7 +117,8 @@ async function updateAvailable(ctx: AppContext, database: EmailDatabaseRow, send
   if (version === null || contentVersionId === null || (state !== 'scheduled' && (state !== 'held' || sending.audienceSize !== null))) return false;
   const [frozen] = await ctx.db.select({ hash: emailContentVersions.hash }).from(emailContentVersions).where(eq(emailContentVersions.id, contentVersionId));
   try {
-    return (await compileForFreezing(ctx, ctx.db, database, freezingOfSending(sending, version))).hash !== frozen?.hash;
+    const now = await withNewsletter(ctx.db, sending, version);
+    return !same(now.newsletter, version.newsletter) || (await compileForFreezing(ctx, ctx.db, readIn(database, now), freezingOfSending(sending, now))).hash !== frozen?.hash;
   } catch (error) {
     // It could not be frozen now, so there is no update to offer: pre-flight says why.
     if (error instanceof ApiError) return false;
@@ -123,26 +126,29 @@ async function updateAvailable(ctx: AppContext, database: EmailDatabaseRow, send
   }
 }
 
-export type SendingFilter = { state?: SendingState | undefined; listId?: string | undefined; search?: string | undefined; archived: boolean };
+export type SendingFilter = { state?: SendingState | undefined; listId?: string | undefined; newsletterId?: string | undefined; search?: string | undefined; archived: boolean };
 
 /** Newest first, a page at a time, without what is written of each. */
-export async function listSendings(ctx: AppContext, databaseId: string, kind: 'issue' | 'campaign', filter: SendingFilter, page: { cursor?: string | undefined; limit: number }) {
+export async function listSendings(ctx: AppContext, database: EmailDatabaseRow, kind: 'issue' | 'campaign', filter: SendingFilter, page: { cursor?: string | undefined; limit: number }) {
   const s = emailSendings;
   const after = readCursor(page.cursor, 2);
   const rows = await ctx.db
     .select({ row: s, at: sql<string>`${s.createdAt}::text` })
     .from(s)
     .where(and(
-      eq(s.emailDatabaseId, databaseId), eq(s.kind, kind), filter.archived ? isNotNull(s.archivedAt) : isNull(s.archivedAt),
+      eq(s.emailDatabaseId, database.id), eq(s.kind, kind), filter.archived ? isNotNull(s.archivedAt) : isNull(s.archivedAt),
       filter.state === undefined ? undefined : eq(s.state, filter.state),
       filter.listId === undefined ? undefined : sql`${s.draft} ->> 'listId' = ${filter.listId}`,
+      filter.newsletterId === undefined ? undefined : eq(s.newsletterId, filter.newsletterId),
       filter.search === undefined ? undefined : sql`lower(${s.name}) like ${likePattern(filter.search)}`,
       after ? sql`(${s.createdAt}, ${s.id}) < (${after[0]}::timestamptz, ${after[1]})` : undefined,
     ))
     .orderBy(desc(s.createdAt), desc(s.id))
     .limit(page.limit + 1);
-  const last = rows.slice(0, page.limit).at(-1);
-  return { sendings: rows.slice(0, page.limit).map(({ row }) => summary(row)), nextCursor: rows.length > page.limit && last ? writeCursor(last.at, last.row.id) : null };
+  const shown = rows.slice(0, page.limit);
+  const last = shown.at(-1);
+  const pages = await issuePagesOf(ctx, database, shown.map(({ row }) => row));
+  return { sendings: shown.map(({ row }) => summary(row, pages.get(row.id) ?? null)), nextCursor: rows.length > page.limit && last ? writeCursor(last.at, last.row.id) : null };
 }
 
 // --- Writing ----------------------------------------------------------------------
@@ -170,11 +176,13 @@ export async function readDraft(ctx: AppContext, db: Db, database: EmailDatabase
   return next;
 }
 
-export type SendingChange = SendingPatch & { /** EM-604: of a person's pause. Null takes its end away. */ pausedUntil?: Date | null };
+export type SendingChange = SendingPatch & { /** EM-470: the address of an issue. */ slug?: string | undefined; /** EM-604: of a person's pause. Null takes its end away. */ pausedUntil?: Date | null };
 
 const OVER: readonly SendingState[] = ['sent', 'stopped', 'failed'];
 /** EM-604: what a started one still takes. */
 const ADJUSTABLE = ['plan', 'guard', 'pausedUntil'];
+/** EM-466: of the page of an issue, and of nothing that is sent. They are saved in any state, and at once. */
+const OF_A_PAGE = ['public', 'slug'];
 /** Its audience is drawn, or about to be. */
 const hasStarted = ({ state, audienceSize }: SendingRow): boolean => state === 'sending' || state === 'paused' || (state === 'held' && audienceSize !== null);
 
@@ -184,37 +192,40 @@ export const staleRevision = (row: Pick<SendingRow, 'kind' | 'revision'>, revisi
 /**
  * EM-405, EM-472, EM-604: saves the draft whatever problems it has, on the revision that was read, or when it is the last save sent
  * again. What is scheduled or held is not changed by it. One that has started takes its plan, its guard and the end of a
- * pause, at once, and the rest is refused by name.
+ * pause, at once, and the rest is refused by name. An issue is made private or public at any time, and has another address until it is public.
  */
 export async function saveSending(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, id: string, revision: number, change: SendingChange): Promise<SendingRow> {
   const actor = actorOf(principal);
   return ctx.db.transaction(async (tx) => {
-    await lockEmailDatabase(tx, database.id);
+    await lockEmailDatabase(tx, database.id, change.slug === undefined ? 'key share' : 'no key update');
     const row = await findSending(tx, database.id, id, true);
     const given = Object.entries(change).filter(([, value]) => value !== undefined).map(([field]) => field);
     const started = hasStarted(row);
-    const refused = given.filter((field) => (started ? !ADJUSTABLE.includes(field) : OVER.includes(row.state) || field === 'pausedUntil'));
+    const refused = given.filter((field) => (row.kind === 'issue' && OF_A_PAGE.includes(field) ? false : started ? !ADJUSTABLE.includes(field) : OVER.includes(row.state) || field === 'pausedUntil'));
     if (refused.length > 0) {
       throw apiError('sending_state_conflict', stateConflict(row, `change ${new Intl.ListFormat('en').format(refused)}`).message, refused.map((path) => ({ path, code: 'sending_state_conflict', message: started ? 'It is fixed from the start. Duplicate it to change it.' : 'It cannot be changed now.' })));
     }
-    const { pausedUntil, ...patch } = change;
+    const { pausedUntil, slug = row.slug, ...patch } = change;
     const draft = { ...row.draft, ...(Object.fromEntries(Object.entries(await readDraft(ctx, tx, database, patch, row.draft)).filter(([, value]) => value !== undefined)) as Partial<SendingDraft>) };
     if (row.draft.capExempt && REWRITTEN.some((field) => !same(draft[field], row.draft[field])) && !(await mayExempt(tx, database, principal))) draft.capExempt = false;
     if (pausedUntil !== undefined && (row.state !== 'paused' || row.pausedBy !== 'person')) throw stateConflict(row, row.state === 'paused' ? 'end by itself: the guard paused it' : 'have an end of its pause');
     assertLater(pausedUntil);
 
-    const unchanged = same(draft, row.draft) && (pausedUntil === undefined || pausedUntil?.getTime() === row.pausedUntil?.getTime());
+    if (slug !== row.slug || (draft.public && !row.draft.public)) await assertPage(tx, row, slug);
+
+    const unchanged = same(draft, row.draft) && slug === row.slug && (pausedUntil === undefined || pausedUntil?.getTime() === row.pausedUntil?.getTime());
     const again = unchanged && revision === row.revision - 1 && row.updatedByUserId === actor.userId && row.updatedByCredentialId === actor.credentialId;
     if (revision !== row.revision && !again) throw staleRevision(row, revision);
     if (unchanged) return row;
     if (draft.capExempt && !row.draft.capExempt) await assertMayExempt(tx, database, principal);
     if (started) await assertMayAdjust(ctx, tx, database, principal, row, { ...change, draft });
     const next = row.revision + 1;
-    const version = started && row.version ? { ...row.version, plan: draft.plan, guard: draft.guard } : null;
+    const version = row.version && { ...row.version, public: draft.public, ...(started ? { plan: draft.plan, guard: draft.guard } : {}) };
     const saved = await moveSending(tx, id, [row.state], {
-      draft, revision: next, name: draft.name, public: draft.public, updatedByUserId: actor.userId, updatedByCredentialId: actor.credentialId,
+      draft, revision: next, name: draft.name, public: draft.public, slug, updatedByUserId: actor.userId, updatedByCredentialId: actor.credentialId,
+      ...(version && row.kind === 'issue' ? { version } : {}),
       // What the runner reads is the version.
-      ...(version ? { version, versionRevision: next, ...(change.plan === undefined ? {} : { nextWaveAt: await nextWaveAt(tx, { ...row, version }) }) } : {}),
+      ...(version && started ? { version, versionRevision: next, ...(change.plan === undefined ? {} : { nextWaveAt: await nextWaveAt(tx, { ...row, version }) }) } : {}),
       ...(pausedUntil === undefined ? {} : { pausedUntil }),
     });
     return saved!;
@@ -260,12 +271,12 @@ export async function freeKey(tx: Db, databaseId: string, name: string): Promise
   return key;
 }
 
-/** A draft of its own with this content. An issue gets the address of its page when it is given one (Task 11). That of a follow-up follows too: its audience is nothing without it. An exemption from the cap stays with the one an Admin gave it to. */
+/** A draft of its own with this content. An issue gets an address of its own, but for a follow-up, which has no page. That of a follow-up follows too: its audience is nothing without it. An exemption from the cap stays with the one an Admin gave it to. */
 export async function copyOf(tx: Db, row: SendingRow, draft: SendingDraft, name: string, by: ReturnType<typeof actorOf>, follows: Follows = row): Promise<SendingRow> {
   const [copy] = await tx
     .insert(emailSendings)
     .values({
-      id: newId(row.kind === 'issue' ? 'emailIssue' : 'emailCampaign'), emailDatabaseId: row.emailDatabaseId, kind: row.kind, newsletterId: row.newsletterId, name, public: draft.public, draft: { ...draft, name, capExempt: false }, followsId: follows.followsId, followsWhat: follows.followsWhat,
+      id: newId(row.kind === 'issue' ? 'emailIssue' : 'emailCampaign'), emailDatabaseId: row.emailDatabaseId, kind: row.kind, newsletterId: row.newsletterId, slug: row.newsletterId === null || follows.followsId !== null ? null : await freeSlug(tx, row.newsletterId, name), name, public: draft.public, draft: { ...writtenOf(row.kind, draft), name, capExempt: false }, followsId: follows.followsId, followsWhat: follows.followsWhat,
       key: row.key === null ? null : await freeKey(tx, row.emailDatabaseId, name), updatedByUserId: by.userId, updatedByCredentialId: by.credentialId,
     })
     .returning();
@@ -289,7 +300,7 @@ export async function keepChanges(tx: Db, row: SendingRow): Promise<Partial<type
   if (!changed(row)) return {};
   await copyOf(tx, row, row.draft, `${row.draft.name.slice(0, 190)} (changes)`, { userId: row.updatedByUserId, credentialId: row.updatedByCredentialId });
   const revision = row.revision + 1;
-  return { draft: row.version!, name: row.version!.name, public: row.version!.public, revision, versionRevision: revision };
+  return { draft: writtenOf(row.kind, row.version!), name: row.version!.name, public: row.version!.public, revision, versionRevision: revision };
 }
 
 // --- Removing ----------------------------------------------------------------------

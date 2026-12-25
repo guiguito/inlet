@@ -315,6 +315,21 @@ describe('email databases', () => {
         ['POST', `/v1/email-databases/${id}/campaigns/cmp_1/audience`, {}],
         ['POST', `/v1/email-databases/${id}/campaigns/cmp_1/duplicate`],
         ['POST', `/v1/email-databases/${id}/campaigns/cmp_1/archive`, {}],
+        ['GET', `/v1/email-databases/${id}/newsletters`],
+        ['POST', `/v1/email-databases/${id}/newsletters`, { name: 'x' }],
+        ['GET', `/v1/email-databases/${id}/newsletters/free-slug?name=x`],
+        ['GET', `/v1/email-databases/${id}/newsletters/nwl_1`],
+        ['PATCH', `/v1/email-databases/${id}/newsletters/nwl_1`, { revision: 0 }],
+        ['GET', `/v1/email-databases/${id}/newsletters/nwl_1/deletion-impact`],
+        ['DELETE', `/v1/email-databases/${id}/newsletters/nwl_1?confirm=x`],
+        ['GET', `/v1/email-databases/${id}/newsletters/nwl_1/issues`],
+        ['POST', `/v1/email-databases/${id}/newsletters/nwl_1/issues`, { name: 'x' }],
+        ['GET', `/v1/email-databases/${id}/issues/iss_1`],
+        ['PATCH', `/v1/email-databases/${id}/issues/iss_1`, { revision: 0 }],
+        ['DELETE', `/v1/email-databases/${id}/issues/iss_1`],
+        ['POST', `/v1/email-databases/${id}/issues/iss_1/duplicate`],
+        ['POST', `/v1/email-databases/${id}/issues/iss_1/publish-web`, { revision: 0 }],
+        ['PATCH', `/v1/email-databases/${id}/issues/iss_1/web-page`, { revision: 0, title: 'x' }],
         ['POST', `/v1/email-databases/${id}/sendings/cmp_1/test`, { to: ['a@example.com'] }],
         ['PUT', `/v1/email-databases/${id}/sendings/cmp_1/schedule`, { local: '2030-01-01T09:00', timezone: 'UTC' }],
         ['DELETE', `/v1/email-databases/${id}/sendings/cmp_1/schedule`],
@@ -438,7 +453,7 @@ describe('email databases', () => {
       // No route is left out: a later piece adds its own above.
       const paths = Object.entries((h.app.swagger() as { paths: Record<string, object> }).paths).filter(([path]) => path.includes('/email-databases'));
       const documented = paths.flatMap(([path, methods]) => Object.keys(methods).map((method) => `${method.toUpperCase()} ${path.replace(/\{[^}]+\}/g, '*')}`));
-      const wildcard = (url: string) => url.replace(/\?.*/, '').replace(/versions\/\d+/, 'versions/*').replace(/(prj|eml|usr|inv|tpl|brd|med|ctc|lst|seg|imp|ecn|snd|msg|whk|whd|edm|cmp)_[^/]+/g, '*').replace('/export/contacts', '/export/*').replace('/streams/transactional', '/streams/*').replace('/reports/transactional', '/reports/*').replace('/warmups/wup_1', '/warmups/*');
+      const wildcard = (url: string) => url.replace(/\?.*/, '').replace(/versions\/\d+/, 'versions/*').replace(/(prj|eml|usr|inv|tpl|brd|med|ctc|lst|seg|imp|ecn|snd|msg|whk|whd|edm|cmp|nwl|iss)_[^/]+/g, '*').replace('/export/contacts', '/export/*').replace('/streams/transactional', '/streams/*').replace('/reports/transactional', '/reports/*').replace('/warmups/wup_1', '/warmups/*');
       expect(routes.map(([method, url]) => `${method} ${wildcard(url)}`).sort()).toEqual(documented.sort());
       for (const [method, url, payload] of routes) {
         const refused = await withKey(h.app, publishable.secret, method, url, payload);

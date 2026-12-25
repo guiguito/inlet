@@ -122,6 +122,7 @@ function sentence({ kind, details: d }: ActivityEntry, subject?: string): string
     case 'contacts_batch': return `Contacts written together: ${counts(d)}.${n(d.confirmations) > 0 ? ` ${pluralize(n(d.confirmations), 'person', 'people')} asked to confirm.` : ''}`;
     case 'contacts_bulk': return `${BULK[t(d.action)] ?? 'Changed:'} ${pluralize(n(d.changed), 'contact')}${n(d.refused) > 0 ? `, ${n(d.refused).toLocaleString()} refused` : ''}.${d.finished === false ? ' It was not finished.' : ''}`;
     case 'contact_deleted': return `${pluralize(Math.max(1, n(d.contacts)), 'contact')} deleted.`;
+    case 'newsletter_deleted': return `The newsletter ${name} was deleted, with its list, ${pluralize(n(d.subscribed), 'subscription')} and ${pluralize(n(d.issues), 'issue')}.`;
     case 'list_deleted': return `The list ${name} was deleted, with ${pluralize(n(d.subscribed), 'subscription')}.`;
     case 'suppression_lifted': return `A suppression was lifted: ${t(d.reason).replaceAll('_', ' ')}.`;
     case 'provider_suppressions_read': return `The provider’s own list was read: ${pluralize(n(d.added), 'address', 'addresses')} added to the suppressions.`;

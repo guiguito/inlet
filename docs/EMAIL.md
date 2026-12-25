@@ -255,7 +255,7 @@ A draft with problems is saved all the same, and says where each is. It cannot b
 
 **The purpose** (`transactional`, `campaign`, `newsletter`, `flow`) is chosen once. It decides which tags
 mean something, and only a transactional template has values and its own tracking: `clicks` and `opens`,
-counted in total and off by default. Campaigns and newsletters are sent from Release 11, flows from
+counted in total and off by default. One for newsletters may belong to a single one (`newsletterId`). Campaigns and newsletters are sent from Release 11, flows from
 Release 12; their templates can be prepared now.
 
 **Deleting** a transactional template asks for its key. Requests that name it are refused afterwards.
@@ -837,6 +837,39 @@ in all.
 
 `POST …/preflight` with a `content` and its `kind` says whether it could leave: the connection, the public
 address of the deployment, the domain, the sender, then every check of the content.
+
+## Newsletters
+
+A newsletter is a list people join, and the issues you send to it. Creating one creates its list, public and with double opt-in, and gives it an address, `/n/{slug}`.
+
+```bash
+curl -s -X POST "$API/newsletters" -H "$AUTH" -H "$JSON" -d '{"name": "Harbour Notes", "timezone": "Europe/Paris", "defaultLanguage": "fr", "languages": ["en"]}'
+curl -s -X POST "$API/newsletters/nwl_…/issues" -H "$AUTH" -H "$JSON" -d '{
+  "name": "Les marées d’hiver", "content": {"fr": {"subject": "Les marées d’hiver", "preheader": "", "markdown": "Bonjour {{first_name | \"\"}}"}}}'
+curl -s -X POST "$API/sendings/iss_…/preflight" -H "$AUTH" -H "$JSON" -d '{}'                          # recipients: 812
+curl -s -X PUT "$API/sendings/iss_…/schedule" -H "$AUTH" -H "$JSON" -d '{"local": "2027-03-28T09:00", "confirmRecipientCount": 812}'
+```
+
+**An issue is sent as a [campaign](#campaigns) is**, with the same states, checks, waves, guard, tests and goals. What differs:
+
+- **It takes its list, its sender, its brand and its timezone from its newsletter.** Change them there. 9:00 is 9:00 by the clocks of the newsletter, wherever you are.
+- **Whoever has no edition in their language reads the default one of the newsletter.** `fr-CA` reads `fr`.
+- **The frequency cap and quiet hours apply when the newsletter says so** (`frequencyCap`, `quietHours`). Both are off when it is created.
+- **What the newsletter gives is fixed with the issue.** Change its sender while an issue is scheduled, and the issue leaves as it was; it says `updateAvailable` until you update it. Another timezone moves nothing that is scheduled.
+
+**Its page** is at `/n/{newsletter}/{issue}`. The address is made of the title, and yours to change until the page is public.
+
+- It is public once its first message was accepted, so that a reader who passes it on is not answered 404 while the last wave waits.
+- `publish-web` publishes it without sending anything. You may still send it: the page then shows what was sent.
+- `"public": false` makes it private, at any time.
+- `web-page` corrects its text after the fact. The messages stay as they were, and the page says when it was corrected.
+- A follow-up has no page: its readers open the one of the issue it follows. A test of two versions shows A until there is a winner.
+
+**Deleting an issue** that was sent takes it out of the archive and keeps its report, among those `archived=true` lists, until an Admin deletes that with `?report=true`.
+
+**Another address** for the newsletter redirects the former one, until another newsletter of the deployment takes it.
+
+**Deleting a newsletter** takes an Admin and its exact name. Its pages answer 404 at once, and its list, its issues and their reports go with it. It is refused while an issue, or a campaign to its list, is scheduled or under way. `deletion-impact` says all of it before.
 
 ## Campaigns
 

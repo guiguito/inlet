@@ -1,7 +1,7 @@
 import { and, eq, inArray, sql, type SQL } from 'drizzle-orm';
-import { quietUntil, type FrequencyCap, type QuietHours, type SendingDraft } from '@inlet/shared/email';
+import { quietUntil, type FrequencyCap, type QuietHours, type SendingVersion } from '@inlet/shared/email';
 import type { Db } from '../../db/index.js';
-import { emailContacts, emailNewsletters, emailSendings, type EmailDatabaseRow, type EmailMessageRow } from '../../db/schema.js';
+import { emailContacts, emailSendings, type EmailDatabaseRow, type EmailMessageRow } from '../../db/schema.js';
 
 /**
  * How often a person is written to, and when (EM-620 to EM-623): the frequency cap, which ends a message, and quiet hours, which delay it.
@@ -35,15 +35,13 @@ export const overCapSql = ({ messages, days }: FrequencyCap, contactId: SQL, at:
     and (counted.state in ('accepted', 'delivered', 'bounced', 'unknown') or (counted.state = 'sending' and counted.batch_id is not null) or counted.repeated_at is not null)
     and not counted.on_test_connection and counted.id is distinct from ${own} offset ${messages - 1})`;
 
-/** The same for a sending as it is written: a campaign, or an issue whose newsletter chose it (EM-474), that is not exempt. */
-export async function cappedSql(db: Db, database: EmailDatabaseRow, { stream, capExempt }: Pick<SendingDraft, 'stream' | 'capExempt'>, newsletterId: string | null, contactId: SQL, at: Date, own?: SQL): Promise<SQL<boolean>> {
+/** EM-620, EM-474: whether it counts toward the cap: a campaign always, an issue when its newsletter had chosen so as it was frozen. Service messages are outside it (EM-623). */
+export const countsTowardCap = ({ stream, newsletter }: Pick<SendingVersion, 'stream' | 'newsletter'>): boolean => stream === 'marketing' && newsletter?.frequencyCap !== false;
+
+/** `overCapSql` for a sending: false of one that does not count, or that is exempt. */
+export function cappedSql(database: EmailDatabaseRow, sending: Pick<SendingVersion, 'stream' | 'capExempt' | 'newsletter'>, contactId: SQL, at: Date, own?: SQL): SQL<boolean> {
   const cap = capOf(database);
-  if (cap === null || stream !== 'marketing' || capExempt) return sql<boolean>`false`;
-  if (newsletterId !== null) {
-    const [newsletter] = await db.select({ counts: emailNewsletters.frequencyCap }).from(emailNewsletters).where(eq(emailNewsletters.id, newsletterId));
-    if (newsletter?.counts !== true) return sql<boolean>`false`;
-  }
-  return overCapSql(cap, contactId, at, own);
+  return cap === null || sending.capExempt || !countsTowardCap(sending) ? sql<boolean>`false` : overCapSql(cap, contactId, at, own);
 }
 
 /**
@@ -69,13 +67,13 @@ export async function overCap(tx: Db, database: EmailDatabaseRow, messages: read
 /** EM-623. A welcome message is neither: it is marketing, so it waits, and it is no campaign, so it does not count (EM-620). */
 const AT_ANY_HOUR: ReadonlySet<EmailMessageRow['sendingKind']> = new Set(['transactional', 'confirmation', 'test', 'diagnostic']);
 
-/** EM-621: of these messages, those for whom it is night, and when it ends. An issue waits when its newsletter chose it (EM-474). */
+/** EM-621: of these messages, those for whom it is night, and when it ends. An issue waits when its newsletter had chosen it as it was frozen (EM-474). */
 export async function quietEnds(db: Db, database: EmailDatabaseRow, messages: readonly Pick<EmailMessageRow, 'id' | 'contactId' | 'stream' | 'sendingKind' | 'sendingId'>[], now: Date): Promise<Map<string, Date>> {
   const night = nightOf(database);
   const marketing = night === null ? [] : messages.filter(({ stream, sendingKind, contactId }) => stream === 'marketing' && contactId !== null && !AT_ANY_HOUR.has(sendingKind));
   if (night === null || marketing.length === 0) return new Map();
   const issues = [...new Set(marketing.flatMap(({ sendingKind, sendingId }) => (sendingKind === 'issue' && sendingId !== null ? [sendingId] : [])))];
-  const obeying = new Set(issues.length === 0 ? [] : (await db.select({ id: emailSendings.id }).from(emailSendings).innerJoin(emailNewsletters, eq(emailNewsletters.id, emailSendings.newsletterId)).where(and(inArray(emailSendings.id, issues), eq(emailNewsletters.quietHours, true)))).map(({ id }) => id));
+  const obeying = new Set(issues.length === 0 ? [] : (await db.select({ id: emailSendings.id }).from(emailSendings).where(and(inArray(emailSendings.id, issues), sql`${emailSendings.version} #>> '{newsletter,quietHours}' = 'true'`))).map(({ id }) => id));
   const zones = new Map((await db.select({ id: emailContacts.id, timezone: emailContacts.timezone }).from(emailContacts).where(inArray(emailContacts.id, [...new Set(marketing.map(({ contactId }) => contactId!))]))).map(({ id, timezone }) => [id, timezone ?? database.timezone]));
   const ends = new Map<string, Date | null>();
   const endIn = (timezone: string): Date | null => {

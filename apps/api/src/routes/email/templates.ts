@@ -53,6 +53,7 @@ const fields = {
   name: nameSchema.optional(),
   key: keySchema.optional().describe('What a backend names it by. Unique in the email database.'),
   description: z.string().overwrite((text) => sanitizeText(text).trim()).max(1_000).optional(),
+  newsletterId: z.string().min(1).max(64).nullable().optional().describe('EM-420: the newsletter it is for, of a template for newsletters. Null: any of them.'),
   content: contentBodySchema.optional().describe('Every language: what is left out is removed.'),
   values: valuesSchema.optional(),
   tracking: z
@@ -67,6 +68,7 @@ const summaryShape = {
   name: z.string(),
   description: z.string(),
   purpose: purposeSchema,
+  newsletterId: z.string().nullable().describe('EM-420.'),
   languages: z.array(z.string()),
   revision: z.int().describe('EM-405: send it back with a save or a publication.'),
   publishedVersion: z.int().nullable().describe('What a request that names the template uses; null before the first publication.'),

@@ -537,7 +537,7 @@ function DeletePanel({ database }: { database: EmailDatabase }) {
             impact.data ? (
               <>
                 <p>
-                  This deletes {figure(impact.data.contacts, 'contact')}, {impact.data.subscribedContacts.toLocaleString()} of them subscribed, and {figure(impact.data.messages, 'message')}.
+                  This deletes {figure(impact.data.contacts, 'contact')}, {impact.data.subscribedContacts.toLocaleString()} of them subscribed, {figure(impact.data.newsletters, 'newsletter')} and {figure(impact.data.messages, 'message')}.
                 </p>
                 {impact.data.sendingsInProgress > 0 ? (
                   <p className="text-destructive">{pluralize(impact.data.sendingsInProgress, 'sending')} in progress. Pause or stop before deleting.</p>

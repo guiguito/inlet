@@ -430,6 +430,7 @@ export type EmailDatabasePatch = {
 export type EmailDeletionImpact = {
   contacts: number;
   subscribedContacts: number;
+  newsletters: number;
   messages: number;
   sendingsInProgress: number;
   unsubscribeLinksUntil: string | null;

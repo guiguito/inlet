@@ -8203,3 +8203,21 @@ On the development machine at a load of 5, 100,000 recipients beside 204,000 con
 - **A goal is over once it was read a day after its last window.** Until then it stays open, whatever the date.
 - **A link is the one a sending began with if it is older than the sending.** Taken away and made again it is another, since nobody knows what was missed, and the goal ends with the figures it has.
 
+
+### 38.11 Newsletters and their issues
+
+- **An issue holds nothing its newsletter gives it.** Its draft names no list, sender or brand; `withNewsletter` adds those of now wherever it is shown, checked, counted or frozen, and the version keeps them, with three choices beside them: the default language, the cap and the quiet hours. So a change of the newsletter reaches every draft at once, and nothing that is
+  scheduled or under way, which says `updateAvailable`. The cap and the night were read from the newsletter at the draw and at each attempt (38.8), and would have changed what was already on its way. *Rejected*: copying the sender and the brand into each draft, which are then wrong in all of them after a change; an issue with a sender or a brand of its own, which neither EM-470 nor EM-474 gives it.
+- **What an issue takes is compared again as it is frozen.** It is no part of the issue's revision, so an act that counted under one newsletter and would freeze another is refused.
+- **An issue leaves by the clocks of its newsletter alone.** `schedule` fills in the timezone, and refuses another: a page that still shows the former one says so, instead of being off by some hours. The instant is kept, so a later change of the timezone moves nothing.
+- **"Sent" in EM-466 begins with the first message accepted**, whatever becomes of the rest. A plan may last days, and a reader of its first wave who passes the address on would send people to a 404; one that was stopped has readers as well. It is read from `email_recipients`, which outlives the messages. The test connection writes none, so there the page waits for the end.
+- **The page shows what was sent, unless somebody corrected it since the sending began.** What was published on the web before that is what nobody received, so it gives way. No act has to write it: `pageOf` compares the two times.
+- **`public` and the address are of the page, not of the message.** They are saved in any state and are never "changes not in the scheduled version": an issue made private an hour before its time would else be public at its time. The address stays once the page is public, since links lead there.
+- **A follow-up has no page and no address**, nor has a copy of one. Its readers open the page of the issue it follows.
+- **A correction belongs to the revision of the issue.** Of two people who correct a page, the second is refused.
+- **What is published on the web has to compile, in each complete edition, and no more.** The checks of a message ask for a way to leave and a postal address, which a page has no use for.
+- **Deleting an issue that was sent, and its report, are two requests**, the second with `report=true`. The same request sent again after a lost answer would otherwise delete the report. What was deleted from the archive is among the archived, keeps its address, and is not brought back: duplicate it.
+- **Addresses of newsletters are chosen one at a time in the deployment**, under an advisory lock taken after the email database: two databases share them. A former address of somebody is given to who asks for it by name, as EM-460 says, and never proposed.
+- **The list of a newsletter has its name, its description and its sender**, written with it and refused on the list. A confirmation and an issue would otherwise come from two senders.
+- **A language to choose is not asked for when a newsletter is created.** EM-460 names what is on and what is off, and not this one; with one language there is nothing to choose.
+- **A newsletter has no "same save sent again".** Its row does not say who saved last, and its settings are not saved as one types.

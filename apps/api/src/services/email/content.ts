@@ -27,6 +27,7 @@ import {
   type MessageKind,
   type Sender,
   type SendingTest,
+  type SendingVersion,
   type TagValue,
   type TemplateValues,
   type Variants,
@@ -85,6 +86,9 @@ export const stampContent = (next: Content, before: Content = {}): Content =>
   Object.fromEntries(Object.entries(next).map(([language, edition]) => [language, stampPlainText(edition, Object.hasOwn(before, language) ? before[language] : undefined)]));
 
 export const emptyContent = (language: string): Content => ({ [language]: { format: 'blocks', subject: '', preheader: '', blocks: [] } });
+
+/** EM-451: whoever has no edition in their language reads the default one, which for an issue is its newsletter's. */
+export const readIn = (database: EmailDatabaseRow, { newsletter }: Pick<SendingVersion, 'newsletter'>): EmailDatabaseRow => (newsletter ? { ...database, defaultLanguage: newsletter.defaultLanguage } : database);
 
 // --- What it is compiled with ---------------------------------------------------------------
 

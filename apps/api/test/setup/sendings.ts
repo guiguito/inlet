@@ -6,6 +6,7 @@ import type { AppContext } from '../../src/context.js';
 import { emailAudience, emailContacts, emailMessages, emailSendings } from '../../src/db/schema.js';
 import { freezeContent, variantsOf } from '../../src/services/email/content.js';
 import { drawAudience } from '../../src/services/email/audience.js';
+import { withNewsletter } from '../../src/services/email/sending-states.js';
 import { stageMessages } from '../../src/services/email/staging.js';
 import { addressHash } from '../../src/services/email/suppressions.js';
 import { databaseRow } from './mail.js';
@@ -34,14 +35,15 @@ export async function addPeople(ctx: AppContext, databaseId: string, n: number, 
 
 type Row = Partial<typeof emailSendings.$inferInsert>;
 
-/** A campaign that has just started: its draft is its version, its content is frozen, and nobody is drawn yet. */
+/** A campaign that has just started: its draft is its version, its content is frozen, and nobody is drawn yet. An issue has the choices of its newsletter, and the list and the sender it is given. */
 export async function startedSending(ctx: AppContext, databaseId: string, input: z.input<typeof sendingDraftSchema>, row: Row = {}): Promise<string> {
   const draft = draftOf(input);
   const id = row.id ?? newId('emailCampaign');
   const contentVersionId = await freezeContent(ctx, ctx.db, await databaseRow(ctx, databaseId), {
     sendingKind: 'campaign', sendingId: id, kind: draft.stream, senderId: draft.senderId, content: draft.content, variants: variantsOf(draft.content, draft.test),
   });
-  await ctx.db.insert(emailSendings).values({ id, emailDatabaseId: databaseId, kind: 'campaign', name: draft.name, state: 'sending', draft, version: draft, versionRevision: 0, contentVersionId, stream: draft.stream, listId: draft.listId, startedAt: new Date(), ...row });
+  const newsletter = row.newsletterId ? (await withNewsletter(ctx.db, { newsletterId: row.newsletterId }, draft)).newsletter : undefined;
+  await ctx.db.insert(emailSendings).values({ id, emailDatabaseId: databaseId, kind: 'campaign', name: draft.name, state: 'sending', draft, version: { ...draft, ...(newsletter ? { newsletter } : {}) }, versionRevision: 0, contentVersionId, stream: draft.stream, listId: draft.listId, startedAt: new Date(), ...row });
   return id;
 }
 

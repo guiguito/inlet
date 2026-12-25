@@ -42,7 +42,7 @@ export function emailCampaignRoutes(ctx: AppContext): FastifyPluginAsyncZod {
       async (request) => {
         const { database } = await access(request, 'viewer');
         const { cursor, limit, ...filter } = request.query;
-        const { sendings, nextCursor } = await listSendings(ctx, database.id, 'campaign', filter, { cursor, limit });
+        const { sendings, nextCursor } = await listSendings(ctx, database, 'campaign', filter, { cursor, limit });
         return { campaigns: sendings, nextCursor };
       },
     );

@@ -3146,7 +3146,7 @@ POST   …/content/convert      {markdown} or {blocks} → {blocks, markdown, pr
 GET    …/content/reference    the blocks, the tags with your attributes, the conditions, the lists
 
 GET    …/templates            {templates, starters}
-POST   …/templates            {name, purpose, key?, content?, values?, tracking?} or {starter} or {name, fromMessageId} or {name, fromSendingId}
+POST   …/templates            {name, purpose, key?, content?, values?, tracking?, newsletterId?} or {starter} or {name, fromMessageId} or {name, fromSendingId}
                               `fromMessageId`: a transactional message sent with `content`; 409 sending_state_conflict when its content is not kept
 GET    …/templates/{idOrKey}
 PATCH  …/templates/{idOrKey}  {revision, …what changes}
@@ -3192,6 +3192,36 @@ mail companies fetch images for all their users from a few addresses. It serves 
 `image/gif`, `immutable` for a year, with `nosniff` and a policy under which nothing runs. A deleted file
 answers `404`; a proxy or a mail client may keep its copy.
 
+### Newsletters and issues
+
+[`docs/EMAIL.md`](EMAIL.md#newsletters) explains them with examples.
+
+```
+GET    …/newsletters                           {newsletters}, by name, each with `readers`
+POST   …/newsletters                           {name, slug?, description?, senderId?, brandId?, timezone?, defaultLanguage?, languages?, words?, pages?, asks?, embedding?, embedOrigins?, frequencyCap?, quietHours?} → 201, with its list
+GET    …/newsletters/free-slug                 ?name= → {slug}, free now
+GET    …/newsletters/{newsletterId}
+PATCH  …/newsletters/{newsletterId}            {revision, …what changes}
+GET    …/newsletters/{newsletterId}/deletion-impact   Admin → {name, readers, issues, reports, usedBy, notice}
+DELETE …/newsletters/{newsletterId}            ?confirm=<exact name>, Admin
+
+GET    …/newsletters/{newsletterId}/issues     ?state=&search=&archived=true&cursor=&limit= → {issues, nextCursor}, each with `figures`
+POST   …/newsletters/{newsletterId}/issues     {name, slug?, public?, content? | templateId?, audience?, …} → 201 the issue, a draft
+GET    …/issues/{issueId}                      ?body=markdown
+PATCH  …/issues/{issueId}                      {revision, …what changes}
+DELETE …/issues/{issueId}                      → {deleted, followUps}. Once it was sent, `deleted` is false and its report is kept; ?report=true, by an Admin, deletes that too
+POST   …/issues/{issueId}/duplicate            → 201 a draft
+POST   …/issues/{issueId}/publish-web          {revision}: a page, and no message
+PATCH  …/issues/{issueId}/web-page             {revision, title?, content?}: corrects the page alone
+```
+
+An issue is checked, scheduled, sent, paused and followed up by the [routes of a sending](#campaigns), with its ID as `sendingId`. Its draft has the fields of a campaign's but `stream`, `listId`, `senderId`, `senderName` and `brandId`, which a read shows as its newsletter has
+them and a save refuses. `schedule` takes no `timezone`, or that of the newsletter (`400 validation_failed` otherwise).
+
+`issue` holds what is of its page: `slug`, `address`, `public`, `onWeb`, `publishedAt`, `correctedAt`, `removedAt`; null for a campaign. `public` is saved in any state. `slug` is refused with `409 sending_state_conflict` while the page is public, and with `409 name_conflict` when another issue has it.
+
+A newsletter's `slug` is unique in the deployment (`409 name_conflict`). `pages` and `asks` take the switches that change, and every other field is replaced whole. The list of a newsletter has its `newsletterId`; its name, description and sender are changed on the newsletter, and it is not deleted alone (`409 list_in_use`).
+
 ### Campaigns
 
 [`docs/EMAIL.md`](EMAIL.md#campaigns) explains them with examples: the states, the number to confirm, what happens at the time.
@@ -3209,7 +3239,7 @@ POST   …/campaigns/{campaignId}/archive        {archived?: false to bring it b
 POST   …/sendings/{sendingId}/preflight        {of?: "draft" | "version"} → {sendable, checks, recipients, audience}
 POST   …/sendings/{sendingId}/test             {to: [up to 5], language?, variant?, contactId?} → 202 {messages}
 POST   …/sendings/{sendingId}/send             {confirmRecipientCount}
-PUT    …/sendings/{sendingId}/schedule         {local: "2027-03-28T09:00", timezone, confirmRecipientCount}: schedules, or moves
+PUT    …/sendings/{sendingId}/schedule         {local: "2027-03-28T09:00", timezone?, confirmRecipientCount}: schedules, or moves
 DELETE …/sendings/{sendingId}/schedule         back to a draft: scheduled, held or failed, while nothing has left
 POST   …/sendings/{sendingId}/update-scheduled {confirmRecipientCount}
 POST   …/sendings/{sendingId}/confirm          {confirmRecipientCount}: a held one goes on
@@ -3223,7 +3253,7 @@ POST   …/sendings/{sendingId}/retry-failures   {confirmRecipientCount, mayRece
 POST   …/sendings/{sendingId}/follow-up        {what: "capped" | "joined_since" | "not_released" | "not_received", mayReceiveTwice?, excludeCause?} → 201 a draft
 ```
 
-A `sendingId` is the ID of a campaign. Every act answers the campaign as it now is. A draft has `name`, `content`, `test`, `stream`
+A `sendingId` is the ID of a campaign or of an issue. Every act answers it as it now is. A draft has `name`, `content`, `test`, `stream`
 (`marketing` or `service`), `listId`, `senderId`, `senderName` (in place of the sender's own), `brandId`, `audience`, `plan`, `skipFirstTenth`, `holdoutPercent`, `goal`, `tracking`,
 `guard`, `links`, `capExempt` and `public`. A save replaces each field it names whole.
 
@@ -3449,13 +3479,13 @@ the list as subject; `import_finished` and `import_failed`, with the import as s
 the webhook as subject and the origin of its address in `details`; `guard_limits_changed` (`details.before` and `.after`); `warmup_started`, `warmup_changed` and
 `warmup_ended`, with the domain as subject, the last by Inlet itself when the plan has reached its end; `restore_released` (`details`: the label, when the backup was last alive, and how many messages became `unknown`);
 `sending_sent`, `sending_scheduled` (`details.at`, and `moved`), `sending_unscheduled`, `sending_updated`, `sending_confirmed`, `sending_paused` (`details.by`, `until`), `sending_resumed` and `sending_stopped`,
-and by Inlet itself `sending_held` (`details.reason`, with the checks or both numbers), `wave_released` (`details.wave`, `people`), `variant_chosen` (`details.winner`, and `by`: `rule` or `unclear`, with what the rule compared; a person's has `person`), `sending_finished` and `sending_failed`, with the campaign as subject. A transactional message has no
+and by Inlet itself `sending_held` (`details.reason`, with the checks or both numbers), `wave_released` (`details.wave`, `people`), `variant_chosen` (`details.winner`, and `by`: `rule` or `unclear`, with what the rule compared; a person's has `person`), `sending_finished` and `sending_failed`, with the campaign or the issue as subject; `newsletter_deleted` (`details` has its name, the counts of its list and `issues`). A transactional message has no
 entry: the message log has it, with who caused it. No entry holds an address. It is kept for the life
 of the database.
 
 ### Deletion
 
-The impact counts contacts, those subscribed to a list and messages. `sendingsInProgress` above 0
+The impact counts contacts, those subscribed to a list, newsletters and messages. `sendingsInProgress` above 0
 means deletion is refused with `409 email_sending_in_progress`. `unsubscribeLinksUntil` is a date when
 marketing was sent in the last 60 days, since several countries require its unsubscribe links to work
 until then, and `remainsAtProvider`, the domains, webhooks and queues that stay at your mail

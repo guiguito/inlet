@@ -298,15 +298,16 @@ export async function updateEmailDatabase(ctx: AppContext, databaseId: string, p
 const UNSUBSCRIBE_LINK_DAYS = 60;
 
 export const EMAIL_DELETION_NOTICE =
-  'Deleting removes the contacts and their consent, the lists, the content, the messages and their reports, the connections with their credentials, the webhooks, the memberships, invitations and notification settings. People who receive earlier messages can no longer unsubscribe through their links, and the images of those messages disappear. The suppressions and opt-outs go too: export them first, and carry them to any tool that writes to these people next. That export cannot name a contact you deleted: only a keyed hash of the address was kept, to refuse it here.';
+  'Deleting removes the contacts and their consent, the lists, the content, the newsletters with their public pages, the messages and their reports, the connections with their credentials, the webhooks, the memberships, invitations and notification settings. People who receive earlier messages can no longer unsubscribe through their links, and the images of those messages disappear. The suppressions and opt-outs go too: export them first, and carry them to any tool that writes to these people next. That export cannot name a contact you deleted: only a keyed hash of the address was kept, to refuse it here.';
 
-/** EM-004 to EM-006, FD-008. Newsletters join the figures with Release 11. */
+/** EM-004 to EM-006, FD-008. */
 export async function emailDeletionImpact(ctx: AppContext, database: EmailDatabaseRow) {
-  const figures = await ctx.db.execute<{ contacts: string; subscribed: string; messages: string }>(sql`
+  const figures = await ctx.db.execute<{ contacts: string; subscribed: string; newsletters: string; messages: string }>(sql`
     select
       (select count(*) from email_contacts where email_database_id = ${database.id}) as contacts,
       (select count(distinct s.contact_id) from email_subscriptions s join email_lists l on l.id = s.list_id
         where l.email_database_id = ${database.id} and s.state = 'subscribed') as subscribed,
+      (select count(*) from email_newsletters where email_database_id = ${database.id}) as newsletters,
       (select count(*) from email_messages where email_database_id = ${database.id}) as messages`);
   const since = new Date(ctx.now() - UNSUBSCRIBE_LINK_DAYS * 86_400_000).toISOString().slice(0, 10);
   const [marketing] = await ctx.db
@@ -328,6 +329,7 @@ export async function emailDeletionImpact(ctx: AppContext, database: EmailDataba
   return {
     contacts: Number(row.contacts),
     subscribedContacts: Number(row.subscribed),
+    newsletters: Number(row.newsletters),
     messages: Number(row.messages),
     sendingsInProgress: await emailSendingsInProgress(ctx.db, sql`select ${database.id}`),
     /** The day from which the unsubscribe links of the last marketing messages are no longer required; null when none is recent. */

@@ -1,12 +1,12 @@
 import { and, eq, inArray, sql, type SQL } from 'drizzle-orm';
-import { NEXT_SENDING_STATE, utmOf, type HeldDetails, type HeldReason, type SegmentDefinition, type SendingDraft, type SendingState } from '@inlet/shared/email';
+import { NEXT_SENDING_STATE, utmOf, type HeldDetails, type HeldReason, type SegmentDefinition, type SendingDraft, type SendingState, type SendingVersion } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { emailAudience, emailLists, emailSegments, emailSendings, emailWaves, type EmailDatabaseRow } from '../../db/schema.js';
+import { emailAudience, emailLists, emailNewsletters, emailSegments, emailSendings, emailWaves, type EmailDatabaseRow, type EmailNewsletterRow } from '../../db/schema.js';
 import { apiError } from '../../lib/errors.js';
 import { recordEmailActivity } from './activity.js';
 import { audienceSql } from './audience.js';
-import { freezeContent, variantsOf, type FreezeInput } from './content.js';
+import { freezeContent, readIn, variantsOf, type FreezeInput } from './content.js';
 import { forgetMessagesOf } from './states.js';
 
 /**
@@ -50,6 +50,14 @@ export async function findSending(db: Db, databaseId: string, id: string, lock =
   return row;
 }
 
+/** One newsletter of this database. To change it, `lock` it, after the database. */
+export async function findNewsletter(db: Db, databaseId: string, id: string, lock = false): Promise<EmailNewsletterRow> {
+  const query = db.select().from(emailNewsletters).where(and(eq(emailNewsletters.id, id), eq(emailNewsletters.emailDatabaseId, databaseId)));
+  const [row] = lock ? await query.for('no key update') : await query;
+  if (!row) throw apiError('not_found', 'That newsletter does not exist.');
+  return row;
+}
+
 export const wordOf = ({ kind }: Pick<SendingRow, 'kind'>): 'issue' | 'campaign' => (kind === 'issue' ? 'issue' : 'campaign');
 
 /** EM-217: refused, naming the state it is in. `what` follows "it cannot". */
@@ -78,6 +86,25 @@ export async function heldSendings(db: Db, databaseId: string): Promise<string[]
   return rows.map(({ id }) => id).sort();
 }
 
+// --- What an issue takes from its newsletter (EM-470, EM-474) -----------------------
+
+/**
+ * A draft as it would be sent: that of an issue with the list, the sender, the brand and the choices of its newsletter as they are now. A campaign's is as it is
+ * written. Whatever checks, counts, shows or freezes what is written asks it, so that all of them see the same.
+ */
+export async function withNewsletter(db: Db, sending: Pick<SendingRow, 'newsletterId'>, draft: SendingDraft): Promise<SendingVersion> {
+  if (sending.newsletterId === null) return draft;
+  const [newsletter] = await db.select().from(emailNewsletters).where(eq(emailNewsletters.id, sending.newsletterId));
+  if (!newsletter) throw notFound();
+  const { listId, senderId, brandId, defaultLanguage, frequencyCap, quietHours } = newsletter;
+  return { ...draft, stream: 'marketing', listId, senderId, brandId, newsletter: { defaultLanguage, frequencyCap, quietHours } };
+}
+
+/** The other way: what a person wrote of a version, as a draft holds it. That of an issue names nothing its newsletter gives. */
+export function writtenOf(kind: SendingRow['kind'], { newsletter, ...draft }: SendingVersion): SendingDraft {
+  return kind === 'issue' ? { ...draft, stream: 'marketing', listId: null, senderId: null, brandId: null } : draft;
+}
+
 // --- Freezing (EM-453, EM-472) ---------------------------------------------------
 
 /** What a draft is frozen with. */
@@ -97,7 +124,7 @@ export type Frozen = Pick<SendingRow, 'version' | 'versionRevision' | 'contentVe
  * and is refused here with its place in the draft, or after, and finds that they are used (EM-037, EM-068).
  */
 export async function freezeSending(ctx: AppContext, tx: Db, database: EmailDatabaseRow, sending: SendingRow): Promise<Frozen> {
-  const { draft } = sending;
+  const draft = await withNewsletter(tx, sending, sending.draft);
   const { audience } = draft;
   const segmentIds = [...new Set([...(audience.segmentId === undefined ? [] : [audience.segmentId]), ...audience.exclude.segments])].sort();
   const segments = segmentIds.length === 0 ? [] : await tx.select({ definition: emailSegments.definition }).from(emailSegments).where(and(eq(emailSegments.emailDatabaseId, database.id), inArray(emailSegments.id, segmentIds))).orderBy(emailSegments.id).for('key share');
@@ -105,7 +132,7 @@ export async function freezeSending(ctx: AppContext, tx: Db, database: EmailData
   if (listIds.length > 0) await tx.select({ id: emailLists.id }).from(emailLists).where(and(eq(emailLists.emailDatabaseId, database.id), inArray(emailLists.id, listIds))).orderBy(emailLists.id).for('key share');
   // Read again now that nothing of it can go: whatever has gone is refused.
   await audienceSql(ctx, tx, database, draft, sending, new Date());
-  const contentVersionId = await freezeContent(ctx, tx, database, freezingOfSending(sending, draft));
+  const contentVersionId = await freezeContent(ctx, tx, readIn(database, draft), freezingOfSending(sending, draft));
   return { version: draft, versionRevision: sending.revision, contentVersionId, stream: draft.stream, listId: draft.listId, segmentIds };
 }
 
@@ -159,7 +186,7 @@ export const backToDraft = async (tx: Db, sending: SendingRow): Promise<SendingR
 export const problemsOf = (error: { message: string; details?: readonly { path?: string | undefined; message: string }[] | undefined }, check: string): { check: string; message: string }[] =>
   (error.details?.length ? error.details : [{ message: error.message }]).slice(0, 20).map(({ message }) => ({ check, message }));
 
-export const versionOf = (sending: Pick<SendingRow, 'id' | 'version'>): SendingDraft => {
+export const versionOf = (sending: Pick<SendingRow, 'id' | 'version'>): SendingVersion => {
   if (sending.version === null) throw new Error(`The sending ${sending.id} has no version.`);
   return sending.version;
 };

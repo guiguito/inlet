@@ -101,7 +101,7 @@ export async function listMedia(ctx: AppContext, database: EmailDatabaseRow, pag
   return { media: shown.map(({ media }) => mediaView(ctx, database, media)), nextCursor: rows.length > page.limit && last ? writeCursor(last.at, last.media.id) : null };
 }
 
-export type MediaUse = { kind: 'template' | 'brand' | 'list'; id: string; name: string; where: string };
+export type MediaUse = { kind: 'template' | 'brand' | 'list' | 'issue' | 'campaign'; id: string; name: string; where: string };
 
 /**
  * EM-432: where a file is used, found by its key, which stands in every address of it. `sent` when a
@@ -127,6 +127,9 @@ async function usesOf(db: Db, databaseId: string, row: MediaRow): Promise<{ used
     union all
     select 'list', l.id, l.name, 'confirmation message' from email_lists l left join email_content_versions c on c.id = l.confirmation_version_id
       where l.email_database_id = ${databaseId} and (strpos(l.confirmation_draft::text, ${key}) > 0 or strpos(c.compiled::text, ${key}) > 0)
+    union all
+    select s.kind::text, s.id, s.name, u."where" from email_sendings s cross join lateral (values ('draft', s.draft::text), ('version that is sent', s.version::text), ('web page', s.web::text)) u ("where", content)
+      where s.email_database_id = ${databaseId} and strpos(u.content, ${key}) > 0
     order by 1 desc, 3, 2, 4`);
   const sent = await db.execute(sql`
     select 1 from email_content_versions c
