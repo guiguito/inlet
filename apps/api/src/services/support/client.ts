@@ -50,7 +50,7 @@ const contextSchema = z.strictObject({
 });
 
 /** Remote Config 9.2. */
-const attributesSchema = z
+export const attributesSchema = z
   .record(z.string().regex(CONFIG_ATTRIBUTE_KEY_PATTERN), z.union([z.string().overwrite(sanitizeText).max(CONFIG_CONTEXT_LIMITS.attributeValueMaxLength), z.number(), z.boolean()]))
   .refine((attributes) => Object.keys(attributes).length <= CONFIG_CONTEXT_LIMITS.attributesMax, `At most ${CONFIG_CONTEXT_LIMITS.attributesMax} attributes.`);
 
@@ -96,9 +96,13 @@ const notFound = () => apiError('conversation_not_found', 'That conversation doe
 /** Also what keeps a long path out of the memory of answers. */
 const isConversationId = (id: string) => id.length <= 64 && isId('conversation', id);
 
-/** A requester is theirs by its device, or by a user ID that was proven: never by one that is claimed (SU-035). */
+/**
+ * A requester is theirs by its device, or by a user ID that was proven: never by one that is claimed (SU-035).
+ * And only once there is something for them in it: one the team opened is not there until its first reply
+ * leaves, or it would announce a reply that may be taken back (SU-073, SU-082).
+ */
 export const isOwn = (owner: Owner) =>
-  and(eq(p.supportDatabaseId, owner.databaseId), eq(p.isRequester, true), owner.kind === 'device' ? eq(p.deviceId, owner.id) : and(eq(p.userId, owner.id), eq(p.userIdVerified, true)));
+  and(eq(p.supportDatabaseId, owner.databaseId), eq(p.isRequester, true), sql`(select o.last_client_position > 0 from support_conversations o where o.id = support_participants.conversation_id)`, owner.kind === 'device' ? eq(p.deviceId, owner.id) : and(eq(p.userId, owner.id), eq(p.userIdVerified, true)));
 
 const seenColumns = {
   id: e.id,
@@ -135,7 +139,7 @@ function clientEntry(row: Seen, owner: Owner): ClientEntry {
 }
 
 /** SU-013. Asked of the state the person is told (`stateToTell`), or what they meet would tell them of a reply on its way. */
-const closed = (row: Pick<SupportConversationRow, 'state' | 'solvedAt'>, now: number) => row.state === 'solved' && row.solvedAt !== null && now - row.solvedAt.getTime() > REOPEN_MS;
+export const isClosed = (row: Pick<SupportConversationRow, 'state' | 'solvedAt'>, now: number) => row.state === 'solved' && row.solvedAt !== null && now - row.solvedAt.getTime() > REOPEN_MS;
 
 /** What `stateToTell` leaves out, the latest first. Under the conversation's lock. */
 export const leavingOf = async (tx: Db, conversationId: string): Promise<ReplyUndo[]> =>
@@ -179,7 +183,7 @@ async function views(tx: Db, owner: Owner, now: number, conversationId?: string)
         number: row.number,
         subject: row.subject,
         state: clientState(told.state),
-        writable: !blocked && !closed(told, now),
+        writable: !blocked && !isClosed(told, now),
         createdAt: row.createdAt.toISOString(),
         unread: row.unread,
         continues: row.continues,
@@ -299,6 +303,9 @@ async function lostDevice(tx: Db, databaseId: string, messageId: string, hash: s
 }
 
 type Requester = NewConversation['requester'];
+
+/** SU-013: what is known of the person, for the conversation that continues theirs. */
+export const asRequester = ({ deviceId, userId, userIdVerified, email, emailCertainty, name, installationId, sessionId }: SupportParticipantRow): Requester => ({ deviceId, userId, userIdVerified, email, emailCertainty, name, installationId, sessionId });
 
 /**
  * What the request says of the person. A token's user ID is proven and its address and name are vouched
@@ -467,9 +474,8 @@ export async function sendMessage(ctx: AppContext, proof: SupportProof, conversa
       const { conversation, requester } = await lockOwn(tx, owner, conversationId);
       touched.push(conversation.id);
       const news = said(proof, body);
-      if (closed(stateToTell(conversation, await leavingOf(tx, conversation.id)), now) || (await isFull(tx, conversation, ctx.env.limits.supportEntriesMax))) {
-        const { deviceId, userId, userIdVerified, email, emailCertainty, name, installationId, sessionId } = requester;
-        const next = await begin(ctx, tx, { owner, proven, address, counted }, body, hash, { deviceId, userId, userIdVerified, email, emailCertainty, name, installationId, sessionId, ...news }, conversation);
+      if (isClosed(stateToTell(conversation, await leavingOf(tx, conversation.id)), now) || (await isFull(tx, conversation, ctx.env.limits.supportEntriesMax))) {
+        const next = await begin(ctx, tx, { owner, proven, address, counted }, body, hash, { ...asRequester(requester), ...news }, conversation);
         held = next.held;
         return { ...(await written(tx, owner, now, next.id)), continues: conversation.id };
       }

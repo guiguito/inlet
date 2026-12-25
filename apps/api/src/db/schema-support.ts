@@ -271,7 +271,7 @@ export const supportEntries = pgTable(
     participantId: text('participant_id'),
     userId: text('user_id'),
     credentialId: text('credential_id'),
-    /** SU-150: the key that proposed what a person sent. */
+    /** SU-150: the key that proposed what a member sent. Of a message, the key that added it on the person's behalf (SU-074): null, they wrote it themselves. */
     preparedByCredentialId: text('prepared_by_credential_id'),
     /** The name shown to the person when it was written (SU-083). */
     authorName: text('author_name'),
@@ -415,6 +415,42 @@ export const supportDrafts = pgTable(
     updatedAt,
   },
   (table) => [primaryKey({ columns: [table.conversationId, table.userId] })],
+);
+
+/** SU-152: the one reply proposed in a conversation, by a key or a member. `last_seen` is the position it was written after. */
+export const supportProposals = pgTable(
+  'support_proposals',
+  {
+    conversationId: conversationId().primaryKey(),
+    markdown: text('markdown').notNull(),
+    /** For the team. */
+    reason: text('reason'),
+    userId: text('user_id'),
+    credentialId: text('credential_id'),
+    lastSeen: integer('last_seen').notNull(),
+    /** Which proposal it is, too: whoever sends one says which they read. */
+    createdAt,
+  },
+  (table) => [check('support_proposals_one_author', sql`num_nonnulls(${table.userId}, ${table.credentialId}) = 1`)],
+);
+
+/**
+ * SU-151: the replies of keys in the last hour, for their limit. Without a foreign key to the entry: one that was
+ * sent counts though its conversation is deleted, which a key may do. One taken back goes from here too.
+ */
+export const supportKeyReplies = pgTable('support_key_replies', { entryId: text('entry_id').primaryKey(), supportDatabaseId: databaseId(), createdAt }, (table) => [index('support_key_replies_db_idx').on(table.supportDatabaseId, table.createdAt)]);
+
+/** The first answer to a request that opens a conversation or adds a message, for 24 hours. It holds IDs, and nothing of the person. */
+export const supportIdempotencyKeys = pgTable(
+  'support_idempotency_keys',
+  {
+    supportDatabaseId: databaseId(),
+    key: text('key').notNull(),
+    requestHash: text('request_hash').notNull(),
+    answer: jsonb('answer').$type<unknown>().notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.supportDatabaseId, table.key] }), index('support_idempotency_keys_expiry_idx').on(table.expiresAt)],
 );
 
 /** SU-085: the members a note names, and when each saw it. */

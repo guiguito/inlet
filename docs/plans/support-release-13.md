@@ -78,7 +78,8 @@ Recorded in `docs/DECISIONS.md` section 38 by the task that carries them out. An
 | `apps/api/src/services/support/inbox.ts` | Views, counts, search, one conversation, read markers |
 | `apps/api/src/services/support/presence.ts` | Who is looking, in memory |
 | `apps/api/src/services/support/library.ts` | Tags, saved replies, shown names |
-| `apps/api/src/services/support/proposals.ts` | Proposed replies and key-reply limits |
+| `apps/api/src/services/support/proposals.ts`, `key-replies.ts` | Proposed replies; whether a key may reply, and its limits |
+| `apps/api/src/services/support/behalf.ts`, `idempotency.ts` | What a backend adds in a person's name; requests that may be repeated |
 | `apps/api/src/services/support/notices.ts`, `support-slack-message.ts` | What Slack is told, and in what words |
 | `apps/api/src/services/support/retention.ts`, `exports.ts`, `erasure.ts`, `worker.ts` | One each |
 | `apps/api/src/routes/support/{client,databases,conversations,library}.ts`, `routes/user-tokens.ts` | HTTP |
@@ -911,7 +912,7 @@ What later stages stand on. Each task adds what it leaves: modules, functions, t
 - A state set beside a reply goes through `applyCause`, which sets `state_since`: taking back and `stateToTell` compare both. Never write `state` alone.
 - **A merge (Task 10)** moves replies on their way with their `undo` as it is, and gives the target's entries positions above both `last_position`, so that a `lastSeen` from before meets `conversation_changed`. While a reply is on its way, judge the source by `stateToTell`, not by `state`: its person may still be waiting, and the client must not read `answered` early. It moves drafts too, whose key is conversation and user.
 - `details` of `conversation_changed` is an object: `ApiError` of `apps/web/src/lib/api.ts` types it as a list (Task 19).
-- **Task 13** lifts the refusal of keys at its top; the rest of `sendReply` and `undoReply` takes a key but for the assignment. The author's name comes from `replyName(tx, database, principal)` of `library.ts`, for a key too. `savedReplyGaps` refuses the four names with a fallback too.
+- The author's name comes from `replyName(tx, database, principal)` of `library.ts`, for a key too. `savedReplyGaps` refuses the four names with a fallback too.
 - The client of the interface stops saving a draft before it sends: a save that arrives after the reply brings the draft back.
 - Unread mentions: `support_mentions.seen_at is null` (Task 11).
 - `lastSeen` is refused for one's own entries too: after a send, the interface sends the `position` of the entry it got back (Task 19). A client route that asks whether a conversation is closed asks `stateToTell`.
@@ -924,7 +925,7 @@ What later stages stand on. Each task adds what it leaves: modules, functions, t
 - After a merge the target has participants who are not its requester and are the same person. Erasure looks at every participant (Task 15). Stage C must not send them mail as if they were somebody else, and may use their address when the requester has none.
 - `support_entries.undo.conversationId` stays that of the conversation the reply was sent in. A target's own replies on their way have their `undo` rewritten by the merge.
 - `support_entries.continues` is of the message that had to open another conversation (SU-013), and is what a repeat is answered. The link of the conversation itself is `support_conversations.continues`, which a merge may move.
-- **Reading (Task 11, DECISIONS 38.11).** `listConversations`, `searchConversations` and `readConversation` of `inbox.ts` take the reader's user ID, or null for a key, and check no access: `requireSupportDatabase` at each request does. What the interface and MCP share of a conversation is `ConversationRowView`; a new column of the list goes in `rowColumns` and in `conversationRowSchema`. Task 13 adds `proposal` to `ConversationView` and `conversationViewSchema`.
+- **Reading (Task 11, DECISIONS 38.11).** `listConversations`, `searchConversations` and `readConversation` of `inbox.ts` take the reader's user ID, or null for a key, and check no access: `requireSupportDatabase` at each request does. What the interface and MCP share of a conversation is `ConversationRowView`; a new column of the list goes in `rowColumns` and in `conversationRowSchema`. `proposal` is in `ConversationView` alone.
 - `SUPPORT_VIEWS` and `SupportView` are in `support-core.ts`, for the interface. `GET …/conversations/{id}` takes a number too, and `mergedFrom` says that another was asked for: go on with the `id` of the answer, since a position marked as read under the ID of a merged one marks nothing.
 - The interface marks as read itself (`POST …/read`), says every four seconds that it is there (`POST …/presence`) and that it left (`DELETE`). `presence` gives user IDs, the reader's own among them. "Take back" is for an entry whose `status` is `leaving` and whose author is the reader.
 - Search takes `in: 'inbox' | 'filtered'`, the inbox by default: Task 16 and Task 20 offer it, and an empty result says so.
@@ -937,3 +938,10 @@ What later stages stand on. Each task adds what it leaves: modules, functions, t
 - `fillSavedReply` drops from a person's `name` and `appVersion` what makes Markdown. Its author reads it before sending; whoever fills one without showing it (Task 16) says so in its answer.
 - `shownName` answers "Support" for who chose none. `GET …/members/me` says `chosen: false` then, for the interface to ask. Stage C adds the signature to `support_members` and to that route.
 - `shownNameSchema` is for every name given to strangers, `keyReplyName` too: 60 characters at most.
+- **Keys, proposals, openings (Task 13, DECISIONS 38.13).** Whatever a key could make a person read calls `refuseKey(database, principal)` of `key-replies.ts` first; a reply also calls `assertKeyMayReply` under the lock, in `writeReply`. A new route that writes has its line in `tries` of `support-keys.test.ts`, or that test fails.
+- `POST …/conversations` takes `from: 'team' | 'person'`: opening from a submission (stage B) is a third one. It and `POST …/messages` answer `{ conversationId, number, entryId, continues }` and take an `Idempotency-Key`. The message and the opening `from: 'person'` have no MCP tool.
+- `proposal/send` takes the `createdAt` of the proposal that was read (Task 19). Its `conversation_changed` has no `entries` when the proposal alone was replaced: read the conversation again. Images cannot go with a proposal.
+- `propose`, `discardProposal`, `sendProposal` are in `proposals.ts`, which imports `replies.ts`; `startConversation` is in `replies.ts`, `openOnBehalf` and `addOnBehalf` in `behalf.ts`. To announce (Task 14): the opening in `openOnBehalf` and in the closed branch of `addOnBehalf`, the message in `addOnBehalf`, the proposal in `propose` and in `holdBack` of `replies.ts`; an opening by the team announces nothing to it.
+- A message is the person's own when `prepared_by_credential_id` is null. `preparedByLabel` names the key of a message or a reply.
+- A conversation with `last_client_position` 0 is invisible to its person (`isOwn`). Taking back the reply that opened one deletes it: the interface leaves the page (Task 19).
+- Erasure and export (Task 15): `support_proposals` holds a text about the person; `support_idempotency_keys` holds IDs and a hash of the request, for 24 hours; `support_key_replies` holds an entry's ID for an hour.

@@ -1,7 +1,7 @@
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { and, eq, isNull, lt, sql } from 'drizzle-orm';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { supportConversations, supportConversationTags, supportDrafts, supportEntries, supportParticipants, type ReplySituation, type SupportConversationRow, type SupportParticipantRow } from '../../db/schema.js';
+import { supportConversations, supportConversationTags, supportDrafts, supportEntries, supportParticipants, supportProposals, type ReplySituation, type SupportConversationRow, type SupportParticipantRow } from '../../db/schema.js';
 import { apiError } from '../../lib/errors.js';
 import type { Principal, SupportDatabaseAccess } from '../access.js';
 import { invalidField } from '../email/databases.js';
@@ -35,6 +35,18 @@ async function joinDrafts(tx: Db, fromId: string, intoId: string): Promise<void>
     on conflict (conversation_id, user_id) do update
       set markdown = d.markdown || E'\n\n' || excluded.markdown, kind = case when d.kind = excluded.kind then d.kind else 'note' end, updated_at = greatest(d.updated_at, excluded.updated_at)`);
   await tx.delete(d).where(eq(d.conversationId, fromId));
+}
+
+/**
+ * SU-152: one proposal to a conversation, the later of the two. Whichever stays was written without the entries
+ * of the other conversation, and is marked: `last_seen` is of the numbering before, below every new position.
+ */
+async function joinProposals(tx: Db, fromId: string, intoId: string): Promise<void> {
+  const q = supportProposals;
+  const [moved] = await tx.delete(q).where(eq(q.conversationId, fromId)).returning();
+  if (!moved) return;
+  const values = { ...moved, conversationId: intoId };
+  await tx.insert(q).values(values).onConflictDoUpdate({ target: q.conversationId, set: values, setWhere: lt(q.createdAt, moved.createdAt) });
 }
 
 /** SU-013: what it continues, once `merged_into` is written: past every conversation that is itself by now, to what that one continued. */
@@ -85,6 +97,7 @@ export async function mergeConversation(ctx: AppContext, { database }: SupportDa
         select ${into.id}, g.id from support_tags g where g.id in (select tag_id from support_conversation_tags where conversation_id = ${from.id}) order by g.id for key share on conflict do nothing`);
       await tx.delete(t).where(eq(t.conversationId, from.id));
       await joinDrafts(tx, from.id, into.id);
+      await joinProposals(tx, from.id, into.id);
 
       const { awaitingSince, firstRepliedAt, lastRepliedAt, lastPersonAt, latestContext, appVersion, attributes, number } = from;
       const newer = lastPersonAt !== null && (into.lastPersonAt === null || lastPersonAt > into.lastPersonAt);

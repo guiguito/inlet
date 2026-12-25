@@ -8356,3 +8356,35 @@ percentile, of 40 calls for a view or a conversation, of 10 when narrowed, and t
   something to see, and without the marks that turn the direction of a text.
 - **Every entry of the activity log comes with a sentence**, written by the server, so that the interface and MCP do not
   each have their own words. A kind without one does not compile.
+
+### 38.13 What a key may say, and conversations the team opens
+
+- **With key replies off, all that a person would read is refused to a key.** Beside replies and openings, that is the subject
+  of a conversation, which matrix 7.3 gave to any secret key: the person's list shows it, and 200 characters hold a link. What
+  a key adds in the person's own name (SU-074) is the exception that SU-151 makes.
+- **Turning them off holds back a key's reply that is still in its ten seconds.** Whoever turns them off has seen a key say
+  what it should not, and those seconds are what is left to stop it. The worker asks again when the reply is due and keeps the
+  setting locked until the reply has left, so nothing leaves after the answer that turned it off. The reply is taken back and
+  its text becomes the proposal, unless a later one is there. A key may still take back its own: that writes to nobody.
+- **Neither limit is of one key**, or a second key would be a way around it. One reply after each message is told by the
+  timeline: a message the person wrote themselves has no key on it. The hundred an hour are rows of their own, without a link
+  to the entry: a key may delete a conversation, and must not make room by it. They are counted under the lock of the
+  database's row, so two at once are not both the hundredth, and a restart forgets nothing. What was taken back is not counted.
+- **An opening by a key counts toward the hour alone.** It answers no message, and the next one in that conversation needs one.
+- **Whoever sends a proposal says which one they read**, by its time. A key may replace it between the reading and the press
+  of the button, and what nobody read must not leave under a member's name. The plan did not have it. The refusal is
+  `conversation_changed`, as for anything written since.
+- **A member may propose too** (matrix 7.3), so a proposal has a user or a key as its author. Sent, it names a key only if a
+  key wrote it.
+- **A proposal follows a merge**, the later of two. It is then marked as written before the person's last message, because its
+  author had not read the other conversation. Dropping it would have lost work without a word. A `lastSeen` past the end is
+  taken as the end, or the mark would never come.
+- **A sent proposal that is taken back is a draft of the member**, and no proposal again.
+- **A conversation the team opens does not exist for the person until its reply leaves**: not in the list, and
+  `conversation_not_found` otherwise. An empty one with its subject would announce what may be taken back. Taking the reply back
+  deletes it, unless a member, a key or the person has written something in it.
+- **Which key added a message is in `prepared_by_credential_id`**, the column that names the key behind a member's reply. The
+  author of the message stays the person.
+- **A message on a person's behalf opens another conversation where the first is closed** (SU-013), and is refused where it is
+  full: a backend can read the refusal and open another. Both take a user ID or an address, or nobody could be answered.
+- **An idempotency key keeps IDs alone**, and a hash of the request. It serves an opening by the team as well.

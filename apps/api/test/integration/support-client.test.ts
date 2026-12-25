@@ -608,11 +608,15 @@ describe('the client routes of a support database', () => {
       const [admin] = (await h.ctx.db.execute<{ id: string }>(sql`select id from users limit 1`)).rows;
       // Merged into it, with what the team did and wrote in the other.
       const other = (await s.openAs({ secret: participantSecret! }, message('Merged'))).conversation.id;
-      const team = async (method: 'PATCH' | 'POST', path: string, body: object) => expect((await asAdmin(h, method, `${s.base}/conversations/${path}`, body)).statusCode).toBeLessThan(300);
+      const team = async (method: 'PATCH' | 'POST' | 'PUT', path: string, body: object) => expect((await asAdmin(h, method, `${s.base}/conversations/${path}`, body)).statusCode).toBeLessThan(300);
       await team('POST', `${other}/notes`, { markdown: 'NOTE-OF-THE-OTHER' });
       const patch = { assigneeId: admin!.id, priority: 'urgent', tags: { add: ['TAG-NAME'] }, snooze: { until: '2031-01-01T00:00:00Z' } };
       await team('PATCH', other, patch);
       await team('POST', `${other}/merge`, { into: conversation.id });
+      // Theirs to read, and which key added it is not (SU-074).
+      const byKey = async (method: 'PUT' | 'POST', path: string, body: object) => expect((await withKey(h.app, s.secretKey, method, `${s.base}/conversations/${conversation.id}/${path}`, body)).statusCode).toBeLessThan(300);
+      await byKey('POST', 'messages', { text: 'Added for them' });
+      const [key] = (await h.ctx.db.execute<{ id: string }>(sql`select id from project_credentials where type = 'secret'`)).rows;
       await team('PATCH', conversation.id, patch);
       const [tag] = await h.ctx.db.select().from(supportTags);
       // On its way, with the state it makes, for as long as this test runs.
@@ -620,6 +624,8 @@ describe('the client routes of a support database', () => {
       const sent = await asAdmin(h, 'POST', `${s.base}/conversations/${conversation.id}/replies`, { markdown: 'SENT-TEXT', then: 'solve', lastSeen: 100 });
       h.ctx.now = Date.now;
       expect(sent.statusCode).toBe(201);
+      await team('PUT', `${conversation.id}/draft`, { kind: 'reply', markdown: 'DRAFT-TEXT' });
+      await byKey('PUT', 'proposal', { markdown: 'PROPOSAL-TEXT', reason: 'PROPOSAL-REASON', lastSeen: 0 });
       const hidden = await s.asTeam(conversation.id, owner, async (tx, row) => {
         const by = { kind: 'user', id: admin!.id } as const;
         const seen = await appendEntry(tx, row, { kind: 'reply', author: by, authorName: 'Ada', text: 'Seen', markdown: 'Seen', leavesAt: new Date(Date.now() - 1), sent: { authorKey: 'k:cred_key', clientMessageId: 'IDEMPOTENCY-KEY', clientPayloadHash: 'x' }, limit });
@@ -628,11 +634,12 @@ describe('the client routes of a support database', () => {
         const leaving = await appendEntry(tx, row, { kind: 'reply', author: { kind: 'key', id: 'cred_key' }, authorName: 'LEAVING-AUTHOR', text: 'LEAVING-TEXT', markdown: 'LEAVING-MARKDOWN', leavesAt: new Date(Date.now() + DAY), limit });
         await appendActivity(tx, row, by, 'state_changed', { why: 'ACTIVITY-DETAIL' });
         await tx.update(supportConversations).set({ assigneeId: admin!.id, priority: 'urgent', sourceLabel: 'SOURCE-LABEL', snoozedUntil: new Date('2031-01-01'), filteredReason: 'FILTERED-REASON' }).where(eq(supportConversations.id, row.id));
-        return [sent.json().id, 'SENT-', 'TAG-', tag!.id, 'merge', 'solved', 'answered', note.id, leaving.id, admin!.id, 'cred_key', 'admin@inlet.test', 'state_changed', 'urgent', '2031', 'snooze', 'assign', 'NOTE-', 'LEAVING-', 'ACTIVITY-', 'SOURCE-', 'FILTERED-', 'IDEMPOTENCY-'];
+        return [sent.json().id, 'SENT-', 'TAG-', tag!.id, 'merge', 'solved', 'answered', note.id, leaving.id, admin!.id, 'cred_key', 'admin@inlet.test', 'state_changed', 'urgent', '2031', 'snooze', 'assign', 'NOTE-', 'LEAVING-', 'ACTIVITY-', 'SOURCE-', 'FILTERED-', 'IDEMPOTENCY-', 'DRAFT-', 'PROPOSAL-', key!.id, 'prepared', 'stale'];
       });
       const answers = await everyClientAnswer(s, { secret: participantSecret! }, conversation.id);
       expect(answers.join()).toContain('Seen');
       expect(answers.join()).toContain('Merged');
+      expect(answers.join()).toContain('Added for them');
       for (const answer of answers) for (const secret of hidden) expect(answer).not.toContain(secret);
     });
   });

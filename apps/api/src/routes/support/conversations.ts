@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { FastifyRequest } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
-import { contactUserIdSchema } from '@inlet/shared/email';
+import { contactUserIdSchema, emailAddressSchema, normalizeAddress } from '@inlet/shared/email';
 import { canonicalLocale, roleAtLeast, sanitizeText } from '@inlet/shared';
 import { SUPPORT_LIMITS, SUPPORT_VIEWS, TAG_COLORS } from '@inlet/shared/support-core';
 import type { AppContext } from '../../context.js';
@@ -11,15 +11,18 @@ import { apiError } from '../../lib/errors.js';
 import { requireSupportDatabase } from '../../services/access.js';
 import type { Principal } from '../../services/access.js';
 import { requireManagementPrincipal } from '../../services/principal.js';
-import { oneLine } from '../../services/support/client.js';
+import { addOnBehalf, openOnBehalf } from '../../services/support/behalf.js';
+import { attributesSchema, oneLine } from '../../services/support/client.js';
 import { BULK_MAX, changeConversation, changeMany } from '../../services/support/changes.js';
 import { listConversations, markReadByMember, readConversation, searchConversations } from '../../services/support/inbox.js';
 import { mergeConversation } from '../../services/support/merge.js';
 import { absent, present } from '../../services/support/presence.js';
-import { findConversation, saveDraft, sendReply, teamOwner, undoReply, writeNote } from '../../services/support/replies.js';
+import { discardProposal, propose, readProposal, sendProposal } from '../../services/support/proposals.js';
+import { findConversation, saveDraft, sendReply, startConversation, teamOwner, undoReply, writeNote } from '../../services/support/replies.js';
 import { blockSender, deleteConversation, listBlocks, markSpam, restoreConversation, unblock } from '../../services/support/triage.js';
 import { attachmentNotFound } from '../../services/support/timeline.js';
 import { attachmentFor, uploadForTeam } from '../../services/support/uploads.js';
+import { idempotencyKey } from '../email/messages.js';
 import { databaseIdParam, errorResponseSchema, errorsFor } from '../schemas.js';
 
 /** What the team does with conversations and the people in them (Customer Support 7.2, 7.3). A secret key or a session. */
@@ -62,7 +65,8 @@ export const entryViewSchema = z.object({
   createdAt: z.date(),
   author: z.object({ kind: z.enum(['person', 'user', 'key', 'inlet']), id: z.string().nullable(), name: z.string().nullable() }),
   shownName: z.string().nullable().describe('Of a reply: the name the person sees.'),
-  preparedByCredentialId: z.string().nullable().describe('The key that proposed what a member sent.'),
+  preparedByCredentialId: z.string().nullable().describe('The key that proposed what a member sent, or that added a message on the person’s behalf. Null on a message: they wrote it themselves.'),
+  preparedByLabel: z.string().nullable().describe('The name of that key.'),
   text: z.string().nullable(),
   markdown: z.string().nullable(),
   status: z.enum(['leaving', 'sent', 'read']).nullable().describe('Of a reply. `leaving`: its author can still take it back.'),
@@ -89,6 +93,7 @@ const conversationRowSchema = z.object({
   stateSince: z.date(),
   priority: z.enum(['normal', 'urgent']),
   source: z.enum(['app', 'team', 'backend']),
+  sourceLabel: z.string().nullable().describe('SU-074: where a backend says it comes from.'),
   language: z.string().nullable(),
   appVersion: z.string().nullable().describe('Of the latest message that gave one.'),
   snoozedUntil: z.date().nullable(),
@@ -108,6 +113,13 @@ const conversationRowSchema = z.object({
   unread: z.boolean().nullable().describe('SU-112: somebody else wrote since the reader’s own marker. Null for an API key.'),
   presence: z.array(z.object({ userId: z.string(), writing: z.boolean() })).describe('SU-084: the members looking at it now. Always empty for an API key.'),
 });
+const proposalSchema = z.object({
+  markdown: z.string(),
+  reason: z.string().nullable().describe('For the team.'),
+  author: z.object({ kind: z.enum(['user', 'key']), id: z.string(), name: z.string().nullable() }),
+  createdAt: z.date().describe('Which proposal it is: send it back with `/proposal/send`.'),
+  stale: z.boolean().describe('The person has written since what its author had read.'),
+});
 const conversationViewSchema = conversationRowSchema.extend({
   mergedFrom: z.object({ id: z.string(), number: z.int() }).nullable().describe('SU-017: the conversation asked for, when it was merged into this one.'),
   continues: z.string().nullable().describe('SU-013: the earlier conversation it follows.'),
@@ -120,6 +132,7 @@ const conversationViewSchema = conversationRowSchema.extend({
   entries: z.array(entryViewSchema).describe('The latest 200, or the 200 before `before`, in their order.'),
   before: z.int().nullable().describe('Pass it as `before` to read the entries before these. Null when there are none.'),
   readTo: z.int().nullable().describe('SU-112: the last position the reader marked as read. Null for an API key.'),
+  proposal: proposalSchema.nullable().describe('SU-152: a reply that waits for a member to send it.'),
   draft: z.object({ kind: z.enum(['reply', 'note']), markdown: z.string(), updatedAt: z.date() }).nullable().describe('The reader’s own unsent text.'),
 });
 const pageLimit = z.coerce.number().int().min(1).max(100).default(50);
@@ -175,6 +188,52 @@ const noteBodySchema = z.object({ markdown, attachmentIds, mentions: z.array(z.s
 const replyParams = conversationParams.extend({ entryId: z.string().min(1) });
 const draftBodySchema = z.object({ kind: z.enum(['reply', 'note']), markdown: markdown.describe('An empty text removes the draft.') });
 
+const proposalBodySchema = z.strictObject({
+  markdown,
+  reason: z.string().overwrite((value) => sanitizeText(value).trim()).max(500).nullish().describe('For the team: why this answer.'),
+  lastSeen: z.int().min(0).describe('The `position` of the last entry its author read. The proposal is marked once the person has written after it.'),
+});
+const sendProposalBodySchema = z.strictObject({
+  markdown: markdown.optional().describe('Edited. As it was proposed when left out.'),
+  then: replyBodySchema.shape.then,
+  lastSeen: replyBodySchema.shape.lastSeen,
+  createdAt: z.coerce.date().describe('The `createdAt` of the proposal that was read. `conversation_changed` when another has replaced it.'),
+});
+
+const text = z.string().overwrite(sanitizeText).min(1).max(SUPPORT_LIMITS.textMax).refine((value) => value.trim() !== '', 'Write something.');
+const address = z.string().max(254).pipe(emailAddressSchema).transform((value) => normalizeAddress(value)!.address);
+const openBodySchema = z.discriminatedUnion('from', [
+  z
+    .strictObject({
+      from: z.literal('team').describe('SU-073: its first entry is a reply to somebody who has not written.'),
+      userId: contactUserIdSchema.optional().describe('They find it in the application, under a user token.'),
+      email: address.optional().describe('Answers `recipient_unreachable`: this release writes to nobody by email.'),
+      subject: z.string().overwrite(oneLine).min(1).max(SUPPORT_LIMITS.subjectMax),
+      markdown,
+      assign: z.boolean().default(true).describe('Assign it to the member who opens it.'),
+    })
+    .refine(({ userId, email }) => (userId === undefined) !== (email === undefined), { path: ['userId'], message: 'Give a user ID or an address, and not both.' }),
+  z
+    .strictObject({
+      from: z.literal('person').describe('SU-074: its first entry is a message in the person’s name. A secret key only.'),
+      text,
+      userId: contactUserIdSchema.optional().describe('Taken as verified: under a user token of this ID, the conversation can be read and answered in the application.'),
+      email: address.optional().describe('Taken as vouched for by you.'),
+      name: z.string().overwrite(oneLine).max(100).nullish(),
+      source: z.string().overwrite(oneLine).max(60).nullish().describe('Where it comes from, for the team, such as Forum.'),
+      tags: z.array(z.string().overwrite(oneLine).min(1).max(SUPPORT_LIMITS.tagNameMax)).max(20).optional().describe('By name. One that does not exist is created.'),
+      attributes: attributesSchema.optional(),
+    })
+    .refine(({ userId, email }) => userId !== undefined || email !== undefined, { path: ['userId'], message: 'Say whose message it is, with a user ID or an address.' }),
+]);
+const openedSchema = z.object({
+  conversationId: z.string(),
+  number: z.int(),
+  entryId: z.string(),
+  continues: z.string().nullable().describe('SU-013: the conversation the message was sent to, which was closed.'),
+});
+const idempotencyHeaders = z.looseObject({ 'idempotency-key': z.string().optional().describe('1 to 256 characters. The same request with the same key, within 24 hours, is answered as the first and does nothing more; another request is refused with `idempotency_key_reused`.') });
+
 const tagNames = z.array(z.string().overwrite(oneLine).min(1).max(SUPPORT_LIMITS.tagNameMax)).max(20).optional();
 /** Matrix 7.3: what a selection takes too (SU-088). */
 const bulkChange = {
@@ -192,7 +251,7 @@ const patchBodySchema = z
   .strictObject({
     ...bulkChange,
     priority: z.enum(['normal', 'urgent']).optional(),
-    subject: z.string().overwrite(oneLine).min(1).max(SUPPORT_LIMITS.subjectMax).optional().describe('The person sees it.'),
+    subject: z.string().overwrite(oneLine).min(1).max(SUPPORT_LIMITS.subjectMax).optional().describe('The person sees it, so an API key changes it only with key replies on (`key_replies_disabled`).'),
   })
   .refine(something, 'Send at least one change.');
 const bulkBodySchema = z.object({
@@ -222,6 +281,12 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
       const { database, role } = await requireSupportDatabase(ctx.db, principal, databaseId, 'viewer');
       if (principal.kind !== 'user') throw apiError('insufficient_scope', 'A read marker and presence belong to a signed-in member. An API key has neither.');
       return { userId: principal.userId, role, id: await findConversation(ctx.db, database.id, conversationId) };
+    };
+
+    /** Matrix 7.3: a member does not speak in a person's name. */
+    const backendKey = (principal: Principal) => {
+      if (principal.kind !== 'credential') throw apiError('insufficient_scope', 'Only a secret server key adds what a person said elsewhere.');
+      return principal.credential.id;
     };
 
     app.get(
@@ -422,6 +487,128 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
       },
     );
 
+    app.post(
+      '/support-databases/:databaseId/conversations',
+      {
+        schema: {
+          tags,
+          summary: 'Open a conversation',
+          description:
+            'With `from: team` (SU-073): Creator or Admin. A reply to one person who has not written, which leaves ten seconds later as any other; until then nobody is told of the conversation, and taking the reply back deletes it. An API key is refused with `key_replies_disabled` until an Admin lets keys reply. With `from: person` (SU-074): a secret key only, for your backend to bring in a message from elsewhere. The user ID is taken as verified and the address as vouched, and the team sees which key added it. Neither meets the limits of a person; `support_limit_reached` past those of the database, and `support_blocked` for somebody who is blocked.',
+          params: databaseIdParam,
+          headers: idempotencyHeaders,
+          body: openBodySchema,
+          response: { 201: openedSchema, ...errorsFor(400, 401, 403, 404, 409) },
+        },
+      },
+      async (request, reply) => {
+        const principal = await requireManagementPrincipal(ctx, request);
+        const access = await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'creator');
+        const { body } = request;
+        const key = idempotencyKey(request.headers);
+        if (body.from === 'team') return reply.code(201).send(await startConversation(ctx, access, principal, body, key));
+        return reply.code(201).send(await openOnBehalf(ctx, access, backendKey(principal), body, key));
+      },
+    );
+
+    app.post(
+      '/support-databases/:databaseId/conversations/:conversationId/messages',
+      {
+        schema: {
+          tags,
+          summary: 'Add a message on the person’s behalf',
+          description:
+            'SU-074. A secret key only. To the person it is a message of theirs like another; the team sees which key added it, and it gives a key no right to reply. It opens the conversation again as their own would, and opens another, which `continues` names, where this one was solved for more than 30 days. `support_limit_reached` when the conversation is full, `support_blocked` when the person is blocked.',
+          params: conversationParams,
+          headers: idempotencyHeaders,
+          body: z.strictObject({ text }),
+          response: { 201: openedSchema, ...errorsFor(400, 401, 403, 404, 409) },
+        },
+      },
+      async (request, reply) => {
+        const principal = await requireManagementPrincipal(ctx, request);
+        const access = await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'creator');
+        return reply.code(201).send(await addOnBehalf(ctx, access, backendKey(principal), request.params.conversationId, request.body.text, idempotencyKey(request.headers)));
+      },
+    );
+
+    app.get(
+      '/support-databases/:databaseId/conversations/:conversationId/proposal',
+      {
+        schema: {
+          tags,
+          summary: 'Read the proposed reply',
+          description: 'SU-152. Viewer or above. `not_found` when there is none.',
+          params: conversationParams,
+          response: { 200: proposalSchema, ...errorsFor(401, 403, 404) },
+        },
+      },
+      async (request) => {
+        const principal = await requireManagementPrincipal(ctx, request);
+        const { database } = await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'viewer');
+        return readProposal(ctx.db, await findConversation(ctx.db, database.id, request.params.conversationId));
+      },
+    );
+
+    app.put(
+      '/support-databases/:databaseId/conversations/:conversationId/proposal',
+      {
+        schema: {
+          tags,
+          summary: 'Propose a reply',
+          description: 'SU-152. Creator or Admin, and what an API key does in place of replying. It is sent to nobody until a member sends it. One to a conversation: it replaces the one before.',
+          params: conversationParams,
+          body: proposalBodySchema,
+          response: { 200: proposalSchema, ...errorsFor(400, 401, 403, 404) },
+        },
+      },
+      async (request) => {
+        const principal = await requireManagementPrincipal(ctx, request);
+        const access = await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'creator');
+        return propose(ctx, access, principal, request.params.conversationId, request.body);
+      },
+    );
+
+    app.delete(
+      '/support-databases/:databaseId/conversations/:conversationId/proposal',
+      {
+        schema: {
+          tags,
+          summary: 'Discard the proposed reply',
+          description: 'SU-152. Creator or Admin.',
+          params: conversationParams,
+          response: { 204: z.undefined().describe('Discarded.'), ...errorsFor(401, 403, 404) },
+        },
+      },
+      async (request, reply) => {
+        const principal = await requireManagementPrincipal(ctx, request);
+        const access = await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'creator');
+        await discardProposal(ctx, access, request.params.conversationId);
+        return reply.code(204).send();
+      },
+    );
+
+    app.post(
+      '/support-databases/:databaseId/conversations/:conversationId/proposal/send',
+      {
+        schema: {
+          tags,
+          summary: 'Send the proposed reply',
+          description:
+            'SU-152. Creator or Admin, signed in: an API key is refused with `insufficient_scope`, whatever key replies say. As it is, or edited, under the member’s own name, by every rule of a reply; the timeline says which key prepared it. Taken back, its text is the member’s draft, and it is no proposal again.',
+          params: conversationParams,
+          body: sendProposalBodySchema,
+          response: { 201: entryViewSchema, ...errorsFor(400, 401, 403, 404), 409: z.union([errorResponseSchema, conversationChangedSchema]) },
+        },
+      },
+      async (request, reply) => {
+        const principal = await requireManagementPrincipal(ctx, request);
+        const access = await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'creator');
+        if (principal.kind !== 'user') throw apiError('insufficient_scope', 'A signed-in member sends what a key proposed. An API key cannot.');
+        return reply.code(201).send(await sendProposal(ctx, access, principal.userId, request.params.conversationId, request.body));
+      },
+    );
+
     app.patch(
       '/support-databases/:databaseId/conversations/:conversationId',
       {
@@ -548,7 +735,7 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
           tags,
           summary: 'Reply to the person',
           description:
-            'SU-082. Creator or Admin. It leaves ten seconds later, and its author can take it back until then. Refused with `conversation_changed`, and the entries since, when anything but an activity was written after `lastSeen`, by the sender too, so that a reply sent twice leaves once; with `recipient_unreachable` when nobody would receive it; and in a filtered conversation until it is brought back. An API key is refused with `key_replies_disabled` (SU-151).',
+            'SU-082. Creator or Admin. It leaves ten seconds later, and its author can take it back until then. Refused with `conversation_changed`, and the entries since, when anything but an activity was written after `lastSeen`, by the sender too, so that a reply sent twice leaves once; with `recipient_unreachable` when nobody would receive it; and in a filtered conversation until it is brought back. An API key is refused with `key_replies_disabled` until an Admin lets keys reply, and then with `key_reply_limit` past one reply after each message the person wrote themselves, or a hundred an hour in all (SU-151).',
           params: conversationParams,
           body: replyBodySchema,
           response: { 201: entryViewSchema, ...errorsFor(400, 401, 403, 404), 409: z.union([errorResponseSchema, conversationChangedSchema]) },
@@ -567,7 +754,7 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
         schema: {
           tags,
           summary: 'Take a reply back',
-          description: 'SU-082. Its author, until it leaves; `reply_already_sent` afterwards. The conversation is as it was, but for what changed since. The text is their draft again, and the images can be sent again within the hour.',
+          description: 'SU-082. Its author, until it leaves; `reply_already_sent` afterwards. The conversation is as it was, but for what changed since. The text is their draft again, and the images can be sent again within the hour. One that opened a conversation in which nothing else was written takes the conversation with it.',
           params: replyParams,
           response: { 200: z.object({ markdown: z.string(), attachments: z.array(attachmentSchema) }), ...errorsFor(401, 403, 404, 409) },
         },

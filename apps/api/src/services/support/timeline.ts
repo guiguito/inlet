@@ -72,7 +72,7 @@ type Attached = { ownerKey: string; ids: string[] };
 
 /** What `appendEntry` takes. An activity is written by `appendActivity`, and carries no text. `limit` is `limits.supportEntriesMax`. */
 export type NewEntry = { limit: number; attachments?: Attached } & (
-  | { kind: 'message'; participantId: string; authorName?: string | null; text: string; sent?: Sent; continues?: string | null }
+  | { kind: 'message'; participantId: string; authorName?: string | null; text: string; sent?: Sent; continues?: string | null; /** SU-074: the key that added it on their behalf. */ preparedByCredentialId?: string }
   | (TeamText & { kind: 'reply'; leavesAt: Date; undo?: ReplyUndo | null })
   | (TeamText & { kind: 'note' })
 );

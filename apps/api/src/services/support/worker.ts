@@ -1,5 +1,6 @@
 import type { AppContext } from '../../context.js';
 import { solveSilent, wakeSnoozed } from './changes.js';
+import { forgetOldKeys } from './idempotency.js';
 import { releaseDueReplies } from './replies.js';
 import { deleteFiltered } from './triage.js';
 import { pruneUploads } from './uploads.js';
@@ -13,6 +14,7 @@ const passes: Pass[] = [
   { name: 'snoozes at their end', intervalMs: 30_000, run: (ctx) => wakeSnoozed(ctx) },
   { name: 'conversations without an answer', intervalMs: 10 * 60_000, run: (ctx) => solveSilent(ctx) },
   { name: 'images and devices of no conversation', intervalMs: 10 * 60_000, run: (ctx) => pruneUploads(ctx, new Date(ctx.now())) },
+  { name: 'idempotency keys', intervalMs: 60 * 60_000, run: (ctx) => forgetOldKeys(ctx.db) },
   { name: 'filtered conversations', intervalMs: 10 * 60_000, run: (ctx) => deleteFiltered(ctx, new Date(ctx.now())) },
 ];
 

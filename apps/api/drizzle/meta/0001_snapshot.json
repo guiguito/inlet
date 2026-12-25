@@ -1,5 +1,5 @@
 {
-  "id": "cb3eba8f-32cf-4579-83bb-a54a64c9bb00",
+  "id": "b2815aca-a8d4-4e81-8224-0161d87941ed",
   "prevId": "3dd5663b-6722-48ce-afb8-73b20e2d8a05",
   "version": "7",
   "dialect": "postgresql",
@@ -14005,6 +14005,155 @@
       },
       "isRLSEnabled": false
     },
+    "public.support_idempotency_keys": {
+      "name": "support_idempotency_keys",
+      "schema": "",
+      "columns": {
+        "support_database_id": {
+          "name": "support_database_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "key": {
+          "name": "key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "request_hash": {
+          "name": "request_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "answer": {
+          "name": "answer",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "support_idempotency_keys_expiry_idx": {
+          "name": "support_idempotency_keys_expiry_idx",
+          "columns": [
+            {
+              "expression": "expires_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "support_idempotency_keys_support_database_id_support_databases_id_fk": {
+          "name": "support_idempotency_keys_support_database_id_support_databases_id_fk",
+          "tableFrom": "support_idempotency_keys",
+          "tableTo": "support_databases",
+          "columnsFrom": [
+            "support_database_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "support_idempotency_keys_support_database_id_key_pk": {
+          "name": "support_idempotency_keys_support_database_id_key_pk",
+          "columns": [
+            "support_database_id",
+            "key"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.support_key_replies": {
+      "name": "support_key_replies",
+      "schema": "",
+      "columns": {
+        "entry_id": {
+          "name": "entry_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "support_database_id": {
+          "name": "support_database_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "support_key_replies_db_idx": {
+          "name": "support_key_replies_db_idx",
+          "columns": [
+            {
+              "expression": "support_database_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "support_key_replies_support_database_id_support_databases_id_fk": {
+          "name": "support_key_replies_support_database_id_support_databases_id_fk",
+          "tableFrom": "support_key_replies",
+          "tableTo": "support_databases",
+          "columnsFrom": [
+            "support_database_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.support_members": {
       "name": "support_members",
       "schema": "",
@@ -14420,6 +14569,81 @@
         "support_participants_email_certainty": {
           "name": "support_participants_email_certainty",
           "value": "(\"support_participants\".\"email\" is null) = (\"support_participants\".\"email_certainty\" is null)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.support_proposals": {
+      "name": "support_proposals",
+      "schema": "",
+      "columns": {
+        "conversation_id": {
+          "name": "conversation_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "markdown": {
+          "name": "markdown",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "credential_id": {
+          "name": "credential_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "last_seen": {
+          "name": "last_seen",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "support_proposals_conversation_id_support_conversations_id_fk": {
+          "name": "support_proposals_conversation_id_support_conversations_id_fk",
+          "tableFrom": "support_proposals",
+          "tableTo": "support_conversations",
+          "columnsFrom": [
+            "conversation_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "support_proposals_one_author": {
+          "name": "support_proposals_one_author",
+          "value": "num_nonnulls(\"support_proposals\".\"user_id\", \"support_proposals\".\"credential_id\") = 1"
         }
       },
       "isRLSEnabled": false

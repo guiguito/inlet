@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { asc, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { ClientRead } from '@inlet/shared/support-core';
-import { supportAttachments, supportConversations, supportDatabases, supportDevices, supportDrafts, supportEntries, supportEntryColumns, supportMentions, supportParticipants } from '../../src/db/schema.js';
+import { supportAttachments, supportConversations, supportDevices, supportDrafts, supportEntries, supportEntryColumns, supportMentions, supportParticipants } from '../../src/db/schema.js';
 import { requireSupportDatabase } from '../../src/services/access.js';
 import { releaseDueReplies, sendReply, type ReplyInput } from '../../src/services/support/replies.js';
 import { applyCause, updateConversation } from '../../src/services/support/timeline.js';
@@ -181,13 +181,6 @@ describe('replies, notes and drafts', () => {
       await sent(ana);
       await release();
       expect((await read()).entries).toHaveLength(2);
-    });
-
-    it('refuses a key, whatever the setting, naming what proposes (SU-151)', async () => {
-      await h.ctx.db.update(supportDatabases).set({ keyReplies: true, keyReplyName: 'Bot' });
-      const refused = await withKey(h.app, s.secretKey, 'POST', `${s.base}/conversations/${id}/replies`, { markdown: 'Hello', lastSeen: 1 });
-      expect(refused.json().error).toMatchObject({ code: 'key_replies_disabled', message: expect.stringContaining('propose_reply') });
-      expect(await kinds()).toEqual(['message']);
     });
 
     it('keeps which key prepared it (SU-150)', async () => {

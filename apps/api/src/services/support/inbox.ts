@@ -12,6 +12,7 @@ import { readCursor, writeCursor } from '../email/suppressions.js';
 import { tagKey } from './library.js';
 import { COUNTED_LIVE, rememberCount } from './live.js';
 import { presenceOf } from './presence.js';
+import { proposalOf, type ProposalView } from './proposals.js';
 import { entryViews, findConversation, type EntryView } from './replies.js';
 
 /**
@@ -141,7 +142,7 @@ type Requester = Pick<SupportParticipantRow, 'id' | 'name' | 'email' | 'emailCer
 
 export type ConversationRowView = Pick<
   SupportConversationRow,
-  | 'id' | 'number' | 'subject' | 'state' | 'stateSince' | 'priority' | 'source' | 'language' | 'appVersion' | 'snoozedUntil' | 'snoozedUntilReply'
+  | 'id' | 'number' | 'subject' | 'state' | 'stateSince' | 'priority' | 'source' | 'sourceLabel' | 'language' | 'appVersion' | 'snoozedUntil' | 'snoozedUntilReply'
   | 'awaitingSince' | 'filteredReason' | 'filteredAt' | 'createdAt' | 'lastEntryAt' | 'lastPersonAt' | 'lastRepliedAt' | 'solvedAt'
 > & {
   assignee: { id: string; name: string } | null;
@@ -167,6 +168,7 @@ const rowColumns = (reader: string | null) => ({
   stateSince: c.stateSince,
   priority: c.priority,
   source: c.source,
+  sourceLabel: c.sourceLabel,
   language: c.language,
   appVersion: c.appVersion,
   snoozedUntil: c.snoozedUntil,
@@ -294,6 +296,8 @@ export type ConversationView = Omit<ConversationRowView, 'requester'> &
     before: number | null;
     /** SU-112: the reader's marker. Null for a key. */
     readTo: number | null;
+    /** SU-152. */
+    proposal: ProposalView | null;
     draft: { kind: 'reply' | 'note'; markdown: string; updatedAt: Date } | null;
   };
 
@@ -326,6 +330,7 @@ export function readConversation(ctx: AppContext, { database }: SupportDatabaseA
         entries: entries.slice(-ENTRIES),
         before,
         readTo: more!.readTo,
+        proposal: await proposalOf(tx, row.id),
         draft: draft ?? null,
       };
     },

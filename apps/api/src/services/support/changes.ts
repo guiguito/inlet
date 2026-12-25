@@ -5,6 +5,7 @@ import { supportConversations, supportConversationTags, supportTags, type Suppor
 import { ApiError } from '../../lib/errors.js';
 import type { Principal, SupportDatabaseAccess } from '../access.js';
 import { invalidField } from '../email/databases.js';
+import { refuseKey } from './key-replies.js';
 import { tagKey, tagsNamed } from './library.js';
 import { mayBeAssigned } from './members.js';
 import { appendActivity, applyCause, endSnooze, updateConversation, type Actor } from './timeline.js';
@@ -27,7 +28,7 @@ export type BulkPatch = Pick<ConversationPatch, 'state' | 'assigneeId' | 'tags' 
 
 // --- Tags (SU-087) ---------------------------------------------------------------------------------
 
-async function changeTags(tx: Db, conversation: SupportConversationRow, actor: Actor, { add = [], remove = [] }: NonNullable<ConversationPatch['tags']>, max: number): Promise<void> {
+export async function changeTags(tx: Db, conversation: SupportConversationRow, actor: Actor, { add = [], remove = [] }: NonNullable<ConversationPatch['tags']>, max: number): Promise<void> {
   const t = supportConversationTags;
   const names = new Map(add.map((name) => [tagKey(name), name]));
   const wanted = names.size > 0 ? await tagsNamed(tx, conversation.supportDatabaseId, names, max) : [];
@@ -86,6 +87,8 @@ async function applyPatch(tx: Db, conversation: SupportConversationRow, actor: A
 }
 
 export async function changeConversation(ctx: AppContext, access: SupportDatabaseAccess, principal: Principal, conversationId: string, patch: ConversationPatch): Promise<void> {
+  // SU-151: the person reads the subject, and two hundred characters are enough for a link.
+  if (patch.subject !== undefined) refuseKey(access.database, principal, 'change the subject, which the person reads,');
   requireFuture(ctx, patch);
   await changing(
     ctx,

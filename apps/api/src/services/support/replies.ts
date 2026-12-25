@@ -1,17 +1,22 @@
-import { and, asc, desc, eq, gt, isNotNull, isNull, lte, ne, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, isNotNull, isNull, lt, lte, ne, sql, type SQL } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 import type { ApiErrorBody } from '@inlet/shared';
 import { savedReplyGaps, SUPPORT_LIMITS, type ClientAttachment, type SupportCause } from '@inlet/shared/support-core';
 import { replyText } from '@inlet/shared/support-markdown';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { projectCredentials, supportAttachments, supportConversations, supportDrafts, supportEntries, supportMentions, supportParticipants, users, type ReplySituation, type ReplyUndo, type SupportConversationRow, type SupportDatabaseRow, type SupportEntryRow } from '../../db/schema.js';
+import { projectCredentials, supportAttachments, supportConversations, supportDrafts, supportEntries, supportMentions, supportParticipants, supportProposals, users, type ReplySituation, type ReplyUndo, type SupportConversationRow, type SupportDatabaseRow, type SupportEntryRow } from '../../db/schema.js';
 import { ApiError, apiError, errors } from '../../lib/errors.js';
 import { supportDatabaseRoleOf, type Principal, type SupportDatabaseAccess } from '../access.js';
 import { invalidField } from '../email/databases.js';
+import { once, type Opened } from './idempotency.js';
+import { assertKeyMayReply, countKeyReply, keysMayReply, refuseKey, uncountKeyReply } from './key-replies.js';
 import { replyName } from './library.js';
+import { personSees } from './live.js';
 import { departureNow, mayBeAssigned } from './members.js';
-import { appendActivity, appendDeparture, appendEntry, applyCause, departuresOf, endOf, endSnooze, handActivities, keepUndo, lockConversation, releaseEntry, removeReply, updateConversation } from './timeline.js';
-import { changing, conversationActor } from './triage.js';
+import { userOwner } from './proof.js';
+import { appendActivity, appendDeparture, appendEntry, applyCause, createConversation, departuresOf, endOf, endSnooze, handActivities, keepUndo, lockConversation, releaseEntry, removeReply, updateConversation, type Actor } from './timeline.js';
+import { changing, conversationActor, deleteWhole } from './triage.js';
 import { earlier, inherits, situationColumns, situationOf, without } from './undo.js';
 import { memberKey } from './uploads.js';
 
@@ -24,6 +29,7 @@ import { memberKey } from './uploads.js';
  */
 
 const e = supportEntries;
+const preparer = alias(projectCredentials, 'prepared_by');
 const UNDO_MS = SUPPORT_LIMITS.undoSeconds * 1_000;
 /** SU-081. */
 const IMAGES_BYTES_MAX = 10 * 1024 * 1024;
@@ -41,6 +47,7 @@ const viewColumns = {
   name: sql<string | null>`coalesce(${users.displayName}, ${projectCredentials.label}, ${supportParticipants.name})`,
   shownName: e.authorName,
   preparedByCredentialId: e.preparedByCredentialId,
+  preparedByLabel: preparer.label,
   text: e.text,
   markdown: e.markdown,
   clientPosition: e.clientPosition,
@@ -59,6 +66,8 @@ const viewColumns = {
 /** An entry as the team sees it: never for a client, who has `ClientEntry`. */
 export type EntryView = Pick<SupportEntryRow, 'id' | 'position' | 'kind' | 'createdAt' | 'text' | 'markdown' | 'preparedByCredentialId' | 'leavesAt' | 'releasedAt'> & {
   author: { kind: 'person' | 'user' | 'key' | 'inlet'; id: string | null; name: string | null };
+  /** Of the key that proposed a reply (SU-152), or that added a message on the person's behalf (SU-074). */
+  preparedByLabel: string | null;
   /** Of a reply: the name the person sees (SU-083). */
   shownName: string | null;
   /** Of a reply. */
@@ -75,6 +84,7 @@ export async function entryViews(db: Db, conversationId: string, where: SQL | un
     .from(e)
     .leftJoin(users, eq(users.id, e.userId))
     .leftJoin(projectCredentials, eq(projectCredentials.id, e.credentialId))
+    .leftJoin(preparer, eq(preparer.id, e.preparedByCredentialId))
     .leftJoin(supportParticipants, eq(supportParticipants.id, e.participantId))
     .where(and(eq(e.conversationId, conversationId), where))
     .orderBy(desc(e.position))
@@ -94,7 +104,7 @@ const viewOf = async (tx: Db, entry: SupportEntryRow): Promise<EntryView> => (aw
 type TeamText = { markdown: string; attachmentIds: string[] };
 
 /** Before anything is locked: what is written must say something, whatever its marks. */
-function plainText({ markdown, attachmentIds }: TeamText): string {
+export function plainText({ markdown, attachmentIds }: TeamText): string {
   if (markdown.length > SUPPORT_LIMITS.replyMax) throw invalidField('markdown', `Write at most ${SUPPORT_LIMITS.replyMax.toLocaleString('en-US')} characters.`);
   if (attachmentIds.length > SUPPORT_LIMITS.imagesPerReply) throw invalidField('attachmentIds', `Attach at most ${SUPPORT_LIMITS.imagesPerReply} images.`);
   const text = replyText(markdown);
@@ -130,9 +140,12 @@ const CAUSES = { wait: 'reply', solve: 'reply_and_solve', open: 'reply_and_open'
 const CHANGES_SHOWN = 50;
 
 /** SU-082. Its details are the entries themselves, and the conversation they are in now. */
-class ConversationChanged extends ApiError {
-  constructor(private readonly changes: { conversationId: string; entries: EntryView[] }) {
-    super('conversation_changed', 'Something was written in this conversation since you last looked. Read it, then send again or change your reply.');
+export class ConversationChanged extends ApiError {
+  constructor(
+    private readonly changes: { conversationId: string; entries: EntryView[] },
+    message = 'Something was written in this conversation since you last looked. Read it, then send again or change your reply.',
+  ) {
+    super('conversation_changed', message);
   }
   override toBody(): ApiErrorBody {
     return { error: { code: this.code, message: this.message, details: this.changes as never } };
@@ -154,53 +167,93 @@ async function requireReachable(tx: Db, conversationId: string): Promise<void> {
   if (rows.length === 0) throw apiError('recipient_unreachable', 'Nobody would receive this reply: the person has neither a verified user ID nor a device that can still read this conversation.');
 }
 
+/** Before anything is locked: a reply says something, and has no value left to fill in (SU-086). */
+function readyText(input: TeamText): string {
+  const text = plainText(input);
+  const gaps = savedReplyGaps(input.markdown);
+  if (gaps.length > 0) throw invalidField('markdown', `Fill in ${gaps.map((name) => `{{${name}}}`).join(', ')} before sending.`);
+  return text;
+}
+
+/** SU-014: asked again, since it may assign them the conversation, and they may be leaving at this moment. Before any other lock. */
+async function requireReplier(tx: Db, database: SupportDatabaseRow, principal: Principal): Promise<void> {
+  if (principal.kind === 'user' && !(await mayBeAssigned(tx, database, principal.userId))) throw errors.forbidden('You can no longer reply in this support database.');
+}
+
+/** Appendix B, step 1: the entry, and all that a reply does to its conversation, under its lock. A key takes no conversation (SU-014). */
+async function writeReply(ctx: AppContext, tx: Db, database: SupportDatabaseRow, principal: Principal, conversation: SupportConversationRow, input: Omit<ReplyInput, 'lastSeen'> & { text: string }, preparedBy?: string): Promise<SupportEntryRow> {
+  if (principal.kind === 'credential') await assertKeyMayReply(ctx, tx, { database }, conversation);
+  const assign = input.assign && principal.kind === 'user';
+  const actor = conversationActor(principal);
+  const before = situationOf(conversation);
+  const entry = await appendEntry(tx, conversation, {
+    kind: 'reply',
+    author: authorOf(principal),
+    // SU-083: copied, so that what was sent keeps it when they change it.
+    authorName: await replyName(tx, database, principal),
+    text: input.text,
+    markdown: input.markdown,
+    preparedByCredentialId: preparedBy ?? null,
+    leavesAt: new Date(ctx.now() + UNDO_MS),
+    attachments: { ownerKey: memberKey(teamOwner(principal)), ids: input.attachmentIds },
+    limit: ctx.env.limits.supportEntriesMax,
+  });
+  if (principal.kind === 'credential') await countKeyReply(ctx, tx, database.id, entry.id);
+  await requireImagesFit(tx, entry.id);
+  await updateConversation(tx, conversation, { awaitingSince: null });
+  await applyCause(tx, conversation, CAUSES[input.then], actor);
+  if (assign && conversation.assigneeId === null) {
+    await updateConversation(tx, conversation, { assigneeId: principal.userId });
+    await appendActivity(tx, conversation, actor, 'assigned', { from: null, to: principal.userId });
+  }
+  const written = await tx.select({ id: e.id }).from(e).where(and(eq(e.conversationId, conversation.id), gt(e.position, entry.position)));
+  await keepUndo(tx, entry.id, { conversationId: conversation.id, before, after: situationOf(conversation), activities: written.map(({ id }) => id), assign });
+  await clearDraft(tx, principal, conversation.id, 'reply');
+  return entry;
+}
+
 /**
- * Appendix B, steps 1 and 2. `preparedBy` is the key whose proposal it is (SU-150).
+ * Appendix B, steps 1 and 2. `preparedBy` is the key whose proposal it is (SU-150), and `take` takes that
+ * proposal under the lock, or refuses. A key sends its own only where an Admin lets it (SU-151).
  *
  * One to a filtered conversation is refused: bringing it back is a decision of its own, which needs room
  * (SU-005) and makes it `new`, and taking the reply back would have to undo it.
  */
-export async function sendReply(ctx: AppContext, { database }: SupportDatabaseAccess, principal: Principal, conversationId: string, input: ReplyInput, preparedBy?: string): Promise<EntryView> {
-  // SU-151: until keys may, whatever the setting says.
-  if (principal.kind === 'credential') throw apiError('key_replies_disabled', 'An API key cannot reply to people here. Propose the reply with propose_reply, and a member sends it.');
-  const text = plainText(input);
-  const gaps = savedReplyGaps(input.markdown);
-  if (gaps.length > 0) throw invalidField('markdown', `Fill in ${gaps.map((name) => `{{${name}}}`).join(', ')} before sending.`);
-
+export async function sendReply(ctx: AppContext, { database }: SupportDatabaseAccess, principal: Principal, conversationId: string, input: ReplyInput, preparedBy?: string, take?: (tx: Db, conversation: SupportConversationRow) => Promise<void>): Promise<EntryView> {
+  refuseKey(database, principal);
+  const text = readyText(input);
   return changing(ctx, database.id, conversationId, async (tx, conversation) => {
     await requireSeen(tx, conversation, conversationId, input.lastSeen);
     if (conversation.filteredReason) throw invalidField('conversationId', 'This conversation is in Filtered. Bring it back to the inbox, then reply.');
     await requireReachable(tx, conversation.id);
+    await take?.(tx, conversation);
+    return viewOf(tx, await writeReply(ctx, tx, database, principal, conversation, { ...input, text }, preparedBy));
+  }, (tx) => requireReplier(tx, database, principal));
+}
 
-    const actor = conversationActor(principal);
-    const before = situationOf(conversation);
-    const entry = await appendEntry(tx, conversation, {
-      kind: 'reply',
-      author: authorOf(principal),
-      // SU-083: copied, so that what was sent keeps it when they change it.
-      authorName: await replyName(tx, database, principal),
-      text,
-      markdown: input.markdown,
-      preparedByCredentialId: preparedBy ?? null,
-      leavesAt: new Date(ctx.now() + UNDO_MS),
-      attachments: { ownerKey: memberKey(teamOwner(principal)), ids: input.attachmentIds },
-      limit: ctx.env.limits.supportEntriesMax,
+/**
+ * SU-073: to a verified user ID, who finds it in the application once its first entry, a reply, has left. Until
+ * then no client is told that it exists (`isOwn`).
+ */
+export async function startConversation(ctx: AppContext, { database }: SupportDatabaseAccess, principal: Principal, input: { userId?: string | undefined; email?: string | undefined; subject: string; markdown: string; assign: boolean }, idempotencyKey: string | null = null): Promise<Opened> {
+  refuseKey(database, principal, 'write to people');
+  const { userId, subject, markdown, assign } = input;
+  const reply = { markdown, assign, attachmentIds: [], then: 'wait' as const, text: readyText({ markdown, attachmentIds: [] }) };
+  if (userId === undefined) throw apiError('recipient_unreachable', 'This support database cannot write to an address. Give the user ID of the person, who then finds the conversation in the application.');
+  let id = '';
+  try {
+    return await ctx.db.transaction(async (tx) => {
+      await requireReplier(tx, database, principal);
+      return once(tx, database.id, idempotencyKey, { start: input, by: teamOwner(principal) }, async () => {
+        const { conversation } = await createConversation(tx, database.id, { source: 'team', subject, requester: { userId, userIdVerified: true }, limit: ctx.env.limits.supportConversationsMax });
+        id = conversation.id;
+        const entry = await writeReply(ctx, tx, database, principal, conversation, reply);
+        return { conversationId: id, number: conversation.number, entryId: entry.id, continues: null };
+      });
     });
-    await requireImagesFit(tx, entry.id);
-    await updateConversation(tx, conversation, { awaitingSince: null });
-    await applyCause(tx, conversation, CAUSES[input.then], actor);
-    if (input.assign && conversation.assigneeId === null) {
-      await updateConversation(tx, conversation, { assigneeId: principal.userId });
-      await appendActivity(tx, conversation, actor, 'assigned', { from: null, to: principal.userId });
-    }
-    const written = await tx.select({ id: e.id }).from(e).where(and(eq(e.conversationId, conversation.id), gt(e.position, entry.position)));
-    await keepUndo(tx, entry.id, { conversationId: conversation.id, before, after: situationOf(conversation), activities: written.map(({ id }) => id), assign: input.assign });
-    await clearDraft(tx, principal, conversation.id, 'reply');
-    return viewOf(tx, entry);
-  }, async (tx) => {
-    // SU-014: asked again, since it may assign them the conversation, and they may be leaving at this moment.
-    if (!(await mayBeAssigned(tx, database, principal.userId))) throw errors.forbidden('You can no longer reply in this support database.');
-  });
+  } finally {
+    personSees([userOwner(database.id, userId)], id);
+  }
 }
 
 type SentReply = Pick<SupportEntryRow, 'id' | 'position' | 'userId' | 'credentialId' | 'releasedAt'> & { undo: ReplyUndo | null };
@@ -249,38 +302,98 @@ async function heirsOf(tx: Db, database: SupportDatabaseRow, conversationId: str
   return heirs;
 }
 
+const replyColumns = { id: e.id, position: e.position, userId: e.userId, credentialId: e.credentialId, releasedAt: e.releasedAt, createdAt: e.createdAt, markdown: e.markdown, undo: e.undo };
+const isReplyOf = (conversation: SupportConversationRow) => and(eq(e.conversationId, conversation.id), eq(e.kind, 'reply'));
+type LeavingReply = Pick<SupportEntryRow, keyof typeof replyColumns> & { undo: ReplyUndo };
+
+const taken = () => apiError('not_found', 'That reply does not exist, or was taken back.');
+
+/** SU-082: by its author, while it is on its way. */
+function requireTakable(principal: Principal, reply: Pick<SupportEntryRow, keyof typeof replyColumns> | undefined): LeavingReply {
+  if (!reply) throw taken();
+  if (!isAuthor(principal, reply)) throw errors.forbidden('Only who sent a reply can take it back.');
+  if (reply.releasedAt || !reply.undo) throw apiError('reply_already_sent', 'That reply has left, and can no longer be taken back.');
+  return { ...reply, undo: reply.undo };
+}
+
+const shownImages = (images: ClientAttachment[]): ClientAttachment[] => images.map(({ id, name, width, height }) => ({ id, name, width, height }));
+
+/** The conversation as if a reply on its way had never been, and its images its author's again, which are returned. */
+async function takeBack(tx: Db, conversation: SupportConversationRow, reply: LeavingReply, actor: Actor, heirs: Set<string>): Promise<ClientAttachment[]> {
+  const { undo } = reply;
+  const later = await tx.select(replyColumns).from(e).where(and(isReplyOf(conversation), gt(e.position, reply.position))).orderBy(asc(e.position));
+  const inPlace = undo.conversationId === conversation.id;
+  const handed = inPlace ? await handOver(tx, conversation, reply, later, heirs) : [];
+  const images = await removeReply(tx, conversation, reply.id, undo.activities.filter((id) => !handed.includes(id)));
+  await uncountKeyReply(tx, reply.id);
+  if (!inPlace && later.length === 0 && undo.before.awaitingSince !== null) {
+    // Merged since (SU-017): what it was is of another conversation, but the person waits again, in this one.
+    const wait = earlier(undo.before.awaitingSince, situationOf(conversation).awaitingSince)!;
+    if (conversation.state !== 'new') await applyCause(tx, conversation, 'merged_for_team', actor);
+    await endSnooze(tx, conversation, actor);
+    await updateConversation(tx, conversation, { awaitingSince: new Date(wait) });
+  }
+  return shownImages(images);
+}
+
+/**
+ * SU-073: a conversation the team opened, with nothing in it but this reply, goes with it. Null when it is not
+ * one, or when somebody has written in it since: then the reply alone is taken back.
+ */
+async function undoOpening(ctx: AppContext, databaseId: string, principal: Principal, conversationId: string, entryId: string): Promise<{ markdown: string; attachments: ClientAttachment[] } | null> {
+  const c = supportConversations;
+  // Without a lock: a deletion makes every merge and claim of the database wait, and most replies open nothing.
+  if ((await ctx.db.$count(c, and(eq(c.id, conversationId), eq(c.supportDatabaseId, databaseId), eq(c.source, 'team')))) === 0) return null;
+  const back: { markdown: string; attachments: ClientAttachment[] }[] = [];
+  await deleteWhole(ctx, databaseId, conversationId, async (tx, conversation) => {
+    const written = await tx.select({ kind: e.kind, ...replyColumns }).from(e).where(and(eq(e.conversationId, conversation.id), ne(e.kind, 'activity'))).limit(2);
+    if (written.length !== 1 || written[0]!.kind !== 'reply' || written[0]!.id !== entryId) return false;
+    const reply = requireTakable(principal, written[0]);
+    // Before the rows go: the images are their author's, and not to be deleted with them.
+    const images = await removeReply(tx, conversation, reply.id, []);
+    await uncountKeyReply(tx, reply.id);
+    back.push({ markdown: reply.markdown!, attachments: shownImages(images) });
+    return true;
+  });
+  return back[0] ?? null;
+}
+
 /**
  * SU-082: by its author, until it is released, even when that comes late. The entry goes with its
  * activities, and the conversation is as if it had never been. The text is returned and is a draft again,
- * unless another was begun; the images are unused uploads of their author again.
+ * unless another was begun; the images are unused uploads of their author again. A key takes its own back
+ * whatever the setting: nobody is written to. One that was proposed is a draft, and no proposal again.
  */
 export async function undoReply(ctx: AppContext, { database }: SupportDatabaseAccess, principal: Principal, conversationId: string, entryId: string): Promise<{ markdown: string; attachments: ClientAttachment[] }> {
+  const opening = await undoOpening(ctx, database.id, principal, conversationId, entryId);
+  if (opening) return opening;
   let heirs = new Set<string>();
   return changing(ctx, database.id, conversationId, async (tx, conversation) => {
-    const columns = { id: e.id, position: e.position, userId: e.userId, credentialId: e.credentialId, releasedAt: e.releasedAt, markdown: e.markdown, undo: e.undo };
-    const isReply = and(eq(e.conversationId, conversation.id), eq(e.kind, 'reply'));
-    const [reply] = await tx.select(columns).from(e).where(and(isReply, eq(e.id, entryId)));
-    if (!reply) throw apiError('not_found', 'That reply does not exist, or was taken back.');
-    if (!isAuthor(principal, reply)) throw errors.forbidden('Only who sent a reply can take it back.');
-    if (reply.releasedAt || !reply.undo) throw apiError('reply_already_sent', 'That reply has left, and can no longer be taken back.');
-
-    const { undo } = reply;
-    const later = await tx.select(columns).from(e).where(and(isReply, gt(e.position, reply.position))).orderBy(asc(e.position));
-    const inPlace = undo.conversationId === conversation.id;
-    const handed = inPlace ? await handOver(tx, conversation, { ...reply, undo }, later, heirs) : [];
-    const images = await removeReply(tx, conversation, reply.id, undo.activities.filter((id) => !handed.includes(id)));
-    if (!inPlace && later.length === 0 && undo.before.awaitingSince !== null) {
-      // Merged since (SU-017): what it was is of another conversation, but the person waits again, in this one.
-      const wait = earlier(undo.before.awaitingSince, situationOf(conversation).awaitingSince)!;
-      if (conversation.state !== 'new') await applyCause(tx, conversation, 'merged_for_team', conversationActor(principal));
-      await endSnooze(tx, conversation, conversationActor(principal));
-      await updateConversation(tx, conversation, { awaitingSince: new Date(wait) });
-    }
+    const [found] = await tx.select(replyColumns).from(e).where(and(isReplyOf(conversation), eq(e.id, entryId)));
+    const reply = requireTakable(principal, found);
+    const attachments = await takeBack(tx, conversation, reply, conversationActor(principal), heirs);
     if (principal.kind === 'user') await tx.insert(supportDrafts).values({ conversationId: conversation.id, userId: principal.userId, kind: 'reply', markdown: reply.markdown! }).onConflictDoNothing();
-    return { markdown: reply.markdown!, attachments: images.map(({ id, name, width, height }) => ({ id, name, width, height })) };
+    return { markdown: reply.markdown!, attachments };
   }, async (tx) => {
     heirs = await heirsOf(tx, database, conversationId);
   });
+}
+
+/**
+ * SU-151: key replies were turned off while this one was on its way. It does not leave: whoever turns them off
+ * does so because a key says what it should not, and ten seconds are what is left to stop it. It is taken back,
+ * and what it said is proposed, for a member to judge, unless something was proposed after it.
+ *
+ * Nobody inherits the conversation from it: a key takes none.
+ */
+async function holdBack(tx: Db, conversation: SupportConversationRow, entryId: string): Promise<void> {
+  // Read here: taking back the one before may have changed what this one restores.
+  const [reply] = await tx.select(replyColumns).from(e).where(eq(e.id, entryId));
+  if (!reply?.undo) return;
+  await takeBack(tx, conversation, { ...reply, undo: reply.undo }, { kind: 'inlet' }, new Set());
+  const q = supportProposals;
+  const values = { markdown: reply.markdown!, reason: 'Key replies were turned off before this reply left.', userId: null, credentialId: reply.credentialId, lastSeen: reply.position, createdAt: reply.createdAt };
+  await tx.insert(q).values({ conversationId: conversation.id, ...values }).onConflictDoUpdate({ target: q.conversationId, set: values, setWhere: lt(q.createdAt, reply.createdAt) });
 }
 
 /** ponytail: this many conversations a pass, one after the other; the next pass is a second later. */
@@ -289,8 +402,8 @@ const RELEASE_BATCH = 500;
 /**
  * Appendix B, step 3: every reply whose ten seconds are over, a conversation at a time and in the order
  * they were sent. Whatever happened to the conversation meanwhile, short of its deletion, what was sent and
- * not taken back leaves: a block lets people read, and to be filtered is never told to them. Returns how
- * many left.
+ * not taken back leaves: a block lets people read, and to be filtered is never told to them. Only what a key
+ * sent asks again whether keys may (`holdBack`). Returns how many left.
  */
 export async function releaseDueReplies(ctx: AppContext, now: number = ctx.now()): Promise<number> {
   const at = new Date(now);
@@ -306,10 +419,13 @@ export async function releaseDueReplies(ctx: AppContext, now: number = ctx.now()
   for (const { databaseId, conversationId } of due) {
     try {
       released += await changing(ctx, databaseId, conversationId, async (tx, conversation) => {
-        const replies = await tx.select({ id: e.id }).from(e).where(and(isDue, eq(e.conversationId, conversation.id))).orderBy(asc(e.position));
-        for (const { id } of replies) await releaseEntry(tx, conversation, id, at);
-        if (replies.length > 0) await updateConversation(tx, conversation, { firstRepliedAt: conversation.firstRepliedAt ?? at, lastRepliedAt: at });
-        return replies.length;
+        const replies = await tx.select({ id: e.id, credentialId: e.credentialId }).from(e).where(and(isDue, eq(e.conversationId, conversation.id))).orderBy(asc(e.position));
+        const mayLeave = !replies.some(({ credentialId }) => credentialId !== null) || (await keysMayReply(tx, databaseId));
+        const [held, leaving] = [replies.filter(({ credentialId }) => !mayLeave && credentialId !== null), replies.filter(({ credentialId }) => mayLeave || credentialId === null)];
+        for (const { id } of held) await holdBack(tx, conversation, id);
+        for (const { id } of leaving) await releaseEntry(tx, conversation, id, at);
+        if (leaving.length > 0) await updateConversation(tx, conversation, { firstRepliedAt: conversation.firstRepliedAt ?? at, lastRepliedAt: at });
+        return leaving.length;
       });
     } catch (error) {
       // One that was deleted at this moment, or that fails, keeps no other back.
