@@ -1709,7 +1709,7 @@ curl -s -X POST "$API/sendings/cmp_…/confirm" -H "$JSON" -b "$SESSION" -d '{"h
 ```
 
 One that was half sent goes on without writing to anybody twice: whoever the backup knows to have received it is not written to again, and a message that a provider may have taken as the backup was made stays `unknown`. When *some* of it left after the backup, nobody can tell to whom: say that it had left, and send a
-[follow-up](#campaigns) to those whose message is `unknown`, if receiving it twice is no harm. **One that was still a draft may have been sent since**, and nothing says so.
+[follow-up](#campaigns) to those whose message is `unknown`, if receiving it twice is no harm. The first answer stands: once somebody has given one, the other is refused, also when the server stopped halfway, and the same answer again finishes it. Stopping it answers nothing, so a follow-up of it then asks a signed-in person for `mayReceiveTwice`. **One that was still a draft may have been sent since**, and nothing says so.
 
 ## How the queue behaves
 

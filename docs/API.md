@@ -3305,11 +3305,12 @@ guard found. A plan that follows by itself is not a promise of a time: `nextWave
 
 **One that a backup brought back** is `held` with the reason `restored_from_backup`, whatever it was doing, and a week later too. Once the email database is [released](#messages-connections-and-senders), a signed-in person says whether it had left since the backup, in `hadLeft`. `/confirm` with `true` asks for no number: nothing leaves, whoever it was
 for is recorded as `unknown`, and it is `stopped`. With `false` and the number, it goes on: what a provider may have taken before the backup stays `unknown`, and everybody else receives it once. `/schedule` and `DELETE …/schedule` take `false` too. Without it the answer is `400 confirmation_mismatch`, and to a key `403 insufficient_scope`.
-A key never sends again, nor follows up, a message that was there at the restore, whoever tried it since.
+The first answer stands: it is in `held.details.hadLeft` until its work is done, the same one again finishes it, and the opposite is `409 sending_state_conflict`. `/update-scheduled` is refused until it is answered.
+A key never sends again, nor follows up, a message that was there at the restore, whoever tried it since. Of an issue or a campaign that had begun when the backup was taken, a follow-up for anybody but `joined_since` is for a signed-in person, with `mayReceiveTwice` when nobody answered, as after a `/stop`.
 
 **The list of campaigns** has the `figures` of each over its whole life, and takes `state`, `listId`, `search`, and `from` with `to`.
 
-**The calendar**, `GET …/calendar?from=2027-03-01&to=2027-03-31`, has what left and what is to leave in those days across newsletters and campaigns, 366 days at most: `entries`, each with its `day`, `at`, `what` (`starts`, or `wave` for the next one of a plan that goes on by itself), `recipients`, `list`, `newsletter`, and in `sameList` the others of
+**The calendar**, `GET …/calendar?from=2027-03-01&to=2027-03-31`, has what left and what is to leave in those days across newsletters and campaigns, 366 days at most, and 2,000 sendings, past which `truncated` is true: `entries`, each with its `day`, `at`, `what` (`starts`, or `wave` for each one that left on a later day, and for the next one of a plan that goes on by itself), `recipients`, `list`, `newsletter`, and in `sameList` the others of
 that day to the same list or to everybody.
 
 ### Public pages and tracked links

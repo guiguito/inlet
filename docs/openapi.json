@@ -89296,6 +89296,10 @@
                                         "enum": [
                                           true
                                         ]
+                                      },
+                                      "hadLeft": {
+                                        "description": "Of one that a backup brought back: what somebody has answered, while its work is not done. The same answer again finishes it, and the other is refused.",
+                                        "type": "boolean"
                                       }
                                     },
                                     "additionalProperties": false,
@@ -93095,6 +93099,10 @@
                                   "enum": [
                                     true
                                   ]
+                                },
+                                "hadLeft": {
+                                  "description": "Of one that a backup brought back: what somebody has answered, while its work is not done. The same answer again finishes it, and the other is refused.",
+                                  "type": "boolean"
                                 }
                               },
                               "additionalProperties": false,
@@ -95010,6 +95018,10 @@
                                   "enum": [
                                     true
                                   ]
+                                },
+                                "hadLeft": {
+                                  "description": "Of one that a backup brought back: what somebody has answered, while its work is not done. The same answer again finishes it, and the other is refused.",
+                                  "type": "boolean"
                                 }
                               },
                               "additionalProperties": false,
@@ -99871,6 +99883,10 @@
                                   "enum": [
                                     true
                                   ]
+                                },
+                                "hadLeft": {
+                                  "description": "Of one that a backup brought back: what somebody has answered, while its work is not done. The same answer again finishes it, and the other is refused.",
+                                  "type": "boolean"
                                 }
                               },
                               "additionalProperties": false,
@@ -104344,6 +104360,10 @@
                                   "enum": [
                                     true
                                   ]
+                                },
+                                "hadLeft": {
+                                  "description": "Of one that a backup brought back: what somebody has answered, while its work is not done. The same answer again finishes it, and the other is refused.",
+                                  "type": "boolean"
                                 }
                               },
                               "additionalProperties": false,
@@ -106241,6 +106261,10 @@
                                   "enum": [
                                     true
                                   ]
+                                },
+                                "hadLeft": {
+                                  "description": "Of one that a backup brought back: what somebody has answered, while its work is not done. The same answer again finishes it, and the other is refused.",
+                                  "type": "boolean"
                                 }
                               },
                               "additionalProperties": false,
@@ -107981,6 +108005,10 @@
                       ],
                       "additionalProperties": false
                     },
+                    "truncated": {
+                      "type": "boolean",
+                      "description": "More than 2,000 issues and campaigns are in these days, and the latest are left out. Ask for a shorter range."
+                    },
                     "entries": {
                       "type": "array",
                       "items": {
@@ -108000,7 +108028,7 @@
                               "starts",
                               "wave"
                             ],
-                            "description": "`starts`: when it began, or is to begin. `wave`: when its next wave leaves by itself, if nothing holds it back. The waves after that have no time yet."
+                            "description": "`starts`: when it began, or is to begin. `wave`: a wave that left on a later day, or its next one, which leaves by itself if nothing holds it back. The waves after that have no time yet."
                           },
                           "id": {
                             "type": "string"
@@ -108111,6 +108139,7 @@
                   },
                   "required": [
                     "range",
+                    "truncated",
                     "entries"
                   ],
                   "additionalProperties": false
@@ -108884,6 +108913,10 @@
                                   "enum": [
                                     true
                                   ]
+                                },
+                                "hadLeft": {
+                                  "description": "Of one that a backup brought back: what somebody has answered, while its work is not done. The same answer again finishes it, and the other is refused.",
+                                  "type": "boolean"
                                 }
                               },
                               "additionalProperties": false,
@@ -110840,6 +110873,10 @@
                                   "enum": [
                                     true
                                   ]
+                                },
+                                "hadLeft": {
+                                  "description": "Of one that a backup brought back: what somebody has answered, while its work is not done. The same answer again finishes it, and the other is refused.",
+                                  "type": "boolean"
                                 }
                               },
                               "additionalProperties": false,
@@ -112763,6 +112800,10 @@
                                   "enum": [
                                     true
                                   ]
+                                },
+                                "hadLeft": {
+                                  "description": "Of one that a backup brought back: what somebody has answered, while its work is not done. The same answer again finishes it, and the other is refused.",
+                                  "type": "boolean"
                                 }
                               },
                               "additionalProperties": false,
@@ -114703,6 +114744,10 @@
                                   "enum": [
                                     true
                                   ]
+                                },
+                                "hadLeft": {
+                                  "description": "Of one that a backup brought back: what somebody has answered, while its work is not done. The same answer again finishes it, and the other is refused.",
+                                  "type": "boolean"
                                 }
                               },
                               "additionalProperties": false,
@@ -116647,6 +116692,10 @@
                                   "enum": [
                                     true
                                   ]
+                                },
+                                "hadLeft": {
+                                  "description": "Of one that a backup brought back: what somebody has answered, while its work is not done. The same answer again finishes it, and the other is refused.",
+                                  "type": "boolean"
                                 }
                               },
                               "additionalProperties": false,
@@ -118601,6 +118650,10 @@
                                   "enum": [
                                     true
                                   ]
+                                },
+                                "hadLeft": {
+                                  "description": "Of one that a backup brought back: what somebody has answered, while its work is not done. The same answer again finishes it, and the other is refused.",
+                                  "type": "boolean"
                                 }
                               },
                               "additionalProperties": false,
@@ -120539,6 +120592,10 @@
                                   "enum": [
                                     true
                                   ]
+                                },
+                                "hadLeft": {
+                                  "description": "Of one that a backup brought back: what somebody has answered, while its work is not done. The same answer again finishes it, and the other is refused.",
+                                  "type": "boolean"
                                 }
                               },
                               "additionalProperties": false,
@@ -122451,6 +122508,10 @@
                                   "enum": [
                                     true
                                   ]
+                                },
+                                "hadLeft": {
+                                  "description": "Of one that a backup brought back: what somebody has answered, while its work is not done. The same answer again finishes it, and the other is refused.",
+                                  "type": "boolean"
                                 }
                               },
                               "additionalProperties": false,
@@ -124388,6 +124449,10 @@
                                   "enum": [
                                     true
                                   ]
+                                },
+                                "hadLeft": {
+                                  "description": "Of one that a backup brought back: what somebody has answered, while its work is not done. The same answer again finishes it, and the other is refused.",
+                                  "type": "boolean"
                                 }
                               },
                               "additionalProperties": false,
@@ -126116,7 +126181,7 @@
         "tags": [
           "Email issues and campaigns"
         ],
-        "description": "EM-218. Creator or Admin. Once it is over: a draft with the same content, linked to it, or, of a test, with the version that won, A when none was chosen; for `capped`, those over the frequency cap; `joined_since`, those who joined the list since; `not_released`, those it was stopped before; or `not_received`, those whose message failed or is `unknown`, the last with `mayReceiveTwice: true`. Nobody that it or another of its follow-ups was for is among them. It is checked, counted and sent as any other. `excludeCause` leaves out the imports and the domains that the guard named (EM-263).",
+        "description": "EM-218. Creator or Admin. Once it is over: a draft with the same content, linked to it, or, of a test, with the version that won, A when none was chosen; for `capped`, those over the frequency cap; `joined_since`, those who joined the list since; `not_released`, those it was stopped before; or `not_received`, those whose message failed or is `unknown`, the last with `mayReceiveTwice: true`. Of one that was under way in a backup that was restored, all but `joined_since` are for a signed-in person, with `mayReceiveTwice: true` when nobody has said whether it had left. Nobody that it or another of its follow-ups was for is among them. It is checked, counted and sent as any other. `excludeCause` leaves out the imports and the domains that the guard named (EM-263).",
         "requestBody": {
           "required": true,
           "content": {
@@ -126366,6 +126431,10 @@
                                   "enum": [
                                     true
                                   ]
+                                },
+                                "hadLeft": {
+                                  "description": "Of one that a backup brought back: what somebody has answered, while its work is not done. The same answer again finishes it, and the other is refused.",
+                                  "type": "boolean"
                                 }
                               },
                               "additionalProperties": false,
@@ -128298,6 +128367,10 @@
                                   "enum": [
                                     true
                                   ]
+                                },
+                                "hadLeft": {
+                                  "description": "Of one that a backup brought back: what somebody has answered, while its work is not done. The same answer again finishes it, and the other is refused.",
+                                  "type": "boolean"
                                 }
                               },
                               "additionalProperties": false,
@@ -130226,6 +130299,10 @@
                                   "enum": [
                                     true
                                   ]
+                                },
+                                "hadLeft": {
+                                  "description": "Of one that a backup brought back: what somebody has answered, while its work is not done. The same answer again finishes it, and the other is refused.",
+                                  "type": "boolean"
                                 }
                               },
                               "additionalProperties": false,
@@ -132138,6 +132215,10 @@
                                   "enum": [
                                     true
                                   ]
+                                },
+                                "hadLeft": {
+                                  "description": "Of one that a backup brought back: what somebody has answered, while its work is not done. The same answer again finishes it, and the other is refused.",
+                                  "type": "boolean"
                                 }
                               },
                               "additionalProperties": false,
@@ -137196,6 +137277,10 @@
                                         "enum": [
                                           true
                                         ]
+                                      },
+                                      "hadLeft": {
+                                        "description": "Of one that a backup brought back: what somebody has answered, while its work is not done. The same answer again finishes it, and the other is refused.",
+                                        "type": "boolean"
                                       }
                                     },
                                     "additionalProperties": false,
@@ -140957,6 +141042,10 @@
                                   "enum": [
                                     true
                                   ]
+                                },
+                                "hadLeft": {
+                                  "description": "Of one that a backup brought back: what somebody has answered, while its work is not done. The same answer again finishes it, and the other is refused.",
+                                  "type": "boolean"
                                 }
                               },
                               "additionalProperties": false,
@@ -142882,6 +142971,10 @@
                                   "enum": [
                                     true
                                   ]
+                                },
+                                "hadLeft": {
+                                  "description": "Of one that a backup brought back: what somebody has answered, while its work is not done. The same answer again finishes it, and the other is refused.",
+                                  "type": "boolean"
                                 }
                               },
                               "additionalProperties": false,
@@ -147695,6 +147788,10 @@
                                   "enum": [
                                     true
                                   ]
+                                },
+                                "hadLeft": {
+                                  "description": "Of one that a backup brought back: what somebody has answered, while its work is not done. The same answer again finishes it, and the other is refused.",
+                                  "type": "boolean"
                                 }
                               },
                               "additionalProperties": false,
@@ -149726,6 +149823,10 @@
                                   "enum": [
                                     true
                                   ]
+                                },
+                                "hadLeft": {
+                                  "description": "Of one that a backup brought back: what somebody has answered, while its work is not done. The same answer again finishes it, and the other is refused.",
+                                  "type": "boolean"
                                 }
                               },
                               "additionalProperties": false,
@@ -151628,6 +151729,10 @@
                                   "enum": [
                                     true
                                   ]
+                                },
+                                "hadLeft": {
+                                  "description": "Of one that a backup brought back: what somebody has answered, while its work is not done. The same answer again finishes it, and the other is refused.",
+                                  "type": "boolean"
                                 }
                               },
                               "additionalProperties": false,
@@ -153675,6 +153780,10 @@
                                   "enum": [
                                     true
                                   ]
+                                },
+                                "hadLeft": {
+                                  "description": "Of one that a backup brought back: what somebody has answered, while its work is not done. The same answer again finishes it, and the other is refused.",
+                                  "type": "boolean"
                                 }
                               },
                               "additionalProperties": false,
