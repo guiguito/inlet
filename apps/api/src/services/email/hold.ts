@@ -1,7 +1,7 @@
-import { asc, eq, sql, type SQL } from 'drizzle-orm';
+import { and, asc, eq, sql, type SQL } from 'drizzle-orm';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { emailConnections, emailDatabases, type EmailDatabaseRow } from '../../db/schema.js';
+import { emailConnections, emailDatabases, emailSendings, type EmailDatabaseRow } from '../../db/schema.js';
 import { apiError } from '../../lib/errors.js';
 import type { Principal } from '../access.js';
 import { recordEmailActivity } from './activity.js';
@@ -105,12 +105,22 @@ const waitingMessages = (databaseId: string) => sql.join(
   sql` union all `,
 );
 
+const SENDINGS_SHOWN = 50;
+/** EM-217: those of which somebody has to say whether they had left, the first to leave before the others. The release answers for none of them. */
+async function restoredSendings(db: Db, databaseId: string) {
+  const s = emailSendings;
+  const rows = await db.select().from(s).where(and(eq(s.emailDatabaseId, databaseId), eq(s.state, 'held'), eq(s.heldReason, RESTORED))).orderBy(sql`coalesce(${s.startedAt}, ${s.scheduledAt})`, s.id).limit(SENDINGS_SHOWN);
+  return rows.map(({ id, kind, name, scheduledAt, scheduledTimezone, startedAt, audienceSize, heldOut, confirmedCount, heldDetails }) => ({
+    id, kind: kind as 'issue' | 'campaign', name, scheduledAt, timezone: scheduledTimezone, startedAt, people: audienceSize === null ? confirmedCount : audienceSize - heldOut, hadLeft: heldDetails?.hadLeft ?? null,
+  }));
+}
+
 export async function readHold(ctx: AppContext, database: EmailDatabaseRow) {
   const held = isHeld(ctx, database);
   const label = ctx.env.INLET_EMAIL_HOLD || null;
-  if (!held) return { held, label, since: null, lastActivityAt: null, optOutsLostSince: null, waiting: null, suppressionLists: [], canRelease: false, notice: null };
+  if (!held) return { held, label, since: null, lastActivityAt: null, optOutsLostSince: null, waiting: null, suppressionLists: [], sendings: [], canRelease: false, notice: null };
   const since = database.holdSince?.toISOString() ?? null;
-  const [found, suppressionLists] = await Promise.all([
+  const [found, suppressionLists, brought] = await Promise.all([
     ctx.db.execute<{ transactional: number; service: number; marketing: number; later: number; doubt: number; webhooks: number; sendings: number }>(sql`
       select count(*) filter (where stream = 'transactional' and created_at <= ${since}::timestamptz)::int as transactional, count(*) filter (where stream = 'service' and created_at <= ${since}::timestamptz)::int as service,
         count(*) filter (where stream = 'marketing' and created_at <= ${since}::timestamptz)::int as marketing, count(*) filter (where created_at > ${since}::timestamptz)::int as later,
@@ -119,12 +129,13 @@ export async function readHold(ctx: AppContext, database: EmailDatabaseRow) {
         (select count(*) from email_sendings s where s.email_database_id = ${database.id} and s.state = 'held' and s.held_reason = ${RESTORED})::int as sendings
       from (${waitingMessages(database.id)}) waiting`),
     listsOf(ctx.db, database),
+    restoredSendings(ctx.db, database.id),
   ]);
   const { transactional, service, marketing, later, doubt, webhooks, sendings } = found.rows[0]!;
   return {
     held, label, since: database.holdSince, lastActivityAt: database.holdLastActivityAt, optOutsLostSince: database.holdLastActivityAt,
     waiting: { stagedBefore: { transactional, service, marketing }, inDoubt: doubt, acceptedSince: later, webhooks, sendings },
-    suppressionLists, canRelease: !suppressionLists.some(({ state }) => state === 'reading'), notice: HELD_NOTICE,
+    suppressionLists, sendings: brought, canRelease: !suppressionLists.some(({ state }) => state === 'reading'), notice: HELD_NOTICE,
   };
 }
 

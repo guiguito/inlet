@@ -479,6 +479,40 @@ test('what is typed while a correction is being published stays, and is said not
   expect((await s.api(`/issues/${id}/web-page`)).title).toBe('First, and second');
 });
 
+test('a correction with a mistake says where it is, and leaving while one is published goes where one was going', async ({ page, request }) => {
+  const s = await seed(request, 'Correction with a mistake');
+  const n = await s.newsletter();
+  const { id } = await s.write(n.id);
+  await s.api(`/issues/${id}/publish-web`, { revision: 0 });
+  await signIn(page);
+  await page.goto(s.at(`&open=${id}&on=page`));
+  const text = page.getByTestId('correction').locator('[data-block] [contenteditable=true]').first();
+  await text.click();
+  await page.keyboard.press('End');
+  await page.keyboard.type(' {{#if first_name}}Hello');
+  // Before it is pressed, by the preview.
+  await expect(page.getByTestId('pages-preview').getByTestId('checks')).toContainText(/first_name|condition|\{\{/i);
+  await page.getByRole('button', { name: 'Correct the page' }).click();
+  await expect(page.getByTestId('correction')).toContainText('Body: to correct');
+  await page.getByRole('button', { name: 'Go to it' }).first().click();
+  await expect.poll(() => page.evaluate(() => document.activeElement?.closest('[data-block]') !== null)).toBe(true);
+
+  await page.goto(s.at(`&open=${id}&on=page`));
+  page.on('dialog', (asked) => void asked.accept());
+  await page.getByLabel('Title of the page').fill('Tides of winter');
+  const held = await slow(page, 'PATCH', /\/web-page$/);
+  await page.getByRole('button', { name: 'Correct the page' }).click();
+  await held.asked;
+  await page.getByRole('tab', { name: 'People' }).click();
+  await expect(dialog(page)).toContainText('is being corrected');
+  held.go();
+  await expect(page).toHaveURL(/tab=people/);
+  await expect(dialog(page)).toHaveCount(0);
+  await page.waitForTimeout(500);
+  expect(new URL(page.url()).searchParams.get('open')).toBeNull();
+  expect((await s.api(`/issues/${id}/web-page`)).title).toBe('Tides of winter');
+});
+
 test('public, its address and its publication: a lost answer and a colleague’s save are told truly, without a number', async ({ page, request }) => {
   test.setTimeout(120_000);
   const s = await seed(request, 'Lost acts');

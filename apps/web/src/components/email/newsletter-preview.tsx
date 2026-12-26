@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { newslettersApi, type PagesAsk, type PagesShown } from '@/lib/email-newsletters';
 import { ApiError } from '@/lib/api';
 import { Skeleton } from '@/components/ui/skeleton';
+import { CheckList, mistakesOf, type Target } from './content-editor';
 import { calledLanguage } from './message-words';
 import { Heads, MessageFrame, Switcher, useSettled } from './preview';
 import { errorText, Failed, peopleKey, usePeople } from './parts';
@@ -13,7 +14,7 @@ const whatOf = (ask: unknown): string => (JSON.parse(String(ask)) as PagesAsk).w
  * A page of a newsletter as its readers will see it (EM-486), made by the code that serves it, with words that are not saved yet. In a frame of
  * its own origin that runs nothing: what a team writes in a page never runs beside its session.
  */
-export function PagesPreview({ newsletterId, ask, revision, title, children }: { newsletterId: string; ask: PagesAsk; /** Of what the server reads besides: another, another answer. */ revision: number; title: string; /** What chooses the page, above it. */ children?: ReactNode }) {
+export function PagesPreview({ newsletterId, ask, revision, title, children, onRefused, onGo }: { newsletterId: string; ask: PagesAsk; /** Of what the server reads besides: another, another answer. */ revision: number; title: string; /** What chooses the page, above it. */ children?: ReactNode; /** Why it cannot be shown, or null once it can. */ onRefused?: (error: unknown) => void; onGo?: (place: Target) => void }) {
   const { database } = usePeople();
   const settled = useSettled(JSON.stringify(ask));
   const shown = useQuery({
@@ -33,13 +34,18 @@ export function PagesPreview({ newsletterId, ask, revision, title, children }: {
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const page = (whatOf(settled) === ask.what ? shown.data : undefined) ?? (last?.what === ask.what ? last.page : undefined);
   const refused = shown.error instanceof ApiError && shown.error.status === 400;
+  useEffect(() => onRefused?.(shown.error), [shown.error]);
+  const mistakes = mistakesOf(shown.error);
   return (
     <div className="space-y-3" aria-busy={shown.isFetching || settled !== JSON.stringify(ask)} data-testid="pages-preview">
       {children}
       {refused ? (
-        <p role="note" className="rounded-md border border-warning/60 bg-warning/10 px-3 py-2 text-[13px]">
-          {page ? 'This is the last one that could be shown.' : 'There is nothing to show yet.'} {errorText(shown.error)}
-        </p>
+        <div role="note" className="space-y-1.5 rounded-md border border-warning/60 bg-warning/10 px-3 py-2 text-[13px]">
+          <p>
+            {page ? 'This is the last one that could be shown.' : 'There is nothing to show yet.'} {errorText(shown.error)}
+          </p>
+          {mistakes.length > 0 ? <CheckList checks={mistakes} {...(onGo ? { onGo } : {})} /> : null}
+        </div>
       ) : shown.error ? (
         <Failed error={shown.error} retry={shown.refetch} />
       ) : null}

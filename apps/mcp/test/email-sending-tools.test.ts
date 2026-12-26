@@ -104,10 +104,21 @@ describe('the sending tools', () => {
       expect(await call(name, args).then(({ isError }) => isError, () => true), name).toBe(true);
       expect((await call(name, { ...args, confirmRecipientCount: 40 })).text, name).toMatch(/60 people[^]*recipient_count_mismatch/);
     }
-    expect(calls.filter((one) => !one.includes('/preflight {"of":"version"}'))).toEqual([]);
+    expect(calls.filter((one) => !one.includes('/preflight {"of":"version"}') && one !== 'GET …')).toEqual([]);
     calls.length = 0;
     for (const [name, args] of acts) expect((await call(name, { ...args, confirmRecipientCount: 60 })).isError, name).toBe(false);
     expect(calls.filter((one) => !one.includes('/preflight'))).toEqual(['POST …/sendings/cmp_1/resume {}', 'PATCH …/issues/iss_1?body=markdown {"revision":4,"pausedUntil":"2027-01-31T09:00:00Z"}', 'POST …/sendings/cmp_1/choose-variant {"winner":"b"}']);
+  });
+
+  it('resume, and choose a version, say that key sending is off before that the number is wrong', async () => {
+    const { calls, call } = await connectEmail({ 'POST …/sendings/cmp_1/preflight': { recipients: 60 }, 'GET …': { keySending: false } });
+    for (const [name, more] of [['resume_email_sending', {}], ['choose_email_variant', { winner: 'b' }]] as const) {
+      const { text } = await call(name, { sendingId: 'cmp_1', confirmRecipientCount: 40, ...more });
+      expect(text, name).toMatch(/key_sending_disabled/);
+      expect(text, name).toContain('/email-databases/eml_1?tab=messages&panel=campaigns&open=cmp_1');
+      expect(text, name).not.toContain('60');
+    }
+    expect(calls.filter((one) => !one.includes('/preflight') && one !== 'GET …')).toEqual([]);
   });
 
   it('answer the words of a mail provider as data, whatever the tool (EM-156)', async () => {

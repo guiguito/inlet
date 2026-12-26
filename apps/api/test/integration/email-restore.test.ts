@@ -109,7 +109,10 @@ describe('sendings of a database restored from a backup', () => {
     await beginHold(held);
     expect(await c.read(id)).toMatchObject({ state: 'held', held: { reason: 'restored_from_backup' } });
     await work();
-    expect((await ok('GET', '/hold')).waiting).toMatchObject({ sendings: 2 });
+    const hold = await ok('GET', '/hold');
+    expect(hold.waiting).toMatchObject({ sendings: 2 });
+    expect(hold.sendings).toMatchObject([{ kind: 'campaign', startedAt: null, people: 3, hadLeft: null }, { scheduledAt: expect.any(String) }]);
+    expect(hold.sendings.map((one: { id: string }) => one.id).toSorted()).toEqual([id, other].toSorted());
     // Not before the release, which makes what waited unknown.
     expect(await refused(call('POST', `/sendings/${id}/confirm`, { hadLeft: false, confirmRecipientCount: 3 }))).toEqual([409, 'sending_state_conflict']);
     await release();

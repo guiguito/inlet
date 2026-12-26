@@ -140,6 +140,11 @@ describe('the people tools', () => {
     const { call } = await connectEmail({ 'PATCH …/lists/lst_1': { status: 400, body: { error: { code: 'content_invalid', message: 'The sender has no postal address.' } } } });
     const { isError, text } = await call('publish_email_list_message', { listId: 'lst_1', message: 'welcome', revision: 1, switchOn: true });
     expect([isError, text]).toEqual([true, expect.stringMatching(/is published, and still off.*The sender has no postal address\.[^]*content_invalid/)]);
+    // A failure of the server says nothing of the switch.
+    const lost = await connectEmail({ 'PATCH …/lists/lst_1': { status: 503, body: { error: { code: 'internal_error', message: 'Try again.' } } } });
+    const unsure = await lost.call('publish_email_list_message', { listId: 'lst_1', message: 'welcome', revision: 1, switchOn: true });
+    expect([unsure.isError, unsure.text]).toEqual([true, expect.stringMatching(/is published\. Nobody knows whether it was switched on.*list_email_lists/)]);
+    expect(unsure.text).not.toContain('still off');
   });
 
   it('report an event of one person, and show what waits for somebody (EM-630, EM-153)', async () => {

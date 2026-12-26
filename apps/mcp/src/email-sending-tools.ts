@@ -101,7 +101,11 @@ export function registerEmailSendingTools(server: McpServer, client: InletClient
   /** EM-151, of what the API asks no number for: how many are still to receive the version that is under way. */
   const assertStillToReceive = async (id: string, sending: string, confirmed: number) => {
     const { recipients } = await client.request<{ recipients: number | null }>('POST', at(id, sending, '/preflight'), { of: 'version' });
-    if (recipients !== confirmed) throw new InletError(409, 'recipient_count_mismatch', `${recipients ?? 'An unknown number of'} people are still to receive it, not ${confirmed}. Nothing was changed.`);
+    if (recipients === confirmed) return;
+    // Said first, or an agent corrects the number and is refused again. The right number goes on, and the API says it.
+    const { keySending } = await client.request<{ keySending?: boolean }>('GET', `/v1/email-databases/${id}`);
+    if (keySending === false) throw new InletError(403, 'key_sending_disabled', `A key makes nothing leave while key sending is off in this email database. A person can do it on this Inlet server, at /email-databases/${id}?tab=messages&panel=${sending.startsWith('iss_') ? 'newsletters' : 'campaigns'}&open=${sending}, and a signed-in Admin can turn key sending on in Settings, Keys and agents.`);
+    throw new InletError(409, 'recipient_count_mismatch', `${recipients ?? 'An unknown number of'} people are still to receive it, not ${confirmed}. Nothing was changed.`);
   };
 
   server.registerTool(

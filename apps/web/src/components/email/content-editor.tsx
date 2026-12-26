@@ -4,6 +4,7 @@ import { BracesIcon, PlusIcon, TrashIcon } from 'lucide-react';
 import { blocksToMarkdown, canonicalLanguage, CONTENT_LIMITS, isCompleteEdition, languageDirection, markdownToBlocks, type Block, type Content, type Edition, type MessageKind } from '@inlet/shared/email';
 import { copyOf, newHistory, remember, type History } from '@/lib/email-blocks';
 import { htmlToBlocks } from '@/lib/email-paste';
+import { ApiError } from '@/lib/api';
 import { messagesApi, type Check, type ExpectedValue, type Finding, type ValueType } from '@/lib/email-messages';
 import { languageName, pluralize } from '@/lib/format';
 import { cn } from '@/lib/utils';
@@ -31,6 +32,16 @@ export function useReference() {
 
 /** The mistakes of one edition, those of its body by the path of a block. */
 export const findingsOf = (checks: Check[], language: string): Finding[] => checks.flatMap(({ findings }) => findings.filter((one) => one.language === language));
+
+/** The same, of content that was refused as it could not be shown or sent: `en.blocks.2` is a place in the English edition. */
+export function mistakesOf(error: unknown): Check[] {
+  if (!(error instanceof ApiError) || error.code !== 'content_invalid') return [];
+  const findings = error.details.map(({ path = '', message }): Finding => {
+    const [language, ...rest] = path.split('.');
+    return { status: 'failure', message, ...(language ? { language } : {}), ...(rest.length > 0 ? { path: rest.join('.') } : {}) };
+  });
+  return findings.length === 0 ? [] : [{ check: 'body', status: 'failure', findings }];
+}
 
 /** Nothing is written yet: what is missing is known, and no mistake. */
 export const isBlank = (edition: Edition): boolean => edition.subject.trim() === '' && !isCompleteEdition({ ...edition, subject: 'x' });

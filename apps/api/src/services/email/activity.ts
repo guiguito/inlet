@@ -1,7 +1,7 @@
 import { and, desc, eq, lt } from 'drizzle-orm';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { emailActivity, projectCredentials, users } from '../../db/schema.js';
+import { emailActivity, emailSendings, projectCredentials, users } from '../../db/schema.js';
 import type { Principal } from '../access.js';
 import { actorOf } from '../config-databases.js';
 
@@ -51,14 +51,15 @@ export async function recordEmailActivity(
 /** Newest first, a page at a time. An actor whose account or key is gone keeps its ID and has no name. */
 export async function listEmailActivity(ctx: AppContext, databaseId: string, page: { before?: number | undefined; limit: number }) {
   const rows = await ctx.db
-    .select({ entry: emailActivity, userName: users.displayName, keyLabel: projectCredentials.label })
+    .select({ entry: emailActivity, userName: users.displayName, keyLabel: projectCredentials.label, sendingName: emailSendings.name })
     .from(emailActivity)
     .leftJoin(users, eq(users.id, emailActivity.actorUserId))
     .leftJoin(projectCredentials, eq(projectCredentials.id, emailActivity.actorCredentialId))
+    .leftJoin(emailSendings, eq(emailSendings.id, emailActivity.subjectId))
     .where(and(eq(emailActivity.emailDatabaseId, databaseId), page.before === undefined ? undefined : lt(emailActivity.id, page.before)))
     .orderBy(desc(emailActivity.id))
     .limit(page.limit + 1);
-  const activity = rows.slice(0, page.limit).map(({ entry, userName, keyLabel }) => ({
+  const activity = rows.slice(0, page.limit).map(({ entry, userName, keyLabel, sendingName }) => ({
     id: entry.id,
     kind: entry.kind as EmailActivityKind,
     actor: entry.actorUserId
@@ -67,6 +68,7 @@ export async function listEmailActivity(ctx: AppContext, databaseId: string, pag
         ? { kind: 'key' as const, id: entry.actorCredentialId, name: keyLabel }
         : null,
     subjectId: entry.subjectId,
+    sendingName,
     details: entry.details,
     createdAt: entry.createdAt,
   }));

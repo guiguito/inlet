@@ -17,7 +17,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
-import { ContentEditor } from './content-editor';
+import { CheckList, ContentEditor, mistakesOf, type Target } from './content-editor';
 import { ActProblem, CopyLine, Note, State } from './delivery-parts';
 import { Conflict, differences } from './draft';
 import { calledLanguage } from './message-words';
@@ -256,6 +256,7 @@ function Correction({ sending, newsletter, first }: { sending: Sending; newslett
   onScreen.current = value;
   const here = useRef(true);
   useEffect(() => ((here.current = true), () => void (here.current = false)), []);
+  const leaving = useRef(false);
   /** What was typed while the page was being corrected. */
   const [since, setSince] = useState(false);
   const save = useAct<Sending, { revision: number; sent: Correcting }>({
@@ -283,12 +284,12 @@ function Correction({ sending, newsletter, first }: { sending: Sending; newslett
       void written(now);
       // Left meanwhile, for another page.
       if (!here.current) return;
-      if (same(onScreen.current, sent)) {
-        toast.success('The page is corrected. What was sent stays as it was.');
-        return go({ on: null }, { settled: true });
-      }
+      const whole = same(onScreen.current, sent);
+      if (whole) toast.success('The page is corrected. What was sent stays as it was.');
+      // Asked about leaving meanwhile, one goes on by itself to where one was going, as nothing is left to lose.
+      if (whole && !leaving.current) return go({ on: null }, { settled: true });
       setBase({ ...base, ...sent, revision: now.revision });
-      setSince(true);
+      setSince(!whole);
     },
   });
   /** An edition needs a subject, which the page shows nowhere in the default language: the title, where a draft has none yet. */
@@ -297,6 +298,11 @@ function Correction({ sending, newsletter, first }: { sending: Sending; newslett
   const differs = !same(ofIssue, value);
   /** What stood here before the words of the issue took its place. */
   const [aside, setAside] = useState<Correcting | null>(null);
+  // EM-407: where the mistakes are, as the preview or the correction itself was refused for them.
+  const [unshown, setUnshown] = useState<unknown>(null);
+  const [target, setTarget] = useState<Target | null>(null);
+  const refused = mistakesOf(save.error);
+  const checks = refused.length > 0 ? refused : mistakesOf(unshown);
   const put = (next: Correcting) => (setValue(next), setGeneration(generation + 1), setLanguage(Object.hasOwn(next.content, language) ? language : (Object.keys(next.content)[0] ?? defaultLanguage)));
   return (
     <div className="space-y-5" data-testid="correction">
@@ -338,9 +344,10 @@ function Correction({ sending, newsletter, first }: { sending: Sending; newslett
               ) : null}
             </CardContent>
           </Card>
-          <ContentEditor content={value.content} onChange={(next) => setValue((before) => ({ ...before, content: next(before.content) }))} language={language} onLanguage={setLanguage} defaultLanguage={defaultLanguage} kind="marketing" values={[]} checks={[]} disabled={false} target={null} page />
+          <ContentEditor content={value.content} onChange={(next) => (setValue((before) => ({ ...before, content: next(before.content) })), refused.length > 0 && save.reset())} language={language} onLanguage={setLanguage} defaultLanguage={defaultLanguage} kind="marketing" values={[]} checks={checks} disabled={false} target={target} page />
           <div className="sticky bottom-0 z-10 -mx-1 space-y-2 border-t bg-background px-1 py-3">
-            {theirs ? null : <ActProblem error={save.error} lost="No answer came, so the page may be corrected already. Check your connection, then press again: that changes nothing twice." />}
+            {refused.length > 0 ? <CheckList checks={refused} onGo={(place) => (setLanguage(place.language), setTarget({ ...place }))} /> : null}
+            {theirs || refused.length > 0 ? null : <ActProblem error={save.error} lost="No answer came, so the page may be corrected already. Check your connection, then press again: that changes nothing twice." />}
             <div className="flex flex-wrap items-center gap-3">
               <Button disabled={!changed || value.title.trim() === '' || save.isPending || theirs !== null} onClick={() => save.mutate({ revision: base.revision, sent: value })}>
                 {save.isPending ? 'One moment' : 'Correct the page'}
@@ -356,12 +363,12 @@ function Correction({ sending, newsletter, first }: { sending: Sending; newslett
               <CardDescription>{changed ? 'The page as it will be once you correct it.' : 'The page as it is now.'}</CardDescription>
             </CardHeader>
             <CardContent>
-              <PagesPreview newsletterId={newsletter.id} ask={{ what: 'reader', language, issueId: sending.id, ...(changed ? { correction: { title: value.title.trim() || base.title, content: value.content } } : {}) }} revision={base.revision} title="Preview of its page" />
+              <PagesPreview newsletterId={newsletter.id} ask={{ what: 'reader', language, issueId: sending.id, ...(changed ? { correction: { title: value.title.trim() || base.title, content: value.content } } : {}) }} revision={base.revision} title="Preview of its page" onRefused={setUnshown} onGo={(place) => (setLanguage(place.language), setTarget({ ...place }))} />
             </CardContent>
           </Card>
         </div>
       </div>
-      <AskBeforeLeaving when={changed} lost={save.isPending ? 'The page is being corrected with what you typed before you pressed. Stay to see that it is: what you typed since is lost.' : 'The page is not corrected yet, and what you typed is lost.'} />
+      <AskBeforeLeaving when={changed} lost={save.isPending ? 'The page is being corrected with what you typed before you pressed. Stay to see that it is: what you typed since is lost.' : 'The page is not corrected yet, and what you typed is lost.'} leaving={leaving} />
     </div>
   );
 }

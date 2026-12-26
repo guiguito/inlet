@@ -783,6 +783,8 @@ describe('the linked analytics database', () => {
       travel(HOUR);
       await refresh();
       const { refreshedAt } = await goalOf(id);
+      // What a change of the link would end, for whoever is about to make it.
+      expect((await panel()).openGoals).toMatchObject([{ id, kind: 'campaign' }]);
       await did('u1');
       await refresh();
       expect(await goalOf(id)).toMatchObject({ reached: 0, refreshedAt });
@@ -798,6 +800,7 @@ describe('the linked analytics database', () => {
       expect(await goalOf(id)).toMatchObject({ reached: 1, final: false, note: null });
       await freezeGoals(h.ctx);
       expect(await goalOf(id)).toMatchObject({ reached: 1, final: true, note: null });
+      expect((await panel()).openGoals).toEqual([]);
     });
 
     it('without the link it is not sent, and one whose link goes keeps its figures and says that it can go no further', async () => {

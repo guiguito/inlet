@@ -223,8 +223,10 @@ export function registerEmailPeopleTools(server: McpServer, client: InletClient)
         const published = await client.request<object>('POST', at(id, `/lists/${one}/${message}/publish?body=markdown`), { revision });
         if (!switchOn) return json(published);
         await client.request('PATCH', at(id, `/lists/${one}`), { welcomeOn: true }).catch((error: unknown) => {
-          const said = `The welcome message is published, and still off: nobody receives it. ${error instanceof Error ? error.message : String(error)}`;
-          throw error instanceof InletError ? new InletError(error.status, error.code, said, error.details) : new Error(said);
+          const why = error instanceof Error ? error.message : String(error);
+          // Only a refusal says that nothing was switched: an answer that was lost, or a failure of the server, may have come after.
+          if (error instanceof InletError && error.status < 500) throw new InletError(error.status, error.code, `The welcome message is published, and still off: nobody receives it. ${why}`, error.details);
+          throw new Error(`The welcome message is published. Nobody knows whether it was switched on: look at \`welcomeOn\` with list_email_lists before you try again. ${why}`);
         });
         return json({ ...published, on: true });
       }),

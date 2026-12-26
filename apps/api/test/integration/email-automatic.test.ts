@@ -149,7 +149,10 @@ describe('automatic messages a key causes', () => {
     expect((await c.byKey('POST', `/lists/${more}/subscriptions`, { address: 'ada@example.com' })).json()).toMatchObject({ state: 'subscribed', automaticMessagesHeld: 0 });
     expect((await signs('bob@example.com', both, other)).automaticMessagesHeld).toBe(0);
     expect((await signs('cy@example.com', both, other)).automaticMessagesHeld).toBe(2);
-    expect(await c.ok('GET', '/held')).toMatchObject({ people: 1, recipients: 1 });
+    expect(await c.ok('GET', '/held')).toMatchObject({ people: 1, recipients: 1, wouldHold: null });
+    // Of one list, in the numbers too.
+    expect(await c.ok('GET', `/held?listId=${boats}`)).toMatchObject({ messages: [{ listId: boats }], people: 1, recipients: 1 });
+    expect(await c.ok('GET', `/held?listId=${more}`)).toMatchObject({ messages: [], people: 0, recipients: 0 });
     // A signed-in person's own.
     expect((await c.ok('POST', '/contacts', { address: 'dee@example.com', ...both })).automaticMessagesHeld).toBe(0);
     // An hour later there is room for one more in the day, and then for none.
@@ -316,7 +319,16 @@ describe('automatic messages a key causes', () => {
       const answer = await work(id);
       expect(answer.statusCode, `${name} ${answer.body}`).toBe(200);
     }
+    // Said beforehand to whoever is about to turn the switch, and named afterwards.
+    const names = (rows: Json[]) => rows.map(({ name }) => name).toSorted();
+    const expected = ['end of a pause', 'failures', 'pause with an end', 'plan'];
+    const before = await c.ok('GET', '/held?wouldHold=true');
+    expect([names(before.wouldHold.sendings), before.wouldHold.messages, before.sendings]).toEqual([expected, 0, []]);
     await c.ok('PATCH', '', { keySending: false });
+    const after = await c.ok('GET', '/held?wouldHold=true');
+    expect([names(after.sendings), after.wouldHold]).toEqual([expected, { sendings: [], messages: 0 }]);
+    // The activity names each.
+    expect(names((await c.ok('GET', '/activity')).activity.filter(({ kind }: Json) => kind === 'sending_held').map(({ sendingName }: Json) => ({ name: sendingName })))).toEqual(expected);
     const states = Object.fromEntries(await Promise.all(Object.entries(ids).map(async ([name, id]) => [name, (await row(id)).heldReason ?? (await row(id)).state])));
     expect(states).toEqual({ plan: 'key_sending_off', 'pause with an end': 'key_sending_off', 'end of a pause': 'key_sending_off', failures: 'key_sending_off', 'a pause alone': 'paused', 'the guard alone': 'sending', nothing: 'sending' });
   });

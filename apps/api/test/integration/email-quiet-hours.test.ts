@@ -68,6 +68,8 @@ describe('quiet hours', () => {
     expect(to()).toEqual(['nobody1@example.com', 'paris1@example.com']);
     const morning = tomorrow('23:00:00');
     expect((await log(id)).find((message) => message.to.startsWith('tokyo'))).toMatchObject({ state: 'queued', reason: null, waitingFor: { reason: 'quiet_hours', until: morning.toISOString() } });
+    // Its page says how many sleep, and until when (EM-621).
+    expect((await c.read(id)).waits).toEqual([{ for: 'quiet_hours', connection: null, domain: null, people: 1, until: morning.toISOString(), expectedEnd: morning.toISOString() }]);
     // It is not over while somebody waits for the morning.
     expect((await c.read(id)).state).toBe('sending');
     await wake(new Date(morning.getTime() - 1_000));

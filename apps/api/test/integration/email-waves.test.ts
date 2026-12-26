@@ -228,6 +228,16 @@ describe('waves', () => {
       once(volumes[2]! + volumes[3]! + 1);
     });
 
+    it('at once from a domain that is warming up: its page says how many wait for the next day (EM-266)', async () => {
+      const [{ id: domainId, name }] = (await h.ctx.db.execute<{ id: string; name: string }>(sql`select id, name from email_domains`)).rows as [{ id: string; name: string }];
+      await c.ok('POST', '/warmups', { domainId, firstVolume: 10, targetVolume: 100, days: 5 });
+      await people(25);
+      const id = await started(25);
+      once(10);
+      const { waits } = await c.read(id);
+      expect(waits).toEqual([{ for: 'warmup', connection: null, domain: name, people: 15, until: new Date(new Date().setUTCHours(24, 0, 0, 0)).toISOString(), expectedEnd: null }]);
+    });
+
     it('that follows a warm-up nobody started is at once, with the first tenth of so many people', async () => {
       await people(2_100);
       const id = await started(2_100, { plan: { warmup: true } });

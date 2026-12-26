@@ -1,4 +1,4 @@
-import { and, eq, inArray, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
 import { emailDatabases, emailIncidents, emailKeyReach, emailLists, emailMessages, emailSendings, type EmailDatabaseRow } from '../../db/schema.js';
@@ -11,7 +11,7 @@ import { nudgeDelivery } from './delivery.js';
 import { automaticHeld, forgetIncidents } from './notices.js';
 import { assertRecipientCount } from './sending-to-many.js';
 import { sendingMoved } from './sending-notices.js';
-import { heldFrom, maySend, moveSending } from './sending-states.js';
+import { heldFrom, maySend, moveSending, type SendingRow } from './sending-states.js';
 import { cancelation, changeMessages, lockMessages, writeMessages } from './states.js';
 import { confirmationsReleased } from './subscriptions-confirmation.js';
 import { readCursor, readRefusal, refusalSql, writeCursor } from './suppressions.js';
@@ -97,34 +97,38 @@ export async function holdsAutomatic(tx: Db, database: Pick<EmailDatabaseRow, 'i
 const REFUSAL = refusalSql({ databaseId: sql`m.email_database_id`, addressHash: sql`c.address_hash`, contactId: sql`c.id`, pausedUntil: sql`c.marketing_paused_until`, stream: sql`m.stream`, critical: sql`m.critical`, listId: sql`m.list_id` });
 const WANTED = sql`(m.sending_kind <> 'confirmation' or exists (select 1 from email_subscriptions s where s.contact_id = m.contact_id and s.list_id = m.list_id and s.state in ('pending', 'unsubscribed')))`;
 
-/** How many people they are for, and how many of those would receive one now. `ids`: of these alone. */
-async function countHeld(db: Db, databaseId: string, ids?: readonly string[]): Promise<{ people: number; recipients: number }> {
+/** How many people they are for, and how many of those would receive one now. `ids`, `listId`: of these alone. */
+async function countHeld(db: Db, databaseId: string, ids?: readonly string[], listId?: string): Promise<{ people: number; recipients: number }> {
   const { rows } = await db.execute<{ people: number; recipients: number }>(sql`
     select count(distinct m.contact_id)::int as people, count(distinct m.contact_id) filter (where ${REFUSAL} is null and ${WANTED})::int as recipients
     from email_messages m left join email_contacts c on c.id = m.contact_id
-    where m.email_database_id = ${databaseId} and m.state = 'pending' and m.wait_reason = 'automatic_held'${ids ? sql` and m.id = any(${sql.param([...ids])}::text[])` : sql``}`);
+    where m.email_database_id = ${databaseId} and m.state = 'pending' and m.wait_reason = 'automatic_held'${ids ? sql` and m.id = any(${sql.param([...ids])}::text[])` : sql``}${listId === undefined ? sql`` : sql` and m.list_id = ${listId}`}`);
   return rows[0]!;
 }
 
 const heldIds = async (db: Db, databaseId: string, ids?: readonly string[]): Promise<string[]> =>
   (await db.select({ id: emailMessages.id }).from(emailMessages).where(and(heldSql(databaseId), ids && inArray(emailMessages.id, [...ids]))).orderBy(emailMessages.stateAt, emailMessages.id)).map(({ id }) => id);
 
+const SENDINGS_SHOWN = 50;
+const NAMED = { id: emailSendings.id, kind: sql<'issue' | 'campaign'>`${emailSendings.kind}`, name: emailSendings.name };
 /** The oldest first, with how many people all of them are for, and how many of those would receive one now. */
-export async function listHeld(ctx: AppContext, database: EmailDatabaseRow, page: { cursor?: string | undefined; limit: number }) {
+export async function listHeld(ctx: AppContext, database: EmailDatabaseRow, page: { cursor?: string | undefined; limit: number; listId?: string | undefined; wouldHold?: boolean | undefined }) {
   const m = emailMessages;
   const after = readCursor(page.cursor, 2);
   const rows = await ctx.db
     .select({ id: m.id, kind: m.sendingKind, contactId: m.contactId, to: m.address, listId: m.listId, listName: emailLists.name, key: m.causedByCredentialId, createdAt: m.createdAt, heldAt: m.stateAt, at: sql<string>`${m.stateAt}::text` })
     .from(m)
     .leftJoin(emailLists, eq(emailLists.id, m.listId))
-    .where(and(heldSql(database.id), after && sql`(${m.stateAt}, ${m.id}) > (${after[0]}::timestamptz, ${after[1]})`))
+    .where(and(heldSql(database.id), page.listId === undefined ? undefined : eq(m.listId, page.listId), after && sql`(${m.stateAt}, ${m.id}) > (${after[0]}::timestamptz, ${after[1]})`))
     .orderBy(m.stateAt, m.id)
     .limit(page.limit + 1);
   const shown = rows.slice(0, page.limit);
   const last = shown.at(-1);
   return {
     messages: shown.map(({ at: _, key, heldAt, ...row }) => ({ ...row, causedBy: key === null ? null : { kind: 'key' as const, id: key }, heldAt })),
-    ...(await countHeld(ctx.db, database.id)),
+    ...(await countHeld(ctx.db, database.id, undefined, page.listId)),
+    sendings: await ctx.db.select(NAMED).from(emailSendings).where(and(eq(emailSendings.emailDatabaseId, database.id), eq(emailSendings.state, 'held'), eq(emailSendings.heldReason, 'key_sending_off'))).orderBy(desc(emailSendings.heldAt), emailSendings.id).limit(SENDINGS_SHOWN),
+    wouldHold: page.wouldHold ? await wouldHold(ctx.db, database.id) : null,
     nextCursor: rows.length > page.limit && last ? writeCursor(last.at, last.id) : null,
   };
 }
@@ -215,6 +219,22 @@ export async function closeHeldNotices(ctx: AppContext): Promise<void> {
 
 // --- Key sending is turned off ----------------------------------------------------
 
+/** What a key scheduled, released or resumed last, and that has messages left. */
+const ofKeysSql = (databaseId: string): SQL => sql`${emailSendings.emailDatabaseId} = ${databaseId} and ${emailSendings.startedByCredentialId} is not null and ${emailSendings.state} in ('scheduled', 'sending', 'paused', 'held')
+  and (${emailSendings.stagedAt} is null or ${emailSendings.releasedPlace} < ${emailSendings.audienceSize} or exists (select 1 from email_messages m where m.sending_id = ${emailSendings.id} and (m.state in ('pending', 'queued') or (m.state = 'sending' and m.batch_id is null))))`;
+/** It keeps a hold of its own that lets nothing leave. */
+const isHeldAlready = (sending: Pick<SendingRow, 'state' | 'heldReason'>): boolean => sending.state === 'held' && !maySend(sending);
+const welcomesOfKeysSql = (databaseId: string): SQL => sql`state = 'queued' and email_database_id = ${databaseId} and priority = 3 and sending_kind = 'welcome' and caused_by_credential_id is not null`;
+
+/** What `holdForKeySending` would hold now, for whoever is about to turn the switch. */
+async function wouldHold(db: Db, databaseId: string) {
+  const [found, { rows }] = await Promise.all([
+    db.select({ ...NAMED, state: emailSendings.state, heldReason: emailSendings.heldReason }).from(emailSendings).where(ofKeysSql(databaseId)).orderBy(emailSendings.id),
+    db.execute<{ n: number }>(sql`select count(*)::int as n from email_messages where ${welcomesOfKeysSql(databaseId)}`),
+  ]);
+  return { sendings: found.filter((one) => !isHeldAlready(one)).map(({ id, kind, name }) => ({ id, kind, name })), messages: rows[0]!.n };
+}
+
 /**
  * EM-153, in the transaction of the switch: every issue and campaign that a key scheduled, released or resumed last, and that has messages left, is held until a person confirms it. That stops what was released too, since no
  * attempt begins without reading the sending. One that is held for a reason of its own that lets nothing leave keeps it. What a person took over is theirs.
@@ -225,21 +245,15 @@ export async function closeHeldNotices(ctx: AppContext): Promise<void> {
 export async function holdForKeySending(tx: Db, databaseId: string, principal: Principal): Promise<void> {
   // Whoever read that a key may send has committed, and those that come now read that it may not.
   await tx.execute(sql`select pg_advisory_xact_lock(${SWITCH(databaseId)})`);
-  const sendings = await tx
-    .select()
-    .from(emailSendings)
-    .where(sql`${emailSendings.emailDatabaseId} = ${databaseId} and ${emailSendings.startedByCredentialId} is not null and ${emailSendings.state} in ('scheduled', 'sending', 'paused', 'held')
-      and (${emailSendings.stagedAt} is null or ${emailSendings.releasedPlace} < ${emailSendings.audienceSize} or exists (select 1 from email_messages m where m.sending_id = ${emailSendings.id} and (m.state in ('pending', 'queued') or (m.state = 'sending' and m.batch_id is null))))`)
-    .orderBy(emailSendings.id)
-    .for('no key update');
+  const sendings = await tx.select().from(emailSendings).where(ofKeysSql(databaseId)).orderBy(emailSendings.id).for('no key update');
   for (const sending of sendings) {
-    if (sending.state === 'held' && !maySend(sending)) continue;
+    if (isHeldAlready(sending)) continue;
     const details = heldFrom(sending);
     const held = await moveSending(tx, sending.id, [sending.state], { state: 'held', heldReason: 'key_sending_off', heldAt: new Date(), heldDetails: details });
     await sendingMoved(tx, held!, { kind: 'sending_held', principal, details: { reason: 'key_sending_off', ...details } });
   }
 
-  const { rows } = await tx.execute<{ id: string }>(sql`select id from email_messages where state = 'queued' and email_database_id = ${databaseId} and priority = 3 and sending_kind = 'welcome' and caused_by_credential_id is not null order by id`);
+  const { rows } = await tx.execute<{ id: string }>(sql`select id from email_messages where ${welcomesOfKeysSql(databaseId)} order by id`);
   if (rows.length === 0) return;
   await lockAutomatic(tx, databaseId);
   let waiting = 0;

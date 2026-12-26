@@ -7,12 +7,13 @@ import { emailConnections, emailContentVersions, emailDatabases, emailLists, ema
 import { canonicalJson } from '../../lib/crypto.js';
 import { ApiError, apiError, errors } from '../../lib/errors.js';
 import { emailDatabaseRoleOf, type Principal } from '../access.js';
+import { addDays } from '../analytics-query.js';
 import { actorOf } from '../config-databases.js';
 import { at, withFollowUps, type Follows } from './audience.js';
 import { listAssignments } from './connections.js';
 import { compileForFreezing, readIn, stampContent } from './content.js';
 import { lockEmailDatabase } from './databases.js';
-import { instantsOf, type DayRange } from './days.js';
+import { dayStart, instantsOf, today, type DayRange } from './days.js';
 import { bulkADay, quotaLeft, quotaRenewal } from './delivery.js';
 import { goalOf } from './goals.js';
 import { assertPage, freeSlug, issuePagesOf, type IssuePage } from './issue-pages.js';
@@ -20,12 +21,13 @@ import { capabilitiesOf } from './provider-clients.js';
 import { sumCounters, trackedIn, trackedOf } from './reports.js';
 import { guardLimitsOf } from './reputation.js';
 import { settleSending } from './notices.js';
-import { clearDraw, findSending, freezingOfSending, isUnsent, listNames, moveSending, OVER, startedByKey, stateConflict, withNewsletter, wordOf, writtenOf, type SendingRow } from './sending-states.js';
+import { clearDraw, findSending, freezingOfSending, isUnsent, listNames, maySend, moveSending, OVER, startedByKey, stateConflict, withNewsletter, wordOf, writtenOf, type SendingRow } from './sending-states.js';
 import { guardOf, newsOf, strictest } from './sending-guard.js';
 import { assertMaySend } from './sending-to-many.js';
 import { checkSegment } from './segment-sql.js';
 import { likePattern, readCursor, writeCursor } from './suppressions.js';
 import { testOf } from './variants.js';
+import { warmupFull } from './warmup-gate.js';
 import { nextWave, nextWaveAt, WAVE_FIGURES } from './waves.js';
 
 /** Issues and campaigns as they are written, read, copied and removed. What makes one leave is `sending-acts.ts`. */
@@ -101,26 +103,40 @@ async function changesOf(db: Db, { changesId, emailDatabaseId }: SendingRow) {
 }
 
 const DAY_MS = 86_400_000;
+const ASLEEP = sql`state = 'queued' and wait_reason = 'quiet_hours' and not_before > now()`;
+type Waits = { for: 'quiet_hours' | 'warmup' | 'quota'; connection: string | null; domain: string | null; people: number; until: Date | null; expectedEnd: Date | null };
 /**
- * EM-227: what its released messages wait for, which its page says in place of "leaving". Null while they leave.
+ * EM-227, EM-621, EM-266: what its released messages wait for, which its page says in place of "leaving". Empty while they leave. Those who sleep are counted apart: the others may be
+ * leaving meanwhile, or wait for the day of a warm-up or for the quota, in that order, as `messages-read.ts` says of each message.
  *
- * Counted by `email_messages_wave_idx` alone, which has no state: the few being attempted at this moment are in the number.
+ * Counted by `email_messages_wave_idx`, which has no state: the few being attempted at this moment are in the number of a warm-up or a quota.
  */
-async function waitsOf(db: Db, database: EmailDatabaseRow, row: SendingRow, waves: readonly { handedOverAt: Date | null }[]) {
-  if (row.state !== 'sending' || waves.every(({ handedOverAt }) => handedOverAt !== null)) return null;
+async function waitsOf(db: Db, database: EmailDatabaseRow, row: SendingRow, waves: readonly unknown[]): Promise<Waits[]> {
+  if (!maySend(row) || row.finishedAt !== null || waves.length === 0) return [];
+  // Whether or not there is a night now: what it put off leaves when it was going to. And whether or not each wave is handed over: one whose last messages sleep is.
+  const [found] = (await db.execute<{ n: number; asleep: number; first: string | null; last: string | null }>(sql`
+    select count(*)::int as n, count(*) filter (where ${ASLEEP})::int as asleep, (min(not_before) filter (where ${ASLEEP}))::text as first, (max(not_before) filter (where ${ASLEEP}))::text as last
+    from email_messages where sending_id = ${row.id} and state in ('queued', 'sending') and sending_kind in ('issue', 'campaign')`)).rows;
+  const { n, asleep, first, last } = found!;
+  const waits: Waits[] = asleep > 0 ? [{ for: 'quiet_hours', connection: null, domain: null, people: asleep, until: new Date(first!), expectedEnd: new Date(last!) }] : [];
+  const people = n - asleep;
+  if (people === 0) return waits;
   const connectionId = (await listAssignments(db, database.id)).find(({ stream }) => stream === row.stream)?.connectionId;
-  if (!connectionId) return null;
+  if (!connectionId) return waits;
   const [connection] = await db.select().from(emailConnections).where(eq(emailConnections.id, connectionId));
-  if (!connection) return null;
+  if (!connection) return waits;
+  const full = await warmupFull(db, connection.id, database.timezone);
+  if (full.length > 0 && row.contentVersionId !== null) {
+    const [content] = await db.select({ domain: sql<string>`lower(split_part(${emailContentVersions.sender} ->> 'address', '@', 2))` }).from(emailContentVersions).where(eq(emailContentVersions.id, row.contentVersionId));
+    // The days it still takes depend on what else waits from the domain, which the page of the plan counts.
+    if (content && full.includes(content.domain)) return [...waits, { for: 'warmup', connection: null, domain: content.domain, people, until: dayStart(addDays(today(database), 1), database.timezone), expectedEnd: null }];
+  }
   const record = capabilitiesOf(connection);
-  if (record.daily.messages === null || quotaLeft(connection, record, true) > 0) return null;
-  const { rows } = await db.execute<{ n: number }>(sql`select count(*)::int as n from email_messages where sending_id = ${row.id} and state in ('queued', 'sending') and sending_kind in ('issue', 'campaign')`);
-  const people = rows[0]!.n;
-  if (people === 0) return null;
+  if (record.daily.messages === null || quotaLeft(connection, record, true) > 0) return waits;
   const days = Math.ceil(people / bulkADay(record.daily.messages));
   // The provider gives a rolling quota back as it was used: no hour is that of its renewal.
   const until = record.daily.window === 'rolling' ? null : quotaRenewal(connection, record);
-  return { for: 'quota' as const, connection: connection.name, people, until, expectedEnd: until === null ? new Date(Date.now() + days * DAY_MS) : new Date(until.getTime() + (days - 1) * DAY_MS) };
+  return [...waits, { for: 'quota', connection: connection.name, domain: null, people, until, expectedEnd: until === null ? new Date(Date.now() + days * DAY_MS) : new Date(until.getTime() + (days - 1) * DAY_MS) }];
 }
 
 /** One, with what is written of it, its waves, the next one, and what the guard sees beside its limits (EM-670). `updateAvailable`: the brand, the sender, the layout or the name of the list changed since it was scheduled, or what an issue takes from its newsletter (EM-453). */

@@ -104,7 +104,7 @@ const previewBody = z.strictObject({
   language: languageSchema.optional().describe('Left out: the default one.'),
   issueId: z.string().min(1).max(64).optional().describe('For `reader` and `message`: this one, as it is written now, or as its page is once that is public. Left out: the newest that has an edition in this language, else a sample.'),
   correction: z.strictObject({ title: nameSchema, content: contentBodySchema.refine((content) => Object.keys(content).length > 0, 'Write it in one language at least.') }).optional().describe('EM-472. For `reader` with an `issueId`: its page as it would be with this title and this content, which are not published.'),
-});
+}).refine(({ correction, what, issueId }) => correction === undefined || (what === 'reader' && issueId !== undefined), { path: ['correction'], message: 'A correction is of the page of one issue: send it with `what: reader` and an `issueId`.' });
 
 export function emailNewsletterRoutes(ctx: AppContext): FastifyPluginAsyncZod {
   return async (app) => {

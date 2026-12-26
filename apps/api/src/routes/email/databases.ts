@@ -80,6 +80,10 @@ const holdSchema = z.object({
     })
     .nullable(),
   suppressionLists: z.array(z.object({ connectionId: z.string(), name: z.string(), state: z.enum(['reading', 'read', 'failed']), readAt: time, problem: z.string().nullable() })).describe('The provider’s list of each real connection, read again since the hold began. The release waits for those that are `reading`.'),
+  sendings: z.array(z.object({
+    id: z.string(), kind: z.enum(['issue', 'campaign']), name: z.string(), scheduledAt: time, timezone: z.string().nullable().describe('The zone its time was set in.'), startedAt: time.describe('When it had begun, in the backup.'),
+    people: z.int().nullable().describe('How many it was for.'), hadLeft: z.boolean().nullable().describe('What somebody answered already, when the work was cut short.'),
+  })).describe('The first 50 of `waiting.sendings`. The release sends none of them, and answers for none.'),
   canRelease: z.boolean(),
   notice: z.string().nullable(),
 });
@@ -92,6 +96,7 @@ const analyticsLinkSchema = z.object({
       since: z.date().describe('Events recorded from then on are copied, and none before.'),
       waiting: z.object({ events: z.int(), since: time }).describe('Not copied yet. They wait while the event store is away, and nothing else does. A click rests fifteen seconds, in case a machine made it.'),
       refused: z.array(z.object({ code: z.string().describe('`event_too_old`: older than that database accepts, when an outage ended. `event_name_limit`: it has no room for another event name. `event_blocked`: somebody blocked the name there. Otherwise as in the answer of analytics ingest.'), events: z.int(), lastAt: z.date() })).describe('Refused for good since it was linked.'),
+      openGoals: z.array(z.object({ id: z.string(), kind: z.enum(['issue', 'campaign']), name: z.string() })).describe('The issues and campaigns whose goal is still being read there: changing the link or taking it away ends it. The first 50.'),
     })
     .nullable(),
 });
@@ -144,6 +149,7 @@ const activitySchema = z.object({
     .nullable()
     .describe('Null when Inlet itself acted.'),
   subjectId: z.string().nullable().describe('The ID of what was acted on.'),
+  sendingName: z.string().nullable().describe('When that is an issue or a campaign, its name now. Null once it is deleted.'),
   details: z.record(z.string(), z.unknown()).describe('Counts, and settings before and after. Never an address.'),
   createdAt: z.date(),
 });

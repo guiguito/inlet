@@ -70,21 +70,27 @@ describe('the guard on a sending', () => {
     const midnight = new Date().setUTCHours(24, 0, 0, 0);
     const id = await started(200, { plan: { steps: [{ percent: 40, release: 'by_itself' }, { percent: 55 }, { rest: true }], release: 'by_hand', everyMinutes: 240 } });
     // Eighty of ninety: they left, and the next ones wait for a person.
-    expect((await c.read(id)).waits).toBeNull();
+    expect((await c.read(id)).waits).toEqual([]);
     await c.ok('POST', `/sendings/${id}/release`, { people: 110, wave: 2, confirmRecipientCount: 110 });
     await c.leave();
     expect(fake.accepted).toHaveLength(90);
     // Ninety once it renews, and the ten left a day later.
-    expect((await c.read(id)).waits).toEqual({ for: 'quota', connection: 'Fake account', people: 100, until: new Date(midnight).toISOString(), expectedEnd: new Date(midnight + 24 * HOUR).toISOString() });
+    expect((await c.read(id)).waits).toEqual([{ for: 'quota', connection: 'Fake account', domain: null, people: 100, until: new Date(midnight).toISOString(), expectedEnd: new Date(midnight + 24 * HOUR).toISOString() }]);
     await quota('rolling');
-    const { waits } = await c.read(id);
-    expect(waits).toMatchObject({ people: 100, until: null });
-    expect(Math.abs(Date.parse(waits.expectedEnd) - Date.now() - 48 * HOUR)).toBeLessThan(MINUTE);
+    const { waits: [wait] } = await c.read(id);
+    expect(wait).toMatchObject({ people: 100, until: null });
+    expect(Math.abs(Date.parse(wait.expectedEnd) - Date.now() - 48 * HOUR)).toBeLessThan(MINUTE);
     await quota('utc_day', null);
-    expect((await c.read(id)).waits).toBeNull();
+    expect((await c.read(id)).waits).toEqual([]);
     await quota('utc_day');
+    // Held for its next wave alone, or for want of news, it goes on with what was released (EM-217), and waits as well. Held for a person, it does not.
+    for (const [reason, people] of [['wave_held', 100], ['events_missing', 100], ['key_sending_off', 0]] as const) {
+      await h.ctx.db.execute(sql`update email_sendings set state = 'held', held_reason = ${reason}, held_at = now(), held_details = '{}' where id = ${id}`);
+      expect((await c.read(id)).waits.map((one: { people: number }) => one.people), reason).toEqual(people ? [people] : []);
+    }
+    await h.ctx.db.execute(sql`update email_sendings set state = 'sending', held_reason = null, held_at = null, held_details = null where id = ${id}`);
     await c.ok('POST', `/sendings/${id}/pause`, {});
-    expect((await c.read(id)).waits).toBeNull();
+    expect((await c.read(id)).waits).toEqual([]);
   });
 
   it('a wave that is still leaving stops too, and complaints count as bounces do', async () => {

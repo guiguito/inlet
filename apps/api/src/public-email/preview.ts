@@ -57,7 +57,7 @@ export async function previewNewsletter(ctx: AppContext, database: EmailDatabase
   }
 
   const found = await issueToShow(ctx, database, id, issueId, language, what);
-  const issue = correction && issueId !== undefined && what === 'reader' ? { ...found, ...correction, correctedAt: new Date(ctx.now()) } : found;
+  const issue = correction ? { ...found, ...correction, correctedAt: new Date(ctx.now()) } : found;
   const shownIn = issueId === undefined ? language : (editionFor(editionsOf(issue, true), [language], newsletter) ?? language);
   const about = { sample: issue.id === '', issue: issue.id === '' ? null : { id: issue.id, name: issue.title }, language: shownIn };
   if (what === 'message') {

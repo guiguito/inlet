@@ -1,9 +1,9 @@
-import { and, eq, inArray, isNotNull, isNull, lt, lte, notInArray, or, sql } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, isNotNull, isNull, lt, lte, notInArray, or, sql } from 'drizzle-orm';
 import type { MessageKind } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import type { EventStore } from '../../db/clickhouse.js';
 import type { Db } from '../../db/index.js';
-import { analyticsDatabases, analyticsPendingErasures, emailAnalyticsCopies, emailAnalyticsRefusals, emailClickRemovals, emailDatabases, type AnalyticsDatabaseRow, type EmailDatabaseRow } from '../../db/schema.js';
+import { analyticsDatabases, analyticsPendingErasures, emailAnalyticsCopies, emailAnalyticsRefusals, emailClickRemovals, emailDatabases, emailSendings, type AnalyticsDatabaseRow, type EmailDatabaseRow } from '../../db/schema.js';
 import { ApiError, apiError } from '../../lib/errors.js';
 import { analyticsDatabaseRoleOf, requireAnalyticsDatabase, type Principal } from '../access.js';
 import { eventStoreTime, serverInstallationId } from '../analytics-derive.js';
@@ -56,14 +56,19 @@ export async function linkAnalytics(ctx: AppContext, database: Pick<EmailDatabas
   });
 }
 
+const GOALS_SHOWN = 50;
 /** The panel of the link: how far the copy is, and what was refused. */
 export async function readAnalyticsLink(ctx: AppContext, principal: Principal, { id, analyticsDatabaseId, analyticsLinkedAt }: EmailDatabaseRow) {
   if (analyticsDatabaseId === null || analyticsLinkedAt === null) return { linked: null };
-  const [[target], refused, { rows: [waiting] }] = await Promise.all([
+  const s = emailSendings;
+  const [[target], refused, { rows: [waiting] }, openGoals] = await Promise.all([
     ctx.db.select().from(analyticsDatabases).where(eq(analyticsDatabases.id, analyticsDatabaseId)),
     ctx.db.select().from(emailAnalyticsRefusals).where(eq(emailAnalyticsRefusals.emailDatabaseId, id)).orderBy(emailAnalyticsRefusals.code),
     ctx.db.execute<{ events: number; since: string | null }>(sql`
       select count(*)::int as events, min(recorded_at)::text as since from email_message_events where copied_to_analytics = false and email_database_id = ${id} and recorded_at >= ${analyticsLinkedAt.toISOString()}::timestamptz`),
+    // Those that `refreshProductGoals` goes on reading while this link is the one they began with.
+    ctx.db.select({ id: s.id, kind: sql<'issue' | 'campaign'>`${s.kind}`, name: s.name }).from(s)
+      .where(and(eq(s.emailDatabaseId, id), isNotNull(s.goalUntil), isNull(s.goalFigures), sql`${s.version} -> 'goal' ->> 'source' = 'analytics'`, gte(s.startedAt, analyticsLinkedAt))).orderBy(asc(s.startedAt), s.id).limit(GOALS_SHOWN),
   ]);
   if (!target) return { linked: null };
   const mayOpen = (await analyticsDatabaseRoleOf(ctx.db, principal, target)) !== null;
@@ -72,6 +77,7 @@ export async function readAnalyticsLink(ctx: AppContext, principal: Principal, {
       analyticsDatabaseId, name: mayOpen ? target.name : null, since: analyticsLinkedAt,
       waiting: { events: waiting!.events, since: waiting!.since === null ? null : new Date(waiting!.since) },
       refused: refused.map(({ code, events, lastAt }) => ({ code, events, lastAt })),
+      openGoals,
     },
   };
 }
