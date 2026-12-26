@@ -8,14 +8,16 @@ import { enqueuePurge } from '../purge.js';
 import type { Principal } from '../access.js';
 import { recordEmailActivity } from './activity.js';
 import { removeContact } from './contacts.js';
-import { lockAddress } from './contacts-transaction.js';
+import { afterCommit, lockAddress } from './contacts-transaction.js';
 import { lockEmailDatabase } from './databases.js';
 import { forgetInEventStore } from './event-store.js';
 import { readCsv, readUtf8 } from './import-csv.js';
 import { firstFree } from './issue-pages.js';
+import { forgetContentVersions } from './outgoing.js';
 import { processEvents } from './provider-events.js';
 import { forgetRecipient } from './states.js';
 import { addressHash, heldAddress } from './suppressions.js';
+import { forgetTrackedLinks } from './tracked-links.js';
 import { deliveriesAbout } from './webhook-events.js';
 
 /**
@@ -259,12 +261,12 @@ async function forgetBeforeMessages(tx: Db, databaseId: string, keys: readonly s
 /** An issue or a campaign whose key or web address was made of a name that held the address, and what they are now. */
 type Rekeyed = { id: string; key: string | null; slug: string | null };
 
-/** The address as `slugOf` writes it in a key or a web address: whole, or, where the name was too long, cut at its end after the part before the `@`. */
-function slugPatterns(keys: readonly string[]): { whole: string; cut: string } {
+/** The address as `slugOf` writes it in a key or a web address: whole, or, where the name was too long, cut at its end. `cut` holds something of the domain, since a word such as `news` alone ends many a name; `short` may end with the part before the `@`, for a name that held the address. */
+function slugPatterns(keys: readonly string[]): { whole: string; cut: string; short: string } {
   const forms = [...new Set(keys.flatMap((key) => formsOf(key).slice(0, 2)))].map((form) => ({ form: slugOf(form, ''), local: slugOf(form.slice(0, form.lastIndexOf('@')), '') })).filter(({ form, local }) => form !== '' && local !== '');
-  const cuts = forms.flatMap(({ form, local }) => Array.from({ length: Math.max(0, form.length - local.length) }, (_, i) => form.slice(0, form.length - 1 - i)));
+  const cutTo = (more: number) => `(^|-)(?:${forms.flatMap(({ form, local }) => Array.from({ length: Math.max(0, form.length - local.length - more) }, (_, i) => form.slice(0, form.length - 1 - i))).join('|') || ' '})(?=(?:-[0-9]+)?$)`;
   // An address without a Latin letter is in none: neither has a space.
-  return { whole: `(^|-)(?:${forms.map(({ form }) => form).join('|') || ' '})(?=-|$)`, cut: `(^|-)(?:${cuts.join('|') || ' '})(?=(?:-[0-9]+)?$)` };
+  return { whole: `(^|-)(?:${forms.map(({ form }) => form).join('|') || ' '})(?=-|$)`, cut: cutTo(2), short: cutTo(0) };
 }
 /** Shorter ones were not cut: `freeKey` keeps 56 characters and `firstFree` some 62, without a dash at their end. */
 const CUT_FROM = { key: 55, slug: 60 };
@@ -279,7 +281,7 @@ const CUT_FROM = { key: 55, slug: 60 };
 async function forgetInSendings(tx: Db, databaseId: string, keys: readonly string[]): Promise<Rekeyed[]> {
   const s = emailSendings;
   const named = sql`concat_ws(' ', ${s.name}, ${sql.join([s.draft, s.version].flatMap((held) => ['name', 'audience', 'goal'].map((part) => sql`(${held} -> ${part}::text)::text`)), sql`, `)})`;
-  const { whole, cut } = slugPatterns(keys);
+  const { whole, cut, short } = slugPatterns(keys);
   const madeOf = (['key', 'slug'] as const).map((column) => sql`${s[column]} ~ ${whole} or (length(${s[column]}) >= ${CUT_FROM[column]} and ${s[column]} ~ ${cut})`);
   const found = await tx.select({ id: s.id, name: s.name, draft: s.draft, version: s.version, key: s.key, slug: s.slug, newsletterId: s.newsletterId }).from(s)
     .where(and(eq(s.emailDatabaseId, databaseId), sql`(${namesSql(named, keys)} or ${sql.join(madeOf, sql` or `)})`)).orderBy(s.id).for('no key update');
@@ -295,17 +297,18 @@ async function forgetInSendings(tx: Db, databaseId: string, keys: readonly strin
   };
   const rekeyed: Rekeyed[] = [];
   /** The one it has, or the first free one without the address: of the email database for a key, and of the newsletter for a web address. */
-  const again = async (column: 'key' | 'slug', held: string | null, inNewsletter: string | null): Promise<string | null> => {
+  const again = async (column: 'key' | 'slug', held: string | null, named: boolean, inNewsletter: string | null): Promise<string | null> => {
     if (held === null) return null;
     const next = held.replace(new RegExp(whole, 'g'), '$1erased');
-    const stem = next === held && held.length >= CUT_FROM[column] ? held.replace(new RegExp(cut), '$1erased') : next;
+    const stem = next === held && held.length >= CUT_FROM[column] ? held.replace(new RegExp(named ? short : cut), '$1erased') : next;
     if (stem === held) return held;
     const taken = await tx.select({ one: s[column] }).from(s).where(and(eq(s.emailDatabaseId, databaseId), inNewsletter === null ? undefined : eq(s.newsletterId, inNewsletter), isNotNull(s[column])));
     return firstFree(stem, new Set(taken.map(({ one }) => one!)));
   };
   for (const { id, name, draft, version, key, slug, newsletterId } of found) {
-    const made = { key: await again('key', key, null), slug: await again('slug', slug, newsletterId) };
-    await tx.update(s).set({ name: name.replace(naming, GONE), draft: without(draft), version: version && without(version), ...made }).where(eq(s.id, id));
+    const nameless = name.replace(naming, GONE);
+    const made = { key: await again('key', key, nameless !== name, null), slug: await again('slug', slug, nameless !== name, newsletterId) };
+    await tx.update(s).set({ name: nameless, draft: without(draft), version: version && without(version), ...made }).where(eq(s.id, id));
     if (made.key === key && made.slug === slug) continue;
     rekeyed.push({ id, ...made });
     await forgetInLinks(tx, id, (key ?? slug)!, (made.key ?? made.slug)!);
@@ -319,6 +322,8 @@ async function forgetInLinks(tx: Db, sendingId: string, from: string, to: string
   const ours = sql`select id from email_content_versions where sending_id = ${sendingId} and link_params ->> 'utm_campaign' = ${from}`;
   await tx.execute(sql`update email_links set url = ${without(sql`url`)} where content_version_id in (${ours})`);
   await tx.execute(sql`update email_content_versions set compiled = ${without(sql`compiled::text`)}::jsonb, link_params = jsonb_set(link_params, '{utm_campaign}', to_jsonb(${to}::text)) where id in (${ours})`);
+  // Both are kept in memory, and one under way goes on sending from there.
+  afterCommit(tx, () => (forgetContentVersions(), forgetTrackedLinks()));
 }
 
 /** Those about an issue or a campaign are about nobody and stay, with its name, which one that waits would take along. */

@@ -9,6 +9,7 @@ import { runImports } from '../../src/services/email/imports.js';
 import { resendMessage } from '../../src/services/email/messages.js';
 import { suppressAddress } from '../../src/services/email/suppressions.js';
 import { sendTest } from '../../src/services/email/test-messages.js';
+import { trackedLink } from '../../src/services/email/tracked-links.js';
 import { flushTracking } from '../../src/services/email/tracking.js';
 import { runPurgeBatch } from '../../src/services/purge.js';
 import { asAdmin, createCredential, createProject, errorCode, withKey } from '../setup/api.js';
@@ -253,6 +254,9 @@ describe('erasing a person from email databases', () => {
     // Cut at the end of the longest key, in the middle of the address.
     const cut = await c.write({ name: `A long name of a campaign that is written for ${ada}` });
     const other = await c.write({ name: `Offer for x${ada}` });
+    // As long, and ending in the same word as the address begins with.
+    const word = await c.write({ name: 'A long name of a campaign that is written to ada-o-neil' });
+    expect(word.key).toMatch(/^.{55,}$/);
     const renamed = await c.write({ name: `Only ${ada}` });
     await c.ok('PATCH', `/campaigns/${renamed.id}`, { revision: renamed.revision, name: 'Another name' });
     const n = await c.ok('POST', '/newsletters', { name: 'Notes', timezone: 'Europe/Paris' });
@@ -265,11 +269,41 @@ describe('erasing a person from email databases', () => {
     expect(await Promise.all([sent, second, cut, renamed, issue, other].map(keys))).toEqual([
       { key: 'offer-for-erased', slug: null }, { key: 'offer-for-erased-2', slug: null }, { key: 'a-long-name-of-a-campaign-that-is-written-for-erased', slug: null }, { key: 'only-erased', slug: null }, { key: null, slug: 'dear-erased' }, { key: other.key, slug: null },
     ]);
-    expect(await findPerson(h, ['ada-o-neil'])).toEqual([expect.stringContaining('email_sendings')]);
+    expect(await keys(word)).toEqual({ key: word.key, slug: null });
+    expect(await findPerson(h, ['ada-o-neil-e'])).toEqual([expect.stringContaining('email_sendings')]);
     const { rows } = await h.ctx.db.execute<{ key: string }>(sql`select distinct data ->> 'key' as key from email_webhook_deliveries`);
     expect(rows).toEqual([{ key: 'offer-for-erased' }]);
     expect((await h.ctx.db.execute(sql`select distinct link_params ->> 'utm_campaign' as utm from email_content_versions where sending_id = ${sent.id}`)).rows).toEqual([{ utm: 'offer-for-erased' }]);
     expect((await h.ctx.db.execute(sql`select count(*)::int as n from email_links where url like '%utm_campaign=offer-for-erased'`)).rows).toEqual([{ n: 1 }]);
+  });
+
+  it('a campaign under way sends, and its links lead, without the address from then on', async () => {
+    const ada = 'ada1@example.com';
+    const c = await campaigns(h);
+    id = c.id;
+    projectId = c.projectId;
+    await addPeople(h.ctx, id, 4, { lists: [c.listId] });
+    const text = { en: { format: 'text', subject: 'Hello', preheader: '', text: 'See [the shop](https://shop.example/a). {{unsubscribe_url}}' } };
+    const start = async (more: object) => {
+      const { id: one } = await c.write({ name: `Offer for ${ada}`, content: text, plan: { steps: [{ people: 2 }, { rest: true }], release: 'by_hand' }, ...more });
+      await c.ok('POST', `/sendings/${one}/send`, { confirmRecipientCount: 4 });
+      await c.leave();
+      await c.ok('POST', `/sendings/${one}/release`, { people: 2, wave: 1, confirmRecipientCount: 2 }).catch(() => undefined);
+      await c.leave();
+      return one as string;
+    };
+    const plain = await start({ tracking: { clicks: 'off', opens: 'off' } });
+    const tracked = await start({});
+    const link = (await h.ctx.db.execute<{ id: string }>(sql`select l.id from email_links l join email_content_versions v on v.id = l.content_version_id where v.sending_id = ${tracked} and l.tracked`)).rows[0]!.id;
+    const leads = async () => (await trackedLink(h.ctx, link))!.url;
+    const sent = () => fake.accepted.map((message) => /utm_campaign=([a-z0-9-]+)/.exec(JSON.stringify(message))?.[1]).filter(Boolean);
+    expect([sent(), await leads()]).toEqual([['offer-for-ada1-example-com', 'offer-for-ada1-example-com'], expect.stringMatching(/utm_campaign=offer-for-ada1-example-com-2$/)]);
+    fake.accepted.length = 0;
+    await erase('address', ada);
+    expect(await leads()).toMatch(/utm_campaign=offer-for-erased-2$/);
+    await c.ok('POST', `/sendings/${plain}/release`, { people: 2, wave: 2, confirmRecipientCount: 2 });
+    await c.leave();
+    expect(sent()).toEqual(['offer-for-erased', 'offer-for-erased']);
   });
 
   it('holds the issues and campaigns it changes, and the connections, before any message, as the queue does', async () => {

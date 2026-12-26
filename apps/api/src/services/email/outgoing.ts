@@ -21,18 +21,27 @@ import { addressHash, grouped } from './suppressions.js';
 
 type Version = Pick<EmailContentVersionRow, 'compiled' | 'defaultLanguage' | 'sender' | 'senderNames' | 'trackClicks' | 'trackOpens'> & { /** IDs by variant, language and position (`placeOf`). */ links: Map<string, string> };
 const placeOf = (variant: string | null, language: string, position: number): string => `${variant ?? ''} ${language} ${position}`;
-/** Immutable, so never stale. A handful: a compiled content may be a megabyte. */
+/** Never written again but by an erasure (EM-146), which empties it. A handful: a compiled content may be a megabyte. */
 const versions = new Lru<string, Version>(32);
+/** Raised with it, so that what was being read then is not kept. */
+let rewritten = 0;
+
+/** Called once an erasure that wrote one again has committed. ponytail: of this process alone; another server on the database follows at its restart. */
+export function forgetContentVersions(): void {
+  rewritten += 1;
+  versions.clear();
+}
 
 async function contentVersion(db: Db, id: string): Promise<Version | null> {
   const known = versions.get(id);
   if (known) return known;
+  const seen = rewritten;
   const { compiled, defaultLanguage, sender, senderNames, trackClicks, trackOpens } = getTableColumns(emailContentVersions);
   const [row] = await db.select({ compiled, defaultLanguage, sender, senderNames, trackClicks, trackOpens }).from(emailContentVersions).where(eq(emailContentVersions.id, id));
   if (!row) return null;
   const counted = row.trackClicks === 'off' && row.trackOpens === 'off' ? [] : await db.select().from(emailLinks).where(eq(emailLinks.contentVersionId, id));
   const version = { ...row, links: new Map(counted.map((link) => [placeOf(link.variant, link.language, link.position), link.id])) };
-  versions.set(id, version);
+  if (seen === rewritten) versions.set(id, version);
   return version;
 }
 
