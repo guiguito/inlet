@@ -267,7 +267,11 @@ export const usagePart = (all: AppContext, principal: Principal, database: Suppo
           const named = [];
           for (const one of found) {
             const names = await eventNames(ctx, one.database, one.events.map(({ nameId }) => nameId));
-            named.push({ ...one, events: one.events.map(({ nameId, at }) => ({ name: names.get(nameId) ?? '', at })) });
+            named.push({ ...one, events: one.events.map(({ nameId, at, screen }) => {
+              const name = names.get(nameId) ?? '';
+              // The one param shown (journey 5.2). Of another event it may be anything.
+              return { name, at, screen: name === 'screen_viewed' ? screen : null };
+            }) });
           }
           return named;
         });

@@ -398,8 +398,9 @@ export function UsageOf({ part, again }: { part: ContextParts['usage']; again: (
                 <Some items={events} shown={5} keyOf={(_, index) => String(index)} label={`Events in ${name}`}>
                   {(event) => (
                     <p className="flex items-baseline justify-between gap-2 text-xs">
-                      <span dir="auto" title={event.name} className="min-w-0 truncate text-left font-mono">
-                        {event.name}
+                      <span dir="auto" title={event.screen === null ? event.name : `${event.name} ${quoted(event.screen)}`} className="min-w-0 truncate text-left">
+                        <span className="font-mono">{event.name}</span>
+                        {event.screen === null ? null : ` ${quoted(event.screen)}`}
                       </span>
                       <time dateTime={event.at} title={formatDateTime(event.at)} className="numeric shrink-0 text-muted-foreground">
                         {formatRelative(event.at)}

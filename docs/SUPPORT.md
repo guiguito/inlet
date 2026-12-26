@@ -229,7 +229,7 @@ no crash. The SDK's modules share these IDs, so this is mostly a matter of which
 - `identity: false`, in either module, takes the session and the installation away from what it sends, and in `support` the user ID too.
 - Crashes that you report without the SDK, or from your backend, need the same `sessionId`, `installationId` or `user.id` in the [report](API.md#crash-reports).
 - In React Native give all modules the same store, in Electron and Node the same directory, or they do not share the IDs.
-- `analytics.screen('Checkout')` shows in the panel as `screen_viewed`, without the name of the screen, because the panel shows the names of events and not their params. The profile it leads to has them.
+- `analytics.screen('Checkout')` shows in the panel as `screen_viewed “Checkout”`. No other param of an event is shown: the profile it leads to has them.
 
 A conversation keeps its latest ten sessions. When the person goes on writing from another device, only the sessions of that one are kept.
 

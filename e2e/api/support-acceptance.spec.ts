@@ -773,7 +773,7 @@ test.describe('Loop', () => {
     const [crash] = (await part(team, id, 'crashes')).items;
     expect(crash).toMatchObject({ title: expect.stringContaining('PaymentError'), state: 'open', linked: false, by: expect.arrayContaining([{ kind: 'session', proof: 'claimed' }]) });
     await at.page.evaluate(() => (window as any).analytics.flush());
-    await expect.poll(async () => (await part(team, id, 'usage')).databases[0]?.events.map(({ name }: { name: string }) => name), { timeout: 20_000 }).toContain('screen_viewed');
+    await expect.poll(async () => (await part(team, id, 'usage')).databases[0]?.events.map(({ name, screen }: { name: string; screen: string | null }) => [name, screen]), { timeout: 20_000 }).toContainEqual(['screen_viewed', 'Checkout']);
 
     const { userId } = (await ok(team('GET', '/members')))[0];
     await ok(team('PATCH', `/conversations/${id}`, { assigneeId: userId }));

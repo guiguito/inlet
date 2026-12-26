@@ -108,7 +108,8 @@ export type ContextParts = {
     /** `partial`: all but the older events. `unavailable`: no answer, which is not nobody: that is `ok` without a profile. */
     answer: 'ok' | 'partial' | 'unavailable';
     profile: { installationId: string; userId: string | null; installations: number; platform: string | null; platformVersion: string | null; appVersion: string | null; country: string | null; firstSeen: string | null; lastSeen: string | null } | null;
-    events: { name: string; at: string }[];
+    /** `screen`: of `screen_viewed`, as the application named it. */
+    events: { name: string; at: string; screen: string | null }[];
     by: FoundBy[];
   }>;
   email: DatabasesPart<{ contact: { id: string; address: string } | null; messages: { id: string; subject: string | null; state: MessageState; at: string }[]; suppressed: boolean; by: FoundBy[] }>;

@@ -358,11 +358,11 @@ describe('the context of a conversation', () => {
   };
 
   describe('usage', () => {
-    type Usage = { claimed: string[]; databases: { id: string; name: string; answer: string; profile: Record<string, unknown> | null; events: { name: string; at: string }[]; by: Found[] }[] };
+    type Usage = { claimed: string[]; databases: { id: string; name: string; answer: string; profile: Record<string, unknown> | null; events: { name: string; at: string; screen: string | null }[]; by: Found[] }[] };
     const usage = (id: string, by = ana) => readAs<Usage>(id, 'usage', by);
     const none = (id: string, name: string, answer = 'ok') => ({ id, name, answer, profile: null, events: [], by: [] });
     /** Events of an application, `ago` milliseconds before now. */
-    const track = async (databaseId: string, events: { name: string; ago?: number; installationId: string; userId?: string }[]) => {
+    const track = async (databaseId: string, events: { name: string; ago?: number; installationId: string; userId?: string; params?: Record<string, string> }[]) => {
       const answer = await withKey(h.app, s.key, 'POST', `/v1/analytics-databases/${databaseId}/batch`, {
         sentAt: new Date().toISOString(),
         events: events.map(({ ago = 0, ...event }) => ({ eventId: randomUUID(), timestamp: new Date(Date.now() - ago).toISOString(), platform: 'web', app: { version: '1.4.0' }, sdk: { name: 'inlet-sdk', version: '0.6.0' }, ...event })),
@@ -422,6 +422,22 @@ describe('the context of a conversation', () => {
       // A message from before all of them.
       await h.ctx.db.update(supportConversations).set({ lastPersonAt: new Date(Date.now() - 26 * day) });
       expect((await usage(id)).databases[0]).toMatchObject({ answer: 'ok', profile: { installationId }, events: [] });
+    });
+
+    it('names the screen of a screen_viewed, and gives no param of another event', async () => {
+      const app = await another('analytics', 'App');
+      const installationId = randomUUID();
+      const [minute, day] = [60_000, 86_400_000];
+      await track(app, [
+        { name: 'screen_viewed', ago: 25 * day, installationId, params: { screen: 'Welcome' } },
+        { name: 'screen_viewed', ago: 3 * minute, installationId, params: { screen: '</p> Pay "now" \u202e', card: 'visa' } },
+        { name: 'recorded', ago: 2 * minute, installationId, params: { screen: 'Not a screen that was shown' } },
+        { name: 'screen_viewed', ago: minute, installationId, params: { other: 'x' } },
+      ]);
+      const { id } = await open({ installationId });
+      const answer = await usage(id);
+      expect(answer.databases[0]!.events.map(({ name, screen }) => [name, screen])).toEqual([['screen_viewed', null], ['recorded', null], ['screen_viewed', '</p> Pay "now" \u202e'], ['screen_viewed', 'Welcome']]);
+      expect(JSON.stringify(answer)).not.toMatch(/visa|Not a screen/);
     });
 
     it('says within 1.5 s that usage does not answer, and "no profile" when there is none', async () => {
@@ -608,7 +624,7 @@ describe('the context of a conversation', () => {
       const events = async (path: string) => (await page(`${path}/events`)).events.map(({ name, time }: { name: string; time: string }) => ({ name, at: time }));
       const panel = async (id: string) => {
         const { profile, events } = (await usage(id)).databases[0]!;
-        return { profile, events };
+        return { profile, events: events.map(({ name, at }) => ({ name, at })) };
       };
 
       const ofInstallation = await page(`installations/${shared}`);

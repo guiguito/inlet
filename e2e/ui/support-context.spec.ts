@@ -204,10 +204,11 @@ test('no answer of the event store, a part of one, and nobody are three things',
   await expect(part(page, 'Usage')).toContainText('The event store did not answer. Whether they used the app is not known.');
   await expect(part(page, 'Usage')).not.toContainText('Silent');
   const profile = { installationId: randomUUID(), userId: null, installations: 1, platform: 'ios', platformVersion: null, appVersion: null, country: null, firstSeen: null, lastSeen: new Date().toISOString() };
-  databases = [{ ...nobody, name: 'Slow', answer: 'partial', profile, events: [{ name: 'opened', at: new Date().toISOString() }], by: [{ kind: 'user', proof: 'verified' }] }];
+  databases = [{ ...nobody, name: 'Slow', answer: 'partial', profile, events: [{ name: 'screen_viewed', at: new Date().toISOString(), screen: 'Checkout" <b>' }, { name: 'opened', at: new Date().toISOString(), screen: null }], by: [{ kind: 'user', proof: 'verified' }] }];
   await part(page, 'Usage').getByRole('button', { name: 'Try again: usage in Down' }).click();
   await expect(part(page, 'Usage')).toContainText('The older events did not come in time.');
-  await expect(part(page, 'Usage')).toContainText('opened');
+  await expect(part(page, 'Usage').getByRole('listitem').first()).toContainText(/screen_viewed “.?Checkout <b>.?”/);
+  await expect(part(page, 'Usage').getByRole('listitem').last()).toHaveText(/^opened[^“]*$/);
   await ana.close();
 });
 

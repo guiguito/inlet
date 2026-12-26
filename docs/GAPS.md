@@ -36,7 +36,6 @@ What is known to be missing or weak, and is not planned in a release yet. Whoeve
 | Gap | What it means |
 | --- | --- |
 | A crash and a message without a common ID are not matched | Above all after a restart, for somebody who is not signed in, in an application without analytics. Nothing says that a crash may be missing ([SUPPORT.md](SUPPORT.md#what-your-application-must-send-for-a-crash-to-be-found)) |
-| The panel does not name the last screen the person saw | Journey 5.2 of the PRD wants it. `analytics.screen('Checkout')` is shown as `screen_viewed`: the panel reads the names of events and not their params, which made its second look eight times slower |
 | The sessions of a conversation begin anew with another installation | With two devices, a crash of the first whose report has no user ID is not found once the second has written. An erasure could not find those sessions otherwise |
 | In an opened crash report, the card of the conversations comes late | It moves the reports below it once |
 | "Link a crash…" needs a role in the project | Somebody with a role in the crash database alone can link only what the panel found. No route lists the crash databases for them |

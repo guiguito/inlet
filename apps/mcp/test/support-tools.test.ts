@@ -303,7 +303,7 @@ describe('the context of a conversation (SU-100 to SU-103)', () => {
     conversations: { part: 'conversations', claimed: [], items: [] },
     crashes: { part: 'crashes', claimed: ['user'], items: [crash(1), crash(2)] },
     submissions: { part: 'submissions', claimed: [], items: [{ submissionId: 'sub_1', firstTextAnswer: HOSTILE }] },
-    usage: { part: 'usage', claimed: ['installation'], databases: [{ id: 'adb_1', answer: 'ok', events: [] }] },
+    usage: { part: 'usage', claimed: ['installation'], databases: [{ id: 'adb_1', answer: 'ok', events: [{ name: 'screen_viewed', at: 'now', screen: HOSTILE }] }] },
     email: { part: 'email', claimed: [], databases: [{ id: 'eml_1', messages: [{ subject: HOSTILE }] }] },
     config: { part: 'config', claimed: [], country: null, computedAt: 'now', databases: [{ id: 'cfg_1', name: 'App', version: 3, parameters: [{ key: 'a', value: { attachments: [{ id: 'x' }] } }, { key: 'b', value: 2 }] }, { id: 'cfg_2', name: 'Web', version: 1, parameters: [] }] },
   };

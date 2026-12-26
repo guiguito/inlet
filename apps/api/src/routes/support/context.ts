@@ -103,7 +103,7 @@ const partSchema = z.discriminatedUnion('part', [
             })
             .nullable()
             .describe('That of the verified user ID, else of the installation, else of the user ID they claim. One, and `by` says of which.'),
-          events: z.array(z.object({ name: z.string(), at: z.string() })).describe('Of that profile: the last 20 before the person’s latest message, newest first.'),
+          events: z.array(z.object({ name: z.string(), at: z.string(), screen: z.string().nullable().describe('Of `screen_viewed`: the screen, as the application named it. Null for any other event.') })).describe('Of that profile: the last 20 before the person’s latest message, newest first.'),
           by: z.array(foundBySchema),
         }),
       )

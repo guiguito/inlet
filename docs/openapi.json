@@ -96110,11 +96110,19 @@
                                     },
                                     "at": {
                                       "type": "string"
+                                    },
+                                    "screen": {
+                                      "description": "Of `screen_viewed`: the screen, as the application named it. Null for any other event.",
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
                                     }
                                   },
                                   "required": [
                                     "name",
-                                    "at"
+                                    "at",
+                                    "screen"
                                   ],
                                   "additionalProperties": false
                                 },

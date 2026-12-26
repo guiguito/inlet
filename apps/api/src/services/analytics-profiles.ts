@@ -571,7 +571,7 @@ export async function userProfile(ctx: AppContext, database: AnalyticsDatabaseRo
 export type KnownProfile = Pick<InstallationSummary, 'installationId' | 'userId' | 'platform' | 'platformVersion' | 'appVersion' | 'country' | 'firstSeen' | 'lastSeen'> & { installations: number };
 
 /** Its name is asked for apart (`eventNames`): whoever reads PostgreSQL within a limit does it there. */
-export type KnownEvent = { nameId: number; at: string };
+export type KnownEvent = { nameId: number; at: string; /** Its param of that name, whatever the event. */ screen: string | null };
 
 /** Days before they were last here that the first look covers. The store has a partition for each week. */
 const LOOK_DAYS = 7;
@@ -585,17 +585,18 @@ const isBefore = (p: SqlParams, before: Date) => {
 /** The last partition such an event may be in: a day more, for a clock that is ahead at midnight. */
 const lastDay = (database: AnalyticsDatabaseRow, before: Date) => addDays(localDay(before.getTime(), database.timezone), 1);
 
-type EventTuple = [time: string, eventId: string, nameId: number];
+type EventTuple = [time: string, eventId: string, nameId: number, screen: string];
 
-/** The latest events of a subject before an instant, as one array, the newest first. Three narrow columns: params are most of an event. */
+/** The latest events of a subject before an instant, as one array, the newest first. `params` are most of an event: they are taken
+ * out of the inner query as they are, so that ClickHouse reads them once it knows which events are left (lazy materialization). */
 const latestSql = (database: AnalyticsDatabaseRow, skip: ReadSkip, p: SqlParams, subject: ProfileSubject, before: Date, limit: number, where: string) =>
-  `(SELECT arrayReverseSort(groupArray((effective_time, event_id, event_name_id))) FROM (
-      SELECT effective_time, event_id, event_name_id FROM events
+  `(SELECT arrayReverseSort(groupArray((effective_time, event_id, event_name_id, params['screen']))) FROM (
+      SELECT effective_time, event_id, event_name_id, params FROM events
       WHERE database_key = ${p.add(database.key, 'UInt32')} AND ${subjectOf(subject)(p)} AND ${skip.events(p)} AND ${where}
         AND local_day <= ${p.add(lastDay(database, before), 'Date')} AND ${isBefore(p, before)}
       ORDER BY effective_time DESC, event_id DESC LIMIT ${limit}))`;
 
-const knownEvents = (events: EventTuple[]): KnownEvent[] => events.map(([time, , nameId]) => ({ nameId, at: rfc3339(time)! }));
+const knownEvents = (events: EventTuple[]): KnownEvent[] => events.map(([time, , nameId, screen]) => ({ nameId, at: rfc3339(time)!, screen: orNull(screen) }));
 
 /**
  * One row or none: the profile of a subject without its counts, which read every event of it, as its page has it
