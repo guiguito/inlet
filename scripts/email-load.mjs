@@ -9,8 +9,8 @@
  *   node scripts/email-load.mjs room       # after a campaign: what its page asks every three seconds, and its report
  *   node scripts/email-load.mjs pages      # the subscribe page, its form, an issue and the feed of a newsletter, under many visitors
  *
- * `setup` writes straight into PostgreSQL. The campaign is written and sent through the API, with the content of a published template, to
- * everybody at once; a holdout, at most half, brings the list down to its size, and LOAD_CAMPAIGN=1 writes to one person. Its audience, queue, renderer and test connection are the product's.
+ * `setup` writes straight into PostgreSQL. The campaign is written and sent through the API, with the content of a published template, to a
+ * list of its own, everybody at once. Its audience, queue, renderer and test connection are the product's. LOAD_CAMPAIGN=1 writes to one person.
  *
  * Environment: LOAD_API (http://127.0.0.1:3000), LOAD_ADMIN_EMAIL, LOAD_ADMIN_PASSWORD, LOAD_DATABASE_URL (the same PostgreSQL),
  * LOAD_STATE (.dev/email-load.json), LOAD_CONTACTS (200000), LOAD_MESSAGES (2000000), LOAD_RECEIVED (30 past campaigns for each contact), LOAD_CAMPAIGN (100000),
@@ -169,8 +169,10 @@ async function campaign() {
   const key = { authorization: `Bearer ${s.secret}` };
   const sample = (await made('GET', `${base}/senders`)).senders.find((one) => one.sample);
   await made('PATCH', `${base}/senders/${sample.id}`, { postalAddress: '1 Quay Street' });
-  const { id: run } = await made('POST', `${base}/campaigns`, { name: 'Launch', listId: s.list, templateId: s.template, skipFirstTenth: true,
-    ...(CAMPAIGN === 1 ? { audience: { rules: { groups: [{ rules: [{ field: 'address', operator: 'equals', value: 'first@example.com' }] }] } } } : { holdoutPercent: Math.min(50, Math.max(0, 100 - Math.round((CAMPAIGN * 100) / CONTACTS))) }) });
+  const { id: list } = await made('POST', `${base}/lists`, { name: `Launch ${Date.now()}` });
+  await db.query(`insert into email_subscriptions (contact_id, list_id, state, source) select id, $2, 'subscribed', 'import' from (select id from email_contacts where email_database_id = $1 order by address_hash limit $3) c`, [s.id, list, CAMPAIGN]);
+  await db.query('analyze email_subscriptions');
+  const { id: run } = await made('POST', `${base}/campaigns`, { name: 'Launch', listId: list, templateId: s.template, skipFirstTenth: true });
   if (PROBE) await fetch(`${PROBE}/reset`, { method: 'POST' });
   await sleep(5_000);
 
