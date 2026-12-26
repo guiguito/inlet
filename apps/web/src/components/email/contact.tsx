@@ -12,6 +12,7 @@ import { ConfirmDialog } from '@/components/confirm-dialog';
 import { CopyField } from '@/components/copy-field';
 import { EmptyState } from '@/components/empty-state';
 import { ERASE_PURPOSE, ErasePanel } from '@/components/erase-panel';
+import { SupportConversations } from '@/components/support-conversations';
 import { Problem } from '@/components/page-parts';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -85,6 +86,7 @@ export function ContactPage({ contactId, back }: { contactId: string; back: stri
           <TrackingCard contact={person} />
           <MessagesCard contactId={person.id} />
           <LinksCard contact={person} />
+          <SupportConversations projectId={database.projectId} userIds={[person.userId]} addresses={[person.address]} />
           <CopyField label="Contact ID" value={person.id} />
         </div>
       </div>

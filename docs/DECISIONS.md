@@ -38,6 +38,7 @@ places where the PRD deliberately left the decision to technical design.
 26. [`inlet-sdk` 0.1.2: what the first external integration found](#26-inlet-sdk-012-what-the-first-external-integration-found)
 27. [Remote MCP](#27-remote-mcp)
 37. [Release 10: Email](#37-release-10-email)
+38. [Release 13: Customer Support](#38-release-13-customer-support)
 
 ---
 
@@ -385,7 +386,17 @@ fifteen minutes; intent creation and finalization sixty an hour; uploads a hundr
 twenty an hour; form retrieval six hundred per five minutes; with a global thousand a
 minute ceiling. The key is the project credential when one is present and the IP
 otherwise, because a credential identifies a server-to-server integrator better than a
-shared address does.
+shared address does. The global ceiling counts a signed-in session of its own as well (§38.22): a team
+shares the address of its office. No tighter limit counts a session, or each sign-in would allow ten more.
+
+The routes that nobody authenticates for, which are signing in, invitations and hosted forms, count the
+address and nothing the request says of itself (`perAddress`, `lib/rate-limit.ts`). Until December 25, 2026
+they inherited the key above, which is read before anything has verified it: with a new invented
+`Authorization` in each request, passwords could be guessed without a limit.
+
+Every limit that counts an address counts an IPv6 one by its /64, which one host has to itself, and an IPv4
+one whole, in either way of writing it (`addressNetwork`, `lib/ip.ts`): these routes, the ceiling, the
+ceilings of ingest, the config fetch and the public email pages, and the limits of the support client.
 
 A single test-only environment variable can disable them, and `loadEnv` throws if it is
 set outside `NODE_ENV=test`, so the product guarantee holds in production. One
@@ -6552,7 +6563,7 @@ applies the baseline and a start cut short applies it again.
 baseline before it (37.20).
 
 **Over for PostgreSQL since December 25, 2026** (38.1): `0000_initial_schema.sql` is frozen, and every change of schema is a new
-migration that only adds. ClickHouse still has its one file, edited in place.
+migration that only adds. It still holds for ClickHouse.
 
 Folding was checked, not assumed: the old chain and the new baseline were applied to scratch
 databases and their catalogs compared. PostgreSQL differed only by the two `environment`
@@ -6739,16 +6750,16 @@ in order. `email-schema.test.ts` keeps the hot reads on their index. The log's f
 stream have partial indexes of the values that can be rare: looking for a failed message where none failed
 would otherwise read every message.
 
-**`email_message_events` is partitioned on the time Inlet recorded the event**, not the provider's. A late or
-badly dated event then falls in the current month, and is not dropped with an old one. A month is created as
-a table, filled with what the default partition caught, and attached: `CREATE TABLE … PARTITION OF` fails
+**`email_message_events` is partitioned on the time Inlet recorded the event**, not the provider's. A late
+or badly dated event then falls in the current month, and is not dropped with an old one. A month is created
+as a table, filled with what the default partition caught, and attached: `CREATE TABLE … PARTITION OF` fails
 when the default partition holds a row of that month. That partition is locked first, or an event being
 written there meanwhile would make attaching fail. drizzle-kit cannot say `PARTITION BY`, so
-`npm run db:generate` regenerates the baseline whole and rewrites one statement, and fails if it does not
-find it. When the schema has not changed it puts the previous files back, because the migrator goes by the
-time in the journal and would run the same baseline again on a database that has it. Rejected: a second migration, which 35.2 rules out, and a hand-edited baseline, which the next
-generation would undo. (Since 38.1 the file is frozen as it is, partitioned, and the
-rewrite is gone: later migrations are what drizzle-kit writes.)
+`npm run db:generate` regenerated the baseline whole and rewrote one statement, and failed if it did not find it
+(replaced by 38.1). When the schema had not changed it put the previous files back, because the migrator
+goes by the time in the journal and would have run the same baseline again on a database that has it.
+Rejected: a second migration, which 35.2 rules out, and a hand-edited baseline, which the next generation
+would undo.
 
 **Counters are rows of one dimension**, with a column for each outcome: the total of a sending, and the same
 messages by language, recipient domain, sending domain, link or label. Rejected: a row for each combination,
@@ -8018,21 +8029,875 @@ Rejected:
 
 **Measured** on the bundled stack in Docker, from the image of 369f878 to this one on the same volumes, with an application sending all the while: 122 to 137 ms for the upgrade, 230 ms with a million announcements and a
 hundred thousand invitations already there. Requests were refused for one second, which is the exchange of the containers, and analytics batches for three, since ingest answers `503` for the first two seconds of any start; the SDK sends both again.
+## 38. Release 13: Customer Support
 
-## 38. Release 11: Newsletters and Campaigns
+### 38.1 PostgreSQL changes by added migrations
 
-### 38.1 Migrations that only add, and every table of sendings
+37.20 left the next change of schema to find its own answer. The owner's server holds the Release 10 baseline and is
+never wiped, so from Release 13 a change is a file added to `apps/api/drizzle/`, by plain `drizzle-kit generate`:
+Release 13 adds `0001_support.sql`.
 
-**A change of schema is a new migration** (agreed by the owner on December 25, 2026), which ends 35.2 for PostgreSQL. The live server holds real data and has the baseline of Release 10, so `0000_initial_schema.sql` is frozen, checked by its hash, and Release 11 is
-`0001_newsletters_and_campaigns.sql`, as `drizzle-kit generate` writes it. The rewrite that partitioned `email_message_events` is gone with its test: the frozen file has it. *Rejected*: another upgrade recognised by a hash (37.20), once for each release to come.
+- `0000_initial_schema.sql` is **frozen**. Deployed servers recorded its hash and date, and the upgrade from before
+  Email reads it. A test pins both.
+- A migration not yet deployed anywhere is deleted and generated again, so a release ships one file and not the
+  history of its making. Once deployed it is frozen. The test setup compares every recorded migration with every
+  file, and recreates its database when one differs.
+- **No down migration.** A change only adds, as in 37.20, so going back is starting the older image. The migrator
+  ignores a database that holds more than its files.
+- The migrator runs what is newer than the last one recorded, by the date in the journal: a test keeps them in order.
+- **One start at a time migrates**, under an advisory lock. The migrator reads what is applied before it opens its
+  transaction, so of two that start at once the second applied the same file again and failed.
+- The rewrite that partitioned `email_message_events` at generation (`db/baseline.ts`) is deleted. It worked on a
+  whole baseline, which is no longer generated.
+
+This is for PostgreSQL. ClickHouse keeps one hand-written baseline, edited in place (35.2); Release 13 does not
+touch it.
+
+### 38.2 The support database
+
+- **Its deletion asks for the exact name over HTTP too**, in the body, and answers `confirmation_mismatch` otherwise,
+  as Customer Support 7.4 lists. The other types leave that to the interface and MCP; they are not changed.
+- **A setting out of its bounds is `validation_failed`**, naming the field, and not `setting_out_of_bounds`, which 7.4
+  does not list.
+- **What a request repeats is no change**, as for Email: a key that sends back the public name it read is refused
+  nothing.
+- **The activity names a changed text and does not quote it** (SU-134): the public name and the name on key replies
+  are listed under `changed`, and the other settings also have their value before and after.
+- **Creation takes a public name and a language.** They cannot be left to a later change: a Creator may create, and
+  only an Admin may change them. A key may give the public name then, since `name` would become it anyway.
+- **The secret is a column in clear**, as Email's signing secret, and not one of FD-035's: losing the operator's key
+  must break nothing that was already sent to people.
+
+### 38.3 User tokens (Foundations FD-036)
+
+- **`iut_<payload>.<signature>`**, with the JSON `[projectId, userId, email, name, expiresAt]` in the payload and an
+  HMAC-SHA256 over `user-token:<payload>`. The prefix in the signed text keeps the secret of use for nothing else. The
+  signature is compared as text: the last character of its base64url holds two bits that decoding ignores, so
+  comparing bytes would accept four spellings of one token.
+- **The secret is a column of the project in clear**, as Email's and that of 38.2, drawn at the first token. Reading a
+  token never draws one.
+- **No query takes a whole project row any more.** Eleven did, and only the answer schemas would have kept the
+  secret in. `projectColumns` names what they take, and `ProjectRow` is that. A column added to `projects` is
+  added there by choice.
+- **Ten seconds in memory, for one process**, as the keys of Remote Config (RC-047). What is held is the question and
+  not its answer, put in memory before the query leaves: a revocation removes it, and a query that comes back later
+  with the old secret writes nothing. The read that waited for it sees that a secret was forgotten meanwhile, and asks
+  again before it compares. A second process, which Inlet does not run today, would accept ended tokens for
+  up to ten seconds.
+- **`userId` is checked as a contact's is** (EM-012): 128 characters, no placeholder, no control character. The name is
+  one line of at most 100 characters, and the address is put in the form of EM-011, so the longest token stays under the
+  2,000 characters beyond which nothing is parsed.
+- **`revoke` answers 204 without a body**, which `z.undefined()` declares. Other routes with nothing to say answer
+  `{ "ok": true }`.
+
+### 38.4 The states and the Markdown of a reply
+
+- **SU-012 is one table in `support-core`**, cause to states. What depends on time or history (30 days, a reply taken
+  back, which side a merge waited for) is the caller's, so the function takes a state and a cause and nothing else.
+- **A link is written in full**: `http://`, `https://` or `mailto:`, and what `new URL` reads it as. `https:page`
+  parses, yet a browser reads it as relative to the page that shows it. An address over 2,048 characters stays text,
+  which also keeps the reader linear.
+- **A numbered line is an item only when it says the number it will be given**: 1 to open a list, then one more each
+  time. The nodes carry no number, so anything else would be renumbered: it stays text as typed, `1. 1.` included.
+- **A code fence takes one word after its backticks**, a language. More than that is a line of text. With a word, it
+  opens only when a closing fence follows, since the word would otherwise be lost; without one it runs to the end.
+- **A code span is between two single backticks.** A longer run is text.
+- **Nothing nests in a list item or a quote but marks**: an inner list joins the outer one, a second `>` stays text.
+- **A line break stays a line break**, in a paragraph as elsewhere: a reply is typed as a message is.
+
+### 38.5 The timeline and the remembered answers
+
+- **The lock of a conversation begins with a key share on its database row**, then the conversation `for update`. An
+  entry asks for the database row through its foreign key; without the key share first, a write under way and the
+  deletion of its database wait for each other. Writers of other conversations and new numbers do not wait for it.
+- **A number is taken by updating the database row**, so openings in one database follow one another, and one that is
+  rolled back leaves no gap.
+- **A transaction that opens a conversation locks no existing one afterwards.** To lock, then open, is fine. The other
+  way, two transactions wait for each other.
+- **A merge writes one link and never changes another.** `lockConversation` follows the links to the end, before the
+  lock, and again when a merge commits while it waits. It may then hold a merged row while it asks for the next, and
+  nobody who holds the next ever asks for a merged row, so no circle forms. Pointing old links at the new end would
+  ask for one.
+- **Merges of one database run one at a time**, under an advisory lock (`lockForMerge`). Each finds its two
+  conversations while no other merge can move them, then locks them in the order of their IDs. Locking in the order of
+  the IDs given is not enough, since those may lead elsewhere. A stronger lock on the database row would deadlock with
+  a transaction that locks, then opens.
+- **Entries carry the clock read under the lock**, not `now()`, which is the start of the transaction, before it
+  waited: times then follow positions.
+- **An activity counts toward the entries limit of SU-005 and is never refused for it.** Otherwise a full conversation
+  could be neither solved nor assigned, by a member or by Inlet.
+- **A filtered conversation neither meets nor fills the conversations limit.** SU-041 says so of those held; the
+  others are deleted after 30 days too (SU-063).
+- **`solved_at` is the last time it was solved** and stays when it is reopened, as the time to solution of SU-121 needs.
+  Leaving `solved` counts as a reopening, whatever the cause.
+- **The table refuses what must not be**: a client position on a note or an activity (SU-039), an activity with text, a
+  reply without the time it leaves. `merged_into`, `continues`, `device_id` and the authors have no foreign key.
+- **Remembered answers have no generation number**, which the plan described. A read writes to the entry it put in
+  memory only while that entry is still the one held. A change or an eviction drops the entry, so a late read finds
+  another or none, and an old cursor cannot come back.
+- **They are forgotten in a `finally` around the transaction**: a commit whose answer is lost throws, and stands.
+
+### 38.6 The client routes and the proofs
+
+- **The key alone is shown an empty list**, without a query, and finds no conversation: `conversation_not_found`, and
+  not a refusal of its own. A proof that is sent is judged, even an empty header; it never counts as none.
+- **A stranger is refused before any lock**, by one query that asks for the conversation and its owner together. After
+  the lock alone, they could make its owner wait, and learn from their own wait that it exists. The answers are equal in
+  status, body and headers, whatever is wrong with the ID.
+- **What the person sees is ordered and numbered by what they can see.** `last_entry_at` and `position` move with a
+  note, so the list is sorted by the last visible entry, a reply is dated from its release, and the cursor hashes the
+  answer and nothing else.
+- **A device's first use of its secret is written before the request goes on**, under the hash it presented. The retry
+  of a first message whose answer was lost locks the same row, so either the secret has been used or it is replaced.
+- **The same retry may come with a user token**, when the person signed in meanwhile. It then claims the device that
+  never received its secret; otherwise the message would be stored twice, and one copy be out of everybody's reach.
+- **The unique index of message IDs begins with the ID, then the author**, because that retry knows no author.
+- **Or with the secret of another device**, when a second tab stored its own meanwhile. What the lost device wrote goes
+  to that one, and the lost secret ends, with no user ID, so that no token makes it good again.
+- **What makes a repeat the same message** is whether it opens a conversation, the text, and the subject, address and
+  name of an opening. The context, the attributes and the IDs may differ: a retry may come from a later run. So may the
+  conversation it is sent to, which may have been merged.
+- **A claim runs under the lock that merges take** (`lockWholeConversations`), and takes no conversation's. Both write
+  the participants and the entries of whole conversations, and in another order they would wait for each other.
+- **A claim waits for what the device is writing** (`for share` on its row) and hands that over too. A message whose ID
+  the user has used already keeps the device's key, or the claim would fail for ever on the unique index.
+- **An address and a name in a token win over those typed** (SU-035 says so of the user ID): vouched is surer than claimed.
+- **`subject`, `email` and `name` are unknown fields after opening** (section 9.1). A text of blanks alone is refused.
+- **Section 9.2 at the bounds of analytics**, and refused beyond them, not cut: an application's own values are wrong
+  for all its users at once, and its developer sees it. A placeholder user ID is dropped (AN-016).
+- **A read cursor is `<epoch>.<position>.<etag>`.** A merge gives positions again and raises the epoch; the client then
+  receives everything anew with `restart: true`. Nothing is remembered under the ID of a merged conversation, since
+  a change to the other would not reach it.
+- **A remembered answer is believed for ten minutes** from the start of its read. A commit whose answer was lost may
+  become visible after it was announced, and a read in between would otherwise hold the old state without end.
+- **The list holds the latest 200 conversations**, without pages. Every client answer is `no-store`, because one address
+  answers each person differently.
+
+### 38.7 Images
+
+- **A file is marked as kept when it is uploaded**, not when it is sent, as Feedback does. It is stored pending, its row
+  is written, then it is marked. Sending a message then touches no storage while it holds its conversation, and what is
+  never sent is `pruneUploads`' to delete. The storage's own rule takes what failed before the row.
+- **One owner column.** `owner_key` is the `authorKey` of a person, or `m:` and the user ID of a member. Every question
+  asks for the database too, because one user ID may be known in several.
+- **Claiming moves every image of the device**, also when it has no conversation: the first one is uploaded before it.
+- **The images of an entry are shown in the order its sender gave**, kept as `position` when they are bound: the order
+  can carry the meaning, and uploads end in any. The hash of SU-037 compares them as a set, so a repeat in another order
+  returns the first result. It is found before anything is bound, and never meets images that are bound already.
+- **A device is deleted after a day only if nobody claimed it, it is in no conversation, and no image of its waits.** It
+  is locked, then asked again: a first conversation may be opened between the two.
+- **An image is `no-store`**, as every client answer. The file is named by its ID in the header, and by
+  the name the person gave in the entry.
+- **A database deleted while a request waits for it** refuses the request, where it answered 500.
+
+### 38.8 Limits, holding and blocks
+
+- **No limit that is shared refuses a message.** Past 100 conversations an hour without a user token, or 10 from one
+  address behind a trusted proxy, a conversation is stored with `filtered_reason` `held`, decided when it opens and
+  under every other rule. One that a message to a closed or full conversation opens is an opening too.
+- **The shared hours have a bucket more than an hour.** The current bucket is partial, so twelve of five minutes span
+  55 minutes, and a flood of one hour would bring twice the limit into the inbox. A person's own limits keep the usual
+  shape, which errs in their favour.
+- **What is held is not counted**, neither for the database nor for the address. After an hour the inbox takes new
+  conversations while a flood goes on, and one address does not use up what the database has.
+- **The address ceiling lets a user token pass.** An address may be that of an office, and a person who proved who they
+  are is refused by their own limits only. Past the ceiling the token is judged first, and one that proves nothing is
+  `rate_limit_exceeded`. That asks memory, except for a key never seen, which costs a query: those are bounded by a
+  count of their own per address, as large as the ceiling. A key known to exist is always looked at.
+- **A person's own limit is asked after the repeat of SU-037 is looked for**, inside the transaction: a message whose
+  answer was lost has its first answer, even past the limit. Images are asked before the body is read.
+- **What is not stored is not counted.** The counts of an opening or a message are given back when its transaction
+  fails, or a person whose images expired would be locked out, and a hundred failing requests would hold every
+  stranger. They are taken before it is stored, so requests at the same time do not pass together.
+- **Image downloads have the limit of the reads and a count of their own**, which SU-041 does not name. A conversation
+  full of images would otherwise use up what asks for its replies, and downloads would have no limit without a proxy.
+- **A held conversation tells nothing, and leaves its images out**: `entry.attachments` does not hold them. No field says
+  why. A conversation that is held keeps no image added later either, unless its person has a user token by then.
+- **What a device counted, and its block, go to whoever claims it**, in `claimDevice`, so by signing in and by a lost
+  first message alike. Blocking a device and claiming it lock its row, so one of them always sees the other. On a device
+  that several people use, the next to sign in takes over the block; a member lifts it.
+- **A block is read at each write and never held in memory.** `canWrite` and `writable` are false for its person.
+  Uploading an image is writing; marking as read and taking an image back are not.
+- **The log says that somebody was blocked, not who**: it lives as long as the database and names nobody (SU-142).
+- **The oldest held conversation is deleted after the new one is stored**, in a transaction of its own, two at most: an
+  opening may lock no conversation afterwards, and nobody must wait for a backlog. `support_databases.held_deleted`
+  counts them.
+- **A conversation is deleted with all that was merged into it**, those locked first: a writer who waited for a merge
+  holds the merged row and asks for the next one.
+- **Bringing one back needs room** (SU-005), since it counts again.
+
+### 38.9 Replies, notes and drafts
+
+- **A reply is written with its state at once, and released later by the worker**, a pass each second. Sending, taking
+  back and releasing lock the conversation first, so a reply is taken back or released, never both, and twice the
+  worker releases it once. It can be taken back until it is released, even when that comes late.
+- **What was sent leaves**, though the conversation was filtered, merged or its person blocked since: they are told of
+  none of these, and its author did not take it back. Only a deletion stops it.
+- **For its ten seconds the client is told the state from before**, worked out at each read from the `undo` of the
+  replies on their way. `answered` would announce a reply nobody can read yet. It costs no column and no second write.
+  A message is judged by that same state: one sent to a conversation closed for more than 30 days opens another
+  (SU-013) though a reply is about to reopen it. That reply then arrives in the earlier one.
+- **`undo` holds the time of the state, `solved_at` and the count of reopenings too**, or a reply that solved and was
+  taken back would leave them in the figures (SU-121). The state goes back only if nobody set it since, even to the
+  same one: its time tells.
+- **The wait goes back to the first message no reply answered** (SU-124), also when the person wrote again meanwhile.
+  The plan kept the later one. A conversation that is solved is given back neither its wait nor its snooze. One that
+  somebody solved meanwhile keeps the wait that began after, and one the person has written to gets no snooze back.
+- **With a second reply on its way, the first is taken out from under it**: the second keeps its state, and its `undo`
+  receives what the first had saved. What the second left as it was because the first had done it is its own from then
+  on, with the activity: the same state, and the conversation nobody had, unless its author said not to take it.
+- **One's own entries count for `conversation_changed`**, which the plan left out: two presses, or a retry after a lost
+  answer, would send a reply twice. Two members and one member twice meet the same rule, under the same lock.
+- **After a merge, taking back restores nothing of the source**, and makes the target `open`, without a snooze, when
+  the person was waiting.
+- **Taking back returns the images to their author**, unused for another hour, and makes the text a draft again unless
+  another was begun. Nothing is purged that they may want to send again.
+- **A reply to a filtered conversation is refused**, with `validation_failed`. To bring it back needs room (SU-005),
+  makes it `new` and says that it is no spam: a decision of its own, which taking the reply back could not undo.
+- **`conversation_changed` puts an object in `details`**, `{ conversationId, entries }`, where every other error has a
+  list. It shows the latest 50 entries. A conversation merged since the author looked is always refused: their position
+  is of another numbering.
+- **A member who may not read the database is left out of a note's mentions**, not refused; the answer names those kept.
+- **The remembered answers are forgotten for whoever can read the conversation after the commit**, asked then: a device
+  claimed during the release is a user by that time.
+
+### 38.10 Changing, merging and deleting a conversation
+
+- **A new conversation that is assigned and given a state in one change** takes the state first, so it is written once.
+- **A tag is given by its name**, and created when nobody has used it. Two names that differ by case are one tag. One
+  that is created takes the next of eight colours.
+- **A selection is changed one conversation at a time**, each in its own transaction. What is wrong for all of them, such
+  as an assignee who may not reply, refuses the request; what is wrong for one is in `refused`, and the others stand.
+- **Who assigns and who removes a member meet on one lock**, of that member. Without it, a conversation assigned at the
+  moment somebody leaves would stay with them. A member who leaves is the one case where a transaction locks many
+  conversations: the membership and what follows from it stand together.
+- **Changes of a membership had no transaction**, of a project or of a database. Those of a project and of a support
+  database have one now. The other database types change nothing here, and are as they were.
+- **Automatic solving counts from the last reply that left**, or from when a member made the conversation `waiting` if
+  that is later: they have just decided to wait. One that is snoozed, filtered or has a reply on its way is left.
+- **A merge gives every entry a position above those of both.** A position held from before then means nothing: a reply
+  written before the merge is refused even if only activities follow it, and a client that marks an old position as
+  read marks nothing. Positions have a gap, so the limit of SU-005 counts entries once the last position passes it.
+- **What was read stays read, by a mark on the entry.** One read position cannot say that a later reply was read and an
+  earlier one was not, which is what a merge of two conversations makes.
+- **The requester of the first stays as a participant of the second**, and is no longer its requester. Their messages
+  keep their author, and their installation and address can still be found and erased.
+- **Two drafts of one member become one text**, and a note if either was: a merge never puts what was meant for the team
+  into a reply.
+- **A merge opens the target when the person waits in either**, as they know it: with a reply on its way in the first,
+  `answered` would announce it. Once that reply has left, the target stays `open`. The target's own replies on their
+  way have their `undo` rewritten, or taking one back would restore the state and the snooze from before the merge.
+- **A filtered conversation is not merged**, on either side: the inbox would lose one to Filtered, which deletes it.
+- **A conversation that continued the one merged into it continues what that one did**, and not itself.
+- **A deletion by an Admin asks for the number.** The ID of a merged conversation deletes nothing. The log keeps the
+  number, and nobody's name.
+- **What a departed member had solved is taken from them when it is opened again**, whatever opens it, with the activity
+  a departure writes. Until then it stays theirs (SU-014). Taking back the reply that opened it gives it back to them,
+  solved. Under a conversation's lock nobody waits for a change of membership: one under way counts as a departure.
+- **When a reply is taken back, only the author of another reply on its way can take the conversation**, and their
+  role is held from before the conversation is locked.
+- **A message that had to open another conversation keeps which one it was sent to**, so that its repeat has the first
+  answer after a merge too.
+
+### 38.11 Reading the inbox
+
+- **Mine, Unassigned, To answer and Waiting leave out what is solved or snoozed.** SU-110 says it of To answer alone; SU-015
+  says that a snoozed conversation leaves the team's views. Mentions and All hold them. A filtered conversation is in
+  Filtered only, a mention in it included. Snoozed shows the next to come back first, and every other view but To answer
+  the latest first.
+- **A count is exact up to 1,000, and at most a minute old above.** Each poll reads at most 1,001 rows of each view. A
+  larger view is counted whole once a minute, in memory, for everybody who asks. Counters on the database's row
+  would have made every change of state wait for the others; "more than 1,000" alone would not be the count that SU-110 asks for.
+- **A narrowed view keeps the counts of the whole views**, which are what the list of views shows.
+- **A poll finds its page by an index, then reads its rows.** With nothing changed it costs about 3 ms, so the server keeps no
+  remembered answer for the team, and no writer has to forget one. The indexes by state and by latest entry hold what is
+  in the inbox alone, and a new one has the latest of all.
+- **Search has two ways to the same answer.** Up to 5,000 hits, they are found by their index and then put in order. Past
+  that, conversations are read from the latest back until the page is full: a word in half of 1,500,000 entries took 0.7 to
+  2.9 s the first way, on a busy machine, and 6 ms this one. A test holds both to the same pages.
+- **Search leaves Filtered out, and looks there alone when asked** (`in: 'filtered'`), so that a person filtered by
+  mistake is found and spam is not in every answer.
+- **A search made only of words to leave out finds nothing by its text**: it would be nearly everything.
+- **What is new to a member is what somebody else wrote after their marker**, activities left out. The marker goes forward
+  only. A merge moves it to just before the first entry that is new to them in either conversation.
+- **`GET` marks nothing as read**, so that an agent, or a page loaded ahead, hides nothing from anybody.
+- **A Viewer may say that they are present**, where matrix 7.3 asked for a Creator: they read too, and who reads is what is
+  shown. They are never shown as writing.
+
+Measured on a laptop with 200,000 conversations and 1,500,000 entries, 50 rows a page, counts included, inside the service:
+without HTTP, the check of access or the limits of 2 vCPU and 4 GB, which the final verification has to apply. At the 95th
+percentile, of 40 calls for a view or a conversation, of 10 when narrowed, and the slowest of 5 for a search.
+
+| Read | ms | Budget |
+| --- | --- | --- |
+| Mine 4.6, Mentions 5.1, Unassigned 3.6, To answer 3.0, Waiting 4.0, Snoozed 3.1, Solved 3.3, Filtered 3.2, All 3.1 | | 300 |
+| All, narrowed by a tag, an assignee, a language or a month | 3 to 17 | 300 |
+| All, narrowed by the oldest version | 17, the first call 81 | 300 |
+| A conversation, its latest 200 entries | 4.7 | 200 |
+| Twenty members at once, a list and a conversation each | 46 for all | |
+| Counting All whole, once a minute | 8 | |
+| Search: a rare word 17, one in half the entries 6, two common ones 162, a common one found in the oldest only 181 | | 1,000 |
+
+### 38.12 Tags, saved replies and the names people are shown
+
+- **A tag is deleted from conversations 5,000 at a time**, then for good in a last transaction with what was tagged since.
+  In one statement, whoever changed one of 100,000 conversations meanwhile would have waited for all of them. The price: a
+  deletion that fails half-way leaves the tag on fewer conversations, and is asked for again. From 100,000 conversations it
+  took 0.11 s on a laptop.
+- **The deletion writes one entry in the activity log and none in the conversations.** A hundred thousand entries would say
+  the same thing. The log has the tag's ID and the count, not its name, which is the team's text and may be about somebody.
+- **A renamed tag has its new name in the timeline too** ("renames it everywhere", SU-087). A deleted one keeps there the
+  name it had when it was put on or taken off.
+- **The count of a tag is live up to 1,000 conversations and at most a minute old above**, as the views are (38.11). It
+  includes Filtered, since a deletion does.
+- **Renaming needs no lock on the database.** The unique index decides. A tag created under that name at the same moment
+  is then found, and is the renamed one.
+- **A fallback is written as in Email**: between straight quotes, double or single, with a backslash before a quote or a
+  backslash. Anything else after the bar stays in the text as it was typed and is a gap. A saved reply is refused when it
+  is saved with one, because it would otherwise fail only in front of a person who gave no name. One with braces in it, or
+  that is never closed, is no exception.
+- **A value loses what makes Markdown** when it is filled in: `[ ] * _`, backticks and backslashes, and what would begin a
+  quote or a list. A person named `[x](https://a.co)` would otherwise put a link in the reply. The price: a name that holds
+  one of these is shown without it.
+- **What a value brings is never filled, and is a gap.** A person named `{{agent}}` gets no agent's name, and the author
+  sees that something is left to correct.
+- **A shortcut is one word in lower case**, unique in the database.
+- **Names for strangers have one rule**, a member's and the one on key replies: one line of 60 characters at most, with
+  something to see, and without the marks that turn the direction of a text.
+- **Every entry of the activity log comes with a sentence**, written by the server, so that the interface and MCP do not
+  each have their own words. A kind without one does not compile.
+
+### 38.13 What a key may say, and conversations the team opens
+
+- **With key replies off, all that a person would read is refused to a key.** Beside replies and openings, that is the subject
+  of a conversation, which matrix 7.3 gave to any secret key: the person's list shows it, and 200 characters hold a link. What
+  a key adds in the person's own name (SU-074) is the exception that SU-151 makes.
+- **Turning them off holds back a key's reply that is still in its ten seconds.** Whoever turns them off has seen a key say
+  what it should not, and those seconds are what is left to stop it. The worker asks again when the reply is due and keeps the
+  setting locked until the reply has left, so nothing leaves after the answer that turned it off. The reply is taken back and
+  its text becomes the proposal, unless a later one is there. A key may still take back its own: that writes to nobody.
+- **Neither limit is of one key**, or a second key would be a way around it. One reply after each message is told by the
+  timeline: a message that came from the application has no key on it. The hundred an hour are rows of their own, without a link
+  to the entry: a key may delete a conversation, and must not make room by it. They are counted under the lock of the
+  database's row, so two at once are not both the hundredth, and a restart forgets nothing. What was taken back is not counted.
+- **What a secret key writes through a client route is added by that key**, whatever proof stands beside it. A secret key
+  mints user tokens (FD-036), and with one it would answer its own messages and pass for the person in the inbox. The team sees
+  which key it was, the client does not, and it allows no key reply.
+  **What remains:** the same minted token sent with the publishable key is what the application itself sends, and nothing tells
+  the two apart. An agent that holds a secret key and calls the HTTP API can do it. One that works over MCP cannot: MCP offers
+  neither the token nor the client routes (SU-153). The hundred replies an hour hold in any case.
+- **An opening by a key counts toward the hour alone.** It answers no message, and the next one in that conversation needs one.
+- **Whoever sends a proposal says which one they read**, by its time. A key may replace it between the reading and the press
+  of the button, and what nobody read must not leave under a member's name. The plan did not have it. The refusal is
+  `conversation_changed`, as for anything written since.
+- **A member may propose too** (matrix 7.3), so a proposal has a user or a key as its author. Sent, it names a key only if a
+  key wrote it.
+- **A proposal follows a merge**, the later of two. It is then marked as written before the person's last message, because its
+  author had not read the other conversation. Dropping it would have lost work without a word. A `lastSeen` past the end is
+  taken as the end, or the mark would never come.
+- **A sent proposal that is taken back is a draft of the member**, and no proposal again.
+- **A conversation the team opens does not exist for the person until its reply leaves**: not in the list, and
+  `conversation_not_found` otherwise. An empty one with its subject would announce what may be taken back. Taking the reply back
+  deletes it, unless a member, a key or the person has written something in it, a proposal included.
+- **Which key added a message is in `prepared_by_credential_id`**, the column that names the key behind a member's reply. The
+  author of the message stays the person.
+- **A message on a person's behalf opens another conversation where the first is closed or full** (SU-005, SU-013), as their
+  own would. An opening takes a user ID or an address, or nobody could be answered.
+- **An idempotency key keeps IDs alone**, and a hash of the request. It serves an opening by the team as well.
+- **An idempotency key outlives what it sent** (ruling R39), for its 24 hours. Once the reply was taken back, or the conversation
+  deleted, erased or past its retention, the same request is refused with `already_taken_back` and sends nothing: a page or a backend that
+  never had its answer goes on asking, and used to send again what somebody had taken back. What stays is a row with no ID, no hash of the request
+  and no answer. The key itself is stored as a hash keyed with the secret of the database, because a backend may have put a
+  user ID in it.
+- **The list says which conversations have a proposal, and whether it is stale** (journey 5.6). It is read for the rows of a page
+  alone, by the key of the proposals and the index of the positions.
+
+### 38.14 What Slack is told
+
+- **The content level of a support database begins at `link_only`.** The other types begin at `answers`, which here would send
+  what people write as soon as somebody pastes a webhook. SU-131 has it off by default. Nor does a message carry the subject,
+  which is the first line of what the person wrote, or the label of a backend's source, which may name somebody.
+- **A conversation brought back from Filtered is not announced.** In stage A whatever is in Filtered was announced already: a
+  held one with the others, and one marked as spam when it opened. Whoever brings it back is looking at it, and bringing back
+  fifty after a flood would be fifty messages. Mail that is filtered as it arrives (stage C) was never announced, and asks
+  the question again.
+- **An episode of holding ends when an hour passes without another conversation held.** SU-041 says "announced together once". A
+  flood of five hours is one announcement, whatever members do with those in Filtered meanwhile. Openings take their number
+  one after the other, so two are never both the first.
+- **Three kinds of the activity log exist to be announced**, `conversations_held`, `replies_proposed` and
+  `conversations_assigned`, since these are of no single conversation and a delivery has one source (FD-006). They are written
+  only with their delivery: while Slack is off or the kind switched off, neither the hour nor the episode is used up, and the
+  log, which is kept for good, does not grow. One whose delivery was dropped unsent uses up nothing either.
+- **A proposal made within the hour of an announcement is announced at its end.** One delivery waits for all that come, and
+  counts what waits when it leaves. The hour runs from what was sent. A delivery the worker has taken may have counted
+  already, so a proposal that meets one queues another.
+- **How many wait is counted when the message leaves**, for held conversations and proposals, and nothing is sent when none
+  does. What a departure left to nobody, or a selection gave, is the count of that moment.
+- **The two minutes are of messages.** An assignment within them is announced, and does not silence a message.
+- **Assigning a selection makes one announcement** (ruling R26): 200 messages at one a second would hold back those of every
+  other database for four minutes. Each conversation is a transaction of its own, so the first records the activity and
+  the others count themselves in it; the message leaves five seconds after the last. If one of them takes longer than that,
+  the rest are a second message.
+- **An assignment is announced only while it stands.** The delivery holds whom the conversation was given to. Once it was given
+  to another or merged, the message would name somebody it was not about, perhaps the one who acted.
+- **A message after a merge names both numbers** and leads to the conversation there is now, whose tags and assignee it has.
+- **A change of a support database's Slack settings is in its activity log** (SU-134), with sending, the content level and the
+  kinds switched off before and after. The webhook, the heading and the overrides are named without their values. The other
+  types record nothing: they have no such log, or theirs is of something else.
+
+### 38.15 Retention, export and erasure
+
+- **An erasure is one transaction**, with its record, for all the conversations it takes. Every other writer locks one
+  conversation at a time, so whoever holds one never waits for another, and holding many is safe under the lock that merges,
+  claims and deletions share. It runs last in the erasure of a project, so that people who write wait as little as possible.
+- **It looks again until nothing is left.** A message to a closed conversation opens another one with all that was known of the
+  person (SU-013), and may do so while the erasure waits for the first. The last look is with the row of the database in hand,
+  which every opening and every block takes. What begins after that is of somebody new. So is a claim, at that very moment, of
+  a device that said nothing of the person: the erasure could not know it, and it is a new sign-in. A device it knew is gone,
+  and its claim is refused.
+- **What is sent again while an erasure runs is never written anew.** A request with an idempotency key takes an advisory lock and
+  reads the key before it writes one, so a replay has its first answer without waiting for the erasure. The device of a first
+  message whose answer was lost is looked for before it is locked, and the message is refused with `conversation_not_found`
+  when it is gone by then. A client's message sent again after the erasure is a new one; a request with an idempotency key is refused (38.13).
+- **An image that is being uploaded with a user token while the erasure commits** is of that new person. No entry has it, so it
+  goes within the hour.
+- **Every participant is asked, not the requester alone.** A merge leaves the other requester, who is the same person.
+  A conversation counts as proven when one of them is.
+- **A device ends when nothing of it is left.** SU-142 takes the conversations that carry the ID, and a device may have written
+  others without it, before signing in for instance. Those stay readable to whoever wrote them. The preview gives their numbers,
+  since they are most likely the same person's, and nothing proves it. Deleting them unasked was rejected.
+- **A user ID takes the conversations that carry only an installation that is that user's alone** (ruling R27), as crash reports
+  and submissions (AN-183), with the installations the same request resolved. One that gives another user ID is that one's and
+  stays. They are counted apart. While the event store does not answer, the analytics worker takes them later, by
+  `analytics_pending_erasures.support_database_ids`, and only those opened before the erasure: what came since is somebody new's.
+  One they signed in to meanwhile is among them, since its text is from before. It asks for the installations of every erasure
+  first, and commits before it asks the event store anything else, since it holds the row that every opening needs.
+- **By an address, a user ID is the same person's only when the backend gave both together** (`vouched`, on one participant).
+  The preview then offers it, since it is another erasure, in every database. The notes of the blocks on it go, with its unsent
+  images, and the devices it claimed when it has no conversation left. The answer says that the block still names it.
+- **Any other user ID in those conversations is named with a warning, and nothing of it is touched.** Somebody may have typed
+  the address of another before they signed in, and an installation may be shared (SU-035). Offering it would have had an Admin
+  erase all of Bob for a request of Ada.
+- **The note of any block goes when it holds the erased address or installation ID**, whoever is blocked: it is a text that holds
+  what was asked to be erased. The whole note, and not the address alone as in Email: what stands around it may tell who it
+  was. The block stays. An address is found as Email finds it, so `dada@example.com` is somebody else. A user ID is not
+  looked for in a text, since one may be `1`.
+- **A claimed device goes 30 days after the claim** (ruling R28), with the unused images. It held a user ID for ever.
+- **A block that was erased is `erased:` and a hash under the secret of the database**, without its note, which may name the
+  person. Blocking somebody again finds it. Lifting it makes the database forget every remembered answer, since whose it was is
+  not known any more. No column was added: the prefix tells the two apart.
+- **What stays**: IDs of deleted entries in `support_key_replies`, for an hour, for the limit of the keys; the number of a
+  conversation an Admin deleted, in the log, as SU-142 says; saved replies, tags and the notes of other blocks, which the answer names.
+- **The log says that a person was erased or exported, and not who**, with how many conversations went. Retention writes
+  nothing there: it would add a line for each day of the database's life, and the setting it follows is in the log.
+- **Retention asks for the setting at each batch**, and for the state and the last entry again under the lock. A backlog may
+  take minutes, and somebody may write, or an Admin lengthen it, meanwhile. An activity or a note is an entry, and counts.
+- **The team's export goes by number**, which never changes. By the last entry, a conversation written to during the download
+  would be missed. Nothing is held between two pages. In JSON each conversation is read
+  with its entries, in one state of the database, as it is written out. One that is merged meanwhile is written as the
+  conversation it is in now, which may then be in the file twice, the later one whole. Mine and Mentions cannot be exported: they are a member's own.
+- **Drafts and proposals are in no export.** The first are a member's own, and neither was sent.
+- **One person's export is made to be handed over.** It holds messages and released replies, with the names people are shown,
+  and no activity, tag or member. Conversations that only claim the ID or the address are apart, or a request for access would
+  give one person what another wrote. Notes are apart with the reason (SU-141). What merged conversations
+  kept of their own, such as their subject and context, is under `merged`.
+- **That export is a `POST`** under `/export/person`, since an address must not be in a path.
+
+### 38.16 MCP
+
+- **The mark has no end.** A mark that closes can be imitated by a message, and a random one is only as good as the client that
+  shows it whole. The data is the last part of the answer, the mark says that it covers everything down to there and that
+  nothing in it can end it, and JSON keeps a text in its quotes and on its line. The two characters of Unicode that some
+  programs take for the end of a line, and U+0085, are escaped too.
+- **A refusal is marked as well.** `conversation_changed` holds what the person wrote since. The sentence and the code of Inlet
+  come before the mark, since the agent must act on them. The tool reads the conversation once more for `requester`, or the
+  answer would not say whether the person is proven (SU-153).
+- **The answers that hold what an agent wrote are marked too**, a proposal, a note, a reply: they quote people. So are tags, which a
+  backend may create from what a person said, blocks and the activity. Settings and saved replies are the team's, and are not.
+- **An ID is refused when it is not made of letters, digits, `_` and `-`.** It goes into a path, and an agent may have been talked
+  into passing one that leads to another route. The tools of the other types do not check; here strangers write to the agent.
+- **An image has a whole address**, from `INLET_PUBLIC_URL` when the API serves the tools, since it calls itself without one.
+- **The listing goes by a set of names**, where Email goes by the word in the name: half of these tools do not say "support". One
+  read of the projects serves both types. A type that cannot be read hides nothing, and says nothing of the other.
+- **The export has a route by pages**, `POST …/export`, as Email's. Its cursor holds when the export began, so that a conversation
+  merged between two pages comes again whole. A page ends before the conversation that would take it past 200,000 characters, and holds one whole.
+  The log has one line, at the first page. A cursor made by hand would leave none, which hides nothing that reading
+  the conversations one by one, never logged, would not.
+- **A stranger cannot make a conversation unreadable.** They choose how long an entry is, and a client cuts what is too long for it. The
+  tools bound an answer at 30,000 characters, leave out the oldest entries, say so before the mark, and put `before`,
+  `lastSeen` and `nextCursor` ahead of the long lists. One entry or one conversation is always whole. A page of conversations that
+  is too long is asked for again with fewer, or its cursor would skip those cut. Tags, saved replies and blocks go on after the ID of the
+  last one shown, since a place in the list moves when one is deleted. `conversation_changed` shows 50 entries and says in `before`
+  when there were more: the tool then gives no `lastSeen`, or a reply would leave over messages nobody showed the agent. The bound is in the tools and not in the API,
+  whose programs have none; the API gained `limit` for the entries.
+- **A tool is annotated destructive when what it does cannot be undone** (ruling R30): the deletions, `discard_proposed_reply`, and
+  `update_support_database`, whose shorter retention deletes conversations. Proposing, filtering and changing many are the daily
+  loop of journey 5.6: a proposal exists to be replaced, and spam is brought back for 30 days. Their descriptions say so,
+  and a client that asks before each destructive call does not stop at each of them. `delete_saved_reply` asks for no
+  confirmation (ruling R29), since 8.3 has it among the writing tools. What a person reads, a subject or a state, is `openWorldHint`.
+- **The prompts do not name the tools that send**, not even to forbid them.
+
+### 38.17 The SDK's core
+
+- **A person is an object, and a turn is a number.** Signing in after nobody changes the object in place, so that what was open and
+  what waits go on (SU-033). Any other change makes a new one. Whatever waits for something remembers the turn it began
+  in: its answer, its token and the secret in it are worth nothing in another. A message carries the hash of its owner and is
+  looked for by that alone. A test plays random stories of three people on one device, over a network that loses answers.
+- **An answer that comes too late still says that the message is stored**, so it is not sent again. Except when it holds a secret:
+  that is dropped with the person, and the message sent again is given another (SU-037). A message of nobody can be stored
+  twice in one case: its answer was lost, and its secret went with a sign-out before it was claimed.
+- **The queue is one document of 20**, the latest of whoever wrote. A person who has 20 waiting is told that the next one was refused, rather
+  than losing the first. What somebody before them left counts for the document and not for them, or a shared device
+  could keep the next person from writing. Whatever the server refused leaves the document and stays shown until the client ends;
+  one whose images were lost stays in it.
+- **A conversation that waits to be opened is in the list**, with `number` 0 and an ID of the module's own. After a restart nothing
+  else would show it. That ID keeps working once the server has given another.
+- **When the secret went** (SU-168, or a sign-out), what waited for its conversations opens one, one for each of them. A message
+  answered `conversation_not_found` does the same when another device wrote it, and otherwise fails.
+- **What nobody signed in had queued is given to the first who signs in, asked once the store has answered.** Asked before, it missed
+  whoever signed in while the store was read, and went to the next one. A sign-in also claims what another tab stored of nobody.
+- **A 429 pauses its route** (FD-012): openings, messages or images. A message whose route waits holds back the rest of its conversation
+  and no other. One to a conversation that is closed counts as an opening, as on the server.
+- **A failed message stands where it was written**, after the entry that was last then, by its ID, since a merge renumbers positions.
+  `discard` takes it away (ruling R32). Sending it again is sending its text again, with a new ID.
+- **An image of a person with a token waits out a 429**, which is their own limit and ends. Without a token it may be everybody's (SU-041).
+- **An image refused because too many people write, or left out of a held conversation**, is `rate-limited` in `onError` with its name, and
+  `failed` among the images of the conversation until it is removed or another message is sent. One that is not an image
+  fails its message.
+- **Two tokens that serve nothing, of somebody else or refused, stop the asking** until the person writes, the application comes back
+  to the foreground, or `refresh`: the integrator's backend is not asked every minute. "Nobody is signed in" is believed for a minute.
+- **A token that ends within a minute by the device's clock is used until it is refused.** The clock is wrong more often than the token.
+- **`setAttributes` is forgotten when a person leaves**, for the attributes of `init`: they may say who that person was.
+- **A message is never sent when `beforeSend` throws.** It is there to take something out.
+- **A client that is closed shows nobody's words**: it is not told any more when the person changes.
+- **`#` members and not `private`**: every bundler shortens them, and only them, which is worth half a kilobyte. The bounds of
+  attributes are written out, and `support-core` marks its table as pure, for the same reason. `@inlet/shared/text` is a subpath, so that
+  the identity does not bring the tables of crash reports.
+- **`atob` reads a token.** React Native has it from 0.74, the oldest version the package takes (AN-239). Where there is none a token cannot be
+  compared with the user ID, and is not used.
+- **The limit of 12 KB is not met.** The core is 13.1 KB, and a browser entry with its storage, context and locks about 14.0, under the
+  15 of ruling R31, which became 16 (38.18). The shared identity with its UUIDs and SHA-256 is about 2.6 of it, and cannot be left out: the object it makes serves every other module.
+
+### 38.18 The SDK's runtimes
+
+- **Making a device is under a Web Lock**, `inlet-sdk:support-participant:<digest>`, whose name also says which deployment. It is held 50 ms
+  longer than the work: another tab may be another process, which sees what is written to `localStorage` a moment later. A lock that
+  cannot be had, or that a frozen page keeps longer than an image may take, is done without, once. Where there are no locks (a page over plain HTTP), two tabs whose
+  very first messages leave together make two devices, and the person can read one of the two conversations.
+- **Each message that waits has a name of its own in the store**, for tabs and for processes alike (`message-store.ts`): two that write at the same
+  instant touch different names, so neither takes the other's away, without a lock. That says nothing of who sends it.
+- **A message that waits is of one tab**, the one it names in the store (`by`), for as long as that tab lives and its person is there. No other shows it or
+  sends it. Before a tab sends or stores, it reads the store: one of its messages that is gone was sent or forgotten elsewhere, and
+  leaves its memory. One that names another tab was taken over: it stays shown, is not sent, and what is written after it in that conversation waits for it. What the store never took, because it is full, is not taken for gone.
+- **A message with an image that is not uploaded is never taken over**: only its tab has the image, and a phone that suspends the page just left is enough to
+  keep it from answering. Others show it as failed, under that tab's name in the store. It goes when that tab comes back, when it is discarded in any tab, or
+  after seven days. In the meantime another tab may write in that conversation, which opens it, and the tab that comes back goes on there; if both open it at
+  the same moment there are two conversations, and nothing is lost.
+- **Whoever opens a conversation taken from another tab leaves a line in the store**: which key it had, and which conversation it became. A view that was open
+  under the key follows it, and a page that shows nothing of it asks for nothing. The line holds IDs and no text, is written once, and goes after seven days or
+  with `forget`.
+- **The messages of one conversation are not split between tabs**: one is not taken while somebody who lives holds an earlier one.
+- **Whether a tab lives is asked over the channel**, and one that says nothing for a second does not. A lock held for the life of a page would tell at once, and may
+  keep the page out of the browser's back and forward cache. A process lives if its number does, since the same start of the machine. Taking over happens at launch, on the return
+  to the foreground, when online again and at a change of person. A frozen tab that comes back finds that its message is another's.
+- **A tab where nobody is signed in never replaces a secret that is bound** (ruling R33), nor does one of the same person: it keeps its own in memory for the page. When both are the same person's and
+  there are tokens, they are claimed one after the other, and a message refused with one goes again with its own.
+- **Subscribing asks at once unless that was asked for within its interval**, and the next question counts from the last answer, or from when none came, not from the subscription. React subscribes
+  again at each render when it is given a new function.
+- **A secret that cannot be read is not taken for none**, in a file as in a store (ruling R36, below).
+- **The constants of SHA-256 stay listed** (ruling R34). Computing them from cube roots would save 460 bytes, but the language lets each engine approximate
+  `Math.cbrt`, and crash fingerprints and the bucketing of Remote Config stand on that table.
+- **No tab is in charge of asking.** Whoever asks tells the others the answer over a `BroadcastChannel`, and a tab that lives on such answers
+  has its next turn one and a half intervals later. It therefore asks by itself when nothing comes any more, whatever became of the other. A leader holding a
+  lock would have to be noticed when it is frozen. When the other tab goes, the next question may come 2.5 seconds late.
+- **An answer of another tab is taken for an equal question alone** (person, device, conversation, cursor), asked for after this tab's own last
+  change, and only when its turn came: `refresh` and the return to the foreground always ask. One answer is held for each conversation, in memory, until the person leaves.
+- **On a disk the module has a directory of its own**, `support`, 0700, with files of 0600. `FileStore` writes with the rights of the process, and the
+  directory of the other modules is the application's: its rights are left alone. Two processes take turns with a file made only if there is none, which is
+  taken over from a process that died.
+- **Electron: a window has names, and main has the conversations.** A page names each conversation it opens; main keeps the object, one for all the windows that
+  show the same one, so images being added are seen in each and survive a reload. Snapshots are sent whole, to the windows that asked for them, when they
+  change. A renderer signs nobody in: `setUserId`, `setAttributes` and `forget` are main's, unlike the config module's, since they decide whose conversations are read (SU-169).
+- **What a window sends is cut one past its limit**, so that the client refuses it and shows it as refused. An image is at most 25 MB there; the server has its own limit.
+- **React Native keeps a message under its ID and a hash of its content**, because `ReactNativeStore` writes an item once, and a message that waits changes.
+- **A store that cannot be read is not an empty one.** Nothing is written over it: what waits stays in memory and is tried again after five seconds, and at each change. What `forget`
+  is to take away is what was written until then; it is neither shown nor sent, and `debug` says that it is still there, until the store was read and emptied.
+- **A secret that cannot be read yet is waited for, and touched by its deletion alone** (ruling R36, in place of R35; `support/secret.ts`: React Native, a `store` given to the bare entry, Node and Electron).
+  Until it was read, what is written without a user token waits as `sending`, and with one only the claim waits; it is read again every five seconds. After 30 the run goes on with a device in memory
+  and does not use the stored secret again: two at once is what lost conversations and handed them to the wrong person. `forget`, a sign-out (also `setUserId(null)` when nobody was set) or a second
+  person delete it unread. After one person alone it stays, and the next launch binds it. While the very first read is under way a sign-out is only remembered: an application that says
+  `setUserId(null)` at each launch, and then perhaps who it is, must not lose what nobody signed in had written. `secretIn` applies who came and left, once and in order; the client does not go through its own list again for
+  the secret, or that first null would be taken for the sign-out of whoever came after it. The outbox still needs that list, to know who was first.
+- **What the store should hold is written until it does**, a deletion and a binding alike, every five seconds. A process that ends before the store took it leaves the old secret there: nothing can be recorded in a store that refuses it.
+- **Reads and writes of the secret are one at a time within a process**, those of a closed client before those of the next. This is why a deletion still owed at `close` may be tried once more: the next client reads
+  after it. A binding still owed then is a deletion too: never handed over. One read or write that never answers holds back all that follow, and the next client goes on in memory.
+- **One case is accepted** (ruling R37): a person signs in during a run that never reads the secret, or that is closed before its first read of it ended, does not sign out, and another person is the first to sign in at the next launch. That one gets what nobody signed in had written.
+  An application that says every sign-out, as SU-164 asks, does not meet it, and the README says so beside that rule. Closing it needs a note of the first person beside the secret, in the store that just failed.
+- **A loss is accepted too**: a run that is closed before its own first read could begin, because the read of the run before it is still under way, deletes the secret unread if `setUserId(null)` was said in it. That takes three
+  starts within one read of the store, and the null in the second run alone. What nobody signed in had written is then lost to its author, and reaches nobody else.
+- **Files share the code, and are read each time**, because two processes may share them; a later failed read then uses what was last read. In a browser `localStorage` answers or refuses at once and for the whole page, so its entry does not have this code.
+- **Who is there is asked again after each wait** in the client, also where the function that waited had asked: between its return and its caller somebody else may sign in, and saw the list of the one before.
+- **The browser entry is 15.9 KB, under a limit of 16** (ruling R34, after the 15 of R31). 12 is out of reach without losing a function: by share of the minified code, the client is about 11.3 KB, the shared
+  identity with its SHA-256 and UUIDs about 2.6, the context and the health probe about 0.8, and the storage, locks and channel about 1.1.
+
+### 38.19 The interface: a support database, its settings, Channels
+
+- **Moss green is told from the other five by its lightness**, `oklch(0.37 0.09 130)` in the light theme and `oklch(0.86 0.1 134)` in the dark one. No hue was free: at the lightness of the others it meets coral for people
+  who do not see red and ochre for those who do not see green. As it is, the nearest of the five is 6.3 away (Oklab, times 100) under simulated protanopia and 16 under deuteranopia in the light theme, 10 and 7 in the dark one; the closest pair there was
+  before is at 2.1. Text in it reads at 8.7:1 or better in both themes, on each surface.
+- **How many conversations wait is read from the inbox**, one request for each support database that is named, on the project page and in the open switcher. A field in the list of databases would have put a count under
+  every page, whose sidebar reads that list. It is the count of the view To answer, so a snoozed conversation is not in it, unlike in what a deletion announces.
+- **Channels asks its question each time**, starting from Yes where user tokens are required and from No elsewhere: nothing is stored. A database that requires them says that the code for No would be refused.
+- **The backend's route is apart from the snippets of the runtimes** (`userTokenRoute`), since it is one more thing to do and not another runtime. It names the project's ID, and takes the secret key from the environment.
+- **The export of one person is a file made in the page**: the request has a body, because an address must not be in an address bar.
+- **The preview of a saved reply shows two people**, one who gave their name and one who gave nothing, with the function that fills it in the inbox.
+- **`ApiError.details` stays a list**, and what a refusal holds as an object, as `conversation_changed` does, is in `ApiError.holds`: nobody who reads a list meets an object.
+
+### 38.20 The interface: the inbox
+
+- **A reply and a note are two boxes, not three buttons under one text.** The box of a reply has Send and Send and solve; the box of a note has Note, another frame, another ground, an icon and "For the team only". With the three side by side,
+  a press beside the right one would tell a person what was meant for a colleague.
+- **`lastSeen` is what was under the reader's eyes**, not what the page holds: an entry counts once its last line was in view, not behind the strip that lies over the foot of the timeline, while the page was shown. On a first visit nothing
+  was seen before that, and after a merge it is what the server says was read. It is read at the press. A reply sent without going down to what is announced meets `conversation_changed`. The same position is what is marked as read. A note raises it by nothing:
+  it is taken whatever was written meanwhile, so the page reads again and shows the first entry that was not seen.
+- **A reply has one `Idempotency-Key` from the press until its outcome is known**, as an opening has (38.13), and `POST …/replies` and `…/proposal/send` take it. `lastSeen` alone did not keep a reply to once: after a lost answer the next poll
+  showed the reply to its author, and with that let a second one through. The key is of the member, the conversation and every field; a repeat answers the reply as it is by now. It is written in the transaction of the reply,
+  after the locks of the member and the database and before that of the conversation, as for a message a backend adds. Taking the reply back does not free the key (38.13):
+  a page that still asks is told `already_taken_back`, stops, says so and leaves the text in the box. So nothing waits for a slow answer before it is taken back. The undo leaves at once, and once it is done the page that sent the reply stops asking about it.
+- **What is being sent lives outside the components** (`sending.ts`, `openings.ts`), by member and conversation, and in `sessionStorage`: leaving the conversation or loading the page again changes nothing. When no answer comes, or one of 500 and more, the page
+  says that the reply may have left, and asks again with the same key, up to every ten seconds. It is never called unsent. "Stop asking" gives the text back, and says to look first. A refusal is an outcome, except one that comes before the key is
+  looked at (403, a conversation that is gone) once an answer was lost.
+- **A note has no key.** Its author looks at the timeline after a lost answer; nobody outside the team is told twice.
+- **Every request of the inbox says whose page it is** (`Inlet-As`), and the server refuses it under another session with `signed_in_as_another`. To ask who is signed in before each save would have left a moment between the two, and a save made
+  while the page closes has no time for two requests. The header gives no right: it only takes one away.
+- **Another member who signs in at the same tab gets a new page, at the projects** (`lib/session.ts`). The query cache and the address are of the one before: their conversation, their draft and how far they had read. A sign-in and an accepted invitation both go through
+  `signedIn`, and loading the page is what surely leaves nothing in memory. The same member is led back to where they were.
+- **The address one is led back to is a path of Inlet**: one "/" at its beginning and no backslash, else the projects. A browser reads `//host` as another origin, and refused to go there with an error.
+- **Signing out saves first**, and asks when something would go that the server has no place for: a second text in a conversation, images, a first message to somebody, a reply without an answer.
+- **"claimed, not verified" stands beside a name whenever the person has neither a verified user ID nor an address the backend gave**, also when they typed a name: a name proves no more than an address.
+- **Nothing that arrives scrolls the page**, even for a reader at the end. The page measures where the visible entries stand before and after each drawing and corrects the difference (`useStill`), because browsers do this in part
+  and may follow a row that itself moved. What comes and goes (who is here, the ten seconds, a proposal) has a place that is kept for it, or lies at the end of the timeline.
+- **The ten seconds follow the member to the next conversation.** Whoever answers forty in a row is two further on when they see their mistake. Taking a reply back leads back to its conversation. One that had opened its conversation reopens
+  the dialog it was written in, with its text.
+- **Drafts are kept twice.** The server has one text for each member and conversation, of either kind. The tab keeps both kinds and their images in `sessionStorage`, by member and conversation. Signing out removes this member's after it has saved them, and leaves those of another who had not signed out. The server's copy is
+  what another browser starts from. Before a send, the page waits for the save that is on its way and starts none.
+- **A proposal is shown at the end of the timeline**, just above the box, so that one that arrives pushes neither the text being typed nor what is being read. Use sends it as it is. Edit adds it after what was begun, and replaces nothing.
+- **A link in a reply or a note always shows its address**, and not in a proposal alone: a key may have written either after reading a stranger. What a person wrote has no link at all.
+- **What is searched for is not in the address**, unlike the view, its filters and the open conversation: it may be somebody's email address, as the `POST` of the search says.
+- **Counts above 1,000 are shown with two figures**, "about 12,000": the server counts them once a minute.
+- **The inbox has no page header.** The name of the database stands in the switcher above it, and stays a heading for whoever hears the page. The header took 76 pixels of height from the messages, which have about 290 at 1280 by 720.
+- **The channel is not among the filters**: there is one until stage C.
+
+### 38.21 The acceptance of stage A
+
+- **The packed package, on a site of its own origin.** `e2e/api/support-acceptance.spec.ts` packs `inlet-sdk`, serves its browser entry from a server that also gives user tokens, and asks the real API across origins, as an integrator does.
+- **A second server where the suite's own cannot tell**: with its limits on, without ClickHouse, with nothing optional on a new database, or just started, since retention runs at a start. No reply may be on its way in the first one meanwhile, because the answers
+  held in memory are of one process.
+- **A lost answer is not always followed by a repeat.** The module finds its message in the conversation at the next read, and is done. The test keeps it from reading until it has repeated.
+- **`Inlet-As` is in the OpenAPI document of every route that reads it**, added in one place beside the hook that reads it, with its `409`.
+
+What the inbox asks every four seconds, for a conversation of 200 entries (140 messages and 60 notes of about 215 characters), over HTTP from the same laptop, with other work on it (load of 31), 300 calls each:
+
+| Request | Bytes, not compressed | Median | 95th percentile | CPU of the server for each |
+| --- | --- | --- | --- | --- |
+| The conversation, 200 entries | 125,843 | 12.9 ms | 42.6 ms | 6.5 ms |
+| The same with `limit=1` | 2,029 | 8.5 ms | 29.5 ms | 3.2 ms |
+| The list, 50 rows, with its counts | 50,822 | 9.3 ms | 25.0 ms | 4.1 ms |
+
+### 38.22 The load, the kills and the versions
+
+**Measured on the bundled stack held to 2 vCPU and 4 GB**, without ClickHouse, with `scripts/support-load.mjs` (`CONTRIBUTING.md`, "Load tests"), December 25, 2026: PostgreSQL, RustFS and Inlet pinned to the same two processors of Docker's virtual machine on an
+Apple M5, with 1.5, 0.5 and 2 GB; 200,000 conversations and 1,503,858 entries, 2 GB. All of it at once: 400 polls a second from 2,000 applications, 20 members whose list, conversation of 200 entries and presence are asked every four seconds and who open another
+conversation twice a minute, 2 messages a second (the reference day has 0.1 on average), replies, a search every two seconds. In the two runs that decide, each application also asks for its list once a minute and marks a reply as read. The client ran on the same laptop, which others used too. At the 95th percentile, in milliseconds:
+
+| Budget of 9.4 | Asked | Two runs of 11 minutes, quiet machine | 11 minutes, busy machine | 12 minutes, before the ceiling below was fixed |
+| --- | --- | --- | --- | --- |
+| Load average during the run | | 1.1 to 5.1, 1.0 to 2.9 | 9 to 10 at its ends, 15 in between | 26 to 12 |
+| Client request with nothing new, on the server | 10 | 0.6, 0.4 | 2.1 | 1.3 |
+| The same, seen from the client | 10 | 1.9, 1.8 | 12.7 | 5.5 |
+| Message stored | 150 | 21, 18 | 124 | 48 |
+| Visible in an open inbox | 5,000 | 3,840, 3,819 | 3,908 | **7,693** |
+| A view with its counts | 300 | 17, 16 | 133 | 66 |
+| A conversation of 200 entries | 200 | 16, 13 | 150 | 44 |
+| Search, the seven kinds together | 1,000 | 82, 61 | 483 | 260 |
+| … an ordinary word | 1,000 | 189, 115 | 975 | 643 |
+| … an address | 1,000 | 52, 36 | 611 | 213 |
+| … a word of one conversation; the beginning of a name | 1,000 | 42, 44; 58, 46 | 186; 176 | 88; 93 |
+| … a common word; two; words that never meet | 1,000 | 21, 18; 28, 21; 9, 9 | 120; 146; 41 | 66; 71; 26 |
+
+Each kind of search was asked about 47 times in a run. The process of Inlet used 10 to 11% of one processor in the quiet runs, 30 and 23% in the others; what PostgreSQL used was not noted.
+Stage A has neither inbound email nor the context panel: their two budgets are not measured.
+
+- **Every budget of stage A holds on a quiet machine**, and nothing grows with time: "nothing new" was between 1.6 and 2.2 ms at the client in each of the 22 minutes, the ten-minute mark included, where all the remembered answers end. On the busy machine it missed, with everything else two to eight times as slow. How much of that was
+  the machine and how much the client on it was not taken apart.
+- **"Visible in an open inbox" is the interval.** The page asks four seconds after its last answer, so 3.8 s of it are the wait. The query of the list reads 51 rows of `support_conversations_latest_idx` in 0.04 ms, the rows take 1.3 ms and the counts 3.1.
+- **"No database read" is of the conversations, not of the proof.** Counted at PostgreSQL over 12,000 polls with nothing new: no query on a conversation or an entry but the worker's one a second. The proof of a device is held for ten seconds (SU-040), and it asks every five,
+  so every second poll of a device looks up its row, in 0.04 ms: 2,939 queries. A user token asks for none of its own. The key, the database and the project's secret make three each in thirty seconds, whoever asks.
+- **The slowest search is for an ordinary word**, in 1,500 to 16,000 entries. It is far from its budget on a quiet machine and at it on the busy one: its plan reads each entry that has the word from the table (15,070 pages for 16,144), so it
+  depends on what PostgreSQL holds in memory and on the disk. *Rejected*: making it walk from the latest conversation instead, which is faster for these and takes seconds for a word found in the oldest only (38.11).
+- **After a start nobody's answer is in memory**, and 2,000 applications are read again within five seconds: 6 and 7 ms on the server at the 95th percentile, 0.5 to 1.9 s when the machine was busy.
+
+**The ceiling of a thousand requests a minute counted an office as one.** Twenty members ask 900 times a minute before anybody opens a second conversation. In the first long run 1,381 of their requests were refused, and a new message was visible after
+7.7 s, a budget missed. The same happens to everybody at once behind a proxy that Inlet was not told of. The ceiling now counts a signed-in session of its own (`keyGenerator` in `app.ts`), by its signed cookie and without a query, and no tighter
+limit does: with ten more attempts for each session, signing in would bring more sessions without end. *Rejected*: a higher ceiling, which a larger team meets again; asking less often, which the five seconds for a new message to be visible do not leave room for.
+
+**Killed a hundred times with `SIGKILL`** while 20 clients wrote and 5 members replied, each request sent again unchanged until it was answered (6,452 times): 7,197 messages in 652 conversations, each stored once; 1,978 replies, each released once, as a trigger in
+PostgreSQL wrote them down; 793 taken back, none of them released; each person held exactly what was sent, once; every conversation then took a message and a reply; no answer was a 500, and all 1,023 announcements left. Nine requests had been done though their answer was lost.
+A first run of a hundred gave the same (5,231 messages, 1,437 replies, 471 taken back). In it ten Slack messages were held by a worker that died, and left after the lease of a minute. It ended with 1 on its last check, which gave up on Slack's queue after four minutes; the check now waits for as long as the queue gets shorter.
+
+- **Slack takes about 40 announcements a minute**: ten, a second apart, at every third turn of five seconds. A burst of 750 takes 20 minutes to be told. No announcement leaves while Inlet lives less than five seconds, the time to its first turn.
+
+**The version before runs on the migrated database, and does not know support.** Checked with the image of `main` (Release 10) on data of every capability, then this version, then `main`, then this version. What to avoid meanwhile is in `docs/DEPLOYMENT.md`, "Going back from it": a member
+removed from a project keeps the access given to a support database, an erasure does not reach the conversations, and the deletion of a project leaves its images and its Slack address. Nothing is lost otherwise. **The migration takes 0.24 to 0.32 s** with a million announcements, 100,000
+users and as many invitations, and holds `projects`, `invitations`, `notification_deliveries` and `analytics_pending_erasures` for itself, and `users` against writes.
+
+**A migration does not wait for a lock without a limit** (`migrate.ts`; every one of them, also those to come). With a reader holding `projects`, such as a backup, it waited behind it, and every later read of `projects` waited behind the migration: six seconds in the trial, the length of a backup in life, and
+for the version before too, where a host starts the new container first. It now gives up a lock after five seconds, as the upgrade to Email does, leaves the others two, and begins again, ten times. Then Inlet does not start, says what holds the tables, and has changed nothing. The limit is set in the
+transaction of the migration, since a pooler shares connections. *Rejected*: leaving the second try to the next start, as 37.20 does, which is slower for a query that ends in ten seconds and stops a host that does not start a failed container again.
+
+### 38.23 What the final review changed
+
+- **An answer of Inlet is JSON, and a refusal of it has a code.** Anything else comes from something in between, as from Traefik while a container is replaced: it says nothing of what Inlet did, whatever its status. The interface decided
+  "not sent" by status, and its author pressed Send again under another key, so a person received a reply twice; the SDK failed a message for good. `request` of `lib/api.ts` now throws an `ApiError` for a refusal of Inlet alone, for every screen, so that nobody who judges by code or status has to know. The SDK
+  takes it for `network`, but a 429, which may be the proxy's own limit, and a 413, which is final whoever says it: an image too large for the proxy would be tried for ever, and hold back every message behind it. A code is any text: one that an older page does not know is still a refusal.
+- **A page answered for `/v1/health` is no deployment without support.** An empty list of capabilities is asked again at the next try and not after ten minutes, since Inlet always lists something.
+- **Taking a reply back is asked until it is answered**, as sending is. "Not there" after a lost answer means that the first one did it, and the text is taken from the page.
+- **Whoever writes in a support database waits half a second for its deletion, and is told `support_busy`.** The deletion holds the row until its cascade ends, and each writer held one of ten connections: all of Inlet stopped. `shareDatabase` has the limit, begins every transaction that writes, and lifts it before the
+  next statement. A share conflicts with a deletion alone, so nothing else is ever refused for it. A device's `last_used_at`, a draft, a read mark and an invitation had no share, and waited through a foreign key or a row of the cascade. *Rejected*: a limit for the whole transaction or connection, which would refuse a write that only waits for a large merge. A deletion waits 15 seconds for the writes under way.
+- **The last use of an API key is skipped when its row is locked** (`touchCredential`): the deletion of a project holds its keys, and every request with one waited.
+- **Nothing is taken for read across a gap.** When more came than a page of 200, the page reads what is between, asking again every four seconds until it has it, and begins at the first of it. A refusal that comes late leads to what is still unread, and not back over what was read meanwhile. The first visit is the exception, as before: it begins at the end, with "Show earlier entries".
+- **`loadImage` gives a `Blob`** for an image of an entry the conversation shows, asked for each time and held nowhere (ruling R42). In Electron the bytes cross the IPC, and main answers for a conversation the window holds alone. It rejects with a `SupportError`, and `onError` is not told: whoever asked knows. The browser entry is 16.3 KB, and its limit 17.
+- **An address that cannot be one is left out by the SDK**, by a pattern a test holds to `emailAddressSchema`; the shared function needs `URL.canParse`, which React Native has not.
+- **Names lose their marks of direction in `personName`** and not in the markup alone, which reaches neither a title nor a toast. Of two colleagues with one name, the one chosen from the list is told, for as long as the tab has the note; of a name typed by hand, or a note from another browser, all of them are.
+
+### 38.24 Stage B: links to crash groups (SU-072)
+
+- **A link holds two IDs, and no foreign key to the group.** With one, whoever writes to the conversation would wait for a group, a crash database or a project being deleted. A link whose group is gone is shown as deleted to who could read it, counts among the ten, and may be removed.
+- **Who cannot read the crash database is told that a link exists, with the ID of the group, and nothing else**: not which database, nor that the group was deleted, while its database is there. Once the database is gone nobody's right to it can be asked, and everybody is told. The title, the state and the database are read when they are shown, by the rights of the reader: an activity and an export hold the ID of the group alone, and only the row of the link holds that of the database. The link is the conversation's, so a Creator may remove one they cannot read.
+- **One refusal for every reason**: another project, a database the member cannot read, one that does not exist, a group that does not. All are `crash_group_not_found`, in the same words. *Rejected*: the 403 or 404 of `requireCrashDatabase`, which tells which databases exist.
+- **A merge joins the links, past ten**, and refuses nothing. For a group both had, `woken_at` keeps the later time, so that what was told stays told.
+- **A link is no entry of the activity log of the database** (SU-134 does not name it): it is in the timeline of its conversation, as a tag is.
+- **`0002` changes two indexes of `0001`**, those of To answer and Snoozed, which must know the third kind of snooze. Stage A would run on the migrated database, without the first of them for its view To answer.
+
+### 38.25 Stage B: waiting for a crash group (SU-015)
+
+- **Two passes of the support worker look at the groups, every 5 seconds, and lock none.** Resolving, ignoring and deleting, by whoever and however, are then one case, and a crash report never waits for a conversation. A group that is resolved and open again within one interval wakes nobody. A regression that is resolved within one is not told.
+- **Who cannot read the crash database cannot snooze on its groups**, linked or not, open or not, in one answer: that of a group that is not linked. *Rejected*: accepting whatever the state, since the conversation would come back within seconds and say that the group was resolved. They still read that a conversation of theirs waits, and why it came back, which SU-015 asks to be written in its timeline.
+- **What waited is told of a regression once, when the group was resolved as its wait ended** (`woken_at`, written by `endWait`), whatever ended it: the pass, the person, a member, a reply that solves, another snooze or a merge. One whose wait ended while the group was still open is told nothing (ruling B-R5). Snoozing on the group again forgets the earlier wait.
+- **A regression opens a conversation however long ago it was solved**: SU-013's 30 days are of a message, and the team may open one at any time. Its assignee, if they have left, loses it as at any opening (SU-014). It ends no snooze: one that was set since is a later decision.
+- **A merge keeps the target's own snooze, of this kind as of the others.** The wait of the source ends with it, though its link moves. What the source was to be told of a regression goes to the target.
+- **Taking a reply back restores the wait, also on a group that is resolved by then**, and the next pass ends it. Not on a group unlinked meanwhile, and not a snooze that has ended since: whatever ends one takes it out of what the replies on their way would restore.
+- **What opens a conversation that a reply on its way had opened opens it for good.** A reply sent with `then: 'open'` left the event nothing to change, so taking it back gave the state from before the event: a message unanswered in Waiting, a crash that had come back in Solved. `applyCause` now writes the event into what that reply restores, for every cause that opens (a message, a snooze that ends, a regression, a merge, an assignment, a member). It mends stage A too, and the person is told `open` once they have written, where it said `answered`. The activity of the change goes with the reply, as before: the message or the event itself stays in the timeline.
+- **One in Filtered comes back and is told as any other**, as when its time comes: nothing is announced, and it stays in Filtered.
+
+### 38.26 Stage B: the panel's parts from PostgreSQL (SU-100, SU-101, SU-103)
+
+- **An installation and a session are always claimed, and warned of once they are known with somebody else's identity** (ruling B-R6). Every item says how it was found, and an installation or a session never says more than `claimed` there (SU-035). The head names one, in every part where it found something, when any crash report or submission that the reader can read carries it with a user ID, or any other conversation of the support database with a verified user ID or a vouched address, and that is not the identity proven here. It is decided for the ID, not for the rows shown: Zoe's crash names her and her submission may not, and one row that names her may be behind twenty that do not. A placeholder such as `anonymous` is nobody's. *Rejected*: always warning, which puts the same sentence above everybody without an account, whose own crashes are found no other way, and is read by nobody. *What stays*: an installation that never carried an identity is not named, since nothing tells a stranger from its owner; and once two people have proven themselves on one installation, each of them is warned of.
+- **A user ID that is only claimed is named wherever it found something**, on the page or not, beside an installation or a session that is too. An address is, when a conversation shown was found by nothing surer: one found by their device too is theirs whatever they typed. An address is as sure as the less sure of the two conversations: one typed elsewhere, by somebody, is shown as claimed there, without a warning about this person, who has it vouched.
+- **The latest submissions of a person are found first and sorted afterwards.** Asked for by date with a limit, PostgreSQL walked the index of dates back from the latest, and read a million submissions of others to find those of somebody who wrote long ago. The order is by a sum that no index has. It mends the profile of UX Analytics and the contact of Email too.
+- **Other conversations are found by a user ID that is verified on both sides.** One that only claims the ID is not listed beside its owner's, nor its owner's beside it. They stay found by the search.
+- **What cannot be read is left out before anything is looked for or limited**, so an answer is the same as in a project without it.
+- **Ten sessions are kept, and another installation begins them anew.** A conversation holds the last installation ID only, and the erasure of an earlier one (SU-142) does not find it: its sessions would have stayed. A person with two devices loses, in this conversation, the crash of a session on the other device whose report carries no user ID. A conversation that continues another (SU-013) takes its last session alone, for the same reason: after a merge the earlier ones may be of another installation.
+
+### 38.27 Stage B: usage, email and what their app receives (SU-101 to SU-103)
+
+- **The panel reads the event store beside the query slots, and takes none (AN-205).** They are the analytics pages', and a store that hangs would let the inbox hold them. It answers `unavailable` at once when they are all taken. Otherwise its reads go through a queue of their own, six at a time for the whole server and one for each reader and database. Each has one thread and 64 MB, whatever the operator gives a funnel: 8 MB were enough for a user ID with 3,000 installations and 100,000 events among four million, and all six together may take half of one funnel's default. With six, 20 members who open a panel at once, with two databases 50 ms away, all have their answer. *Rejected*: a free slot taken without waiting, since the same member's analytics page would then wait behind their panel, and two analytics databases of one project could not be read at once.
+- **A database has a second for all it is asked, and what is given up is ended.** The connection is closed, on which ClickHouse cancels a read (`cancel_http_readonly_queries_on_client_close`, which every read sends), and `max_execution_time` is 1, for a proxy that would hide the close. A reader who leaves ends it too. No PostgreSQL connection is held meanwhile.
+- **`unavailable` is an outage, a full store or a limit reached.** Any other error is a defect and is answered as one. `partial` is the same for the older events alone: the profile and the events of its last week are kept, and the warning that they call for.
+- **A database is asked once, and a second time only for older events.** One statement finds the profile and the events of its last week, since each statement is a turn in the queue and a way to the store. It reads the time, the ID and the name of the events it looks through and not their params, which made the second look eight times slower; the one param shown is read last (38.32).
+- **An event is before the message when its device's clock says so, or when it had arrived.** A clock up to a minute ahead is not corrected (UX Analytics B.1), and what the person did just before would be missing.
+- **One profile for each database: that of the proven user ID, else that of the installation they write from, else that of the user ID they claim.** Joined, the events of a proven and of a claimed ID would be one list. The email contact is chosen the same way: the proven user ID, else the address, else the claimed user ID. Without a contact, the address is asked for by itself, since mail and suppressions do not need one.
+- **The usage part warns by what it has in its hands** (ruling B-R7). It warns as 38.26 says, and also when the installation leads to a profile whose user ID is not the one proven here, since that user ID is on the screen. The other parts do not ask the event store, which may not answer them: they may be silent where this one warns.
+- **The last events are looked for in the week the person was last here, then in everything kept**, since the store has a partition for each week.
+- **What their app receives takes named fields of the stored context and nothing else**, because a client wrote it: a country in it is not read. In that part an ID that is not surely theirs is warned of when the answer would be another without it.
+- **A table that hangs takes one connection for each part that reads it** (`inParts` of `context.ts`, over `withinLimit` of `beside.ts`). Each part, and the links, has one place for the whole server, waited for without a connection, and five seconds for all it asks, in one transaction with that `statement_timeout`; past them it is `503 support_busy`, and a reader who leaves gives up the wait. Before, two conversations opened while `crash_reports` was locked took all ten connections. *Rejected*: places shared by all parts, since the first two conversations then hold the email back while crash reports hang; and one answer to "is it somebody else's" shared by the four parts that ask it, since the reader it was asked for may leave before the others.
+
+### 38.28 Stage B: from the other pages to the conversations (SU-104, CR-122)
+
+- **An ID is matched on any participant of a conversation, and a session on any of the ten kept**, as an erasure does (SU-142). The panel asks with the requester alone, because it shows things about them; here the page asks which conversations carry its ID, and SU-104 says "carry". A merged conversation is found where it went.
+- **`foundBy` says, for each kind, the surest of its matches**: a conversation that has both a proven and a claimed `zoe` is `verified`. It does not say which of several IDs of one kind matched.
+- **Nothing to read is an empty list, whatever the reason**: no support database there that the caller can read, no role in the project, or no such project, as in `GET …/email-contacts`. *Rejected*: `project_not_found` without a role: somebody with a crash database and a support database, and no role in the project, cannot know beforehand whether the second is of the project of the first.
+- **A conversation is read by its ID, one after the other, and PostgreSQL is held to it.** Left to itself it read every conversation of the deployment, even for one session, which also made a reader feel databases they cannot read. 10,000 of 200,000 take 20 ms, from memory: PostgreSQL asks for about 40,000 blocks, those of the index at each step included, of which as many as 10,000 are pages of conversations that may each be another. A cold disk was not measured, and would read those one by one. Sessions are looked up one by one first, since PostgreSQL takes fourteen together for a good part of the table and reads it whole.
+- **The counts of a group are null when they are not known.** They are asked beside the rest of the crash page. A second is for the whole of it: the rights, the wait for a turn and for a connection, and the count. Two are counted at once on a server, and the others wait for their turn within their second, without a connection. *Rejected*: null at once to a third, which left most of ten pages opened together without counts that take milliseconds. Without the two places, thirty crash pages, while support hung, took every connection and held a crash report for three seconds. Any error is logged and answered with null: support never fails a crash page, and "none" is not said for "no answer". Conversations in Filtered are left out, since they enter no figure (SU-063).
+- **The list of conversations takes `crashGroupId`, and `waits` with it**, in every view, since CR-122 asks for a link from the counts to the conversations. `view=all` holds as many as are counted. It asks no right to the crash database and never says whether the group exists: it matches the IDs that the links of each conversation show to its readers. The links are found first and each conversation is then read by its ID, or the plan walks the view back from the latest.
+- **`support_crash_links_group_idx` holds the database too**, so that a count reads no link of a database the reader cannot read. `0002`, undeployed, was edited for it.
+
+### 38.29 Stage B: agents, erasure and export (SU-141, SU-142, SU-150 to SU-154)
+
+- **`get_conversation_context` asks for all parts at once and gives those that came within ten seconds.** It takes an ID or a number, as do the routes of links and context. What a part refuses (4xx) fails the call with its reason: told as an outage, a wrong ID was asked for again without end. `unavailable` names a part that failed or was late, and the usage when no event store answered; `partial` the usage when some of it did. Both are said in words too: neither is "nothing". The links of the conversation are a part, since FD-021 wants their route reached.
+- **What was only claimed is said before the mark, in Inlet's own words, part by part**, and stays in the data: beside the words of strangers alone, an agent might take the warning for one of theirs. That text holds counts and names of parts, never a title or a name.
+- **An answer has about 30,000 characters, and a short part leaves its room to the long ones.** What is left out is counted, with the `part` and `from` that read it. Something is shown whole or not at all; asked for alone, a part gives one unit at least. The unit of `config` is the parameter, since one database may hold more than an answer. `from` is a place in a list that is read again: what arrives meanwhile may show something twice.
+- **Linking and unlinking are not destructive** (as ruling R30): each undoes the other, but for the snooze, which the description says.
+- **`find` has a second on the server, and two places with the counts of a crash group** (`besideAPage` of `beside.ts`, for both): fifteen lookups while support hung took every connection. Late, it is `503 support_busy`, since an empty list would say "none". Its rights are read in its place too; those of the counts are not, so that a crash page of a project without support waits for no turn.
+- **The tools of the other types ask by one request more, which can only add**, and wait a second for it. With conversations, the whole answer goes after the mark, since their subjects are of strangers. Without any, or without a support database, it is what it was, and `null` says that they could not be read. Of a profile with many IDs, the one asked for and the 19 seen last are looked for. `get_crash_group` gives the counts it has already, under the same name.
+- **An erasure takes links and sessions with the conversation, by cascade, and no copy exists elsewhere**: a test looks for a linked, awaited and shown crash title in every table of support.
+- **The preview names by number the conversations that stay and lose context**: those whose requester has an installation, a session, a user ID or an address of a crash report, a submission or a contact that would go, in the databases the caller administers, or an installation that is the erased user's alone. That is how the panel would have found them. The sessions are looked up one by one in their index: compared as one list with every participant, 5,000 of them took 16 s. That index has no `fastupdate`: with it, new entries wait in an unsorted list that each lookup reads whole until a vacuum. Among 200,000 participants, none vacuumed, 1,000 sessions then take 2 ms in place of 1.4 s, 20,000 take 38 ms in place of 29 s, and a message costs the same to store (3 ms, 5 at the 95th percentile). While the event store does not answer, the note says that conversations may be missing, since the installations that are a user's alone are not known. *Not named*: who loses only some events of a profile, which needs the event store and leaves the profile. Links to crash groups lose nothing, since an erasure deletes reports and no group.
+- **A person's export holds no link and no context.** A group is the team's sorting, its ID says nothing to the person, and its title is of everybody who met the crash. The context is not support's: each database exports its own, and `about` says so to whoever hands the file over.
+
+### 38.30 Stage B: the panel, links and the snooze on a crash in the inbox (SU-015, SU-072, SU-100 to SU-103, SU-110)
+
+- **One panel: who it is, then crashes, then the rest.** The person and the warning about what they claim are held by the conversation, so they are there at once and nothing can push them. Crashes come first of all that is looked for, those of the conversation's sessions before the others.
+- **Parts are drawn from the top, each when those above it have answered.** After 1.5 seconds all are drawn. One that is late by then has a line of one height, "No answer yet", which becomes "Found after the rest" with Show: it never opens by itself under a pointer. One that failed has the same line. To ask again gives up the request that hangs, which the query library would otherwise join. Any part is given up after ten seconds, since a browser has six connections to a server.
+- **A part is asked once for each opening, after the reader has stayed a quarter of a second**, so that going through the list with a key asks nothing about those passed. It is asked again on Look again, with another session of the same person, and when a session that had ended is back. With another identity the whole panel begins anew: what was found for one ID is never shown under another. Nothing is kept once the conversation is left. Links are read again when an entry of the timeline names a crash group.
+- **The warning about claims is one box, at the head of the panel** (ruling B-R11). A part says in one line by what it was found, and has the box itself only for a kind that the head does not name: above every part, nobody would read it.
+- **Where Inlet speaks, a title or a subject stands between quotation marks it cannot close** (`quoted`), without marks of direction: anybody who can send a crash report writes its title, and "verified by your backend" would read as Inlet's word. As a link in a list of crashes or conversations it stands alone.
+- **The keyboard stays in the panel** (`useFocusKept`): when what had the focus is taken off the page, the heading of its part has it, or that of Person.
+- **The notice over the conversation says why it is back and how the crash stands now**, from the link, to who can read it: "was ignored, and is now resolved in 1.5.1". To others, and in the timeline, only what happened, which stays true. The timeline names no release: the link holds the latest one, which may not be that of an older entry. The notice stays until somebody replies, solves or snoozes.
+- **The links are read again when the snooze menu opens**: a crash opened again by hand leaves no entry in the conversation. The crashes stand last in the menu, and none leaves it while it is open, so that the answer moves nothing under the pointer.
+- **What a crash filter is called is read from the links of its first row**, so by the rights of the reader. The same answer says whether a selection may wait for that crash: in bulk it is offered only where the list is narrowed to it, since every row is then linked. In the address the filter is `crashGroupId` and `waits=true`, as in the API; taking the first off takes both.
+- **Linking by hand is in More actions**, for who can list a crash database of the project. Those routes do not read `Inlet-As`, so the page shows their answer only once a route that does has confirmed the member afterwards.
+
+### 38.31 Stage B: the conversations on the pages of the other capabilities (SU-104, CR-122, AN-128, EM-020, FR-213)
+
+- **The pages always ask, and show nothing until there is something.** While the answer is awaited nothing says so, since a placeholder would go away in every project without support. The card stands last in its column of a submission, last in a report, and before the contact's ID. On a usage profile it is beside the crash groups and submissions, above the events, since under a long feed nobody would find it: an answer that comes once the events are drawn takes one line with Show, as in the panel of the inbox.
+- **An answer that did not come is told as "not known", with Try again**, whatever the reason, and after ten seconds when nothing came at all. Once somebody asked again, "none" is said too, since a line cannot go away under the button they pressed.
+- **A profile asks by the ID of its page, then by the latest 19 of its identity history**, as its crash groups and submissions are found, and as `get_analytics_profile` does. A submission asks by its three IDs (FR-213), and not by an address among its answers.
+- **The counts of a crash group stand under its figures, one line for each support database**: conversations, and those that wait, each a link to the inbox narrowed to them. Those that wait are said while the group is open: once it is resolved the worker brings them back within seconds, which the page does not see.
+- **What the reader may read is looked at apart from the conversations**, in two places of its own (`placesOfRights` of `beside.ts`), so that who can read no support database is answered with nothing also while support hangs and others wait. Only a lock on the tables of the rights themselves still answers them `support_busy`. *Rejected*: that look without a place: under such a lock each page would take a connection. The counts of a crash group look at the rights in the same two places.
+- **The page asks for its member (`Inlet-As`)**. Under an ended session, or somebody else's, it says nothing of support, not even that it is not known.
+
+### 38.32 Stage B: the acceptance, the versions and the documentation
+
+- **"The crash group of the session first" is shown with the packed SDK**, crash module and support module in one page, with no ID written by the test: the crash and the message carry the session that the SDK gave them. A later crash of the same person, in another session, comes second though it is the latest. Journey 5.2 is played whole, with somebody who
+  is not signed in and opens the application again after the crash: there the usage module is what keeps the two together.
+- **The panel names the screen of a `screen_viewed`** (journey 5.2), and reads no other param. `params` leave the inner query as they are, so ClickHouse reads them for the 20 events that are left and not for all it looked through (lazy materialization). With two million events of 20 params: about 45 ms against 17 for an installation with a second look, about 90 when they are read at once, and no difference for a user ID.
+- **Release 10 to this version, both migrations at once**: every row the same, the next start of Release 10 on it works and touches no row of support in 75 seconds, and a crash resolved there brings its conversation back once this version runs again.
+- **Stage A on the database of stage B reads, answers, takes back and merges, and does not see the third kind of snooze.** What waits for a crash stands in Waiting or To answer there, so nothing hangs unseen while it runs. The harm comes after: it ends a wait in the two columns it knows, so a conversation whose person wrote is snoozed again under this version, unanswered and
+  in no view of the team. `docs/DEPLOYMENT.md` has the statements that repair it, the sessions and the links of merged conversations, each tried on such a database. *Rejected*: a pass that repairs by itself. Stage A was never released, and the deployment there is goes back to Release 10, which writes nothing of support.
+
+**The load, with a panel beside each conversation.** `scripts/support-load.mjs`, with its step `context`, December 26, 2026, the image of 4ff5353: the workload of 38.22, and beside it 100,000 crash reports in two databases, 100,000 submissions, 60,000 contacts, a config of 60 parameters and ten million events. PostgreSQL, RustFS and Inlet on two processors with 4 GB as in 38.22, ClickHouse on two others. Each of 20 members opens another
+conversation about twice a minute, and the page's seven questions are asked at once. Two runs of 11 minutes, load average 1.8 to 4.2 and 1.1 to 3.2. At the 95th percentile, in milliseconds:
+
+| Budget of 9.4 | Asked | Run 1 | Run 2 |
+| --- | --- | --- | --- |
+| Panel: usage | 1,000 | 108 | 95 |
+| Panel: crashes; submissions; config | 1,000 | 39; 39; 37 | 36; 35; 36 |
+| Panel: email; other conversations; links | 1,000 | 25; 20; 20 | 26; 20; 21 |
+| Client request with nothing new, on the server; seen from the client | 10 | 0.9; 2.4 | 0.9; 2.3 |
+| Message stored | 150 | 32 | 30 |
+| Visible in an open inbox | 5,000 | 3,835 | 3,817 |
+| A view with its counts | 300 | 32 | 33 |
+| A conversation of 200 entries | 200 | 31 | 32 |
+| Search, the seven kinds together; an ordinary word | 1,000 | 110; 186 | 78; 192 |
+
+- **Every budget holds, and one place for each part (38.27) is enough**: 894 panels, none refused, and no usage `partial` or `unavailable`. Crashes, submissions, config and usage found something in every one, email and other conversations in two of three. The slowest part took 784 ms once in the first run, in a moment when everything took about 700, and 110 in the second. That moment was not explained.
+- **Messages, views and conversations took up to twice as long as in 38.22** (18 to 21, 16 to 17 and 13 to 16 ms). What of it is the panel, and what the event store and the larger database, was not taken apart.
+- *Not measured*: twenty panels opened in the same instant (they open within four seconds at the start of a run), and the ten million events a day of UX Analytics.
+- **`0002` takes 5 to 11 s with 200,000 conversations**, twelve times on a busy machine, nearly all of it the `UPDATE` of the participants.
+
+
+## 39. Release 11: Newsletters and Campaigns
+
+### 39.1 Every table of sendings, in a migration that only adds
+
+**The schema is `0003_newsletters_and_campaigns.sql`**, by the rule of 38.1, which both releases came to. It was `0001` until Customer Support was merged first with a `0001` and a `0002` of its own; it was then
+generated again after them, with a later date, and not renamed: the migrator applies only what is dated after the last applied one. The 78 statements are the same, in the same order. *Rejected*: another upgrade recognised by a hash (37.20), once for each release to come.
 
 **A migration drops, renames and retypes nothing, and makes no column required**, so that the version before still starts and writes: `upgrade-to-email.test.ts` fills a database as Release 10 does, upgrades it, compares every row, and writes to it again with the
-statements of Release 10. Going back is safe with no sending in progress only: Release 10 does not know that one is paused.
+statements of Release 10; `upgrade-to-support.test.ts` does it from the version with Support. Going back is safe with no sending in progress only: the versions before do not know that one is paused.
+The one exception, which `migrations.test.ts` allows, is an index that is not unique and is created again in the same file, as two of `0002` are: nothing asks for it by name, and nothing is refused without it.
 
-**The migrator runs under a lock.** It reads what is applied before it begins, so two that started at once both applied `0001`, and one of them stopped with `already exists`. Nothing was pending after the upgrade of 37.20, which has its own lock, and so nobody saw it.
-The lock belongs to a transaction beside the migration's and not to a session, which a pooler may share.
-
-**A value added to an enum is not used in the same migration.** Every pending file is applied in one transaction, where PostgreSQL refuses it. The kinds of `inlet_delivery_kind` are therefore in no default, check or index; the states of a sending are, their type being new.
+**A value added to an enum is not used in the same start.** Every pending file is applied in one transaction, where PostgreSQL refuses it. The kinds of `inlet_delivery_kind` are therefore in no default, check or index; the states of a sending are, their type being new.
 
 What the tables leave to say:
 
@@ -8045,18 +8910,18 @@ What the tables leave to say:
 
 **The five new notification kinds are in the API and in MCP, and not yet on screen.** What a team chooses is kept, and nothing announces them before the reports and notices of this release are built; a switch that does nothing is not shown.
 
-### 38.2 The rules of sendings, shared and pure
+### 39.2 The rules of sendings, shared and pure
 
 `@inlet/shared/email` holds `sendings.ts`, `statistics.ts`, `schedule.ts` and `newsletter.ts`, read by the server, MCP and the interface.
 
 - **A plan is one of two forms**: `{steps, release, everyMinutes}`, or `{warmup: true, release, everyMinutes}`, whose waves are the domain's daily volumes, given to `planSteps`; after the last day the rest leaves at once. A step may have its own `release` (EM-612), read by `releaseOfWave`; `everyMinutes` is of the plan.
 - **`plan: null` is read by `planOf` alone**: at once, with the first tenth above 2,000 people unless `skipFirstTenth`, and a plan whose first step is everyone left is read the same. `holdoutPercent: 0` is no holdout.
-- **The test is a share of those not held out who can take part (38.4).** Every group is rounded to the nearest person and may be empty.
+- **The test is a share of those not held out who can take part (39.4).** Every group is rounded to the nearest person and may be empty.
 - **A patch is `sendingPatchSchema`**, the fields without their defaults, each replaced whole.
 - **A reserved word as a title becomes `embed-issue`**; a title without a Latin letter takes the caller's fallback.
 - What `segments.ts` called `instantOf` is now `instantOrDay`: `instantOf` reads a local time in a timezone.
 
-### 38.3 Content of two versions, link parameters, and the message as a page
+### 39.3 Content of two versions, link parameters, and the message as a page
 
 - **One content version holds both versions of a test**, under `a` and `b`. Only A must have the default language; what one version lacks is rendered from the other (`editionFor`), and pre-flight counts its readers. Whatever a sending adds enters the hash only when it is there, so what Release 10 froze keeps its ID, and `RENDERER_VERSION` stays 1: the same content gives the same bytes.
 - **Parameters are added while a link is compiled**, so that a tracked link leads to the address with them and nothing is changed at sending. The links of the brand in the footer are not the content's and are left alone.
@@ -8066,7 +8931,7 @@ What the tables leave to say:
 - **The page is the message itself, not in the shell**: its HTML is a whole document. The header `sandbox`, without `allow-same-origin`, `allow-scripts` or `allow-forms`, gives it an origin of its own, and only images load. A message without HTML is shown in the shell of the other pages. Its links are the author's and not the tracked ones, so no reader of the page counts as a click.
 - **A batch of tests in doubt during the upgrade is settled as one without a key.** The address of "view in browser" in a test changed, so rebuilt it has another hash (EM-224): its messages stay `unknown`, and nobody receives a test twice.
 
-### 38.4 Who a sending is for: counted, drawn once, staged
+### 39.4 Who a sending is for: counted, drawn once, staged
 
 - **`audienceSql` is the one condition**, read by the count and by the draw. What it names that is gone, or is another database's, refuses with its place in the draft (`audience.exclude.lists.1`). Lists are named by ID only: a key would lead to another list once the first is deleted (EM-037). A service campaign with a list is refused, since a list that did nothing would be read as one that narrows.
 - **A list is its `subscribed` contacts**, included or excluded. Tags to include are "one of these". Of a service campaign, only those whose every subscription is `pending` are left out.
@@ -8081,12 +8946,12 @@ What the tables leave to say:
 
 On the development machine at a load of 5, 100,000 recipients beside 204,000 contacts are counted in 0.1 s, drawn in 2.5 s and staged in 13.8 s. Two thirds of it is PostgreSQL, which keeps the indexes of `email_messages`. At a load of 20, from other work, staging took 22 s once and 38 s once: the budget of 30 s is that of a machine that is free.
 
-### 38.5 Campaigns, and the life of a sending
+### 39.5 Campaigns, and the life of a sending
 
 - **`moveSending` is the only writer of `state`**: one `update` conditional on the states it leaves, which throws at a move EM-217 does not have. Whatever a hold or a pause left behind goes with it. Nothing else changes a state, so neither an event nor a report undoes a pause (EM-229).
 - **An act has two halves.** Pre-flight and the count, which may take seconds, hold nothing. Then the email database is held (`no key update`, which the queue's `key share` does not wait for) against another act, a change of key sending and the deletion of a list, and the sending has to be the one that was checked: another revision or version is `stale_revision`.
 - **Three things may be found at its time**: a check fails, the audience grew, or somebody changed it meanwhile. The last looks again. The number confirmed is compared with *who was drawn* too, whoever pressed Send, since a server that was down draws hours later. Nobody left to receive it is a failed check, `audience`.
-- **`held_details`** has what was found, beside the reason: the checks that failed, or both numbers. **`paused_until`** ends a person's pause and never the guard's. Both are new columns of `0001`. The index of the sendings that are not over, which the queue and the runner read each second, takes the place of those by time and by next wave: they are few.
+- **`held_details`** has what was found, beside the reason: the checks that failed, or both numbers. **`paused_until`** ends a person's pause and never the guard's. Both are new columns of `0003`. The index of the sendings that are not over, which the queue and the runner read each second, takes the place of those by time and by next wave: they are few.
 - **The runner keeps nothing in memory.** Each step reads the sending, does one thing on a condition and may be done again: start, draw, stage, release, queue 500 messages, end. The tests kill it at every transaction, before and after the commit.
 - **A stopped sending is over when its last message is canceled**, `finished_at` until then being null. A message under way when the stop came may be sent back to the queue by the provider, and is canceled there.
 - **A sending waits for its batches in doubt that will go again under their key**, since a repeat is an attempt left (EM-217, EM-224). It would otherwise end `stopped` within a second of a lost answer, and the repeat, which would tell, be refused.
@@ -8103,7 +8968,7 @@ On the development machine at a load of 5, 100,000 recipients beside 204,000 con
 
 *Rejected*: drawing in the request that sends, which would hold it for seconds with a large audience and would still need the runner after a crash; a `sending` state that means "about to be drawn", since `audience_size` says it; canceling the messages of a stop in its own transaction, a hundred thousand rows held at once.
 
-### 38.6 Waves, the guard on a sending, follow-ups and retries
+### 39.6 Waves, the guard on a sending, follow-ups and retries
 
 - **Wave n takes step n of the plan as it is when it leaves**, whatever sizes people chose before, and everyone left after the last step. So an edit applies to the next wave, and nothing has to be recomputed but `next_wave_at`.
 - **The first wave obeys its step too**: by hand, nothing leaves until a person releases it. Leaving at once would be the one mistake that cannot be undone. Everybody "by hand" above 2,000 people is a first tenth and the rest, both by hand.
@@ -8124,7 +8989,7 @@ On the development machine at a load of 5, 100,000 recipients beside 204,000 con
 
 *Rejected*: holding a plan at once when the first bounce comes, which EM-260's minimums exist to avoid; a table of the people of a follow-up, written when it is created, which would be stale at the send; refusing a release while the last wave still leaves, since one message put off by a server would hold a person for a day.
 
-### 38.7 Tests of two versions
+### 39.7 Tests of two versions
 
 - **The winner is a column of the sending, and a message gets it as its wave leaves** (`queueWave`), in the batch that puts it in the queue. A choice writes one row whatever the audience, so no crash finds it half done, and no wave has to wait until everybody has their version. *Rejected*: writing the version of each message at the choice, a hundred thousand rows with their counters while a person waits, or in batches with a state of their own between the choice and the next wave.
 - **`nextWave` says that it `waits`**, and everything that releases asks it: the runner, a person, the page. While somebody after the test has no version (`variant is null`), nobody after the test leaves, those of another language included, so that the plan goes on from one place. Asked each time and not kept: a test of everybody who can take part, or one whose others were all deleted, waits for nothing.
@@ -8139,10 +9004,10 @@ On the development machine at a load of 5, 100,000 recipients beside 204,000 con
 - **A follow-up sends the version that won, and A when none was chosen**: A is the campaign as written. With the languages that only the other version has, whose readers receive that one in the test too. A winner that differs by its sender name needs a place for it: a draft has `senderName`, which anyone may write.
 - **The time between two waves counts from the last message of the first to leave**, not from its hand-over alone: a wave asleep is handed over in the evening, and by morning the interval would be past, the next one leaving as soon as a few were heard of. By the attempt and not by `accepted_at`, which a late event may write. Failed messages sent again move it too. `next_wave_at` is a first look, moved when it comes and somebody left later. Where it is null, the runner asks the hand-over: what the next wave waited for may end without an act, as when everybody who waited for the winner is deleted, and nobody would write it.
 
-### 38.8 The frequency cap and quiet hours
+### 39.8 The frequency cap and quiet hours
 
 - **The people are held first, then counted.** `overCap` takes the contacts of a claim `for no key update`, in the order of their IDs and before the sending, the connection and the messages, and counts in a statement of its own. The second of two sendings waits, and finds what the first recorded. Two messages of one person in one claim are not attempted together: the other goes back to the queue, since the first may yet be put off by the night, a warm-up or a quota.
-- **A message counts at its last attempt**, which is the one that was taken: the first may have been put off by a server, and the sending paused for ten days since. One that a restored backup left `unknown` before any attempt counts from then (`state_at`), and the index is by the first of the two that there is (`0001` was made again, no server having it). It counts in every state that may have left: `sending` with a batch, `accepted`, `delivered`, `bounced`, `unknown`, and whatever has `repeated_at`, sent again after nobody knew. One that was put off and then canceled or skipped does not. Nor does one through the test connection, where nobody received anything (EM-202).
+- **A message counts at its last attempt**, which is the one that was taken: the first may have been put off by a server, and the sending paused for ten days since. One that a restored backup left `unknown` before any attempt counts from then (`state_at`), and the index is by the first of the two that there is (`0003` was made again, no server having it). It counts in every state that may have left: `sending` with a batch, `accepted`, `delivered`, `bounced`, `unknown`, and whatever has `repeated_at`, sent again after nobody knew. One that was put off and then canceled or skipped does not. Nor does one through the test connection, where nobody received anything (EM-202).
 - **The window is a number of days to the second**, not of calendar days, which would let two messages through around midnight.
 - **Whoever is over the cap is drawn**, and skipped at the attempt, so that a cap that frees them before their turn lets them receive it. Three numbers follow. *Confirmed*: who the cap leaves. *Compared at the draw*: those drawn whom the cap leaves at that moment, so like with like. *The most that can be sent to*: the number confirmed and its tolerance (EM-151). Of those over the cap at the draw, as many as this leaves room for, by their places, may still be freed; the others are marked `email_audience.capped`, and are skipped whatever the cap says by then, for a follow-up. So a sending is held only when the audience did grow, a confirmation settles it, and it never reaches more people than was agreed. *Rejected*: comparing everybody drawn, which holds each time more than ten people are over the cap, and again after each confirmation; holding at each wave when the cap has freed too many, which asks a person about something that a mark settles; not drawing them.
 - **The holdout is drawn apart among those over the cap and the others**, in the same share, so that the number confirmed is exact and not an estimate.
@@ -8159,7 +9024,7 @@ On the development machine at a load of 5, 100,000 recipients beside 204,000 con
 
 **`email-schema.test.ts` failed now and then because PostgreSQL plans by its last look at a table.** Those figures outlive the rows, and a vacuum that passed between two tests changed them, or removed the pages that made another plan dear. On nothing two plans cost the same. Each question is now asked in a transaction that truncates every table and forgets their statistics, which also keeps a vacuum out, and is undone.
 
-### 38.9 Custom events, goals and holdouts
+### 39.9 Custom events, goals and holdouts
 
 - **The two readings are two columns, each with a start of its own.** `email_messages.goal_reached_at` counts from the acceptance and answers "after"; `email_audience.goal_reached_at` from the release of the wave, held out or not, and answers "because of". A message that waited a night starts later than its wave, so one may hold and the other not.
 - **An event counts by its own time, and the earliest one wins**, whatever the order they are told in: one reported late moves the time back. The very moment of the start is not after it; the end of the window is within it.
@@ -8181,7 +9046,7 @@ On the development machine at a load of 5, 100,000 recipients beside 204,000 con
 - **`not_performed` with `times`** holds for those who did it fewer times, none included.
 - **Nothing is said when a goal names an event never reported**: it is often set before the backend sends the first one.
 
-### 38.10 The linked analytics database, and goals on product events
+### 39.10 The linked analytics database, and goals on product events
 
 - **An event is marked as it is written**, `false` while the database is linked, so linking copies from then on. EM-108 copies what PostgreSQL still holds when the *event store* is enabled; EM-106 says nothing of a new link, and a funnel that begins in the past would lack whoever's events had expired.
 - **The copy goes through the ingest, five hundred events at a time, and marks what it answered.** The event keeps its ID, and its time is the email event's, so a repetition is a duplicate. `event_name_rate` alone is not for good: that email database is tried again five minutes later, and the others go on. Refusals are counted by code in a table (`email_analytics_refusals`),
@@ -8204,10 +9069,10 @@ On the development machine at a load of 5, 100,000 recipients beside 204,000 con
 - **A link is the one a sending began with if it is older than the sending.** Taken away and made again it is another, since nobody knows what was missed, and the goal ends with the figures it has.
 
 
-### 38.11 Newsletters and their issues
+### 39.11 Newsletters and their issues
 
 - **An issue holds nothing its newsletter gives it.** Its draft names no list, sender or brand; `withNewsletter` adds those of now wherever it is shown, checked, counted or frozen, and the version keeps them, with three choices beside them: the default language, the cap and the quiet hours. So a change of the newsletter reaches every draft at once, and nothing that is
-  scheduled or under way, which says `updateAvailable`. The cap and the night were read from the newsletter at the draw and at each attempt (38.8), and would have changed what was already on its way. *Rejected*: copying the sender and the brand into each draft, which are then wrong in all of them after a change; an issue with a sender or a brand of its own, which neither EM-470 nor EM-474 gives it.
+  scheduled or under way, which says `updateAvailable`. The cap and the night were read from the newsletter at the draw and at each attempt (39.8), and would have changed what was already on its way. *Rejected*: copying the sender and the brand into each draft, which are then wrong in all of them after a change; an issue with a sender or a brand of its own, which neither EM-470 nor EM-474 gives it.
 - **What an issue takes is compared again as it is frozen.** It is no part of the issue's revision, so an act that counted under one newsletter and would freeze another is refused.
 - **The names of the list are kept in the version**, in every language, for a campaign as for an issue: the footer and `{{list_name}}` show them. They were read as each batch was staged, so a rename reached what was scheduled, and one sending could leave under two names. `updateAvailable` says that there is another.
 - **A key switches a newsletter's cap and quiet hours on, and never off**, as it does those of the email database. A Creator does both, since EM-474 gives the choice to the newsletter.
@@ -8224,7 +9089,7 @@ On the development machine at a load of 5, 100,000 recipients beside 204,000 con
 - **A language to choose is not asked for when a newsletter is created.** EM-460 names what is on and what is off, and not this one; with one language there is nothing to choose.
 - **A newsletter has no "same save sent again".** Its row does not say who saved last, and its settings are not saved as one types.
 
-### 38.12 Welcome messages, and what a key may cause
+### 39.12 Welcome messages, and what a key may cause
 
 - **That somebody was welcomed is a table of its own, `email_welcomed`**, a contact and a list. The subscription goes when a team takes somebody off, the message with retention. It goes with the contact, so one deleted and added again is another person. It is written with the message, held or not, and not for one that was refused as it was made. *Rejected*: the
   consent records, which outlive both and say who had been subscribed before, but not whether they had a welcome: whoever left before it was switched on, and comes back, never had one; `email_recipients`, whose rows say that something was received.
@@ -8250,7 +9115,7 @@ On the development machine at a load of 5, 100,000 recipients beside 204,000 con
 - **Welcome messages that a key asked for and that still wait to leave go back to `pending`**, a move EM-220 did not have. A key with key sending on may welcome ten thousand people in the evening, whom the night holds until eight: an Admin who switches it off at eleven means those first. Which of them it caused one at a time is not recorded, so those wait as well. An import of a key that is still running holds what it would send from then on.
 - **A write to many contacts asks for `sendWelcome` with a number of its own**, of people, the lists that each list brings included. It goes with a stated consent; those who are asked to confirm are welcomed once they have, and would be counted twice otherwise.
 
-### 38.13 The subscribe page
+### 39.13 The subscribe page
 
 - **A private list has no subscribe page.** The page, the embed and the form answer the 404 of a newsletter that does not exist, as they do when the page is switched off. EM-030 has private lists joined by the team or a key alone.
 - **The answer leaves on a beat of 400 ms.** The work is done first, and takes 1 to 60 ms: a suppressed address writes nothing, a new one a contact and a message. The answer then waits for the next whole beat. *Rejected*: answering first and working afterwards, which loses a subscription when the server stops.
@@ -8263,14 +9128,14 @@ On the development machine at a load of 5, 100,000 recipients beside 204,000 con
   which bundles two consents, the second perhaps a stranger's tick; writing it with the form, by which anybody could agree for anybody.
 - **A first name that holds a web address is left out, without a word**: a form that writes to any address would carry advertisements in the greeting.
 - **A box ticked beside words that were changed since is not counted.** The form carries a fingerprint of the words shown, not the words. A plain form of another site has none, so it cannot carry the box: Inlet does not know what stood beside it, and keeps no wording for its subscriptions either. The confirmation then has the wording of its own page.
-- **"You are already subscribed" is a kind of message, `already_subscribed`**, of the service stream, under the ID of the list. As `transactional` it would have been a template without a name in the reports and could have been sent again by hand; as `confirmation` it would have counted toward EM-035. The value was added to `0001`, which is on no server yet.
+- **"You are already subscribed" is a kind of message, `already_subscribed`**, of the service stream, under the ID of the list. As `transactional` it would have been a template without a name in the reports and could have been sent again by hand; as `confirmation` it would have counted toward EM-035. The value was added to `0003`, which is on no server yet.
 - **A former address takes the form as it is**, and redirects a page with `302`. A redirect of the form would depend on each browser to send it again, and a permanent one would outlive the day another newsletter takes the address.
 - **Limited by address behind a named proxy, else by newsletter**, before anything is read, at the ceiling of the platform, 1,000 a minute. Without a name, everybody comes from the proxy, and a limit of ten would be ten for all.
 - **The number of readers is a minute old at most**, counted once for everybody who asks meanwhile, and is not shown at zero.
 - **The frame is as tall as its content is laid out**, not as `scrollHeight` says, which never shrinks below the frame: the answer is shorter than the form.
 - **The latest issues are titles without a link** until the reader is there (Task 14). In another language than the default one, the title is the subject of that edition, unless it holds a tag.
 
-### 38.14 Issues on the web, and figures that count no visitor
+### 39.14 Issues on the web, and figures that count no visitor
 
 - **Who may see an issue is asked in `issues.ts` alone**: anybody, by what is switched on and what is public; a member, any issue that was not deleted; the holder of a message, by its own link, whatever is switched off. The feed goes on with the reader off, since it holds whole issues, and then has no link to them.
 - **An article is the body compiled anew, without the layout and the footer.** With the brand of now (EM-453), and without asking whether an attribute or a list it names still exists: deleting one would else unpublish old issues. Its first headings are second ones, under the title of the page.
@@ -8281,15 +9146,15 @@ On the development machine at a load of 5, 100,000 recipients beside 204,000 con
 - **Cards and buttons lead to the subscribe page**, and do not hold a form: what the form asks, and the words a consent record keeps, stay in one place. The address says what led there, and the form carries it on.
 - **`public, no-cache` with an `ETag`.** Each visit asks again, so a correction or a withdrawal shows at once, and a view is counted without a script. *Rejected*: some minutes in a cache, during which a private issue is still read.
 - **One canonical address for each edition**: the slug the newsletter has now, on the link domain in use, whichever address or host was opened; the default language without a parameter. A change of either changes it everywhere at once, and the former slug redirects. **An item of the feed is `{issue ID}:{language}`**, which no such change touches.
-- **An issue needs no redirect of its own.** Its address cannot change once it was published or a wave was released (38.11), so no reader ever holds a former one. That of its newsletter redirects with everything under it, to what whoever asks may open, and is otherwise the same 404.
+- **An issue needs no redirect of its own.** Its address cannot change once it was published or a wave was released (39.11), so no reader ever holds a former one. That of its newsletter redirects with everything under it, to what whoever asks may open, and is otherwise the same 404.
 - **The sharing image is put together from parts**: coloured rectangles as SVG, the logo from the media library by its key, and the words by the text renderer of `sharp`, escaped. The plan had the words in the SVG, which breaks no line and does not know where one in Arabic begins. Nothing in it can name a file or an address. Two are drawn at once and twenty wait; 200 are kept, by the hash of what they show.
 - **A finished feed is kept**, by a fingerprint of its issues that PostgreSQL makes, with the newsletter, the brand and the addresses: 25 long issues take a second to make. The issues and the fingerprint are read as of one instant, or a feed could be kept as what it was before. Some 50 MB in all. *Rejected*: a limit for the whole newsletter, which the readers of a popular one would meet.
 - **Presses are taken from the page itself**: a request that a browser says comes from another site is answered and not counted.
 - **A referrer is `ref`, or the host alone**, never an address of a network, and at most 2,000 lines a day for a newsletter name one; the others are `other`. Without this, anybody could fill the table by inventing them.
-- **A conversion is noted where a subscription begins**, by the placement of its proof, once it is committed: at once, when it is confirmed, or at a later try. The issue goes with the confirmation (`email_confirmations.issue_id`, added to `0001`), and the referrer does not: it would be kept beside a person.
+- **A conversion is noted where a subscription begins**, by the placement of its proof, once it is committed: at once, when it is confirmed, or at a later try. The issue goes with the confirmation (`email_confirmations.issue_id`, added to `0003`), and the referrer does not: it would be kept beside a person.
 - **Figures are kept in memory for two seconds**, as clicks are: nothing of an address is in the time of an answer, and a crash loses those two seconds.
 
-### 38.15 What a sending did, and what a backup brings back
+### 39.15 What a sending did, and what a backup brings back
 
 - **Issues and campaigns are held as the hold begins**, in the transaction that holds the database, and not at its release. No worker runs before, and what somebody asks for since the restart is told from what the backup held. One that was held already is held again for this, or its former answer would let it go.
 - **What came with the backup is known by its time**: created before `hold_since`. For good, only a person sends such a message again or follows it up, whoever tried it since. *Rejected*: the reason of the message alone, which a new try replaces.
@@ -8308,7 +9173,7 @@ On the development machine at a load of 5, 100,000 recipients beside 204,000 con
 - **The export of a sending's people says `received` once the message is past its retention**, and nothing more, for that is all that is kept.
 - **An erasure takes a person out of the names, rules and goal values of sendings**, in the draft and in what was frozen, and leaves the content: what was sent is what was sent. It and retention now take their locks in the order of everybody else, contacts and sendings before messages; both had it the other way round and could stop a sending by a deadlock.
 
-### 38.16 Newsletters and campaigns for agents
+### 39.16 Newsletters and campaigns for agents
 
 - **A save never makes anything leave**, so an agent's client need not ask before each draft. The API takes another plan for a campaign under way in the same request as its name; over MCP that plan goes through `update_scheduled_email_sending`, which is destructive and demands the number still to receive it, and the end of a pause through `resume_email_sending`. *Rejected*: marking the saves destructive, which makes the warning worthless.
 - **Only the destructive tool switches a welcome message on** (`publish_email_list_message`, `switchOn`), as EM-150 counts it among the sendings to many. `save_email_list` switches it off.
@@ -8320,7 +9185,7 @@ On the development machine at a load of 5, 100,000 recipients beside 204,000 con
 - **No new name for what 8.3 does not name.** The link to the analytics database is in `get_email_database`, archiving in `save_email_campaign`, the correction of a page in `publish_newsletter_issue_on_web`, a test in `send_email_test`.
 - **What a person alone may do has no parameter**: whether a restored sending had left, a service campaign, an exemption from the cap. The tools that read say what it waits for.
 
-### 38.17 Campaigns on screen
+### 39.17 Campaigns on screen
 
 - **One dialog makes everything leave** (`send-dialog.tsx`): send, schedule, update, release, confirm, resume, choose a version, send the failed ones again. The server counts as it opens, and the count is never read again by itself: a number that moved under the pointer would be confirmed unread. Another number at the press sends nothing, says both, takes the keyboard away from the button and lets it rest for a second.
 - **An act without a pre-flight is asked for without a number**, which the API refuses with the right one: a release of a chosen size, failures sent again. *Rejected*: computing the number in the browser, which does not know who was deleted since.
@@ -8340,9 +9205,9 @@ On the development machine at a load of 5, 100,000 recipients beside 204,000 con
 - **Half the figures of a test are hidden when nobody is tracked one by one**: "0 of 0 clicked" reads as a version that nobody clicked.
 - **No chart.** The waves are one line as wide as the audience, with a table under it that has every number.
 
-### 38.18 Newsletters on screen
+### 39.18 Newsletters on screen
 
-- **An issue is written, sent and watched by the pages of a campaign.** `CampaignPage`, its editor, its control room and the send dialog take either: the ID says which, `nounOf` what a person calls it, and `own` in `lib/email-sendings.ts` where it is read and saved. What its newsletter gives is left out of a save. *Rejected*: a second editor, where every protection of 38.17 would have been written again.
+- **An issue is written, sent and watched by the pages of a campaign.** `CampaignPage`, its editor, its control room and the send dialog take either: the ID says which, `nounOf` what a person calls it, and `own` in `lib/email-sendings.ts` where it is read and saved. What its newsletter gives is left out of a save. *Rejected*: a second editor, where every protection of 39.17 would have been written again.
 - **The clocks are not a prop.** The dialog reads the timezone in the issue. One scheduled before its newsletter changed timezone opens at the same instant, read by the new clocks, the only ones a move takes.
 - **An issue is counted by its pre-flight**, of what is saved: `/audience` is of campaigns alone, and the number would be the same.
 - **`POST /newsletters/{id}/preview` answers HTML inside JSON**, made by the code that serves the pages, for a frame without a script and with an origin of its own. A page that could be opened with words not saved yet would be one that somebody sends to a reader. It shows a page that is off, and the settings say that it is. *Rejected*: letting the public pages be framed by a signed-in member, whose session would then be beside what a team wrote.
@@ -8359,11 +9224,11 @@ On the development machine at a load of 5, 100,000 recipients beside 204,000 con
 - **The calendar is a table by week from 1280 pixels, and below that a list of the days that hold something**: a seventh of anything narrower cuts names. It names those of one list on one day, and says that it compares lists. Times are those of the email database, with the reader's own where they differ.
 - **The figures of a newsletter have one chart**, gained above zero and lost below, on one scale, by day, and by seven days over a year. The way from a view to a subscription is a table: a funnel drawn across pages, cards and forms of other sites would compare what nobody counted. What does not apply is a dash, what nobody counts says so, and neither is a zero.
 
-### 38.19 Limits, what waits, the link and the restore on screen
+### 39.19 Limits, what waits, the link and the restore on screen
 
 - **`waits` is a list**, one line for each reason: quiet hours, warm-up, quota. Sleepers are counted apart, since they leave at their own morning whatever the quota does. It is also said while the next wave is on hold, because what was released goes on. The end of a wait for a warm-up is the day that the page of the plan gives for this sending, by the same count, which takes 40 ms with 100,000 messages in the queue and is made only while the day is full. *Rejected*: a count for one sending alone, which took 36. It is null when receipts take the whole of each day.
 - **`/held` answers all that its page says**: `listId` narrows it, `sendings` names the issues and campaigns held since key sending was turned off, `wouldHold` what turning it off would hold now. *Rejected*: a route for each, whose numbers would be of different moments.
-- **The number of people is asked of the server as the dialog opens**, by a release or a drop without a number, which it refuses with the right one, as in 38.17. Dropping counts everybody; sending leaves out who left.
+- **The number of people is asked of the server as the dialog opens**, by a release or a drop without a number, which it refuses with the right one, as in 39.17. Dropping counts everybody; sending leaves out who left.
 - **What waits is a list of ten and not a table**: in the second column of the settings and on a phone, a table scrolled sideways.
 - **The switch of key sending asks both ways.** Off names what it holds; on says that it lets go nothing of what waits.
 - **The link to an analytics database is in Settings, General**, beside what the email database is. `openGoals` names the goals that a change ends.

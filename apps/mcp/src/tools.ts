@@ -6,6 +6,7 @@ import {
   COLOR_SCHEMES,
   NOTIFICATION_LIMITS,
   EMAIL_NOTIFICATION_KINDS,
+  SUPPORT_NOTIFICATION_KINDS,
   SLACK_CONTENT_LEVELS,
   CORNER_RADII,
   EMBEDDING_MODES,
@@ -28,6 +29,7 @@ import { registerConfigTools } from './config-tools.js';
 import { registerConfigDraftTools } from './config-draft-tools.js';
 import { registerConfigPublishTools } from './config-publish-tools.js';
 import { registerEmailTools } from './email-tools.js';
+import { CONVERSATIONS_ADDED, registerSupportTools, withConversations } from './support-tools.js';
 
 /**
  * The MCP tool surface (FR-120 to FR-125).
@@ -52,7 +54,7 @@ import { registerEmailTools } from './email-tools.js';
 const projectId = z.string().describe('The project identifier, like prj_5waxfxyby3st.');
 const databaseId = z
   .string()
-  .describe('The database identifier: a feedback database like fdb_n8b3mj3axdfh, or, for members, invitations, Slack settings and deletion impact, a crash database like cdb_9rdayr4rstbv, an analytics database like adb_4kq2m8vx7ncd, a config database like cfg_7hq3m2vx8ncd or an email database like eml_3vq8n2mx7kcd.');
+  .describe('The database identifier: a feedback database like fdb_n8b3mj3axdfh, or, for members, invitations, Slack settings and deletion impact, a crash database like cdb_9rdayr4rstbv, an analytics database like adb_4kq2m8vx7ncd, a config database like cfg_7hq3m2vx8ncd, an email database like eml_3vq8n2mx7kcd or a support database like sup_4kq2m8vx7ncd.');
 const submissionId = z.string().describe('The submission identifier, like sub_bzq1whs3129d.');
 const userId = z.string().describe('The account identifier, like usr_bz33m9801wz9.');
 const roleArg = z.enum(ROLES).describe('admin, creator or viewer.');
@@ -113,6 +115,7 @@ function databasePath(id: string): string {
   if (id.startsWith('adb_')) return `/v1/analytics-databases/${id}`;
   if (id.startsWith('cfg_')) return `/v1/config-databases/${id}`;
   if (id.startsWith('eml_')) return `/v1/email-databases/${id}`;
+  if (id.startsWith('sup_')) return `/v1/support-databases/${id}`;
   return `/v1/feedback-databases/${id}`;
 }
 
@@ -128,6 +131,7 @@ export function registerTools(server: McpServer, client: InletClient): void {
   registerConfigDraftTools(server, client);
   registerConfigPublishTools(server, client);
   registerEmailTools(server, client);
+  registerSupportTools(server, client);
 
   // --- Reading ------------------------------------------------------------
 
@@ -265,16 +269,15 @@ export function registerTools(server: McpServer, client: InletClient): void {
     {
       title: 'Read one submission',
       description:
-        'Includes the definition of the form version it was answered against, so answers can be read with the labels the respondent actually saw (FR-065), and the stable authenticated URL of each screenshot. Also the SDK identity the submission carried (FR-062, FR-204): `userId`, `installationId` and `sessionId`, null when absent; pass the installation ID or user ID to get_analytics_profile to see that respondent’s usage.',
+        `Includes the definition of the form version it was answered against, so answers can be read with the labels the respondent actually saw (FR-065), and the stable authenticated URL of each screenshot. Also the SDK identity the submission carried (FR-062, FR-204): \`userId\`, \`installationId\` and \`sessionId\`, null when absent; pass the installation ID or user ID to get_analytics_profile to see that respondent’s usage. ${CONVERSATIONS_ADDED}`,
       inputSchema: { databaseId, submissionId },
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
     async ({ databaseId: id, submissionId: submission }) =>
-      guard(async () =>
-        json(
-          await client.request('GET', `/v1/feedback-databases/${id}/submissions/${submission}`),
-        ),
-      ),
+      guard(async () => {
+        const found = await client.request<{ userId?: string | null; installationId?: string | null; sessionId?: string | null }>('GET', `/v1/feedback-databases/${id}/submissions/${submission}`);
+        return withConversations(client, found, { userIds: [found.userId], installationIds: [found.installationId], sessionIds: [found.sessionId] }, json);
+      }),
   );
 
   server.registerTool(
@@ -340,7 +343,7 @@ export function registerTools(server: McpServer, client: InletClient): void {
     {
       title: 'Check what deleting a database would destroy',
       description:
-        'In the type’s own units: responses and screenshots for a feedback database, groups and reports for a crash database, events, installations, user IDs, funnels and cohorts for an analytics database (null counts mean its event store is unreachable, which does not block deletion), versions and the parameters of the draft and of the active version for a config database, with the history export to offer first, contacts, subscribed contacts and messages for an email database, with the sendings in progress that would refuse its deletion, the day until which its unsubscribe links are still required, and what stays at the mail provider. Read this before any delete tool.',
+        'In the type’s own units: responses and screenshots for a feedback database, groups and reports for a crash database, events, installations, user IDs, funnels and cohorts for an analytics database (null counts mean its event store is unreachable, which does not block deletion), versions and the parameters of the draft and of the active version for a config database, with the history export to offer first, contacts, subscribed contacts and messages for an email database, with the sendings in progress that would refuse its deletion, the day until which its unsubscribe links are still required, and what stays at the mail provider, conversations, those that wait for the team and images for a support database. Read this before any delete tool.',
       inputSchema: { databaseId },
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
@@ -412,7 +415,7 @@ export function registerTools(server: McpServer, client: InletClient): void {
       title: 'Change someone’s role',
       description: [
         'With projectId, changes their project role. Downgrading the last Admin is refused (FR-014).',
-        'With databaseId, assigns a role on that database only (feedback, crash, analytics, config or email), overriding their project role (FR-071). Refused for a project Admin, whose access cannot be narrowed (FR-071A).',
+        'With databaseId, assigns a role on that database only (feedback, crash, analytics, config, email or support), overriding their project role (FR-071). Refused for a project Admin, whose access cannot be narrowed (FR-071A).',
       ].join('\n'),
       inputSchema: {
         userId,
@@ -914,7 +917,7 @@ export function registerTools(server: McpServer, client: InletClient): void {
           .enum(SLACK_CONTENT_LEVELS)
           .optional()
           .describe(
-            'How much of a response the message carries. "link_only" sends no answer content at all. "answers" sends the answers but withholds any collected email address. "answers_with_email" sends the address too. Slack keeps its own copy of whatever is sent, and deleting a response in Inlet does not remove a message already delivered, so raising this level is a decision to make with the operator rather than for them.',
+            'How much of a response the message carries. "link_only" sends no answer content at all. "answers" sends the answers but withholds any collected email address. "answers_with_email" sends the address too. Slack keeps its own copy of whatever is sent, and deleting a response in Inlet does not remove a message already delivered, so raising this level is a decision to make with the operator rather than for them. For a support database, "link_only", its default, says that somebody wrote and not who or what; "answers" adds the first 300 characters of what they wrote; "answers_with_email" is refused.',
           ),
         messageTitle: z
           .string()
@@ -935,6 +938,10 @@ export function registerTools(server: McpServer, client: InletClient): void {
           .partialRecord(z.enum(EMAIL_NOTIFICATION_KINDS), z.boolean())
           .optional()
           .describe('For an email database only: which conditions it announces, each when it begins and when it ends. Those left out stay as they are.'),
+        supportKinds: z
+          .partialRecord(z.enum(SUPPORT_NOTIFICATION_KINDS), z.boolean())
+          .optional()
+          .describe('For a support database only, in the same way.'),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     },

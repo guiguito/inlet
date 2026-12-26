@@ -26,8 +26,8 @@ export default async function setup(): Promise<void> {
   const existing = await admin.query('select 1 from pg_database where datname = $1', [
     TEST_DATABASE,
   ]);
-  // A migration that no server has yet may still be generated again (DECISIONS 38.1), and another branch has others:
-  // a database that has not exactly these is dropped rather than migrated.
+  // A migration not yet deployed is deleted and generated again (DECISIONS 38.1), so a database that
+  // recorded other files is dropped rather than migrated.
   if (existing.rowCount === 0 || !(await hasCurrentMigrations())) {
     await admin.query(`drop database if exists ${TEST_DATABASE} with (force)`);
     await admin.query(`create database ${TEST_DATABASE}`);
@@ -59,15 +59,14 @@ export default async function setup(): Promise<void> {
   await eventStore.close();
 }
 
-/** Whether the test database has the migrations of this working tree and no other, by what the migrator compares and by their text. */
+/** Whether the test database was created from the migrations of this working tree, by what the migrator compares and by their text. */
 async function hasCurrentMigrations(): Promise<boolean> {
-  const migrations = readMigrationFiles({ migrationsFolder: fileURLToPath(new URL('../../drizzle', import.meta.url)) });
+  const files = readMigrationFiles({ migrationsFolder: fileURLToPath(new URL('../../drizzle', import.meta.url)) });
   const client = new Client({ connectionString: TEST_ENV.INLET_DATABASE_URL });
   await client.connect();
   try {
-    const applied = await client.query<{ hash: string; created_at: string }>('select hash, created_at from drizzle.inlet_migrations order by id');
-    const told = (all: { hash: string; at: number }[]) => all.map(({ hash, at }) => `${hash} ${at}`).join();
-    return told(applied.rows.map((row) => ({ hash: row.hash, at: Number(row.created_at) }))) === told(migrations.map((one) => ({ hash: one.hash, at: one.folderMillis })));
+    const applied = await client.query<{ hash: string; created_at: string }>('select hash, created_at from drizzle.inlet_migrations order by created_at');
+    return applied.rows.length === files.length && files.every((file, at) => applied.rows[at]!.hash === file.hash && Number(applied.rows[at]!.created_at) === file.folderMillis);
   } catch {
     return false;
   } finally {

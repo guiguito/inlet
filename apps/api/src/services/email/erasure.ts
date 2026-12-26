@@ -94,7 +94,7 @@ function addressPattern(keys: readonly string[], inFilename = false): string {
 }
 
 /** Whether a column names one of them. Their letters are looked for first: over a hundred thousand notes the pattern alone takes seconds, seventy times as long. */
-const namesSql = (text: SQL, keys: readonly string[], inFilename = false): SQL =>
+export const namesSql = (text: SQL, keys: readonly string[], inFilename = false): SQL =>
   sql`case when lower(${text}) like any(${texts(keys.flatMap(formsOf).map((form) => `%${form.toLowerCase().replace(/[\\%_]/g, '\\$&')}%`))}) then ${text} ~* ${addressPattern(keys, inFilename)} else false end`;
 
 // --- Imported files -------------------------------------------------------------------
@@ -143,7 +143,7 @@ async function fileNames(ctx: AppContext, database: EmailDatabaseRow, person: Pe
 
 // --- Preview ------------------------------------------------------------------------------
 
-export async function previewEmailErasure(ctx: AppContext, database: EmailDatabaseRow, subject: EmailErasureSubject): Promise<{ counts: EmailErasureCounts; userIds: string[]; note: string | null }> {
+export async function previewEmailErasure(ctx: AppContext, database: EmailDatabaseRow, subject: EmailErasureSubject): Promise<{ counts: EmailErasureCounts; userIds: string[]; /** Of the contacts that go, by their keys. */ addresses: string[]; note: string | null }> {
   const person = await findPerson(ctx.db, database, subject);
   const { rows } = await ctx.db.execute<Omit<EmailErasureCounts, 'contacts' | 'importFiles'>>(sql`select
     (select count(*) from email_messages where ${messagesOf(database.id, person)})::int as messages,
@@ -154,6 +154,7 @@ export async function previewEmailErasure(ctx: AppContext, database: EmailDataba
   return {
     counts: { contacts: person.contacts.length, ...rows[0]!, importFiles: (await filesNaming(ctx, database, person, await filesOf(ctx.db, database.id))).length },
     userIds: person.contacts.flatMap(({ userId }) => userId ?? []),
+    addresses: person.contacts.map(({ addressNormalized }) => addressNormalized),
     note: moved ? `This address belonged to ${person.contacts.length === 1 ? 'a contact who has' : `${person.contacts.length} contacts who have`} another one now. The erasure takes ${person.contacts.length === 1 ? 'that contact' : 'them'} too.` : null,
   };
 }

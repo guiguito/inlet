@@ -42,7 +42,7 @@ test('from the project’s settings: an address, its email database, then its us
   const preview = panel.getByTestId('erase-preview');
   await expect(preview.getByRole('row', { name: /Harbour mail/ })).toContainText('1 contact, 1 message');
   await expect(preview.getByRole('row', { name: /Harbour crashes/ })).toHaveCount(0);
-  await expect(preview).toContainText('in email databases only');
+  await expect(preview).toContainText('in email and support databases only');
   await expect(preview).toContainText('mail provider');
   const act = preview.getByRole('button', { name: 'Erase in 1 database' });
   await preview.getByLabel('Erase in Harbour mail').check();

@@ -321,6 +321,29 @@ export const OPERATOR_LIMITS = {
   /** Past these, clicks and opens are counted together and not stored one by one; nothing is refused. */
   emailTrackedPerMessageMinute: { env: 'INLET_LIMIT_EMAIL_EVENTS_PER_MESSAGE_PER_MINUTE', default: 60, min: 1, max: 100_000 },
   emailTrackedPerLinkMinute: { env: 'INLET_LIMIT_EMAIL_EVENTS_PER_LINK_PER_MINUTE', default: 6_000, min: 60, max: 10_000_000 },
+
+  // --- Customer Support ---
+  /** SU-005: what one support database holds; entries are per conversation. */
+  supportConversationsMax: { env: 'INLET_SUPPORT_CONVERSATIONS_MAX', default: 1_000_000, min: 1_000, max: 10_000_000 },
+  supportEntriesMax: { env: 'INLET_SUPPORT_ENTRIES_MAX', default: 2_000, min: 100, max: 20_000 },
+  supportTagsMax: { env: 'INLET_SUPPORT_TAGS_MAX', default: 200, min: 10, max: 2_000 },
+  supportSavedRepliesMax: { env: 'INLET_SUPPORT_SAVED_REPLIES_MAX', default: 500, min: 10, max: 5_000 },
+  supportBlocksMax: { env: 'INLET_SUPPORT_BLOCKS_MAX', default: 1_000, min: 10, max: 100_000 },
+  /** SU-041: the client routes, per person (a device or a verified user ID). */
+  supportOpensPerHour: { env: 'INLET_LIMIT_SUPPORT_OPENS_PER_HOUR', default: 5, min: 1, max: 1_000 },
+  supportMessagesPerFiveMinutes: { env: 'INLET_LIMIT_SUPPORT_MESSAGES_PER_5M', default: 30, min: 1, max: 10_000 },
+  supportUploadsPerHour: { env: 'INLET_LIMIT_SUPPORT_UPLOADS_PER_HOUR', default: 20, min: 1, max: 10_000 },
+  /** At least what one conversation shown asks: every five seconds. */
+  supportReadsPerMinute: { env: 'INLET_LIMIT_SUPPORT_READS_PER_MINUTE', default: 60, min: 12, max: 6_000 },
+  supportPerAddressPerMinute: { env: 'INLET_LIMIT_SUPPORT_PER_ADDRESS_PER_MINUTE', default: 600, min: 60, max: 1_000_000 },
+  /** SU-041: what comes without a user token, everybody together. Beyond them a conversation is held, never refused; an image is refused. */
+  supportAnonymousOpensPerHour: { env: 'INLET_LIMIT_SUPPORT_ANONYMOUS_OPENS_PER_HOUR', default: 100, min: 1, max: 100_000 },
+  supportAnonymousOpensPerAddressPerHour: { env: 'INLET_LIMIT_SUPPORT_ANONYMOUS_OPENS_PER_ADDRESS_PER_HOUR', default: 10, min: 1, max: 10_000 },
+  supportAnonymousImagesPerHour: { env: 'INLET_LIMIT_SUPPORT_ANONYMOUS_IMAGES_PER_HOUR', default: 300, min: 1, max: 100_000 },
+  supportHeldMax: { env: 'INLET_LIMIT_SUPPORT_HELD', default: 10_000, min: 100, max: 1_000_000 },
+  /** SU-140. */
+  supportRetentionMonthsMin: { env: 'INLET_SUPPORT_RETENTION_MONTHS_MIN', default: 1, min: 1, max: 120 },
+  supportRetentionMonthsMax: { env: 'INLET_SUPPORT_RETENTION_MONTHS_MAX', default: 120, min: 1, max: 600 },
 } as const;
 
 /** The days in a number of average months: 1 is 30, 13 are 395. How EM-140's months and days compare. */
@@ -377,6 +400,9 @@ export function parseOperatorLimits(source: NodeJS.ProcessEnv): OperatorLimits {
     ['INLET_EMAIL_AUTOMATIC_PER_DAY', out.emailAutomaticPerDayDefault, out.emailAutomaticPerDayMax],
   ] as const) {
     if (problems.length === 0 && def > max) problems.push(`  ${prefix}_*: DEFAULT ≤ MAX must hold; got ${def}, ${max}`);
+  }
+  if (problems.length === 0 && out.supportRetentionMonthsMin > out.supportRetentionMonthsMax) {
+    problems.push(`  INLET_SUPPORT_RETENTION_MONTHS_*: MIN ≤ MAX must hold; got ${out.supportRetentionMonthsMin}, ${out.supportRetentionMonthsMax}`);
   }
   // EM-140: the content of a message is never kept longer than the message.
   if (problems.length === 0 && out.emailContentDaysDefault > daysInMonths(out.emailMessageMonthsDefault)) {

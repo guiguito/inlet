@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useLocation, useNavigate } from 'react-router';
 import { api, ApiError } from '@/lib/api';
+import { signedIn } from '@/lib/session';
 import { EntryFrame } from '@/components/entry-frame';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -14,17 +14,12 @@ import { Label } from '@/components/ui/label';
 export function SignInPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const navigate = useNavigate();
-  const location = useLocation();
   const queryClient = useQueryClient();
 
   const signIn = useMutation({
     mutationFn: () => api.signIn(email.trim(), password),
-    onSuccess: async (user) => {
-      queryClient.setQueryData(['session'], user);
-      const from = (location.state as { from?: string } | null)?.from;
-      await navigate(from && from !== '/sign-in' ? from : '/', { replace: true });
-    },
+    // The route leads back to where they were (`SignInGate`).
+    onSuccess: (user) => void signedIn(queryClient, user),
   });
 
   const message =

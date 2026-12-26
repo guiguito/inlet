@@ -1301,8 +1301,8 @@ export const emailSendBatches = pgTable(
 );
 
 /**
- * EM-103, section 9.1: partitioned by month on `recorded_at`, with a default partition; `ensureEventPartitions`
- * creates months ahead. drizzle-kit cannot say so: the first migration does, and is frozen (DECISIONS 38.1).
+ * EM-103, section 9.1: partitioned by month on `recorded_at`, with a default partition; `ensureEventPartitions` creates
+ * months ahead. drizzle-kit cannot say it: it is in the frozen `drizzle/0000_initial_schema.sql` alone (DECISIONS 38.1).
  * The time it was recorded and not the provider's, so that a row always falls in an existing month
  * and a late event is not dropped with an old one.
  *

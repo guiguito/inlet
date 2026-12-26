@@ -10,13 +10,14 @@
 **Hear it. Catch it. Count it. Change it.**
 
 The self-hosted place your apps report to: user feedback, crash reports, product analytics,
-remote config and email, in one server and one SDK, joined per user, and run by your coding agent
+remote config, email and support, in one server and one SDK, joined per user, and run by your coding agent
 over MCP.
 
 [Quick start](#quick-start) ·
 [Using it](docs/USING-INLET.md) ·
 [Deploying it](docs/DEPLOYMENT.md) ·
 [Email](docs/EMAIL.md) ·
+[Support](docs/SUPPORT.md) ·
 [SDK](packages/sdk/README.md) ·
 [API](docs/API.md) ·
 [MCP](docs/MCP.md) ·
@@ -86,7 +87,7 @@ The same loop, asked in plain words to an agent connected to Inlet:
 <sub>An example session. Every step is one of Inlet's
 [MCP tools](docs/MCP.md).</sub>
 
-## Five modules, one server
+## Six modules, one server
 
 | | What it does | What it needs |
 | --- | --- | --- |
@@ -95,6 +96,7 @@ The same loop, asked in plain words to an agent connected to Inlet:
 | **Analytics** | The events your code names: active users, trends split by version or experiment, closed and open funnels with their trend, cohort retention, per-person profiles, crash-free sessions per version. Exact, never sampled. | ClickHouse, shipped in the same compose file and off until you enable it |
 | **Remote config** | Typed flags, limits and JSON, with conditions, stable percentage rollouts and splits, published as reviewed, numbered versions you can roll back. The rules stay on your server. | PostgreSQL |
 | **Email** | The people your product writes to, the lists they agreed to be on, and the receipts, reset links and alerts your backend sends them, from templates, through your own Amazon SES or Resend account. Every message has its page, every template its report. Newsletters, campaigns and automatic series come with later releases. | PostgreSQL, S3, and an account at Amazon SES or Resend to deliver. A new email database starts on a test connection that delivers nothing |
+| **Support** | People write to your team from inside your application, and read the answers there. One inbox, with an assignee, notes, tags and saved replies. An agent proposes, a member sends. Email, figures and the link to crashes and feedback come with later releases. | PostgreSQL, S3 |
 
 `inlet-sdk` has zero runtime dependencies and one entry per runtime for every module but Email,
 which only your backend may call:
@@ -202,7 +204,7 @@ runtime, and [docs/API.md](docs/API.md) to call the HTTP API directly instead.
 | Remote config and flags | Reviewed versions, rollouts, splits | Yes | Feature flags | LaunchDarkly, Unleash |
 | One identity across all of it | Yes | Partly | Yes | No |
 | Electron and Node | Yes | No | Node | Varies |
-| An agent that reads and acts | MCP, 231 tools | — | MCP | Varies |
+| An agent that reads and acts | MCP, 263 tools | — | MCP | Varies |
 | What you run | One container, PostgreSQL, S3; ClickHouse for analytics | Nothing | Nothing, or ClickHouse, Kafka, Redis and PostgreSQL | Several products |
 | Price | Free, MIT | Free | Free tier, then usage | Several bills |
 
@@ -317,13 +319,14 @@ repeat the exact name of what it is about to delete. See [docs/MCP.md](docs/MCP.
 
 | | |
 | --- | --- |
-| [USING-INLET.md](docs/USING-INLET.md) | For the person collecting feedback, triaging crashes, reading analytics, changing remote config and writing email. |
+| [USING-INLET.md](docs/USING-INLET.md) | For the person collecting feedback, triaging crashes, reading analytics, changing remote config, writing email and answering people. |
 | [EMAIL.md](docs/EMAIL.md) | Email for whoever writes the code: content, contacts, consent, sending, providers and domains, reports, webhooks. |
+| [SUPPORT.md](docs/SUPPORT.md) | Support, from nothing: the two proofs of who is asking, your backend's route, the module in an application, what an agent may do, the personal data it holds, and what is not built yet. |
 | [DEPLOYMENT.md](docs/DEPLOYMENT.md) | Configuration, reverse proxies, managed PostgreSQL and S3, the optional analytics event store, backups, upgrades. |
 | [packages/sdk](packages/sdk/README.md) | `inlet-sdk` for integrators: every module and runtime, what is sent and what never is. |
 | [API.md](docs/API.md) | The HTTP integration guide, with the retry contract in full. The interactive reference is at `/docs` on a running instance, and the OpenAPI document in [docs/openapi.json](docs/openapi.json). |
 | [MCP.md](docs/MCP.md) | Every MCP tool and what it may do. |
-| [PRD.md](docs/PRD.md) | The product requirements, split into [Foundations](docs/prd/foundations.md), [Feedback Collection](docs/prd/feedback-collection.md), [Crash Reports](docs/prd/crash-reports.md), [UX Analytics](docs/prd/ux-analytics.md), [Remote Config](docs/prd/remote-config.md), [Email](docs/prd/email.md) and, specified and not built yet, [Customer Support](docs/prd/customer-support.md), [In-App Messages](docs/prd/in-app-messages.md) and [Experiments](docs/prd/experiments.md); cited by ID throughout the source. |
+| [PRD.md](docs/PRD.md) | The product requirements, split into [Foundations](docs/prd/foundations.md), [Feedback Collection](docs/prd/feedback-collection.md), [Crash Reports](docs/prd/crash-reports.md), [UX Analytics](docs/prd/ux-analytics.md), [Remote Config](docs/prd/remote-config.md), [Email](docs/prd/email.md), [Customer Support](docs/prd/customer-support.md), of which the part inside applications is built, and, specified and not built yet, [In-App Messages](docs/prd/in-app-messages.md) and [Experiments](docs/prd/experiments.md); cited by ID throughout the source. |
 | [DECISIONS.md](docs/DECISIONS.md) | Every technical choice, its reasoning, and the rejected alternatives. |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Running it for development, the test suites, the load tests and the repository layout. |
 

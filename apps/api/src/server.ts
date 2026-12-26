@@ -16,6 +16,7 @@ import { startAnalyticsWorker } from './services/analytics-worker.js';
 import { startConfigWorker } from './services/config-worker.js';
 import { beginHold } from './services/email/hold.js';
 import { startEmailWorker } from './services/email/worker.js';
+import { startSupportWorker } from './services/support/worker.js';
 import { rotateStoredSecrets } from './services/secrets.js';
 
 /** Process entry point for the bundled deployment. */
@@ -29,6 +30,9 @@ const log = pino({
       'req.headers.authorization',
       'req.headers.cookie',
       'req.headers["x-inlet-intent-token"]',
+      // FD-036, SU-031: either lets its holder read a person's conversations.
+      'req.headers["inlet-user-token"]',
+      'req.headers["inlet-participant"]',
     // A Slack webhook URL is a bearer credential; nothing should log it, and if a field
     // named this way ever reaches a log line, it is censored rather than printed.
     'webhookUrl',
@@ -89,6 +93,8 @@ const stopAnalyticsWorker = startAnalyticsWorker(ctx);
 const stopConfigWorker = startConfigWorker(ctx);
 // Email: month partitions, and the rows of deleted databases (services/email/worker.ts).
 const stopEmailWorker = startEmailWorker(ctx);
+// Customer Support: images nobody sent (section 7.1), and filtered conversations of 30 days (SU-063).
+const stopSupportWorker = startSupportWorker(ctx);
 
 let shuttingDown = false;
 const shutdown = async (signal: string): Promise<void> => {
@@ -108,6 +114,7 @@ const shutdown = async (signal: string): Promise<void> => {
   await stopAnalyticsWorker();
   await stopConfigWorker();
   await stopEmailWorker();
+  await stopSupportWorker();
   storage.destroy();
   await eventStore?.close();
   await pool.end();

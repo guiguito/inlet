@@ -4,10 +4,15 @@ import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { BookOpenIcon, ChevronRightIcon, LayoutGridIcon, LogOutIcon, MenuIcon, PanelLeftIcon, SearchIcon, XIcon } from 'lucide-react';
 import { api, type CurrentUser } from '@/lib/api';
+import { forgetMember } from '@/lib/session';
 import { MODULES, useProjectDatabases, type ModuleKey } from '@/lib/modules';
 import { cn } from '@/lib/utils';
 import { CommandPalette } from '@/components/command-palette';
+import { ConfirmDialog } from '@/components/confirm-dialog';
 import { Wordmark } from '@/components/logo';
+import { saveBeforeLeaving } from '@/components/support/drafts';
+import { hasOpening } from '@/components/support/openings';
+import { unanswered } from '@/components/support/sending';
 import { ThemeToggle } from '@/components/theme-toggle';
 import { Button } from '@/components/ui/button';
 import {
@@ -175,9 +180,23 @@ function Sidebar({ user, projectId, onSearch }: { user: CurrentUser; projectId: 
     mutationFn: () => api.signOut(),
     onSuccess: () => {
       queryClient.clear();
+      // What this member was writing to somebody is not for the next one at this tab.
+      // It was saved, or its author was asked, before (`leave`).
+      forgetMember(user.id);
       window.location.assign('/sign-in');
     },
   });
+  /** What signing out would lose, in sentences: asked about first. */
+  const [lost, setLost] = useState<string[]>([]);
+  const leave = async () => {
+    const sentences = [
+      ...(await saveBeforeLeaving(user.id)),
+      ...(hasOpening(user.id) ? ['The message you began to somebody is not sent, and not kept.'] : []),
+      ...(unanswered(user.id) > 0 ? ['Inlet has not answered yet about a reply you sent. It may have left.'] : []),
+    ];
+    if (sentences.length > 0) setLost(sentences);
+    else signOut.mutate();
+  };
   const mac = /Mac|iPhone|iPad/.test(navigator.userAgent);
 
   return (
@@ -244,7 +263,7 @@ function Sidebar({ user, projectId, onSearch }: { user: CurrentUser; projectId: 
           <DropdownMenuContent align="start" side="top" className="min-w-56">
             <DropdownMenuLabel className="truncate">{user.email}</DropdownMenuLabel>
             <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={() => signOut.mutate()} data-testid="sign-out">
+            <DropdownMenuItem onSelect={() => void leave()} data-testid="sign-out">
               <LogOutIcon />
               Sign out
             </DropdownMenuItem>
@@ -257,6 +276,19 @@ function Sidebar({ user, projectId, onSearch }: { user: CurrentUser; projectId: 
         </Button>
         <ThemeToggle />
       </div>
+      <ConfirmDialog
+        open={lost.length > 0}
+        onOpenChange={(open) => !open && setLost([])}
+        title="Sign out and lose what is not kept?"
+        confirmLabel="Sign out"
+        cancelLabel="Stay"
+        pending={signOut.isPending}
+        pendingLabel="Signing out"
+        onConfirm={() => signOut.mutate()}
+        description={lost.map((sentence) => (
+          <p key={sentence}>{sentence}</p>
+        ))}
+      />
     </div>
   );
 }

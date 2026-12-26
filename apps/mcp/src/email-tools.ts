@@ -17,7 +17,7 @@ import { registerEmailWebhookTools } from './email-webhook-tools.js';
  * The Email tool surface (Email PRD 8.3, EM-154 to EM-156): the database tools of piece 2. Later
  * pieces register theirs from `registerEmailTools`, in files of their own. Every tool is one
  * authenticated HTTP request, and carries "email" or "newsletter" in its name, which is how
- * `email-listing.ts` knows it.
+ * `tool-listing.ts` knows it.
  */
 
 const projectId = z.string().describe('The project identifier, like prj_5waxfxyby3st.');

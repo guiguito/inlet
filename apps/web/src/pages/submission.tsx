@@ -9,6 +9,7 @@ import { AppShell, PageHeader } from '@/components/app-shell';
 import { AnswerList } from '@/components/answer-view';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { EmptyState } from '@/components/empty-state';
+import { SupportConversations } from '@/components/support-conversations';
 import { EmailContactLinks, UsageProfileLinks } from '@/components/usage-profile-link';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -166,7 +167,7 @@ export function SubmissionPage({ user }: { user: CurrentUser }) {
               </Card>
             </div>
 
-            <div className={cn('order-3 min-w-0 lg:order-none', submission.data.attachments.length > 0 && 'lg:col-span-2 2xl:col-span-1')}>
+            <div className={cn('order-3 min-w-0 space-y-5 lg:order-none', submission.data.attachments.length > 0 && 'lg:col-span-2 2xl:col-span-1')}>
               <Card>
                 <CardHeader>
                   <CardTitle>Metadata</CardTitle>
@@ -225,6 +226,8 @@ export function SubmissionPage({ user }: { user: CurrentUser }) {
                   </div>
                 </CardContent>
               </Card>
+              {/* FR-213. Last, so that what comes late moves nothing. */}
+              <SupportConversations projectId={database.data?.projectId} userIds={[submission.data.userId]} installationIds={[submission.data.installationId]} sessionIds={[submission.data.sessionId]} />
             </div>
           </div>
 

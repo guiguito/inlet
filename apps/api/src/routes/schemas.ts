@@ -9,6 +9,7 @@ import {
   NOTIFICATION_LIMITS,
   ROLES,
   EMAIL_NOTIFICATION_KINDS,
+  SUPPORT_NOTIFICATION_KINDS,
   SLACK_CONTENT_LEVELS,
   TYPEFACES,
   answersInputSchema,
@@ -274,13 +275,14 @@ export const createInvitationBodySchema = z.object({ role: z.enum(ROLES) });
 export const invitationSchema = z.object({
   id: z.string(),
   role: z.enum(ROLES),
-  scope: z.enum(['project', 'feedback_database', 'crash_database', 'analytics_database', 'config_database', 'email_database']),
+  scope: z.enum(['project', 'feedback_database', 'crash_database', 'analytics_database', 'config_database', 'email_database', 'support_database']),
   projectId: z.string().nullable(),
   feedbackDatabaseId: z.string().nullable(),
   crashDatabaseId: z.string().nullable(),
   analyticsDatabaseId: z.string().nullable(),
   configDatabaseId: z.string().nullable(),
   emailDatabaseId: z.string().nullable(),
+  supportDatabaseId: z.string().nullable(),
   scopeName: z.string().describe('The name of what the invitation grants access to.'),
   status: z.enum(['pending', 'redeemed', 'revoked', 'expired']),
   createdAt: z.date(),
@@ -297,7 +299,7 @@ export const invitationWithLinkSchema = invitationSchema.extend({
 
 export const invitationPreviewSchema = z.object({
   role: z.enum(ROLES),
-  scope: z.enum(['project', 'feedback_database', 'crash_database', 'analytics_database', 'config_database', 'email_database']),
+  scope: z.enum(['project', 'feedback_database', 'crash_database', 'analytics_database', 'config_database', 'email_database', 'support_database']),
   scopeName: z.string(),
   projectName: z.string(),
   expiresAt: z.date(),
@@ -449,6 +451,10 @@ export const slackNotificationsSchema = z.object({
     .record(z.enum(EMAIL_NOTIFICATION_KINDS), z.boolean())
     .optional()
     .describe('Of an email database only: what it announces, each when it begins and when it ends (Email EM-121).'),
+  supportKinds: z
+    .record(z.enum(SUPPORT_NOTIFICATION_KINDS), z.boolean())
+    .optional()
+    .describe('Of a support database only: what it announces (Customer Support SU-130).'),
   lastDeliveryAt: z.date().nullable(),
   lastErrorAt: z.date().nullable(),
   lastError: z.string().nullable().describe('What Slack said about the last failure.'),
@@ -469,7 +475,7 @@ export const updateSlackNotificationsBodySchema = z
       .enum(SLACK_CONTENT_LEVELS)
       .optional()
       .describe(
-        'How much of a response the message carries. "link_only" sends no answer content at all; "answers" includes the answers but withholds a collected email address; "answers_with_email" includes it. Slack keeps its own copy of whatever is sent.',
+        'How much of a response the message carries. "link_only" sends no answer content at all; "answers" includes the answers but withholds a collected email address; "answers_with_email" includes it. For a support database "link_only", its default, says that somebody wrote and never who or what; "answers" adds the first 300 characters of what they wrote; "answers_with_email" is refused. Slack keeps its own copy of whatever is sent.',
       ),
     messageTitle: z
       .string()
@@ -488,6 +494,10 @@ export const updateSlackNotificationsBodySchema = z
       .partialRecord(z.enum(EMAIL_NOTIFICATION_KINDS), z.boolean())
       .optional()
       .describe('For an email database only: false switches one announcement off. Those left out stay as they are.'),
+    supportKinds: z
+      .partialRecord(z.enum(SUPPORT_NOTIFICATION_KINDS), z.boolean())
+      .optional()
+      .describe('For a support database only, in the same way.'),
   })
   .strict();
 

@@ -3,7 +3,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { createServer } from '../src/app.js';
-import { isEmailTool } from '../src/email-listing.js';
+import { isEmailTool } from '../src/tool-listing.js';
 
 /** The tools for templates, brands, media and previews (Email PRD 8.3, EM-154, EM-156), each one HTTP request. */
 

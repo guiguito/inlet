@@ -28,6 +28,9 @@ import {
 import type { AppContext } from './context.js';
 import { PLATFORM_CEILING } from './env.js';
 import { ApiError } from './lib/errors.js';
+import { addressNetwork } from './lib/ip.js';
+import { readSessionCookie } from './lib/session.js';
+import { bearerToken } from './services/principal.js';
 import { authRoutes } from './routes/auth.js';
 import { clientRoutes } from './routes/client.js';
 import {
@@ -78,14 +81,20 @@ import { emailWebhookRoutes } from './routes/email/webhooks.js';
 import { emailReportRoutes } from './routes/email/reports.js';
 import { emailDeliverabilityRoutes } from './routes/email/deliverability.js';
 import { newsletterRoutes } from './public-email/newsletter-routes.js';
+import { supportClientRoutes } from './routes/support/client.js';
+import { supportContextRoutes } from './routes/support/context.js';
+import { supportConversationRoutes } from './routes/support/conversations.js';
+import { supportDatabaseRoutes } from './routes/support/databases.js';
+import { supportLibraryRoutes } from './routes/support/library.js';
 import { publicEmailRoutes } from './public-email/routes.js';
 import { linkDomainAnswerRoute, onlyLinksOnLinkDomains } from './public-email/link-domain.js';
 import { LINK_PATHS } from './services/email/link-domain.js';
 import { erasureRoutes } from './routes/erasures.js';
-import { requireAnalyticsDatabase, requireConfigDatabase, requireCrashDatabase, requireEmailDatabase } from './services/access.js';
+import { requireAnalyticsDatabase, requireConfigDatabase, requireCrashDatabase, requireEmailDatabase, requireSupportDatabase } from './services/access.js';
 import { heldDatabases } from './services/email/hold.js';
 import { mcpRoutes } from './routes/mcp.js';
 import { projectRoutes } from './routes/projects.js';
+import { userTokenRoutes } from './routes/user-tokens.js';
 import { attachmentRoutes, submissionRoutes } from './routes/submissions.js';
 import { openapiDocument } from './openapi.js';
 
@@ -132,10 +141,17 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
       max: PLATFORM_CEILING,
       timeWindow: '1 minute',
       // A project credential identifies a server-to-server integrator better than an
-      // IP does; fall back to the IP for browser clients.
+      // IP does, and a session a member better than the address of their office, where
+      // everybody's inbox asks every four seconds (Customer Support 9.4). Nothing here is
+      // looked up: an invented key counts of its own until its route refuses it, so a route
+      // that refuses nobody counts by address (`perAddress` of lib/rate-limit.ts). A session is
+      // told by the signature of its cookie: one that has ended keeps its allowance, and
+      // reaches nothing. It counts for the ceiling alone, and for no tighter limit.
       keyGenerator: (request) => {
-        const auth = request.headers.authorization;
-        return auth ? `key:${auth.slice(-16)}` : `ip:${request.ip}`;
+        const key = bearerToken(request);
+        if (key) return `key:${key.slice(-16)}`;
+        const session = request.routeOptions.config.rateLimit === undefined ? readSessionCookie(request) : null;
+        return session ? `session:${session.slice(-16)}` : `ip:${addressNetwork(request.ip)}`;
       },
     });
   }
@@ -154,8 +170,8 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
         // UX Analytics 9.4), and still through a later outage: failing or shrinking the probe then
         // would restart the container, or make an SDK think the deployment lost the capability.
         // 'config' unconditionally: Remote Config needs no optional service (RC-049, FD-009).
-        // 'email' likewise: an email database works on PostgreSQL alone (Email EM-002).
-        const capabilities = ['feedback', 'crash', 'mcp', 'config', 'email'];
+        // 'email' likewise: an email database works on PostgreSQL alone (Email EM-002). And 'support' (Customer Support SU-002, SU-042).
+        const capabilities = ['feedback', 'crash', 'mcp', 'config', 'email', 'support'];
         if (ctx.eventStore?.readySinceStart) capabilities.push('analytics');
         // Email PRD section 11: a restored deployment that nobody has released sends nothing, which a monitor should say.
         const held = await heldDatabases(ctx);
@@ -164,6 +180,8 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
 
       await v1.register(authRoutes(ctx), { prefix: '/auth' });
       await v1.register(projectRoutes(ctx), { prefix: '/projects' });
+      // The proof of a user ID, for the client flows that take one (Foundations FD-036).
+      await v1.register(userTokenRoutes(ctx), { prefix: '/projects' });
       await v1.register(databaseRoutes(ctx), { prefix: '/feedback-databases' });
       await v1.register(clientRoutes(ctx), { prefix: '/feedback-databases' });
       await v1.register(submissionRoutes(ctx), { prefix: '/feedback-databases' });
@@ -268,6 +286,21 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
         }),
         { prefix: '/email-databases' },
       );
+      // Customer Support, Release 13: support databases (SU-001 to SU-005).
+      await v1.register(supportDatabaseRoutes(ctx));
+      await v1.register(supportConversationRoutes(ctx));
+      await v1.register(supportContextRoutes(ctx));
+      await v1.register(supportLibraryRoutes(ctx));
+      // What an application calls, with its public key and the proof of a person (SU-030 to SU-042).
+      await v1.register(supportClientRoutes(ctx));
+      // And a sixth time for support databases (Customer Support 6.10).
+      await v1.register(
+        slackNotificationRoutes(ctx, async (principal, databaseId) => {
+          const { database } = await requireSupportDatabase(ctx.db, principal, databaseId, 'creator');
+          return { name: database.name };
+        }),
+        { prefix: '/support-databases' },
+      );
     },
     { prefix: '/v1' },
   );
@@ -345,7 +378,8 @@ async function registerDocs(app: FastifyInstance, ctx: AppContext): Promise<void
  * Everything else in Inlet stays same-origin, which is what section 13 of DECISIONS.md
  * describes and why there is no CORS plugin here. This is the one exception, and FD-015
  * enumerates it in this one place: the health probe, crash ingest, the four feedback
- * collection routes, and analytics ingest and the config fetch for `POST` only (`CROSS_ORIGIN_BY_METHOD`). The
+ * collection routes, and, each for its own method (`CROSS_ORIGIN_BY_METHOD`), analytics ingest, the
+ * config fetch and the client routes of support databases. The
  * browser adapters of `inlet-sdk` run on the integrator's own origin by definition, and send
  * an `authorization` header, which forces a preflight. Without this the preflight 404s and
  * the browser never sends anything at all.
@@ -390,6 +424,13 @@ const CROSS_ORIGIN_BY_METHOD: { path: RegExp; method: string }[] = [
   { path: /^\/v1\/analytics-databases\/[^/]+\/batch$/, method: 'POST' },
   // Remote Config RC-049, section 7.1: the fetch, and nothing else under /config-databases.
   { path: /^\/v1\/config-databases\/[^/]+\/fetch$/, method: 'POST' },
+  // Customer Support SU-042, section 7.1: the client routes, and nothing else under /support-databases.
+  { path: /^\/v1\/support-databases\/[^/]+\/client\/conversations$/, method: 'POST' },
+  { path: /^\/v1\/support-databases\/[^/]+\/client\/conversations(\/[^/]+)?$/, method: 'GET' },
+  { path: /^\/v1\/support-databases\/[^/]+\/client\/conversations\/[^/]+\/(messages|read)$/, method: 'POST' },
+  { path: /^\/v1\/support-databases\/[^/]+\/client\/uploads$/, method: 'POST' },
+  { path: /^\/v1\/support-databases\/[^/]+\/client\/uploads\/[^/]+$/, method: 'DELETE' },
+  { path: /^\/v1\/support-databases\/[^/]+\/client\/attachments\/[^/]+$/, method: 'GET' },
 ];
 
 /** The methods a preflight may be told, or null when the request is not cross-origin at all. */
@@ -428,11 +469,11 @@ function registerCrossOriginCollection(app: FastifyInstance): void {
 
     reply
       .header('access-control-allow-methods', methods)
-      // Exactly what the two modules send, and no more. A static list rather than an
+      // Exactly what the modules send, and no more. A static list rather than an
       // echo of `access-control-request-headers`, so a client that adds a header gets a
       // clean preflight failure instead of a silently widened surface. The intent token
-      // is the feedback module's; the crash routes never needed it.
-      .header('access-control-allow-headers', 'authorization, content-type, x-inlet-intent-token')
+      // is the feedback module's, and the last two are the support module's proofs (SU-030).
+      .header('access-control-allow-headers', 'authorization, content-type, x-inlet-intent-token, inlet-participant, inlet-user-token')
       .header('access-control-max-age', '86400')
       .code(204)
       .send();
@@ -499,8 +540,8 @@ function registerErrorHandler(app: FastifyInstance): void {
   });
 }
 
-/** The 503s the analytics routes answer by design; logged at warn by the error handler. */
-const EXPECTED_UNAVAILABILITY: ReadonlySet<string> = new Set(['analytics_unavailable', 'analytics_busy', 'query_limit_exceeded']);
+/** The 503s that are answered by design; logged at warn by the error handler. */
+const EXPECTED_UNAVAILABILITY: ReadonlySet<string> = new Set(['analytics_unavailable', 'analytics_busy', 'query_limit_exceeded', 'support_busy']);
 
 /**
  * Fastify and plugin errors carry their own codes and statuses; map them into the

@@ -190,6 +190,17 @@ describe('bucketed counters (AN-020, FD-031)', () => {
     expect(counters.total('a', 10 * minute)).toBe(0);
   });
 
+  it('moves what one key counted to another, each part at its own time (Customer Support SU-033)', () => {
+    const counters = new BucketedCounters(minute, 5, 10);
+    counters.add('device', 1, 1 * minute);
+    counters.add('device', 2, 6 * minute);
+    counters.add('device', 3, 8 * minute);
+    counters.add('user', 4, 8 * minute);
+    counters.move('device', 'user', 8 * minute);
+    expect([counters.total('device', 8 * minute), counters.total('user', 8 * minute)]).toEqual([0, 9]);
+    expect(counters.total('user', 11 * minute)).toBe(7);
+  });
+
   it('stays at its ceiling however many keys a client invents', () => {
     const counters = new BucketedCounters(minute, 5, 10_000);
     for (let i = 0; i < 200_000; i += 1) {
@@ -222,6 +233,15 @@ describe('the per-address ceiling (AN-020)', () => {
     expect(ceiling.check('203.0.113.1', t + 60_000)).toBeNull();
   });
 
+  it('counts an IPv6 address by its /64, and an IPv4 one as one in both its forms', () => {
+    const ceiling = createAddressCeiling({ name: 'test', limitPerMinute: 2, trustProxy: ['10.0.0.1'], log });
+    const t = 1_000_000;
+    expect(['2001:db8::1', '2001:db8::2', '2001:db8:0:1::1'].map((address) => ceiling.check(address, t))).toEqual([null, null, null]);
+    expect(ceiling.check('2001:db8::3:3', t)).toBeGreaterThan(0);
+    expect(['203.0.113.1', '::ffff:203.0.113.1'].map((address) => ceiling.check(address, t))).toEqual([null, null]);
+    expect(ceiling.check('::ffff:cb00:7101', t)).toBeGreaterThan(0);
+  });
+
   it('keeps an address and not the header it was read from', () => {
     setFlagsFromString('--expose_gc');
     const collect = runInNewContext('gc') as () => void;
@@ -229,8 +249,8 @@ describe('the per-address ceiling (AN-020)', () => {
     collect();
     const before = process.memoryUsage().heapUsed;
     for (let i = 0; i < 5_000; i += 1) {
-      // As Fastify reads one: what follows the last comma of what the client and the proxy wrote.
-      const header = Buffer.from(`${'x'.repeat(8_000)}, 2001:db8::${i.toString(16)}:1:1`).toString('latin1');
+      // As Fastify reads one: what follows the last comma of what the client and the proxy wrote. Each of a network of its own.
+      const header = Buffer.from(`${'x'.repeat(8_000)}, 2001:db8:${i.toString(16)}:1::1`).toString('latin1');
       ceiling.check(header.slice(8_002));
     }
     collect();

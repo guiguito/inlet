@@ -12,6 +12,9 @@
  * loop's delay and the answer cache (its entries and bytes, and its hits and misses, counted by
  * wrapping `AnswerCache.prototype.get` of the module the server itself loads).
  *
+ * LOAD_PROBE_MATCH, a regular expression on `METHOD /path`, records other requests in place of the
+ * fetches (scripts/support-load.mjs).
+ *
  * It answers on LOAD_PROBE_LISTEN (`127.0.0.1:9464`; `0.0.0.0:9464` in a container):
  *   POST /reset   forget the samples so far
  *   GET  /read    {fetches: [[start, duration], …], seconds: [one sample a second, `at`]} since the
@@ -25,6 +28,7 @@ import { pathToFileURL } from 'node:url';
 const [host, port] = (process.env.LOAD_PROBE_LISTEN ?? '127.0.0.1:9464').split(':');
 // ponytail: at most two million fetches between resets (about 16 minutes at 2,000 a second).
 const MAX_SAMPLES = 2_000_000;
+const MATCH = new RegExp(process.env.LOAD_PROBE_MATCH ?? '^POST .*/fetch$');
 
 let probe = null;
 const started = new WeakMap();
@@ -33,7 +37,7 @@ let fetches = [];
 let seconds = [];
 
 diagnostics.subscribe('http.server.request.start', ({ request, server }) => {
-  if (server !== probe && request.method === 'POST' && request.url.endsWith('/fetch')) started.set(request, performance.now());
+  if (server !== probe && MATCH.test(`${request.method} ${request.url}`)) started.set(request, performance.now());
 });
 diagnostics.subscribe('http.server.response.finish', ({ request }) => {
   const at = started.get(request);

@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { api, ApiError, type CrashReport, type CrashStateChange, type CurrentUser } from '@/lib/api';
 import { profilesApi } from '@/lib/analytics-profiles';
 import { EmailContactLinks, UsageProfileLinks } from '@/components/usage-profile-link';
+import { CrashGroupSupport, SupportConversations } from '@/components/support-conversations';
 import { AppShell, PageHeader } from '@/components/app-shell';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { CrashTimelineChart, type TimelineRange } from '@/components/crash-timeline';
@@ -174,6 +175,8 @@ export function CrashGroupPage({ user }: { user: CurrentUser }) {
               </div>
             ))}
           </dl>
+
+          <CrashGroupSupport groupId={groupId} isOpen={g.state === 'open'} support={g.support} busy={group.isFetching} refetch={group.refetch} />
 
           <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_24rem]">
           <Card>
@@ -407,6 +410,7 @@ function ReportView({ report, projectId }: { report: CrashReport; projectId: str
             ) : null}
           </>
         )}
+        <SupportConversations framed={false} projectId={projectId} userIds={[report.userId]} installationIds={[report.installationId]} sessionIds={[report.sessionId]} />
       </div>
     </div>
   );

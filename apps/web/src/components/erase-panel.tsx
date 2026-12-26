@@ -36,12 +36,18 @@ const UNITS: Record<string, [string, string?]> = {
   webhookDeliveries: ['webhook delivery', 'webhook deliveries'],
   importFiles: ['imported file'],
   customEvents: ['custom event'],
+  conversations: ['conversation'],
+  claimedConversations: ['conversation that only claims the ID', 'conversations that only claim the ID'],
+  installationConversations: ['conversation from before they signed in', 'conversations from before they signed in'],
+  images: ['image'],
+  devices: ['device'],
+  blocks: ['block'],
 };
-const TYPE_LABELS = { crash: 'Crash', feedback: 'Feedback', analytics: 'Analytics', config: 'Config', email: 'Email' } as const;
+const TYPE_LABELS = { crash: 'Crash', feedback: 'Feedback', analytics: 'Analytics', config: 'Config', email: 'Email', support: 'Support' } as const;
 const KINDS: Record<ErasureKind, { name: string; field: string }> = { user: { name: 'User ID', field: 'ID' }, installation: { name: 'Installation ID', field: 'ID' }, address: { name: 'Email address', field: 'Address' } };
 
 export const ERASE_PURPOSE =
-  'To honour a person’s request to delete their data: deletes the crash reports, feedback submissions and analytics events carrying their ID, removes it from the config rules that name it, and in email databases deletes the contact, by user ID or address. Only in the databases you select and administer.';
+  'To honour a person’s request to delete their data: deletes the crash reports, feedback submissions and analytics events carrying their ID, removes it from the config rules that name it, in email databases deletes the contact, by user ID or address, and in support databases deletes their conversations. Only in the databases you select and administer.';
 
 /** RC-100, RC-044: said under the preview when it lists a config database. */
 export const CONFIG_ERASURE_NOTE =
@@ -122,7 +128,7 @@ export function ErasePanel({
   };
   const offer = (preview ?? result)?.kind === 'address' && userIds.length > 0 ? (
     <div className="space-y-2 rounded-md border px-3 py-2 text-sm">
-      <p>{result ? 'This address belonged to a contact with a user ID' : 'The contact of this address has a user ID'}, which other databases of the project may know them by. An address is not looked for there.</p>
+      <p>{result ? 'This address belonged to somebody with a user ID' : 'Somebody with this address has a user ID'}, which other databases of the project may know them by. An address is not looked for there.</p>
       {userIds.map((userId) => (
         <Button key={userId} type="button" variant="outline" size="sm" className="h-auto max-w-full whitespace-normal py-1 text-left" disabled={look.isPending} onClick={() => everywhere(userId)}>
           <SearchIcon /> <span className="min-w-0 break-all">Preview the erasure of {userId}</span>
@@ -217,7 +223,7 @@ export function ErasePanel({
                 ))}
               </TableBody>
             </Table>
-            {preview.databases.length === 0 ? <p className="text-sm text-muted-foreground">{preview.kind === 'address' ? 'You administer no email database of this project, and an address is looked for in no other.' : 'You administer no database of this project where it could be.'}</p> : null}
+            {preview.databases.length === 0 ? <p className="text-sm text-muted-foreground">{preview.kind === 'address' ? 'You administer no email or support database of this project, and an address is looked for in no other.' : 'You administer no database of this project where it could be.'}</p> : null}
             {preview.databases.some((database) => database.type === 'config') ? <p className="text-sm text-muted-foreground">{CONFIG_ERASURE_NOTE}</p> : null}
             <p className="text-sm text-muted-foreground">{preview.limits}</p>
             {offer}

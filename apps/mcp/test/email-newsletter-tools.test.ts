@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isEmailTool } from '../src/email-listing.js';
+import { isEmailTool } from '../src/tool-listing.js';
 import { connectEmail } from './email-harness.js';
 
 /** Newsletters and their issues (Email PRD 8.3, EM-487). */

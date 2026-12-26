@@ -55,6 +55,8 @@ const credentials = new Lru<string, Timed<ProjectCredentialRow>>(IDENTITIES_MAX)
 /** RC-047: last used, per credential ID, written by the worker at most once a minute. */
 let lastUsed = new Map<string, number>();
 
+const credentialKey = (value: string): string => (value.startsWith(SECRET_PREFIX) ? sha256(value) : value);
+
 /**
  * The credential a bearer token names, from memory for ten seconds, an unknown or revoked one
  * included (the rejected promise is kept, so an invented key reaches PostgreSQL once per ten
@@ -62,10 +64,11 @@ let lastUsed = new Map<string, number>();
  */
 export function credentialFor(ctx: AppContext, presented: string, now = Date.now()): Promise<ProjectCredentialRow> {
   const value = presented.trim();
-  const key = value.startsWith(SECRET_PREFIX) ? sha256(value) : value;
+  const key = credentialKey(value);
   const hit = credentials.get(key);
   if (hit && hit.expires > now) return hit.value;
-  const entry: Timed<ProjectCredentialRow> = { expires: now + CONFIG_CACHE_TTL_MS, value: findCredential(ctx.db, value) };
+  // A key that was known stays so while it is read again.
+  const entry: Timed<ProjectCredentialRow> = { expires: now + CONFIG_CACHE_TTL_MS, value: findCredential(ctx.db, value), ...(hit?.id && { id: hit.id }) };
   credentials.set(key, entry);
   entry.value.then(
     (row) => (entry.id = row.id),
@@ -75,6 +78,9 @@ export function credentialFor(ctx: AppContext, presented: string, now = Date.now
   );
   return entry.value;
 }
+
+/** Whether this key was found to exist and is still in memory, however long ago: asking for it again costs one query every ten seconds at most. */
+export const isKnownCredential = (presented: string): boolean => credentials.get(credentialKey(presented.trim()))?.id !== undefined;
 
 /** FR-085, RC-047: a rotated or revoked credential stops working at once in this process. */
 export function forgetCredential(credentialId: string): void {
@@ -200,6 +206,18 @@ export function compiledVersion(ctx: AppContext, databaseId: string, version: nu
     if (compiled.get(key) === loading) compiled.delete(key);
   });
   return loading;
+}
+
+/**
+ * A version for a reader with a limit of their own (Customer Support SU-102): the one held here, or else its template read by their
+ * `db` and kept by nobody. A fetch would otherwise wait for that read, and fail with it.
+ */
+export async function versionApart(db: Db, databaseId: string, version: number): Promise<CompiledVersion | null> {
+  // One that is still being read is not waited for.
+  const held = await Promise.race([compiled.get(`${databaseId}\u0000${version}`), undefined]);
+  if (held) return held;
+  const [row] = await db.select({ template: configVersions.template }).from(configVersions).where(and(eq(configVersions.configDatabaseId, databaseId), eq(configVersions.number, version))).limit(1);
+  return row ? compileVersion(row.template, version) : null;
 }
 
 export function compileVersion(template: ConfigTemplate, version: number): CompiledVersion {

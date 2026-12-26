@@ -14,9 +14,13 @@ import {
   configDatabases,
   emailDatabaseMemberships,
   emailDatabases,
+  supportDatabaseMemberships,
+  supportDatabases,
 } from '../db/schema.js';
 import { apiError, errors } from '../lib/errors.js';
+import type { Db } from '../db/index.js';
 import { countProjectAdmins } from './access.js';
+import { holdSupportDatabases, releaseAssignments } from './support/assignments.js';
 
 /**
  * Project and feedback-database memberships (FR-070 to FR-074, section 10.6).
@@ -41,6 +45,20 @@ export type MemberView = {
   inherited: boolean;
   createdAt: Date;
 };
+
+/**
+ * A change of who may reply to people, and what follows from it (Customer Support SU-014): both stand, or
+ * neither. Every change of a membership of a project or of a support database goes through here, but an
+ * invitation, which has its own transaction.
+ */
+async function changingAccess<T>(ctx: AppContext, projectId: string, userId: string, change: (tx: Db) => Promise<T>): Promise<T> {
+  return ctx.db.transaction(async (tx) => {
+    await holdSupportDatabases(tx, projectId);
+    const result = await change(tx);
+    await releaseAssignments(tx, projectId, userId);
+    return result;
+  });
+}
 
 // --- Project memberships ----------------------------------------------------
 
@@ -90,16 +108,18 @@ export async function setProjectRole(
     await assertNotLastProjectAdmin(ctx, projectId);
   }
 
-  await ctx.db
-    .update(projectMemberships)
-    .set({ role, updatedAt: new Date() })
-    .where(
-      and(eq(projectMemberships.projectId, projectId), eq(projectMemberships.userId, userId)),
-    );
+  await changingAccess(ctx, projectId, userId, async (tx) => {
+    await tx
+      .update(projectMemberships)
+      .set({ role, updatedAt: new Date() })
+      .where(
+        and(eq(projectMemberships.projectId, projectId), eq(projectMemberships.userId, userId)),
+      );
 
-  // Promoting someone to project Admin makes any database override meaningless
-  // (FR-071A), so the overrides are cleared rather than left to confuse a reader.
-  if (role === 'admin') await clearDatabaseOverrides(ctx, projectId, userId);
+    // Promoting someone to project Admin makes any database override meaningless
+    // (FR-071A), so the overrides are cleared rather than left to confuse a reader.
+    if (role === 'admin') await clearDatabaseOverrides(tx, projectId, userId);
+  });
 
   const members = await listProjectMembers(ctx, projectId);
   const updated = members.find((member) => member.userId === userId);
@@ -124,15 +144,17 @@ export async function removeProjectMember(
 
   if (current.role === 'admin') await assertNotLastProjectAdmin(ctx, projectId);
 
-  await ctx.db
-    .delete(projectMemberships)
-    .where(
-      and(eq(projectMemberships.projectId, projectId), eq(projectMemberships.userId, userId)),
-    );
+  await changingAccess(ctx, projectId, userId, async (tx) => {
+    await tx
+      .delete(projectMemberships)
+      .where(
+        and(eq(projectMemberships.projectId, projectId), eq(projectMemberships.userId, userId)),
+      );
 
-  // Removing someone from the project removes the overrides that only made sense
-  // inside it, so no orphaned grant survives.
-  await clearDatabaseOverrides(ctx, projectId, userId);
+    // Removing someone from the project removes the overrides that only made sense
+    // inside it, so no orphaned grant survives.
+    await clearDatabaseOverrides(tx, projectId, userId);
+  });
 }
 
 /** FR-014. */
@@ -422,6 +444,59 @@ export async function clearEmailDatabaseRole(ctx: AppContext, databaseId: string
   if (!deleted[0]) throw apiError('not_found', 'That person has no assignment on this email database.');
 }
 
+// --- Support-database memberships (Foundations 10.6, Release 13) ---------------------------
+
+async function supportProjectId(ctx: AppContext, databaseId: string): Promise<string> {
+  const rows = await ctx.db.select({ projectId: supportDatabases.projectId }).from(supportDatabases).where(eq(supportDatabases.id, databaseId)).limit(1);
+  const projectId = rows[0]?.projectId;
+  if (!projectId) throw apiError('support_database_not_found', 'That support database does not exist.');
+  return projectId;
+}
+
+export async function listSupportDatabaseMembers(ctx: AppContext, databaseId: string): Promise<MemberView[]> {
+  const projectId = await supportProjectId(ctx, databaseId);
+  const projectRoles = new Map((await listProjectMembers(ctx, projectId)).map((member) => [member.userId, member]));
+  const overrides = await ctx.db
+    .select({
+      userId: users.id,
+      email: users.email,
+      displayName: users.displayName,
+      role: supportDatabaseMemberships.role,
+      createdAt: supportDatabaseMemberships.createdAt,
+    })
+    .from(supportDatabaseMemberships)
+    .innerJoin(users, eq(users.id, supportDatabaseMemberships.userId))
+    .where(eq(supportDatabaseMemberships.supportDatabaseId, databaseId));
+  return mergeMembers(projectRoles, overrides);
+}
+
+export async function setSupportDatabaseRole(ctx: AppContext, databaseId: string, userId: string, role: Role): Promise<MemberView> {
+  const projectId = await supportProjectId(ctx, databaseId);
+  await assertOverridable(ctx, projectId, userId);
+  await changingAccess(ctx, projectId, userId, (tx) =>
+    tx
+      .insert(supportDatabaseMemberships)
+      .values({ supportDatabaseId: databaseId, userId, role })
+      .onConflictDoUpdate({
+        target: [supportDatabaseMemberships.supportDatabaseId, supportDatabaseMemberships.userId],
+        set: { role, updatedAt: new Date() },
+      }),
+  );
+  const updated = (await listSupportDatabaseMembers(ctx, databaseId)).find((member) => member.userId === userId);
+  if (!updated) throw apiError('internal_error', 'The assignment could not be read back.');
+  return updated;
+}
+
+export async function clearSupportDatabaseRole(ctx: AppContext, databaseId: string, userId: string): Promise<void> {
+  const deleted = await changingAccess(ctx, await supportProjectId(ctx, databaseId), userId, (tx) =>
+    tx
+      .delete(supportDatabaseMemberships)
+      .where(and(eq(supportDatabaseMemberships.supportDatabaseId, databaseId), eq(supportDatabaseMemberships.userId, userId)))
+      .returning({ userId: supportDatabaseMemberships.userId }),
+  );
+  if (!deleted[0]) throw apiError('not_found', 'That person has no assignment on this support database.');
+}
+
 /** FR-071A and "has an account", shared by every database type. */
 async function assertOverridable(ctx: AppContext, projectId: string, userId: string): Promise<void> {
   const projectRole = await ctx.db
@@ -520,17 +595,17 @@ export async function clearDatabaseRole(
 }
 
 async function clearDatabaseOverrides(
-  ctx: AppContext,
+  tx: Db,
   projectId: string,
   userId: string,
 ): Promise<void> {
-  const databases = await ctx.db
+  const databases = await tx
     .select({ id: feedbackDatabases.id })
     .from(feedbackDatabases)
     .where(eq(feedbackDatabases.projectId, projectId));
 
   for (const database of databases) {
-    await ctx.db
+    await tx
       .delete(feedbackDatabaseMemberships)
       .where(
         and(
@@ -540,23 +615,28 @@ async function clearDatabaseOverrides(
       );
   }
   // FD-007: the same for the project's crash databases.
-  await ctx.db.execute(
+  await tx.execute(
     sql`delete from crash_database_memberships where user_id = ${userId}
         and crash_database_id in (select id from crash_databases where project_id = ${projectId})`,
   );
   // FD-007: and its analytics databases.
-  await ctx.db.execute(
+  await tx.execute(
     sql`delete from analytics_database_memberships where user_id = ${userId}
         and analytics_database_id in (select id from analytics_databases where project_id = ${projectId})`,
   );
   // Foundations 10.6: and its config databases.
-  await ctx.db.execute(
+  await tx.execute(
     sql`delete from config_database_memberships where user_id = ${userId}
         and config_database_id in (select id from config_databases where project_id = ${projectId})`,
   );
   // And its email databases.
-  await ctx.db.execute(
+  await tx.execute(
     sql`delete from email_database_memberships where user_id = ${userId}
         and email_database_id in (select id from email_databases where project_id = ${projectId})`,
+  );
+  // And its support databases.
+  await tx.execute(
+    sql`delete from support_database_memberships where user_id = ${userId}
+        and support_database_id in (select id from support_databases where project_id = ${projectId})`,
   );
 }

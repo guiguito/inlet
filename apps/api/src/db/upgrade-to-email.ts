@@ -6,7 +6,8 @@ import { readMigrationFiles } from 'drizzle-orm/migrator';
 import type { Db } from './index.js';
 
 /**
- * The one upgrade in place, from the baseline before Email to today's (DECISIONS 37.20). An exception to 35.2 for one known
+ * The one upgrade in place, from the baseline before Email to the 0000 baseline (DECISIONS 37.20),
+ * after which the migrator runs what was added since (38.1). An exception for one known
  * schema, and not a migration system: this file, `apps/api/upgrade/` and its test go once that deployment is upgraded.
  */
 

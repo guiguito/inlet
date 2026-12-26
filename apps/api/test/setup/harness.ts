@@ -14,6 +14,9 @@ import { resetAnalyticsQueryState } from '../../src/services/analytics-query.js'
 import { bootstrapAdmin } from '../../src/services/bootstrap.js';
 import { dnsLookups } from '../../src/services/email/domain-inspection.js';
 import { resetConfigDeliveryState } from '../../src/services/config-delivery.js';
+import { resetSupportState } from '../../src/services/support/live.js';
+import { resetSupportProofs } from '../../src/services/support/proof.js';
+import { forgetUserTokenSecret } from '../../src/services/user-tokens.js';
 import { ADMIN_EMAIL, ADMIN_PASSWORD, TEST_ENV } from './config.js';
 
 /**
@@ -44,6 +47,26 @@ const TABLES = [
   'email_sendings',
   'email_newsletter_slugs',
   'email_newsletters',
+  'support_conversation_tags',
+  'support_crash_links',
+  'support_tags',
+  'support_saved_replies',
+  'support_members',
+  'support_drafts',
+  'support_proposals',
+  'support_key_replies',
+  'support_idempotency_keys',
+  'support_read_markers',
+  'support_mentions',
+  'support_attachments',
+  'support_entries',
+  'support_participants',
+  'support_conversations',
+  'support_devices',
+  'support_blocks',
+  'support_activity',
+  'support_database_memberships',
+  'support_databases',
   'email_webhook_deliveries',
   'email_webhook_endpoints',
   'email_activity',
@@ -189,6 +212,11 @@ export async function createHarness(
       resetAnalyticsQueryState();
       // The config fetch path's (caches, compiled versions, answers, rate limits, reach counters).
       resetConfigDeliveryState();
+      // The projects' user-token secrets (FD-036).
+      forgetUserTokenSecret();
+      // The remembered answers of support conversations, and the databases and devices held (SU-040).
+      resetSupportState();
+      resetSupportProofs();
       await bootstrapAdmin(ctx);
       harness.cookie = await signIn(app, ADMIN_EMAIL, ADMIN_PASSWORD);
     },

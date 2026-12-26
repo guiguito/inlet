@@ -12,8 +12,22 @@
     {
       "idx": 1,
       "version": "7",
-      "when": 1798246509907,
-      "tag": "0001_newsletters_and_campaigns",
+      "when": 1798211069289,
+      "tag": "0001_support",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798231129151,
+      "tag": "0002_support_links",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1798265373648,
+      "tag": "0003_newsletters_and_campaigns",
       "breakpoints": true
     }
   ]

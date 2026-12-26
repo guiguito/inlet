@@ -268,7 +268,7 @@ describe('email contacts', () => {
       }
     });
 
-    it.each(['x', Buffer.from('["2026-13-45 00:00:00+00","a"]').toString('base64url'), Buffer.from('["\'","a"]').toString('base64url'), Buffer.from('[null]').toString('base64url')])('refuses the forged cursor %s', async (cursor) => {
+    it.each(['x', Buffer.from('["2026-13-45 00:00:00+00","a"]').toString('base64url'), Buffer.from('["0000-01-01 00:00:00+00","a"]').toString('base64url'), Buffer.from('["2026-01-01 00:00:00+19","a"]').toString('base64url'), Buffer.from('["\'","a"]').toString('base64url'), Buffer.from('[null]').toString('base64url')])('refuses the forged cursor %s', async (cursor) => {
       expect(await code(call('POST', '/contacts/search', { cursor }))).toBe('validation_failed');
     });
   });

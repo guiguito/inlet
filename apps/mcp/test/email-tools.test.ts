@@ -3,7 +3,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { createServer } from '../src/app.js';
-import { isEmailTool } from '../src/email-listing.js';
+import { isEmailTool } from '../src/tool-listing.js';
 
 /**
  * The Email tools (Email PRD 8.3) and the list of EM-155, through a real MCP client and the real

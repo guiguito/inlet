@@ -36,7 +36,7 @@ What the PRDs imply and nobody would think to test. Each has its test in the tas
 
 ## Decisions every task follows
 
-**Migrations (agreed by the owner on December 25, 2026; it changes DECISIONS 35.2).** The baseline of Release 10 is on the live server, so `0000_initial_schema.sql` is frozen and Release 11 is `0001_…`, made by `drizzle-kit generate` and applied by the migrator that already runs at start. No code of ours is needed, unlike the one-off upgrade of 37.20, which 37.20 itself said could not serve again. Every later release does the same. *Rejected:* another one-off upgrade recognised by a hash, once for each of Releases 11 to 15.
+**Migrations (agreed by the owner on December 25, 2026; it changes DECISIONS 35.2).** The baseline of Release 10 is on the live server, so `0000_initial_schema.sql` is frozen and Release 11 is `0003_…`, made by `drizzle-kit generate` and applied by the migrator that already runs at start. No code of ours is needed, unlike the one-off upgrade of 37.20, which 37.20 itself said could not serve again. Every later release does the same. *Rejected:* another one-off upgrade recognised by a hash, once for each of Releases 11 to 15.
 - A migration only adds: no drop, rename or change of type. The previous image then still starts on the database.
 - **Going back to Release 10 is safe only with no sending in progress**: its queue does not know that a sending is paused and would send what waits. `docs/DEPLOYMENT.md` says to stop or finish them first.
 
@@ -68,7 +68,7 @@ Five steps, each ticked in the task:
 1. **Red.** Write the tests the task lists, with the names given. Run the file: `cd apps/api && INLET_TEST_SLOT=<slot> npx vitest run test/integration/<file>` (or `test/unit/<file>`). They fail because the function or route does not exist.
 2. **Green.** Implement the interfaces as named. Run the same command until it passes.
 3. **Whole.** `npm run typecheck`, then `INLET_TEST_SLOT=<slot> npm run test:unit -w @inlet/api` and `npx vitest run test/integration/email-` in `apps/api`. No failure.
-4. **Record.** Routes: Zod schemas, a row in `matrix` of `email-acceptance.test.ts`, `npm run openapi`. A route a key may call and that has no tool yet gets a line in `WITHOUT_TOOL` there, "Task 16"; Task 16 leaves none. Activity: each task adds the kinds of what it records, by the names listed in Task 15. New kinds: their words wherever a typed table asks. Documents: `docs/API.md`, `docs/EMAIL.md`. "From task N" below; reasons in `docs/DECISIONS.md` 38.N.
+4. **Record.** Routes: Zod schemas, a row in `matrix` of `email-acceptance.test.ts`, `npm run openapi`. A route a key may call and that has no tool yet gets a line in `WITHOUT_TOOL` there, "Task 16"; Task 16 leaves none. Activity: each task adds the kinds of what it records, by the names listed in Task 15. New kinds: their words wherever a typed table asks. Documents: `docs/API.md`, `docs/EMAIL.md`. "From task N" below; reasons in `docs/DECISIONS.md` 39.N.
 5. **Commit** with the message given.
 
 Agents that work at the same time use different slots (1 to 9) and stay in their files. Paths below are short: `shared/` is `packages/shared/src/email/`, `svc/` is `apps/api/src/services/email/`, `routes/` is `apps/api/src/routes/email/`, `pages/` is `apps/api/src/public-email/`, `web/` is `apps/web/src/components/email/`, `it/` is `apps/api/test/integration/`, `unit/` is `apps/api/test/unit/`.
@@ -104,9 +104,9 @@ One at a time, in this order: 1, 2, 3, 4, 5, 6, 8, 9, 7, 10, 11, 12, 13, 14, 15,
 
 ### Task 1: Migrations and every table
 
-**Files:** modify `apps/api/src/db/schema-email.ts`, `schema.ts` (`notification_deliveries`), `packages/shared/src/ids.ts`, `packages/shared/src/notifications.ts`, `apps/api/package.json` (`db:generate` becomes `drizzle-kit generate`), `apps/api/test/setup/global.ts` (`hasCurrentBaseline` compares every migration, not one), `harness.ts` (`TABLES`), `test/setup/email.ts` (`fillEmailDatabase`), `svc/removals.ts`, `CONTRIBUTING.md`, `docs/DECISIONS.md` 35.2 and 38.1. Create `apps/api/drizzle/0001_newsletters_and_campaigns.sql`. Delete `src/db/baseline.ts` and `unit/baseline.test.ts`: the frozen file is already partitioned. Tests: `unit/migrations.test.ts`, `it/upgrade-to-email.test.ts`, `it/email-schema.test.ts`.
+**Files:** modify `apps/api/src/db/schema-email.ts`, `schema.ts` (`notification_deliveries`), `packages/shared/src/ids.ts`, `packages/shared/src/notifications.ts`, `apps/api/package.json` (`db:generate` becomes `drizzle-kit generate`), `apps/api/test/setup/global.ts` (`hasCurrentBaseline` compares every migration, not one), `harness.ts` (`TABLES`), `test/setup/email.ts` (`fillEmailDatabase`), `svc/removals.ts`, `CONTRIBUTING.md`, `docs/DECISIONS.md` 35.2 and 39.1. Create `apps/api/drizzle/0003_newsletters_and_campaigns.sql`. Delete `src/db/baseline.ts` and `unit/baseline.test.ts`: the frozen file is already partitioned. Tests: `unit/migrations.test.ts`, `it/upgrade-to-email.test.ts`, `it/email-schema.test.ts`.
 
-`upgrade-to-email.ts` stays: it reads the first migration, which is still Release 10's, and `0001` follows it.
+`upgrade-to-email.ts` stays: it reads the first migration, which is still Release 10's, and `0003` follows it.
 
 **Interfaces, produces:**
 - IDs: `emailNewsletter: 'nwl'`, `emailIssue: 'iss'`, `emailCampaign: 'cmp'`.
@@ -413,7 +413,7 @@ When its time comes: held if pre-flight fails or the audience grew (`audienceGre
 **Files:** create `docs/plans/email-release-11-acceptance.md`; modify `scripts/email-load.mjs` (its campaign goes through the routes), `docs/EMAIL.md`, `API.md`, `MCP.md`, `USING-INLET.md`, `DEPLOYMENT.md`, `README.md`, `docs/prd/*` and Notion.
 
 - [ ] **Every criterion**: hub 12, Delivery 6 marked Release 11, Newsletters 6, Campaigns 6 "Campaigns", each with its test in the acceptance document, and the rows the Release 10 document left as "later (R11)". Appendix B's rows of newsletters, campaigns, tests, cap, custom events.
-- [ ] **Load** on the bundled stack at 2 vCPU and 4 GB: staging 100,000 in 30 seconds; a receipt handed over in 2 seconds beside it; a pause in 5. The figures go in DECISIONS 38. (The owner has accepted that the budgets do not hold beside the crash and config tests at full speed.)
+- [ ] **Load** on the bundled stack at 2 vCPU and 4 GB: staging 100,000 in 30 seconds; a receipt handed over in 2 seconds beside it; a pause in 5. The figures go in DECISIONS 39. (The owner has accepted that the budgets do not hold beside the crash and config tests at full speed.)
 - [ ] **Kill**: `INLET_ACCEPTANCE_FULL=1` with a real campaign, both provider adapters: none twice, none lost.
 - [ ] **Upgrade in Docker**: the image of 87c2e79 with mail in it, then this one on the same volumes; then back to 87c2e79 with no sending in progress, and forward again. Data equal, seconds without service noted.
 - [ ] **By hand**: every screen at 1440 and 390 pixels; the subscribe page and an issue on a real address; one campaign through Amazon SES to the mailbox simulator, and through Resend to `resend.dev`. Use `AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null`. No bounce or complaint test to a real address.
@@ -473,7 +473,7 @@ Each task appends what the next ones build on.
 
 ### From task 1
 
-- **A column that is missing**: change `schema-email.ts`. Until `0001` is on a server, delete it with `meta/0001_snapshot.json` and its line in `meta/_journal.json`, and run `npm run db:generate -- --name newsletters_and_campaigns`; the test databases are created again by themselves. Add only: `unit/migrations.test.ts` refuses the rest.
+- **A column that is missing**: change `schema-email.ts`. Until `0003` is on a server, delete it with `meta/0003_snapshot.json` and its line in `meta/_journal.json`, and run `npm run db:generate -- --name newsletters_and_campaigns`; the test databases are created again by themselves. Add only: `unit/migrations.test.ts` refuses the rest.
 - **A new table** has its row in `fillEmailDatabase` (never in `fillRelease10`, which is what Release 10 writes) and its name in `TABLES` of `harness.ts`.
 - **The JSON columns** of `email_sendings` and `email_newsletters` are typed as plain records. Give them the types of Task 2 (`$type<SendingDraft>()`); that needs no migration.
 - **`email_sendings`**: `kind = 'issue'` if and only if `newsletter_id` is set, a check of the table. `released_place`, `staged_place`, `held_out` and `test_size` start at 0; `audience_size` is null until the draw. `updated_by_…` is who edited the draft last.

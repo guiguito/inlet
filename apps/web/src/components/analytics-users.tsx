@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeftIcon, ChevronDownIcon, ChevronRightIcon, DownloadIcon, EraserIcon, SearchIcon } from 'lucide-react';
@@ -16,6 +16,7 @@ import {
 } from '@/lib/analytics-profiles';
 import { queryErrorSentence } from '@/components/analytics-events';
 import { CountryAttribution } from '@/components/country-attribution';
+import { SupportConversations } from '@/components/support-conversations';
 import { EmailContactLinks } from '@/components/usage-profile-link';
 import { EmptyState } from '@/components/empty-state';
 import { ERASE_PURPOSE, ErasePanel } from '@/components/erase-panel';
@@ -233,6 +234,8 @@ function ProfileView({ databaseId, subject, unreachable, projectId, eraseIn }: {
     next.delete('user');
     setParams(next);
   };
+  // Whose events are on the page: what comes after them moves them by one line at most.
+  const [drawn, setDrawn] = useState<string | null>(null);
   const profile = useQuery<InstallationProfile | UserProfile>({
     queryKey: ['analytics-profile', databaseId, subject.kind, subject.id],
     queryFn: () => (subject.kind === 'installation' ? profilesApi.installation(databaseId, subject.id) : profilesApi.user(databaseId, subject.id)),
@@ -262,8 +265,10 @@ function ProfileView({ databaseId, subject, unreachable, projectId, eraseIn }: {
             <CountsCard profile={profile.data} />
           </div>
           {profile.data.kind === 'installation' ? <IdentityHistory profile={profile.data} databaseId={databaseId} /> : null}
-          <LinksCards links={profile.data.links} />
-          <EventFeed databaseId={databaseId} subject={subject} unreachable={unreachable} />
+          <LinksCards links={profile.data.links}>
+            <ProfileConversations projectId={projectId} profile={profile.data} late={drawn === subject.id} />
+          </LinksCards>
+          <EventFeed databaseId={databaseId} subject={subject} unreachable={unreachable} onDrawn={setDrawn} />
         </>
       ) : null}
     </div>
@@ -494,7 +499,16 @@ function CountsCard({ profile }: { profile: InstallationProfile | UserProfile })
   );
 }
 
-function LinksCards({ links }: { links: ProfileLinks }) {
+/** AN-128: by the ID of the page first, then by those seen last with it, as the crash groups and submissions beside it. */
+function ProfileConversations({ projectId, profile, late }: { projectId: string; profile: InstallationProfile | UserProfile; late: boolean }) {
+  return profile.kind === 'installation' ? (
+    <SupportConversations projectId={projectId} late={late} installationIds={[profile.installation.installationId]} userIds={profile.identity.map(({ userId }) => userId)} />
+  ) : (
+    <SupportConversations projectId={projectId} late={late} userIds={[profile.user.userId]} installationIds={profile.identity.map(({ installationId }) => installationId)} />
+  );
+}
+
+function LinksCards({ links, children }: { links: ProfileLinks; children: ReactNode }) {
   return (
     <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-2">
       <Card data-testid="profile-crash-links">
@@ -545,13 +559,14 @@ function LinksCards({ links }: { links: ProfileLinks }) {
           {links.truncated.submissions ? <p className="mt-2 text-xs text-muted-foreground">The 100 most recent are listed.</p> : null}
         </CardContent>
       </Card>
+      {children}
     </div>
   );
 }
 
 // --- The event feed (AN-123) -----------------------------------------------------------------------------
 
-function EventFeed({ databaseId, subject, unreachable }: { databaseId: string; subject: ProfileSubject; unreachable: string }) {
+function EventFeed({ databaseId, subject, unreachable, onDrawn }: { databaseId: string; subject: ProfileSubject; unreachable: string; onDrawn: (subjectId: string) => void }) {
   const [filters, setFilters] = useState<{ name: string; from: string; to: string }>({ name: '', from: '', to: '' });
   const [cursors, setCursors] = useState<string[]>([]);
   const cursor = cursors.at(-1);
@@ -560,6 +575,9 @@ function EventFeed({ databaseId, subject, unreachable }: { databaseId: string; s
     queryFn: () => profilesApi.events(databaseId, subject, { ...filters, ...(cursor ? { cursor } : {}) }),
     placeholderData: keepPreviousData,
   });
+  useEffect(() => {
+    if (!feed.isLoading) onDrawn(subject.id);
+  }, [feed.isLoading, subject.id]);
   const set = (key: 'name' | 'from' | 'to', value: string) => {
     setCursors([]);
     setFilters((current) => ({ ...current, [key]: value }));

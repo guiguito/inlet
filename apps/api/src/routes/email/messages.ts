@@ -66,7 +66,7 @@ const sentSchema = z.object({ id: z.string().describe('Prefixed msg_.'), state: 
 const idempotencyHeaders = z.looseObject({ 'idempotency-key': z.string().optional().describe('EM-072: 1 to 256 characters. The same request with the same key, within 24 hours, answers the first answer and sends nothing more.') });
 
 /** Read by hand, so that an empty one is refused and not ignored. */
-function idempotencyKey(headers: Record<string, unknown>): string | null {
+export function idempotencyKey(headers: Record<string, unknown>): string | null {
   const given = headers['idempotency-key'];
   if (given === undefined) return null;
   if (typeof given !== 'string' || !/^[\x20-\x7E]{1,256}$/.test(given) || given.trim() === '') throw apiError('validation_failed', 'An Idempotency-Key has 1 to 256 printable characters.', [{ path: 'Idempotency-Key', code: 'invalid', message: '1 to 256 characters.' }]);

@@ -49,6 +49,8 @@ export type ClientOptions = {
    * reach the services or the database directly (FR-123, DECISIONS 27).
    */
   fetch?: typeof globalThis.fetch;
+  /** Where people and agents reach the deployment, when it is not `baseUrl`: the API, which calls itself, has none. */
+  publicUrl?: string;
 };
 
 export class InletClient {
@@ -56,12 +58,19 @@ export class InletClient {
   private readonly secretKey: string;
   private readonly timeoutMs: number;
   private readonly fetch: typeof globalThis.fetch;
+  private readonly publicUrl: string;
 
   constructor(options: ClientOptions) {
     this.baseUrl = options.baseUrl.replace(/\/$/, '');
     this.secretKey = options.secretKey;
     this.timeoutMs = options.timeoutMs ?? 30_000;
     this.fetch = options.fetch ?? globalThis.fetch;
+    this.publicUrl = (options.publicUrl ?? options.baseUrl).replace(/\/$/, '');
+  }
+
+  /** The whole address of a path, for an answer to hold. It asks for the key like any other request. */
+  address(path: string): string {
+    return `${this.publicUrl}${path}`;
   }
 
   async request<T>(
