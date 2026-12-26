@@ -227,7 +227,7 @@ async function context() {
     await db.query(`insert into crash_releases (id, crash_database_id, version, "order") select 'crl_' || substr(md5($1 || r), 1, 12), $1, '1.' || r || '.0', r from generate_series(1, 30) r`, [id]);
     await db.query(`insert into crash_groups (id, crash_database_id, fingerprint, kind, exception_type, top_frame, state, count, affected_users, first_seen_at, last_seen_at) select 'cgr_' || substr(md5($1 || g), 1, 12), $1, md5($1 || g), 'exception', 'Error' || g, 'frame' || g || ' main.js', (case when g % 3 = 0 then 'resolved' else 'open' end)::inlet_crash_group_state, 100, 80, now() - interval '90 days', now() from generate_series(1, 500) g`, [id]);
     await db.query(`insert into crash_reports (id, crash_database_id, crash_group_id, event_id, received_at, effective_at, kind, release_id, os_name, user_id, installation_id, session_id, envelope)
-      select 'crp_' || substr(md5($1 || k), 1, 16), $1, 'cgr_' || substr(md5($1 || 1 + (k * 31) % 500), 1, 12), gen_random_uuid()::text, at, at, 'exception', 'crl_' || substr(md5($1 || 1 + k % 30), 1, 12), 'iOS', user_id, installation_id, session_id, jsonb_build_object('exception', jsonb_build_object('type', 'Error', 'message', 'boom', 'frames', (select jsonb_agg(jsonb_build_object('function', md5(k || 'f' || f), 'file', 'main.js', 'line', f)) from generate_series(1, 30) f)))
+      select 'crp_' || substr(md5($1 || k), 1, 16), $1, 'cgr_' || substr(md5($1 || 1 + abs(hashtext('g' || k)) % 500), 1, 12), gen_random_uuid()::text, at, at, 'exception', 'crl_' || substr(md5($1 || 1 + k % 30), 1, 12), 'iOS', user_id, installation_id, session_id, jsonb_build_object('exception', jsonb_build_object('type', 'Error', 'message', 'boom', 'frames', (select jsonb_agg(jsonb_build_object('function', md5(k || 'f' || f), 'file', 'main.js', 'line', f)) from generate_series(1, 30) f)))
       from t_people where k % 2 = ${i}`, [id]);
   }
   await db.query(`insert into submissions (id, feedback_database_id, form_version_id, form_version, submission_intent_id, answers, installation_id, session_id, user_id, created_at)
@@ -250,7 +250,7 @@ async function context() {
         await sleep(1_000);
       }
     };
-    const event = (name, person, ago) => ({ eventId: randomUUID(), timestamp: new Date(Date.now() - ago).toISOString(), name, installationId: person.installation_id, ...(person.user_id ? { userId: person.user_id } : {}), sessionId: person.session_id, platform: 'web', app: { version: '1.4.0' }, sdk: { name: 'inlet-load', version: '1.0.0' } });
+    const event = (name, person, ago) => ({ eventId: randomUUID(), timestamp: new Date(Date.now() - ago).toISOString(), name, params: name === 'screen_viewed' ? { screen: `Screen ${Math.floor(Math.random() * 30)}` } : { plan: 'pro', items: 3 }, installationId: person.installation_id, ...(person.user_id ? { userId: person.user_id } : {}), sessionId: person.session_id, platform: 'web', app: { version: '1.4.0' }, sdk: { name: 'inlet-load', version: '1.0.0' } });
     const people = await rows(`select p.user_id, p.installation_id, p.session_id from support_conversations c join support_participants p on p.conversation_id = c.id where c.support_database_id = $1 and c.number > ${CONVERSATIONS} - 1000`, [s.id]);
     const store = new URL(process.env.LOAD_CLICKHOUSE);
     const name = store.pathname.slice(1) || 'inlet';
@@ -260,7 +260,7 @@ async function context() {
     if (!asked.ok) throw new Error(await asked.text());
     const known = (await asked.text()).trim().split('\n').map((line) => JSON.parse(line));
     if (known.length !== names.length) throw new Error(`${known.length} names in the event store, of ${names.length}`);
-    for (const person of people) await send(Array.from({ length: 30 }, (_, i) => event(names[3 + (i % 40)], person, i * 4 * 3_600_000 + 60_000)));
+    for (const person of people) await send(Array.from({ length: 30 }, (_, i) => event(i % 4 === 1 ? 'screen_viewed' : names[4 + i], person, i * 4 * 3_600_000 + 60_000)));
     const [days, perPerson] = [10, 100];
     execFileSync('node', [path.join(repoRoot, 'scripts/analytics-seed.mjs'), 'seed'], { stdio: 'inherit', env: { ...process.env, SEED_EXISTING: '1', SEED_DATABASE: name, SEED_DB_KEY: String(known[0].k), SEED_NAME_IDS: JSON.stringify(known.map(({ id }) => id)), SEED_DAYS: String(days), SEED_ACTIVE: String(Math.round(number('LOAD_EVENTS', 10_000_000) / days / perPerson)), SEED_EVENTS: String(perPerson), SEED_POOL: '30000', SEED_NEW: '500', SEED_START_DAY: new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10), SEED_MERGE: '0', CLICKHOUSE_HTTP: store.origin, CLICKHOUSE_USER: store.username, CLICKHOUSE_PASSWORD: decodeURIComponent(store.password) } });
   }

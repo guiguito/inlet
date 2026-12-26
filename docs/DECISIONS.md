@@ -8864,3 +8864,23 @@ transaction of the migration, since a pooler shares connections. *Rejected*: lea
 - **Release 10 to this version, both migrations at once**: every row the same, the next start of Release 10 on it works and touches no row of support in 75 seconds, and a crash resolved there brings its conversation back once this version runs again.
 - **Stage A on the database of stage B reads, answers, takes back and merges, and does not see the third kind of snooze.** What waits for a crash stands in Waiting or To answer there, so nothing hangs unseen while it runs. The harm comes after: it ends a wait in the two columns it knows, so a conversation whose person wrote is snoozed again under this version, unanswered and
   in no view of the team. `docs/DEPLOYMENT.md` has the statements that repair it, the sessions and the links of merged conversations, each tried on such a database. *Rejected*: a pass that repairs by itself. Stage A was never released, and the deployment there is goes back to Release 10, which writes nothing of support.
+
+**The load, with a panel beside each conversation.** `scripts/support-load.mjs`, with its step `context`, December 26, 2026, the image of 4ff5353: the workload of 38.22, and beside it 100,000 crash reports in two databases, 100,000 submissions, 60,000 contacts, a config of 60 parameters and ten million events. PostgreSQL, RustFS and Inlet on two processors with 4 GB as in 38.22, ClickHouse on two others. Each of 20 members opens another
+conversation about twice a minute, and the page's seven questions are asked at once. Two runs of 11 minutes, load average 1.8 to 4.2 and 1.1 to 3.2. At the 95th percentile, in milliseconds:
+
+| Budget of 9.4 | Asked | Run 1 | Run 2 |
+| --- | --- | --- | --- |
+| Panel: usage | 1,000 | 108 | 95 |
+| Panel: crashes; submissions; config | 1,000 | 39; 39; 37 | 36; 35; 36 |
+| Panel: email; other conversations; links | 1,000 | 25; 20; 20 | 26; 20; 21 |
+| Client request with nothing new, on the server; seen from the client | 10 | 0.9; 2.4 | 0.9; 2.3 |
+| Message stored | 150 | 32 | 30 |
+| Visible in an open inbox | 5,000 | 3,835 | 3,817 |
+| A view with its counts | 300 | 32 | 33 |
+| A conversation of 200 entries | 200 | 31 | 32 |
+| Search, the seven kinds together; an ordinary word | 1,000 | 110; 186 | 78; 192 |
+
+- **Every budget holds, and one place for each part (38.27) is enough**: 894 panels, none refused, and no usage `partial` or `unavailable`. Crashes, submissions, config and usage found something in every one, email and other conversations in two of three. The slowest part took 784 ms once in the first run, in a moment when everything took about 700, and 110 in the second. That moment was not explained.
+- **Messages, views and conversations took up to twice as long as in 38.22** (18 to 21, 16 to 17 and 13 to 16 ms). What of it is the panel, and what the event store and the larger database, was not taken apart.
+- *Not measured*: twenty panels opened in the same instant (they open within four seconds at the start of a run), and the ten million events a day of UX Analytics.
+- **`0002` takes 5 to 11 s with 200,000 conversations**, twelve times on a busy machine, nearly all of it the `UPDATE` of the participants.
