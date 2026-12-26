@@ -35,33 +35,25 @@ async function waitingFor(db: Db, plan: EmailWarmupRow, domain: Of['domain'], ot
       where m.state = 'queued' and m.email_database_id = ${plan.emailDatabaseId} and m.priority in (2, 3) and m.sender_domain = ${domain.name}
         and exists (select 1 from email_stream_assignments a where a.email_database_id = m.email_database_id and a.stream = m.stream and a.connection_id = ${domain.connectionId})
     ) line group by 1, 2 order by max(place_in_line)`);
-  return found.rows.map(({ kind, id, n, last, due }) => ({ sendingKind: kind, sendingId: id, waiting: n, finishesOn: dayOfLast(plan, domain, last, due, others) }));
-}
-
-/** The day that the message at this place in line leaves, if every day goes well. Null: receipts take the whole of each day. */
-function dayOfLast(plan: EmailWarmupRow, domain: Of['domain'], place: number, due: string, others: number): string | null {
-  const days = warmupDaysLeft({ volumes: plan.volumes, day: plan.day, daySent: plan.daySent, paused: plan.state === 'paused' }, place, others);
-  if (days === null) return null;
-  const leaves = addDays(plan.dayDate, days);
-  // One that is scheduled does not leave before its time, whatever room there is.
-  const scheduled = today(domain, Date.parse(due));
-  return leaves > scheduled ? leaves : scheduled;
+  return found.rows.map(({ kind, id, n, last, due }) => {
+    const days = warmupDaysLeft({ volumes: plan.volumes, day: plan.day, daySent: plan.daySent, paused: plan.state === 'paused' }, last, others);
+    if (days === null) return { sendingKind: kind, sendingId: id, waiting: n, finishesOn: null };
+    const leaves = addDays(plan.dayDate, days);
+    // One that is scheduled does not leave before its time, whatever room there is.
+    const scheduled = today(domain, Date.parse(due));
+    return { sendingKind: kind, sendingId: id, waiting: n, finishesOn: leaves > scheduled ? leaves : scheduled };
+  });
 }
 
 /**
- * EM-266: the same day for one issue or campaign, which its page asks for every few seconds: its last message, by the index of its waves, and how many stand before
- * it, by that of the queue, with nothing to sort.
+ * EM-266: that day for one issue or campaign, as the page of the plan says it. Null: receipts take the whole of each day.
+ * ponytail: it counts all that waits for the domain, 40 ms for 100,000 messages, and is asked only while the day is full; keep it for some seconds if that is ever too much.
  */
 export async function finishesOn(db: Db, databaseId: string, connectionId: string, domainName: string, sendingId: string): Promise<string | null> {
   const [found] = await joined(db).where(and(eq(emailWarmups.emailDatabaseId, databaseId), eq(emailDomains.connectionId, connectionId), eq(emailDomains.name, domainName), ne(emailWarmups.state, 'ended')));
   if (!found) return null;
-  const { plan, domain } = found;
-  const { rows: [line] } = await db.execute<{ place: number; due: string | null }>(sql`
-    with last as (select priority, not_before, place from email_messages where sending_id = ${sendingId} and state = 'queued' and sending_kind in ('issue', 'campaign') order by priority desc, not_before desc, place desc limit 1)
-    select count(*)::float8 as place, (select not_before from last)::text as due from email_messages m, last
-    where m.state = 'queued' and m.email_database_id = ${databaseId} and m.priority in (2, 3) and m.sender_domain = ${domainName} and (m.priority, m.not_before, m.place) <= (last.priority, last.not_before, last.place)
-      and exists (select 1 from email_stream_assignments a where a.email_database_id = m.email_database_id and a.stream = m.stream and a.connection_id = ${connectionId})`);
-  return line!.due === null ? null : dayOfLast(plan, domain, line!.place, line!.due, await transactionalPerDay(db, plan, domain));
+  const waiting = await waitingFor(db, found.plan, found.domain, await transactionalPerDay(db, found.plan, found.domain));
+  return waiting.find((one) => one.sendingId === sendingId)?.finishesOn ?? null;
 }
 
 type Of = { plan: EmailWarmupRow; domain: { name: string; connectionId: string; timezone: string } };

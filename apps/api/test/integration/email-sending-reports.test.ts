@@ -170,9 +170,9 @@ describe('reports of issues and campaigns', () => {
     const old = await send({ name: 'Old' }, 2);
     await h.ctx.db.execute(sql`update email_sendings set started_at = started_at - interval '40 days' where id = ${old}`);
     await c.write({ name: 'Draft' });
-    const figures = { recipients: 3, accepted: 3, delivered: 2, clicks: 0, unsubscribed: 0, goalReached: 0 };
+    const figures = { recipients: 3, accepted: 3, delivered: 2, bouncedHard: 1, complained: 0, clicks: 0, unsubscribed: 0, goalReached: 0 };
     const listed = (await c.ok('GET', '/campaigns')).campaigns as Json[];
-    expect(listed.map(({ name, figures: found }) => [name, found && { ...found }])).toEqual([['Draft', null], ['Old', { ...figures, recipients: 2, accepted: 0, delivered: 0 }], ['Sent', figures]]);
+    expect(listed.map(({ name, figures: found }) => [name, found && { ...found }])).toEqual([['Draft', null], ['Old', { ...figures, recipients: 2, accepted: 0, delivered: 0, bouncedHard: 0 }], ['Sent', figures]]);
     const day = (ago: number) => new Date(Date.now() - ago * 86_400_000).toISOString().slice(0, 10);
     const named = async (query: string) => ((await c.ok('GET', `/campaigns?${query}`)).campaigns as Json[]).map(({ name }) => name);
     expect(await named(`from=${day(50)}&to=${day(30)}`)).toEqual(['Old']);
