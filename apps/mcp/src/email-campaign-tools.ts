@@ -34,7 +34,7 @@ export function registerEmailCampaignTools(server: McpServer, client: InletClien
     'get_email_campaign',
     {
       title: 'Read a campaign',
-      description: `What is written, with bodies as Markdown, and the \`revision\` that a save or a sending needs; its state and why; \`waves\`, \`nextWave\`, \`guard\`, \`news\`, \`test\` and \`goal\` once it has started. \`changesNotInVersion\`: what is written differs from what is scheduled. \`updateAvailable\`: the brand, the sender or the list changed since. ${HELD}`,
+      description: `What is written, with bodies as Markdown, and the \`revision\` that a save or a sending needs; its state and why; \`waves\`, \`nextWave\`, \`guard\`, \`news\`, \`test\` and \`goal\` once it has started; \`waits\` when released messages wait for the daily quota, with \`until\` and \`expectedEnd\`, which ends by itself: do not send again. \`changesNotInVersion\`: what is written differs from what is scheduled. \`updateAvailable\`: the brand, the sender or the list changed since. ${HELD}`,
       inputSchema: { emailDatabaseId, campaignId },
       annotations: reads,
     },

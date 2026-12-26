@@ -3,7 +3,7 @@ import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-quer
 import { toast } from 'sonner';
 import { AT_ONCE, firstTenth, planOf, releaseOfWave, type HeldReason } from '@inlet/shared/email';
 import { ApiError } from '@/lib/api';
-import { countNow, isLost, quotaLeft, receiving, sendingsApi, timeToSend, type Confirmed, type FollowUp, type Preflight, type Sending } from '@/lib/email-sendings';
+import { countNow, hasStarted, isLost, isOver, quotaLeft, receiving, sendingsApi, timeToSend, type Confirmed, type FollowUp, type Preflight, type Sending } from '@/lib/email-sendings';
 import { pluralize } from '@/lib/format';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -178,6 +178,7 @@ function Confirming({ sending: opened, act, onClose, winner = 'a', hadLeft, zone
     if (failure instanceof Slow) throw new Unsure(true);
     throw isLost(failure) ? new NotDone() : failure;
   };
+  const overtaken = (now: Sending) => `${act === 'choose' && now.test?.winner ? `Version ${now.test.winner.toUpperCase()} was chosen meanwhile` : act === 'release' && now.waves.length > sending.waves.length ? `Wave ${now.waves.length} was released meanwhile` : `This campaign is now ${STATES[now.state].words.toLowerCase()}`}. Somebody changed it, or it went on by itself. Read its page before you do anything.`;
   const words = wordsOf({ act, sending, winner, over });
   const finish = (now: Sending) => {
     void written(now);
@@ -214,7 +215,12 @@ function Confirming({ sending: opened, act, onClose, winner = 'a', hadLeft, zone
         window.setTimeout(() => setResting(false), 1_000);
       } else if (error instanceof NotDone && act === 'retry') await counted.refetch();
       // What somebody else saved or did is on the page behind.
-      else if (error instanceof Elsewhere) void written(error.now);
+      else if (error instanceof Elsewhere) {
+        void written(error.now);
+        // The page becomes another one, and this dialog goes with the one it was on.
+        const begun = (one: Sending) => hasStarted(one) || isOver(one);
+        if (hadLeft !== undefined || begun(error.now) !== begun(sending)) toast.info(overtaken(error.now), { duration: 10_000 });
+      }
       else if (error instanceof ApiError) void queryClient.invalidateQueries({ queryKey: sendingKey(database.id, id) });
     },
   });
@@ -241,7 +247,7 @@ function Confirming({ sending: opened, act, onClose, winner = 'a', hadLeft, zone
   const asks = !moved && !unsure;
   const said =
     failure instanceof Unsure ? `${failure.yet ? 'No answer yet.' : 'No answer came.'} ${words.may} Look again before you do anything.`
-    : failure instanceof Elsewhere ? `${act === 'choose' && failure.now.test?.winner ? `Version ${failure.now.test.winner.toUpperCase()} was chosen meanwhile` : act === 'release' && failure.now.waves.length > sending.waves.length ? `Wave ${failure.now.waves.length} was released meanwhile` : `This campaign is now ${STATES[failure.now.state].words.toLowerCase()}`}. Somebody changed it, or it went on by itself. Read its page before you do anything.`
+    : failure instanceof Elsewhere ? overtaken(failure.now)
     : failure instanceof NotDone ? (act === 'retry' ? 'No answer came. How many are left to send again was counted anew below.' : `${words.not}: no answer came, and nothing has moved. Check your connection, then try again.`)
     : changed ? `It is for ${people(changed.now)} now, not ${changed.was.toLocaleString()}. ${act === 'schedule' || act === 'update' ? 'Nothing was changed.' : 'Nothing was sent.'} Look at who they are, then press again if that is right.`
     : stale ? `Somebody changed this campaign since you opened this. ${words.not}. Close it, and read what they changed.`

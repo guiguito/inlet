@@ -83,6 +83,8 @@ export type Sending = SendingSummary & {
   /** What a follow-up may leave out, of one that the guard paused. */
   guardCause: { imports: string[]; domains: string[] } | null;
   /** Where what was written beside the version that left is now. */
+  /** EM-227: what its released messages wait for. Null while they leave. */
+  waits: { for: 'quota'; connection: string; people: number; until: string | null; expectedEnd: string } | null;
   changes: { id: string; name: string } | null;
   goal: GoalResults | null;
   test: TestResults | null;

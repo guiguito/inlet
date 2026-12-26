@@ -3,9 +3,9 @@ import { Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { DownloadIcon } from 'lucide-react';
 import { toast } from 'sonner';
-import { planOf, type Plan } from '@inlet/shared/email';
+import { firstTenth, planOf, type Plan } from '@inlet/shared/email';
 import { ApiError } from '@/lib/api';
-import { contentOfB, hasStarted, isOver, quotaLeft, receiving, releasedPeople, sendingsApi, timeToSend, type GoalResults, type Sending, type SendingReport, type TestResults } from '@/lib/email-sendings';
+import { contentOfB, hasStarted, isOver, receiving, releasedPeople, sendingsApi, type GoalResults, type Sending, type SendingReport, type TestResults } from '@/lib/email-sendings';
 import { formatDateTime, languageName, pluralize } from '@/lib/format';
 import { EmptyState } from '@/components/empty-state';
 import { Button } from '@/components/ui/button';
@@ -16,7 +16,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { CampaignActs, CampaignHeader, notWrittenTo, Why } from './campaign-acts';
 import { CampaignEditor, GuardField } from './campaign-editor';
-import { ActProblem, dayText, Note, percentText, useConnections } from './delivery-parts';
+import { ActProblem, Note, percentText } from './delivery-parts';
 import { calledLanguage } from './message-words';
 import { Failed, peopleKey, useAct, usePeople, usePlace, ViewHeader } from './parts';
 import { PlanField } from './plan-field';
@@ -131,21 +131,18 @@ function Progress({ sending }: { sending: Sending }) {
         {left > 0 ? `, ${left.toLocaleString()} ${isOver(sending) ? 'never written to' : 'still to be written to'}` : ''}
         {audience.heldOut > 0 ? `, ${audience.heldOut.toLocaleString()} held out to compare` : ''}.
       </p>
-      <ExpectedEnd sending={sending} left={left} />
       <LeftOut leftOut={audience.leftOut} />
     </div>
   );
 }
 
-/** EM-227: released messages wait for the renewal of the quota. Said to whoever may read the connection. */
-function ExpectedEnd({ sending, left }: { sending: Sending; left: number }) {
-  const connection = useConnections().data?.find(({ streams }) => streams.includes(sending.draft.stream));
-  const waiting = releasedPeople(sending) - (receiving(sending) - left);
-  if (sending.state !== 'sending' || !connection || waiting <= 0 || quotaLeft(connection) > 0) return null;
-  const end = new Date(Date.now() + timeToSend(waiting, connection).days * 86_400_000).toISOString().slice(0, 10);
+const dateText = (at: string, time: Intl.DateTimeFormatOptions = {}) => new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'long', ...time }).format(new Date(at));
+/** EM-227: what was released waits for the quota, and until when. */
+function Waits({ waits: { connection, people: count, until, expectedEnd }, all }: { waits: NonNullable<Sending['waits']>; /** Everybody was released. */ all: boolean }) {
   return (
-    <p className="text-sm" data-testid="expected-end">
-      The daily quota of {connection.name} is used up, so the rest waits until it renews. {releasedPeople(sending) < receiving(sending) ? 'What is released' : 'It'} should finish around {dayText(end)}, if nothing else takes the quota.
+    <p className="numeric" data-testid="waits">
+      {all ? 'Everybody was released. ' : ''}
+      {pluralize(count, 'message')} {count === 1 ? 'waits' : 'wait'} for the daily quota of {connection}, which renews {until ? `on ${dateText(until, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}` : 'little by little'}. {all ? 'It should finish' : count === 1 ? 'It should leave' : 'The last of them should leave'} around {dateText(expectedEnd)}.
     </p>
   );
 }
@@ -154,7 +151,8 @@ function ExpectedEnd({ sending, left }: { sending: Sending; left: number }) {
 function NextWave({ sending }: { sending: Sending }) {
   const { may } = useMaySend(sending);
   const [planning, setPlanning] = useState(false);
-  const { nextWave: next, test, state, audience, news, held } = sending;
+  const { nextWave: next, test, state, audience, news, held, waits } = sending;
+  const all = !test?.waiting && (!next || next.people === 0);
   const still = state === 'paused' || state === 'held';
   const words = () => {
     if (!audience) return null;
@@ -169,7 +167,7 @@ function NextWave({ sending }: { sending: Sending }) {
         'The others wait for the version you choose, below.'
       );
     }
-    if (!next || next.people === 0) return still ? null : 'Everybody was released. The last messages are leaving.';
+    if (!next || next.people === 0) return still || waits ? null : 'Everybody was released. The last messages are leaving.';
     const wave = (
       <span className="numeric font-medium">
         Next, wave {next.number}: {people(next.people)}.
@@ -189,10 +187,11 @@ function NextWave({ sending }: { sending: Sending }) {
   const said = words();
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
-      {said ? (
-        <p className="min-w-0 flex-1 basis-60" data-testid="next-wave">
-          {said}
-        </p>
+      {said || waits ? (
+        <div className="min-w-0 flex-1 basis-60 space-y-2">
+          {waits ? <Waits waits={waits} all={all} /> : null}
+          {said ? <p data-testid="next-wave">{said}</p> : null}
+        </div>
       ) : null}
       {may && next && next.people > 0 ? (
         <Button size="sm" variant="outline" onClick={() => setPlanning(true)}>
@@ -219,10 +218,16 @@ function PlanDialog({ sending: opened, onClose }: { sending: Sending; onClose: (
   const words = (one: Plan | null) => {
     const { everyMinutes } = planOf({ plan: one, skipFirstTenth: draft.skipFirstTenth }, receiving(sending));
     const every = spanText(everyMinutes * 60);
-    if (!before) return `${people(left)}, as soon as the campaign goes on.`;
-    if (before.handedOverAt === null) return `${people(left)}, ${every} after the last message of the wave before has left, if nothing is wrong.`;
+    if (!before) {
+      const tenth = draft.skipFirstTenth ? null : firstTenth(receiving(sending));
+      const first = tenth && 'steps' in tenth && 'people' in tenth.steps[0]! ? tenth.steps[0].people : null;
+      return first === null ? `${people(left)}, as soon as the campaign goes on.` : `A first tenth of ${people(first)} as soon as the campaign goes on, and everyone else ${every} after it, if nothing is wrong.`;
+    }
+    // EM-618: nobody after the test leaves before a version has won, whatever the plan says.
+    const won = sending.test?.waiting ? ', once a version has won' : '';
+    if (before.handedOverAt === null) return `${people(left)}${won}, ${every} after the last message of the wave before has left, if nothing is wrong.`;
     const at = new Date(Date.parse(before.handedOverAt) + everyMinutes * 60_000);
-    return at.getTime() <= Date.now() ? `${people(left)}. The ${every} after the wave before have passed, so they leave at once if nothing is wrong.` : `${people(left)}, ${every} after the wave before: ${formatDateTime(at)}, if nothing is wrong.`;
+    return at.getTime() <= Date.now() ? won ? `${people(left)}${won}, if nothing is wrong.` : `${people(left)}. The ${every} after the wave before have passed, so they leave at once if nothing is wrong.` : won ? `${people(left)}${won}, and not before ${formatDateTime(at)}, ${every} after the wave before.` : `${people(left)}, ${every} after the wave before: ${formatDateTime(at)}, if nothing is wrong.`;
   };
   const changed = JSON.stringify([plan, guard]) !== JSON.stringify([draft.plan, draft.guard]);
   const save = useAct({

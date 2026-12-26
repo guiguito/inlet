@@ -117,6 +117,9 @@ export function quotaLeft(connection: Pick<EmailConnectionRow, 'usageDay' | 'usa
   return Math.max(0, Math.floor(record.daily.messages * (bulk ? 1 - RESERVED : 1)) - used);
 }
 
+/** How many messages to many it takes a day. */
+export const bulkADay = (messages: number): number => Math.max(1, Math.floor(messages * (1 - RESERVED)));
+
 /** When a quota that is used up may be used again. */
 export const quotaRenewal = (connection: Pick<EmailConnectionRow, 'nextCheckAt'>, record: Capabilities): Date =>
   record.daily.window === 'utc_day' ? nextUtcDay() : new Date(Math.max(connection.nextCheckAt.getTime(), Date.now() + 60_000));

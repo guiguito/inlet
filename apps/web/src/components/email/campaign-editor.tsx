@@ -103,7 +103,13 @@ export function CampaignEditor({ sending, onUnsaved }: { /** As it was last read
   // It began, or was sent by somebody else, with something on this page that it does not have.
   const began = hasStarted(sending) || isOver(sending) || (draft.error instanceof ApiError && draft.error.code === 'sending_state_conflict');
   const [copyAsked, setCopyAsked] = useState(false);
-  const keepMine = () => (wouldBeLost.length > 0 ? setCopyAsked(true) : copy.mutate());
+  const overtaken = useRef<HTMLDivElement>(null);
+  const keepMine = () => {
+    if (wouldBeLost.length === 0) return copy.mutate();
+    setCopyAsked(true);
+    // Pressed from the corner of the screen, far from where the reason is.
+    window.requestAnimationFrame(() => overtaken.current?.focus());
+  };
 
   // --- What it says -------------------------------------------------------------------------------
   const [language, setLanguage] = useState(() => (Object.hasOwn(value.content, database.defaultLanguage) ? database.defaultLanguage : (Object.keys(value.content)[0] ?? database.defaultLanguage)));
@@ -185,7 +191,7 @@ export function CampaignEditor({ sending, onUnsaved }: { /** As it was last read
         />
       ) : null}
       {began ? (
-        <div data-testid="began">
+        <div ref={overtaken} tabIndex={-1} className="scroll-mt-20" data-testid="began">
           <Note
             tone="bad"
             action={
@@ -319,7 +325,7 @@ export function CampaignEditor({ sending, onUnsaved }: { /** As it was last read
         when={canEdit && (unsaved || wouldBeLost.length > 0)}
         save={async () => (await draft.flush()) && wouldBeLost.length === 0}
         title="Leave before it is saved?"
-        lost={wouldBeLost.length > 0 ? `${wouldBeLost.join(' ')} What you typed there is lost if you leave now; the rest is saved.` : draft.state === 'conflict' ? 'Somebody else changed it, and what you typed since is not saved. Compare the two first, or lose yours.' : draft.state === 'refused' ? `It could not be saved: ${errorText(draft.error)} What you changed since the last save is lost.` : 'What you typed last is still on its way. This page closes by itself once it is saved.'}
+        lost={began ? 'It began to leave while you were writing, so what you typed cannot be saved here. Stay to keep it as a copy, or leave and lose it.' : wouldBeLost.length > 0 ? `${wouldBeLost.join(' ')} What you typed there is lost if you leave now; the rest is saved.` : draft.state === 'conflict' ? 'Somebody else changed it, and what you typed since is not saved. Compare the two first, or lose yours.' : draft.state === 'refused' ? `It could not be saved: ${errorText(draft.error)} What you changed since the last save is lost.` : 'What you typed last is still on its way. This page closes by itself once it is saved.'}
         leave="Leave and lose it"
         stay="Stay here"
       />

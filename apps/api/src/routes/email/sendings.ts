@@ -80,6 +80,12 @@ export const sendingSchema = z.object({
     figures: z.object({ accepted: z.int(), delivered: z.int(), bouncedHard: z.int(), bouncedSoft: z.int(), complained: z.int(), failed: z.int(), unknown: z.int(), skippedFrequencyCap: z.int().describe('EM-622: they had received enough. A follow-up of `capped` is for them.'), trackedClicked: z.int().describe('People, of those tracked one by one.'), goalReached: z.int() }),
   })),
   nextWave: z.object({ number: z.int(), people: z.int(), release: z.enum(['by_hand', 'by_itself']), at: z.date().nullable().describe('When it leaves by itself, if the guard finds nothing and at least 80% of the messages accepted were heard of. Null: once the wave before was handed over, when a person releases it, or while it waits for the winner of the test (`test.waiting`).') }).nullable(),
+  waits: z.object({
+    for: z.enum(['quota']).describe('`quota`: the daily quota of the connection is used up, less the tenth kept for transactional messages. Others may be added: show what you do not know as a wait.'),
+    connection: z.string().describe('The name of the connection.'), people: z.int().describe('How many released messages wait.'),
+    until: z.date().nullable().describe('When the quota renews. Null when it renews little by little, over any 24 hours.'),
+    expectedEnd: z.date().describe('When the last of them should leave, if nothing else takes the quota.'),
+  }).nullable().describe('EM-227: what the messages released wait for while it is being sent. Null when they are leaving.'),
   guard: z.object({ bounces: judged, complaints: judged }).nullable().describe('EM-260: what the guard sees, since a person resumed it if it paused.'),
   guardCause: z.object({ imports: z.array(z.string()), domains: z.array(z.string()) }).nullable().describe('EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before. Null otherwise.'),
   changes: z.object({ id: z.string(), name: z.string() }).nullable().describe('EM-472: the draft that keeps what was written beside the version that left. Null when nothing was, or once it is deleted.'),

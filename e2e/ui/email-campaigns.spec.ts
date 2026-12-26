@@ -290,6 +290,14 @@ test('beyond 2,000 people a first tenth leaves, unless somebody says otherwise i
   await dialog(page).getByRole('button', { name: 'Send to 2,100 people' }).click();
   await expect(page.getByTestId('wave-table')).toContainText('2,100', { timeout: 30_000 });
   expect((await s.read(id)).draft.skipFirstTenth).toBe(true);
+
+  // Before any wave has left, everyone left in one wave still begins with it.
+  const waits = await s.write({ name: 'By hand', plan: { steps: [{ percent: 50 }, { rest: true }], release: 'by_hand', everyMinutes: 240 } });
+  await s.sendNow(waits.id);
+  await page.goto(s.at(`&open=${waits.id}`));
+  await expect(page.getByTestId('next-wave')).toContainText('wave 1', { timeout: 30_000 });
+  await page.getByRole('button', { name: 'Change the plan' }).click();
+  await expect(dialog(page)).toContainText('A first tenth of 500 people as soon as the campaign goes on, and everyone else 30 min after it, if nothing is wrong.');
 });
 
 test('failed messages are sent again by their number, and those nobody knows about only when somebody accepts it', async ({ page, request }) => {
@@ -655,6 +663,18 @@ test('what a colleague did meanwhile is said, and not taken for what was asked',
   await dialog(page).getByRole('button', { name: 'Close', exact: true }).first().click();
   await expect(page.getByTestId('sending-state')).toContainText('Scheduled');
 
+  // Sent by another, the page becomes the one that follows it, and the dialog goes with the editor.
+  const sent = await s.write({ name: 'Sent by another' });
+  await page.goto(s.at(`&open=${sent.id}`));
+  await page.getByRole('button', { name: 'Schedule', exact: true }).click();
+  const schedules = dialog(page).getByRole('button', { name: 'Schedule for 10 people' });
+  await expect(schedules).toBeEnabled();
+  await s.sendNow(sent.id);
+  await schedules.click();
+  await expect(page.getByTestId('control-room')).toBeVisible();
+  await expect(toasts.filter({ hasText: /This campaign is now (being sent|sent)\. Somebody changed it/ })).toBeVisible();
+  await expect(toasts.filter({ hasText: 'It leaves at that time' })).toHaveCount(0);
+
   for (const [act, open, press, before] of [['pause', 'Resume', 'Resume, for 8 people', 'Paused'], ['hold', 'Let it go on', 'Let it go on, for 8 people', 'On hold']] as const) {
     const { id } = await s.write({ name: `To ${act}`, plan: BY_HAND(20) });
     await s.sendNow(id);
@@ -702,6 +722,27 @@ test('a version B that was written comes back when what differs is changed and c
   expect((await s.read(id)).draft).toMatchObject({ content: { en: { subject: 'Offline mode is here' } }, test: { what: 'content', b: { content: { en: { subject: 'B from the start' } } } } });
 });
 
+test('a copy of A that nobody touched does not come back as version B once A was rewritten', async ({ page, request }) => {
+  const s = await seed(request, 'Old copy');
+  await s.people(named('p', 4));
+  const { id } = await s.write();
+  await signIn(page);
+  await page.goto(s.at(`&open=${id}`));
+  const toggle = page.getByRole('switch', { name: 'Test two versions' });
+  await toggle.click();
+  await page.getByLabel('What differs in version B').selectOption({ label: 'The whole message' });
+  await saved(page);
+  await toggle.click();
+  await page.getByLabel('Subject', { exact: true }).fill('A, written again');
+  await saved(page);
+  await toggle.click();
+  await expect(page.getByLabel('What differs in version B')).toHaveValue('content');
+  await saved(page);
+  await page.getByRole('button', { name: 'Version B' }).click();
+  await expect(page.getByLabel('Subject', { exact: true })).toHaveValue('A, written again');
+  expect((await s.read(id)).draft.test.b.content.en.subject).toBe('A, written again');
+});
+
 test('one that begins to leave under somebody who writes keeps their words, and says where the others went', async ({ page, request }) => {
   test.setTimeout(120_000);
   const s = await seed(request, 'Begins');
@@ -738,6 +779,11 @@ test('one that begins to leave under somebody who writes keeps their words, and 
   await expect(page.getByLabel('Field')).toHaveValue('address');
   await note.getByRole('button', { name: 'Keep mine as a copy' }).click();
   await expect(note).toContainText('Finish the rules');
+  await expect(note).toBeFocused();
+  await page.getByRole('tab', { name: 'Overview' }).click();
+  await expect(dialog(page)).toContainText('It began to leave while you were writing');
+  await expect(dialog(page)).not.toContainText('the rest is saved');
+  await dialog(page).getByRole('button', { name: 'Stay here' }).click();
   await expect(page.getByTestId('save-state')).toHaveCount(0);
   await page.getByLabel('Value').fill('p1@example.com');
   await note.getByRole('button', { name: 'Keep mine as a copy' }).click();
@@ -753,6 +799,10 @@ test('one that begins to leave under somebody who writes keeps their words, and 
   await expect(toast).toContainText('It began to leave while you were writing', { timeout: 20_000 });
   await expect(page.getByText('cannot change')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Try again' })).toHaveCount(0);
+  await page.getByRole('tab', { name: 'Overview' }).click();
+  await expect(dialog(page)).toContainText('Stay to keep it as a copy');
+  await expect(dialog(page)).not.toContainText('cannot change');
+  await dialog(page).getByRole('button', { name: 'Stay here' }).click();
   await toast.getByRole('button', { name: 'Keep mine as a copy' }).click();
   await expect(page.getByRole('heading', { name: 'Typing (copy)', level: 2 })).toBeVisible();
   await expect(page.getByLabel('Subject', { exact: true })).toHaveValue('Too late');
@@ -783,6 +833,15 @@ test('another plan for what is under way: everyone left in one wave is not "at o
   await dialog(page).getByRole('button', { name: 'Use it for the 16 people left' }).click();
   await expect(page.getByTestId('next-wave')).toContainText('wave 2: 16 people');
   await expect(page.getByTestId('next-wave')).toContainText(/In (?:4 h|3 h \d+ min)/);
+
+  // Nobody after a test leaves before a version has won.
+  const tested = await s.write({ name: 'With a test', test: { what: 'subject', b: { subjects: { en: 'No network' } }, sharePercent: 20, splitPercent: 50, choose: 'person' } });
+  await s.sendNow(tested.id);
+  await s.handed(tested.id);
+  await page.goto(s.at(`&open=${tested.id}`));
+  await expect(page.getByTestId('next-wave')).toContainText('The others wait for the version you choose');
+  await page.getByRole('button', { name: 'Change the plan' }).click();
+  await expect(dialog(page)).toContainText('16 people, once a version has won');
 });
 
 test('a pause ends at a time that somebody chooses, or not', async ({ page, request }) => {
@@ -871,19 +930,31 @@ test('an answer that takes long is looked up, and the dialog can be closed witho
   await s.state(id, 'sent');
 });
 
-test('once the quota of the day is used up, the page says when it expects to finish', async ({ page, request }) => {
+test('once the quota of the day is used up, the page says when it expects to finish', async ({ page, request, browser }) => {
   test.setTimeout(90_000);
   const s = await seed(request, 'Quota');
   await s.people(named('p', 60));
   // The check by the clock would write the capabilities of the test connection again, which has no quota.
   await sql(`update email_connections set capabilities = jsonb_set($2::jsonb, '{daily}', '{"messages": 30, "window": "utc_day"}'), last_check_at = now(), next_check_at = now() + interval '1 day' where email_database_id = $1`, [s.databaseId, JSON.stringify((await s.api('/connections')).connections[0].capabilities)]);
-  const { id } = await s.write();
+  const { id } = await s.write({ plan: BY_HAND(20) });
   await s.sendNow(id);
-  await expect.poll(async () => (await s.read(id)).waves[0]?.figures.accepted, { timeout: 30_000 }).toBe(27);
+  await s.handed(id);
   await signIn(page);
-  await page.goto(s.at(`&open=${id}`));
-  await expect(page.getByTestId('expected-end')).toContainText('The daily quota of Test connection is used up');
-  await expect(page.getByTestId('expected-end')).toContainText(/finish around \w+ \d+, 20\d\d/);
+  const viewer = await as(browser, s, 'viewer');
+  // Open before the quota is used up: the pages learn it by themselves.
+  for (const one of [page, viewer]) {
+    await one.goto(s.at(`&open=${id}`));
+    await expect(one.getByTestId('next-wave')).toContainText('wave 2: 48 people');
+    await expect(one.getByTestId('waits')).toHaveCount(0);
+  }
+  await s.api(`/sendings/${id}/release`, { people: 48, wave: 2, confirmRecipientCount: 48 });
+  for (const one of [page, viewer]) {
+    await expect(one.getByTestId('waits')).toHaveText(/^Everybody was released\. 33 messages wait for the daily quota of Test connection, which renews on \w+ \d+ at \d\d:\d\d\. It should finish around \w+ \d+\.$/, { timeout: 30_000 });
+    await expect(one.getByTestId('wave-table')).toContainText('33 wait for the quota');
+    await expect(one.getByTestId('wave-table')).not.toContainText('leaving now');
+    await expect(one.getByText('The last messages are leaving')).toHaveCount(0);
+  }
+  await viewer.context().close();
 });
 
 // --- Pictures ----------------------------------------------------------------------------------------

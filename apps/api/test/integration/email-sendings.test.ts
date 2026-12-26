@@ -233,6 +233,22 @@ describe('sendings', () => {
       expect(fake.accepted).toHaveLength(1);
     });
 
+    it('held before anything left and given another time, it still says where its changes went (EM-472)', async () => {
+      await people(1);
+      const [{ id }, copy] = [await c.write(), await c.write({ name: 'Offline mode (changes)' })];
+      const at = inHours(1);
+      await schedule(id, at, 1);
+      await h.ctx.db.update(emailSendings).set({ changesId: copy.id }).where(eq(emailSendings.id, id));
+      await h.ctx.db.execute(sql`update email_domains set state = 'pending'`);
+      clock(at);
+      await c.leave();
+      expect(await heldFor(id)).toMatchObject({ reason: 'preflight_failed' });
+      await h.ctx.db.execute(sql`update email_domains set state = 'verified'`);
+      expect((await schedule(id, inHours(2, at.getTime()), 1)).json()).toMatchObject({ state: 'scheduled', changes: { id: copy.id, name: 'Offline mode (changes)' } });
+      // A draft again, it is a version of nothing.
+      expect(await c.ok('POST', `/sendings/${id}/unschedule`, {})).toMatchObject({ state: 'draft', changes: null });
+    });
+
     it('an audience that is empty at its time holds it, and a week later it is a draft again', async () => {
       await people(1);
       const { id } = await c.write();

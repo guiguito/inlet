@@ -307,6 +307,13 @@ export function WaveTable({ sending }: { sending: Sending }) {
   const tracking = draft.tracking ?? database.tracking;
   // EM-217: what was released goes on under these two holds.
   const leaves = sending.state === 'sending' || sending.held?.reason === 'wave_held' || sending.held?.reason === 'events_missing';
+  const open = waves.filter(({ handedOverAt }) => handedOverAt === null).length;
+  const waiting = (wave: Wave): string => {
+    if (!sending.waits) return leaves ? ', leaving now' : ', not all of it has left';
+    // Of several waves at once, each by its own figures.
+    const count = open === 1 ? sending.waits.people : Math.max(0, wave.people - done(wave));
+    return `, ${count.toLocaleString()} ${count === 1 ? 'waits' : 'wait'} for the quota`;
+  };
   const share = (count: number, of: number) => (of > 0 ? <span className="block text-xs text-muted-foreground">{percentText(count / of)}</span> : null);
   const sum = (name: keyof Wave['figures']) => waves.reduce((total, { figures }) => total + figures[name], 0);
   const columns: { label: string; cell: (figures: Wave['figures']) => ReactNode }[] = [
@@ -345,7 +352,7 @@ export function WaveTable({ sending }: { sending: Sending }) {
                 {wave.releasedBy ? `By ${nameOf(wave.releasedBy)}` : 'By itself'}
                 <span className="numeric block text-xs text-muted-foreground">
                   {formatDateTime(wave.releasedAt)}
-                  {wave.handedOverAt !== null ? '' : leaves ? ', leaving now' : ', not all of it has left'}
+                  {wave.handedOverAt !== null ? '' : waiting(wave)}
                 </span>
               </TableCell>
               {columns.map(({ label, cell }) => (

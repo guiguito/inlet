@@ -63,6 +63,29 @@ describe('the guard on a sending', () => {
     expect(fake.accepted).toHaveLength(1_000);
   }, 120_000);
 
+  it('says what its released messages wait for once the quota of the day is used up (EM-227)', async () => {
+    await people(200);
+    const quota = (window: 'utc_day' | 'rolling', messages: number | null = 100) => h.ctx.db.execute(sql`update email_connections set capabilities = ${JSON.stringify({ ...fake.capabilities, daily: { messages, window } })}::jsonb`);
+    await quota('utc_day');
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2031-03-04T10:00:00Z') });
+    const id = await started(200, { plan: { steps: [{ percent: 40, release: 'by_itself' }, { percent: 55 }, { rest: true }], release: 'by_hand', everyMinutes: 240 } });
+    // Eighty of ninety: they left, and the next ones wait for a person.
+    expect((await c.read(id)).waits).toBeNull();
+    await c.ok('POST', `/sendings/${id}/release`, { people: 110, wave: 2, confirmRecipientCount: 110 });
+    await c.leave();
+    expect(fake.accepted).toHaveLength(90);
+    const { name } = (await c.ok('GET', '/connections')).connections[0];
+    // Ninety on the 5th, and the ten left on the 6th.
+    expect((await c.read(id)).waits).toEqual({ for: 'quota', connection: name, people: 100, until: '2031-03-05T00:00:00.000Z', expectedEnd: '2031-03-06T00:00:00.000Z' });
+    await quota('rolling');
+    expect((await c.read(id)).waits).toMatchObject({ people: 100, until: null, expectedEnd: '2031-03-06T10:00:00.000Z' });
+    await quota('utc_day', null);
+    expect((await c.read(id)).waits).toBeNull();
+    await quota('utc_day');
+    await c.ok('POST', `/sendings/${id}/pause`, {});
+    expect((await c.read(id)).waits).toBeNull();
+  });
+
   it('a wave that is still leaving stops too, and complaints count as bounces do', async () => {
     await people(400);
     await h.ctx.db.execute(sql`update email_connections set capabilities = ${JSON.stringify({ ...fake.capabilities, daily: { messages: 100, window: 'utc_day' } })}::jsonb`);

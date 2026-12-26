@@ -3,17 +3,20 @@ import { newId } from '@inlet/shared';
 import { instantOf, slugOf, type SendingDraft, type SendingPatch, type SendingState } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { emailContentVersions, emailDatabases, emailLists, emailSendings, emailWaves, type EmailDatabaseRow } from '../../db/schema.js';
+import { emailConnections, emailContentVersions, emailDatabases, emailLists, emailSendings, emailWaves, type EmailDatabaseRow } from '../../db/schema.js';
 import { canonicalJson } from '../../lib/crypto.js';
 import { ApiError, apiError, errors } from '../../lib/errors.js';
 import { emailDatabaseRoleOf, type Principal } from '../access.js';
 import { actorOf } from '../config-databases.js';
 import { at, withFollowUps, type Follows } from './audience.js';
+import { listAssignments } from './connections.js';
 import { compileForFreezing, readIn, stampContent } from './content.js';
 import { lockEmailDatabase } from './databases.js';
 import { instantsOf, type DayRange } from './days.js';
+import { bulkADay, quotaLeft, quotaRenewal } from './delivery.js';
 import { goalOf } from './goals.js';
 import { assertPage, freeSlug, issuePagesOf, type IssuePage } from './issue-pages.js';
+import { capabilitiesOf } from './provider-clients.js';
 import { sumCounters, trackedIn, trackedOf } from './reports.js';
 import { guardLimitsOf } from './reputation.js';
 import { settleSending } from './notices.js';
@@ -97,6 +100,29 @@ async function changesOf(db: Db, { changesId, emailDatabaseId }: SendingRow) {
   return copy ?? null;
 }
 
+const DAY_MS = 86_400_000;
+/**
+ * EM-227: what its released messages wait for, which its page says in place of "leaving". Null while they leave.
+ *
+ * Counted by `email_messages_wave_idx` alone, which has no state: the few being attempted at this moment are in the number.
+ */
+async function waitsOf(db: Db, database: EmailDatabaseRow, row: SendingRow, waves: readonly { handedOverAt: Date | null }[]) {
+  if (row.state !== 'sending' || waves.every(({ handedOverAt }) => handedOverAt !== null)) return null;
+  const connectionId = (await listAssignments(db, database.id)).find(({ stream }) => stream === row.stream)?.connectionId;
+  if (!connectionId) return null;
+  const [connection] = await db.select().from(emailConnections).where(eq(emailConnections.id, connectionId));
+  if (!connection) return null;
+  const record = capabilitiesOf(connection);
+  if (record.daily.messages === null || quotaLeft(connection, record, true) > 0) return null;
+  const { rows } = await db.execute<{ n: number }>(sql`select count(*)::int as n from email_messages where sending_id = ${row.id} and state in ('queued', 'sending') and sending_kind in ('issue', 'campaign')`);
+  const people = rows[0]!.n;
+  if (people === 0) return null;
+  const days = Math.ceil(people / bulkADay(record.daily.messages));
+  // The provider gives a rolling quota back as it was used: no hour is that of its renewal.
+  const until = record.daily.window === 'rolling' ? null : quotaRenewal(connection, record);
+  return { for: 'quota' as const, connection: connection.name, people, until, expectedEnd: until === null ? new Date(Date.now() + days * DAY_MS) : new Date(until.getTime() + (days - 1) * DAY_MS) };
+}
+
 /** One, with what is written of it, its waves, the next one, and what the guard sees beside its limits (EM-670). `updateAvailable`: the brand, the sender, the layout or the name of the list changed since it was scheduled, or what an issue takes from its newsletter (EM-453). */
 export async function readSending(ctx: AppContext, database: EmailDatabaseRow, row: SendingRow) {
   const waves = await ctx.db.select().from(emailWaves).where(eq(emailWaves.sendingId, row.id)).orderBy(emailWaves.number);
@@ -113,6 +139,7 @@ export async function readSending(ctx: AppContext, database: EmailDatabaseRow, r
     updateAvailable: await updateAvailable(ctx, database, row),
     waves: waves.map(({ number, people, releasedByUserId, releasedByCredentialId, createdAt, handedOverAt }) => ({ number, people, releasedBy: actorView(releasedByUserId, releasedByCredentialId), releasedAt: createdAt, handedOverAt, figures: figuresOf(number) })),
     nextWave: under && { number: under.number, people: under.people, release: under.release, at: await nextWaveAt(ctx.db, row, under) },
+    waits: await waitsOf(ctx.db, database, row, waves),
     guard: row.audienceSize === null ? null : await guardOf(ctx.db, database, row, true),
     guardCause: row.guardCause,
     changes: await changesOf(ctx.db, row),
