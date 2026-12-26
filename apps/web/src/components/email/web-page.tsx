@@ -143,6 +143,7 @@ export function WebPageCard({ sending, newsletter, content = sending.draft.conte
         open={asking === 'publish'}
         onOpenChange={(open) => !open && !change.isPending && setAsking(null)}
         title="Publish it on the web alone?"
+        harmless
         confirmLabel="Publish the page"
         pendingLabel="Publishing"
         pending={change.isPending}

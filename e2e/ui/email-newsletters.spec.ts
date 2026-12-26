@@ -740,7 +740,7 @@ test('every screen of newsletters, in both themes, at 1440, 390 and 1920 pixels'
     ['settings-arabic', `&open=${n.id}&on=settings`, async () => { await page.getByLabel('Words in').selectOption('ar'); await expect(framed(page).locator('html')).toHaveAttribute('dir', 'rtl'); }],
     ['share', `&open=${n.id}&on=share`], ['share-closed', `&open=${small.id}&on=share`], ['figures', `&open=${n.id}&on=figures&days=90`], ['new-issue', `&open=new-issue&newsletter=${n.id}`], ['issue', `&open=${draft.id}`],
     ['issue-scheduled', `&open=${scheduled.id}`], ['issue-sent', `&open=${sent.id}`], ['issue-html', `&open=${html.id}`], ['correction', `&open=${sent.id}&on=page`], ['calendar', '&open=calendar&month=2031-03'], ['calendar-now', '&open=calendar'],
-    ['delete', `&open=${n.id}&on=settings`, press('Delete the newsletter'), 'dialog'], ['schedule', `&open=${draft.id}`, press('Schedule'), 'dialog'], ['address', `&open=${draft.id}`, press('Change the address'), 'dialog'], ['publish', `&open=${draft.id}`, press('Publish it on the web'), 'dialog'],
+    ['delete', `&open=${small.id}&on=settings`, press('Delete the newsletter'), 'dialog'], ['schedule', `&open=${draft.id}`, press('Schedule'), 'dialog'], ['address', `&open=${draft.id}`, press('Change the address'), 'dialog'], ['publish', `&open=${draft.id}`, press('Publish it on the web'), 'dialog'],
   ];
   for (const [width, theme] of [[1440, 'light'], [1440, 'dark'], [390, 'light'], [390, 'dark'], [1920, 'light']] as const) {
     await page.setViewportSize({ width, height: 900 });

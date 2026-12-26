@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { TrashIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { originSchema } from '@inlet/shared';
-import { canonicalLanguage, fillWords, newsletterWordsSchema, WORDS_LANGUAGES, wordsFor, type NewsletterPages, type NewsletterWords } from '@inlet/shared/email';
+import { canonicalLanguage, fillWords, languageDirection, newsletterWordsSchema, WORDS_LANGUAGES, wordsFor, type NewsletterPages, type NewsletterWords } from '@inlet/shared/email';
 import { ApiError } from '@/lib/api';
 import { mergeSettings, newslettersApi, type Newsletter, type NewsletterChange, type View } from '@/lib/email-newsletters';
 import { languageName, pluralize } from '@/lib/format';
@@ -157,7 +157,7 @@ export function SettingsPage({ newsletter }: { newsletter: Newsletter }) {
 
   return (
     <div className="space-y-5" data-testid="newsletter-settings">
-      <ViewHeader back={newsletter.name} backTo={{ on: null }} title="Settings" meta={<span>{canEdit ? 'Its pages change as soon as you save. Look at them beside, first.' : 'A Creator or Admin changes these settings.'}</span>} />
+      <ViewHeader back={newsletter.name} backTo={{ on: null }} title="Settings" meta={<span>{canEdit ? 'Its pages change as soon as you save. Look at what readers will see first.' : 'A Creator or Admin changes these settings.'}</span>} />
       <Closed newsletter={newsletter} />
       <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(24rem,0.8fr)]">
         <form
@@ -475,7 +475,7 @@ function Words({ language, listName, listDescription, words, form, onChange, onV
   const text = (label: string, value: string, placeholder: string, max: number, set: (value: string) => void, options: { hint?: string; rows?: number } = {}) => (
     <Field label={label} hint={options.hint}>
       {(id, hint) => {
-        const shared = { id, dir: 'auto' as const, lang: language, maxLength: max, placeholder, disabled, value, 'aria-describedby': hint };
+        const shared = { id, dir: value ? ('auto' as const) : languageDirection(language), lang: language, maxLength: max, placeholder, disabled, value, 'aria-describedby': hint };
         return options.rows ? <Textarea {...shared} rows={options.rows} className="min-h-0" onChange={(event) => set(event.target.value)} /> : <Input {...shared} onChange={(event) => set(event.target.value)} />;
       }}
     </Field>

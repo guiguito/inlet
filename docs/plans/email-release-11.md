@@ -396,9 +396,9 @@ When its time comes: held if pre-flight fails or the audience grew (`audienceGre
 
 **Interfaces, consumes** Task 17's `SendDialog`, `SendingState`, `ScheduleField`. The settings are one page with a live preview of the subscribe page, the reader, the embed and a message in each language (EM-486), from `POST …/newsletters/{id}/preview`, which renders the pages of Tasks 13 and 14 for words not saved yet. The report of EM-481 on `lib/chart.ts`; read the `dataviz` skill first. The calendar is a native table by week.
 
-- [ ] **Red:** browser, journey 5.2 whole: "creates Harbour Notes, a reader subscribes and confirms, the issue is previewed, tested, scheduled for Thursday, moved to Friday, and leaves on Friday once; the archive and the feed show it, and its report counts"; "typing in a scheduled issue says that the scheduled version is unchanged"; "the slug that is taken is answered with a free one"; pictures at 1440 and 390 pixels.
-- [ ] **Green**, **Whole**, **Record**
-- [ ] **Commit** `Newsletters on screen: issues, readers, pages and what they brought`
+- [x] **Red:** browser, journey 5.2 whole: "creates Harbour Notes, a reader subscribes and confirms, the issue is previewed, tested, scheduled for Thursday, moved to Friday, and leaves on Friday once; the archive and the feed show it, and its report counts"; "typing in a scheduled issue says that the scheduled version is unchanged"; "the slug that is taken is answered with a free one"; pictures at 1440 and 390 pixels.
+- [x] **Green**, **Whole**, **Record**
+- [x] **Commit** `Newsletters on screen: issues, readers, pages and what they brought`
 
 ### Task 19: Interface: the rest
 
@@ -684,3 +684,15 @@ Each task appends what the next ones build on.
 - **Task 19**: `useLimits` in `campaign-editor.tsx` reads `frequencyCap`; `Limits` in `lib/email-delivery.ts` has no `quietHours` nor `proposed` yet. The goal field warns when the link to the analytics database is gone.
 - **Tests**: `e2e/ui/email-campaigns.spec.ts` has `seed`, with `people` through a file, `write`, `sendNow`, `state` and `handed`. A plan `by_hand` holds its first wave too: give the first step `release: 'by_itself'`.
 
+### From task 18
+
+- **`isIssue`, `nounOf` and `own`** (`lib/email-sendings.ts`): what is written in a page of sendings takes its noun from there. `CampaignPage`, `CampaignEditor`, `ControlRoom`, `CampaignActs` and `SendDialog` serve both; `newsletter` is null for a campaign. `SendDialog` has no `zone` any more: it reads `issue.timezone`.
+- **`useNewsletter(id)`** (`sending-parts.tsx`), `useNewsletters()` (`newsletters.tsx`), `Closed` (`newsletter.tsx`: why nobody can subscribe).
+- **The addresses**: `panel=newsletters` with `open=nwl_…` and `on=settings|share|figures`, `open=iss_…` and `on=page`, `new-newsletter`, `new-issue&newsletter=nwl_…`, `calendar&month=2027-01`, which `panel=campaigns` opens too.
+- **`ConfirmationPage` takes `which`**: `confirmation` or `welcome`, at `on=welcome` of a list. The switch of the welcome is in the form of the list. `messagesApi.listMessage`, `saveListMessage` and `publishListMessage` take it as well.
+- **Task 19**: `web/held.tsx` is not begun. The page of a list and that of the welcome message do not say how many messages wait: they can link to it. The Overview and the media page lead to an issue already. An import and a bulk action still offer no welcome.
+- **Task 19**: the newsletter has the two choices, frequency cap and quiet hours, with a link to Sending limits; `useLimits` does not type `quietHours`. The editor of an issue shows the cap only when its newsletter follows it.
+- **Release 12**: `useDraft` has `through(act)` for an act that moves the revision of what is being written.
+- **`POST /newsletters/{id}/preview`** (`public-email/preview.ts`) takes a view and any field of a save that changes how it looks. `roomOf` and `shownOf` (`public-email/reader.ts`) make what the public pages show; `documentOf` (`page.ts`) is a page as text.
+- **Not on screen**: saving an issue or a campaign as a template (EM-422).
+- **Tests**: `e2e/ui/email-newsletters.spec.ts` has `seed` with `newsletter`, `write`, `people(listId, …)`, and `busy`, which writes a year of figures.
