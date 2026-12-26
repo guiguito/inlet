@@ -263,7 +263,7 @@ host's loopback. Run the client on another machine to keep its CPU out of the fi
 ### Email
 
 `scripts/email-load.mjs` measures the budgets of the Email PRD (9.3) on its reference workload: 200,000 contacts, 2,000,000 messages of the last month,
-and a campaign of 100,000 on the test connection, which delivers nothing. The last runs and what they found are in [DECISIONS.md](docs/DECISIONS.md) §37.19.
+and a campaign of 100,000 on the test connection, which delivers nothing. The last runs and what they found are in [DECISIONS.md](docs/DECISIONS.md) §39.20, and those of Release 10 in §37.19.
 
 It writes most of its data straight into PostgreSQL, so give it a deployment you can throw away. To hold the bundled stack to the 2 vCPU and 4 GB of the PRD, put this in
 `load.yml`, and start both files together: `docker compose -f docker-compose.yml -f load.yml up -d --build`.
@@ -284,6 +284,8 @@ services:
       INLET_LIMIT_CRASH_PER_KEY_5M: 100000
       INLET_LIMIT_CRASH_PER_KEY_HOUR: 1000000
       INLET_LIMIT_CRASH_PER_FINGERPRINT_BURST: 10000
+      INLET_TRUSTED_PROXIES: 'true' # For `pages`, whose visitors each have an address.
+      LOAD_PROBE_MATCH: '^POST .*/messages$$' # The time of the receipts on the server.
 ```
 
 Then set `LOAD_ADMIN_EMAIL`, `LOAD_ADMIN_PASSWORD` and `LOAD_DATABASE_URL=postgresql://inlet:inlet@127.0.0.1:55432/inlet`, and run the steps in order:
@@ -291,9 +293,12 @@ Then set `LOAD_ADMIN_EMAIL`, `LOAD_ADMIN_PASSWORD` and `LOAD_DATABASE_URL=postgr
 ```bash
 node scripts/email-load.mjs setup      # two minutes, 3.7 GB
 node scripts/email-load.mjs reads      # segments, searches and reports, nothing else running
-node scripts/email-load.mjs campaign   # the campaign, with receipts, pages and 100 crash reports a second
+node scripts/email-load.mjs campaign   # the campaign, with receipts, pages, a pause and 100 crash reports a second (LOAD_CRASHES=0 for none)
+node scripts/email-load.mjs room       # the page of a campaign: leaving, paused, over
+node scripts/email-load.mjs pages      # the pages of a newsletter and its form, 50 visitors at once
 ```
 
+A second campaign within the hour gives worse figures than the first: put the database back to its seeded state between two. On Docker Desktop, run the script in a container on the network of the stack (`LOAD_API=http://inlet:3000`).
 Run `scripts/config-load.mjs run` beside the last one for the config fetches (set `LOAD_PROBE=` for the email script then, since both would reset the probe). `LOAD_CAMPAIGN=1` gives the
 figures of the same minute without a campaign, to compare with. The script's header lists the settings.
 

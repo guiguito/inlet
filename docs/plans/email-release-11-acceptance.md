@@ -9,17 +9,17 @@ It continues [the document of Release 10](email-release-10-acceptance.md): what 
 - **pass**: a test asserts the claim. Its body was read, to confirm that it asserts the claim itself, with its figures and states.
 - **fixed**: the claim failed, and this audit fixed it. The failing test came first (section 6).
 - **partial**: part of the claim is proven; the row says which part is not.
-- **measured apart**: a figure of the load, of the kills at full size or of Docker. Part A of Task 20 takes them; they go in DECISIONS 39, and not here.
+- **[20A]** marks what was measured on the bundled stack in Docker, or by hand on a running container (section 4a, and DECISIONS 39.20).
 - **°** after a test: found by its title, its body not read again for this audit. Its task's review read it.
 - **[20B]** marks a test written for this audit.
 
-| | Rows | pass | fixed | partial | measured apart | not verifiable here |
-| --- | --- | --- | --- | --- | --- | --- |
-| Hub, section 12 | 16 | 15 | | | 1 | |
-| Delivery, section 6 | 8 | 8 | | | | |
-| Newsletters, section 6 | 14 | 13 | | | | 1 |
-| Campaigns, section 6 | 18 | 18 | | | | |
-| Requirements, by row | 89 | 84 | 2 | 2 | | 1 |
+| | Rows | pass | fixed | partial | not verifiable here |
+| --- | --- | --- | --- | --- | --- |
+| Hub, section 12 | 16 | 16 | | | |
+| Delivery, section 6 | 8 | 8 | | | |
+| Newsletters, section 6 | 14 | 13 | | | 1 |
+| Campaigns, section 6 | 18 | 18 | | | |
+| Requirements, by row | 89 | 84 | 2 | 2 | 1 |
 
 **Short names.** `sendings.test` is `apps/api/test/integration/email-sendings.test.ts`, and so on for every file of that folder that begins with `email-`; `unit/` is `apps/api/test/unit/`, `mcp/` is `apps/mcp/test/`, `ui/` is `e2e/ui/`. Test names are quoted exactly, or cut with "…".
 
@@ -34,7 +34,7 @@ It continues [the document of Release 10](email-release-10-acceptance.md): what 
 | P9a, P9b | The address of a person who left, typed into a form with single opt-in: a confirmation, and nobody subscribed | pass | `subscribe.test` "who left this list is asked to confirm, whatever its setting" (by the real form; whoever left everything too) |
 | P11b | Deleting a segment used by a scheduled campaign is refused | pass | `sendings.test` "a segment used by a scheduled campaign is not deleted, nor a list it names anywhere" (`segment_in_use`, `list_in_use` for the list in a rule, in a segment and in an exclusion) |
 | P12a | A hard bounce on a transactional message stops the next newsletter to that address; a transient one does not | pass | **[20B]** `acceptance-sendings.test` "a receipt that bounces for good stops the next issue to that address, and one that bounces for a while does not (hub section 12)" (the issue counts 2 of 3, and says 1 suppressed) |
-| K1e | With key sending off, the program that tries every route: scheduling, editing what a person scheduled, the brand of a scheduled issue, 1,000 events, 1,000 contacts one by one | pass | `acceptance.test` "with key sending off, a program that tries every way a key has writes to no more people than its ceilings allow (EM-150, EM-153, EM-079)": nine acts on ten sendings of a person and two of its own, each `key_sending_disabled`; plans, ends of pauses, content, follow-ups, copies, brand, list, welcome; nothing with its words reaches anybody. At the figures of the criterion with `INLET_ACCEPTANCE_FULL=1`: measured apart. Publishing into a flow: Release 12 |
+| K1e | With key sending off, the program that tries every route: scheduling, editing what a person scheduled, the brand of a scheduled issue, 1,000 events, 1,000 contacts one by one | pass | `acceptance.test` "with key sending off, a program that tries every way a key has writes to no more people than its ceilings allow (EM-150, EM-153, EM-079)": nine acts on ten sendings of a person and two of its own, each `key_sending_disabled`; plans, ends of pauses, content, follow-ups, copies, brand, list, welcome; nothing with its words reaches anybody. At the figures of the criterion, with `INLET_ACCEPTANCE_FULL=1`: 39,566 calls, 11,100 people reached for the 12,100 that the ceilings allow, 2,450 messages waiting for a person. Publishing into a flow: Release 12 |
 | K2b | With double opt-in, 150 customers a key signs up in an hour receive, after confirming, their welcome | pass | `automatic.test` "150 customers signed up by a key in an hour each get their confirmation, and after confirming their welcome, with key sending off" |
 | K3 | Turning key sending off holds the unreleased waves of a campaign a key started | pass | `automatic.test` "turning key sending off holds what a key started, the wave on its way included, and nothing a person did" |
 | K4 | With it on, a wrong count is refused and the answer gives the right one | pass | `sendings.test` "a wrong number is refused with the right one, also after the segment was edited between the two" (`5` in the details; the second attempt with the old number refused too) |
@@ -43,8 +43,8 @@ It continues [the document of Release 10](email-release-10-acceptance.md): what 
 | R3 | A funnel in the linked database goes from `email_clicked` to a product event of the same user ID | pass | `analytics-link.test` "a funnel goes from `email_clicked` to a product event of the same user ID" (the real query: 2 entered, half converted) |
 | R4 | Counters equal the events of a sending whose events arrived late, twice and out of order | pass | `sending-reports.test` "a campaign’s figures by wave, version, language, link and domain equal its messages, whatever the order of the events" (another history at each run, its seed in the message of a failure) |
 | E1 | After an erasure no table, export or webhook log holds the address, the counts are unchanged, and an import cannot subscribe it | pass | `erasure.test` "an erased person is in no new table, and an import cannot subscribe them again" (every table searched; names, rules, goals and versions of campaigns) |
-| DP3c | A restored backup sends again nothing that had left: a campaign that was only scheduled then | pass | `restore.test` "a restored campaign that was only scheduled sends nothing until a person says whether it had left", "one half sent goes on without writing twice" |
-| T3 | A transactional message leaves within two seconds while a campaign of 100,000 is sent | measured apart | The order is proven: `quiet-hours.test` "those who wake together leave a receipt its place"°, `waves.test` "that follows the warm-up: on day 3 …" (a receipt beside a wave) |
+| DP3c | A restored backup sends again nothing that had left: a campaign that was only scheduled then | pass | **[20A]** a copy of the volumes taken in the middle of a campaign, started under `INLET_EMAIL_HOLD`: no attempt before an answer, and nobody written to twice after it. `restore.test` "a restored campaign that was only scheduled sends nothing until a person says whether it had left", "one half sent goes on without writing twice" |
+| T3 | A transactional message leaves within two seconds while a campaign of 100,000 is sent | pass | **[20A]** Handed over within 83 to 131 ms at the 95th percentile beside a real campaign of 100,000, and 73 to 164 ms beside its staging, in four runs; 0.5 s with 100 crash reports a second as well. The order is proven: `quiet-hours.test` "those who wake together leave a receipt its place"°, `waves.test` "that follows the warm-up: on day 3 …" (a receipt beside a wave) |
 
 ### 1.2 Email Delivery and Providers, section 6
 
@@ -57,7 +57,7 @@ It continues [the document of Release 10](email-release-10-acceptance.md): what 
 | D15c | With the events cut off, it is held until a person makes it go on | pass | `guard.test` "with the events cut off it is held after two hours and goes on when a person says so" |
 | D16 | A held, a failed and a capped sending each have a way forward that writes to nobody twice, unless a person accepts it | pass | `follow-ups.test` "each way forward writes to nobody twice" (four kinds, each asked for twice at once), "an unknown one only when a person accepts that somebody may receive it twice, …"; held: `sendings.test` "grown by more than a tenth at its time, …" |
 | D19 | A domain on day 3 of a warm-up sends that day's volume and no more, and receipts still leave | pass | `waves.test` "that follows the warm-up: on day 3 its volume leaves and no more, and a receipt still does" |
-| D2 | Killed at each point, nobody twice and nobody lost | pass; at full size measured apart | `waves.test` "a runner killed at any transaction of the second wave is followed by one that ends it: each person once"; `sendings.test` "a runner killed at any transaction, before it or after, …"°; `acceptance-kill.test`°, both adapters |
+| D2 | Killed at each point, nobody twice and nobody lost | pass | **[20A]** `acceptance-kill.test` with `INLET_ACCEPTANCE_FULL=1`, a real campaign of 6,000 killed 54 times for each provider while it is drawn, staged and sent, two runs: nobody twice, nobody lost, 183 and 149 `unknown` on Amazon SES and none on Resend. `waves.test` "a runner killed at any transaction of the second wave is followed by one that ends it: each person once"; `sendings.test` "a runner killed at any transaction, before it or after, …"° |
 
 ### 1.3 Email Content and Newsletters, section 6
 
@@ -229,13 +229,35 @@ Drip sequences, exits and the simulator are Release 12's.
 
 `acceptance.test` compares the routes that the server documents with the matrix of 7.2, calls each for every role and credential, causes every code of 7.3, and compares the tools with 8.3. All of it ran on the PRDs as they are amended here.
 
+## 4a. Load, Docker and a restore **[20A]**
+
+The bundled stack held to 2 vCPU and 4 GB, without ClickHouse, 200,000 contacts and 2,000,000 messages; four campaigns of 100,000, each from the same seeded database, without crash reports. The budgets are those of hub 9.3 and of the plan.
+
+| What | Budget | Measured, 95th percentile |
+| --- | --- | --- |
+| Staging 100,000, the draw included | 30 s | 9.3 to 16.7 s. It took 70 s before 5864987 |
+| Receipt answered: nothing else running; beside the campaign; beside the staging | 100 ms | 13 to 34; 31 to 52; 58 to 82 ms, and 139 once |
+| Receipt handed over beside the campaign | 2 s | 83 to 131 ms |
+| A pause: the last attempt begun after the press | 5 s | 1 ms |
+| Messages a second | 300 | 398 to 401 |
+| An outcome in the report | 10 s | 2.1 s |
+| Memory added | 150 MB | 88 to 93 MB |
+| A segment counted; with engagement; a contact searched; a report | 1 s; 5 s; 300 ms; 300 ms | 291 ms; 1.2 s; 211 ms; 60 ms |
+
+| Deployment | Seen |
+| --- | --- |
+| Upgrade from 87c2e79 (Release 10) and from ddfb3af (with Support), back, and forward again | Every row equal (18,599 and 85,323); the migration 0.6 s; 1.3 to 4.7 s without service; 3,000 receipts due during each exchange, none sent twice; not taken for a restore |
+| A lock on the tables of email during the start | It waits and says so; past 70 s it ends, having changed nothing, and starts again. Nothing answers meanwhile |
+| arm64 and amd64 images | Both started, pages, feed and sharing images served; amd64 under emulation |
+| Each screen of the journey 5.2 and 5.3 in a browser on the container, 1440 and 390 pixels | No exception, no page wider than its window |
+
 ## 5. What is not proven here
 
 - **The words in 18 languages** have not been read by a fluent person (EM-455). The content page says that "a language that was not reviewed is not offered"; all are.
 - **Messages in Gmail, Apple Mail, Outlook and Yahoo** (EM-404, N16b).
-- **An issue or a campaign through Amazon SES or Resend.** Part A does not send one either.
+- **An issue or a campaign through Amazon SES or Resend.**
 - **A sign-up form on a real site**, behind a real proxy that names the client.
-- The load, the kills at full size and the upgrade in Docker: DECISIONS 39, by part A.
+- **The load beside 100 crash reports a second**: receipts are answered in 179 to 494 ms for 100 asked, and once the staging took 33 s for 30. The owner has accepted it (DECISIONS 37.19). A real amd64 processor, ClickHouse running beside, and going back with a sending in progress, which DEPLOYMENT.md forbids, were not tried.
 
 ## 6. Defects found and fixed
 
@@ -243,6 +265,9 @@ Drip sequences, exits and the simulator are Release 12's.
 2. **Correcting the title alone of an issue published on the web, whose sending had ended before anything left, also changed its text** to what was going to be sent (EM-472; minor). `issues.ts`. Test: `newsletters.test` "a title corrected once its sending ended before anything left keeps the text that the page shows".
 3. **A `<colgroup>` or a `<col>` in an issue written as HTML** did not end what stood open before it, as browsers do, so words that the author had hidden could show on the page and in the feed (EM-468; minor: 6 of 20,000 broken documents). `web.ts`. Test: `unit/email-render.test` "hides whatever a browser hides, in twenty thousand documents that leave tags out", with these tags and `caption` among its own.
 4. **Seven sentences in Italian, Danish, Polish, Finnish, Turkish and Hindi** that a reader would find odd (EM-455): `packages/shared/src/email/words`.
+5. **Staging 100,000 took 70 s of the 30 allowed** on the reference stack (hub 9.3; major). `states.ts`. DECISIONS 39.20.
+6. **A campaign to a list just imported was refused, "This took more than 20 seconds"**, until PostgreSQL had looked at the list (EM-151; major, in Release 10 too). `suppressions.ts`. Test: in `audience.test`, by 3c6c746.
+7. **The kill test staged its messages by hand.** It now writes and sends a campaign through the API, and kills the server while it is drawn and staged too.
 
 Judged, and left:
 
@@ -267,7 +292,7 @@ The PRDs live in Notion and are mirrored in `docs/prd`. Nobody could write to th
 
 ## 8. Commands
 
-Run on December 26, 2026, on a machine shared with another project's suites and with part A's measures. Test slots 5 and 6.
+Run on December 26, 2026, on a machine shared with another project's suites and with the measures of section 4a. Test slots 5 and 6.
 
 | Command | Result |
 | --- | --- |

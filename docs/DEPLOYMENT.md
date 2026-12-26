@@ -990,6 +990,8 @@ If they are held for longer, Inlet does not start, and has changed nothing:
 Error: The database was not migrated, and is as it was: something else holds its tables, such as a backup under way or a long query (canceling statement due to lock timeout, 55P03; tried 10 times). …
 ```
 
+**Nothing answers while it waits**: the previous container has already stopped. If the log repeats the first line, end the query or the backup, or start the previous version again.
+
 Docker starts it again, and it succeeds once the backup has ended. Or start the previous version again: it runs on the database as before. While Inlet tries, requests that need these tables may take up to a few seconds.
 
 **From the version before Email, a deployment upgrades itself and keeps its data**: see [To the release with Email](#to-the-release-with-email).
@@ -1021,6 +1023,7 @@ Drop `--profile analytics` from both commands on a deployment without analytics.
 ### To the release with newsletters and campaigns
 
 A deployment of the release with Email upgrades itself: [back it up, then run the commands](#upgrading). There is no migration to run by hand and no variable to set. The new version adds its tables and columns when it starts, keeps every row and changes none.
+With a few thousand messages the migration takes under a second, and the service was away for one to five seconds, the exchange of the containers included. Messages due meanwhile leave when the new version has started, once each.
 
 - **Check that your proxy lets `/n/` through**, `POST` included, on the address of Inlet and on each [link domain](#link-domains-for-email). Newsletters have their pages there, and nothing tells you when a proxy keeps them back: open `/n/` followed by the address of your first newsletter from outside.
 - **Behind a proxy, name it in `INLET_TRUSTED_PROXIES`** if you have not: subscribe forms are then limited for each visitor.

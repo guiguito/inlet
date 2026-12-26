@@ -9242,3 +9242,22 @@ On the development machine at a load of 5, 100,000 recipients beside 204,000 con
 - **The trend by recipient domain counts messages, and draws no rate**: a complaint of one week is about a message of another. Weeks, since a day of a small domain is noise. Five of the ten the server gives, since more lines are not told apart. It is drawn by the chart of analytics, with its table.
 - **Custom events are listed in Settings, General**, under the months they are kept.
 - **What a save answers goes in the cache before what was typed is let go**: the read that follows may fail, and the old values came back without a word.
+
+### 39.20 The last verification: load, kills, Docker
+
+**Messages are staged as one parameter.** Drizzle wrote a thousand rows as some hundred kilobytes of SQL, 90 ms of the event loop for each batch, and 100,000 people took 70 s on the reference host. One JSON parameter read by `jsonb_to_recordset` takes 9 to 17 s there, the draw included. *Rejected*: smaller batches, which cost the same in all.
+
+**Whether somebody is on a list is asked by the person, whatever PostgreSQL expects.** It has no statistics of a list just imported, expects one row in it, and read the whole list for each of its people: 100,000 were not counted in 20 seconds, and the campaign was refused. `refusalSql` hides the column from the index of lists (`s.list_id || ''`). *Rejected*: `analyze` after an import, which leaves the other ways a list grows, and which a slow server would still be running.
+
+**Measured on the bundled stack held to 2 vCPU and 4 GB**, with `scripts/email-load.mjs`, December 26, 2026, four campaigns of 100,000 from the same seeded database: staging 9.3 to 16.7 s (budget 30); a receipt answered in 13 to 34 ms with nothing else running and 31 to 52 ms beside the campaign (100), beside the staging 58 to 82 ms and once 139; handed over within 73 to 164 ms (2 s); a pause effective within 1 ms of the press (5 s); 400 messages a second. The page of a campaign that leaves is read in 174 ms, and in 13 ms once paused. Beside 100 crash reports a second receipts took 179 to 494 ms and staging up to 33 s, on a busy laptop: 37.19 says why, and the owner has accepted it.
+
+**Several campaigns of 100,000 within an hour cost more than their sum.** The score of the Overview reads the events of the last hour at each opening, 1.8 s with 650,000. Keeping that part for a minute is the way out once somebody meets it.
+
+**Retention reads the messages of a long pause again at each pass**, 86 ms a minute for 100,000, and leaves them. Cheap enough to need no mark of its own.
+
+**Killed 108 times in two runs for each provider, while a real campaign of 6,000 was drawn, staged and sent**: nobody received it twice and nobody was lost. On Amazon SES 149 and 183 were left `unknown`, the calls under way at a kill.
+
+**Upgraded in Docker** from 87c2e79 and from ddfb3af, back, and forward again: every row equal, 1.3 to 4.7 s without service, 3,000 receipts under way each time and none sent twice. The upgrade is not taken for a restore.
+
+**A restored campaign that a person had paused goes on at once when somebody confirms that it had not left.** It does not go back to its pause, while one whose next wave was on hold goes back to that hold (39.15). Whoever answers confirms the number of people at that moment, so nothing leaves
+unseen. To keep it waiting, leave it held: it stays so for as long as nobody answers.
