@@ -385,7 +385,7 @@ function KeySettings({ database, role }: { database: EmailDatabase; role: Role |
               ))}
             </div>
             <Problem>{save.problem}</Problem>
-            <Button type="submit" disabled={!isAdmin || save.isPending || !dirty}>
+            <Button type="submit" disabled={!isAdmin || save.isPending || !filled(limits) || !dirty}>
               Save
             </Button>
           </form>

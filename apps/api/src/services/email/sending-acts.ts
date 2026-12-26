@@ -1,8 +1,8 @@
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { canonicalTimezone, instantOf, waveSize, type SendingState } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { emailDatabases, emailNewsletters, type EmailDatabaseRow } from '../../db/schema.js';
+import { emailDatabases, emailNewsletters, emailSegments, type EmailDatabaseRow } from '../../db/schema.js';
 import { apiError } from '../../lib/errors.js';
 import type { Principal } from '../access.js';
 import type { EmailActivityKind } from './activity.js';
@@ -60,10 +60,13 @@ async function act(ctx: AppContext, database: EmailDatabaseRow, principal: Princ
   if (activity !== 'sending_stopped') assertPersonEnds(principal, seen, what);
   if (!from.includes(seen.state)) throw stateConflict(seen, passive);
   if (ends) assertAnswered(ctx, database, seen, ends);
-  // What an issue takes from its newsletter, and the name of a list, are no part of the revision.
+  // What an issue takes from its newsletter, the name of a list, and the rules of its segments until its people are drawn, are no part of the revision.
   const takes = async (db: Db, sending: SendingRow) => {
     const draft = await withNewsletter(db, sending, sending.draft);
-    return { draft, ...(await listNames(db, database, draft.listId)) };
+    const { segmentId, exclude } = draft.audience;
+    const named = sending.audienceSize === null ? [...sending.segmentIds, ...(segmentId === undefined ? [] : [segmentId]), ...exclude.segments] : [];
+    const rules = named.length === 0 ? [] : await db.select({ id: emailSegments.id, definition: emailSegments.definition }).from(emailSegments).where(and(eq(emailSegments.emailDatabaseId, database.id), inArray(emailSegments.id, named))).orderBy(emailSegments.id);
+    return { from: { draft, ...(await listNames(db, database, draft.listId)) }, rules };
   };
   const taken = confirms ? await takes(ctx.db, seen) : null;
   const recipients = confirms ? await confirmed(ctx, database, seen, confirms) : 0;
@@ -88,7 +91,11 @@ async function act(ctx: AppContext, database: EmailDatabaseRow, principal: Princ
     if (confirms && (['state', 'versionRevision', 'contentVersionId', 'audienceSize'] as const).some((field) => sending[field] !== seen[field])) {
       throw apiError('sending_state_conflict', `Somebody changed this ${wordOf(sending)} meanwhile: it is now ${sending.state === 'draft' ? 'a draft' : sending.state}. Look at it again.`);
     }
-    if (taken && !same(await takes(tx, sending), taken)) throw apiError('sending_state_conflict', `Somebody changed ${sending.kind === 'issue' ? 'the newsletter' : 'the list'} of this ${wordOf(sending)} meanwhile. Look at it again.`);
+    if (taken) {
+      const { from: gives, rules } = await takes(tx, sending);
+      const what = !same(gives, taken.from) ? (sending.kind === 'issue' ? 'the newsletter' : 'the list') : !same(rules, taken.rules) ? 'a segment' : null;
+      if (what) throw apiError('sending_state_conflict', `Somebody changed ${what} of this ${wordOf(sending)} meanwhile. Look at it again.`);
+    }
     const { row: moved, details } = await change(tx, sending, recipients);
     if (!moved) throw stateConflict(await findSending(tx, database.id, id), passive);
     await sendingMoved(tx, moved, activity && { kind: activity, principal, ...(details ? { details } : {}) }, principal);

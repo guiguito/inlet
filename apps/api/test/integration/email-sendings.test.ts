@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { and, eq, sql } from 'drizzle-orm';
-import { emailActivity, emailMessages, emailSendBatches, emailSendings, emailWaves } from '../../src/db/schema.js';
+import type { Db } from '../../src/db/index.js';
+import { emailActivity, emailDatabases, emailMessages, emailSegments, emailSendBatches, emailSendings, emailWaves } from '../../src/db/schema.js';
 import type { AppContext } from '../../src/context.js';
 import { Delivery, readLane } from '../../src/services/email/delivery.js';
 import { findCredential } from '../../src/services/access.js';
@@ -451,6 +452,59 @@ describe('sendings', () => {
       }
       expect((await sendingRow(h.ctx, held.id)).state).toBe('held');
       expect((await sendingRow(h.ctx, resumed.id)).state).not.toBe('paused');
+    });
+
+    describe('a segment and the campaign it is for (EM-068, EM-150)', () => {
+      const domain = (value: string) => ({ groups: [{ rules: [{ field: 'addressDomain', operator: 'equals', value }] }] });
+      const prepared = async () => {
+        await people(2);
+        const segment = (await c.ok('POST', '/segments', { name: 'S', definition: domain('example.com') })).id as string;
+        return { segment, id: (await c.write({ audience: { segmentId: segment } })).id as string, change: () => c.byKey('PATCH', `/segments/${segment}`, { definition: domain('example.org') }) };
+      };
+      const ruleOf = async (segment: string) => (await c.ok('GET', `/segments/${segment}`)).definition.groups[0].rules[0].value;
+      /** What `first` does is committed once `second` waits for it. */
+      const during = async <T,>(segment: string, first: (tx: Db) => Promise<unknown>, second: () => Promise<T>): Promise<T> => {
+        let answer: Promise<T> | undefined;
+        await h.ctx.db.transaction(async (tx) => {
+          await tx.execute(sql`select 1 from email_databases where id = ${c.id} for no key update`);
+          await tx.execute(sql`select 1 from email_segments where id = ${segment} for update`);
+          answer = second();
+          await waiting();
+          await first(tx);
+        });
+        return answer!;
+      };
+
+      it('scheduled while a key changes the segment, it keeps the people that were confirmed', async () => {
+        const { segment, id, change } = await prepared();
+        const at = inHours(3);
+        const answer = await during(segment, (tx) => tx.update(emailSendings).set({ state: 'scheduled', scheduledAt: at, segmentIds: [segment] }).where(eq(emailSendings.id, id)), change);
+        expect([answer.statusCode, errorCode(answer)]).toEqual([403, 'key_sending_disabled']);
+        expect(await ruleOf(segment)).toBe('example.com');
+      });
+
+      it('nor does a key change it that was still allowed to when it asked', async () => {
+        const { segment, id, change } = await prepared();
+        await h.ctx.db.update(emailDatabases).set({ keySending: true }).where(eq(emailDatabases.id, c.id));
+        expect((await schedule(id, inHours(3), 2)).statusCode).toBe(200);
+        const answer = await during(segment, (tx) => tx.update(emailDatabases).set({ keySending: false }).where(eq(emailDatabases.id, c.id)), change);
+        expect([answer.statusCode, errorCode(answer)]).toEqual([403, 'key_sending_disabled']);
+        expect(await ruleOf(segment)).toBe('example.com');
+      });
+
+      it('changed after its people were counted and before it is scheduled, it is counted again', async () => {
+        const { segment, id } = await prepared();
+        const changed = (await c.ok('POST', '/segments', { name: 'Other', definition: domain('example.org') })).definition;
+        const answer = await during(segment, (tx) => tx.update(emailSegments).set({ definition: changed }).where(eq(emailSegments.id, segment)), () => schedule(id, inHours(3), 2));
+        conflict(answer);
+        expect((await c.read(id)).state).toBe('draft');
+      });
+
+      it('a key may send the rules as they are, with another name', async () => {
+        const { segment, id } = await prepared();
+        await schedule(id, inHours(3), 2);
+        expect((await c.byKey('PATCH', `/segments/${segment}`, { name: 'Renamed', definition: domain('EXAMPLE.com') })).json()).toMatchObject({ name: 'Renamed' });
+      });
     });
 
     it('the copy of what was typed never takes the key that somebody else is taking', async () => {

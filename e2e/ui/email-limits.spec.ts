@@ -228,7 +228,8 @@ test('a campaign that waits for a warm-up says when it should finish', async ({ 
 test('a message without a subject is said to be deleted only when its content was', () => {
   const when = (state: string, more: object = {}) => noSubject({ state, storeContent: true, contentRemovedAt: null, ...more });
   for (const state of ['pending', 'queued', 'sending']) expect(when(state), state).toBe('Written when it leaves');
-  for (const state of ['accepted', 'delivered', 'bounced', 'failed', 'unknown', 'canceled', 'skipped']) expect(when(state), state).toBe('Never written');
+  for (const state of ['accepted', 'delivered', 'bounced', 'failed', 'canceled', 'skipped']) expect(when(state), state).toBe('Never written');
+  expect(when('unknown')).toBe('Not known here');
   for (const state of ['pending', 'queued', 'sending', 'accepted', 'delivered', 'bounced', 'failed', 'unknown', 'canceled', 'skipped']) {
     expect(when(state, { contentRemovedAt: '2026-12-01T00:00:00Z' }), state).toBe('Content deleted');
     expect(when(state, { storeContent: false }), state).toBe('Content not kept');
@@ -458,6 +459,15 @@ test('custom events are listed with their parameters and their last use', async 
   await expect(events.getByRole('listitem').filter({ hasText: 'order_paid' })).toContainText('gift (yes or no)');
   await expect(events.getByRole('listitem').filter({ hasText: 'signed_out' })).toContainText('No parameter');
   await expect(events.getByRole('listitem').first()).toContainText(/Last .*(now|ago)/);
+  // An emptied limit of a key is no limit of nothing.
+  await page.goto(s.at('settings', '&panel=keys'));
+  await page.getByLabel('People a day, automatic messages').fill('');
+  await expect(page.getByRole('button', { name: 'Save' })).toBeDisabled();
+  await page.getByLabel('People a day, automatic messages').fill('400');
+  await expect(page.getByRole('button', { name: 'Save' })).toBeEnabled();
+  await page.getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByText('Limits saved.')).toBeVisible();
+  await page.goto(s.at('settings', '&panel=general'));
   // A number that was emptied is a change too: leaving asks for the others.
   await page.getByLabel('Messages, in months').fill('24');
   await page.getByLabel('Events, in days').fill('');
@@ -480,6 +490,7 @@ test('a segment that a scheduled campaign uses says so before its rules are save
   await page.getByRole('button', { name: 'Save the segment' }).click();
   await expect(page.getByTestId('segment-users')).toContainText('For the segment');
   await expect(page.getByTestId('segment-users')).toContainText('changes who receives it');
+  await expect(page.getByTestId('segment-users')).toContainText('Up to ten more people than were confirmed, or a tenth more if that is a larger number, are written to without asking.');
   expect((await s.api(`/segments/${made.id}`)).definition.groups[0].rules[0].value).toBe('example.com');
   await page.getByRole('button', { name: 'Save the segment' }).click();
   await expect(page.getByText('Segment saved.')).toBeVisible();
@@ -657,7 +668,7 @@ test('every screen of limits and of what waits, in both themes, at 1440 and 390 
     ['overview', s.at('messages')], ['health', s.at('delivery', '&panel=health')], ['limits', s.at('delivery', '&panel=limits')],
     ['keys', s.at('settings', '&panel=keys')], ['send-held', s.at('settings', '&panel=keys'), press('Send them all')], ['drop-held', s.at('settings', '&panel=keys'), press('Drop them all')], ['switch-on', s.at('settings', '&panel=keys'), press(/Let keys and agents/, 'switch')],
     ['general', s.at('settings', '&panel=general')], ['unlink', s.at('settings', '&panel=general'), press('Take the link away')], ['activity', s.at('settings', '&panel=activity')], ['notify', s.at('settings', '&panel=notifications')],
-    ['list', s.at('people', `&panel=lists&open=${s.list.id}`)], ['segment', s.at('people', `&panel=segments&open=${segment.id}`)], ['segment-used', s.at('people', `&panel=segments&open=${everybody.id}`), async () => { await page.getByRole('button', { name: 'Add a rule' }).click(); await expect(page.getByTestId('segment-users')).toBeVisible(); }], ['campaigns', s.at('messages', '&panel=campaigns')],
+    ['list', s.at('people', `&panel=lists&open=${s.list.id}`)], ['segment', s.at('people', `&panel=segments&open=${segment.id}`)], ['segment-used', s.at('people', `&panel=segments&open=${everybody.id}`), async () => { await page.getByRole('button', { name: 'Add a rule' }).click(); await page.getByTestId('segment-users').scrollIntoViewIfNeeded(); await page.getByRole('button', { name: 'Save the segment' }).scrollIntoViewIfNeeded(); }], ['campaigns', s.at('messages', '&panel=campaigns'), async () => { await expect(page.getByTestId('campaign-row')).toHaveCount(4); }],
     ['contact', s.at('people', `&open=${contact.id}`)], ['asleep', s.at('messages', `&panel=campaigns&open=${asleep.id}`)],
     ['template', s.at('messages', `&panel=campaigns&open=${last.id}`), async () => { await page.getByRole('button', { name: 'More', exact: true }).click(); await page.getByRole('menuitem', { name: 'Save as a template' }).click(); }],
     ['import', s.at('people', `&open=import&to=${s.list.id}`), imported], ['import-asks', s.at('people', `&open=import&to=${s.list.id}`), async () => { await imported(); await page.getByRole('button', { name: 'Import 2 lines' }).click(); await expect(dialog(page)).toBeVisible(); }],

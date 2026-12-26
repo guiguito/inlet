@@ -80,9 +80,9 @@ export type Reference = {
 };
 
 export type MessageState = 'pending' | 'queued' | 'sending' | 'accepted' | 'delivered' | 'bounced' | 'failed' | 'unknown' | 'canceled' | 'skipped';
-/** Why a message shows no subject. One to many is written for each person as it leaves: before that, and when it never left, there was nothing to delete. */
+/** Why a message shows no subject. One to many is written for each person as it leaves: before that, and when it never left, there was nothing to delete. `unknown`: a backup brought it back, and it may have left with words that are not here. */
 export const noSubject = ({ state, storeContent, contentRemovedAt }: { state: string; storeContent: boolean; contentRemovedAt: string | null }): string =>
-  !storeContent ? 'Content not kept' : contentRemovedAt ? 'Content deleted' : ['pending', 'queued', 'sending'].includes(state) ? 'Written when it leaves' : 'Never written';
+  !storeContent ? 'Content not kept' : contentRemovedAt ? 'Content deleted' : ['pending', 'queued', 'sending'].includes(state) ? 'Written when it leaves' : state === 'unknown' ? 'Not known here' : 'Never written';
 export type LoggedMessage = {
   id: string;
   to: string | null;

@@ -206,7 +206,7 @@ function SegmentEditor({ opened }: { opened: Segment | null }) {
               {newRules && users.length > 0 ? (
                 <div role="alert" className="space-y-1 rounded-md border border-warning/60 bg-warning/10 px-3 py-2 text-[13px]" data-testid="segment-users">
                   <p>
-                    {sendingsText(users.length)} that {users.length === 1 ? 'waits for its time uses' : 'wait for their time use'} this segment. Saving these rules changes who receives {users.length === 1 ? 'it' : 'them'}. If more people would than were confirmed, it is held until somebody confirms.
+                    {sendingsText(users.length)} that {users.length === 1 ? 'waits for its time uses' : 'wait for their time use'} this segment. Saving these rules changes who receives {users.length === 1 ? 'it' : 'them'}. Up to ten more people than were confirmed, or a tenth more if that is a larger number, are written to without asking. Beyond that, it is held until somebody confirms.
                   </p>
                   <SendingNames sendings={users} />
                 </div>

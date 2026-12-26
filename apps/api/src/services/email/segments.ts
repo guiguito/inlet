@@ -2,14 +2,14 @@ import { and, asc, eq, isNull, sql, type SQL } from 'drizzle-orm';
 import { newId } from '@inlet/shared';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { emailContacts, emailSegments, emailSendings, type EmailDatabaseRow, type EmailSegmentRow } from '../../db/schema.js';
+import { emailContacts, emailDatabases, emailSegments, emailSendings, type EmailDatabaseRow, type EmailSegmentRow } from '../../db/schema.js';
 import { apiError, ApiError } from '../../lib/errors.js';
 import { withTags } from './contacts-read.js';
 import type { Principal } from '../access.js';
 import { lockEmailDatabase } from './databases.js';
 import { boundedRead, checkSegment, segmentNotFound, segmentSql, trackedRules } from './segment-sql.js';
 import { assertMaySendToMany } from './sending-to-many.js';
-import { usingSendings } from './sendings.js';
+import { same, usingSendings } from './sendings.js';
 
 /** Saved segments (EM-060, EM-068) and what one selects now (EM-067, EM-064). */
 
@@ -75,16 +75,23 @@ export async function duplicateSegment(ctx: AppContext, database: EmailDatabaseR
 
 export async function updateSegment(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, segmentId: string, patch: { [K in keyof SegmentInput]?: SegmentInput[K] | undefined }) {
   const { name, description } = patch;
-  const definition = patch.definition === undefined ? undefined : await checkSegment(ctx.db, ctx.env.limits, database, patch.definition);
-  // EM-068: who receives what waits for its time is chosen by whoever may send it.
-  if (definition !== undefined && (await waitingUses(ctx.db, database.id, segmentId)).length > 0) assertMaySendToMany(ctx, database, principal, 'change the rules of a segment that a scheduled issue or campaign uses', `?tab=people&panel=segments&open=${segmentId}`);
-  const [segment] = await ctx.db
-    .update(emailSegments)
-    .set({ ...(name === undefined ? {} : { name }), ...(description === undefined ? {} : { description }), ...(definition === undefined ? {} : { definition }), updatedAt: new Date() })
-    .where(and(eq(emailSegments.id, segmentId), eq(emailSegments.emailDatabaseId, database.id)))
-    .returning();
-  if (!segment) throw segmentNotFound();
-  return present(ctx, ctx.db, database, segment);
+  return ctx.db.transaction(async (tx) => {
+    // As whatever schedules one that uses it, and the switch of key sending: each finds what the other did.
+    await lockEmailDatabase(tx, database.id, 'no key update');
+    const [now] = await tx.select().from(emailDatabases).where(eq(emailDatabases.id, database.id));
+    const before = await find(tx, database.id, segmentId, true);
+    const definition = patch.definition === undefined ? undefined : await checkSegment(tx, ctx.env.limits, now!, patch.definition);
+    // EM-068: who receives what waits for its time is chosen by whoever may send it.
+    if (definition !== undefined && !same(definition, before.definition) && (await waitingUses(tx, database.id, segmentId)).length > 0) {
+      assertMaySendToMany(ctx, now!, principal, 'change the rules of a segment that a scheduled issue or campaign uses', `?tab=people&panel=segments&open=${segmentId}`);
+    }
+    const [segment] = await tx
+      .update(emailSegments)
+      .set({ ...(name === undefined ? {} : { name }), ...(description === undefined ? {} : { description }), ...(definition === undefined ? {} : { definition }), updatedAt: new Date() })
+      .where(eq(emailSegments.id, segmentId))
+      .returning();
+    return present(ctx, tx, now!, segment!);
+  });
 }
 
 export async function deleteSegment(ctx: AppContext, database: EmailDatabaseRow, segmentId: string): Promise<void> {
