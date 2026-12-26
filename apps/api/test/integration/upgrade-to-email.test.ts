@@ -7,7 +7,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { readMigrationFiles } from 'drizzle-orm/migrator';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Client } from 'pg';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDb, type DbHandle } from '../../src/db/index.js';
 import { runMigrations } from '../../src/db/migrate.js';
 import { catalog, contents, recorded, tablesOf } from '../setup/catalog.js';
@@ -18,6 +18,8 @@ import { fillRelease10 } from '../setup/email.js';
  * The one upgrade in place, from the version before Email (DECISIONS 37.20): an upgraded database is a fresh one with its data
  * in it. Another PostgreSQL is checked with INLET_TEST_UPGRADE_URL, a server where this user may create databases.
  */
+// `drop database` has PostgreSQL write to disk whatever the suites before left in memory, 20 seconds and more when three run at once.
+vi.setConfig({ testTimeout: 120_000 });
 const SERVER = process.env.INLET_TEST_UPGRADE_URL ?? 'postgresql://inlet:inlet@127.0.0.1:5433';
 const BEFORE = fileURLToPath(new URL('../../upgrade/before-email.sql', import.meta.url));
 const DRIZZLE = fileURLToPath(new URL('../../drizzle', import.meta.url));

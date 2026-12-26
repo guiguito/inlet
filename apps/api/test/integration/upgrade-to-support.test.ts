@@ -7,7 +7,7 @@ import { readMigrationFiles } from 'drizzle-orm/migrator';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { pgTable, text } from 'drizzle-orm/pg-core';
 import { Client } from 'pg';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDb, schema, type DbHandle } from '../../src/db/index.js';
 import { runMigrations } from '../../src/db/migrate.js';
 import { catalog, contents, recorded, tablesOf } from '../setup/catalog.js';
@@ -19,6 +19,8 @@ import { fillRelease10 } from '../setup/email.js';
  * the same as a new one, with its data in it. And going back is starting the version before again: it only adds.
  * So does a database of stage A of Release 13, by the migration of stage B, and one of both, by that of Release 11, which was merged after them.
  */
+// `drop database` has PostgreSQL write to disk whatever the suites before left in memory, 20 seconds and more when three run at once.
+vi.setConfig({ testTimeout: 120_000 });
 const SERVER = process.env.INLET_TEST_UPGRADE_URL ?? 'postgresql://inlet:inlet@127.0.0.1:5433';
 const DRIZZLE = fileURLToPath(new URL('../../drizzle', import.meta.url));
 const OLD = `${TEST_DATABASE}_release_10`;
