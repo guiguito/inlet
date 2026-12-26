@@ -5,6 +5,7 @@ import { ArrowLeftIcon, DownloadIcon, XIcon } from 'lucide-react';
 import { tagKey } from '@inlet/shared/email';
 import { ApiError, type EmailDatabase, type Member } from '@/lib/api';
 import { emailApi, type ContactFilter, type ConsentRecord, type EmailSource, type SuppressionReason } from '@/lib/email';
+import { sendingsApi } from '@/lib/email-sendings';
 import { SETTLED } from '@/components/unsaved';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -78,6 +79,12 @@ export function useAct<Answer, Given = void>(options: UseMutationOptions<Answer,
   };
 }
 
+/** A number that changed is under the pointer of whoever just pressed: for a second, a second press does nothing. */
+export function useRest(): [boolean, () => void] {
+  const [resting, setResting] = useState(false);
+  return [resting, () => (setResting(true), void window.setTimeout(() => setResting(false), 1_000))];
+}
+
 /**
  * What a person has written over what is stored. A field they did not touch follows what is stored, so that a colleague's change shows, and
  * a save sends only what they changed (8.1).
@@ -117,6 +124,8 @@ export function useWelcomes(ids: readonly string[]): boolean {
   const joined = new Set(ids.flatMap((id) => [id, ...(lists.find((list) => list.id === id)?.alsoSubscribeTo ?? [])]));
   return lists.some(({ id, welcomeOn }) => welcomeOn && joined.has(id));
 }
+/** EM-631: every name ever reported, with its parameters. */
+export const useEventNames = (databaseId: string) => useQuery({ queryKey: peopleKey(databaseId, 'event-names'), queryFn: () => sendingsApi.eventNames(databaseId) });
 export function useSegments() {
   const { database } = usePeople();
   return useQuery({ queryKey: peopleKey(database.id, 'segments'), queryFn: () => emailApi.segments(database.id) });

@@ -179,7 +179,7 @@ export async function schedule(ctx: AppContext, database: EmailDatabaseRow, prin
   return act(ctx, database, principal, id, { what: ['schedule', 'be scheduled'], from: ['draft', 'scheduled', 'held'], sends: input, confirms: { input, at, of: ({ state }) => (state === 'draft' ? 'draft' : 'version') }, ends: { hadLeft: refuseLeft(input.hadLeft), clears: true }, activity: 'sending_scheduled' }, async (tx, sending, recipients) => {
     const frozen = sending.state === 'draft' ? await freezeSending(ctx, tx, database, sending) : sending.state === 'held' ? await clearDraw(tx, sending, 'be scheduled') : {};
     const row = await moveSending(tx, id, [sending.state], { ...frozen, state: 'scheduled', scheduledAt: at, scheduledLocal: input.local, scheduledTimezone: timezone, confirmedCount: recipients, ...startedBy(principal) });
-    return { row, details: { at: at.toISOString(), recipients, moved: sending.state === 'scheduled' } };
+    return { row, details: { at: at.toISOString(), timezone, recipients, moved: sending.state === 'scheduled' } };
   });
 }
 

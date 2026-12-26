@@ -80,13 +80,9 @@ export type Reference = {
 };
 
 export type MessageState = 'pending' | 'queued' | 'sending' | 'accepted' | 'delivered' | 'bounced' | 'failed' | 'unknown' | 'canceled' | 'skipped';
-/** A message to many is written for each person as it leaves, and has no subject before. */
-export const noSubject = ({ state, sendingKind, storeContent = true, contentRemovedAt }: { state: string; sendingKind: string; storeContent?: boolean; contentRemovedAt?: string | null }): string =>
-  !storeContent ? 'Content not kept'
-  : contentRemovedAt ? 'Content deleted'
-  : ['pending', 'queued', 'sending', 'held'].includes(state) ? 'Written when it leaves'
-  : ['canceled', 'skipped'].includes(state) && sendingKind !== 'transactional' ? 'Never written'
-  : 'Content deleted';
+/** Why a message shows no subject. One to many is written for each person as it leaves: before that, and when it never left, there was nothing to delete. */
+export const noSubject = ({ state, storeContent, contentRemovedAt }: { state: string; storeContent: boolean; contentRemovedAt: string | null }): string =>
+  !storeContent ? 'Content not kept' : contentRemovedAt ? 'Content deleted' : ['pending', 'queued', 'sending'].includes(state) ? 'Written when it leaves' : 'Never written';
 export type LoggedMessage = {
   id: string;
   to: string | null;
@@ -95,6 +91,7 @@ export type LoggedMessage = {
   contactId: string | null;
   sendingKind: string;
   sendingId: string | null;
+  sendingName: string | null;
   stream: Stream;
   labels: string[];
   critical: boolean;
@@ -142,7 +139,7 @@ export type Overview = {
   sendings: Record<'inProgress' | 'scheduled' | 'last', OverviewSending[]>;
 };
 /** `audience`: how many it is for. Without the test connection, as every figure of the Overview. */
-export type OverviewSending = { id: string; kind: 'issue' | 'campaign'; name: string; state: SendingState; heldReason: HeldReason | null; scheduledAt: string | null; startedAt: string | null; finishedAt: string | null; audience: number | null; accepted: number; delivered: number };
+export type OverviewSending = { id: string; kind: 'issue' | 'campaign'; name: string; state: SendingState; heldReason: HeldReason | null; scheduledAt: string | null; scheduledTimezone: string | null; startedAt: string | null; finishedAt: string | null; audience: number | null; accepted: number; delivered: number };
 
 export type ReportKind = 'transactional' | 'confirmation' | 'label' | 'campaign' | 'issue';
 export type ReportRow = { value: string; name: string | null; figures: Figures; rates: RateValues };
@@ -166,6 +163,8 @@ export type Report = {
 };
 type History = { since: string | null; behindSince: string | null };
 export type Hours = { hours: { hour: string; accepted: number; delivered: number; bouncedHard: number; bouncedSoft: number; complained: number; clicks: number }[]; history: History };
+type DomainPoint = { day: string; accepted: number; delivered: number; bouncedHard: number; complained: number };
+export type DomainTrend = { range: DayRange & { timezone: string }; domains: { domain: string; points: DomainPoint[] }[]; history: History };
 export type TimeToClick = { messagesClicked: number; medianSeconds: number | null; ninetiethSeconds: number | null; within: { name: string; seconds: number; messages: number }[]; note: string; history: History };
 
 export type SendAsk = {
@@ -193,6 +192,8 @@ export const messagesApi = {
   reports: (id: string, kind: ReportKind, range: RangeAsk, test: boolean) => request<ReportList>(at(id, `/reports/${kind}${query({ ...range, test })}`)),
   report: (id: string, kind: ReportKind, sending: string, range: RangeAsk, test: boolean) => request<Report>(at(id, `${report(kind, sending)}${query({ ...range, test })}`)),
   hours: (id: string, kind: ReportKind, sending: string, range: DayRange, test: boolean) => request<Hours>(at(id, `${report(kind, sending)}/hours${query({ ...range, test })}`)),
+  /** EM-105: by week, of the ten domains with the most mail in the last 90 days. */
+  domainTrend: (id: string) => request<DomainTrend>(at(id, `/history/recipient-domains${query({ interval: 'week', preset: 'last90Days' })}`)),
   timeToClick: (id: string, kind: ReportKind, sending: string, range: RangeAsk, test: boolean) => request<TimeToClick>(at(id, `${report(kind, sending)}/time-to-click${query({ ...range, test })}`)),
   reportHref: (id: string, kind: ReportKind, sending: string, format: 'csv' | 'json', range: RangeAsk, test: boolean) => at(id, `/export/report${query({ format, kind, sending, ...range, test })}`),
   labels: (id: string) => request<{ labels: { label: string; messages: number }[] }>(at(id, '/labels')).then((answer) => answer.labels),

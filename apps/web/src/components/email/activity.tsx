@@ -1,4 +1,5 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { api } from '@/lib/api';
 import { deliveryApi, type ActivityEntry, type Stream } from '@/lib/email-delivery';
 import { formatDateTime, pluralize } from '@/lib/format';
 import { cn } from '@/lib/utils';
@@ -8,7 +9,7 @@ import { Card } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { STREAM_WORDS, useConnections, useSenders } from './delivery-parts';
-import { SendingLink } from './sending-parts';
+import { SendingLink, timeIn } from './sending-parts';
 import { Failed, Pager, peopleKey, usePages, usePeople } from './parts';
 
 const PAGE = 50;
@@ -21,7 +22,9 @@ export function ActivityPanel() {
   const rows = log.data?.activity ?? [];
   // An entry holds the ID of what it is about, and its name only when it was made or deleted.
   const [connections, senders] = [useConnections(), useSenders()];
-  const nameOf = (id: string | null) => connections.data?.find((one) => one.id === id)?.name ?? senders.data?.find((one) => one.id === id)?.label;
+  // Only its members see the name of an analytics database.
+  const analytics = useQuery({ queryKey: ['analytics-databases', database.projectId], queryFn: () => api.listAnalyticsDatabases(database.projectId), enabled: rows.some(({ kind }) => kind === 'analytics_linked'), retry: false });
+  const nameOf = (id: string | null) => analytics.data?.find((one) => one.id === id)?.name ?? connections.data?.find((one) => one.id === id)?.name ?? senders.data?.find((one) => one.id === id)?.label;
   return (
     <div className="space-y-4">
       <p className="max-w-[84ch] text-sm text-muted-foreground">Who changed what in this email database, kept for as long as it exists. It holds counts and settings, and never the address of a contact.</p>
@@ -179,18 +182,18 @@ function sentence({ kind, details: d }: ActivityEntry, subject?: string): string
     case 'webhook_deleted': return `The webhook ${name} was deleted.`;
     case 'restore_released': return `Released after a restore from a backup: ${pluralize(n(d.unknown), 'message')} marked as unknown.`;
     case 'sending_sent': return d.scheduled ? `${titled} started at its time, for ${pluralize(n(d.recipients), 'person', 'people')}.` : `${titled} was sent to ${pluralize(n(d.recipients), 'person', 'people')}.`;
-    case 'sending_scheduled': return `${titled} was ${d.moved ? 'moved' : 'scheduled'} to ${formatDateTime(t(d.at))}, for ${pluralize(n(d.recipients), 'person', 'people')}.`;
+    case 'sending_scheduled': return `${titled} was ${d.moved ? 'moved' : 'scheduled'} to ${d.timezone ? timeIn(t(d.at), t(d.timezone)) : timeIn(t(d.at))}, for ${pluralize(n(d.recipients), 'person', 'people')}.`;
     case 'sending_unscheduled': return d.heldDays ? `${titled} was held for ${pluralize(n(d.heldDays), 'day')} and is a draft again.` : `${titled} is a draft again.`;
     case 'sending_updated': return `The scheduled version of ${subject ?? 'a sending'} was updated, for ${pluralize(n(d.recipients), 'person', 'people')}.`;
     case 'sending_confirmed': return d.hadLeft === true ? `${titled} had left before the restore: ${pluralize(n(d.unknown), 'message')} marked as unknown, and it is over.` : `${titled} was held, and goes on for ${pluralize(n(d.recipients), 'person', 'people')}.`;
     case 'sending_retried': return `The failed messages of ${subject ?? 'a sending'} were sent again, to ${pluralize(n(d.recipients), 'person', 'people')}.`;
-    case 'sending_paused': return `${titled} was paused${d.by === 'guard' ? ` by the guard${passed(d)}` : ''}${d.until ? ` until ${formatDateTime(t(d.until))}` : ''}.`;
+    case 'sending_paused': return `${titled} was paused${d.by === 'guard' ? ` by the guard${passed(d)}` : ''}${d.until ? ` until ${timeIn(t(d.until))}` : ''}.`;
     case 'sending_resumed': return `${titled} was resumed.`;
     case 'sending_stopped': return `${titled} was stopped for good.`;
     case 'sending_finished': return `${titled} is over: ${pluralize(n(d.accepted), 'message')} accepted${n(d.unknown) > 0 ? `, ${n(d.unknown).toLocaleString()} unknown` : ''}.`;
     case 'sending_failed': return `${titled} failed: no message was accepted.`;
     case 'sending_held': return `${titled} is held${HELD[t(d.reason)] ? `: ${HELD[t(d.reason)]}` : ''}.`;
-    case 'analytics_linked': return d.after ? 'What happens to messages is copied to an analytics database from now on.' : 'The link to the analytics database was taken away.';
+    case 'analytics_linked': return d.after ? `What happens to messages is copied to ${subject ?? 'an analytics database'} from now on.` : `The link to ${subject ?? 'the analytics database'} was taken away.`;
     case 'variant_chosen': {
       const version = `Version ${t(d.winner).toUpperCase()}`;
       const of = subject ?? 'a sending';

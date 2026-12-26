@@ -154,6 +154,8 @@ export function SendingRows({ rows, caption, label }: { rows: SendingListed[]; c
           <TableHead>State</TableHead>
           <TableHead className="text-right">People</TableHead>
           <TableHead className="text-right">Delivered</TableHead>
+          <TableHead className="text-right">Bounced for good</TableHead>
+          <TableHead className="text-right">Spam</TableHead>
           <TableHead className="text-right">Clicks</TableHead>
           <TableHead className="text-right">Unsubscribed</TableHead>
           {goals ? <TableHead className="text-right">Did it after</TableHead> : null}
@@ -177,6 +179,8 @@ export function SendingRows({ rows, caption, label }: { rows: SendingListed[]; c
               </TableCell>
               <TableCell className={cell}>{meant(row)?.toLocaleString() ?? '—'}</TableCell>
               <TableCell className={cell}>{figures ? <>{figures.delivered.toLocaleString()}{share(figures.delivered, figures.accepted)}</> : '—'}</TableCell>
+              <TableCell className={cell}>{figures ? <>{figures.bouncedHard.toLocaleString()}{share(figures.bouncedHard, figures.accepted)}</> : '—'}</TableCell>
+              <TableCell className={cell}>{figures ? <>{figures.complained.toLocaleString()}{share(figures.complained, figures.delivered)}</> : '—'}</TableCell>
               <TableCell className={cell}>{figures ? (figures.clicks?.toLocaleString() ?? 'Not counted') : '—'}</TableCell>
               <TableCell className={cell}>{figures ? <>{figures.unsubscribed.toLocaleString()}{share(figures.unsubscribed, figures.delivered)}</> : '—'}</TableCell>
               {goals ? <TableCell className={cell}>{figures ? <>{figures.goalReached.toLocaleString()}{share(figures.goalReached, figures.delivered)}</> : '—'}</TableCell> : null}

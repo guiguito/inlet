@@ -8361,7 +8361,7 @@ On the development machine at a load of 5, 100,000 recipients beside 204,000 con
 
 ### 38.19 Limits, what waits, the link and the restore on screen
 
-- **`waits` is a list**, one line for each reason: quiet hours, warm-up, quota. Sleepers are counted apart, since they leave at their own morning whatever the quota does. It is also said while the next wave is on hold, because what was released goes on. The end of a wait for a warm-up is left to the plan, which a person may change at any moment.
+- **`waits` is a list**, one line for each reason: quiet hours, warm-up, quota. Sleepers are counted apart, since they leave at their own morning whatever the quota does. It is also said while the next wave is on hold, because what was released goes on. The end of a wait for a warm-up is the day that the page of the plan gives for this sending, counted from its last message alone, by the index of the queue, since the page asks every three seconds. It is null when receipts take the whole of each day.
 - **`/held` answers all that its page says**: `listId` narrows it, `sendings` names the issues and campaigns held since key sending was turned off, `wouldHold` what turning it off would hold now. *Rejected*: a route for each, whose numbers would be of different moments.
 - **The number of people is asked of the server as the dialog opens**, by a release or a drop without a number, which it refuses with the right one, as in 38.17. Dropping counts everybody; sending leaves out who left.
 - **What waits is a list of ten and not a table**: in the second column of the settings and on a phone, a table scrolled sideways.
@@ -8369,5 +8369,10 @@ On the development machine at a load of 5, 100,000 recipients beside 204,000 con
 - **The link to an analytics database is in Settings, General**, beside what the email database is. `openGoals` names the goals that a change ends.
 - **The restore hold names each sending with its question, and the question is answered on the page of each**: it needs the report to be answered well.
 - **A segment names an issue or a campaign only once it has begun**: the server refuses any other, since "received none" of it would hold for everybody.
-- **A message to many without a subject is "Written when it leaves"**: it is written for each person at that moment. It was said to be deleted.
+- **A message to many without a subject is "Written when it leaves"**: it is written for each person at that moment. One that never left is "Never written". Only `contentRemovedAt` says that something was deleted.
 - **A correction with a mistake is refused by the preview too, with its places**: the page was shown without the part that could not be made.
+- **A segment answers `usedBy`**: the issues and campaigns that wait for their time and are for it. The page names them before new rules are saved, and reads them again at the press. A key without key sending cannot change the rules of such a segment (EM-068, `key_sending_disabled`): it could not send to those people, and would have chosen them.
+- **What sendings did is compared in their lists**, which hold it for life and need no event store: what bounced and what was reported were added there. `/history/sendings` keeps no caller on screen.
+- **The trend by recipient domain counts messages, and draws no rate**: a complaint of one week is about a message of another. Weeks, since a day of a small domain is noise. Five of the ten the server gives, since more lines are not told apart. It is drawn by the chart of analytics, with its table.
+- **Custom events are listed in Settings, General**, under the months they are kept.
+- **What a save answers goes in the cache before what was typed is let go**: the read that follows may fail, and the old values came back without a word.

@@ -40,7 +40,7 @@ export type SendingSummary = {
   createdAt: string;
   updatedAt: string;
 };
-export type SendingListed = SendingSummary & { figures: { recipients: number; accepted: number; delivered: number; clicks: number | null; unsubscribed: number; goalReached: number } | null };
+export type SendingListed = SendingSummary & { figures: { recipients: number; accepted: number; delivered: number; bouncedHard: number; complained: number; clicks: number | null; unsubscribed: number; goalReached: number } | null };
 
 export type Wave = {
   number: number;

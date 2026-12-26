@@ -643,6 +643,7 @@ contact search, a bulk change or an export. A segment has 1 to 5 groups of 1 to 
   "does not contain" with what the field can never hold, such as `@acme.com` in a domain, and "is not `"3"`" for an
   attribute that has only ever held numbers.
 - **Spaces around a name are ignored**, as when a contact is saved. An attribute is compared as it is.
+- **A scheduled campaign follows its segment** until its time. `usedBy` names those a change would reach; a key makes that change only with key sending on, and is answered `key_sending_disabled` otherwise.
 - **A segment whose list is deleted stops working** until you correct it. `problems` in `GET /segments` says so.
 
 **Opens and clicks are known of few people**: those who accepted individual tracking. `not_clicked` holds only for

@@ -1,5 +1,6 @@
 import { expect, test, type APIRequestContext, type Browser, type Page } from '@playwright/test';
 import { Client } from 'pg';
+import { noSubject } from '../../apps/web/src/lib/email-messages';
 import { E2E } from '../env';
 
 /**
@@ -194,6 +195,68 @@ test('a campaign says who sleeps and until when, also while its next wave is on 
   await expect(page.getByText('Content deleted')).toHaveCount(0);
 });
 
+test('a campaign that waits for a warm-up says when it should finish', async ({ page, request }) => {
+  test.setTimeout(60_000);
+  const s = await seed(request, 'Warming up');
+  await s.people(named('p', 25));
+  // The test connection has no domains of its own: one is put there, as if a provider had verified it.
+  await sql(`insert into email_domains (id, email_database_id, connection_id, name, state) select 'edm_' || substr(md5(d.id), 1, 12), d.id, a.connection_id, lower(split_part(n.from_address, '@', 2)), 'verified'
+    from email_databases d join email_stream_assignments a on a.email_database_id = d.id and a.stream = 'marketing' join email_senders n on n.id = a.default_sender_id where d.id = $1`, [s.databaseId]);
+  const [{ id: domainId }] = (await sql('select id from email_domains where email_database_id = $1', [s.databaseId])).rows;
+  const plan = await s.api('/warmups', { domainId, firstVolume: 10, targetVolume: 100, days: 5 });
+  const { id } = await s.write();
+  await s.sendNow(id);
+  await expect.poll(async () => (await s.read(id)).waits[0]?.people, { timeout: 20_000 }).toBe(15);
+  await signIn(page);
+  await page.goto(s.at('messages', `&panel=campaigns&open=${id}`));
+  await expect(page.getByTestId('waits')).toContainText('15 messages wait for the next day of the warm-up of');
+  await expect(page.getByTestId('waits')).toContainText(/The last should leave on .+ if every day goes well/);
+  for (const [width, theme] of [[1440, 'light'], [390, 'dark']] as const) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.evaluate((value) => localStorage.setItem('inlet-theme', value), theme);
+    await page.reload();
+    await expect(page.getByTestId('waits')).toBeVisible();
+    await page.screenshot({ path: test.info().outputPath(`warming-${width}-${theme}.png`), animations: 'disabled' });
+  }
+  // Receipts that take the whole of each day leave no end to say, while the plan is paused.
+  await s.api(`/warmups/${plan.id}`, { state: 'paused' }, 'PATCH');
+  await sql(`insert into email_counters (email_database_id, day, sending_kind, sending_id, stream, dimension, value, on_test_connection, accepted)
+    select $1, current_date - 1, 'transactional', '', 'transactional', 'sender_domain', (select name from email_domains where id = $2), false, 7000`, [s.databaseId, domainId]);
+  await expect(page.getByTestId('waits')).toContainText('Receipts take the whole volume of each day', { timeout: 10_000 });
+});
+
+test('a message without a subject is said to be deleted only when its content was', () => {
+  const when = (state: string, more: object = {}) => noSubject({ state, storeContent: true, contentRemovedAt: null, ...more });
+  for (const state of ['pending', 'queued', 'sending']) expect(when(state), state).toBe('Written when it leaves');
+  for (const state of ['accepted', 'delivered', 'bounced', 'failed', 'unknown', 'canceled', 'skipped']) expect(when(state), state).toBe('Never written');
+  for (const state of ['pending', 'queued', 'sending', 'accepted', 'delivered', 'bounced', 'failed', 'unknown', 'canceled', 'skipped']) {
+    expect(when(state, { contentRemovedAt: '2026-12-01T00:00:00Z' }), state).toBe('Content deleted');
+    expect(when(state, { storeContent: false }), state).toBe('Content not kept');
+  }
+});
+
+test('a save whose page cannot be read again keeps what was saved', async ({ page, request }) => {
+  const s = await seed(request, 'Saved, and unread');
+  await signIn(page);
+  await page.goto(s.at('delivery', '&panel=limits'));
+  const limits = page.getByTestId('cap-and-night');
+  const cap = limits.getByRole('switch', { name: 'Limit how often one person is written to' });
+  await expect(cap).not.toBeChecked();
+  await page.route(/\/limits$/, (route) => (route.request().method() === 'GET' ? route.abort() : route.continue()));
+  await cap.click();
+  await limits.getByLabel('Marketing messages').fill('3');
+  await limits.getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByText('Limits saved.')).toBeVisible();
+  await expect(cap).toBeChecked();
+  await expect(limits.getByLabel('Marketing messages')).toHaveValue('3');
+  const guard = page.getByTestId('guard');
+  await guard.getByLabel('Refused for good, in % of accepted').fill('1.5');
+  await guard.getByRole('button', { name: 'Save' }).click();
+  await expect(guard.getByRole('button', { name: 'Save' })).toBeDisabled();
+  await expect(guard.getByLabel('Refused for good, in % of accepted')).toHaveValue('1.5');
+  expect(await s.api('/limits')).toMatchObject({ frequencyCap: { messages: 3 }, guard: { bouncePercent: 1.5 } });
+});
+
 // --- What a key made wait -----------------------------------------------------------------------------
 
 test('releases what a key made wait', async ({ page, request, browser }) => {
@@ -286,7 +349,7 @@ test('the switch of key sending says what it holds, and what it does not let go'
   await key.click();
   await expect(dialog(page)).toContainText('By an agent');
   await expect(dialog(page)).not.toContainText('By a person');
-  await dialog(page).getByRole('button', { name: 'Turn it off, and hold 1 sending' }).click();
+  await dialog(page).getByRole('button', { name: 'Turn it off, and hold 1 issue or campaign' }).click();
   await expect(key).not.toBeChecked();
   await expect(page.getByTestId('held')).toContainText('By an agent');
   expect((await s.read(id)).held.reason).toBe('key_sending_off');
@@ -305,7 +368,7 @@ test('the switch of key sending says what it holds, and what it does not let go'
   // The activity names what it is about, and leads to it.
   await page.goto(s.at('settings', '&panel=activity'));
   await expect(page.getByTestId('activity-row').filter({ hasText: 'By an agent is held: key sending was turned off.' })).toHaveCount(1);
-  await expect(page.getByTestId('activity-row').filter({ hasText: 'By a person was scheduled' }).getByRole('link')).toHaveAttribute('href', new RegExp(mine));
+  await expect(page.getByTestId('activity-row').filter({ hasText: 'By a person was scheduled to Tuesday, March 4, 2031 at 09:00 in UTC' }).getByRole('link')).toHaveAttribute('href', new RegExp(mine));
 });
 
 // --- The link to analytics --------------------------------------------------------------------------------
@@ -348,6 +411,7 @@ test('links an analytics database and says what is copied', async ({ page, reque
   await expect(dialog(page)).toContainText('The clicks that were copied to Harbour app are deleted there');
   await expect(dialog(page)).toContainText('Offline mode');
   await expect(dialog(page)).toContainText('ends');
+  await expect(dialog(page)).toContainText('A test that this goal decides, and that has no winner yet, waits for a person to choose.');
   await dialog(page).getByRole('button', { name: 'Link Harbour site instead' }).click();
   await expect(link).toContainText('Linked to Harbour site');
   expect((await s.api('/analytics-link')).linked.analyticsDatabaseId).toBe(site);
@@ -355,11 +419,110 @@ test('links an analytics database and says what is copied', async ({ page, reque
   await dialog(page).getByRole('button', { name: 'Take it away' }).click();
   await expect(link).toContainText('Not linked');
 
+  // A colleague links the same one while this page is open: said, and nothing is asked that would undo it.
+  await link.getByLabel('Analytics database').selectOption({ label: 'Harbour app' });
+  await s.api('/analytics-link', { analyticsDatabaseId: app }, 'PUT');
+  await link.getByRole('button', { name: 'Link it' }).click();
+  await expect(page.getByText('Harbour app is linked already.')).toBeVisible();
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(link).toContainText('Linked to Harbour app');
+  // And while the question is open, by its answer.
+  await link.getByLabel('Analytics database').selectOption({ label: 'Harbour site' });
+  await link.getByRole('button', { name: 'Change the link' }).click();
+  await s.api('/analytics-link', { analyticsDatabaseId: site }, 'PUT');
+  await dialog(page).getByRole('button', { name: 'Link Harbour site instead' }).click();
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(link).toContainText('Linked to Harbour site');
+
   const creator = await as(browser, s, 'creator');
   await creator.goto(s.at('settings', '&panel=general'));
   await expect(creator.getByTestId('analytics-link')).toContainText('An Admin of both');
   await expect(creator.getByTestId('analytics-link').getByRole('button')).toHaveCount(0);
   await creator.context().close();
+});
+
+// --- What had no screen -----------------------------------------------------------------------------------------
+
+test('custom events are listed with their parameters and their last use', async ({ page, request }) => {
+  const s = await seed(request, 'Custom events');
+  await signIn(page);
+  await page.goto(s.at('settings', '&panel=general'));
+  const events = page.getByTestId('custom-events');
+  await expect(events).toContainText('Nothing was reported yet');
+  await s.api('/contacts', { address: 'ada@example.com' });
+  await s.api('/events', { contact: { address: 'ada@example.com' }, name: 'order_paid', params: { total: 42, currency: 'EUR', gift: true } });
+  await s.api('/events', { contact: { address: 'ada@example.com' }, name: 'signed_out' });
+  await page.reload();
+  await expect(events.getByRole('listitem').filter({ hasText: 'order_paid' })).toContainText('total (number)');
+  await expect(events.getByRole('listitem').filter({ hasText: 'order_paid' })).toContainText('currency (text)');
+  await expect(events.getByRole('listitem').filter({ hasText: 'order_paid' })).toContainText('gift (yes or no)');
+  await expect(events.getByRole('listitem').filter({ hasText: 'signed_out' })).toContainText('No parameter');
+  await expect(events.getByRole('listitem').first()).toContainText(/Last .*(now|ago)/);
+  // A number that was emptied is a change too: leaving asks for the others.
+  await page.getByLabel('Messages, in months').fill('24');
+  await page.getByLabel('Events, in days').fill('');
+  await page.getByRole('tab', { name: 'People' }).click();
+  await expect(dialog(page)).toContainText('What you changed in these settings is not saved.');
+});
+
+test('a segment that a scheduled campaign uses says so before its rules are saved', async ({ page, request }) => {
+  const s = await seed(request, 'Segment in use');
+  await s.people(named('p', 3));
+  const made = await s.api('/segments', { name: 'With an address', definition: { groups: [{ rules: [{ field: 'addressDomain', operator: 'equals', value: 'example.com' }] }] } });
+  await signIn(page);
+  await page.goto(s.at('people', `&panel=segments&open=${made.id}`));
+  const value = page.getByTestId('segment-rule').getByLabel('Value');
+  await expect(value).toBeVisible();
+  // Scheduled since the page was read: found as it is saved, and nothing is.
+  const { id } = await s.write({ name: 'For the segment', audience: { segmentId: made.id } });
+  await s.api(`/sendings/${id}/schedule`, { local: '2031-03-04T09:00', timezone: 'UTC', confirmRecipientCount: 3 }, 'PUT');
+  await value.fill('example.org');
+  await page.getByRole('button', { name: 'Save the segment' }).click();
+  await expect(page.getByTestId('segment-users')).toContainText('For the segment');
+  await expect(page.getByTestId('segment-users')).toContainText('changes who receives it');
+  expect((await s.api(`/segments/${made.id}`)).definition.groups[0].rules[0].value).toBe('example.com');
+  await page.getByRole('button', { name: 'Save the segment' }).click();
+  await expect(page.getByText('Segment saved.')).toBeVisible();
+  expect((await s.api(`/segments/${made.id}`)).definition.groups[0].rules[0].value).toBe('example.org');
+  await expect(page.getByTestId('segment-users')).toHaveCount(0);
+  await value.fill('example.net');
+  await expect(page.getByTestId('segment-users')).toContainText('For the segment');
+});
+
+/** What the event store would answer after ten weeks through a provider: the test connection, which is all there is here, is not counted. */
+const domainTrend = () => {
+  const monday = Date.now() - ((new Date().getUTCDay() + 6) % 7) * 86_400_000;
+  const day = (at: number) => new Date(at).toISOString().slice(0, 10);
+  const points = (accepted: number, refused: (week: number) => number) => Array.from({ length: 10 }, (_, week) => ({ day: day(monday - (9 - week) * 7 * 86_400_000), accepted: accepted + week * 20, delivered: accepted + week * 20 - refused(week), bouncedHard: refused(week), complained: week % 4 === 0 ? 1 : 0 }));
+  return {
+    range: { from: day(Date.now() - 89 * 86_400_000), to: day(Date.now()), timezone: 'UTC' }, interval: 'week',
+    domains: [{ domain: 'gmail.com', points: points(900, () => 3) }, { domain: 'outlook.com', points: points(400, (week) => (week > 6 ? 260 : 2)) }, { domain: 'orange.fr', points: points(150, () => 0) }],
+    history: { since: new Date(monday - 9 * 7 * 86_400_000).toISOString(), behindSince: null },
+  };
+};
+
+test('the trend by recipient domain is on Health, and the lists of sendings compare what was refused', async ({ page, request }) => {
+  const s = await seed(request, 'Domains over time');
+  await s.people(['ada@example.com']);
+  const { id } = await s.write();
+  await s.sendNow(id);
+  await s.state(id, 'sent');
+  await signIn(page);
+  await page.goto(s.at('delivery', '&panel=health'));
+  const trend = page.getByTestId('domain-trend');
+  await expect(trend).toContainText('What goes through the test connection does not count.');
+  await page.route(/history\/recipient-domains/, (route) => route.fulfill({ json: domainTrend() }));
+  await page.reload();
+  await expect(trend.getByTestId('trend-table').getByRole('columnheader')).toHaveText(['Period', 'gmail.com', 'outlook.com', 'orange.fr']);
+  await trend.getByLabel('Messages').selectOption({ label: 'Refused for good' });
+  await expect(trend.getByTestId('trend-table').getByRole('row').last()).toContainText('260');
+  await page.unroute(/history\/recipient-domains/);
+  await page.route(/history\/recipient-domains/, (route) => route.fulfill({ status: 409, json: { error: { code: 'analytics_not_enabled', message: 'Analytics needs its event store.' } } }));
+  await page.reload();
+  await expect(trend).toContainText('Analytics needs its event store.');
+  await page.goto(s.at('messages', '&panel=campaigns'));
+  await expect(page.getByRole('columnheader', { name: 'Bounced for good' })).toBeVisible();
+  await expect(page.getByRole('columnheader', { name: 'Spam' })).toBeVisible();
 });
 
 // --- The rest of the records ----------------------------------------------------------------------------------
@@ -462,7 +625,8 @@ test('every screen of limits and of what waits, in both themes, at 1440 and 390 
   await s.sendNow(asleep.id);
   await expect.poll(async () => (await s.read(asleep.id)).waits.length, { timeout: 30_000 }).toBe(1);
   await s.api('/limits', { quietHours: { from: '22:00', to: '08:00' } }, 'PATCH');
-  const later = await s.write({ name: 'Next year' });
+  const everybody = await s.api('/segments', { name: 'With an address', definition: { groups: [{ rules: [{ field: 'addressDomain', operator: 'exists' }] }] } });
+  const later = await s.write({ name: 'Next year', audience: { segmentId: everybody.id } });
   await s.api(`/sendings/${later.id}/schedule`, { local: '2031-03-04T09:00', timezone: 'Asia/Tokyo', confirmRecipientCount: await s.count(later.id) }, 'PUT');
   // The link, with something late and something refused.
   for (const name of ['Harbour app', 'Harbour site']) await request.post(`/v1/projects/${s.projectId}/analytics-databases`, { data: { name, timezone: 'UTC' } });
@@ -471,7 +635,8 @@ test('every screen of limits and of what waits, in both themes, at 1440 and 390 
   await sql(`insert into email_analytics_refusals (email_database_id, code, events, last_at) values ($1, 'event_name_limit', 1204, now()), ($1, 'event_too_old', 3, now())`, [s.databaseId]);
   await s.api('/events', { contact: { address: 'p1@example.com' }, name: 'order_paid', params: { total: 42, currency: 'EUR' } });
   await s.api('/segments', { name: 'Buyers', description: '', definition: { match: 'all', groups: [{ match: 'all', rules: [{ field: 'event', name: 'order_paid', operator: 'performed', days: 30, times: 2 }, { field: 'engagement', operator: 'reached_goal', days: 90, sending: last.id }] }] } });
-  const [segment] = (await s.api('/segments')).segments;
+  const segment = (await s.api('/segments')).segments.find(({ name }: { name: string }) => name === 'Buyers');
+  await page.route(/history\/recipient-domains/, (route) => route.fulfill({ json: domainTrend() }));
   const [contact] = (await s.api('/contacts/search', { search: 'p1@' })).contacts;
 
   await signIn(page);
@@ -492,7 +657,8 @@ test('every screen of limits and of what waits, in both themes, at 1440 and 390 
     ['overview', s.at('messages')], ['health', s.at('delivery', '&panel=health')], ['limits', s.at('delivery', '&panel=limits')],
     ['keys', s.at('settings', '&panel=keys')], ['send-held', s.at('settings', '&panel=keys'), press('Send them all')], ['drop-held', s.at('settings', '&panel=keys'), press('Drop them all')], ['switch-on', s.at('settings', '&panel=keys'), press(/Let keys and agents/, 'switch')],
     ['general', s.at('settings', '&panel=general')], ['unlink', s.at('settings', '&panel=general'), press('Take the link away')], ['activity', s.at('settings', '&panel=activity')], ['notify', s.at('settings', '&panel=notifications')],
-    ['list', s.at('people', `&panel=lists&open=${s.list.id}`)], ['segment', s.at('people', `&panel=segments&open=${segment.id}`)], ['contact', s.at('people', `&open=${contact.id}`)], ['asleep', s.at('messages', `&panel=campaigns&open=${asleep.id}`)],
+    ['list', s.at('people', `&panel=lists&open=${s.list.id}`)], ['segment', s.at('people', `&panel=segments&open=${segment.id}`)], ['segment-used', s.at('people', `&panel=segments&open=${everybody.id}`), async () => { await page.getByRole('button', { name: 'Add a rule' }).click(); await expect(page.getByTestId('segment-users')).toBeVisible(); }], ['campaigns', s.at('messages', '&panel=campaigns')],
+    ['contact', s.at('people', `&open=${contact.id}`)], ['asleep', s.at('messages', `&panel=campaigns&open=${asleep.id}`)],
     ['template', s.at('messages', `&panel=campaigns&open=${last.id}`), async () => { await page.getByRole('button', { name: 'More', exact: true }).click(); await page.getByRole('menuitem', { name: 'Save as a template' }).click(); }],
     ['import', s.at('people', `&open=import&to=${s.list.id}`), imported], ['import-asks', s.at('people', `&open=import&to=${s.list.id}`), async () => { await imported(); await page.getByRole('button', { name: 'Import 2 lines' }).click(); await expect(dialog(page)).toBeVisible(); }],
     ['samples', s.at('messages', '&panel=transactional&open=samples')],
@@ -515,5 +681,19 @@ test('every screen of limits and of what waits, in both themes, at 1440 and 390 
       expect(unnamed, name).toEqual([]);
       await page.screenshot({ path: test.info().outputPath(`${width}-${theme}-${name}.png`), fullPage: !then || name === 'import', animations: 'disabled' });
     }
+  }
+  // What turning key sending off would hold, once a key has something under way.
+  await s.api('', { keySending: true }, 'PATCH');
+  const again = await s.write({ name: 'The winter release, as an agent wrote it for everybody who follows the harbour charts' });
+  await s.byKey(`/sendings/${again.id}/schedule`, { local: '2031-03-04T09:00', timezone: 'UTC', confirmRecipientCount: await s.count(again.id) }, 'PUT');
+  for (const [width, theme] of [[1440, 'light'], [1440, 'dark'], [390, 'light'], [390, 'dark']] as const) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.evaluate((value) => localStorage.setItem('inlet-theme', value), theme);
+    await page.goto(s.at('settings', '&panel=keys'));
+    await press(/Let keys and agents/, 'switch')();
+    const button = await dialog(page).getByRole('button', { name: /^Turn it off, and hold/ }).boundingBox();
+    const box = await dialog(page).boundingBox();
+    expect(button!.x + button!.width).toBeLessThanOrEqual(box!.x + box!.width);
+    await page.screenshot({ path: test.info().outputPath(`${width}-${theme}-switch-off.png`), animations: 'disabled' });
   }
 });

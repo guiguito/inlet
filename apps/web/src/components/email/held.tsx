@@ -310,7 +310,7 @@ export function KeySwitch() {
   });
   const { data } = now;
   const would = data?.wouldHold;
-  const holds = would ? [...(would.sendings.length > 0 ? [pluralize(would.sendings.length, 'sending')] : []), ...(would.messages > 0 ? [pluralize(would.messages, 'message')] : [])].join(' and ') : '';
+  const holds = would ? [...(would.sendings.length > 0 ? [sendingsText(would.sendings.length)] : []), ...(would.messages > 0 ? [pluralize(would.messages, 'message')] : [])].join(' and ') : '';
   const unread: ReactNode = now.error ? <Failed error={now.error} retry={now.refetch} /> : <p>Looking at what a key has under way.</p>;
   return (
     <>

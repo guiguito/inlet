@@ -53,9 +53,9 @@ export async function readSendings(db: Db, databaseId: string) {
   ]);
   const ids = [...open, ...last].map(({ id }) => id);
   const counted = new Map(ids.length === 0 ? [] : (await sumCounters(db, sql`c.email_database_id = ${databaseId} and c.sending_id = any(${sql.param(ids)}::text[]) and c.dimension = 'total' and not c.on_test_connection`, { id: sql`c.sending_id` })).map((row) => [row.id, row]));
-  const shown = ({ id, kind, name, state, heldReason, scheduledAt, startedAt, finishedAt, audienceSize, heldOut, confirmedCount }: SendingRow) => {
+  const shown = ({ id, kind, name, state, heldReason, scheduledAt, scheduledTimezone, startedAt, finishedAt, audienceSize, heldOut, confirmedCount }: SendingRow) => {
     const { accepted = 0, delivered = 0 } = counted.get(id) ?? {};
-    return { id, kind: kind as 'issue' | 'campaign', name, state, heldReason, scheduledAt, startedAt, finishedAt, audience: audienceSize === null ? confirmedCount : audienceSize - heldOut, accepted, delivered };
+    return { id, kind: kind as 'issue' | 'campaign', name, state, heldReason, scheduledAt, scheduledTimezone, startedAt, finishedAt, audience: audienceSize === null ? confirmedCount : audienceSize - heldOut, accepted, delivered };
   };
   const begun = ({ state, audienceSize }: SendingRow): boolean => state === 'sending' || state === 'paused' || (state === 'held' && audienceSize !== null);
   return { inProgress: open.filter(begun).map(shown), scheduled: open.filter((row) => !begun(row)).map(shown), last: last.map(shown) };

@@ -282,6 +282,7 @@ describe('email contacts', () => {
         { emailDatabaseId: database.id, messageId: id, type: 'clicked', occurredAt: new Date(Date.now() + 3_000) },
       ]);
       await message(null, 'ada@example.com');
+      await h.ctx.db.update(emailMessages).set({ contentRemovedAt: new Date(), subject: null }).where(eq(emailMessages.id, id));
       const all: { kind: string; details: Record<string, unknown> }[] = [];
       let cursor = '';
       do {
@@ -290,6 +291,7 @@ describe('email contacts', () => {
         cursor = page.nextCursor ? `&cursor=${page.nextCursor}` : '';
       } while (cursor);
       expect(all.map((entry) => [entry.kind, entry.details['type'] ?? entry.details['state']])).toEqual([['event', 'clicked'], ['event', 'delivered'], ['message', 'delivered'], ['subscription', 'subscribed'], ['tracking', 'granted']]);
+      expect(all[2]!.details).toMatchObject({ subject: null, storeContent: true, contentRemovedAt: expect.any(String), sendingName: null });
       expect(all[3]!.details).toMatchObject({ listName: 'Product updates', placement: 'Checkout', source: 'user' });
       expect(await code(call('GET', '/contacts/ctc_nope/timeline'))).toBe('not_found');
     });

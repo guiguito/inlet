@@ -120,6 +120,8 @@ export function LeftOut({ leftOut }: { leftOut: Record<string, number> }) {
 export const readerZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 export const cityOf = (zone: string) => (zone.split('/').at(-1) ?? zone).replaceAll('_', ' ');
 const inZone = (at: string | Date, timeZone: string) => new Intl.DateTimeFormat(undefined, { timeZone, weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(at));
+/** The same in a sentence that is text alone. */
+export const timeIn = (at: string, timezone: string = readerZone): string => `${inZone(at, timezone)} in ${cityOf(timezone)}`;
 /** 8.1: a time in the zone it was set in, and in the reader's. */
 export function BothTimes({ at, timezone }: { at: string | Date; timezone: string }) {
   const [there, here] = [inZone(at, timezone), inZone(at, readerZone)];

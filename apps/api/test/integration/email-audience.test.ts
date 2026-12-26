@@ -11,7 +11,7 @@ import { stillToReceive } from '../../src/services/email/sending-acts.js';
 import { contactTransaction } from '../../src/services/email/contacts-transaction.js';
 import { stageMessages } from '../../src/services/email/staging.js';
 import { changeMessages, forgetRecipient } from '../../src/services/email/states.js';
-import { asAdmin, createProject, errorCode } from '../setup/api.js';
+import { asAdmin, createCredential, createProject, errorCode, withKey } from '../setup/api.js';
 import { TEST_ENCRYPTION_KEYS } from '../setup/config.js';
 import { installFakeProvider } from '../setup/fake-provider.js';
 import { createHarness, type Harness } from '../setup/harness.js';
@@ -24,7 +24,7 @@ describe('the audience of a sending', () => {
   let id: string;
   let news: string;
   let beta: string;
-  const call = (method: 'GET' | 'POST' | 'DELETE', path: string, body?: unknown) => asAdmin(h, method, `/v1/email-databases/${id}${path}`, body);
+  const call = (method: 'GET' | 'POST' | 'PATCH' | 'DELETE', path: string, body?: unknown) => asAdmin(h, method, `/v1/email-databases/${id}${path}`, body);
   const count = async (draft: Parameters<typeof draftOf>[0]) => countAudience(h.ctx, await databaseRow(h.ctx, id), draftOf(draft), FOLLOWS_NOBODY);
   const createDatabase = async (name: string) => (await asAdmin(h, 'POST', `/v1/projects/${await createProject(h, name)}/email-databases`, { name })).json().id as string;
   const createList = async (name: string) => (await call('POST', '/lists', { name, doubleOptIn: false })).json().id as string;
@@ -598,6 +598,25 @@ describe('the audience of a sending', () => {
     await h.ctx.db.update(emailSendings).set({ state: 'sent' }).where(eq(emailSendings.id, sending));
     expect((await call('GET', `/lists/${beta}`)).json().usedBy).toBe(0);
     for (const path of [`/segments/${used}`, `/lists/${news}?confirm=News`, `/lists/${beta}?confirm=Beta`]) expect((await call('DELETE', path)).statusCode).toBe(200);
+  });
+
+  it('a segment says which scheduled sendings it is for, and a key that may not send to many does not change whom they reach (EM-068)', async () => {
+    const { projectId } = await databaseRow(h.ctx, id);
+    const used = await segment({ field: 'userId', operator: 'exists' });
+    const sending = await startedSending(h.ctx, id, { listId: news, audience: { segmentId: used } }, { segmentIds: [used] });
+    await h.ctx.db.update(emailSendings).set({ state: 'scheduled', audienceSize: null }).where(eq(emailSendings.id, sending));
+    const usedBy = async () => (await call('GET', `/segments/${used}`)).json().usedBy.map((one: { id: string }) => one.id);
+    expect(await usedBy()).toEqual([sending]);
+    const { secret } = await createCredential(h, projectId, 'secret');
+    const byKey = (body: unknown) => withKey(h.app, secret, 'PATCH', `/v1/email-databases/${id}/segments/${used}`, body);
+    const definition = { groups: [{ rules: [{ field: 'language', operator: 'equals', value: 'fr' }] }] };
+    expect(errorCode(await byKey({ definition }))).toBe('key_sending_disabled');
+    expect((await byKey({ name: 'Renamed' })).statusCode).toBe(200);
+    expect((await call('PATCH', `/segments/${used}`, { definition })).statusCode).toBe(200);
+    // Once its people are drawn, a change of the segment changes nothing of it.
+    await h.ctx.db.update(emailSendings).set({ state: 'sending', audienceSize: 3 }).where(eq(emailSendings.id, sending));
+    expect(await usedBy()).toEqual([]);
+    expect((await byKey({ definition })).statusCode).toBe(200);
   });
 
   it('nor is a list that only a rule or a segment of a sending names (EM-037)', async () => {

@@ -147,7 +147,7 @@ function Sendings({ sendings: { inProgress, scheduled, last }, timezone }: { sen
     const held = one.state === 'held' && one.heldReason ? `${HELD_WORDS[one.heldReason]}. ` : '';
     if (one.finishedAt) return `${formatDateTime(one.finishedAt)}. ${one.accepted > 0 ? `${one.accepted.toLocaleString()} taken by the provider, ${one.delivered.toLocaleString()} delivered` : 'None left through a mail provider'}.`;
     if (one.startedAt) return `${held}${one.accepted > 0 ? `${one.accepted.toLocaleString()} of ${people(one.audience ?? 0)} so far.` : `For ${people(one.audience ?? 0)}.`}`;
-    return <>{held}{one.state === 'held' ? 'It was to leave on' : 'It leaves on'} <BothTimes at={one.scheduledAt!} timezone={timezone} />, for {people(one.audience ?? 0)}.</>;
+    return <>{held}{one.state === 'held' ? 'It was to leave on' : 'It leaves on'} <BothTimes at={one.scheduledAt!} timezone={one.scheduledTimezone ?? timezone} />, for {people(one.audience ?? 0)}.</>;
   };
   const group = (title: string, rows: OverviewSending[], none: string) => (
     <section aria-label={title} className="min-w-0 px-5 py-4">

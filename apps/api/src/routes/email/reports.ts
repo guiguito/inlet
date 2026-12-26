@@ -73,7 +73,7 @@ export const reputationSchema = z.object({
 const streamDay = z.object({ accepted: n, delivered: n });
 const moved = { gained: n, lost: n.describe('Who left, and whom the team took off or deleted.') };
 const sendingLine = z.object({
-  id: z.string(), kind: z.enum(['issue', 'campaign']), name: z.string(), state: sendingStateSchema, heldReason: z.enum(HELD_REASONS).nullable(), scheduledAt: z.date().nullable(), startedAt: z.date().nullable(), finishedAt: z.date().nullable(),
+  id: z.string(), kind: z.enum(['issue', 'campaign']), name: z.string(), state: sendingStateSchema, heldReason: z.enum(HELD_REASONS).nullable(), scheduledAt: z.date().nullable(), scheduledTimezone: z.string().nullable(), startedAt: z.date().nullable(), finishedAt: z.date().nullable(),
   audience: n.nullable().describe('Who it is for, without those held out; before they are drawn, the number confirmed.'), accepted: n, delivered: n,
 });
 const overviewSchema = z.object({

@@ -5,7 +5,6 @@ import { toast } from 'sonner';
 import { CUSTOM_EVENT_NAME_PATTERN, readSegment, SEGMENT_LIMITS, type AttributeType, type SegmentProblem } from '@inlet/shared/email';
 import { ApiError } from '@/lib/api';
 import { emailApi, type Segment } from '@/lib/email';
-import { sendingsApi } from '@/lib/email-sendings';
 import { languageName, pluralize, toLocalInput } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { ConfirmDialog } from '@/components/confirm-dialog';
@@ -18,8 +17,9 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
-import { ContactLink, errorText, Failed, Field, focusNext, fullName, peopleKey, SuppressionBadge, useAct, useLists, usePeople, usePlace, useRefresh, useTags, ViewHeader } from './parts';
-import { useSendingNames } from './sending-parts';
+import { ContactLink, errorText, Failed, Field, focusNext, fullName, peopleKey, SuppressionBadge, useAct, useEventNames, useLists, usePeople, usePlace, useRefresh, useTags, ViewHeader } from './parts';
+import { SendingNames } from './held';
+import { sendingsText, useSendingNames } from './sending-parts';
 import { definitionOf, FIELD_GROUPS, FIELDS, formOfDefinition, inPageWords, isDays, isPresence, isTimed, isTracked, lines, newGroup, newRule, operatorsOf, operatorWords, withOperator, withType, type FieldName, type GroupForm, type Operator, type RuleForm, type SegmentForm } from './segment-form';
 
 export function SegmentPage({ segmentId }: { segmentId: string | null }) {
@@ -60,6 +60,7 @@ function SegmentEditor({ opened }: { opened: Segment | null }) {
   // As it was read or last saved here. What a colleague saves meanwhile is found when this one is saved.
   const [saved, setSaved] = useState(opened);
   const [theirs, setTheirs] = useState<Segment | null>(null);
+  const [users, setUsers] = useState(opened?.usedBy ?? []);
   const [name, setName] = useState(saved?.name ?? '');
   const [description, setDescription] = useState(saved?.description ?? '');
   const [form, setForm] = useState<SegmentForm>(() => (saved ? formOfDefinition(saved.definition) : { match: 'all', groups: [newGroup()] }));
@@ -93,6 +94,7 @@ function SegmentEditor({ opened }: { opened: Segment | null }) {
   const show = (segment: Segment) => {
     setSaved(segment);
     setTheirs(null);
+    setUsers(segment.usedBy);
     setName(segment.name);
     setDescription(segment.description);
     setForm(formOfDefinition(segment.definition));
@@ -101,12 +103,16 @@ function SegmentEditor({ opened }: { opened: Segment | null }) {
     mutationFn: async () => {
       const body = { name: name.trim(), description: description.trim(), definition: JSON.parse(definition) as unknown };
       if (!saved) return emailApi.createSegment(database.id, body);
-      if (newRules && !theirs) {
+      if (newRules) {
         const now = await emailApi.segment(database.id, saved.id);
-        if (JSON.stringify(now.definition) !== JSON.stringify(saved.definition)) {
+        // EM-068: who the scheduled ones are for changes with it, so they are named before, also those scheduled since this page was read.
+        const unsaid = now.usedBy.some(({ id }) => !users.some((one) => one.id === id));
+        setUsers(now.usedBy);
+        if (!theirs && JSON.stringify(now.definition) !== JSON.stringify(saved.definition)) {
           setTheirs(now);
           return null;
         }
+        if (unsaid) return null;
       }
       return emailApi.changeSegment(database.id, saved.id, { ...(body.name === saved.name ? {} : { name: body.name }), ...(body.description === saved.description ? {} : { description: body.description }), ...(newRules ? { definition: body.definition } : {}) });
     },
@@ -195,6 +201,14 @@ function SegmentEditor({ opened }: { opened: Segment | null }) {
                   <Button type="button" variant="outline" size="sm" onClick={() => show(theirs)}>
                     Read theirs
                   </Button>
+                </div>
+              ) : null}
+              {newRules && users.length > 0 ? (
+                <div role="alert" className="space-y-1 rounded-md border border-warning/60 bg-warning/10 px-3 py-2 text-[13px]" data-testid="segment-users">
+                  <p>
+                    {sendingsText(users.length)} that {users.length === 1 ? 'waits for its time uses' : 'wait for their time use'} this segment. Saving these rules changes who receives {users.length === 1 ? 'it' : 'them'}. If more people would than were confirmed, it is held until somebody confirms.
+                  </p>
+                  <SendingNames sendings={users} />
                 </div>
               ) : null}
               <div className="flex flex-wrap items-center gap-3">
@@ -466,13 +480,9 @@ function RuleRow({ rule, label, problems, judged, onChange, onRemove }: { rule: 
   );
 }
 
-function useEventNames() {
-  const { database } = usePeople();
-  return useQuery({ queryKey: peopleKey(database.id, 'event-names'), queryFn: () => sendingsApi.eventNames(database.id) });
-}
 /** EM-631: the names reported so far are offered, and another may be written. */
 function EventName({ rule, onChange }: { rule: RuleForm; onChange: (name: string) => void }) {
-  const names = useEventNames();
+  const names = useEventNames(usePeople().database.id);
   const id = useId();
   return (
     <div className="min-w-32 flex-1 sm:max-w-56">
@@ -486,7 +496,7 @@ function EventName({ rule, onChange }: { rule: RuleForm; onChange: (name: string
   );
 }
 function Unreported({ name }: { name: string }) {
-  const names = useEventNames();
+  const names = useEventNames(usePeople().database.id);
   if (!names.data || !CUSTOM_EVENT_NAME_PATTERN.test(name) || names.data.some((one) => one.name === name)) return null;
   return <p className="text-[13px]">No event of this name was ever reported. Check the spelling, or have your backend report it.</p>;
 }
@@ -498,14 +508,15 @@ function OfWhich({ rule, listOptions, onChange }: { rule: RuleForm; listOptions:
   const known = sendings.data?.sendings.filter(({ startedAt }) => startedAt !== null);
   const LIST = 'lst_';
   return (
-    <div className="min-w-32 flex-1 sm:max-w-56">
+    <div className="flex min-w-32 flex-1 items-center gap-2 text-sm sm:max-w-64">
+      of
       <select
-        className="select-native w-full"
+        className="select-native w-full min-w-0"
         aria-label="Of which messages"
         value={rule.sending || rule.list}
         onChange={({ target: { value } }) => onChange(value === '' || value.startsWith(LIST) ? { list: value, sending: '' } : { list: '', sending: value })}
       >
-        <option value="">on any list</option>
+        <option value="">any list</option>
         <optgroup label="Of one list">{listOptions}</optgroup>
         {rule.sending && !known?.some(({ id }) => id === rule.sending) ? <option value={rule.sending}>{known ? 'An earlier issue or campaign' : 'Loading'}</option> : null}
         {known && known.length > 0 ? (

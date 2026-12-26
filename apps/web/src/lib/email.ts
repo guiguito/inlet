@@ -96,7 +96,7 @@ export type ContactLinks = {
   profiles: { analyticsDatabaseId: string; analyticsDatabaseName: string; lastSeen: string }[];
 };
 
-export type ContactMessage = { id: string; subject: string | null; sendingKind: string; stream: string; state: string; reason: string | null; test: boolean; stateAt: string; createdAt: string };
+export type ContactMessage = { id: string; subject: string | null; storeContent: boolean; contentRemovedAt: string | null; sendingName: string | null; sendingKind: string; stream: string; state: string; reason: string | null; test: boolean; stateAt: string; createdAt: string };
 
 export type EmailList = {
   id: string;
@@ -119,7 +119,7 @@ export type EmailListChange = Partial<Pick<EmailList, 'name' | 'description' | '
 
 export type EmailSender = { id: string; label: string; fromName: string; fromAddress: string; sample: boolean };
 
-export type Segment = { id: string; name: string; description: string; definition: SegmentDefinition; problems: SegmentProblem[]; createdAt: string; updatedAt: string };
+export type Segment = { id: string; name: string; description: string; definition: SegmentDefinition; problems: SegmentProblem[]; /** Those that wait for their time (EM-068). */ usedBy: { id: string; kind: 'issue' | 'campaign'; name: string }[]; createdAt: string; updatedAt: string };
 export type SegmentPreview = { total: number; contacts: Contact[]; tracking: { contacts: number; acceptTracking: number; rules: { path: string; contacts: number }[] } | null };
 
 export type Suppression = { address: string; reason: SuppressionReason; inForce: boolean; note: string | null; source: EmailSource; contactId: string | null; createdAt: string };

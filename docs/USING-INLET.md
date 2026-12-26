@@ -1427,6 +1427,11 @@ again lets none of that go: read each, then decide.
 **Settings → General → Linked analytics database** copies what happens to messages, from then on, to an analytics database of the same project. The link needs an Admin of both. Changing it deletes the copied clicks, and names the
 issues and campaigns whose goal would end.
 
+### What each mailbox provider did, week by week
+
+**Delivery → Health → By recipient domain** draws how many messages each large provider took, delivered, refused or reported in the last 90 days. A line that jumps under **Refused for good** says who changed their mind, and when. It
+needs the event store that analytics uses, and says so without it.
+
 ### Telling your own programs
 
 **Settings → Webhooks** sends a signed request to a program of yours when somebody subscribes or leaves, or a message bounces. Whoever runs

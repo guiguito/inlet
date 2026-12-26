@@ -8,7 +8,7 @@ import { AskBeforeLeaving } from '@/components/unsaved';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { RadioGroup } from '@/components/ui/radio-group';
-import { Choice, ConsentField, ContactLink, errorText, Failed, Field, peopleKey, Progress, tagsDraft, TagsField, tagsOf, Toggle, useLists, usePeople, useRefresh, useWelcomes } from './parts';
+import { Choice, ConsentField, ContactLink, errorText, Failed, Field, peopleKey, Progress, tagsDraft, TagsField, tagsOf, Toggle, useLists, usePeople, useRefresh, useRest, useWelcomes } from './parts';
 
 export type BulkKind = BulkAction['do'];
 
@@ -59,6 +59,7 @@ export function BulkDialog({ kind, target: chosen, onDone, onClose }: { kind: Bu
   const words = BULK_ACTIONS[kind];
   // Whom it was opened for: a filter that moves behind this dialog, by the back button, does not change that.
   const [target] = useState(chosen);
+  const [resting, rest] = useRest();
   const [draft, setDraft] = useState(tagsDraft);
   const tags = tagsOf(draft);
   const [list, setList] = useState('');
@@ -122,7 +123,7 @@ export function BulkDialog({ kind, target: chosen, onDone, onClose }: { kind: Bu
     } catch (error) {
       if (error instanceof ApiError && error.code === 'recipient_count_mismatch') {
         setProblem('The number has changed since you read it, and nothing was changed. Check the new one, then confirm.');
-        void count.refetch();
+        void count.refetch().then(rest);
       } else if (last && error instanceof ApiError && error.code === 'validation_failed') {
         // A cursor holds for one meaning of the request: going on could reach other people.
         setProblem('The segment or the list has changed, so this stopped. What was done stays. Close, look at the list again, and start over for the rest.');
@@ -130,7 +131,7 @@ export function BulkDialog({ kind, target: chosen, onDone, onClose }: { kind: Bu
       } else if (!last && !(error instanceof ApiError)) {
         // Asked again with no cursor to go on from: the first batch may have been done, and its answer lost.
         setProblem('No answer came, so some of them may be done already. Check your connection and the number, then press again: nobody is changed twice.');
-        void count.refetch();
+        void count.refetch().then(rest);
       } else setProblem(errorText(error));
     } finally {
       busy.current = false;
@@ -224,7 +225,7 @@ export function BulkDialog({ kind, target: chosen, onDone, onClose }: { kind: Bu
               <Button variant="outline" disabled={running} onClick={close}>
                 Cancel
               </Button>
-              <Button type="submit" form="bulk-form" variant={final ? 'destructive' : 'default'} disabled={!ready || !contacts || (ask && recipients === 0) || count.isFetching || running}>
+              <Button type="submit" form="bulk-form" variant={final ? 'destructive' : 'default'} disabled={!ready || !contacts || (ask && recipients === 0) || count.isFetching || resting || running}>
                 {running ? words.doing : contacts === undefined ? words.label : ask ? `Send to ${pluralize(recipients, 'person', 'people')}` : greeting && recipients > 0 ? `Subscribe them, and welcome ${pluralize(recipients, 'person', 'people')}` : words.does(pluralize(contacts, 'contact'))}
               </Button>
             </>

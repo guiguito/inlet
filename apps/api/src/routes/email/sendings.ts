@@ -69,7 +69,7 @@ const summaryShape = {
 export const sendingSummarySchema = z.object(summaryShape);
 /** EM-478, EM-672: one of a list, with what it did. */
 export const sendingListedSchema = sendingSummarySchema.extend({
-  figures: z.object({ recipients: z.int(), accepted: z.int(), delivered: z.int(), clicks: z.int().nullable().describe('Null: nobody counts them.'), unsubscribed: z.int(), goalReached: z.int() }).nullable().describe('Over its whole life. Null until messages are made.'),
+  figures: z.object({ recipients: z.int(), accepted: z.int(), delivered: z.int(), bouncedHard: z.int(), complained: z.int(), clicks: z.int().nullable().describe('Null: nobody counts them.'), unsubscribed: z.int(), goalReached: z.int() }).nullable().describe('Over its whole life. Null until messages are made.'),
 });
 export const sendingSchema = z.object({
   ...summaryShape,
@@ -85,7 +85,7 @@ export const sendingSchema = z.object({
     for: z.enum(['quiet_hours', 'warmup', 'quota']).describe('`quiet_hours`: it is night for whoever they are for. `warmup`: the day of the warm-up of the domain is full. `quota`: the daily quota of the connection is used up, less the tenth kept for transactional messages. Others may be added: show what you do not know as a wait.'),
     connection: z.string().nullable().describe('Of `quota`: the name of the connection.'), domain: z.string().nullable().describe('Of `warmup`.'), people: z.int().describe('How many released messages wait for this.'),
     until: z.date().nullable().describe('When the first of them may leave. Null for a quota that renews little by little, over any 24 hours.'),
-    expectedEnd: z.date().nullable().describe('When the last of them should leave: for a quota, if nothing else takes it. Null for a warm-up, whose plan says it.'),
+    expectedEnd: z.date().nullable().describe('When the last of them should leave: for a quota, if nothing else takes it; for a warm-up, the day, if every day goes well. Null for a warm-up when transactional messages take the whole of each day.'),
   })).describe('EM-227, EM-266, EM-621: what the messages released wait for, while it is being sent or only its next wave is held. Empty when they are leaving, or nothing is left of them.'),
   guard: z.object({ bounces: judged, complaints: judged }).nullable().describe('EM-260: what the guard sees, since a person resumed it if it paused.'),
   guardCause: z.object({ imports: z.array(z.string()), domains: z.array(z.string()) }).nullable().describe('EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before. Null otherwise.'),

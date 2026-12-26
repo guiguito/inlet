@@ -952,7 +952,7 @@ test('once the quota of the day is used up, the page says when it expects to fin
   }
   await s.api(`/sendings/${id}/release`, { people: 48, wave: 2, confirmRecipientCount: 48 });
   for (const one of [page, viewer]) {
-    await expect(one.getByTestId('waits')).toHaveText(/^Everybody was released\. 33 messages wait for the daily quota of Test connection, which renews on \w+ \d+ at \d\d:\d\d\. It should finish around \w+ \d+\.$/, { timeout: 30_000 });
+    await expect(one.getByTestId('waits')).toHaveText(/^Everybody was released\. 33 messages wait for the daily quota of Test connection, which renews on \w+, \w+ \d+, \d+ at \d\d:\d\d in \w+, (the same time for you|which is .+ for you, in \w+)\. It should finish around \w+ \d+\.$/, { timeout: 30_000 });
     await expect(one.getByTestId('wave-table')).toContainText('33 wait for the quota');
     await expect(one.getByTestId('wave-table')).not.toContainText('leaving now');
     await expect(one.getByText('The last messages are leaving')).toHaveCount(0);

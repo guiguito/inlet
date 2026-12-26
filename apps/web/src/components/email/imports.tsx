@@ -22,7 +22,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
-import { Choice, ConsentField, errorText, Failed, Field, Pager, peopleKey, Progress, reasonOptions, REASONS, tagsDraft, TagsField, tagsOf, Toggle, useAct, useLists, usePages, usePeople, usePlace, useRefresh, useWelcomes, ViewHeader } from './parts';
+import { Choice, ConsentField, errorText, Failed, Field, Pager, peopleKey, Progress, reasonOptions, REASONS, tagsDraft, TagsField, tagsOf, Toggle, useAct, useLists, usePages, usePeople, usePlace, useRefresh, useRest, useWelcomes, ViewHeader } from './parts';
 
 /** Imports (EM-017, EM-018, EM-056): a file or a paste, what each column is, what each status means, then its progress and its refusals. */
 
@@ -248,6 +248,7 @@ function Mapping({ run, preview, to }: { run: ImportDetail; preview: NonNullable
   const [recipients, setRecipients] = useState<number | null>(null);
   /** The number of before, when the one confirmed is no longer true. */
   const [was, setWas] = useState<number | null>(null);
+  const [resting, rest] = useRest();
   const [trackingConsent, setTrackingConsent] = useState('');
   const [reason, setReason] = useState<SuppressionReason>('manual');
   const [tags, setTags] = useState(tagsDraft);
@@ -319,6 +320,7 @@ function Mapping({ run, preview, to }: { run: ImportDetail; preview: NonNullable
       if (now !== null) {
         setWas(confirmed);
         setRecipients(now);
+        if (confirmed !== null) rest();
       } else if (isLost(error)) {
         // It may have begun all the same: the page then follows it, and offers no second start.
         void queryClient.invalidateQueries({ queryKey: peopleKey(database.id, 'import', run.id) });
@@ -585,6 +587,7 @@ function Mapping({ run, preview, to }: { run: ImportDetail; preview: NonNullable
         confirmLabel={recipients === 0 ? `Import without ${ask ? 'asking' : 'welcoming'} anybody` : `Import, and ${ask ? 'ask' : 'welcome'} ${pluralize(recipients ?? 0, 'person', 'people')}`}
         pendingLabel="Starting"
         pending={start.isPending}
+        blocked={resting}
         onConfirm={() => start.mutate(recipients)}
         description={
           recipients === 0 ? (

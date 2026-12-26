@@ -93,7 +93,7 @@ export function ConfirmDialog({
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={pending}>
             {cancelLabel}
           </Button>
-          <Button variant={harmless ? 'default' : 'destructive'} onClick={onConfirm} disabled={!ready || blocked || pending}>
+          <Button className="h-auto min-h-9 min-w-0 shrink whitespace-normal" variant={harmless ? 'default' : 'destructive'} onClick={onConfirm} disabled={!ready || blocked || pending}>
             {pending ? pendingLabel : confirmLabel}
           </Button>
         </DialogFooter>

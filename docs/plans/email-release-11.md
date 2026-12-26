@@ -708,3 +708,6 @@ Each task appends what the next ones build on.
 - **`useSendingNames`** reads the newest 200 campaigns, and 50 issues of each newsletter; an older one is said to be earlier, without its name. It has drafts too: filter by `startedAt` where the server wants one that has begun.
 - **The segment editor** has the rule `event` and the scope `sending`, in a segment as in the audience of a campaign.
 - **Tests**: `e2e/ui/email-limits.spec.ts` has `waiting`, people whose welcome a key made wait, and `slow`, an answer held until it is let go. Its last test takes the pictures.
+- **`useRest`** (`web/parts.tsx`): a second without a press after a number changed. **`useEventNames(databaseId)`** is there too. **`timeIn(at, zone)`** (`sending-parts.tsx`) is a time with its zone in a plain sentence.
+- **`finishesOn`** (`services/email/warmups.ts`) is the end of one sending's wait for a warm-up. **Release 12**: a flow has no such page; the plan counts its messages already.
+- **`usedBy`** of a segment (`waitingUses`, `services/email/segments.ts`): Release 12 adds the flows that enter by it, or read it, and the guard for keys beside it.

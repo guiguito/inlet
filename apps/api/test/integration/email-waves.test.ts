@@ -230,12 +230,18 @@ describe('waves', () => {
 
     it('at once from a domain that is warming up: its page says how many wait for the next day (EM-266)', async () => {
       const [{ id: domainId, name }] = (await h.ctx.db.execute<{ id: string; name: string }>(sql`select id, name from email_domains`)).rows as [{ id: string; name: string }];
-      await c.ok('POST', '/warmups', { domainId, firstVolume: 10, targetVolume: 100, days: 5 });
+      const { id: planId } = await c.ok('POST', '/warmups', { domainId, firstVolume: 10, targetVolume: 100, days: 5 });
       await people(25);
       const id = await started(25);
       once(10);
       const { waits } = await c.read(id);
-      expect(waits).toEqual([{ for: 'warmup', connection: null, domain: name, people: 15, until: new Date(new Date().setUTCHours(24, 0, 0, 0)).toISOString(), expectedEnd: null }]);
+      expect(waits).toEqual([{ for: 'warmup', connection: null, domain: name, people: 15, until: new Date(new Date().setUTCHours(24, 0, 0, 0)).toISOString(), expectedEnd: expect.any(String) }]);
+      // The same day as the page of the plan says, for this sending.
+      const finishes = async () => ((await c.ok('GET', `/warmups/${planId}`)).sendings as { sendingId: string; finishesOn: string | null }[]).find((one) => one.sendingId === id)!.finishesOn;
+      expect((waits as { expectedEnd: string }[])[0]!.expectedEnd).toBe(`${await finishes()}T00:00:00.000Z`);
+      // Paused, its day comes again: later, and the same on both.
+      await c.ok('PATCH', `/warmups/${planId}`, { state: 'paused' });
+      expect((await c.read(id)).waits[0].expectedEnd).toBe(`${await finishes()}T00:00:00.000Z`);
     });
 
     it('that follows a warm-up nobody started is at once, with the first tenth of so many people', async () => {

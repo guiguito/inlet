@@ -13,11 +13,12 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { RadioGroup } from '@/components/ui/radio-group';
-import { languageName, pluralize } from '@/lib/format';
+import { Skeleton } from '@/components/ui/skeleton';
+import { formatDateTime, formatRelative, languageName, pluralize } from '@/lib/format';
 import { ActivityPanel } from './activity';
 import { AnalyticsLinkCard } from './analytics-link';
 import { dayText, focusTitle } from './delivery-parts';
-import { Choice, editsOf, PeopleProvider, useAct, useDirty, useEdits, usePlace, useUnsaved, type Unsaved } from './parts';
+import { Choice, editsOf, Failed, PeopleProvider, useAct, useDirty, useEdits, useEventNames, usePlace, useUnsaved, type Unsaved } from './parts';
 import { HeldCard, KeySwitch } from './held';
 import { WebhookPage, WebhooksPanel } from './webhooks';
 
@@ -105,6 +106,7 @@ function GeneralSettings({ database, role }: { database: EmailDatabase; role: Ro
       <LocaleSettings database={database} role={role} unsaved={unsaved} />
       <AnalyticsLinkCard unsaved={unsaved} />
       <RetentionSettings database={database} role={role} unsaved={unsaved} />
+      <CustomEvents database={database} />
       <OnlyAdmins role={role} />
       {role === 'admin' ? <DeletePanel database={database} /> : null}
     </div>
@@ -222,7 +224,7 @@ function RetentionSettings({ database, role, unsaved }: { database: EmailDatabas
             Shortening one deletes what is older, within a day and for good. A message without its text and values cannot be sent again. One that has not left yet keeps both. With 0 days, they go as soon as its outcome is known.
           </p>
           <Problem>{asking ? null : save.problem}</Problem>
-          <Button type="submit" disabled={!isAdmin || save.isPending || !changed(values, database.retention)}>
+          <Button type="submit" disabled={!isAdmin || save.isPending || !filled(values) || !changed(values, database.retention)}>
             Save
           </Button>
         </form>
@@ -255,11 +257,56 @@ function RetentionSettings({ database, role, unsaved }: { database: EmailDatabas
   );
 }
 
+/** EM-631: what the apps and the backends reported, by name, with the parameters each came with and when it last did. */
+function CustomEvents({ database }: { database: EmailDatabase }) {
+  const names = useEventNames(database.id);
+  return (
+    <Card data-testid="custom-events">
+      <CardHeader>
+        <CardTitle>What your app reports</CardTitle>
+        <CardDescription>
+          The custom events of your backend, on the timeline of each contact, for segments and for the goals of campaigns. A name stays here once its events are deleted.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="text-sm">
+        {!names.data ? (
+          names.error ? <Failed error={names.error} retry={names.refetch} /> : <Skeleton className="h-10" />
+        ) : names.data.length === 0 ? (
+          <p className="text-muted-foreground">
+            Nothing was reported yet.{' '}
+            <Link className="font-medium text-foreground underline underline-offset-4" to={`/email-databases/${database.id}?tab=messages&open=samples`}>
+              See how to report an event
+            </Link>
+          </p>
+        ) : (
+          <ul className="max-h-80 divide-y overflow-y-auto focus-visible:outline-2" tabIndex={0} aria-label="Custom events">
+            {names.data.map(({ name, params, lastUsedAt }) => (
+              <li key={name} className="space-y-0.5 py-2.5 first:pt-0 last:pb-0">
+                <p className="flex flex-wrap items-baseline justify-between gap-x-4">
+                  <span className="break-all font-mono text-[13px] font-medium">{name}</span>
+                  <span className="numeric text-[13px] text-muted-foreground" title={formatDateTime(lastUsedAt)}>
+                    Last {formatRelative(lastUsedAt)}
+                  </span>
+                </p>
+                <p className="break-words text-[13px] text-muted-foreground">
+                  {Object.keys(params).length === 0 ? 'No parameter' : Object.entries(params).map(([key, types]) => `${key} (${types.map((type) => PARAM_WORDS[type] ?? type).join(' or ')})`).join(', ')}
+                </p>
+              </li>
+            ))}
+          </ul>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+const PARAM_WORDS: Record<string, string> = { string: 'text', number: 'number', boolean: 'yes or no' };
+
 /** Numbers edited as text, so that a field can be empty while it is typed in. */
 const asText = <T extends Record<string, number>>(values: T) => Object.fromEntries(Object.entries(values).map(([key, value]) => [key, String(value)])) as Record<keyof T, string>;
 const asNumbers = <K extends string>(values: Record<K, string>) => Object.fromEntries(Object.entries<string>(values).map(([key, value]) => [key, Number(value)])) as Record<K, number>;
 const changed = <K extends string>(values: Record<K, string>, saved: Record<K, number>) =>
-  Object.values<string>(values).every((value) => value.trim() !== '') && (Object.keys(saved) as K[]).some((key) => Number(values[key]) !== saved[key]);
+  (Object.keys(saved) as K[]).some((key) => values[key].trim() === '' || Number(values[key]) !== saved[key]);
+const filled = (values: Record<string, string>) => Object.values(values).every((value) => value.trim() !== '');
 
 function NumberField({ id, label, hint, value, disabled, onChange }: { id: string; label: string; hint: string; value: string; disabled: boolean; onChange: (value: string) => void }) {
   return (

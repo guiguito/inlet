@@ -1,18 +1,22 @@
-import { useState, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { ExternalLinkIcon } from 'lucide-react';
 import type { HeldReason, LedgerEffect, ReputationLevel } from '@inlet/shared/email';
+import { ApiError } from '@/lib/api';
 import { deliveryApi, type Deliverability, type GuardMeasure, type Incident, type Reputation } from '@/lib/email-delivery';
+import { messagesApi } from '@/lib/email-messages';
 import { isIssue } from '@/lib/email-sendings';
 import { formatDateTime, formatRelative, pluralize } from '@/lib/format';
+import { TrendChart, type ChartAnswer } from '@/components/trend-chart';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { dayText, DeliveryLink, percentText, State, useDomains } from './delivery-parts';
-import { Failed, peopleKey, usePeople, usePlace } from './parts';
+import { errorText, Failed, peopleKey, usePeople, usePlace } from './parts';
 import { HELD_WORDS, SendingLink } from './sending-parts';
 import { SetupSteps } from './setup-steps';
 
@@ -87,6 +91,7 @@ export function HealthPanel() {
       </div>
       {domains.length > 0 ? <ByDomain domains={domains} minimum={minimumMessages} /> : null}
       <Ledger ledger={ledger} days={days} />
+      <DomainTrend />
       {/* Before anything was sent, that nothing went wrong says nothing. */}
       {ledger.length > 0 || past.length > 0 ? <PastIncidents incidents={past} days={days} /> : null}
     </div>
@@ -267,6 +272,79 @@ function Ledger({ ledger, days }: { ledger: Deliverability['ledger']; days: numb
           </TableBody>
         </Table>
       )}
+    </Card>
+  );
+}
+
+// --- Recipient domains over time (EM-105) ------------------------------------------------
+
+const MEASURES = [['accepted', 'Taken by the provider'], ['delivered', 'Delivered'], ['bouncedHard', 'Refused for good'], ['complained', 'Reported as spam']] as const;
+const DOMAINS_SHOWN = 5;
+const WEEK_MS = 7 * 86_400_000;
+const isoDay = (at: number) => new Date(at).toISOString().slice(0, 10);
+
+/** Which mailbox provider changed its mind, and when. Numbers of what was reported in each week: a share would divide the complaints of one week by the messages of another. */
+function DomainTrend() {
+  const { database } = usePeople();
+  const [measure, setMeasure] = useState<(typeof MEASURES)[number][0]>('delivered');
+  const id = useId();
+  const trend = useQuery({ queryKey: peopleKey(database.id, 'domain-trend'), queryFn: () => messagesApi.domainTrend(database.id) });
+  const data = trend.data;
+  const off = trend.error instanceof ApiError && trend.error.code === 'analytics_not_enabled';
+  const answer = (): ChartAnswer => {
+    const { range, domains, history } = data!;
+    const first = Date.parse(`${range.from}T00:00:00Z`);
+    // Weeks begin on Monday.
+    const weeks: string[] = [];
+    for (let at = first - ((new Date(first).getUTCDay() + 6) % 7) * 86_400_000; at <= Date.parse(`${range.to}T00:00:00Z`); at += WEEK_MS) weeks.push(isoDay(at));
+    const since = history.since?.slice(0, 10) ?? range.from;
+    return {
+      range, interval: 'week', timezone: range.timezone, keptFrom: null,
+      series: domains.slice(0, DOMAINS_SHOWN).map(({ domain, points }) => ({
+        label: domain, event: domain, metric: 'events', covered: null, notice: null,
+        points: weeks.map((day) => {
+          const end = isoDay(Date.parse(`${day}T00:00:00Z`) + WEEK_MS - 86_400_000);
+          return { start: day, label: dayText(day), value: end < since ? null : (points.find((one) => one.day === day)?.[measure] ?? 0), incomplete: day < range.from || end >= range.to || (day < since && end >= since) };
+        }),
+      })),
+    };
+  };
+  return (
+    <Card data-testid="domain-trend">
+      <CardHeader className="flex-row flex-wrap items-end justify-between gap-3">
+        <div className="min-w-0 space-y-1">
+          <CardTitle>By recipient domain, week by week</CardTitle>
+          <CardDescription>
+            The five domains with the most mail in the last 90 days, in weeks that begin on Monday. When one of them begins to refuse your mail, it shows here.
+          </CardDescription>
+        </div>
+        {data && data.domains.length > 0 ? (
+          <div className="grid gap-1.5">
+            <Label htmlFor={id}>Messages</Label>
+            <select id={id} className="select-native w-52" value={measure} onChange={(event) => setMeasure(event.target.value as typeof measure)}>
+              {MEASURES.map(([name, words]) => (
+                <option key={name} value={name}>
+                  {words}
+                </option>
+              ))}
+            </select>
+          </div>
+        ) : null}
+      </CardHeader>
+      <CardContent>
+        {off ? (
+          <p className="max-w-[84ch] text-[13px] text-muted-foreground">{errorText(trend.error)}</p>
+        ) : !data ? (
+          trend.error ? <Failed error={trend.error} retry={trend.refetch} /> : <Skeleton className="h-40" />
+        ) : data.domains.length === 0 ? (
+          <p className="text-sm text-muted-foreground">Nothing was reported by a provider in these days. What goes through the test connection does not count.</p>
+        ) : (
+          <>
+            <TrendChart answer={answer()} />
+            {data.history.behindSince ? <p className="mt-2 text-[13px] text-muted-foreground">What happened since {formatDateTime(data.history.behindSince)} is still to be counted here.</p> : null}
+          </>
+        )}
+      </CardContent>
     </Card>
   );
 }

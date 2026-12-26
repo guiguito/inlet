@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronsRightIcon, PauseIcon, PlayIcon, PlusIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { FREQUENCY_CAP, WARMUP, warmupVolumes } from '@inlet/shared/email';
@@ -97,6 +97,7 @@ const between = (text: string, max: number) => /^\d+$/.test(text.trim()) && Numb
 
 function CapAndNight({ limits: { frequencyCap: cap, quietHours: night, proposed }, unsaved }: { limits: Limits; unsaved: Unsaved }) {
   const { database, isAdmin } = usePeople();
+  const queryClient = useQueryClient();
   const written = useWritten();
   const [capped, quiet] = [cap ?? proposed.frequencyCap, night ?? proposed.quietHours];
   const stored = { cap: cap !== null, messages: String(capped.messages), days: String(capped.days), night: night !== null, from: quiet.from, to: quiet.to };
@@ -119,10 +120,12 @@ function CapAndNight({ limits: { frequencyCap: cap, quietHours: night, proposed 
         ...(nightDiffers ? { quietHours: draft.night ? { from: draft.from, to: draft.to } : null } : {}),
       }),
     onMutate: sending,
-    onSuccess: async () => {
-      await written('limits');
+    onSuccess: (now) => {
+      // Before what was typed is let go: the read that follows may fail, and the old values would come back.
+      queryClient.setQueryData(peopleKey(database.id, 'limits'), now);
       reset();
       toast.success('Limits saved.');
+      void written('limits');
     },
   });
   const problem = (why: string | null, otherwise?: string) => (why ? <span className="text-destructive">{why}</span> : otherwise);
@@ -200,6 +203,7 @@ function CapAndNight({ limits: { frequencyCap: cap, quietHours: night, proposed 
 
 function Guard({ limits: { guard }, unsaved }: { limits: Limits; unsaved: Unsaved }) {
   const { database, isAdmin } = usePeople();
+  const queryClient = useQueryClient();
   const written = useWritten();
   const stored = { bouncePercent: String(guard.bouncePercent), complaintPercent: String(guard.complaintPercent) };
   const { draft: typed, edit, sending, reset } = useEdits(stored);
@@ -209,10 +213,12 @@ function Guard({ limits: { guard }, unsaved }: { limits: Limits; unsaved: Unsave
   const save = useAct({
     mutationFn: () => deliveryApi.changeLimits(database.id, { guard: changed }),
     onMutate: sending,
-    onSuccess: async () => {
-      await written('limits');
+    onSuccess: (now) => {
+      // Before what was typed is let go: the read that follows may fail, and the old values would come back.
+      queryClient.setQueryData(peopleKey(database.id, 'limits'), now);
       reset();
       toast.success('Limits saved.');
+      void written('limits');
     },
   });
   const field = (name: 'bouncePercent' | 'complaintPercent', label: string, from: number) => (

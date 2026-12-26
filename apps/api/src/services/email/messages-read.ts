@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, lt, sql, type SQL } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, lt, sql, type SQL } from 'drizzle-orm';
 import { languageDirection, normalizeAddress, renderTemplate } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
@@ -85,7 +85,13 @@ async function waits(ctx: AppContext, database: EmailDatabaseRow, rows: readonly
   };
 }
 
-const view = (row: LogRow, waitingFor: WaitingFor | null) => {
+/** The names of the issues and campaigns that these messages are of. */
+async function sendingNames(db: Db, rows: readonly LogRow[]): Promise<Map<string, string>> {
+  const ids = [...new Set(rows.flatMap(({ sendingKind, sendingId }) => (sendingId !== null && (sendingKind === 'issue' || sendingKind === 'campaign') ? [sendingId] : [])))];
+  return new Map(ids.length === 0 ? [] : (await db.select({ id: emailSendings.id, name: emailSendings.name }).from(emailSendings).where(inArray(emailSendings.id, ids))).map(({ id, name }) => [id, name]));
+}
+
+const view = (row: LogRow, waitingFor: WaitingFor | null, names: Map<string, string>) => {
   const { waitReason, notBefore, address, addressRemoved, causedByUserId, causedByCredentialId, onTestConnection, stateReason, ...rest } = row;
   return {
     ...rest,
@@ -94,6 +100,7 @@ const view = (row: LogRow, waitingFor: WaitingFor | null) => {
     reason: stateReason,
     test: onTestConnection || row.sendingKind === 'test' || row.sendingKind === 'diagnostic',
     waitingFor,
+    sendingName: names.get(row.sendingId ?? '') ?? null,
     causedBy: causedByUserId ? { kind: 'user' as const, id: causedByUserId } : causedByCredentialId ? { kind: 'key' as const, id: causedByCredentialId } : null,
   };
 };
@@ -123,7 +130,8 @@ export async function searchMessages(ctx: AppContext, database: EmailDatabaseRow
   const shown = rows.slice(0, page.limit);
   const last = shown.at(-1);
   const waiting = await waits(ctx, database, shown.map(({ row }) => row));
-  return { messages: shown.map(({ row }) => view(row, waiting(row))), nextCursor: rows.length > page.limit && last ? writeCursor(last.at, last.row.id) : null };
+  const names = await sendingNames(ctx.db, shown.map(({ row }) => row));
+  return { messages: shown.map(({ row }) => view(row, waiting(row), names)), nextCursor: rows.length > page.limit && last ? writeCursor(last.at, last.row.id) : null };
 }
 
 async function find(db: Db, databaseId: string, messageId: string): Promise<LogRow> {
@@ -136,7 +144,7 @@ async function find(db: Db, databaseId: string, messageId: string): Promise<LogR
 export async function readMessage(ctx: AppContext, database: EmailDatabaseRow, messageId: string) {
   const row = await find(ctx.db, database.id, messageId);
   const [waiting, events, attachments] = await Promise.all([waits(ctx, database, [row]), messageEvents(ctx.db, database.id, messageId), listAttachments(ctx.db, messageId)]);
-  return { ...view(row, waiting(row)), attachments, events };
+  return { ...view(row, waiting(row), await sendingNames(ctx.db, [row])), attachments, events };
 }
 
 export async function readMessageEvents(ctx: AppContext, database: EmailDatabaseRow, messageId: string) {

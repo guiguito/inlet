@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -35,11 +35,15 @@ export function AnalyticsLinkCard({ unsaved }: { unsaved: Unsaved }) {
   const databases = useQuery({ queryKey: ['analytics-databases', database.projectId], queryFn: () => api.listAnalyticsDatabases(database.projectId), enabled: isAdmin });
   const linked = link.data ?? null;
   const [chosen, setChosen] = useState('');
-  const [asking, setAsking] = useState<'link' | 'away' | null>(null);
+  // The one that the question is about, whatever a colleague links meanwhile.
+  const [asking, setAsking] = useState<'away' | { id: string; name: string } | null>(null);
   const card = useRef<HTMLHeadingElement>(null);
   const wanted = databases.data?.find(({ id }) => id === chosen && id !== linked?.analyticsDatabaseId);
   useDirty(unsaved, 'analytics', wanted !== undefined);
   const close = () => (setAsking(null), focusNext(card));
+  const target = asking !== null && asking !== 'away' ? asking : null;
+  // A colleague did it first, and the page has read so: there is nothing left to ask.
+  const done = asking === 'away' ? link.data === null : target !== null && linked?.analyticsDatabaseId === target.id;
   const change = useAct({
     mutationFn: async (id: string | null) => {
       try {
@@ -62,6 +66,12 @@ export function AnalyticsLinkCard({ unsaved }: { unsaved: Unsaved }) {
     },
     onError: () => void link.refetch(),
   });
+  useEffect(() => {
+    if (!done || change.isPending) return;
+    toast.info(target ? `${target.name} is linked already.` : 'The link is gone already.');
+    setChosen('');
+    close();
+  }, [done, change.isPending]);
   const nameOf = (one: AnalyticsLink) => one.name ?? 'an analytics database you cannot open';
   return (
     <Card data-testid="analytics-link">
@@ -103,7 +113,7 @@ export function AnalyticsLinkCard({ unsaved }: { unsaved: Unsaved }) {
                 </select>
               )}
             </Field>
-            <Button variant={linked ? 'outline' : 'default'} disabled={!wanted || link.data === undefined} onClick={() => (change.reset(), setAsking('link'), void link.refetch())}>
+            <Button variant={linked ? 'outline' : 'default'} disabled={!wanted || link.data === undefined} onClick={() => (change.reset(), setAsking({ id: wanted!.id, name: wanted!.name }), void link.refetch())}>
               {linked ? 'Change the link' : 'Link it'}
             </Button>
             {linked ? (
@@ -122,14 +132,14 @@ export function AnalyticsLinkCard({ unsaved }: { unsaved: Unsaved }) {
         ) : null}
       </CardContent>
       <ConfirmDialog
-        open={asking !== null}
+        open={asking !== null && !done}
         onOpenChange={(open) => !open && !change.isPending && close()}
-        title={asking === 'away' ? 'Take the link away?' : linked ? `Link ${wanted?.name ?? ''} instead?` : `Link ${wanted?.name ?? ''}?`}
-        confirmLabel={asking === 'away' ? 'Take it away' : `Link ${wanted?.name ?? ''}${linked ? ' instead' : ''}`}
+        title={asking === 'away' ? 'Take the link away?' : linked ? `Link ${target?.name ?? ''} instead?` : `Link ${target?.name ?? ''}?`}
+        confirmLabel={asking === 'away' ? 'Take it away' : `Link ${target?.name ?? ''}${linked ? ' instead' : ''}`}
         pendingLabel="One moment"
         pending={change.isPending}
         harmless={linked === null}
-        onConfirm={() => change.mutate(asking === 'away' ? null : wanted!.id)}
+        onConfirm={() => change.mutate(target?.id ?? null)}
         description={
           <>
             {linked ? (
@@ -141,12 +151,13 @@ export function AnalyticsLinkCard({ unsaved }: { unsaved: Unsaved }) {
                       {linked.openGoals.length === 1 ? 'This goal is' : 'These goals are'} still being counted there, and {linked.openGoals.length === 1 ? 'ends' : 'end'} now. {linked.openGoals.length === 1 ? 'Its' : 'Their'} figures stay as they are:
                     </p>
                     <SendingNames sendings={linked.openGoals} />
+                    <p>A test that this goal decides, and that has no winner yet, waits for a person to choose.</p>
                   </div>
                 ) : null}
                 <p>What is a draft or scheduled, with an event of {nameOf(linked)} as its goal, {asking === 'away' ? 'cannot be sent until its goal is changed' : 'looks for that event in the new one'}.</p>
               </>
             ) : null}
-            {asking === 'link' ? (
+            {target ? (
               <>
                 <p>From now on, and nothing from before, these become events there: sent, delivered, bounced, reported as spam and unsubscribed, for each contact with a user ID. Clicks too, for people who agreed to be tracked individually. Openings are never copied.</p>
                 <p>Each carries the user ID and the campaign, never an address. They take six event names, which nothing else may then use there.</p>

@@ -3100,9 +3100,9 @@ through: check yours if a large one is refused with an answer that is not Inlet'
 [`docs/EMAIL.md`](EMAIL.md#segments) explains them with examples, and lists the fields and operators of a segment.
 
 ```
-GET    …/segments                         {segments}, each with its definition and problems
+GET    …/segments                         {segments}, each with its definition, its problems and `usedBy`, the issues and campaigns that wait for their time and are for it
 POST   …/segments                         {name, description?, definition}
-GET|PATCH|DELETE …/segments/{segmentId}
+GET|PATCH|DELETE …/segments/{segmentId}   403 key_sending_disabled: a key changes the `definition` of one in `usedBy` only with key sending on
 POST   …/segments/{segmentId}/duplicate
 POST   …/segments/preview                 {segmentId} or {definition} → {total, contacts, tracking}
 
@@ -3302,7 +3302,7 @@ an event of an analytics database is saved, and refused with `validation_failed`
 `{count, of}`, with `difference` (B minus A), `low`, `high` and `clear`. While `waiting`, `nextWave.at` is null and `/release` is `409 sending_state_conflict` with the path `winner`. So is `/choose-variant` before all of the test was released, and once there is a winner.
 
 **A plan** is `{steps, release, everyMinutes}`, whose steps are `{percent}`, `{people}` and last `{rest: true}`, each with a `release` of its own when it has one; or `{warmup: true}`.
-Once people are drawn, the campaign has `waves` with their figures, `nextWave` (`number`, `people`, `release`, `at`), `guard`, what the guard sees beside its limits, and `news`, of how many of the messages accepted nothing was heard. `waits` is empty while the messages released are leaving, and otherwise says what holds them, each reason with its number: `{for, connection, domain, people, until, expectedEnd}`. `for` is `quiet_hours` for those who sleep, from the first to wake (`until`) to the last; `warmup` once the day of the `domain` is full, whose plan says when it ends; `quota` once the daily quota of the `connection` is used up, `until` null when it is over any 24 hours. One held for its next wave alone, or for want of news, says it too: what was released goes on.
+Once people are drawn, the campaign has `waves` with their figures, `nextWave` (`number`, `people`, `release`, `at`), `guard`, what the guard sees beside its limits, and `news`, of how many of the messages accepted nothing was heard. `waits` is empty while the messages released are leaving, and otherwise says what holds them, each reason with its number: `{for, connection, domain, people, until, expectedEnd}`. `for` is `quiet_hours` for those who sleep, from the first to wake (`until`) to the last; `warmup` once the day of the `domain` is full, `expectedEnd` being the day its last message leaves if every day goes well, null when receipts take the whole of each day; `quota` once the daily quota of the `connection` is used up, `until` null when it is over any 24 hours. One held for its next wave alone, or for want of news, says it too: what was released goes on.
 `wave` is the `nextWave.number` you read: once it is released, by somebody else or by the same request sent before, a release is `409 sending_state_conflict` and not the wave after it. `/hold` takes it too, null when `nextWave` was null, and then holds no other; left out, it holds whichever is next. `held.reason` `events_missing` has `accepted` and `silent` in its `details`, or `failed` and `unknown` when none was accepted. `key_sending_off`: key sending was turned off, and a key had made it leave. A signed-in person alone confirms it (`403 insufficient_scope` for a key, even once key sending is on again); `paused.figures` has what the
 guard found. A plan that follows by itself is not a promise of a time: `nextWave.at` passes while too little was heard.
 

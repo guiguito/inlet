@@ -28,6 +28,7 @@ import { checkSegment } from './segment-sql.js';
 import { likePattern, readCursor, writeCursor } from './suppressions.js';
 import { testOf } from './variants.js';
 import { warmupFull } from './warmup-gate.js';
+import { finishesOn } from './warmups.js';
 import { nextWave, nextWaveAt, WAVE_FIGURES } from './waves.js';
 
 /** Issues and campaigns as they are written, read, copied and removed. What makes one leave is `sending-acts.ts`. */
@@ -109,7 +110,7 @@ type Waits = { for: 'quiet_hours' | 'warmup' | 'quota'; connection: string | nul
  * EM-227, EM-621, EM-266: what its released messages wait for, which its page says in place of "leaving". Empty while they leave. Those who sleep are counted apart: the others may be
  * leaving meanwhile, or wait for the day of a warm-up or for the quota, in that order, as `messages-read.ts` says of each message.
  *
- * Counted by `email_messages_wave_idx`, which has no state: the few being attempted at this moment are in the number of a warm-up or a quota.
+ * Counted by `email_messages_wave_idx`, which holds those queued and those being attempted: the few of the second are in the number of a warm-up or a quota.
  */
 async function waitsOf(db: Db, database: EmailDatabaseRow, row: SendingRow, waves: readonly unknown[]): Promise<Waits[]> {
   if (!maySend(row) || row.finishedAt !== null || waves.length === 0) return [];
@@ -128,8 +129,10 @@ async function waitsOf(db: Db, database: EmailDatabaseRow, row: SendingRow, wave
   const full = await warmupFull(db, connection.id, database.timezone);
   if (full.length > 0 && row.contentVersionId !== null) {
     const [content] = await db.select({ domain: sql<string>`lower(split_part(${emailContentVersions.sender} ->> 'address', '@', 2))` }).from(emailContentVersions).where(eq(emailContentVersions.id, row.contentVersionId));
-    // The days it still takes depend on what else waits from the domain, which the page of the plan counts.
-    if (content && full.includes(content.domain)) return [...waits, { for: 'warmup', connection: null, domain: content.domain, people, until: dayStart(addDays(today(database), 1), database.timezone), expectedEnd: null }];
+    if (content && full.includes(content.domain)) {
+      const day = await finishesOn(db, database.id, connection.id, content.domain, row.id);
+      return [...waits, { for: 'warmup', connection: null, domain: content.domain, people, until: dayStart(addDays(today(database), 1), database.timezone), expectedEnd: day === null ? null : dayStart(day, database.timezone) }];
+    }
   }
   const record = capabilitiesOf(connection);
   if (record.daily.messages === null || quotaLeft(connection, record, true) > 0) return waits;
@@ -189,9 +192,9 @@ async function figuresOf(db: Db, database: EmailDatabaseRow, ids: readonly strin
   if (ids.length === 0) return new Map<string, never>();
   const [rows, tracked] = await Promise.all([sumCounters(db, sql`c.email_database_id = ${database.id} and c.dimension = 'total' and c.sending_id = any(${sql.param([...ids])}::text[])`, { sending: sql`c.sending_id` }), trackedIn(db, database, ids)]);
   return new Map(rows.map((row) => {
-    const { recipients, accepted, delivered, clicks, unsubscribed, goalReached } = row;
+    const { recipients, accepted, delivered, bouncedHard, complained, clicks, unsubscribed, goalReached } = row;
     const counts = trackedOf(row, tracked.has(row.sending) ? [tracked.get(row.sending)!] : []);
-    return [row.sending, { recipients, accepted, delivered, clicks: counts.clicks ? clicks : null, unsubscribed, goalReached }];
+    return [row.sending, { recipients, accepted, delivered, bouncedHard, complained, clicks: counts.clicks ? clicks : null, unsubscribed, goalReached }];
   }));
 }
 

@@ -171,7 +171,8 @@ export async function contactTimeline(ctx: AppContext, databaseId: string, conta
     select at::text as at, key, kind, details from (
       ${newest(sql`
         select created_at, id collate "C", 'message',
-          jsonb_build_object('messageId', id, 'sendingKind', sending_kind, 'stream', stream, 'subject', subject, 'state', state, 'stateReason', state_reason)
+          jsonb_build_object('messageId', id, 'sendingKind', sending_kind, 'stream', stream, 'subject', subject, 'state', state, 'stateReason', state_reason, 'storeContent', store_content, 'contentRemovedAt', content_removed_at,
+            'sendingName', (select s.name from email_sendings s where s.id = email_messages.sending_id))
         from email_messages where contact_id = ${contactId} and email_database_id = ${databaseId}`)}
       union all ${newest(sql`
         select e.occurred_at, e.id::text collate "C", 'event',

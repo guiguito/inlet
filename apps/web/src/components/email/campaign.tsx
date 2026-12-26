@@ -143,10 +143,10 @@ function Progress({ sending }: { sending: Sending }) {
 }
 
 const dateText = (at: string, time: Intl.DateTimeFormatOptions = {}) => new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'long', ...time }).format(new Date(at));
-const AT = { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' } as const;
 /** EM-227, EM-266, EM-621: what was released waits for the morning, for the next day of a warm-up or for the quota, and until when. */
 function Waits({ waits, all }: { waits: Wait[]; /** Everybody was released. */ all: boolean }) {
   const { database } = usePeople();
+  const dayIn = (at: string) => dateText(at, { timeZone: database.timezone });
   const why = ({ for: what, connection, domain, people: count, until, expectedEnd }: Wait): ReactNode => {
     const them = `${pluralize(count, 'message')} ${count === 1 ? 'waits' : 'wait'}`;
     switch (what) {
@@ -154,17 +154,22 @@ function Waits({ waits, all }: { waits: Wait[]; /** Everybody was released. */ a
         return (
           <>
             {them} for the end of the quiet hours of whoever {count === 1 ? 'it is' : 'they are'} for. {until === expectedEnd ? (count === 1 ? 'It leaves' : 'They leave') : 'The first leaves'} on <BothTimes at={until!} timezone={database.timezone} />
-            {until === expectedEnd ? '' : `, and the last on ${dateText(expectedEnd!, AT)}`}.
+            {until === expectedEnd ? '' : <>, and the last on <BothTimes at={expectedEnd!} timezone={database.timezone} /></>}.
           </>
         );
       case 'warmup':
         return (
           <>
-            {them} for the next day of the warm-up of {domain}, which begins on <BothTimes at={until!} timezone={database.timezone} />. <DeliveryLink panel="limits">See what each day lets through</DeliveryLink>
+            {them} for the next day of the warm-up of {domain}, which begins on <BothTimes at={until!} timezone={database.timezone} />.{' '}
+            {expectedEnd ? `${count === 1 ? 'It should leave' : 'The last should leave'} on ${dayIn(expectedEnd)} if every day goes well.` : 'Receipts take the whole volume of each day, so nobody can say when they leave.'} <DeliveryLink panel="limits">See what each day lets through</DeliveryLink>
           </>
         );
       case 'quota':
-        return `${them} for the daily quota of ${connection}, which renews ${until ? `on ${dateText(until, AT)}` : 'little by little'}. ${all ? 'It should finish' : count === 1 ? 'It should leave' : 'The last of them should leave'} around ${dateText(expectedEnd!)}.`;
+        return (
+          <>
+            {them} for the daily quota of {connection}, which renews {until ? <>on <BothTimes at={until} timezone={database.timezone} /></> : 'little by little'}. {all ? 'It should finish' : count === 1 ? 'It should leave' : 'The last of them should leave'} around {dayIn(expectedEnd!)}.
+          </>
+        );
       default:
         return `${them}.`;
     }

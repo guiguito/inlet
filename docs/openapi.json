@@ -53246,6 +53246,34 @@
                             },
                             "description": "Why it can no longer be used, such as a list that was deleted. Empty when it can."
                           },
+                          "usedBy": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string"
+                                },
+                                "kind": {
+                                  "type": "string",
+                                  "enum": [
+                                    "issue",
+                                    "campaign"
+                                  ]
+                                },
+                                "name": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "kind",
+                                "name"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "description": "EM-068: the issues and campaigns that wait for their time and are for this segment, or leave it out. A change of its rules changes who receives them."
+                          },
                           "createdAt": {
                             "type": "string",
                             "format": "date-time"
@@ -53261,6 +53289,7 @@
                           "description",
                           "definition",
                           "problems",
+                          "usedBy",
                           "createdAt",
                           "updatedAt"
                         ],
@@ -53399,6 +53428,34 @@
                       },
                       "description": "Why it can no longer be used, such as a list that was deleted. Empty when it can."
                     },
+                    "usedBy": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "issue",
+                              "campaign"
+                            ]
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "kind",
+                          "name"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "EM-068: the issues and campaigns that wait for their time and are for this segment, or leave it out. A change of its rules changes who receives them."
+                    },
                     "createdAt": {
                       "type": "string",
                       "format": "date-time"
@@ -53414,6 +53471,7 @@
                     "description",
                     "definition",
                     "problems",
+                    "usedBy",
                     "createdAt",
                     "updatedAt"
                   ],
@@ -53895,6 +53953,34 @@
                       },
                       "description": "Why it can no longer be used, such as a list that was deleted. Empty when it can."
                     },
+                    "usedBy": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "issue",
+                              "campaign"
+                            ]
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "kind",
+                          "name"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "EM-068: the issues and campaigns that wait for their time and are for this segment, or leave it out. A change of its rules changes who receives them."
+                    },
                     "createdAt": {
                       "type": "string",
                       "format": "date-time"
@@ -53910,6 +53996,7 @@
                     "description",
                     "definition",
                     "problems",
+                    "usedBy",
                     "createdAt",
                     "updatedAt"
                   ],
@@ -53955,7 +54042,7 @@
         "tags": [
           "Email segments"
         ],
-        "description": "EM-068. Creator or Admin. Send what changes; `definition` replaces the whole of it. A sending that has started keeps the people it had.",
+        "description": "EM-068. Creator or Admin. Send what changes; `definition` replaces the whole of it. A sending that has started keeps the people it had; one that waits for its time, which `usedBy` names, does not, so a key changes those rules only with key sending on (`403 key_sending_disabled`).",
         "requestBody": {
           "required": true,
           "content": {
@@ -54047,6 +54134,34 @@
                       },
                       "description": "Why it can no longer be used, such as a list that was deleted. Empty when it can."
                     },
+                    "usedBy": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "issue",
+                              "campaign"
+                            ]
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "kind",
+                          "name"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "EM-068: the issues and campaigns that wait for their time and are for this segment, or leave it out. A change of its rules changes who receives them."
+                    },
                     "createdAt": {
                       "type": "string",
                       "format": "date-time"
@@ -54062,6 +54177,7 @@
                     "description",
                     "definition",
                     "problems",
+                    "usedBy",
                     "createdAt",
                     "updatedAt"
                   ],
@@ -54274,6 +54390,34 @@
                       },
                       "description": "Why it can no longer be used, such as a list that was deleted. Empty when it can."
                     },
+                    "usedBy": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "issue",
+                              "campaign"
+                            ]
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "kind",
+                          "name"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "EM-068: the issues and campaigns that wait for their time and are for this segment, or leave it out. A change of its rules changes who receives them."
+                    },
                     "createdAt": {
                       "type": "string",
                       "format": "date-time"
@@ -54289,6 +54433,7 @@
                     "description",
                     "definition",
                     "problems",
+                    "usedBy",
                     "createdAt",
                     "updatedAt"
                   ],
@@ -73772,6 +73917,13 @@
                               "null"
                             ]
                           },
+                          "sendingName": {
+                            "description": "Of an issue or a campaign.",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
                           "stream": {
                             "type": "string",
                             "enum": [
@@ -73830,7 +73982,7 @@
                             ]
                           },
                           "subject": {
-                            "description": "Null once the content is deleted.",
+                            "description": "Null once the content is deleted (`contentRemovedAt`), when it is not kept (`storeContent`), and until a message to many has left: it is written for each person at that moment.",
                             "type": [
                               "string",
                               "null"
@@ -74117,6 +74269,7 @@
                           "contactId",
                           "sendingKind",
                           "sendingId",
+                          "sendingName",
                           "stream",
                           "listId",
                           "labels",
@@ -74298,6 +74451,13 @@
                         "null"
                       ]
                     },
+                    "sendingName": {
+                      "description": "Of an issue or a campaign.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
                     "stream": {
                       "type": "string",
                       "enum": [
@@ -74356,7 +74516,7 @@
                       ]
                     },
                     "subject": {
-                      "description": "Null once the content is deleted.",
+                      "description": "Null once the content is deleted (`contentRemovedAt`), when it is not kept (`storeContent`), and until a message to many has left: it is written for each person at that moment.",
                       "type": [
                         "string",
                         "null"
@@ -74741,6 +74901,7 @@
                     "contactId",
                     "sendingKind",
                     "sendingId",
+                    "sendingName",
                     "stream",
                     "listId",
                     "labels",
@@ -80009,6 +80170,12 @@
                                   }
                                 ]
                               },
+                              "scheduledTimezone": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
                               "startedAt": {
                                 "anyOf": [
                                   {
@@ -80052,6 +80219,7 @@
                               "state",
                               "heldReason",
                               "scheduledAt",
+                              "scheduledTimezone",
                               "startedAt",
                               "finishedAt",
                               "audience",
@@ -80121,6 +80289,12 @@
                                   }
                                 ]
                               },
+                              "scheduledTimezone": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
                               "startedAt": {
                                 "anyOf": [
                                   {
@@ -80164,6 +80338,7 @@
                               "state",
                               "heldReason",
                               "scheduledAt",
+                              "scheduledTimezone",
                               "startedAt",
                               "finishedAt",
                               "audience",
@@ -80234,6 +80409,12 @@
                                   }
                                 ]
                               },
+                              "scheduledTimezone": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
                               "startedAt": {
                                 "anyOf": [
                                   {
@@ -80277,6 +80458,7 @@
                               "state",
                               "heldReason",
                               "scheduledAt",
+                              "scheduledTimezone",
                               "startedAt",
                               "finishedAt",
                               "audience",
@@ -90127,6 +90309,16 @@
                                     "minimum": -9007199254740991,
                                     "maximum": 9007199254740991
                                   },
+                                  "bouncedHard": {
+                                    "type": "integer",
+                                    "minimum": -9007199254740991,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "complained": {
+                                    "type": "integer",
+                                    "minimum": -9007199254740991,
+                                    "maximum": 9007199254740991
+                                  },
                                   "clicks": {
                                     "anyOf": [
                                       {
@@ -90155,6 +90347,8 @@
                                   "recipients",
                                   "accepted",
                                   "delivered",
+                                  "bouncedHard",
+                                  "complained",
                                   "clicks",
                                   "unsubscribed",
                                   "goalReached"
@@ -94251,7 +94445,7 @@
                                 "type": "null"
                               }
                             ],
-                            "description": "When the last of them should leave: for a quota, if nothing else takes it. Null for a warm-up, whose plan says it."
+                            "description": "When the last of them should leave: for a quota, if nothing else takes it; for a warm-up, the day, if every day goes well. Null for a warm-up when transactional messages take the whole of each day."
                           }
                         },
                         "required": [
@@ -96303,7 +96497,7 @@
                                 "type": "null"
                               }
                             ],
-                            "description": "When the last of them should leave: for a quota, if nothing else takes it. Null for a warm-up, whose plan says it."
+                            "description": "When the last of them should leave: for a quota, if nothing else takes it; for a warm-up, the day, if every day goes well. Null for a warm-up when transactional messages take the whole of each day."
                           }
                         },
                         "required": [
@@ -101301,7 +101495,7 @@
                                 "type": "null"
                               }
                             ],
-                            "description": "When the last of them should leave: for a quota, if nothing else takes it. Null for a warm-up, whose plan says it."
+                            "description": "When the last of them should leave: for a quota, if nothing else takes it; for a warm-up, the day, if every day goes well. Null for a warm-up when transactional messages take the whole of each day."
                           }
                         },
                         "required": [
@@ -105911,7 +106105,7 @@
                                 "type": "null"
                               }
                             ],
-                            "description": "When the last of them should leave: for a quota, if nothing else takes it. Null for a warm-up, whose plan says it."
+                            "description": "When the last of them should leave: for a quota, if nothing else takes it; for a warm-up, the day, if every day goes well. Null for a warm-up when transactional messages take the whole of each day."
                           }
                         },
                         "required": [
@@ -107945,7 +108139,7 @@
                                 "type": "null"
                               }
                             ],
-                            "description": "When the last of them should leave: for a quota, if nothing else takes it. Null for a warm-up, whose plan says it."
+                            "description": "When the last of them should leave: for a quota, if nothing else takes it; for a warm-up, the day, if every day goes well. Null for a warm-up when transactional messages take the whole of each day."
                           }
                         },
                         "required": [
@@ -110730,7 +110924,7 @@
                                 "type": "null"
                               }
                             ],
-                            "description": "When the last of them should leave: for a quota, if nothing else takes it. Null for a warm-up, whose plan says it."
+                            "description": "When the last of them should leave: for a quota, if nothing else takes it; for a warm-up, the day, if every day goes well. Null for a warm-up when transactional messages take the whole of each day."
                           }
                         },
                         "required": [
@@ -112823,7 +113017,7 @@
                                 "type": "null"
                               }
                             ],
-                            "description": "When the last of them should leave: for a quota, if nothing else takes it. Null for a warm-up, whose plan says it."
+                            "description": "When the last of them should leave: for a quota, if nothing else takes it; for a warm-up, the day, if every day goes well. Null for a warm-up when transactional messages take the whole of each day."
                           }
                         },
                         "required": [
@@ -114883,7 +115077,7 @@
                                 "type": "null"
                               }
                             ],
-                            "description": "When the last of them should leave: for a quota, if nothing else takes it. Null for a warm-up, whose plan says it."
+                            "description": "When the last of them should leave: for a quota, if nothing else takes it; for a warm-up, the day, if every day goes well. Null for a warm-up when transactional messages take the whole of each day."
                           }
                         },
                         "required": [
@@ -116960,7 +117154,7 @@
                                 "type": "null"
                               }
                             ],
-                            "description": "When the last of them should leave: for a quota, if nothing else takes it. Null for a warm-up, whose plan says it."
+                            "description": "When the last of them should leave: for a quota, if nothing else takes it; for a warm-up, the day, if every day goes well. Null for a warm-up when transactional messages take the whole of each day."
                           }
                         },
                         "required": [
@@ -119041,7 +119235,7 @@
                                 "type": "null"
                               }
                             ],
-                            "description": "When the last of them should leave: for a quota, if nothing else takes it. Null for a warm-up, whose plan says it."
+                            "description": "When the last of them should leave: for a quota, if nothing else takes it; for a warm-up, the day, if every day goes well. Null for a warm-up when transactional messages take the whole of each day."
                           }
                         },
                         "required": [
@@ -121132,7 +121326,7 @@
                                 "type": "null"
                               }
                             ],
-                            "description": "When the last of them should leave: for a quota, if nothing else takes it. Null for a warm-up, whose plan says it."
+                            "description": "When the last of them should leave: for a quota, if nothing else takes it; for a warm-up, the day, if every day goes well. Null for a warm-up when transactional messages take the whole of each day."
                           }
                         },
                         "required": [
@@ -123207,7 +123401,7 @@
                                 "type": "null"
                               }
                             ],
-                            "description": "When the last of them should leave: for a quota, if nothing else takes it. Null for a warm-up, whose plan says it."
+                            "description": "When the last of them should leave: for a quota, if nothing else takes it; for a warm-up, the day, if every day goes well. Null for a warm-up when transactional messages take the whole of each day."
                           }
                         },
                         "required": [
@@ -125289,7 +125483,7 @@
                                 "type": "null"
                               }
                             ],
-                            "description": "When the last of them should leave: for a quota, if nothing else takes it. Null for a warm-up, whose plan says it."
+                            "description": "When the last of them should leave: for a quota, if nothing else takes it; for a warm-up, the day, if every day goes well. Null for a warm-up when transactional messages take the whole of each day."
                           }
                         },
                         "required": [
@@ -127363,7 +127557,7 @@
                                 "type": "null"
                               }
                             ],
-                            "description": "When the last of them should leave: for a quota, if nothing else takes it. Null for a warm-up, whose plan says it."
+                            "description": "When the last of them should leave: for a quota, if nothing else takes it; for a warm-up, the day, if every day goes well. Null for a warm-up when transactional messages take the whole of each day."
                           }
                         },
                         "required": [
@@ -129478,7 +129672,7 @@
                                 "type": "null"
                               }
                             ],
-                            "description": "When the last of them should leave: for a quota, if nothing else takes it. Null for a warm-up, whose plan says it."
+                            "description": "When the last of them should leave: for a quota, if nothing else takes it; for a warm-up, the day, if every day goes well. Null for a warm-up when transactional messages take the whole of each day."
                           }
                         },
                         "required": [
@@ -131547,7 +131741,7 @@
                                 "type": "null"
                               }
                             ],
-                            "description": "When the last of them should leave: for a quota, if nothing else takes it. Null for a warm-up, whose plan says it."
+                            "description": "When the last of them should leave: for a quota, if nothing else takes it; for a warm-up, the day, if every day goes well. Null for a warm-up when transactional messages take the whole of each day."
                           }
                         },
                         "required": [
@@ -133612,7 +133806,7 @@
                                 "type": "null"
                               }
                             ],
-                            "description": "When the last of them should leave: for a quota, if nothing else takes it. Null for a warm-up, whose plan says it."
+                            "description": "When the last of them should leave: for a quota, if nothing else takes it; for a warm-up, the day, if every day goes well. Null for a warm-up when transactional messages take the whole of each day."
                           }
                         },
                         "required": [
@@ -135661,7 +135855,7 @@
                                 "type": "null"
                               }
                             ],
-                            "description": "When the last of them should leave: for a quota, if nothing else takes it. Null for a warm-up, whose plan says it."
+                            "description": "When the last of them should leave: for a quota, if nothing else takes it; for a warm-up, the day, if every day goes well. Null for a warm-up when transactional messages take the whole of each day."
                           }
                         },
                         "required": [
@@ -141068,6 +141262,16 @@
                                     "minimum": -9007199254740991,
                                     "maximum": 9007199254740991
                                   },
+                                  "bouncedHard": {
+                                    "type": "integer",
+                                    "minimum": -9007199254740991,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "complained": {
+                                    "type": "integer",
+                                    "minimum": -9007199254740991,
+                                    "maximum": 9007199254740991
+                                  },
                                   "clicks": {
                                     "anyOf": [
                                       {
@@ -141096,6 +141300,8 @@
                                   "recipients",
                                   "accepted",
                                   "delivered",
+                                  "bouncedHard",
+                                  "complained",
                                   "clicks",
                                   "unsubscribed",
                                   "goalReached"
@@ -145154,7 +145360,7 @@
                                 "type": "null"
                               }
                             ],
-                            "description": "When the last of them should leave: for a quota, if nothing else takes it. Null for a warm-up, whose plan says it."
+                            "description": "When the last of them should leave: for a quota, if nothing else takes it; for a warm-up, the day, if every day goes well. Null for a warm-up when transactional messages take the whole of each day."
                           }
                         },
                         "required": [
@@ -147216,7 +147422,7 @@
                                 "type": "null"
                               }
                             ],
-                            "description": "When the last of them should leave: for a quota, if nothing else takes it. Null for a warm-up, whose plan says it."
+                            "description": "When the last of them should leave: for a quota, if nothing else takes it; for a warm-up, the day, if every day goes well. Null for a warm-up when transactional messages take the whole of each day."
                           }
                         },
                         "required": [
@@ -152166,7 +152372,7 @@
                                 "type": "null"
                               }
                             ],
-                            "description": "When the last of them should leave: for a quota, if nothing else takes it. Null for a warm-up, whose plan says it."
+                            "description": "When the last of them should leave: for a quota, if nothing else takes it; for a warm-up, the day, if every day goes well. Null for a warm-up when transactional messages take the whole of each day."
                           }
                         },
                         "required": [
@@ -154334,7 +154540,7 @@
                                 "type": "null"
                               }
                             ],
-                            "description": "When the last of them should leave: for a quota, if nothing else takes it. Null for a warm-up, whose plan says it."
+                            "description": "When the last of them should leave: for a quota, if nothing else takes it; for a warm-up, the day, if every day goes well. Null for a warm-up when transactional messages take the whole of each day."
                           }
                         },
                         "required": [
@@ -156373,7 +156579,7 @@
                                 "type": "null"
                               }
                             ],
-                            "description": "When the last of them should leave: for a quota, if nothing else takes it. Null for a warm-up, whose plan says it."
+                            "description": "When the last of them should leave: for a quota, if nothing else takes it; for a warm-up, the day, if every day goes well. Null for a warm-up when transactional messages take the whole of each day."
                           }
                         },
                         "required": [
@@ -158712,7 +158918,7 @@
                                 "type": "null"
                               }
                             ],
-                            "description": "When the last of them should leave: for a quota, if nothing else takes it. Null for a warm-up, whose plan says it."
+                            "description": "When the last of them should leave: for a quota, if nothing else takes it; for a warm-up, the day, if every day goes well. Null for a warm-up when transactional messages take the whole of each day."
                           }
                         },
                         "required": [
