@@ -655,6 +655,10 @@ describe('how often it may be asked', () => {
     const framed = await press(h.app, `${ACT}?from=embed&language=fr`, { email: 'x@example.com' }, { 'x-forwarded-for': '203.0.113.1' });
     expect([framed.statusCode, framed.headers['content-language'], framed.headers['x-frame-options'], String(framed.headers['content-security-policy']).endsWith('frame-ancestors *')]).toEqual([429, 'fr', undefined, true]);
     expect((await from('203.0.113.2', 'p4@example.com')).statusCode).toBe(200);
+    // A host on IPv6 has a /64 to itself, and counts as one.
+    const network = [];
+    for (let i = 0; i < 4; i += 1) network.push((await from(`2001:db8:0:7:${i + 1}::1`, `n${i}@example.com`)).statusCode);
+    expect([...network, (await from('2001:db8:0:8::1', 'n5@example.com')).statusCode]).toEqual([200, 200, 200, 429, 200]);
     const opened = [];
     for (let i = 0; i < 6; i += 1) opened.push((await visit(h.app, PAGE, { 'x-forwarded-for': '203.0.113.9' })).statusCode);
     expect(opened).toEqual([200, 200, 200, 200, 200, 429]);

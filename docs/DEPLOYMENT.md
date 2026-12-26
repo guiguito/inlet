@@ -995,7 +995,7 @@ Docker starts it again, and it succeeds once the backup has ended. Or start the 
 **From the version before Email, a deployment upgrades itself and keeps its data**: see [To the release with Email](#to-the-release-with-email).
 
 From the release with Email on, PostgreSQL changes by added migrations, applied at start: a new version adds what it needs and
-keeps your data, and the version before still starts on the result. **Before going back to the release with Email, stop or finish every issue
+keeps your data, and the version before still starts on the result. **Before going back to a version without newsletters and campaigns, stop or finish every issue
 and campaign**: it does not know that one is paused, and would send what waits. Nor does it know of custom events, nor of who a campaign was for: an email database or a contact deleted, or a
 person erased, while it runs leaves the events behind, and the ID of the contact in the audience of a campaign. When you are on the new version again, remove them:
 
@@ -1020,8 +1020,9 @@ Drop `--profile analytics` from both commands on a deployment without analytics.
 
 ### To the release with Customer Support
 
-A deployment of the release with Email upgrades itself when the new version starts, by two added migrations. It keeps every row and changes none: it adds the tables of support, a few columns to `projects`, `invitations`,
-`notification_deliveries` and `analytics_pending_erasures`, and values to one type. It took 0.3 seconds with a million Slack announcements in the database. All of it happens in one transaction.
+Newsletters and campaigns come with the same version, or just after it. A deployment of the release with Email upgrades itself when the new version starts, by added migrations: two for support, and one after them for newsletters and campaigns, which adds their tables and columns to those of email.
+A deployment that has support already applies the last one alone. The upgrade keeps every row and changes none. For support it adds its tables, a few columns to `projects`, `invitations`,
+`notification_deliveries` and `analytics_pending_erasures`, and values to one type. Those two took 0.3 seconds with a million Slack announcements in the database. All of it happens in one transaction.
 
 Do not start it while a backup of PostgreSQL runs: [Upgrading](#upgrading) says what you see then.
 
@@ -1032,6 +1033,7 @@ as soon as the new version is back. In this order:
 
 **1. Before, while the new version runs**
 
+- Stop or finish every issue and campaign, if the version you go back to does not have them: [Upgrading](#upgrading) says why, and what to run afterwards.
 - Note the erasures that wait for ClickHouse. The previous version finishes them without the conversations known by an installation alone, and then nothing says that they were asked for:
 
   ```sql
