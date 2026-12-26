@@ -198,7 +198,7 @@ function Attention({ attention }: { attention: Overview['attention'] }) {
       case 'automatic_held':
         return { href: place('settings', 'keys'), words: 'See the limits' };
       case 'sending':
-        return one.subjectId.startsWith('cmp_') ? { href: place('messages', 'campaigns', one.subjectId), words: 'Open the campaign' } : null;
+        return one.subjectId.startsWith('iss_') ? { href: place('messages', 'newsletters', one.subjectId), words: 'Open the issue' } : { href: place('messages', 'campaigns', one.subjectId), words: 'Open the campaign' };
       case 'webhook':
         return { href: place('settings', 'webhooks', one.subjectId), words: 'Open the webhook' };
       default:

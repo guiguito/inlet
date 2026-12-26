@@ -4,7 +4,7 @@ import { PlusIcon, XIcon } from 'lucide-react';
 import { domainToAscii, readSegment, type Audience, type SendingDraft } from '@inlet/shared/email';
 import { ApiError } from '@/lib/api';
 import { emailApi } from '@/lib/email';
-import { sendingsApi, type AudienceAsk, type FollowUp } from '@/lib/email-sendings';
+import { isIssue, nounOf, sendingsApi, type AudienceAsk, type FollowUp } from '@/lib/email-sendings';
 import { languageName, pluralize } from '@/lib/format';
 import { Problem } from '@/components/page-parts';
 import { Button } from '@/components/ui/button';
@@ -18,7 +18,7 @@ import { SegmentRules } from './segment-editor';
 import { definitionOf, formOfDefinition, newGroup, type SegmentForm } from './segment-form';
 import { LeftOut, people, SendingLink, useImportNames } from './sending-parts';
 
-/** Who a campaign is for (EM-601 to EM-603): a list, or everyone for a service one, narrowed, and without some. */
+/** Who an issue or a campaign is for (EM-601 to EM-603, EM-470): the readers of its newsletter, a list, or everyone for a service one, narrowed, and without some. */
 
 type Value = Pick<SendingDraft, 'stream' | 'listId' | 'audience'>;
 /** Says what is typed and not kept yet, so that nothing is sent meanwhile; null once it is. */
@@ -40,7 +40,7 @@ export const FOLLOWS: Record<FollowUp, string> = {
 };
 
 const SERVICE = 'none';
-export function AudienceField({ value, onChange, onUnfinished, disabled, follows, mayService }: { value: Value; onChange: (patch: Partial<Value>) => void; onUnfinished: Unfinished; disabled: boolean; follows: { id: string; what: FollowUp } | null; mayService: boolean }) {
+export function AudienceField({ value, onChange, onUnfinished, disabled, follows, mayService, readersOf }: { value: Value; onChange: (patch: Partial<Value>) => void; onUnfinished: Unfinished; disabled: boolean; follows: { id: string; what: FollowUp } | null; mayService: boolean; /** The newsletter of an issue, whose readers it goes to. */ readersOf?: string | undefined }) {
   const lists = useLists();
   const segments = useSegments();
   const { audience, stream, listId } = value;
@@ -48,7 +48,7 @@ export function AudienceField({ value, onChange, onUnfinished, disabled, follows
   const [tags, setTags] = useState(() => tagsDraft(audience.tags));
   const set = (patch: Partial<Audience>) => onChange({ audience: { ...audience, ...patch } });
   const without = ({ segmentId: _, rules: __, ...rest }: Audience): Audience => rest;
-  useUnfinished(onUnfinished, 'list', stream === 'marketing' && listId === null ? 'Choose the list that receives it.' : null);
+  useUnfinished(onUnfinished, 'list', readersOf === undefined && stream === 'marketing' && listId === null ? 'Choose the list that receives it.' : null);
   useUnfinished(onUnfinished, 'segment', narrowed === 'segment' && !audience.segmentId ? 'Choose a segment, or send it to everybody.' : null);
   useUnfinished(onUnfinished, 'tags', tags.typed.trim() ? 'A tag is typed and not added: press Enter after it.' : null);
   const gone = (what: string, id: string | null | undefined, known: { id: string }[] | undefined) => (id && known && !known.some((one) => one.id === id) ? <option value={id}>A {what} since deleted</option> : null);
@@ -58,18 +58,19 @@ export function AudienceField({ value, onChange, onUnfinished, disabled, follows
         <CardTitle>Who receives it</CardTitle>
         {follows ? (
           <CardDescription>
-            It follows <SendingLink id={follows.id}>another campaign</SendingLink>, and is only for {FOLLOWS[follows.what]}.
+            It follows <SendingLink id={follows.id}>another {nounOf(follows.id).one}</SendingLink>, and is only for {FOLLOWS[follows.what]}.
           </CardDescription>
         ) : null}
       </CardHeader>
       <CardContent>
         <fieldset disabled={disabled} className="min-w-0 space-y-5">
-          <RadioGroup aria-label="What kind of message" value={stream} disabled={disabled} onValueChange={(next) => onChange(next === 'service' ? { stream: 'service', listId: null } : { stream: 'marketing' })} className="grid grid-cols-1 gap-x-8 gap-y-3 sm:grid-cols-2">
+          {readersOf === undefined ? null : <p className="break-words text-sm">The readers of {readersOf}, as they are when it leaves. Whoever subscribes later reads it in the archive.</p>}
+          {readersOf !== undefined ? null : <RadioGroup aria-label="What kind of message" value={stream} disabled={disabled} onValueChange={(next) => onChange(next === 'service' ? { stream: 'service', listId: null } : { stream: 'marketing' })} className="grid grid-cols-1 gap-x-8 gap-y-3 sm:grid-cols-2">
             <Choice value="marketing" label="Marketing" explains="For the subscribers of a list. They can leave it from the message." />
             <Choice value="service" label="Service" explains={`About how people use the product: an outage, a change of terms. It reaches people whatever their lists${mayService ? '' : ', and only an Admin sends it'}.`} />
-          </RadioGroup>
+          </RadioGroup>}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            {stream === 'marketing' ? (
+            {stream === 'marketing' && readersOf === undefined ? (
               <Field label="List">
                 {(id) => (
                   <select id={id} className="select-native w-full" value={listId ?? SERVICE} onChange={(event) => onChange({ listId: event.target.value })}>
@@ -96,7 +97,7 @@ export function AudienceField({ value, onChange, onUnfinished, disabled, follows
                     if (next === 'all') onChange({ audience: without(audience) });
                   }}
                 >
-                  <option value="all">Nothing: everybody {stream === 'marketing' ? 'on the list' : 'you can write to'}</option>
+                  <option value="all">Nothing: {readersOf !== undefined ? 'every reader' : `everybody ${stream === 'marketing' ? 'on the list' : 'you can write to'}`}</option>
                   <option value="segment">A saved segment</option>
                   <option value="rules">Rules written here</option>
                 </select>
@@ -191,7 +192,7 @@ function Exclusions({ exclude, onChange, onUnfinished, disabled }: { exclude: Au
     const named = (known: { id: string; name: string }[] | undefined, gone: string) => known?.find(({ id }) => id === value)?.name ?? (known ? gone : value);
     if (of === 'lists') return named(lists.data, 'a list since deleted');
     if (of === 'segments') return named(segments.data, 'a segment since deleted');
-    if (of === 'sendings') return named(campaigns.data, 'an earlier campaign');
+    if (of === 'sendings') return named(campaigns.data, isIssue(value) ? 'an earlier issue' : 'an earlier campaign');
     return of === 'imports' ? importName(value) : value;
   };
   const options: { value: string; label: string }[] =
@@ -292,7 +293,8 @@ export function useAudience(campaignId: string, ask: AudienceAsk, ready: boolean
 }
 
 /** The number as it is built, who is left out and why, and what the others read. */
-export function AudienceCountCard({ query, waitsFor }: { query: ReturnType<typeof useAudience>; /** What is missing before it can be counted. */ waitsFor: string | null }) {
+export type Counted = Pick<ReturnType<typeof useAudience>, 'data' | 'error' | 'stale' | 'isFetching'> & { refetch: () => unknown };
+export function AudienceCountCard({ query, waitsFor }: { query: Counted; /** What is missing before it can be counted. */ waitsFor: string | null }) {
   const { data, error, stale, refetch } = query;
   return (
     <Card data-testid="audience-count" aria-busy={stale}>

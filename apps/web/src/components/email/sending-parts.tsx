@@ -4,7 +4,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { instantOf, type HeldReason, type SendingDraft, type SendingState as State_ } from '@inlet/shared/email';
 import { ApiError } from '@/lib/api';
 import { emailApi } from '@/lib/email';
-import { contentOfB, isOver, receiving, releasedPeople, sendingsApi, type GuardFound, type Interval, type Judged, type Sending, type SendingSummary, type Wave } from '@/lib/email-sendings';
+import { contentOfB, isIssue, isOver, receiving, releasedPeople, sendingsApi, type GuardFound, type Interval, type Judged, type Sending, type SendingSummary, type Wave } from '@/lib/email-sendings';
+import { newslettersApi } from '@/lib/email-newsletters';
 import type { RenderAsk } from '@/lib/email-messages';
 import { formatDateTime, pluralize } from '@/lib/format';
 import { cn } from '@/lib/utils';
@@ -31,10 +32,15 @@ function readAgain(sending: Sending | undefined): number | false {
   return goal && !goal.final ? 60 * SECOND : false;
 }
 export const sendingKey = (databaseId: string, id: string) => peopleKey(databaseId, 'sending', id);
-/** One campaign, read again by itself while something of it moves (EM-670). */
+/** One issue or campaign, read again by itself while something of it moves (EM-670). */
 export function useSending(id: string) {
   const { database } = usePeople();
-  return useQuery({ queryKey: sendingKey(database.id, id), queryFn: () => sendingsApi.campaign(database.id, id), refetchInterval: (query) => readAgain(query.state.data) });
+  return useQuery({ queryKey: sendingKey(database.id, id), queryFn: () => sendingsApi.read(database.id, id), refetchInterval: (query) => readAgain(query.state.data) });
+}
+/** The newsletter of an issue: its clocks, its languages, its pages. Nothing is asked of a campaign. */
+export function useNewsletter(id: string | null) {
+  const { database } = usePeople();
+  return useQuery({ queryKey: peopleKey(database.id, 'newsletter', id), queryFn: () => newslettersApi.one(database.id, id!), enabled: id !== null });
 }
 /** After an act: its answer is shown at once, and every list and figure read again. */
 export function useSendingWritten() {
@@ -387,7 +393,7 @@ export function Difference({ of, better, worse }: { of: Interval; /** Said when 
 export function SendingLink({ id, children, className }: { id: string; children: ReactNode; className?: string }) {
   const { to } = usePlace();
   return (
-    <Link className={className ?? 'break-words font-medium underline underline-offset-4'} to={to({ tab: 'messages', panel: 'campaigns', open: id, on: null })}>
+    <Link className={className ?? 'break-words font-medium underline underline-offset-4'} to={to({ tab: 'messages', panel: isIssue(id) ? 'newsletters' : 'campaigns', open: id, on: null })}>
       {children}
     </Link>
   );

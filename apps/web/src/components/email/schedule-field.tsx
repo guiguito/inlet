@@ -8,7 +8,12 @@ import { BothTimes, cityOf, clockChange, readerZone, readLocal } from './sending
 export type When = { date: string; time: string; timezone: string };
 /** Tomorrow at nine, there. */
 export const tomorrow = (timezone: string): When => ({ date: new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(Date.now() + 86_400_000), time: '09:00', timezone });
-export const whenOf = ({ local, timezone }: { local: string; timezone: string }): When => ({ date: local.slice(0, 10), time: local.slice(11, 16), timezone });
+/** `zone`: that of the newsletter of an issue, which may be another since it was scheduled. The instant stays. */
+export function whenOf({ at, local, timezone }: { at: string; local: string; timezone: string }, zone = timezone): When {
+  if (zone === timezone) return { date: local.slice(0, 10), time: local.slice(11, 16), timezone };
+  const there = new Intl.DateTimeFormat('sv-SE', { timeZone: zone, dateStyle: 'short', timeStyle: 'short' }).format(new Date(at));
+  return { date: there.slice(0, 10), time: there.slice(11, 16), timezone: zone };
+}
 export const localOf = ({ date, time }: When) => `${date}T${time}`;
 /** The instant, or what is wrong with it. */
 export function readWhen(when: When): { at: Date; resolved: 'exact' | 'skipped' | 'repeated' } | { problem: string } {

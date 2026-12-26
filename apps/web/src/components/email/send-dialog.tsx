@@ -3,7 +3,7 @@ import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-quer
 import { toast } from 'sonner';
 import { AT_ONCE, firstTenth, planOf, releaseOfWave, type HeldReason } from '@inlet/shared/email';
 import { ApiError } from '@/lib/api';
-import { countNow, hasStarted, isLost, isOver, quotaLeft, receiving, sendingsApi, timeToSend, type Confirmed, type FollowUp, type Preflight, type Sending } from '@/lib/email-sendings';
+import { countNow, hasStarted, isLost, isOver, nounOf, quotaLeft, receiving, sendingsApi, timeToSend, type Confirmed, type FollowUp, type Preflight, type Sending } from '@/lib/email-sendings';
 import { pluralize } from '@/lib/format';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -28,7 +28,7 @@ import { BothTimes, LeftOut, NumberInput, people, sendingKey, spanText, STATES, 
 export type SendAct = 'send' | 'schedule' | 'update' | 'release' | 'confirm' | 'follow-up' | 'resume' | 'choose' | 'retry';
 export const PROMOTES_NOTHING = 'This message concerns how these people use the product and promotes nothing.';
 
-type Props = { sending: Sending; act: SendAct; onClose: () => void; /** Of `choose`. */ winner?: 'a' | 'b'; /** Of a sending that a backup brought back: a person said that it had not left. */ hadLeft?: false; /** An issue leaves by the clocks of its newsletter. */ zone?: string };
+type Props = { sending: Sending; act: SendAct; onClose: () => void; /** Of `choose`. */ winner?: 'a' | 'b'; /** Of a sending that a backup brought back: a person said that it had not left. */ hadLeft?: false };
 
 export function SendDialog(props: Props) {
   return props.act === 'follow-up' ? <FollowUpDialog sending={props.sending} onClose={props.onClose} /> : <Confirming {...props} act={props.act} />;
@@ -44,7 +44,7 @@ class Unsure extends Error {
 }
 /** No answer came, and it was not done. */
 class NotDone extends Error {}
-/** It was not done, and the campaign is no longer as it was when this was opened. */
+/** It was not done, and it is no longer as it was when this was opened. */
 class Elsewhere extends Error {
   constructor(readonly now: Sending) {
     super();
@@ -65,7 +65,7 @@ const HELD_GOES_ON: Record<HeldReason, string> = {
 };
 type Words = { title: string; explains: ReactNode; button: (count: string) => string; done: string; not: string; may: string };
 
-function Confirming({ sending: opened, act, onClose, winner = 'a', hadLeft, zone }: Props & { act: Exclude<SendAct, 'follow-up'> }) {
+function Confirming({ sending: opened, act, onClose, winner = 'a', hadLeft }: Props & { act: Exclude<SendAct, 'follow-up'> }) {
   const { database, userId } = usePeople();
   const written = useSendingWritten();
   const refresh = useRefresh();
@@ -74,13 +74,16 @@ function Confirming({ sending: opened, act, onClose, winner = 'a', hadLeft, zone
   const [sending, setSending] = useState(opened);
   const { id, state, draft, revision } = sending;
   const service = draft.stream === 'service';
+  const noun = nounOf(id).one;
+  /** EM-151: an issue leaves by the clocks of its newsletter, and no other. */
+  const zone = sending.issue?.timezone;
   const isDraft = state === 'draft';
   const of = isDraft || act === 'update' ? 'draft' : 'version';
   const over = state === 'sent' || state === 'stopped';
   const next = sending.nextWave;
 
   const [promised, setPromised] = useState(false);
-  const [when, setWhen] = useState<When>(() => (sending.schedule ? whenOf(sending.schedule) : tomorrow(zone ?? database.timezone)));
+  const [when, setWhen] = useState<When>(() => (sending.schedule ? whenOf(sending.schedule, zone) : tomorrow(zone ?? database.timezone)));
   const [size, setSize] = useState<{ in: 'people' | 'percent'; value: number }>({ in: 'people', value: Math.max(1, next?.people ?? 1) });
   const [twice, setTwice] = useState(false);
   const time = readWhen(when);
@@ -168,7 +171,7 @@ function Confirming({ sending: opened, act, onClose, winner = 'a', hadLeft, zone
   const lookUp = async (failure: unknown): Promise<Sending> => {
     let now: Sending;
     try {
-      now = await within(sendingsApi.campaign(database.id, id), PATIENCE);
+      now = await within(sendingsApi.read(database.id, id), PATIENCE);
     } catch {
       throw isLost(failure) ? new Unsure(failure instanceof Slow) : failure;
     }
@@ -178,7 +181,7 @@ function Confirming({ sending: opened, act, onClose, winner = 'a', hadLeft, zone
     if (failure instanceof Slow) throw new Unsure(true);
     throw isLost(failure) ? new NotDone() : failure;
   };
-  const overtaken = (now: Sending) => `${act === 'choose' && now.test?.winner ? `Version ${now.test.winner.toUpperCase()} was chosen meanwhile` : act === 'release' && now.waves.length > sending.waves.length ? `Wave ${now.waves.length} was released meanwhile` : `This campaign is now ${STATES[now.state].words.toLowerCase()}`}. Somebody changed it, or it went on by itself. Read its page before you do anything.`;
+  const overtaken = (now: Sending) => `${act === 'choose' && now.test?.winner ? `Version ${now.test.winner.toUpperCase()} was chosen meanwhile` : act === 'release' && now.waves.length > sending.waves.length ? `Wave ${now.waves.length} was released meanwhile` : `This ${noun} is now ${STATES[now.state].words.toLowerCase()}`}. Somebody changed it, or it went on by itself. Read its page before you do anything.`;
   const words = wordsOf({ act, sending, winner, over });
   const finish = (now: Sending) => {
     void written(now);
@@ -250,7 +253,7 @@ function Confirming({ sending: opened, act, onClose, winner = 'a', hadLeft, zone
     : failure instanceof Elsewhere ? overtaken(failure.now)
     : failure instanceof NotDone ? (act === 'retry' ? 'No answer came. How many are left to send again was counted anew below.' : `${words.not}: no answer came, and nothing has moved. Check your connection, then try again.`)
     : changed ? `It is for ${people(changed.now)} now, not ${changed.was.toLocaleString()}. ${act === 'schedule' || act === 'update' ? 'Nothing was changed.' : 'Nothing was sent.'} Look at who they are, then press again if that is right.`
-    : stale ? `Somebody changed this campaign since you opened this. ${words.not}. Close it, and read what they changed.`
+    : stale ? `Somebody changed this ${noun} since you opened this. ${words.not}. Close it, and read what they changed.`
     : null;
 
   return (
@@ -362,8 +365,8 @@ function wordsOf({ act, sending, winner, over }: { act: Exclude<SendAct, 'follow
 
 /** When those outside the test leave, once there is a winner: the plan goes on from the test. */
 function afterTest(sending: Sending): string {
-  if (sending.state === 'paused') return 'The others receive it once the campaign is resumed.';
-  if (sending.held) return 'The others receive it once the campaign goes on.';
+  if (sending.state === 'paused') return 'The others receive it once it is resumed.';
+  if (sending.held) return 'The others receive it once it goes on.';
   const plan = planOf(sending.draft, receiving(sending));
   const next = sending.waves.length + 1;
   return releaseOfWave(plan, next) === 'by_hand' ? 'The others receive it when somebody releases the next wave.' : `The next wave leaves ${spanText(plan.everyMinutes * 60)} after the test, or as soon as somebody releases it.`;
@@ -471,7 +474,7 @@ export function FollowUpDialog({ sending, onClose }: { sending: Sending; onClose
       <DialogContent className="max-w-xl">
         <DialogHeader>
           <DialogTitle className="pr-6">Follow it up</DialogTitle>
-          <DialogDescription>A campaign that is over is not started again. This makes a draft with the same words{sending.test ? ', of the version that won,' : ''} for the people below. You read it and send it as any other.</DialogDescription>
+          <DialogDescription>{sending.issue ? 'An issue' : 'A campaign'} that is over is not started again. This makes a draft with the same words{sending.test ? ', of the version that won,' : ''} for the people below. You read it and send it as any other.</DialogDescription>
         </DialogHeader>
         <div className="min-w-0 space-y-4 text-sm">
           <RadioGroup aria-label="For whom" value={what} onValueChange={(next) => setWhat(next as FollowUp)} className="space-y-1">
@@ -486,7 +489,7 @@ export function FollowUpDialog({ sending, onClose }: { sending: Sending; onClose
               <Tick checked={twice} onChange={setTwice} label="Some of them may receive it twice, and I accept that" />
             </div>
           ) : null}
-          {make.error && !(make.error instanceof ApiError && make.error.code === 'confirmation_mismatch') ? <ActProblem error={make.error} lost="No answer came. Look at the list of campaigns: the draft may be there already." /> : null}
+          {make.error && !(make.error instanceof ApiError && make.error.code === 'confirmation_mismatch') ? <ActProblem error={make.error} lost={`No answer came. Look at ${nounOf(sending.id).where}: the draft may be there already.`} /> : null}
         </div>
         <DialogFooter>
           <Button type="button" variant="outline" disabled={make.isPending} onClick={onClose}>

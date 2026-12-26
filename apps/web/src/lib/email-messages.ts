@@ -36,6 +36,7 @@ export type Starter = { id: string; name: string; description: string; purpose: 
 export type TemplateVersion = { number: number; published: boolean; restoredFrom: number | null; author: Actor; createdAt: string };
 export type Difference = { path: string; before: string | null; after: string | null };
 
+export type ListMessage = 'confirmation' | 'welcome';
 export type Confirmation = { listId: string; ownWords: boolean; content: Content; revision: number; checks: Check[]; sendable: boolean; publishedAt: string | null; hasUnpublishedChanges: boolean; updateAvailable: boolean };
 
 export type BrandView = Brand & { id: string; logoMediaId: string | null; iconMediaId: string | null; usedBySenders: { id: string; label: string }[]; createdAt: string; updatedAt: string };
@@ -133,7 +134,7 @@ export type Overview = {
   onTestConnection: Stream[];
 };
 
-export type ReportKind = 'transactional' | 'confirmation' | 'label' | 'campaign';
+export type ReportKind = 'transactional' | 'confirmation' | 'label' | 'campaign' | 'issue';
 export type ReportRow = { value: string; name: string | null; figures: Figures; rates: RateValues };
 export type ReportList = { range: DayRange & { timezone: string }; total: number; reports: { id: string; name: string | null; figures: Figures; rates: RateValues }[] };
 export type Report = {
@@ -209,9 +210,10 @@ export const messagesApi = {
   compare: (id: string, templateId: string, from: number | 'draft', to: number | 'draft') => request<{ changes: Difference[] }>(at(id, `/templates/${templateId}/compare${query({ from: String(from), to: String(to) })}`)).then((answer) => answer.changes),
   restore: (id: string, templateId: string, number: number) => send<{ version: number; created: boolean; template: Template }>(id, 'POST', `/templates/${templateId}/versions/${number}/restore`),
 
-  confirmation: (id: string, listId: string) => request<Confirmation>(at(id, `/lists/${listId}/confirmation`)),
-  saveConfirmation: (id: string, listId: string, body: { revision: number; content: Content | null }) => send<Confirmation>(id, 'PUT', `/lists/${listId}/confirmation`, body),
-  publishConfirmation: (id: string, listId: string, revision: number) => send<Confirmation>(id, 'POST', `/lists/${listId}/confirmation/publish`, { revision }),
+  /** The message that asks to confirm (EM-464) and the one that welcomes (EM-465), each a draft and what was published of it. */
+  listMessage: (id: string, listId: string, which: ListMessage) => request<Confirmation>(at(id, `/lists/${listId}/${which}`)),
+  saveListMessage: (id: string, listId: string, which: ListMessage, body: { revision: number; content: Content | null }) => send<Confirmation>(id, 'PUT', `/lists/${listId}/${which}`, body),
+  publishListMessage: (id: string, listId: string, which: ListMessage, revision: number) => send<Confirmation>(id, 'POST', `/lists/${listId}/${which}/publish`, { revision }),
 
   brands: (id: string) => request<{ brands: BrandView[] }>(at(id, '/brands')).then((answer) => answer.brands),
   createBrand: (id: string, body: BrandDraft) => send<BrandView>(id, 'POST', '/brands', body),

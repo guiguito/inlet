@@ -5,7 +5,7 @@ import { FileUpIcon, PlusIcon, TrashIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { ApiError } from '@/lib/api';
 import { emailApi, type EmailList, type EmailListChange, type SubscriptionState } from '@/lib/email';
-import { messagesApi } from '@/lib/email-messages';
+import { messagesApi, type ListMessage } from '@/lib/email-messages';
 import { formatDateTime, languageName, pluralize } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { ConfirmDialog } from '@/components/confirm-dialog';
@@ -22,6 +22,7 @@ import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Textarea } from '@/components/ui/textarea';
+import { ActProblem, Note } from './delivery-parts';
 import { errorText, Failed, Field, focusNext, peopleKey, STATE_WORDS, Toggle, useAct, useLists, usePeople, usePlace, useRefresh, useSegments, ViewHeader } from './parts';
 
 // The editor of messages, loaded with the first message that is opened.
@@ -125,10 +126,11 @@ export function ListPage({ listId }: { listId: string | null }) {
     );
   }
   const { data } = list;
-  if (params.get('on') === 'confirmation') {
+  const which = params.get('on');
+  if (which === 'confirmation' || which === 'welcome') {
     return (
       <Suspense fallback={<Skeleton className="h-96" />}>
-        <ConfirmationPage list={data} />
+        <ConfirmationPage key={which} list={data} which={which} />
       </Suspense>
     );
   }
@@ -138,6 +140,7 @@ export function ListPage({ listId }: { listId: string | null }) {
       <span className="block text-[13px] text-muted-foreground">{state === 'unsubscribed' ? 'Left' : STATE_WORDS[state]}</span>
     </Link>
   );
+  const { newsletterId } = data;
   return (
     <div className="space-y-5" data-testid="list-page">
       <ViewHeader
@@ -158,15 +161,29 @@ export function ListPage({ listId }: { listId: string | null }) {
                   Import people to it
                 </Link>
               </Button>
-              <Button variant="destructive-outline" size="sm" onClick={() => setDeleting(true)}>
-                <TrashIcon />
-                Delete
-              </Button>
+              {newsletterId ? null : (
+                <Button variant="destructive-outline" size="sm" onClick={() => setDeleting(true)}>
+                  <TrashIcon />
+                  Delete
+                </Button>
+              )}
             </>
           ) : undefined
         }
       />
       <Card className="grid grid-cols-3 divide-x overflow-hidden">{(['subscribed', 'pending', 'unsubscribed'] as const).map(figure)}</Card>
+      {newsletterId ? (
+        <Note
+          tone="plain"
+          action={
+            <Button size="sm" variant="outline" asChild>
+              <Link to={to({ tab: 'messages', panel: 'newsletters', open: newsletterId, on: 'settings' })}>Open the newsletter</Link>
+            </Button>
+          }
+        >
+          <p>This is the list of the newsletter {data.name}, which gives it its name, its description and its sender. It is deleted with it.</p>
+        </Note>
+      ) : null}
       <ListForm key={data.id} list={data} />
       {deleting ? <DeleteList list={data} onClose={() => setDeleting(false)} /> : null}
     </div>
@@ -181,6 +198,7 @@ const formOf = (list: EmailList | null) => ({
   translations: Object.entries(list?.translations ?? {}).map(([language, words]): Words => ({ language, name: words.name, description: words.description })),
   public: list?.public ?? false,
   doubleOptIn: list?.doubleOptIn ?? true,
+  welcomeOn: list?.welcomeOn ?? false,
   alsoSubscribeTo: [...(list?.alsoSubscribeTo ?? [])].sort(),
   senderId: list?.senderId ?? '',
 });
@@ -205,6 +223,8 @@ function ListForm({ list }: { list: EmailList | null }) {
   const [key, setKey] = useState('');
   const addLanguage = useRef<HTMLButtonElement>(null);
   const { translations } = form;
+  /** Given by its newsletter, where they are changed. */
+  const given = Boolean(list?.newsletterId);
   const set = (patch: Partial<typeof form>) => setForm({ ...form, ...patch });
   const [was, is] = [written(before), written(form)];
   const change = Object.fromEntries(Object.entries(is).filter(([field, value]) => JSON.stringify(value) !== JSON.stringify(was[field as keyof typeof was]))) as EmailListChange;
@@ -239,9 +259,9 @@ function ListForm({ list }: { list: EmailList | null }) {
             <CardDescription>The name and the description are shown to people where they choose what they receive, in their own language when you write it.</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            <Field label={`Name, in ${languageName(database.defaultLanguage) ?? database.defaultLanguage}`}>{(id) => <Input id={id} dir="auto" required maxLength={200} value={form.name} onChange={(event) => set({ name: event.target.value })} />}</Field>
+            <Field label={`Name, in ${languageName(database.defaultLanguage) ?? database.defaultLanguage}`}>{(id) => <Input id={id} dir="auto" required maxLength={200} disabled={given} value={form.name} onChange={(event) => set({ name: event.target.value })} />}</Field>
             <Field label="Description" hint="What they receive, and how often.">
-              {(id, hint) => <Textarea id={id} rows={2} className="min-h-0" dir="auto" maxLength={2000} aria-describedby={hint} value={form.description} onChange={(event) => set({ description: event.target.value })} />}
+              {(id, hint) => <Textarea id={id} rows={2} className="min-h-0" dir="auto" maxLength={2000} disabled={given} aria-describedby={hint} value={form.description} onChange={(event) => set({ description: event.target.value })} />}
             </Field>
             {translations.map((words, index) => {
               const called = languageName(words.language);
@@ -281,18 +301,29 @@ function ListForm({ list }: { list: EmailList | null }) {
           </CardHeader>
           <CardContent className="space-y-5">
             <Toggle checked={form.public} onChange={(on) => set({ public: on })} label="Anyone can join" explains={form.public ? 'The list is shown to people where they choose what they receive.' : 'Only your team or your backend adds people. Those on it see it, and can leave.'} />
+            {given && !form.public ? (
+              <p role="note" className="rounded-md border border-warning/60 bg-warning/10 px-3 py-2 text-[13px]">
+                Its subscribe page and its embed close: they answer 404, as every form that posts to them, until anyone can join again. Those who read it stay, and issues go on being sent.
+              </p>
+            ) : null}
             <Toggle
               checked={form.doubleOptIn}
               onChange={(on) => set({ doubleOptIn: on })}
               label="Ask for a confirmation"
               explains={form.doubleOptIn ? 'People receive a message and are subscribed once they press Confirm. You can write it yourself, below.' : 'People are subscribed at once.'}
             />
-            {list ? <ConfirmationLine list={list} /> : null}
+            {list ? <MessageLine list={list} which="confirmation" /> : null}
             {form.doubleOptIn ? null : (
               <p role="note" className="rounded-md border border-warning/60 bg-warning/10 px-3 py-2 text-[13px]">
                 Without a confirmation you have no proof that an address belongs to the person who gave it. Anyone can sign up somebody else, mistyped addresses bounce, and several countries expect that proof.
               </p>
             )}
+            {list ? (
+              <>
+                <Toggle checked={form.welcomeOn} onChange={(on) => set({ welcomeOn: on })} label="Welcome whoever joins" explains={form.welcomeOn ? 'Each person receives the welcome message once, as soon as they are subscribed.' : 'Nothing is sent to whoever becomes a subscriber.'} />
+                <MessageLine list={list} which="welcome" />
+              </>
+            ) : null}
             {others.length > 0 ? (
               <fieldset className="space-y-2">
                 <legend className="text-sm font-medium">Also subscribe to</legend>
@@ -320,7 +351,7 @@ function ListForm({ list }: { list: EmailList | null }) {
           <CardContent className="space-y-4">
             <Field label="Sender">
               {(id) => (
-                <select id={id} className="select-native w-full disabled:opacity-50" value={form.senderId} onChange={(event) => set({ senderId: event.target.value })}>
+                <select id={id} className="select-native w-full disabled:opacity-50" disabled={given} value={form.senderId} onChange={(event) => set({ senderId: event.target.value })}>
                   <option value="">The default sender for marketing</option>
                   {(senders.data ?? []).map((sender) => (
                     <option key={sender.id} value={sender.id}>
@@ -343,7 +374,7 @@ function ListForm({ list }: { list: EmailList | null }) {
             )}
           </CardContent>
         </Card>
-        <Problem>{save.error ? errorText(save.error) : null}</Problem>
+        <ActProblem error={save.error} />
         {canEdit ? (
           <div className="flex flex-wrap items-center gap-3">
             <Button type="submit" disabled={save.isPending || incomplete || !changed}>
@@ -360,24 +391,24 @@ function ListForm({ list }: { list: EmailList | null }) {
   );
 }
 
-/** EM-464: which words people receive, and the way to them. */
-function ConfirmationLine({ list }: { list: EmailList }) {
+/** EM-464, EM-465: which words people receive, and the way to them. */
+function MessageLine({ list, which }: { list: EmailList; which: ListMessage }) {
   const { database, canEdit } = usePeople();
   const { to } = usePlace();
-  const message = useQuery({ queryKey: peopleKey(database.id, 'confirmation-state', list.id), queryFn: () => messagesApi.confirmation(database.id, list.id) });
+  const message = useQuery({ queryKey: peopleKey(database.id, `${which}-state`, list.id), queryFn: () => messagesApi.listMessage(database.id, list.id, which) });
   const words = !message.data
-    ? 'The message that asks.'
+    ? (which === 'confirmation' ? 'The message that asks.' : 'The message that welcomes.')
     : message.data.publishedAt === null || (!message.data.ownWords && !message.data.hasUnpublishedChanges)
       ? `It is written in Inlet’s own words, in the language of each person.${message.data.ownWords ? ' Yours are a draft, not published yet.' : ''}`
       : `It is in your words, published ${formatDateTime(message.data.publishedAt)}.${message.data.hasUnpublishedChanges ? ' Changes since are not published yet.' : ''}`;
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border px-3 py-2.5" data-testid="confirmation-line">
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border px-3 py-2.5" data-testid={`${which}-line`}>
       <div className="min-w-0 flex-1 basis-60 space-y-0.5 text-sm">
-        <p className="font-medium">The confirmation message</p>
+        <p className="font-medium">The {which} message</p>
         <p className="text-[13px] text-muted-foreground">{words}</p>
       </div>
       <Button size="sm" variant="outline" asChild>
-        <Link to={to({ on: 'confirmation' })}>{canEdit ? 'Write it' : 'Read it'}</Link>
+        <Link to={to({ on: which })}>{canEdit ? 'Write it' : 'Read it'}<span className="sr-only">: the {which} message</span></Link>
       </Button>
     </div>
   );

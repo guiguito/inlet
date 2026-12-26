@@ -12,7 +12,7 @@ import { TransactionalPanel } from './transactional';
 // The editor, with the parser and the words of 18 languages behind it, weighs on nobody who came to read the log.
 const Studio = lazy(() => import('./studio'));
 
-/** Messages (hub 8.1). Newsletters and Flows are not there yet. What is open is in the address, as in People. */
+/** Messages (hub 8.1). Flows are not there yet. What is open is in the address, as in People. */
 export default function MessagesPanel({ database, panel, role, members, userId }: { database: EmailDatabase; panel: string; role: Role | undefined; members: Member[]; userId: string }) {
   const [kept] = useState(() => new Map<string, unknown>());
   return (
@@ -27,7 +27,7 @@ function Screen({ panel }: { panel: string }) {
   useWayBack();
   if (open?.startsWith('msg_')) return <MessagePage key={open} messageId={open} />;
   if (open && /^(?:report|label):/.test(open)) return <ReportPage key={open} address={open} />;
-  if (panel === 'templates' || panel === 'campaigns' || open === 'send' || open === 'samples') {
+  if (panel === 'templates' || panel === 'campaigns' || panel === 'newsletters' || open === 'send' || open === 'samples') {
     return (
       <Suspense fallback={<Skeleton className="h-96" />}>
         <Studio panel={panel} />

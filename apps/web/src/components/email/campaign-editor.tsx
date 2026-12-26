@@ -1,18 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Link } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { CalendarClockIcon, SendIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import type { Content, SendingDraft } from '@inlet/shared/email';
 import { ApiError } from '@/lib/api';
 import { deliveryApi } from '@/lib/email-delivery';
-import { contentOfB, hasStarted, isOver, sendingsApi, type Sending } from '@/lib/email-sendings';
+import { contentOfB, hasStarted, isOver, nounOf, sendingsApi, type Sending } from '@/lib/email-sendings';
+import type { Newsletter } from '@/lib/email-newsletters';
 import { formatRelative } from '@/lib/format';
 import { AskBeforeLeaving } from '@/components/unsaved';
 import { Problem } from '@/components/page-parts';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { AudienceCountCard, AudienceField, useAudience } from './audience-field';
+import { AudienceCountCard, AudienceField, useAudience, type Counted } from './audience-field';
 import { CampaignActs, CampaignHeader, Why } from './campaign-acts';
 import { Beside, CheckList, ContentEditor, type Target } from './content-editor';
 import { ActProblem, Note, useSenders } from './delivery-parts';
@@ -26,21 +28,31 @@ import { SendDialog, type SendAct } from './send-dialog';
 import { SendTestDialog } from './send-test';
 import { KeptInput, NumberInput, sendingKey, useMaySend, usePreviewOf } from './sending-parts';
 import { useBrands } from './templates';
+import { PagesPreview } from './newsletter-preview';
 import { TestField } from './test-field';
+import { WebPageCard } from './web-page';
 
-/** A campaign as it is written (EM-600 to EM-606, EM-405): who, what, and how it leaves. It saves itself, and nothing leaves from here but through the dialog. */
+/** An issue or a campaign as it is written (EM-470 to EM-474, EM-600 to EM-606, EM-405): who, what, and how it leaves. It saves itself, and nothing leaves from here but through the dialog. */
 
 type Value = Omit<SendingDraft, 'public'>;
-const valueOf = ({ draft: { public: _, ...rest } }: Sending): Value => rest;
+/** Of an issue, without what its newsletter gives it: that changes on its own, and is no change of whoever writes. */
+const valueOf = ({ issue, draft: { public: _, ...rest } }: Sending): Value => {
+  if (!issue) return rest;
+  const { newsletter: __, ...own } = rest as Value & { newsletter?: unknown };
+  return { ...own, listId: null, senderId: null, senderName: null, brandId: null };
+};
 type Setter = (patch: Partial<Value> | ((before: Value) => Partial<Value>)) => void;
 
-export function CampaignEditor({ sending, onUnsaved }: { /** As it was last read: `useDraft` never puts it in place of what is typed. */ sending: Sending; onUnsaved: (unsaved: boolean) => void }) {
+export function CampaignEditor({ sending, newsletter, onUnsaved }: { /** As it was last read: `useDraft` never puts it in place of what is typed. */ sending: Sending; /** Of an issue. */ newsletter: Newsletter | null; onUnsaved: (unsaved: boolean) => void }) {
   const { database, canEdit, isAdmin } = usePeople();
   const { go } = usePlace();
   const refresh = useRefresh();
   const queryClient = useQueryClient();
   const actorName = useActorName();
   const { may, service } = useMaySend(sending);
+  const noun = nounOf(sending.id);
+  /** EM-451: whoever has no edition in their language reads this one. */
+  const defaultLanguage = newsletter?.defaultLanguage ?? database.defaultLanguage;
   // --- What is typed and cannot be kept yet ---------------------------------------------------
   const [unfinished, setUnfinished] = useState<Record<string, string>>({});
   const report = useCallback((field: string, why: string | null) => setUnfinished((before) => {
@@ -51,7 +63,7 @@ export function CampaignEditor({ sending, onUnsaved }: { /** As it was last read
   const reasons = Object.values(unfinished);
   // A list that is still to be chosen is a draft like another: only what is typed and not kept would be lost.
   const wouldBeLost = Object.entries(unfinished).filter(([field]) => field !== 'list').map(([, why]) => why);
-  // Neither a colleague's save nor the start of the campaign takes a rule half written off the page.
+  // Neither a colleague's save nor the start of the sending takes a rule half written off the page.
   const hold = wouldBeLost.length > 0;
 
   /** An exemption from the cap is an Admin's to give, and goes when another rewrites it: theirs is what the server has. */
@@ -63,12 +75,14 @@ export function CampaignEditor({ sending, onUnsaved }: { /** As it was last read
     save: (value, revision) =>
       sendingsApi.save(database.id, sending.id, { ...bodyOf(value), revision }).then((answer) => {
         queryClient.setQueryData(sendingKey(database.id, sending.id), answer);
-        void queryClient.invalidateQueries({ queryKey: peopleKey(database.id, 'campaigns') });
+        void queryClient.invalidateQueries({ queryKey: peopleKey(database.id, noun.many) });
         return answer;
       }),
-    read: () => sendingsApi.campaign(database.id, sending.id),
+    read: () => sendingsApi.read(database.id, sending.id),
   });
-  const { value, saved } = draft;
+  const { saved } = draft;
+  const { listId, senderId, brandId } = sending.draft;
+  const value: Value = useMemo(() => (newsletter ? { ...draft.value, listId, senderId, brandId } : draft.value), [newsletter === null, draft.value, listId, senderId, brandId]);
   const set: Setter = (patch) => draft.change((before) => ({ ...before, ...(typeof patch === 'function' ? patch(before) : patch) }));
 
   const [pressed, setPressed] = useState(false);
@@ -112,11 +126,11 @@ export function CampaignEditor({ sending, onUnsaved }: { /** As it was last read
   };
 
   // --- What it says -------------------------------------------------------------------------------
-  const [language, setLanguage] = useState(() => (Object.hasOwn(value.content, database.defaultLanguage) ? database.defaultLanguage : (Object.keys(value.content)[0] ?? database.defaultLanguage)));
+  const [language, setLanguage] = useState(() => (Object.hasOwn(value.content, defaultLanguage) ? defaultLanguage : (Object.keys(value.content)[0] ?? defaultLanguage)));
   const [version, setVersion] = useState<'a' | 'b'>('a');
   const [target, setTarget] = useState<Target | null>(null);
   const [reader, setReader] = useState<Reader>({ kind: 'sample' });
-  const [side, setSide] = useState<'preview' | 'beside'>('preview');
+  const [side, setSide] = useState<'preview' | 'web' | 'beside'>('preview');
   const shown = value.test ? version : 'a';
   const writesB = shown === 'b' && value.test?.what === 'content';
   const contentB = useMemo(() => contentOfB(value.content, value.test), [value.content, value.test]);
@@ -127,11 +141,15 @@ export function CampaignEditor({ sending, onUnsaved }: { /** As it was last read
   const ofVersion = found.map((check) => ({ ...check, findings: check.findings.filter(({ variant }) => (variant === 'b') === writesB) }));
   const preview = usePreviewOf(value, shown, language);
   const versions = value.test ? <Switcher label="Which version" options={[{ value: 'a', label: 'Version A' }, { value: 'b', label: 'Version B' }]} value={shown} onChange={setVersion} /> : null;
-  const beside = language !== database.defaultLanguage && written[database.defaultLanguage];
+  const beside = language !== defaultLanguage && written[defaultLanguage];
 
   // --- Who ------------------------------------------------------------------------------------------
   const waitsFor = ['list', 'segment', 'rules', 'tags', 'exclude'].map((field) => unfinished[field]).find(Boolean) ?? null;
-  const audience = useAudience(sending.id, { stream: value.stream, listId: value.listId, audience: value.audience, holdoutPercent: value.holdoutPercent }, waitsFor === null);
+  const built = useAudience(sending.id, { stream: value.stream, listId: value.listId, audience: value.audience, holdoutPercent: value.holdoutPercent }, waitsFor === null && !newsletter);
+  // An issue is counted by its pre-flight, of what is saved.
+  const checked = checks.data?.audience;
+  const audience: Counted = newsletter ? { data: checked ? { ...checked, contacts: [] } : undefined, error: checks.error, stale: unsaved || checks.isFetching, isFetching: checks.isFetching, refetch: checks.refetch } : built;
+  const uncounted = newsletter && checks.data && !checked && !checks.isFetching ? (found.find(({ check }) => check === 'audience')?.findings[0]?.message ?? 'Nobody could be counted.') : null;
   const count = waitsFor === null ? (audience.data?.recipients ?? null) : null;
   const heldOut = audience.data?.leftOut.held_out ?? 0;
   const disabled = !canEdit;
@@ -168,7 +186,7 @@ export function CampaignEditor({ sending, onUnsaved }: { /** As it was last read
           </CampaignActs>
         }
       />
-      {!canEdit ? <p className="text-[13px] text-muted-foreground">A Creator or Admin writes and sends campaigns.</p> : service && !may ? <p className="text-[13px] text-muted-foreground">Only an Admin sends a service campaign. You can write it, and send a test.</p> : null}
+      {!canEdit ? <p className="text-[13px] text-muted-foreground">A Creator or Admin writes and sends {noun.many}.</p> : service && !may ? <p className="text-[13px] text-muted-foreground">Only an Admin sends a service campaign. You can write it, and send a test.</p> : null}
       <Why sending={sending} onAsk={(act) => void ask(act)} />
       {pressed && reasons.length > 0 ? (
         <div ref={missing} tabIndex={-1} role="alert" className="scroll-mt-20 rounded-md border border-destructive/50 bg-destructive/8 px-3 py-2.5 text-sm" data-testid="unfinished">
@@ -182,8 +200,8 @@ export function CampaignEditor({ sending, onUnsaved }: { /** As it was last read
       ) : null}
       {draft.theirs ? (
         <Conflict
-          what={`this campaign (${actorName(draft.theirs.updatedBy)}, ${formatRelative(draft.theirs.updatedAt)})`}
-          changes={() => differences(valueOf(draft.theirs!), value)}
+          what={`this ${noun.one} (${actorName(draft.theirs.updatedBy)}, ${formatRelative(draft.theirs.updatedAt)})`}
+          changes={() => differences(valueOf(draft.theirs!), draft.value)}
           onTheirs={() => draft.adopt(draft.theirs!, true)}
           onOurs={draft.replaceTheirs}
           keepCopy={() => copy.mutate()}
@@ -206,24 +224,24 @@ export function CampaignEditor({ sending, onUnsaved }: { /** As it was last read
             }
           >
             <p className="font-medium">It began to leave while you were writing.</p>
-            <p>What leaves is settled, and what you typed since is on this page only. Keep it as a copy, or drop it and follow the campaign.</p>
+            <p>What leaves is settled, and what you typed since is on this page only. Keep it as a copy, or drop it and follow what leaves.</p>
             {copyAsked && wouldBeLost.length > 0 ? <p role="alert">{wouldBeLost.join(' ')} The copy could not hold it as it is.</p> : null}
           </Note>
         </div>
       ) : null}
-      <ActProblem error={copy.error} lost="No answer came. Look at the list of campaigns before you try again: the copy may be there." />
+      <ActProblem error={copy.error} lost={`No answer came. Look at ${noun.where} before you try again: the copy may be there.`} />
 
       <div key={draft.generation} className="space-y-5">
         <Card>
           <CardContent className="max-w-3xl pt-5">
-            <Field label="Name" hint="For your team. Links carry it, as utm_campaign, the way it was first written.">
+            <Field label={newsletter ? 'Title' : 'Name'} hint={newsletter ? 'On its page, in the archive and in the feed. What an inbox shows is its subject, below.' : 'For your team. Links carry it, as utm_campaign, the way it was first written.'}>
               {(id, hint) => <KeptInput id={id} maxLength={200} aria-describedby={hint} disabled={disabled} value={value.name} valid={(text) => text.trim() !== ''} onValue={(name) => set({ name })} />}
             </Field>
           </CardContent>
         </Card>
         <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_22rem]">
-          <AudienceField value={value} onChange={set} onUnfinished={report} disabled={disabled} follows={sending.followsId && sending.followsWhat ? { id: sending.followsId, what: sending.followsWhat } : null} mayService={isAdmin} />
-          <AudienceCountCard query={audience} waitsFor={waitsFor} />
+          <AudienceField value={value} onChange={set} onUnfinished={report} disabled={disabled} follows={sending.followsId && sending.followsWhat ? { id: sending.followsId, what: sending.followsWhat } : null} mayService={isAdmin} {...(newsletter ? { readersOf: newsletter.name } : {})} />
+          <AudienceCountCard query={audience} waitsFor={waitsFor ?? uncounted} />
         </div>
 
         <section aria-labelledby="says-title" className="space-y-4">
@@ -246,7 +264,7 @@ export function CampaignEditor({ sending, onUnsaved }: { /** As it was last read
                 onChange={(change: (before: Content) => Content) => set((before) => (writesB && before.test?.what === 'content' ? { test: { ...before.test, b: { content: change(before.test.b.content) } } } : { content: change(before.content) }))}
                 language={language}
                 onLanguage={setLanguage}
-                defaultLanguage={database.defaultLanguage}
+                defaultLanguage={defaultLanguage}
                 kind={kind}
                 values={[]}
                 checks={ofVersion}
@@ -257,9 +275,14 @@ export function CampaignEditor({ sending, onUnsaved }: { /** As it was last read
             <div className="min-w-0 space-y-5 xl:sticky xl:top-[4.25rem]">
               <Card>
                 <CardContent className="space-y-4 pt-5">
-                  {beside ? <Switcher label="Beside the editor" options={[{ value: 'preview', label: 'Preview' }, { value: 'beside', label: `The ${calledLanguage(database.defaultLanguage)} one` }]} value={side} onChange={setSide} /> : null}
+                  {beside || newsletter ? <Switcher label="Beside the editor" options={[{ value: 'preview' as const, label: newsletter ? 'As a message' : 'Preview' }, ...(newsletter ? [{ value: 'web' as const, label: 'On the web' }] : []), ...(beside ? [{ value: 'beside' as const, label: `The ${calledLanguage(defaultLanguage)} one` }] : [])]} value={side === 'beside' && !beside ? 'preview' : side} onChange={setSide} /> : null}
                   {side === 'beside' && beside ? (
-                    <Beside edition={beside} language={database.defaultLanguage} />
+                    <Beside edition={beside} language={defaultLanguage} />
+                  ) : side === 'web' && newsletter ? (
+                    <>
+                      <p className="text-[13px] text-muted-foreground">{sending.issue?.onWeb ? 'Its page as anybody reads it now. What you write does not change it: correct the page for that.' : `As it will read on its page${unsaved ? ', once what you typed is saved' : ''}.`}</p>
+                      <PagesPreview newsletterId={newsletter.id} ask={{ what: 'reader', language, issueId: sending.id }} revision={saved.revision} title="Preview of its page" />
+                    </>
                   ) : (
                     <>
                       <ReaderChoice reader={reader} onChange={setReader} />
@@ -297,7 +320,7 @@ export function CampaignEditor({ sending, onUnsaved }: { /** As it was last read
           </h3>
           <div className="settings space-y-5">
             <Setting title="From whom" explains="The sender’s name and address, and the look of the message.">
-              <SenderFields value={value} set={set} disabled={disabled} />
+              {newsletter ? <FromNewsletter newsletter={newsletter} /> : <SenderFields value={value} set={set} disabled={disabled} />}
             </Setting>
             <Setting title="How many at a time" explains="A mistake seen by 50 people costs less than one seen by 50,000.">
               <PlanField plan={value.plan} onChange={(plan) => set({ plan })} count={count} disabled={disabled} />
@@ -309,12 +332,14 @@ export function CampaignEditor({ sending, onUnsaved }: { /** As it was last read
               <GoalField goal={value.goal} onChange={(goal) => set({ goal })} onUnfinished={report} disabled={disabled} />
               <HoldoutField percent={value.holdoutPercent} onChange={(holdoutPercent) => set({ holdoutPercent })} count={count} heldOut={heldOut} goal={value.goal} disabled={disabled} />
             </Setting>
-            <Setting title="Links, counting and limits" explains="As your email database has them, unless you change them for this campaign.">
-              <MoreFields value={value} set={set} capExempt={isAdmin ? value.capExempt : saved.draft.capExempt} disabled={disabled} />
+            <Setting title="Links, counting and limits" explains="As your email database has them, unless you change them here.">
+              <MoreFields counted={newsletter?.frequencyCap ?? true} value={value} set={set} capExempt={isAdmin ? value.capExempt : saved.draft.capExempt} disabled={disabled} />
             </Setting>
           </div>
         </section>
       </div>
+
+      {newsletter ? <WebPageCard sending={{ ...sending, revision: saved.revision, issue: saved.issue ?? sending.issue }} newsletter={newsletter} content={value.content} through={draft.through} blocked={unsaved && draft.state !== 'waiting' && draft.state !== 'saving'} /> : null}
 
       {asking === 'test' ? (
         <SendTestDialog content={written} kind={kind} language={language} reader={reader} values={{}} via={(to) => sendingsApi.test(database.id, sending.id, { ...to, ...(value.test ? { variant: shown } : {}) })} onClose={() => setAsking(null)} />
@@ -342,6 +367,23 @@ function Setting({ title, explains, children }: { title: string; explains: strin
       </CardHeader>
       <CardContent className="space-y-6">{children}</CardContent>
     </Card>
+  );
+}
+
+/** EM-470: the sender and the look of an issue are those of its newsletter. */
+function FromNewsletter({ newsletter }: { newsletter: Newsletter }) {
+  const [senders, brands] = [useSenders(), useBrands()];
+  const { to } = usePlace();
+  const sender = senders.data?.find(({ id, defaultOf }) => (newsletter.senderId ? id === newsletter.senderId : defaultOf.includes('marketing')));
+  const brand = newsletter.brandId ? brands.data?.find(({ id }) => id === newsletter.brandId)?.name : null;
+  return (
+    <p className="break-words text-sm">
+      {sender ? `${sender.fromName} <${sender.fromAddress}>` : 'The usual sender of marketing messages'}, in the look of {brand ?? 'that sender'}. Both are those of {newsletter.name}, for all its issues:{' '}
+      <Link className="font-medium underline underline-offset-4" to={to({ open: newsletter.id, on: 'settings' })}>
+        change them in its settings
+      </Link>
+      .
+    </p>
   );
 }
 
@@ -393,12 +435,12 @@ export function useLimits() {
   return useQuery({ queryKey: peopleKey(database.id, 'limits'), queryFn: () => deliveryApi.limits(database.id) });
 }
 
-function MoreFields({ value, set, capExempt, disabled }: { value: Value; set: Setter; capExempt: boolean; disabled: boolean }) {
+function MoreFields({ value, set, capExempt, disabled, counted }: { /** Whether the frequency cap counts it: for an issue, as its newsletter chooses. */ counted: boolean; value: Value; set: Setter; capExempt: boolean; disabled: boolean }) {
   const { database, isAdmin } = usePeople();
   const limits = useLimits().data;
   const { links, tracking } = value;
   const now = tracking ?? database.tracking;
-  const cap = limits?.frequencyCap;
+  const cap = counted ? limits?.frequencyCap : null;
   const nonEmpty = (text: string) => text.trim() !== '' && text.trim().length <= 100;
   return (
     <>
@@ -412,7 +454,7 @@ function MoreFields({ value, set, capExempt, disabled }: { value: Value; set: Se
       ) : null}
       <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2">
         {(['clicks', 'opens'] as const).map((what) => (
-          <Field key={what} label={what === 'clicks' ? 'Clicks are counted' : 'Openings are counted'} hint={what === 'clicks' ? 'A campaign may count less than the email database, and never more.' : undefined}>
+          <Field key={what} label={what === 'clicks' ? 'Clicks are counted' : 'Openings are counted'} hint={what === 'clicks' ? 'It may count less than the email database, and never more.' : undefined}>
             {(id, hint) => (
               <select id={id} className="select-native w-full" aria-describedby={hint} disabled={disabled} value={now[what]} onChange={(event) => set({ tracking: { ...now, [what]: event.target.value as Tracking } })}>
                 {STRENGTH.filter((one) => one === now[what] || STRENGTH.indexOf(one) <= STRENGTH.indexOf(database.tracking[what])).map((one) => (
@@ -430,7 +472,7 @@ function MoreFields({ value, set, capExempt, disabled }: { value: Value; set: Se
         isAdmin ? (
           <Toggle checked={capExempt} disabled={disabled} onChange={(on) => set({ capExempt: on })} label="Send it whatever the frequency cap" explains={`The cap is ${cap ? `${cap.messages} marketing messages in ${cap.days} days` : 'off now'}. Without this, whoever has received as many is skipped, and you can write to them afterwards.`} />
         ) : (
-          <p className="text-[13px] text-muted-foreground">{capExempt ? 'An Admin exempted it from the frequency cap. If you change what it says or who receives it, the cap counts again.' : `Whoever has received ${cap!.messages} marketing messages in ${cap!.days} days is skipped. Only an Admin exempts a campaign.`}</p>
+          <p className="text-[13px] text-muted-foreground">{capExempt ? 'An Admin exempted it from the frequency cap. If you change what it says or who receives it, the cap counts again.' : `Whoever has received ${cap!.messages} marketing messages in ${cap!.days} days is skipped. Only an Admin exempts it from that.`}</p>
         )
       ) : null}
     </>
@@ -444,7 +486,7 @@ export function GuardField({ guard, onChange, disabled }: { guard: Value['guard'
   const { bouncePercent, complaintPercent } = limits;
   return (
     <div className="space-y-4">
-      <Toggle checked={guard !== null} disabled={disabled} onChange={(on) => onChange(on ? { bouncePercent: bouncePercent / 2, complaintPercent: complaintPercent / 2 } : null)} label="Pause it sooner than the others" explains={`The guard pauses a campaign above ${bouncePercent.toLocaleString()}% bounced for good, or ${complaintPercent.toLocaleString()}% reported as spam.`} />
+      <Toggle checked={guard !== null} disabled={disabled} onChange={(on) => onChange(on ? { bouncePercent: bouncePercent / 2, complaintPercent: complaintPercent / 2 } : null)} label="Pause it sooner than the others" explains={`The guard pauses it above ${bouncePercent.toLocaleString()}% bounced for good, or ${complaintPercent.toLocaleString()}% reported as spam.`} />
       {guard ? (
         <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2">
           <Field label="Bounced for good, in %">{(id) => <NumberInput id={id} disabled={disabled} whole={false} min={0.01} max={bouncePercent} value={guard.bouncePercent ?? bouncePercent} onValue={(value) => onChange({ ...guard, bouncePercent: value })} />}</Field>

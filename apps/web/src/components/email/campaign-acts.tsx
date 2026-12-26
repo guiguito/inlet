@@ -1,7 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { ArchiveIcon, CopyIcon, EllipsisIcon, PauseIcon, PlayIcon, SquareIcon, TrashIcon } from 'lucide-react';
 import { toast } from 'sonner';
-import { isLost, isOver, receiving, sendingsApi, type Sending } from '@/lib/email-sendings';
+import { isIssue, isLost, isOver, nounOf, receiving, sendingsApi, type Sending } from '@/lib/email-sendings';
 import { pluralize } from '@/lib/format';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { Badge } from '@/components/ui/badge';
@@ -11,23 +11,25 @@ import { ActProblem, DeliveryLink, focusTitle, State } from './delivery-parts';
 import { focusNext, MenuWords, useAct, usePeople, usePlace, useRefresh, ViewHeader } from './parts';
 import { readWhen, ScheduleField, tomorrow } from './schedule-field';
 import { SendDialog, type SendAct } from './send-dialog';
-import { BothTimes, GuardReason, people, SendingLink, SendingState, useImportNames, useMaySend, useSendingWritten } from './sending-parts';
+import { BothTimes, GuardReason, people, SendingLink, SendingState, useImportNames, useMaySend, useNewsletter, useSendingWritten } from './sending-parts';
 
-/** What can be done with a campaign by its state (EM-217, EM-605, EM-670), and why one that waits does. */
+/** What can be done with an issue or a campaign by its state (EM-217, EM-605, EM-670), and why one that waits does. */
 
 export function CampaignHeader({ sending, meta, acts }: { sending: Sending; meta?: ReactNode; acts: ReactNode }) {
+  const noun = nounOf(sending.id);
+  const newsletter = useNewsletter(sending.issue?.newsletterId ?? null);
   return (
     <ViewHeader
-      back="Campaigns"
+      {...(sending.issue ? { back: newsletter.data?.name ?? 'Its newsletter', backTo: { open: sending.issue.newsletterId, on: null } } : { back: 'Campaigns' })}
       title={sending.name}
       meta={
         <>
           <SendingState sending={sending} live />
           {sending.draft.stream === 'service' ? <Badge variant="outline">Service</Badge> : null}
-          {sending.archivedAt ? <Badge variant="muted">Archived</Badge> : null}
+          {sending.archivedAt ? <Badge variant="muted">{sending.issue ? 'Deleted' : 'Archived'}</Badge> : null}
           {sending.followsId ? (
             <span>
-              Follows <SendingLink id={sending.followsId}>an earlier campaign</SendingLink>
+              Follows <SendingLink id={sending.followsId}>an earlier {noun.one}</SendingLink>
             </span>
           ) : null}
           {meta}
@@ -53,7 +55,10 @@ export function CampaignActs({ sending, onAsk, before, children }: { sending: Se
   const refresh = useRefresh();
   const written = useSendingWritten();
   const { may } = useMaySend(sending);
-  const { id, name, state, nextWave, waves, test, audience, followUps } = sending;
+  const { id, name, state, nextWave, waves, test, audience, followUps, issue } = sending;
+  const noun = nounOf(id);
+  /** EM-477: an issue that was sent leaves the archive first, and its report stays until an Admin deletes that too. */
+  const keepsReport = issue !== null && issue.removedAt === null && isOver(sending) && (state !== 'failed' || waves.length > 0);
   const [stopping, setStopping] = useState(false);
   const [deleting, setDeleting] = useState(false);
   /** One press, and its answer on the page. */
@@ -78,10 +83,10 @@ export function CampaignActs({ sending, onAsk, before, children }: { sending: Se
     },
   });
   const remove = useAct({
-    mutationFn: () => sendingsApi.remove(database.id, id),
-    onSuccess: () => {
-      toast.success('Deleted.');
-      go({ open: null, on: null }, { replace: true, settled: true });
+    mutationFn: () => sendingsApi.remove(database.id, id, issue !== null && !keepsReport && isOver(sending)),
+    onSuccess: ({ deleted }) => {
+      toast.success(deleted ? 'Deleted.' : 'Out of the archive. Its report is kept, among the deleted ones.');
+      go({ open: issue?.newsletterId ?? null, on: null }, { replace: true, settled: true });
       void refresh();
     },
   });
@@ -138,7 +143,7 @@ export function CampaignActs({ sending, onAsk, before, children }: { sending: Se
   };
   const left = notWrittenTo(sending);
   // EM-605: while nothing left, by who writes one; once it is over, by an Admin, and what follows another goes with that one.
-  const mayDelete = state === 'draft' || state === 'scheduled' || (state === 'held' && nothingLeft) || (over && isAdmin && sending.followsId === null) || (state === 'failed' && sending.followsId === null);
+  const mayDelete = state === 'draft' || state === 'scheduled' || (state === 'held' && nothingLeft) || keepsReport || (over && isAdmin && sending.followsId === null) || (state === 'failed' && !issue && sending.followsId === null);
   return (
     <div className="flex flex-col items-end gap-2">
       <div className="flex flex-wrap gap-2" data-testid="campaign-acts">
@@ -157,7 +162,7 @@ export function CampaignActs({ sending, onAsk, before, children }: { sending: Se
               <CopyIcon />
               <MenuWords label="Duplicate" />
             </DropdownMenuItem>
-            {over ? (
+            {over && !issue ? (
               <DropdownMenuItem onSelect={() => now.mutate({ act: () => sendingsApi.archive(database.id, id, sending.archivedAt === null), said: sending.archivedAt ? 'It is in the list again.' : 'Archived. Its report is kept.' })}>
                 <ArchiveIcon />
                 <MenuWords label={sending.archivedAt ? 'Bring it back to the list' : 'Archive'} />
@@ -166,10 +171,10 @@ export function CampaignActs({ sending, onAsk, before, children }: { sending: Se
             {mayDelete ? (
               <DropdownMenuItem onSelect={() => (remove.reset(), setDeleting(true))}>
                 <TrashIcon />
-                <MenuWords label="Delete" />
+                <MenuWords label={issue && over && !keepsReport ? 'Delete its report' : 'Delete'} />
               </DropdownMenuItem>
             ) : over ? (
-              <p className="px-2 py-1.5 text-xs text-muted-foreground">{sending.followsId ? 'It is deleted with the campaign it follows.' : 'An Admin deletes a campaign that was sent.'}</p>
+              <p className="px-2 py-1.5 text-xs text-muted-foreground">{sending.followsId ? `It is deleted with the ${noun.one} it follows.` : issue ? 'An Admin deletes its report.' : 'An Admin deletes a campaign that was sent.'}</p>
             ) : null}
           </DropdownMenuContent>
         </DropdownMenu>
@@ -185,8 +190,8 @@ export function CampaignActs({ sending, onAsk, before, children }: { sending: Se
         onConfirm={press(() => sendingsApi.stop(database.id, id), 'Stopped. What had not left is canceled.')}
         description={
           <>
-            <p>{restored ? 'What waits is given up, and nobody has to say whether it had left.' : left === 0 ? 'Everybody was written to already.' : `${people(left)} ${left === 1 ? 'has' : 'have'} not been written to, and will not be by this campaign.`} It cannot be started again.</p>
-            {restored ? null : <p>To stop it for now, pause it. Whoever it leaves can be written to afterwards, in a campaign that follows it.</p>}
+            <p>{restored ? 'What waits is given up, and nobody has to say whether it had left.' : left === 0 ? 'Everybody was written to already.' : `${people(left)} ${left === 1 ? 'has' : 'have'} not been written to, and will not be by this ${noun.one}.`} It cannot be started again.</p>
+            {restored ? null : <p>To stop it for now, pause it. Whoever it leaves can be written to afterwards, in {noun.a} that follows it.</p>}
           </>
         }
       >
@@ -195,18 +200,24 @@ export function CampaignActs({ sending, onAsk, before, children }: { sending: Se
       <ConfirmDialog
         open={deleting}
         onOpenChange={setDeleting}
-        title={`Delete ${name}?`}
-        confirmLabel={followUps > 0 ? `Delete ${pluralize(followUps + 1, 'campaign')}` : 'Delete the campaign'}
+        title={keepsReport ? `Take ${name} out of the archive?` : `Delete ${name}?`}
+        confirmLabel={keepsReport ? 'Take it out of the archive' : followUps > 0 ? `Delete ${pluralize(followUps + 1, noun.one)}` : `Delete the ${noun.one}`}
         pending={remove.isPending}
         onConfirm={() => remove.mutate()}
         description={
           <>
-            <p>{over ? 'Its report goes with it. Its messages stay in the log. To keep the report, archive it.' : 'What is written goes. Nothing of it has left.'}</p>
-            {followUps > 0 ? <p className="font-medium text-foreground">{pluralize(followUps, 'campaign that follows', 'campaigns that follow')} it {followUps === 1 ? 'is' : 'are'} deleted too, with {followUps === 1 ? 'its report' : 'their reports'}.</p> : null}
+            <p>
+              {keepsReport
+                ? `${issue.onWeb ? 'Its page answers 404 from now on, and it leaves the archive and the feed. ' : ''}The messages that were sent stay in their inboxes. Its report is kept, among the deleted issues, until an Admin deletes that too. This cannot be undone.`
+                : over
+                  ? `Its report goes ${issue ? 'for good' : 'with it'}. Its messages stay in the log.${issue ? '' : ' To keep the report, archive it.'}`
+                  : `What is written goes. Nothing of it has left.${issue?.onWeb ? ' Its page, which anybody can read now, answers 404.' : ''}`}
+            </p>
+            {followUps > 0 && !keepsReport ? <p className="font-medium text-foreground">{pluralize(followUps, `${noun.one} that follows`, `${noun.many} that follow`)} it {followUps === 1 ? 'is' : 'are'} deleted too, with {followUps === 1 ? 'its report' : 'their reports'}.</p> : null}
           </>
         }
       >
-        <ActProblem error={remove.error} lost="No answer came. Look at the list of campaigns: it may be gone." />
+        <ActProblem error={remove.error} lost={`No answer came. Look at ${noun.where}: it may be gone.`} />
       </ConfirmDialog>
     </div>
   );
@@ -238,7 +249,7 @@ export function Why({ sending, onAsk }: { sending: Sending; onAsk: (act: SendAct
       {newer ? (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t pt-3">
           <div className="min-w-0 flex-1 basis-72 [&>p]:max-w-[84ch]">
-            <p className="font-medium">{changesNotInVersion ? 'Changes not in the scheduled version' : 'The brand, the sender or the list changed since'}</p>
+            <p className="font-medium">{changesNotInVersion ? 'Changes not in the scheduled version' : isIssue(sending.id) ? 'The newsletter or its brand changed since' : 'The brand, the sender or the list changed since'}</p>
             <p>{changesNotInVersion ? 'What you see below is newer than what leaves. If the time comes first, the scheduled version leaves, and the changes are kept in a copy.' : 'It leaves as it was scheduled, unless you update it.'}</p>
           </div>
           {may ? (
@@ -396,13 +407,13 @@ function WithoutThem({ sending, onClose }: { sending: Sending; onClose: () => vo
     mutationFn: async () => {
       if (!stopped.current) {
         await sendingsApi.stop(database.id, sending.id).catch(async (error: unknown) => {
-          if (!isLost(error) || (await sendingsApi.campaign(database.id, sending.id)).state !== 'stopped') throw error;
+          if (!isLost(error) || (await sendingsApi.read(database.id, sending.id)).state !== 'stopped') throw error;
         });
         stopped.current = true;
       }
       // Its last messages are canceled within seconds, and nobody can say whom it left before.
       for (let n = 0; n < TRIES; n += 1) {
-        if ((await sendingsApi.campaign(database.id, sending.id)).finishedAt !== null) break;
+        if ((await sendingsApi.read(database.id, sending.id)).finishedAt !== null) break;
         await new Promise((resolve) => window.setTimeout(resolve, 500));
       }
       return sendingsApi.followUp(database.id, sending.id, { what: 'not_released', excludeCause: true });
@@ -424,7 +435,7 @@ function WithoutThem({ sending, onClose }: { sending: Sending; onClose: () => vo
       onConfirm={() => make.mutate()}
       description={
         <>
-          <p>This campaign stops for good. A draft with the same words is made for those it has not reached, and leaves these out:</p>
+          <p>This {nounOf(sending.id).one} stops for good. A draft with the same words is made for those it has not reached, and leaves these out:</p>
           <ul className="list-disc break-words pl-5 text-foreground">
             {[...cause.imports.map((id) => `whoever came from ${nameOf(id)}`), ...cause.domains.map((domain) => `addresses at ${domain}`)].map((words) => (
               <li key={words}>{words}</li>

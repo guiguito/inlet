@@ -14,6 +14,7 @@ import { Input } from '@/components/ui/input';
 import { RadioGroup } from '@/components/ui/radio-group';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { CalendarLink } from './calendar';
 import { ActProblem, percentText } from './delivery-parts';
 import { useTemplates } from './message-words';
 import { Choice, Failed, Field, Pager, peopleKey, useAct, useKept, useLists, usePages, usePeople, usePlace, useRefresh, ViewHeader } from './parts';
@@ -62,7 +63,6 @@ export function CampaignsPanel() {
     </Button>
   ) : undefined;
   const rows = campaigns.data?.campaigns ?? [];
-  const goals = rows.some(({ figures }) => figures && figures.goalReached > 0);
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -70,7 +70,10 @@ export function CampaignsPanel() {
           <h2 className="text-[15px] font-semibold">Campaigns</h2>
           <p className="max-w-[72ch] text-sm text-muted-foreground">One message to many people, once: a few at first, and the rest when nothing is wrong.</p>
         </div>
-        {rows.length > 0 || filtered || archived ? create : null}
+        <div className="flex flex-wrap gap-2">
+          <CalendarLink />
+          {rows.length > 0 || filtered || archived ? create : null}
+        </div>
       </div>
       {campaigns.isLoading ? (
         <Skeleton className="h-64" />
@@ -126,52 +129,62 @@ export function CampaignsPanel() {
             <EmptyState title={archived && !filtered ? 'Nothing is archived' : 'No campaign matches'} description={filtered ? 'Change what you look for, or clear it.' : 'A campaign that is over can be put aside here, with its report.'} />
           ) : (
             <Card aria-busy={campaigns.isPlaceholderData}>
-              <Table>
-                <caption className="sr-only">Campaigns, the newest first</caption>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Name</TableHead>
-                    <TableHead>State</TableHead>
-                    <TableHead className="text-right">People</TableHead>
-                    <TableHead className="text-right">Delivered</TableHead>
-                    <TableHead className="text-right">Clicks</TableHead>
-                    <TableHead className="text-right">Unsubscribed</TableHead>
-                    {goals ? <TableHead className="text-right">Did it after</TableHead> : null}
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {rows.map((row) => {
-                    const { figures } = row;
-                    const share = (count: number, of: number) => (of > 0 ? <span className="block text-xs text-muted-foreground">{percentText(count / of)}</span> : null);
-                    const cell = 'numeric whitespace-nowrap text-right align-top';
-                    return (
-                      <TableRow key={row.id} data-testid="campaign-row">
-                        <TableCell className="min-w-52 max-w-md align-top">
-                          <Link className="line-clamp-2 break-words font-medium underline-offset-4 hover:underline" to={to({ open: row.id })}>
-                            {row.name}
-                          </Link>
-                          <span className="numeric block text-xs text-muted-foreground">{when(row)}</span>
-                        </TableCell>
-                        <TableCell className="min-w-36 align-top">
-                          <SendingState sending={row} />
-                          {row.held?.reason ? <span className="block pl-[1.4rem] text-xs text-muted-foreground">{HELD_WORDS[row.held.reason]}</span> : row.paused?.by === 'guard' ? <span className="block pl-[1.4rem] text-xs text-muted-foreground">By the guard</span> : null}
-                        </TableCell>
-                        <TableCell className={cell}>{meant(row)?.toLocaleString() ?? '—'}</TableCell>
-                        <TableCell className={cell}>{figures ? <>{figures.delivered.toLocaleString()}{share(figures.delivered, figures.accepted)}</> : '—'}</TableCell>
-                        <TableCell className={cell}>{figures ? (figures.clicks?.toLocaleString() ?? 'Not counted') : '—'}</TableCell>
-                        <TableCell className={cell}>{figures ? <>{figures.unsubscribed.toLocaleString()}{share(figures.unsubscribed, figures.delivered)}</> : '—'}</TableCell>
-                        {goals ? <TableCell className={cell}>{figures ? <>{figures.goalReached.toLocaleString()}{share(figures.goalReached, figures.delivered)}</> : '—'}</TableCell> : null}
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
+              <SendingRows rows={rows} caption="Campaigns, the newest first" label="Name" />
               <Pager pages={pages} size={PAGE} shown={rows.length} next={campaigns.data.nextCursor} noun="campaigns" busy={campaigns.isPlaceholderData} />
             </Card>
           )}
         </>
       )}
     </div>
+  );
+}
+
+/** EM-478, EM-672: each with its state, its people and what it did. */
+export function SendingRows({ rows, caption, label }: { rows: SendingListed[]; caption: string; label: string }) {
+  const { to } = usePlace();
+  const goals = rows.some(({ figures }) => figures && figures.goalReached > 0);
+  const share = (count: number, of: number) => (of > 0 ? <span className="block text-xs text-muted-foreground">{percentText(count / of)}</span> : null);
+  const cell = 'numeric whitespace-nowrap text-right align-top';
+  return (
+    <Table>
+      <caption className="sr-only">{caption}</caption>
+      <TableHeader>
+        <TableRow>
+          <TableHead>{label}</TableHead>
+          <TableHead>State</TableHead>
+          <TableHead className="text-right">People</TableHead>
+          <TableHead className="text-right">Delivered</TableHead>
+          <TableHead className="text-right">Clicks</TableHead>
+          <TableHead className="text-right">Unsubscribed</TableHead>
+          {goals ? <TableHead className="text-right">Did it after</TableHead> : null}
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {rows.map((row) => {
+          const { figures, issue } = row;
+          return (
+            <TableRow key={row.id} data-testid="campaign-row">
+              <TableCell className="min-w-52 max-w-md align-top">
+                <Link className="line-clamp-2 break-words font-medium underline-offset-4 hover:underline" to={to({ open: row.id })}>
+                  {row.name}
+                </Link>
+                <span className="numeric block text-xs text-muted-foreground">{when(row)}</span>
+              </TableCell>
+              <TableCell className="min-w-36 align-top">
+                <SendingState sending={row} />
+                {row.held?.reason ? <span className="block pl-[1.4rem] text-xs text-muted-foreground">{HELD_WORDS[row.held.reason]}</span> : row.paused?.by === 'guard' ? <span className="block pl-[1.4rem] text-xs text-muted-foreground">By the guard</span> : null}
+                {issue && !issue.removedAt && (issue.onWeb || !issue.public) ? <span className="block pl-[1.4rem] text-xs text-muted-foreground">{issue.public ? 'On the web' : 'Private'}</span> : null}
+              </TableCell>
+              <TableCell className={cell}>{meant(row)?.toLocaleString() ?? '—'}</TableCell>
+              <TableCell className={cell}>{figures ? <>{figures.delivered.toLocaleString()}{share(figures.delivered, figures.accepted)}</> : '—'}</TableCell>
+              <TableCell className={cell}>{figures ? (figures.clicks?.toLocaleString() ?? 'Not counted') : '—'}</TableCell>
+              <TableCell className={cell}>{figures ? <>{figures.unsubscribed.toLocaleString()}{share(figures.unsubscribed, figures.delivered)}</> : '—'}</TableCell>
+              {goals ? <TableCell className={cell}>{figures ? <>{figures.goalReached.toLocaleString()}{share(figures.goalReached, figures.delivered)}</> : '—'}</TableCell> : null}
+            </TableRow>
+          );
+        })}
+      </TableBody>
+    </Table>
   );
 }
 

@@ -107,11 +107,15 @@ export type EmailList = {
   senderId: string | null;
   public: boolean;
   doubleOptIn: boolean;
+  /** EM-465: whoever joins receives its welcome message. */
+  welcomeOn: boolean;
   alsoSubscribeTo: string[];
+  /** EM-030: the newsletter that gives it its name, its description and its sender, and with which alone it is deleted. */
+  newsletterId: string | null;
   counts: Record<SubscriptionState, number>;
   createdAt: string;
 };
-export type EmailListChange = Partial<Pick<EmailList, 'name' | 'description' | 'translations' | 'senderId' | 'public' | 'doubleOptIn' | 'alsoSubscribeTo' | 'key'>>;
+export type EmailListChange = Partial<Pick<EmailList, 'name' | 'description' | 'translations' | 'senderId' | 'public' | 'doubleOptIn' | 'welcomeOn' | 'alsoSubscribeTo' | 'key'>>;
 
 export type EmailSender = { id: string; label: string; fromName: string; fromAddress: string; sample: boolean };
 

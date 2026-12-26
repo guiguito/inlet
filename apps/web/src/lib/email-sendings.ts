@@ -12,6 +12,9 @@ export type GuardFound = { bounces: Measured; complaints: Measured; domains: { d
 type Share = { count: number; of: number };
 export type Interval = { difference: number | null; low: number | null; high: number | null; /** False: not enough people to tell. Null: too few to compute anything. */ clear: boolean | null };
 
+/** The page of an issue (EM-466). `onWeb`: public, if its newsletter has its archive and its reader on. */
+export type IssuePage = { newsletterId: string; timezone: string; slug: string | null; address: string | null; public: boolean; onWeb: boolean; publishedAt: string | null; correctedAt: string | null; removedAt: string | null };
+
 export type SendingSummary = {
   id: string;
   kind: 'issue' | 'campaign';
@@ -28,6 +31,8 @@ export type SendingSummary = {
   audience: { size: number; heldOut: number; testSize: number; leftOut: Record<string, number>; released: number } | null;
   followsId: string | null;
   followsWhat: FollowUp | null;
+  /** Of an issue: its newsletter and its page. Null for a campaign. */
+  issue: IssuePage | null;
   startedAt: string | null;
   finishedAt: string | null;
   archivedAt: string | null;
@@ -92,6 +97,10 @@ export type Sending = SendingSummary & {
 };
 export type SendingChange = Partial<Omit<SendingDraft, 'public'>>;
 
+/** What a page calls it. By its ID, which is known before it is read. */
+export const nounOf = (id: string) => (id.startsWith('iss_') ? ({ one: 'issue', many: 'issues', a: 'an issue', where: 'the issues of its newsletter' } as const) : ({ one: 'campaign', many: 'campaigns', a: 'a campaign', where: 'the list of campaigns' } as const));
+export const isIssue = (id: string): boolean => id.startsWith('iss_');
+
 export type AudienceCount = { recipients: number; matched: number; leftOut: Record<string, number>; languages: { language: string; people: number; edition: string }[]; emptyValues: Record<string, number> };
 export type Preflight = { sendable: boolean; checks: Check[]; recipients: number | null; audience: AudienceCount | null };
 export type AudienceAsk = Pick<SendingDraft, 'stream' | 'listId' | 'audience' | 'holdoutPercent'>;
@@ -112,14 +121,24 @@ const query = (params: Record<string, string | undefined>) => {
   return search ? `?${search}` : '';
 };
 
+/** An issue and a campaign are read, saved and copied at addresses of their own, and sent at the same ones. */
+const own = (id: string) => `/${isIssue(id) ? 'issues' : 'campaigns'}/${id}`;
+/** EM-470: what the newsletter of an issue gives it, which a read shows and a save refuses. */
+function written<T extends object>(id: string, body: T): Partial<T> {
+  if (!isIssue(id)) return body;
+  const { stream: _, listId: __, senderId: ___, senderName: ____, brandId: _____, newsletter: ______, ...rest } = body as Record<string, unknown>;
+  return rest as Partial<T>;
+}
+
 export const sendingsApi = {
   campaigns: (id: string, ask: { state?: string; listId?: string; search?: string; archived?: string; from?: string; to?: string; cursor?: string | undefined; limit: number }) =>
     request<{ campaigns: SendingListed[]; nextCursor: string | null }>(at(id, `/campaigns${query({ ...ask, limit: String(ask.limit) })}`)),
   create: (id: string, body: SendingChange & { name: string; templateId?: string }) => send<Sending>(id, 'POST', '/campaigns', body),
-  campaign: (id: string, campaignId: string) => request<Sending>(at(id, `/campaigns/${campaignId}`)),
-  save: (id: string, campaignId: string, body: SendingChange & { revision: number; pausedUntil?: string | null }) => send<Sending>(id, 'PATCH', `/campaigns/${campaignId}`, body),
-  remove: (id: string, campaignId: string) => send<{ deleted: true; followUps: number }>(id, 'DELETE', `/campaigns/${campaignId}`),
-  duplicate: (id: string, campaignId: string) => send<Sending>(id, 'POST', `/campaigns/${campaignId}/duplicate`),
+  read: (id: string, sendingId: string) => request<Sending>(at(id, own(sendingId))),
+  save: (id: string, sendingId: string, body: SendingChange & { revision: number; pausedUntil?: string | null; slug?: string; public?: boolean }) => send<Sending>(id, 'PATCH', own(sendingId), written(sendingId, body)),
+  /** `report`: of an issue that was sent, whose report stays without it (EM-477). */
+  remove: (id: string, sendingId: string, report = false) => send<{ deleted: boolean; followUps: number }>(id, 'DELETE', `${own(sendingId)}${report ? '?report=true' : ''}`),
+  duplicate: (id: string, sendingId: string) => send<Sending>(id, 'POST', `${own(sendingId)}/duplicate`),
   archive: (id: string, campaignId: string, archived: boolean) => send<Sending>(id, 'POST', `/campaigns/${campaignId}/archive`, { archived }),
   audience: (id: string, campaignId: string, body: AudienceAsk, signal?: AbortSignal) =>
     request<AudienceCount & { contacts: { id: string; address: string }[] }>(at(id, `/campaigns/${campaignId}/audience`), { method: 'POST', body, ...(signal ? { signal } : {}) }),
@@ -145,10 +164,10 @@ export const sendingsApi = {
   analyticsLink: (id: string) => request<{ linked: { analyticsDatabaseId: string; name: string | null } | null }>(at(id, '/analytics-link')).then((answer) => answer.linked),
   /** EM-202: the messages of the test connection are a side of their own. A campaign leaves by one or the other: the one that has its messages. */
   report: async (id: string, sendingId: string): Promise<SendingReport> => {
-    const real = await request<SendingReport>(at(id, `/reports/campaign/${sendingId}`));
-    return real.messagesOnTheOtherSide > 0 && !real.figures.recipients ? request<SendingReport>(at(id, `/reports/campaign/${sendingId}?test=true`)) : real;
+    const real = await request<SendingReport>(at(id, `/reports/${nounOf(sendingId).one}/${sendingId}`));
+    return real.messagesOnTheOtherSide > 0 && !real.figures.recipients ? request<SendingReport>(at(id, `/reports/${nounOf(sendingId).one}/${sendingId}?test=true`)) : real;
   },
-  exportHref: (id: string, what: 'people' | 'report', sendingId: string, format: 'csv' | 'json', test: boolean) => at(id, `/export/${what}${query({ format, sending: sendingId, ...(what === 'report' ? { kind: 'campaign', ...(test ? { test: 'true' } : {}) } : {}) })}`),
+  exportHref: (id: string, what: 'people' | 'report', sendingId: string, format: 'csv' | 'json', test: boolean) => at(id, `/export/${what}${query({ format, sending: sendingId, ...(what === 'report' ? { kind: nounOf(sendingId).one, ...(test ? { test: 'true' } : {}) } : {}) })}`),
 };
 
 // --- What a page computes of one -------------------------------------------------------------

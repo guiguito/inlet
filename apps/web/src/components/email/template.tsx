@@ -27,7 +27,7 @@ import { TemplateDetails, TemplateVersions } from './template-more';
 export const PURPOSES: Record<Purpose, { label: string; what: string; kind: MessageKind }> = {
   transactional: { label: 'Transactional', what: 'One message to one person, sent by your code or from this page: a receipt, an alert.', kind: 'transactional' },
   campaign: { label: 'Campaign', what: 'A message to many people, once. A campaign that begins with it copies its words.', kind: 'marketing' },
-  newsletter: { label: 'Newsletter', what: 'The start of an issue. Newsletters come with a later release of Inlet.', kind: 'marketing' },
+  newsletter: { label: 'Newsletter', what: 'The start of an issue. One that begins with it copies its words.', kind: 'marketing' },
   flow: { label: 'Flow', what: 'A step of an automatic series. Flows come with a later release of Inlet.', kind: 'marketing' },
 };
 

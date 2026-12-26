@@ -5,7 +5,8 @@ import { DownloadIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { firstTenth, planOf, type Plan } from '@inlet/shared/email';
 import { ApiError } from '@/lib/api';
-import { contentOfB, hasStarted, isOver, receiving, releasedPeople, sendingsApi, type GoalResults, type Sending, type SendingReport, type TestResults } from '@/lib/email-sendings';
+import { contentOfB, hasStarted, isOver, nounOf, receiving, releasedPeople, sendingsApi, type GoalResults, type Sending, type SendingReport, type TestResults } from '@/lib/email-sendings';
+import type { Newsletter } from '@/lib/email-newsletters';
 import { formatDateTime, languageName, pluralize } from '@/lib/format';
 import { EmptyState } from '@/components/empty-state';
 import { Button } from '@/components/ui/button';
@@ -23,30 +24,34 @@ import { PlanField } from './plan-field';
 import { Preview, Switcher } from './preview';
 import { Days, Detail, Links, Outcomes, RATES, Rows, Titled } from './report';
 import { COLUMNS, RateFigure, Strip } from './report-parts';
+import { WebPageCard } from './web-page';
 import { SendDialog, sumOf, type SendAct } from './send-dialog';
-import { Countdown, Difference, GuardFigures, LeftOut, people, SendingLink, SendingState, spanText, useMaySend, usePreviewOf, useSending, useSendingWritten, WaveTable, WaveTrack } from './sending-parts';
+import { Countdown, Difference, GuardFigures, LeftOut, people, SendingLink, SendingState, spanText, useMaySend, useNewsletter, usePreviewOf, useSending, useSendingWritten, WaveTable, WaveTrack } from './sending-parts';
 
-/** One campaign: written until it leaves, and then its control room (EM-670, EM-671). */
+/** One issue or campaign: written until it leaves, and then its control room (EM-670, EM-671). */
 
 export function CampaignPage({ campaignId }: { campaignId: string }) {
   const sending = useSending(campaignId);
+  const newsletter = useNewsletter(sending.data?.issue?.newsletterId ?? null);
   const [unsaved, setUnsaved] = useState(false);
-  if (sending.isLoading) return <Skeleton className="h-96" />;
-  if (!sending.data) {
-    const gone = sending.error instanceof ApiError && sending.error.code === 'not_found';
+  const noun = nounOf(campaignId);
+  if (sending.isLoading || newsletter.isLoading) return <Skeleton className="h-96" />;
+  if (!sending.data || (sending.data.issue && !newsletter.data)) {
+    const error = sending.error ?? newsletter.error;
+    const gone = error instanceof ApiError && error.code === 'not_found';
     return (
       <div className="space-y-5">
-        <ViewHeader back="Campaigns" title={gone ? 'No such campaign' : 'This campaign could not be read'} />
-        {gone ? <EmptyState title="It has been deleted, or never existed" /> : <Failed error={sending.error} retry={sending.refetch} />}
+        <ViewHeader back={noun.one === 'issue' ? 'Newsletters' : 'Campaigns'} title={gone ? `No such ${noun.one}` : `This ${noun.one} could not be read`} />
+        {gone ? <EmptyState title="It has been deleted, or never existed" /> : <Failed error={error} retry={() => Promise.all([sending.refetch(), newsletter.refetch()])} />}
       </div>
     );
   }
   // One that begins to leave while somebody types keeps their words on the page until they are safe.
   const written = !hasStarted(sending.data) && !isOver(sending.data);
-  return written || unsaved ? <CampaignEditor sending={sending.data} onUnsaved={setUnsaved} /> : <ControlRoom sending={sending.data} />;
+  return written || unsaved ? <CampaignEditor sending={sending.data} newsletter={newsletter.data ?? null} onUnsaved={setUnsaved} /> : <ControlRoom sending={sending.data} newsletter={newsletter.data ?? null} />;
 }
 
-function ControlRoom({ sending }: { sending: Sending }) {
+function ControlRoom({ sending, newsletter }: { sending: Sending; newsletter: Newsletter | null }) {
   const { canEdit } = usePeople();
   const { may, service } = useMaySend(sending);
   const [asking, setAsking] = useState<{ act: SendAct; winner?: 'a' | 'b' } | null>(null);
@@ -95,8 +100,9 @@ function ControlRoom({ sending }: { sending: Sending }) {
       </Card>
       {test ? <Test sending={sending} test={test} onChoose={may ? (winner) => setAsking({ act: 'choose', winner }) : null} /> : null}
       {goal ? <Goal goal={goal} sending={sending} /> : null}
+      {newsletter ? <WebPageCard sending={sending} newsletter={newsletter} /> : null}
       {audience && waves.length > 0 ? <CampaignReport sending={sending} /> : null}
-      <Words sending={sending} />
+      <Words sending={sending} defaultLanguage={newsletter?.defaultLanguage} />
       {asking ? <SendDialog key={asking.act} sending={sending} act={asking.act} {...(asking.winner ? { winner: asking.winner } : {})} onClose={() => setAsking(null)} /> : null}
     </div>
   );
@@ -173,7 +179,7 @@ function NextWave({ sending }: { sending: Sending }) {
         Next, wave {next.number}: {people(next.people)}.
       </span>
     );
-    if (state === 'paused') return <>{wave} It waits until the campaign is resumed.</>;
+    if (state === 'paused') return <>{wave} It waits until somebody resumes it.</>;
     if (held) return <>{wave} It waits for you.</>;
     if (next.release === 'by_hand') return <>{wave} It leaves when somebody releases it.</>;
     if (next.at === null) return <>{wave} It leaves by itself, some time after the one before has left.</>;
@@ -213,6 +219,7 @@ function PlanDialog({ sending: opened, onClose }: { sending: Sending; onClose: (
   const [guard, setGuard] = useState(draft.guard);
   const left = receiving(sending) - releasedPeople(sending);
   const next = nextWave?.number ?? 1;
+  const noun = nounOf(sending.id).one;
   const before = sending.waves.at(-1);
   /** When everyone left would leave: the time of the plan after the wave before (EM-612), whose first tenth is behind. */
   const words = (one: Plan | null) => {
@@ -221,7 +228,7 @@ function PlanDialog({ sending: opened, onClose }: { sending: Sending; onClose: (
     if (!before) {
       const tenth = draft.skipFirstTenth ? null : firstTenth(receiving(sending));
       const first = tenth && 'steps' in tenth && 'people' in tenth.steps[0]! ? tenth.steps[0].people : null;
-      return first === null ? `${people(left)}, as soon as the campaign goes on.` : `A first tenth of ${people(first)} as soon as the campaign goes on, and everyone else ${every} after it, if nothing is wrong.`;
+      return first === null ? `${people(left)}, as soon as the ${noun} goes on.` : `A first tenth of ${people(first)} as soon as the ${noun} goes on, and everyone else ${every} after it, if nothing is wrong.`;
     }
     // EM-618: nobody after the test leaves before a version has won, whatever the plan says.
     const won = sending.test?.waiting ? ', once a version has won' : '';
@@ -252,7 +259,7 @@ function PlanDialog({ sending: opened, onClose }: { sending: Sending; onClose: (
         <GuardField guard={guard} onChange={setGuard} disabled={save.isPending} />
         {stale ? (
           <p role="alert" className="text-[13px] text-destructive">
-            Somebody changed this campaign since you opened this. Nothing was changed. Close it, look, and begin again.
+            Somebody changed this {noun} since you opened this. Nothing was changed. Close it, look, and begin again.
           </p>
         ) : (
           <ActProblem error={save.error} lost="No answer came. Close this and look at what comes next before you try again." />
@@ -477,7 +484,7 @@ function CampaignReport({ sending }: { sending: Sending }) {
               {data.days.length > 1 ? <Days data={data} /> : null}
             </div>
           </div>
-          <Detail kind="campaign" id={sending.id} range={data.range} test={data.testConnection} />
+          <Detail kind={nounOf(sending.id).one} id={sending.id} range={data.range} test={data.testConnection} />
         </>
       )}
     </section>
@@ -488,7 +495,7 @@ function FollowUps({ rows }: { rows: NonNullable<SendingReport['followUps']> }) 
   return (
     <Titled title="What follows it" explains="Written afterwards for those it left.">
       <Table>
-        <caption className="sr-only">Campaigns that follow it</caption>
+        <caption className="sr-only">What follows it</caption>
         <TableHeader>
           <TableRow>
             <TableHead>Name</TableHead>
@@ -526,11 +533,12 @@ function FollowUps({ rows }: { rows: NonNullable<SendingReport['followUps']> }) 
 }
 
 /** What was sent, which does not change any more. */
-function Words({ sending: { draft } }: { sending: Sending }) {
+function Words({ sending: { draft }, defaultLanguage }: { sending: Sending; defaultLanguage: string | undefined }) {
   const { database } = usePeople();
+  const main = defaultLanguage ?? database.defaultLanguage;
   const [open, setOpen] = useState(false);
   const languages = Object.keys(draft.content);
-  const [language, setLanguage] = useState(languages.includes(database.defaultLanguage) ? database.defaultLanguage : (languages[0] ?? database.defaultLanguage));
+  const [language, setLanguage] = useState(languages.includes(main) ? main : (languages[0] ?? main));
   const [version, setVersion] = useState<'a' | 'b'>('a');
   const preview = usePreviewOf(draft, version, language);
   return (

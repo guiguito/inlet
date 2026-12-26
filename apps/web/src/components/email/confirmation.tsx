@@ -5,7 +5,7 @@ import { SendIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import type { Content } from '@inlet/shared/email';
 import type { EmailList } from '@/lib/email';
-import { messagesApi, type Confirmation } from '@/lib/email-messages';
+import { messagesApi, type Confirmation, type ListMessage } from '@/lib/email-messages';
 import { formatDateTime } from '@/lib/format';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { Button } from '@/components/ui/button';
@@ -21,38 +21,47 @@ import { Failed, peopleKey, useAct, usePeople, usePlace, useRefresh, ViewHeader 
 import { SendTestDialog } from './send-test';
 import { ChecksCard } from './template';
 
-/** The message that asks people to confirm that they want to be on a list (EM-464, EM-454), in the editor of templates. */
-export default function ConfirmationPage({ list }: { list: EmailList }) {
+const WHICH = {
+  confirmation: { title: 'Confirmation message', the: 'the confirmation message', lost: 'With these mistakes, nobody could confirm.' },
+  welcome: { title: 'Welcome message', the: 'the welcome message', lost: 'With these mistakes, it could not be sent.' },
+} as const satisfies Record<ListMessage, object>;
+
+/** The message that asks people to confirm that they want to be on a list, or the one that welcomes them (EM-464, EM-465, EM-454), in the editor of templates. */
+export default function ConfirmationPage({ list, which }: { list: EmailList; which: ListMessage }) {
   const { database } = usePeople();
-  const message = useQuery({ queryKey: peopleKey(database.id, 'confirmation', list.id), queryFn: () => messagesApi.confirmation(database.id, list.id), gcTime: 0 });
+  const message = useQuery({ queryKey: peopleKey(database.id, which, list.id), queryFn: () => messagesApi.listMessage(database.id, list.id, which), gcTime: 0 });
   if (message.isLoading) return <Skeleton className="h-96" />;
   if (!message.data) {
     return (
       <div className="space-y-5">
-        <ViewHeader back={list.name} backTo={{ on: null }} title="Confirmation message" />
+        <ViewHeader back={list.name} backTo={{ on: null }} title={WHICH[which].title} />
         <Failed error={message.error} retry={message.refetch} />
       </div>
     );
   }
-  return <Editor list={list} first={message.data} />;
+  return <Editor list={list} which={which} first={message.data} />;
 }
 
 const LINK = /\{\{\s*confirm_url\s*\}\}/;
 
-function Editor({ list, first }: { list: EmailList; first: Confirmation }) {
+function Editor({ list, which, first }: { list: EmailList; which: ListMessage; first: Confirmation }) {
+  const asks = which === 'confirmation';
+  const { title, the, lost } = WHICH[which];
+  /** What the compiler and the checks take it for: a welcome is marketing, under its list. */
+  const kind = asks ? ('confirmation' as const) : ('marketing' as const);
   const { database, canEdit, isAdmin } = usePeople();
   const { to } = usePlace();
   const refresh = useRefresh();
   const queryClient = useQueryClient();
   const held = (answer: Confirmation) => {
-    queryClient.setQueryData(peopleKey(database.id, 'confirmation', list.id), answer);
+    queryClient.setQueryData(peopleKey(database.id, which, list.id), answer);
     return answer;
   };
   const draft = useDraft<Content, Confirmation>({
     first,
     valueOf: ({ content }) => content,
-    save: (content, revision) => messagesApi.saveConfirmation(database.id, list.id, { content, revision }).then(held),
-    read: () => messagesApi.confirmation(database.id, list.id),
+    save: (content, revision) => messagesApi.saveListMessage(database.id, list.id, which, { content, revision }).then(held),
+    read: () => messagesApi.listMessage(database.id, list.id, which),
   });
   const { value: content, saved } = draft;
   const [language, setLanguage] = useState(() => (Object.hasOwn(first.content, database.defaultLanguage) ? database.defaultLanguage : Object.keys(first.content)[0]!));
@@ -60,19 +69,19 @@ function Editor({ list, first }: { list: EmailList; first: Confirmation }) {
   const [side, setSide] = useState<'preview' | 'beside'>('preview');
   const [reader, setReader] = useState<Reader>({ kind: 'sample' });
   const [asking, setAsking] = useState<'publish' | 'test' | 'inlet' | null>(null);
-  const ask = useMemo(() => ({ content, kind: 'confirmation' as const, language, listId: list.id }), [content, language, list.id]);
+  const ask = useMemo(() => ({ content, kind, language, listId: list.id }), [content, kind, language, list.id]);
 
   const publish = useAct({
-    mutationFn: () => messagesApi.publishConfirmation(database.id, list.id, saved.revision),
+    mutationFn: () => messagesApi.publishListMessage(database.id, list.id, which, saved.revision),
     onSuccess: (answer) => {
       draft.adopt(held(answer), false);
       setAsking(null);
       void refresh();
-      toast.success(`Whoever joins ${list.name} receives this from now on.`);
+      toast.success(asks || list.welcomeOn ? `Whoever joins ${list.name} receives this from now on.` : 'Published. Nobody receives it until you switch it on, on the page of the list.');
     },
   });
   const back = useAct({
-    mutationFn: () => messagesApi.saveConfirmation(database.id, list.id, { content: null, revision: saved.revision }),
+    mutationFn: () => messagesApi.saveListMessage(database.id, list.id, which, { content: null, revision: saved.revision }),
     onSuccess: (answer) => {
       draft.adopt(held(answer), true);
       setLanguage(database.defaultLanguage);
@@ -80,7 +89,7 @@ function Editor({ list, first }: { list: EmailList; first: Confirmation }) {
     },
   });
   const unsaved = draft.state !== 'saved';
-  const nobody = Object.entries(content).filter(([, edition]) => !LINK.test(JSON.stringify(edition)));
+  const nobody = !asks ? [] : Object.entries(content).filter(([, edition]) => !LINK.test(JSON.stringify(edition)));
   const words = saved.publishedAt === null ? 'People receive Inlet’s own words. Yours have never been published.' : saved.hasUnpublishedChanges || unsaved ? `Published ${formatDateTime(saved.publishedAt)}, with changes since` : `Published ${formatDateTime(saved.publishedAt)}`;
   const theirDefault = content[database.defaultLanguage];
 
@@ -89,7 +98,7 @@ function Editor({ list, first }: { list: EmailList; first: Confirmation }) {
       <ViewHeader
         back={list.name}
         backTo={{ on: null }}
-        title="Confirmation message"
+        title={title}
         meta={
           <>
             <span>{!saved.ownWords && !unsaved ? 'Inlet’s own words, in 18 languages. Change one, and they are yours.' : words}</span>
@@ -116,7 +125,13 @@ function Editor({ list, first }: { list: EmailList; first: Confirmation }) {
         }
       />
       {draft.theirs ? <Conflict what="this message" changes={() => differences({ content: draft.theirs!.content }, { content })} onTheirs={() => draft.adopt(draft.theirs!, true)} onOurs={draft.replaceTheirs} /> : null}
-      {list.doubleOptIn ? null : (
+      {asks ? null : (
+        <Note tone="plain">
+          <p className="font-medium">{list.welcomeOn ? 'It is on.' : 'It is off: nobody receives it.'}</p>
+          <p>It is sent once, when somebody becomes a subscriber by themselves: once confirmed, where the list asks for that. An import, a batch or a bulk action sends none unless a person asks for it. {list.welcomeOn ? 'You switch it off' : 'You switch it on'} on the page of the list.</p>
+        </Note>
+      )}
+      {list.doubleOptIn || !asks ? null : (
         <Note tone="plain">
           <p>
             {list.name} does not ask for a confirmation: people are subscribed at once. This message goes only to somebody who had left and is asked to come back, or to those you ask in a bulk action.
@@ -143,7 +158,7 @@ function Editor({ list, first }: { list: EmailList; first: Confirmation }) {
           language={Object.hasOwn(content, language) ? language : database.defaultLanguage}
           onLanguage={setLanguage}
           defaultLanguage={database.defaultLanguage}
-          kind="confirmation"
+          kind={kind}
           values={[]}
           checks={saved.checks}
           disabled={!canEdit}
@@ -163,7 +178,7 @@ function Editor({ list, first }: { list: EmailList; first: Confirmation }) {
               )}
             </CardContent>
           </Card>
-          <ChecksCard checks={saved.checks} stale={unsaved} content={content} kind="confirmation" onGo={(place) => (setLanguage(place.language), setTarget({ ...place }))} />
+          <ChecksCard checks={saved.checks} stale={unsaved} content={content} kind={kind} onGo={(place) => (setLanguage(place.language), setTarget({ ...place }))} />
           {canEdit && !database.keySending ? (
             <p className="text-[13px] text-muted-foreground">
               A key or an agent can write this draft, and only a person can publish it while{' '}
@@ -178,11 +193,11 @@ function Editor({ list, first }: { list: EmailList; first: Confirmation }) {
       <Dialog open={asking === 'publish'} onOpenChange={(open) => !open && setAsking(null)}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{saved.sendable ? 'Publish the confirmation message?' : 'It cannot be published yet'}</DialogTitle>
+            <DialogTitle>{saved.sendable ? `Publish ${the}?` : 'It cannot be published yet'}</DialogTitle>
             <DialogDescription>
               {saved.sendable
-                ? `From now on, whoever joins ${list.name} receives ${saved.ownWords ? 'your words' : 'Inlet’s own words'}, with the brand and the sender of the list as they are now. Messages already sent keep theirs, and their links go on working.`
-                : 'With these mistakes, nobody could confirm. Your draft is kept, and people go on receiving what is published.'}
+                ? `${asks || list.welcomeOn ? 'From now on' : 'Once it is switched on'}, whoever joins ${list.name} receives ${saved.ownWords ? 'your words' : 'Inlet’s own words'}, with the brand and the sender of the list as they are now. Messages already sent keep theirs${asks ? ', and their links go on working' : ''}.`
+                : `${lost} Your draft is kept, and people go on receiving what is published.`}
             </DialogDescription>
           </DialogHeader>
           {saved.sendable ? null : <CheckList checks={saved.checks.filter(({ status }) => status === 'failure')} />}
@@ -211,7 +226,7 @@ function Editor({ list, first }: { list: EmailList; first: Confirmation }) {
       >
         <ActProblem error={back.error} />
       </ConfirmDialog>
-      {asking === 'test' ? <SendTestDialog content={content} kind="confirmation" language={language} reader={reader} values={{}} onClose={() => setAsking(null)} /> : null}
+      {asking === 'test' ? <SendTestDialog content={content} kind={kind} language={language} reader={reader} values={{}} onClose={() => setAsking(null)} /> : null}
       <AskDraft draft={draft} when={canEdit && unsaved} />
     </div>
   );

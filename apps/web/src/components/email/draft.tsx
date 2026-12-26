@@ -130,6 +130,22 @@ export function useDraft<Value, Saved extends { revision: number }>({ first, val
     };
   }, [again, flush]);
 
+  /** Another act on the same row, which moves its revision: after what is typed is saved, and before what is typed meanwhile is. Null when that could not be saved; what the act refuses is thrown. */
+  const through = useCallback(async (act: (revision: number) => Promise<Saved>): Promise<Saved | null> => {
+    if (!(await flush())) return null;
+    const held = now.current.value;
+    const acting = act(now.current.revision);
+    running.current = acting.then(() => true, () => false);
+    try {
+      const answer = await acting;
+      taken(answer, held);
+      return answer;
+    } finally {
+      running.current = null;
+      if (now.current.value !== held) void flush();
+    }
+  }, [flush]);
+
   /** What the server holds, in place of what is on screen: theirs, or what a publication or a restoration answered. */
   const adopt = useCallback((answer: Saved, inPlace: boolean) => {
     const held = inPlace ? calls.current.valueOf(answer) : now.current.value;
@@ -156,7 +172,7 @@ export function useDraft<Value, Saved extends { revision: number }>({ first, val
     if (!hold && first.revision > now.current.revision && now.current.value === now.current.saved && !running.current) adopt(first, true);
   }, [first, adopt, hold]);
 
-  return { generation, value, saved, state, error, theirs, change, flush, adopt, replaceTheirs };
+  return { generation, value, saved, state, error, theirs, change, flush, through, adopt, replaceTheirs };
 }
 
 const LEAVING = 'What you typed last is still on its way. This page closes by itself once it is saved.';
@@ -249,7 +265,7 @@ export function differences(before: { content: Content; [more: string]: unknown 
   return [...new Set([...from.keys(), ...to.keys()])].map((path) => ({ path, before: from.get(path) ?? null, after: to.get(path) ?? null })).filter((one) => one.before !== one.after);
 }
 
-const PART_WORDS: Record<string, string> = { format: 'Format', subject: 'Subject', preheader: 'Preheader', body: 'Body', plainText: 'Plain text', values: 'Expected values', tracking: 'What is counted', name: 'Name', stream: 'Kind of message', listId: 'List', senderId: 'Sender', senderName: 'Name shown', brandId: 'Brand', audience: 'Who receives it', plan: 'Waves', test: 'Test of two versions', goal: 'Goal', holdoutPercent: 'Held out, in %', links: 'Parameters of links', guard: 'Limits of the guard', skipFirstTenth: 'Without a first tenth', capExempt: 'Whatever the frequency cap' };
+const PART_WORDS: Record<string, string> = { format: 'Format', subject: 'Subject', preheader: 'Preheader', body: 'Body', plainText: 'Plain text', values: 'Expected values', tracking: 'What is counted', name: 'Name', title: 'Title', stream: 'Kind of message', listId: 'List', senderId: 'Sender', senderName: 'Name shown', brandId: 'Brand', audience: 'Who receives it', plan: 'Waves', test: 'Test of two versions', goal: 'Goal', holdoutPercent: 'Held out, in %', links: 'Parameters of links', guard: 'Limits of the guard', skipFirstTenth: 'Without a first tenth', capExempt: 'Whatever the frequency cap' };
 function nameOf(path: string): string {
   const cut = path.lastIndexOf('.');
   const part = PART_WORDS[path.slice(cut + 1)] ?? path;
