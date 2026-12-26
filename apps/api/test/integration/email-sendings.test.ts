@@ -246,7 +246,7 @@ describe('sendings', () => {
       await h.ctx.db.execute(sql`update email_domains set state = 'verified'`);
       expect((await schedule(id, inHours(2, at.getTime()), 1)).json()).toMatchObject({ state: 'scheduled', changes: { id: copy.id, name: 'Offline mode (changes)' } });
       // A draft again, it is a version of nothing.
-      expect(await c.ok('POST', `/sendings/${id}/unschedule`, {})).toMatchObject({ state: 'draft', changes: null });
+      expect(await c.ok('DELETE', `/sendings/${id}/schedule`)).toMatchObject({ state: 'draft', changes: null });
     });
 
     it('an audience that is empty at its time holds it, and a week later it is a draft again', async () => {

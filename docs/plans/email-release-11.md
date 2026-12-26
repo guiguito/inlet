@@ -675,6 +675,7 @@ Each task appends what the next ones build on.
 - **`useUnfinished(report, field, why)`**: what is typed and cannot be saved yet. The editor stops its acts and asks before leaving while there is any. Use it for whatever would widen an audience if it were left out.
 - **`useDraft` takes `hold`**: while something typed is not kept, no newer row replaces the page. **`SaveStateLine` takes `ended`**: it can never be saved here again, why, and what to do instead of "Try again". An issue that begins to leave needs both.
 - **`changes`** of a sending is the draft that holds what was written beside the version that left; `ControlRoom` links to it with `SendingLink`.
+- **`waits`** of a sending is what its released messages wait for. `for` is `quota` alone so far: **Task 19** may add the quiet hours there and in `Waits` (`web/campaign.tsx`).
 - **`PlanField` takes `underWay`** for a sending that has begun: "At once" becomes "Everyone left in one wave", with its time.
 - **An editor goes on with `useDraft`**, and gives it the row of `useSending` as `first`; a save puts its answer in the cache under `sendingKey`.
 - **The panels**: `studio.tsx` opens `cmp_…` and `new-campaign`; `iss_…`, `nwl_…` and `panel=newsletters` are Task 18's, with a line in `pages/email-database.tsx` and in `messages.tsx`. `key_sending_disabled` and Slack lead there already. The media page and the Overview link to a campaign, and not to an issue.
