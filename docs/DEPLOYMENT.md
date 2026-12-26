@@ -1031,11 +1031,9 @@ Replies that were on their way leave now, late, and snoozes end. So does the wai
 
 #### If you run the first part of support already
 
-This is for you only if you installed Inlet between December 25, 2026 and the version that shows crashes beside a conversation. That version adds one migration, `0002`, and keeps every conversation. It took about ten seconds with 200,000 conversations, on a busy laptop. While it runs, nobody can use support, and for the same moment nobody can
-sign up or change their name. It gives up and tries again as [Upgrading](#upgrading) says.
+Only if you installed Inlet between December 25, 2026 and the version that shows crashes beside a conversation. The upgrade keeps everything. It holds the tables of support while it runs: about ten seconds with 200,000 conversations, on a busy laptop.
 
-You can go back to the first part, on the upgraded database. It reads and answers every conversation, and it does not know that some of them wait for a crash: those your team has replied to stand in **Waiting**, the others in **To answer**, and none comes back
-when its crash is resolved. **When the new version is back, a conversation whose person wrote meanwhile is hidden in Snoozed, unanswered, until its crash is resolved.** So run this in PostgreSQL as soon as the new version has started:
+You can go back to that first part. It does not know that a conversation waits for a crash, and shows it in **Waiting** or **To answer**. **Once the new version is back, a conversation whose person wrote meanwhile is hidden in Snoozed, unanswered.** So run this in PostgreSQL as soon as it has started:
 
 ```sql
 begin;
@@ -1055,8 +1053,6 @@ where c.id = l.conversation_id and c.merged_into is not null
   and not exists (select 1 from support_crash_links o where o.conversation_id = c.merged_into and o.crash_group_id = l.crash_group_id);
 commit;
 ```
-
-What nobody touched meanwhile waits on, and a crash that was resolved, deleted or came back meanwhile is told to its conversations within seconds. An erasure done meanwhile takes the links along, but its preview does not name the conversations that lose what stands beside them.
 
 ### To the release with Email
 

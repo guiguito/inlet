@@ -48,6 +48,7 @@ What is known to be missing or weak, and is not planned in a release yet. Whoeve
 | A cold disk was not measured | For an ID that 10,000 conversations carry, the lookup reads up to 10,000 pages, one by one. Past a second it says that it is not known |
 | Without statistics, the preview of an erasure is slow | As after a restore, until PostgreSQL has analyzed the tables. Run `analyze` |
 | A long read of the context by an agent may show an item twice | `from` is a place in a list that is read again |
+| A conversation that comes back is easy to miss | In To answer it stands by how long its person has waited, and one that was replied to waits for nothing, so nothing puts it first |
 | A regression may go untold | When a reply taken back in the same ten seconds restores the wait that the crash had ended |
 | An MCP tool drops an argument it does not know | At the top level, for every tool of the server, without a word. Inside an object, those of support refuse it |
 
