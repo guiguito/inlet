@@ -5,11 +5,14 @@ import type { AppContext } from '../../context.js';
 import { analyticsDatabases, configDatabases, crashReports, submissions, supportConversations, supportCrashLinks, supportParticipants, type AnalyticsDatabaseRow, type SupportConversationRow, type SupportDatabaseRow, type SupportParticipantRow } from '../../db/schema.js';
 import { ApiError, apiError } from '../../lib/errors.js';
 import { listAccessibleAnalyticsDatabaseIds, listAccessibleConfigDatabaseIds, type Principal } from '../access.js';
-import { knownProfile, olderEvents, type KnownEvent, type KnownProfile, type ProfileSubject } from '../analytics-profiles.js';
+import { eventNames, knownProfile, olderEvents, type KnownEvent, type KnownProfile, type ProfileSubject } from '../analytics-profiles.js';
 import { BESIDE_SLOTS_MS, besideTheSlots } from '../analytics-query.js';
+import { versionApart } from '../config-delivery.js';
 import { previewActive, type PreviewedParameter } from '../config-preview.js';
 import { emailOfPerson } from '../email/contacts-read.js';
 import { idsCarried, linkedCrashGroups, linkedSubmissions, readableDatabases, type IdentitySet, type LinkKind } from '../identity-links.js';
+import { placesFor, withinLimit, type Places } from './beside.js';
+import { linksOf } from './links.js';
 import { findConversation } from './replies.js';
 
 /**
@@ -30,7 +33,40 @@ export type FoundBy = { kind: 'user' | 'installation' | 'session' | 'address' | 
 type Part<Name extends string, Item> = { part: Name; claimed: FoundBy['kind'][]; items: Item[] };
 
 /** What a request adds: a country for the config preview, and the signal that its reader has gone. */
-export type Asked = { country?: string | undefined; gone: AbortSignal };
+export type Asked = { country?: string | undefined; gone?: AbortSignal };
+
+/**
+ * For a part as a whole. Several seconds, since a slow answer is one: 300,000 reports of one installation take half of one. A
+ * query under way when it is over has as long again, and then PostgreSQL ends it.
+ */
+const PART_MS = 5_000;
+/**
+ * One place for each part, for the whole server: what one part waits for never holds another, as the email while crash reports
+ * hang. Of the four that read crash reports, to show them or to know what to warn of, each holds its own at most.
+ */
+const PLACES = { links: placesFor(1), conversations: placesFor(1), crashes: placesFor(1), submissions: placesFor(1), usage: placesFor(1), email: placesFor(1), config: placesFor(1) };
+type Read = <T>(work: (ctx: AppContext) => Promise<T>) => Promise<T>;
+
+/**
+ * A part, or `support_busy`. All it asks of PostgreSQL goes through `read`: in a place, in one transaction with a limit, one query
+ * after the other. The context it is given has no other way to the database, and asks nothing more once the time is over or the
+ * reader has left. What waits for something else, as the event store, does so outside.
+ */
+const inParts = <T>(ctx: AppContext, places: Places, gone: AbortSignal | undefined, work: (read: Read) => Promise<T>): Promise<T> =>
+  withinLimit(ctx, { ms: PART_MS, gone, late: 'This part of the context could not be read in time. What it holds is not known: try again in a moment.' }, (among) => {
+    const inPlace = among(places);
+    return work((queries) =>
+      inPlace((tx, goOn) =>
+        queries({
+          ...ctx,
+          get db() {
+            goOn();
+            return tx;
+          },
+        }),
+      ),
+    );
+  });
 
 const SHOWN = 20;
 const c = supportConversations;
@@ -71,15 +107,13 @@ async function ofSomebodyElse(ctx: AppContext, readable: Awaited<ReturnType<type
   const email = emailCertainty === 'claimed' ? null : requester.email;
   const ids = { ...idsOf(requester), userIds: [] };
   const carries = or(...(installationId === null ? [] : [eq(p.installationId, installationId)]), ...(sessionIds.length === 0 ? [] : [arrayOverlaps(p.sessionIds, sessionIds)]));
-  const [crashes, sent, talks] = await Promise.all([
-    idsCarried(ctx, crashReports, readable.crash, ids, { userId }),
-    idsCarried(ctx, submissions, readable.feedback, ids, { userId }),
-    ctx.db
-      .selectDistinct({ installationId: p.installationId, sessionIds: p.sessionIds })
-      .from(p)
-      // The address is asked where no user ID is proven: one person may have changed theirs.
-      .where(and(eq(p.supportDatabaseId, requester.supportDatabaseId), ne(p.conversationId, requester.conversationId), carries, sql`case when ${p.userId} is not null and ${p.userIdVerified} then ${p.userId} is distinct from ${userId} when ${p.emailCertainty} <> 'claimed' then lower(${p.email}) is distinct from lower(${email}) else false end`)),
-  ]);
+  const crashes = await idsCarried(ctx, crashReports, readable.crash, ids, { userId });
+  const sent = await idsCarried(ctx, submissions, readable.feedback, ids, { userId });
+  const talks = await ctx.db
+    .selectDistinct({ installationId: p.installationId, sessionIds: p.sessionIds })
+    .from(p)
+    // The address is asked where no user ID is proven: one person may have changed theirs.
+    .where(and(eq(p.supportDatabaseId, requester.supportDatabaseId), ne(p.conversationId, requester.conversationId), carries, sql`case when ${p.userId} is not null and ${p.userIdVerified} then ${p.userId} is distinct from ${userId} when ${p.emailCertainty} <> 'claimed' then lower(${p.email}) is distinct from lower(${email}) else false end`));
   const known = new Set([...crashes.installationIds, ...crashes.sessionIds, ...sent.installationIds, ...sent.sessionIds, ...talks.flatMap((talk) => [talk.installationId, ...talk.sessionIds])]);
   return { installationIds: ids.installationIds.filter((id) => known.has(id)), sessionIds: sessionIds.filter((id) => known.has(id)) };
 }
@@ -98,27 +132,35 @@ async function claimedIn(ctx: AppContext, table: typeof crashReports | typeof su
 const proven = <T extends { by: LinkKind[] }>({ userIdVerified }: SupportParticipantRow, items: T[]) =>
   items.map((item) => ({ ...item, by: item.by.map((kind): FoundBy => ({ kind, proof: kind === 'user' && userIdVerified ? 'verified' : 'claimed' })) }));
 
-/** SU-101. */
-export async function crashesPart(ctx: AppContext, principal: Principal, database: SupportDatabaseRow, conversationId: string) {
-  const requester = await requesterOf(ctx, database.id, conversationId);
-  const readable = await readableDatabases(ctx, principal, database.projectId);
-  const l = supportCrashLinks;
-  const [{ items }, claimed, links] = await Promise.all([
-    linkedCrashGroups(ctx, readable.crash, idsOf(requester), SHOWN),
-    claimedIn(ctx, crashReports, readable, requester),
-    ctx.db.select({ groupId: l.crashGroupId }).from(l).where(eq(l.conversationId, requester.conversationId)),
-  ]);
-  const linked = new Set(links.map(({ groupId }) => groupId));
-  return { part: 'crashes' as const, claimed, items: proven(requester, items).map((item) => ({ ...item, linked: linked.has(item.groupId) })) };
-}
+/** SU-072: the crash groups it is linked to, which the panel asks for with its parts. */
+export const linksPart = (ctx: AppContext, principal: Principal, database: SupportDatabaseRow, conversationId: string, { gone }: Asked = {}) =>
+  inParts(ctx, PLACES.links, gone, (read) => read(async (within) => linksOf(within, principal, await findConversation(within.db, database.id, conversationId))));
 
 /** SU-101. */
-export async function submissionsPart(ctx: AppContext, principal: Principal, database: SupportDatabaseRow, conversationId: string) {
-  const requester = await requesterOf(ctx, database.id, conversationId);
-  const readable = await readableDatabases(ctx, principal, database.projectId);
-  const [{ items }, claimed] = await Promise.all([linkedSubmissions(ctx, readable.feedback, idsOf(requester), SHOWN), claimedIn(ctx, submissions, readable, requester)]);
-  return { part: 'submissions' as const, claimed, items: proven(requester, items) };
-}
+export const crashesPart = (all: AppContext, principal: Principal, database: SupportDatabaseRow, conversationId: string, { gone }: Asked = {}) =>
+  inParts(all, PLACES.crashes, gone, (read) =>
+    read(async (ctx) => {
+      const requester = await requesterOf(ctx, database.id, conversationId);
+      const readable = await readableDatabases(ctx, principal, database.projectId);
+      const l = supportCrashLinks;
+      const { items } = await linkedCrashGroups(ctx, readable.crash, idsOf(requester), SHOWN);
+      const claimed = await claimedIn(ctx, crashReports, readable, requester);
+      const links = await ctx.db.select({ groupId: l.crashGroupId }).from(l).where(eq(l.conversationId, requester.conversationId));
+      const linked = new Set(links.map(({ groupId }) => groupId));
+      return { part: 'crashes' as const, claimed, items: proven(requester, items).map((item) => ({ ...item, linked: linked.has(item.groupId) })) };
+    }),
+  );
+
+/** SU-101. */
+export const submissionsPart = (all: AppContext, principal: Principal, database: SupportDatabaseRow, conversationId: string, { gone }: Asked = {}) =>
+  inParts(all, PLACES.submissions, gone, (read) =>
+    read(async (ctx) => {
+      const requester = await requesterOf(ctx, database.id, conversationId);
+      const readable = await readableDatabases(ctx, principal, database.projectId);
+      const { items } = await linkedSubmissions(ctx, readable.feedback, idsOf(requester), SHOWN);
+      return { part: 'submissions' as const, claimed: await claimedIn(ctx, submissions, readable, requester), items: proven(requester, items) };
+    }),
+  );
 
 type OtherConversation = Pick<SupportConversationRow, 'id' | 'number' | 'subject' | 'state' | 'lastEntryAt'> & { foundBy: FoundBy[] };
 
@@ -127,7 +169,10 @@ type OtherConversation = Pick<SupportConversationRow, 'id' | 'number' | 'subject
  * shown as its owner, or its owner as them. By their device, which its secret proves. By an address whatever its certainty:
  * as sure as the less sure of the two.
  */
-export async function conversationsPart(ctx: AppContext, _principal: Principal, database: SupportDatabaseRow, conversationId: string): Promise<Part<'conversations', OtherConversation>> {
+export const conversationsPart = (ctx: AppContext, _principal: Principal, database: SupportDatabaseRow, conversationId: string, { gone }: Asked = {}) =>
+  inParts(ctx, PLACES.conversations, gone, (read) => read((within) => othersOf(within, database, conversationId)));
+
+async function othersOf(ctx: AppContext, database: SupportDatabaseRow, conversationId: string): Promise<Part<'conversations', OtherConversation>> {
   const { conversationId: own, userId, userIdVerified, deviceId, email, emailCertainty } = await requesterOf(ctx, database.id, conversationId);
   const user = userId !== null && userIdVerified ? sql`(${p.userId} = ${userId} and ${p.userIdVerified})` : null;
   const device = deviceId === null ? null : eq(p.deviceId, deviceId);
@@ -160,7 +205,7 @@ export async function conversationsPart(ctx: AppContext, _principal: Principal, 
 // --- Usage, from the event store ------------------------------------------------------------------
 
 /** `partial`: the profile and the events of the week they were last here, and no answer about the older ones. */
-type Usage = { id: string; name: string; answer: 'ok' | 'partial' | 'unavailable'; profile: KnownProfile | null; events: KnownEvent[]; by: LinkKind[] };
+type Usage = { database: AnalyticsDatabaseRow; answer: 'ok' | 'partial' | 'unavailable'; profile: KnownProfile | null; events: KnownEvent[]; by: LinkKind[] };
 
 /** The event store is down, slow or busy. Anything else is a defect, and is not told as an outage. */
 const NO_ANSWER: ReadonlySet<string> = new Set(['analytics_unavailable', 'analytics_busy', 'query_limit_exceeded']);
@@ -170,10 +215,11 @@ const NO_ANSWER: ReadonlySet<string> = new Set(['analytics_unavailable', 'analyt
  * When that is over, or the reader has gone, the connection is closed, on which ClickHouse cancels the statement. What it had
  * answered by then is kept.
  */
-async function usageIn(ctx: AppContext, principal: Principal, database: AnalyticsDatabaseRow, subjects: ProfileSubject[], before: Date, gone: AbortSignal): Promise<Usage> {
-  const signal = AbortSignal.any([AbortSignal.timeout(BESIDE_SLOTS_MS), gone]);
+async function usageIn(ctx: AppContext, principal: Principal, database: AnalyticsDatabaseRow, subjects: ProfileSubject[], before: Date, gone: AbortSignal | undefined): Promise<Usage> {
+  const second = AbortSignal.timeout(BESIDE_SLOTS_MS);
+  const signal = gone ? AbortSignal.any([second, gone]) : second;
   const run = besideTheSlots(database.id);
-  const usage: Usage = { id: database.id, name: database.name, answer: 'unavailable', profile: null, events: [], by: [] };
+  const usage: Usage = { database, answer: 'unavailable', profile: null, events: [], by: [] };
   try {
     const known = await knownProfile(ctx, database, principal, subjects, before, SHOWN, signal, run);
     if (known) {
@@ -196,34 +242,52 @@ async function usageIn(ctx: AppContext, principal: Principal, database: Analytic
  * It warns of an installation as the other parts do, and also when the profile it leads to has a user ID that is not proven here
  * (ruling B-R7): that is on the screen already. The other parts do not ask the event store, which may not answer.
  */
-export async function usagePart(ctx: AppContext, principal: Principal, database: SupportDatabaseRow, conversationId: string, { gone }: Asked) {
-  const requester = await requesterOf(ctx, database.id, conversationId);
-  const { userId, userIdVerified } = requester;
-  const installationId = normalizeUuid(requester.installationId ?? '');
-  const user = userId === null ? [] : [{ userId }];
-  const installation = installationId === null ? [] : [{ installationId }];
-  const subjects = userIdVerified ? [...user, ...installation] : [...installation, ...user];
-  const [ids, { lastPersonAt }] = await Promise.all([listAccessibleAnalyticsDatabaseIds(ctx.db, principal), carriedBy(ctx, requester)]);
-  const databases = await ctx.db
-    .select()
-    .from(analyticsDatabases)
-    .where(and(eq(analyticsDatabases.projectId, database.projectId), inArray(analyticsDatabases.id, ids)))
-    .orderBy(asc(analyticsDatabases.name), asc(analyticsDatabases.id));
-  const [found, others] = await Promise.all([Promise.all(databases.map((one) => usageIn(ctx, principal, one, subjects, lastPersonAt ?? new Date(), gone))), somebodyElses(ctx, principal, database, requester)]);
-  const by = (kind: LinkKind) => found.filter((one) => one.by.includes(kind));
-  const proved = userIdVerified ? userId : null;
-  const another = by('installation').some(({ profile }) => profile!.userId !== null && profile!.userId !== proved);
-  return {
-    part: 'usage' as const,
-    claimed: [...(by('user').length > 0 && !userIdVerified ? (['user'] as const) : []), ...(another || (by('installation').length > 0 && others.installationIds.length > 0) ? (['installation'] as const) : [])],
-    databases: proven(requester, found),
-  };
-}
+export const usagePart = (all: AppContext, principal: Principal, database: SupportDatabaseRow, conversationId: string, { gone }: Asked = {}) =>
+  inParts(all, PLACES.usage, gone, async (read) => {
+    const { requester, databases, before, others } = await read(async (ctx) => {
+      const requester = await requesterOf(ctx, database.id, conversationId);
+      const { lastPersonAt } = await carriedBy(ctx, requester);
+      const databases = await ctx.db
+        .select()
+        .from(analyticsDatabases)
+        .where(and(eq(analyticsDatabases.projectId, database.projectId), inArray(analyticsDatabases.id, await listAccessibleAnalyticsDatabaseIds(ctx.db, principal))))
+        .orderBy(asc(analyticsDatabases.name), asc(analyticsDatabases.id));
+      return { requester, databases, before: lastPersonAt ?? new Date(), others: databases.length === 0 ? null : await somebodyElses(ctx, principal, database, requester) };
+    });
+    const { userId, userIdVerified } = requester;
+    const installationId = normalizeUuid(requester.installationId ?? '');
+    const user = userId === null ? [] : [{ userId }];
+    const installation = installationId === null ? [] : [{ installationId }];
+    const subjects = userIdVerified ? [...user, ...installation] : [...installation, ...user];
+    // Without a connection of PostgreSQL, but for what is left out of every read of a database, which the server asks once.
+    const found = await Promise.all(databases.map((one) => usageIn(all, principal, one, subjects, before, gone)));
+    const shown = !found.some(({ events }) => events.length > 0)
+      ? found.map((one) => ({ ...one, events: [] }))
+      : await read(async (ctx) => {
+          const named = [];
+          for (const one of found) {
+            const names = await eventNames(ctx, one.database, one.events.map(({ nameId }) => nameId));
+            named.push({ ...one, events: one.events.map(({ nameId, at }) => ({ name: names.get(nameId) ?? '', at })) });
+          }
+          return named;
+        });
+    const by = (kind: LinkKind) => found.filter((one) => one.by.includes(kind));
+    const proved = userIdVerified ? userId : null;
+    const another = by('installation').some(({ profile }) => profile!.userId !== null && profile!.userId !== proved);
+    return {
+      part: 'usage' as const,
+      claimed: [...(by('user').length > 0 && !userIdVerified ? (['user'] as const) : []), ...(another || (by('installation').length > 0 && others!.installationIds.length > 0) ? (['installation'] as const) : [])],
+      databases: proven(requester, shown.map(({ database: { id, name }, ...one }) => ({ id, name, ...one }))),
+    };
+  });
 
 // --- Email ----------------------------------------------------------------------------------------
 
 /** SU-101. As in `conversationsPart`, an address they typed is warned of when nothing surer found the same. */
-export async function emailPart(ctx: AppContext, principal: Principal, database: SupportDatabaseRow, conversationId: string) {
+export const emailPart = (ctx: AppContext, principal: Principal, database: SupportDatabaseRow, conversationId: string, { gone }: Asked = {}) =>
+  inParts(ctx, PLACES.email, gone, (read) => read((within) => emailOf(within, principal, database, conversationId)));
+
+async function emailOf(ctx: AppContext, principal: Principal, database: SupportDatabaseRow, conversationId: string) {
   const { userId, userIdVerified, email, emailCertainty } = await requesterOf(ctx, database.id, conversationId);
   const found = await emailOfPerson(ctx, principal, database.projectId, { userId, address: email === null ? null : normalizeAddress(email) }, userIdVerified ? ['user', 'address'] : ['address', 'user']);
   const databases = found.map((one) => ({
@@ -244,27 +308,38 @@ type Received = { id: string; name: string; version: number; parameters: Omit<Pr
  * context was written by a client: only the fields named here are taken, and `previewActive` reads them as a fetch would. A country
  * is the reader's or none. Of the IDs that are not surely theirs, the head names those without which the answer is another.
  */
-export async function configPart(ctx: AppContext, principal: Principal, database: SupportDatabaseRow, conversationId: string, { country }: Asked) {
-  const requester = await requesterOf(ctx, database.id, conversationId);
-  const [ids, { latestContext, firstContext, attributes }, others] = await Promise.all([listAccessibleConfigDatabaseIds(ctx.db, principal), carriedBy(ctx, requester), somebodyElses(ctx, principal, database, requester)]);
-  const databases = await ctx.db
-    .select()
-    .from(configDatabases)
-    .where(and(eq(configDatabases.projectId, database.projectId), inArray(configDatabases.id, ids), isNotNull(configDatabases.activeVersionNumber)))
-    .orderBy(asc(configDatabases.name), asc(configDatabases.id));
-  const { platform, os, app, locale, sdk } = latestContext ?? firstContext ?? {};
-  const { userId, installationId } = requester;
-  const received = (without: { userId?: undefined; installationId?: undefined } = {}) =>
-    Promise.all(
-      databases.map(async (one): Promise<Received> => {
-        const { version, parameters } = await previewActive(ctx, one, { platform, os, app, locale, sdk, attributes, userId, installationId, country, ...without });
-        return { id: one.id, name: one.name, version: version!, parameters: parameters.flatMap(({ differs, ...parameter }) => (differs ? [parameter] : [])) };
-      }),
-    );
-  const computedAt = new Date();
-  const answer = await received();
-  const decides = async (without: Parameters<typeof received>[0]) => JSON.stringify(await received(without)) !== JSON.stringify(answer);
-  const byUser = userId !== null && !requester.userIdVerified && (await decides({ userId: undefined }));
-  const byInstallation = others.installationIds.length > 0 && (await decides({ installationId: undefined }));
-  return { part: 'config' as const, claimed: [...(byUser ? (['user'] as const) : []), ...(byInstallation ? (['installation'] as const) : [])], country: country ?? null, computedAt, databases: answer };
-}
+export const configPart = (all: AppContext, principal: Principal, database: SupportDatabaseRow, conversationId: string, { country, gone }: Asked = {}) =>
+  inParts(all, PLACES.config, gone, async (read) => {
+    const { requester, carried, databases, others } = await read(async (ctx) => {
+      const requester = await requesterOf(ctx, database.id, conversationId);
+      const carried = await carriedBy(ctx, requester);
+      const rows = await ctx.db
+        .select()
+        .from(configDatabases)
+        .where(and(eq(configDatabases.projectId, database.projectId), inArray(configDatabases.id, await listAccessibleConfigDatabaseIds(ctx.db, principal)), isNotNull(configDatabases.activeVersionNumber)))
+        .orderBy(asc(configDatabases.name), asc(configDatabases.id));
+      const databases = [];
+      for (const row of rows) {
+        const version = await versionApart(ctx.db, row.id, row.activeVersionNumber!);
+        // Deleted between the two.
+        if (version) databases.push({ row, version });
+      }
+      return { requester, carried, databases, others: databases.length === 0 ? null : await somebodyElses(ctx, principal, database, requester) };
+    });
+    const { platform, os, app, locale, sdk } = carried.latestContext ?? carried.firstContext ?? {};
+    const { attributes } = carried;
+    const { userId, installationId } = requester;
+    const received = (without: { userId?: undefined; installationId?: undefined } = {}) =>
+      Promise.all(
+        databases.map(async ({ row, version: held }): Promise<Received> => {
+          const { version, parameters } = await previewActive(all, row, { platform, os, app, locale, sdk, attributes, userId, installationId, country, ...without }, held);
+          return { id: row.id, name: row.name, version: version!, parameters: parameters.flatMap(({ differs, ...parameter }) => (differs ? [parameter] : [])) };
+        }),
+      );
+    const computedAt = new Date();
+    const answer = await received();
+    const decides = async (without: Parameters<typeof received>[0]) => JSON.stringify(await received(without)) !== JSON.stringify(answer);
+    const byUser = userId !== null && !requester.userIdVerified && (await decides({ userId: undefined }));
+    const byInstallation = others !== null && others.installationIds.length > 0 && (await decides({ installationId: undefined }));
+    return { part: 'config' as const, claimed: [...(byUser ? (['user'] as const) : []), ...(byInstallation ? (['installation'] as const) : [])], country: country ?? null, computedAt, databases: answer };
+  });

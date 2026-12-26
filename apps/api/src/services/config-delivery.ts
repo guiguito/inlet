@@ -208,6 +208,18 @@ export function compiledVersion(ctx: AppContext, databaseId: string, version: nu
   return loading;
 }
 
+/**
+ * A version for a reader with a limit of their own (Customer Support SU-102): the one held here, or else its template read by their
+ * `db` and kept by nobody. A fetch would otherwise wait for that read, and fail with it.
+ */
+export async function versionApart(db: Db, databaseId: string, version: number): Promise<CompiledVersion | null> {
+  // One that is still being read is not waited for.
+  const held = await Promise.race([compiled.get(`${databaseId}\u0000${version}`), undefined]);
+  if (held) return held;
+  const [row] = await db.select({ template: configVersions.template }).from(configVersions).where(and(eq(configVersions.configDatabaseId, databaseId), eq(configVersions.number, version))).limit(1);
+  return row ? compileVersion(row.template, version) : null;
+}
+
 export function compileVersion(template: ConfigTemplate, version: number): CompiledVersion {
   return {
     config: compileTemplate(template),

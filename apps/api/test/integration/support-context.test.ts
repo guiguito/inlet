@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { createServer, type Socket } from 'node:net';
 import { and, eq, sql } from 'drizzle-orm';
+import type { PoolClient } from 'pg';
 import { pino } from 'pino';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { EventStore } from '../../src/db/clickhouse.js';
@@ -811,6 +812,85 @@ describe('the context of a conversation', () => {
     expect(await seen(ben)).toEqual(await seen(ana));
   });
 
+  // A VACUUM FULL, a migration that waits for its lock, a stalled disk.
+  describe('while a table hangs', () => {
+    const PARTS = ['links', 'conversations', 'crashes', 'submissions', 'usage', 'email', 'config'];
+    const read = (id: string, name: string) => ana.call('GET', `/conversations/${id}/${name === 'links' ? name : `context/${name}`}`);
+    const whileLocked = async (table: string, work: () => Promise<void>) => {
+      const client = await h.handle.pool.connect();
+      try {
+        await client.query('begin');
+        await client.query(`lock table ${table} in access exclusive mode`);
+        await work();
+      } finally {
+        await client.query('rollback');
+        client.release();
+      }
+    };
+    /** Connections that somebody else could have: idle ones, and those not opened yet. */
+    const free = () => h.handle.pool.options.max - h.handle.pool.totalCount + h.handle.pool.idleCount;
+    const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+    it.each([
+      ['crash_reports', ['crashes', 'submissions', 'usage', 'config']],
+      ['submissions', ['crashes', 'submissions', 'usage', 'config']],
+      ['email_messages', ['email']],
+      ['config_databases', ['config']],
+      ['crash_groups', ['links']],
+    ])('leaves the rest of Inlet its connections, and the other parts their answers: %s', { timeout: 30_000 }, async (table, held) => {
+      await form();
+      const flags = await another('config', 'Flags');
+      const draft = (await asAdmin(h, 'PUT', `/v1/config-databases/${flags}/draft`, { template: { conditions: [], parameters: [] } })).json();
+      expect((await asAdmin(h, 'POST', `/v1/config-databases/${flags}/publish`, { revision: draft.revision })).statusCode).toBeLessThan(300);
+      await Promise.all([another('analytics', 'App'), another('email', 'Letters')]);
+      const opened = [];
+      for (let n = 0; n < 3; n += 1) opened.push(await open({ installationId: randomUUID(), sessionId: randomUUID(), email: 'zoe@example.com' }));
+      await whileLocked(table, async () => {
+        const from = performance.now();
+        const answered: Record<string, number[]> = {};
+        const asked = Promise.all(
+          opened.flatMap(({ id }) =>
+            PARTS.map(async (name) => {
+              const answer = await read(id, name);
+              (answered[name] ??= []).push(answer.statusCode);
+              return [name, answer.statusCode, answer.statusCode === 200 ? null : errorCode(answer)];
+            }),
+          ),
+        );
+        await wait(300);
+        expect(free()).toBeGreaterThanOrEqual(5);
+        const projects = await Promise.race([asAdmin(h, 'GET', '/v1/projects').then(({ statusCode }) => statusCode), wait(1_000)]);
+        expect(projects).toBe(200);
+        // What does not read it is there at once.
+        await expect.poll(() => answered, { timeout: 1_500 }).toEqual(Object.fromEntries(PARTS.filter((name) => !held.includes(name)).map((name) => [name, [200, 200, 200]])));
+        expect(await asked).toEqual(opened.flatMap(() => PARTS.map((name) => (held.includes(name) ? [name, 503, 'support_busy'] : [name, 200, null]))));
+        expect(performance.now() - from).toBeLessThan(7_000);
+      });
+      // And nothing of it stays.
+      await expect.poll(free, { timeout: 6_000 }).toBe(h.handle.pool.options.max);
+      for (const name of PARTS) expect((await read(opened[0]!.id, name)).statusCode).toBe(200);
+    });
+
+    it('gives up the wait of a reader who has left', async () => {
+      const [one, two] = [await open(), await open()];
+      const database = { id: s.databaseId, projectId: s.projectId } as Parameters<typeof crashesPart>[2];
+      await whileLocked('support_participants', async () => {
+        const first = crashesPart(h.ctx, ana.principal, database, one.id).catch((error: Error) => error);
+        await wait(100);
+        const reader = new AbortController();
+        const second = crashesPart(h.ctx, ana.principal, database, two.id, { gone: reader.signal }).catch((error: Error) => error);
+        await wait(100);
+        reader.abort();
+        const from = performance.now();
+        expect(await second).toBeInstanceOf(Error);
+        expect(performance.now() - from).toBeLessThan(100);
+        void first;
+      });
+      // The one who stayed has the place and the answer; the next finds it free.
+      expect(await crashesPart(h.ctx, ana.principal, database, two.id)).toEqual({ part: 'crashes', claimed: [], items: [] });
+    });
+  });
+
   it('gives a conversation of 100 others its parts within budget, among 50,000 of each, though theirs are the oldest', async () => {
     const { submit } = await form();
     const identity = { sessionId: randomUUID(), installationId: randomUUID() };
@@ -841,8 +921,20 @@ describe('the context of a conversation', () => {
     // Every query the parts send, as PostgreSQL plans it.
     const asked: { text: string; values: unknown[] }[] = [];
     const pool = h.handle.pool;
-    const real = pool.query.bind(pool) as (...args: unknown[]) => unknown;
-    Object.assign(pool, { query: (...args: unknown[]) => (asked.push({ text: (args[0] as { text: string }).text, values: args[1] as unknown[] }), real(...args)) });
+    const real = pool.connect.bind(pool) as () => Promise<PoolClient>;
+    // Each part asks on one connection.
+    const taken: { client: PoolClient; query: PoolClient['query'] }[] = [];
+    const connect = async () => {
+      const client = await real();
+      const query = client.query;
+      taken.push({ client, query });
+      const heard = (...args: unknown[]) => {
+        if (typeof args[0] === 'object') asked.push({ text: (args[0] as { text: string }).text, values: args[1] as unknown[] });
+        return (query as (...args: unknown[]) => unknown).apply(client, args);
+      };
+      return Object.assign(client, { query: heard });
+    };
+    Object.assign(pool, { connect });
     try {
       const database = { id: s.databaseId, projectId: s.projectId } as Parameters<typeof crashesPart>[2];
       for (const [read, size] of [[conversationsPart, 20], [crashesPart, 1], [submissionsPart, 20]] as const) {
@@ -853,7 +945,8 @@ describe('the context of a conversation', () => {
         expect(items, read.name).toHaveLength(size);
       }
     } finally {
-      Object.assign(pool, { query: real });
+      Object.assign(pool, { connect: real });
+      for (const { client, query } of taken.toReversed()) Object.assign(client, { query });
     }
     const large = asked.filter(({ text }) => /"(crash_reports|submissions|support_participants)"/.test(text));
     expect(large.length).toBeGreaterThanOrEqual(5);

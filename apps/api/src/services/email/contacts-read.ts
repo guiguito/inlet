@@ -172,32 +172,35 @@ export async function emailOfPerson(ctx: AppContext, principal: Principal, proje
   const { userId, address } = person;
   const c = emailContacts;
   const m = emailMessages;
-  return Promise.all(
-    databases.map(async (database) => {
-      if (userId === null && address === null) return { ...database, contact: null, messages: [], suppressed: false, by: [] };
-      const found = await ctx.db
-        .select({ id: c.id, address: c.address, key: c.addressNormalized, userId: c.userId })
-        .from(c)
-        .where(and(eq(c.emailDatabaseId, database.id), or(userId === null ? undefined : eq(c.userId, userId), address ? eq(c.addressNormalized, address.key) : undefined)));
-      const matches = (way: 'user' | 'address', contact: (typeof found)[number]) => (way === 'user' ? userId !== null && contact.userId === userId : contact.key === address?.key);
-      const contact = ways.flatMap((way) => found.filter((one) => matches(way, one)))[0];
-      const key = contact?.key ?? address?.key;
-      if (key === undefined) return { ...database, contact: null, messages: [], suppressed: false, by: [] };
-      const [messages, suppressions] = await Promise.all([
-        ctx.db
-          .select({ id: m.id, subject: m.subject, state: m.state, at: m.createdAt })
-          .from(m)
-          .where(and(eq(m.emailDatabaseId, database.id), contact ? eq(m.contactId, contact.id) : eq(m.addressNormalized, key)))
-          // By a sum, as `linkedSubmissions`: by the column, PostgreSQL may read the log back from the latest message of anybody.
-          .orderBy(sql`${m.createdAt} + interval '0' desc`, desc(m.id))
-          .limit(MESSAGES_SHOWN),
-        suppressionsOf(ctx.db, database.id, [key]),
-      ]);
-      const suppressed = suppressions.has(key);
-      const by = contact ? ways.filter((way) => matches(way, contact)) : messages.length > 0 || suppressed ? (['address'] as const) : [];
-      return { ...database, contact: contact ? { id: contact.id, address: contact.address } : null, messages, suppressed, by: [...by] };
-    }),
-  );
+  const all = [];
+  // One query after the other: the context panel asks on one connection.
+  for (const database of databases) {
+    const found =
+      userId === null && address === null
+        ? []
+        : await ctx.db
+            .select({ id: c.id, address: c.address, key: c.addressNormalized, userId: c.userId })
+            .from(c)
+            .where(and(eq(c.emailDatabaseId, database.id), or(userId === null ? undefined : eq(c.userId, userId), address ? eq(c.addressNormalized, address.key) : undefined)));
+    const matches = (way: 'user' | 'address', contact: (typeof found)[number]) => (way === 'user' ? userId !== null && contact.userId === userId : contact.key === address?.key);
+    const contact = ways.flatMap((way) => found.filter((one) => matches(way, one)))[0];
+    const key = contact?.key ?? address?.key;
+    if (key === undefined) {
+      all.push({ ...database, contact: null, messages: [], suppressed: false, by: [] });
+      continue;
+    }
+    const messages = await ctx.db
+      .select({ id: m.id, subject: m.subject, state: m.state, at: m.createdAt })
+      .from(m)
+      .where(and(eq(m.emailDatabaseId, database.id), contact ? eq(m.contactId, contact.id) : eq(m.addressNormalized, key)))
+      // By a sum, as `linkedSubmissions`: by the column, PostgreSQL may read the log back from the latest message of anybody.
+      .orderBy(sql`${m.createdAt} + interval '0' desc`, desc(m.id))
+      .limit(MESSAGES_SHOWN);
+    const suppressed = (await suppressionsOf(ctx.db, database.id, [key])).has(key);
+    const by = contact ? ways.filter((way) => matches(way, contact)) : messages.length > 0 || suppressed ? (['address'] as const) : [];
+    all.push({ ...database, contact: contact ? { id: contact.id, address: contact.address } : null, messages, suppressed, by: [...by] });
+  }
+  return all;
 }
 
 export type TimelineEntry = {

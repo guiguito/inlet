@@ -570,7 +570,8 @@ export async function userProfile(ctx: AppContext, database: AnalyticsDatabaseRo
 /** Of a user ID: how many installations it was seen on, and the rest from the one seen last. */
 export type KnownProfile = Pick<InstallationSummary, 'installationId' | 'userId' | 'platform' | 'platformVersion' | 'appVersion' | 'country' | 'firstSeen' | 'lastSeen'> & { installations: number };
 
-export type KnownEvent = { name: string; at: string };
+/** Its name is asked for apart (`eventNames`): whoever reads PostgreSQL within a limit does it there. */
+export type KnownEvent = { nameId: number; at: string };
 
 /** Days before they were last here that the first look covers. The store has a partition for each week. */
 const LOOK_DAYS = 7;
@@ -594,10 +595,7 @@ const latestSql = (database: AnalyticsDatabaseRow, skip: ReadSkip, p: SqlParams,
         AND local_day <= ${p.add(lastDay(database, before), 'Date')} AND ${isBefore(p, before)}
       ORDER BY effective_time DESC, event_id DESC LIMIT ${limit}))`;
 
-async function named(ctx: AppContext, database: AnalyticsDatabaseRow, events: EventTuple[]): Promise<KnownEvent[]> {
-  const names = await eventNames(ctx, database, events.map(([, , nameId]) => nameId));
-  return events.map(([time, , nameId]) => ({ name: names.get(nameId) ?? '', at: rfc3339(time)! }));
-}
+const knownEvents = (events: EventTuple[]): KnownEvent[] => events.map(([time, , nameId]) => ({ nameId, at: rfc3339(time)! }));
 
 /**
  * One row or none: the profile of a subject without its counts, which read every event of it, as its page has it
@@ -668,7 +666,7 @@ export async function knownProfile(ctx: AppContext, database: AnalyticsDatabaseR
       firstSeen: rfc3339(known.first_seen),
       lastSeen: rfc3339(known.last_seen),
     },
-    events: await named(ctx, database, row![`events_${n}`] as EventTuple[]),
+    events: knownEvents(row![`events_${n}`] as EventTuple[]),
     from: row![`day_${n}`] as string,
   };
 }
@@ -679,7 +677,7 @@ export async function olderEvents(ctx: AppContext, database: AnalyticsDatabaseRo
   const p = new SqlParams();
   const sql = `SELECT ${latestSql(database, skip, p, subject, before, limit, `local_day < ${p.add(from, 'Date')}`)} AS events`;
   const [row] = await run(ctx, principal, 'query', (store, settings) => store.query<{ events: EventTuple[] }>(sql, p.values, settings), signal);
-  return named(ctx, database, row!.events);
+  return knownEvents(row!.events);
 }
 
 // --- A profile's events (AN-123) -------------------------------------------------------------------------
@@ -719,7 +717,7 @@ function subjectOf(subject: ProfileSubject) {
   return 'installationId' in subject ? installationSubject(subject.installationId) : userSubject(subject.userId);
 }
 
-async function eventNames(ctx: AppContext, database: AnalyticsDatabaseRow, ids: number[]): Promise<Map<number, string>> {
+export async function eventNames(ctx: AppContext, database: AnalyticsDatabaseRow, ids: number[]): Promise<Map<number, string>> {
   const nameIds = [...new Set(ids)];
   if (nameIds.length === 0) return new Map();
   const rows = await ctx.db

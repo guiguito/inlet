@@ -6,7 +6,7 @@ import type { AppContext } from '../../context.js';
 import { requireSupportDatabase } from '../../services/access.js';
 import { clientGoneSignal } from '../../services/analytics-query.js';
 import { requireManagementPrincipal } from '../../services/principal.js';
-import { configPart, conversationsPart, crashesPart, emailPart, submissionsPart, usagePart } from '../../services/support/context.js';
+import { configPart, conversationsPart, crashesPart, emailPart, linksPart, submissionsPart, usagePart } from '../../services/support/context.js';
 import { linkCrashGroup, linksOf, unlinkCrashGroup } from '../../services/support/links.js';
 import { findConversations } from '../../services/support/lookup.js';
 import { findConversation } from '../../services/support/replies.js';
@@ -210,10 +210,10 @@ export function supportContextRoutes(ctx: AppContext): FastifyPluginAsyncZod {
         schema: {
           tags,
           summary: 'Read one part of what Inlet knows of the person of a conversation',
-          description: 'SU-100 to SU-103. Viewer or above. Each part is asked for apart. It is found by the IDs of the requester alone, in the databases of the project that you can read: nothing says that there are others.',
+          description: 'SU-100 to SU-103. Viewer or above. Each part is asked for apart. It is found by the IDs of the requester alone, in the databases of the project that you can read: nothing says that there are others. `503 support_busy` when a part cannot be read within five seconds: what it holds is then not known.',
           params: conversationParams.extend({ part: z.enum(['conversations', 'crashes', 'submissions', 'usage', 'email', 'config']) }),
           querystring: z.object({ country: z.string().regex(/^[A-Za-z]{2}$/).toUpperCase().optional().describe('Of `config` alone: the country to compute with, as ISO 3166-1 alpha-2. None is used otherwise.') }),
-          response: { 200: partSchema, ...errorsFor(400, 401, 403, 404) },
+          response: { 200: partSchema, ...errorsFor(400, 401, 403, 404, 503) },
         },
       },
       async (request, reply) => {
@@ -231,15 +231,16 @@ export function supportContextRoutes(ctx: AppContext): FastifyPluginAsyncZod {
         schema: {
           tags,
           summary: 'List the crash groups a conversation is linked to',
-          description: 'SU-072, SU-101. Viewer or above. A group is described only to a reader of its crash database.',
+          description: 'SU-072, SU-101. Viewer or above. A group is described only to a reader of its crash database. `503 support_busy` when they cannot be read within five seconds.',
           params: conversationParams,
-          response: { 200: linksSchema, ...errorsFor(401, 403, 404) },
+          response: { 200: linksSchema, ...errorsFor(401, 403, 404, 503) },
         },
       },
-      async (request) => {
+      async (request, reply) => {
+        const gone = clientGoneSignal(reply);
         const principal = await requireManagementPrincipal(ctx, request);
         const { database } = await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'viewer');
-        return { links: await linksOf(ctx, principal, await findConversation(ctx.db, database.id, request.params.conversationId)) };
+        return { links: await linksPart(ctx, principal, database, request.params.conversationId, { gone }) };
       },
     );
 

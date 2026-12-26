@@ -89,21 +89,23 @@ export async function readableDatabases(
   principal: Principal,
   projectId: string,
 ): Promise<{ crash: { id: string; name: string }[]; feedback: { id: string; name: string }[] }> {
-  const [crashIds, feedbackIds] = await Promise.all([listAccessibleCrashDatabaseIds(ctx.db, principal), listAccessibleDatabaseIds(ctx.db, principal)]);
-  const [crash, feedback] = await Promise.all([
+  // One after the other: the context panel asks on one connection, which takes one query at a time.
+  const crashIds = await listAccessibleCrashDatabaseIds(ctx.db, principal);
+  const feedbackIds = await listAccessibleDatabaseIds(ctx.db, principal);
+  const crash =
     crashIds.length === 0
       ? []
-      : ctx.db
+      : await ctx.db
           .select({ id: crashDatabases.id, name: crashDatabases.name })
           .from(crashDatabases)
-          .where(and(eq(crashDatabases.projectId, projectId), inArray(crashDatabases.id, crashIds))),
+          .where(and(eq(crashDatabases.projectId, projectId), inArray(crashDatabases.id, crashIds)));
+  const feedback =
     feedbackIds.length === 0
       ? []
-      : ctx.db
+      : await ctx.db
           .select({ id: feedbackDatabases.id, name: feedbackDatabases.name })
           .from(feedbackDatabases)
-          .where(and(eq(feedbackDatabases.projectId, projectId), inArray(feedbackDatabases.id, feedbackIds))),
-  ]);
+          .where(and(eq(feedbackDatabases.projectId, projectId), inArray(feedbackDatabases.id, feedbackIds)));
   return { crash, feedback };
 }
 

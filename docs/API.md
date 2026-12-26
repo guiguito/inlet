@@ -3636,7 +3636,7 @@ The header is optional. It only ever refuses, and gives no right. It is not look
 | `name_conflict` | 409 | Another tag has that name, or another saved reply that shortcut. |
 | `support_limit_reached` | 409 | One conversation, entry, tag, saved reply or block too many. The message names the limit. |
 | `crash_group_not_found` | 404 | No such crash group that the caller can read in this project, or no such link. |
-| `support_busy` | 503 | The support database, or its project, is being deleted. Nothing was written. With `Retry-After`: send the same request again. Any request that writes may be answered so. `find` answers it too, when support did not answer within a second. |
+| `support_busy` | 503 | The support database, or its project, is being deleted. Nothing was written. With `Retry-After`: send the same request again. Any request that writes may be answered so. `find` answers it too, when support did not answer within a second, and so do `links` and a part of the context that could not be read within five: nothing was asked to be written, and what they hold is not known. |
 | `confirmation_mismatch` | 400 | A deletion without the exact name of the database, or the number of the conversation. |
 | `rate_limit_exceeded` | 429 | Too many requests by one person. `Retry-After` says when. |
 
