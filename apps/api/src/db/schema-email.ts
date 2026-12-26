@@ -30,8 +30,8 @@ import { cornerRadiusEnum, deliveryStatusEnum, embeddingEnum, roleEnum, scanStat
 // ---------------------------------------------------------------------------
 // Email (Email PRD section 9.1, Email Delivery and Providers section 5, Email Content and
 // Newsletters section 5, Email Campaigns section 5). Releases 10 and 11: every table of a release
-// comes with its first piece, so later pieces add routes and workers, not tables. DECISIONS 37.2
-// and 38.1 have the reasons. A change here is a new migration that only adds: `npm run db:generate`.
+// comes with its first piece, so later pieces add routes and workers, not tables. DECISIONS 37.2,
+// 38.1 and 39.1 have the reasons. A change here is a new migration that only adds: `npm run db:generate`.
 //
 // Conventions, which later pieces rely on:
 //

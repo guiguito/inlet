@@ -11,13 +11,17 @@ const TAKES_AWAY = /\bADD COLUMN\b(?![^;]*\bDEFAULT\b)[^;]*\bNOT NULL\b|\bDROP\b
 
 /**
  * What a later migration may not say. The one thing it may take away is an index that it creates again itself, as one that is not unique:
- * the version before asks for no such index by name, and is refused nothing without it. A unique one it does count on, in its `on conflict`.
+ * the version before asks for no such index by name, and is refused nothing without it. A unique one it does count on, in its `on conflict`,
+ * so the one that goes may not have been unique either, by the latest creation of that name: in this file, or in `before`, the files before it.
  */
-const refused = (sql: string) => {
-  const statements = sql.split('--> statement-breakpoint').map((one) => one.trim());
+const refused = (sql: string, before = '') => {
+  const split = (text: string) => text.split('--> statement-breakpoint').map((one) => one.trim());
+  const statements = split(sql);
+  const wasUnique = (index: string, at: number) =>
+    [...split(before), ...statements.slice(0, at)].findLast((one) => one.startsWith(`CREATE INDEX ${index} ON `) || one.startsWith(`CREATE UNIQUE INDEX ${index} ON `))?.startsWith('CREATE UNIQUE') ?? false;
   return statements.filter((statement, at) => {
     const dropped = /^DROP INDEX ("[^"]+");?$/.exec(statement)?.[1];
-    return !(dropped && statements.slice(at + 1).some((one) => one.startsWith(`CREATE INDEX ${dropped} ON `))) && TAKES_AWAY.test(statement);
+    return !(dropped && statements.slice(at + 1).some((one) => one.startsWith(`CREATE INDEX ${dropped} ON `)) && !wasUnique(dropped, at)) && TAKES_AWAY.test(statement);
   });
 };
 
@@ -32,7 +36,7 @@ describe('the PostgreSQL migrations', () => {
     for (const statement of ['DROP INDEX "a"', 'DROP TABLE "a"', 'ALTER TABLE "a" DROP COLUMN "b"', 'ALTER TABLE "a" RENAME COLUMN "b" TO "c"', 'ALTER TABLE "a" ALTER COLUMN "b" SET DATA TYPE bigint', 'ALTER TABLE "a" ALTER COLUMN "b" SET NOT NULL', 'ALTER TABLE "a" ADD COLUMN "b" text NOT NULL;']) expect(refused(statement)).toEqual([statement]);
     const later = files.slice(1);
     expect(later).toEqual(expect.arrayContaining(['0001_support.sql', '0002_support_links.sql', '0003_newsletters_and_campaigns.sql']));
-    for (const name of later) expect(refused(read(name)), name).toEqual([]);
+    for (const name of later) expect(refused(read(name), files.slice(0, files.indexOf(name)).map(read).join('--> statement-breakpoint\n')), name).toEqual([]);
   });
 
   it('an index may go only where the same file creates it again, and not as a unique one', () => {
@@ -42,6 +46,13 @@ describe('the PostgreSQL migrations', () => {
     expect(file(drop, create.replace('INDEX', 'UNIQUE INDEX'))).toEqual([drop]);
     expect(file(drop, create.replace('a_idx', 'b_idx'))).toEqual([drop]);
     expect(file(create, drop)).toEqual([drop]);
+    // Nor where the one that goes was unique, in a file before or in this one: `on conflict` counts on it, whatever takes its name.
+    const slug = ['DROP INDEX "email_newsletters_slug_idx";', 'CREATE INDEX "email_newsletters_slug_idx" ON "email_newsletters" USING btree ("slug");'] as const;
+    expect(refused(slug.join('--> statement-breakpoint\n'), files.map(read).join('--> statement-breakpoint\n'))).toEqual([slug[0]]);
+    const unique = create.replace('INDEX', 'UNIQUE INDEX');
+    expect(file(unique, drop, create)).toEqual([drop]);
+    // The latest one of that name says what it was.
+    expect(refused([drop, create].join('--> statement-breakpoint\n'), [unique, create].join('--> statement-breakpoint\n'))).toEqual([]);
     // Nothing else hides behind it.
     expect(file(drop, create, 'DROP TABLE "a";')).toEqual(['DROP TABLE "a";']);
     expect(file(`${drop} DROP TABLE "a";`, create)).toEqual([`${drop} DROP TABLE "a";`]);
