@@ -90,8 +90,8 @@ export const publishOnWeb = (ctx: AppContext, database: EmailDatabaseRow, princi
   });
 
 const NO_PAGE = 'have its page corrected: it has no public page';
-/** What a correction changes: the page as anybody reads it, an earlier correction included, or what is being sent of one that has begun. */
-const correctable = (row: SendingRow, reached: boolean) => pageOf(row, reached || row.startedAt !== null);
+/** What a correction changes: the page as anybody reads it, an earlier correction included, or what is being sent of one that has begun. Of one that is over and reached nobody, the page. */
+const correctable = (row: SendingRow, reached: boolean) => pageOf(row, reached || (row.startedAt !== null && row.finishedAt === null));
 /** EM-472: the text of its page, for the next correction to begin with. */
 export async function readWebPage(ctx: AppContext, database: EmailDatabaseRow, id: string) {
   const row = await findIssue(ctx.db, database.id, id);

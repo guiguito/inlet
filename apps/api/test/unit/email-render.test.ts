@@ -607,7 +607,7 @@ describe('EM-468, EM-469: an issue as an article', () => {
   });
 
   it('hides whatever a browser hides, in twenty thousand documents that leave tags out', () => {
-    const TAGS = ['p', 'div', 'span', 'b', 'a', 'ul', 'li', 'table', 'tr', 'td', 'th', 'tbody', 'h2', 'center', 'blockquote', 'dl', 'dt', 'dd'];
+    const TAGS = ['p', 'div', 'span', 'b', 'a', 'ul', 'li', 'table', 'tr', 'td', 'th', 'tbody', 'caption', 'colgroup', 'col', 'h2', 'center', 'blockquote', 'dl', 'dt', 'dd'];
     let seed = 7;
     // Mulberry32. The products of a plain one pass what a number holds, and it soon repeats itself.
     const random = (n: number): number => {

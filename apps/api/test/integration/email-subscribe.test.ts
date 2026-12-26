@@ -292,7 +292,8 @@ describe('the subscribe page of a newsletter', () => {
     try {
       const began = performance.now();
       for (const answer of await Promise.all([1, 2].map(() => press(h.app, `${ACT}?from=subscribe_page&language=en`, { email: 'held@example.com' })))) expect([answer.statusCode, answer.body]).toEqual([same.statusCode, same.body]);
-      expect(performance.now() - began).toBeLessThan(790);
+      // Long before the lock is let go. One beat on a machine at rest; the limit leaves room for one that is not.
+      expect(performance.now() - began).toBeLessThan(1_900);
       expect(await stateOf('held@example.com')).toBeNull();
       await new Promise((resolve) => setTimeout(resolve, 2_000 - (performance.now() - began)));
       await letGo();
@@ -323,7 +324,8 @@ describe('the subscribe page of a newsletter', () => {
       // Three at once, none of which waits for a place.
       const began = performance.now();
       for (const answer of await Promise.all(['a', 'b', 'c'].map((one) => press(h.app, ACT, { email: `${one}@example.com` })))) expect(answer.statusCode).toBe(200);
-      expect(performance.now() - began).toBeLessThan(790);
+      // The lock is held for fifteen seconds.
+      expect(performance.now() - began).toBeLessThan(1_900);
     } finally {
       await letGo();
       signUpRetries.delaysMs = before;

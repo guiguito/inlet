@@ -8896,6 +8896,7 @@ generated again after them, with a later date, and not renamed: the migrator app
 **A migration drops, renames and retypes nothing, and makes no column required**, so that the version before still starts and writes: `upgrade-to-email.test.ts` fills a database as Release 10 does, upgrades it, compares every row, and writes to it again with the
 statements of Release 10; `upgrade-to-support.test.ts` does it from the version with Support. Going back is safe with no sending in progress only: the versions before do not know that one is paused.
 The one exception, which `migrations.test.ts` allows, is an index that is not unique and is created again in the same file, as two of `0002` are: nothing asks for it by name, and nothing is refused without it.
+Nor does a migration put a CHECK, a unique index or a primary key on a table that is there already: a row of a live server may break it, and the server would not start. The same test refuses it.
 
 **A value added to an enum is not used in the same start.** Every pending file is applied in one transaction, where PostgreSQL refuses it. The kinds of `inlet_delivery_kind` are therefore in no default, check or index; the states of a sending are, their type being new.
 
@@ -8903,12 +8904,10 @@ What the tables leave to say:
 
 - **A newsletter's list cannot be deleted alone**: the reference has no action, so PostgreSQL refuses it even to code that forgets to ask, Release 10's included. Delete the newsletter first, then its list. A database goes with both.
 - **Custom events are the fifth large table**, without a foreign key, emptied by the removal worker. Nor to the contact: deleting a database would cascade through it by the contacts. What deletes a contact must therefore delete its events.
-- **`email_audience` cascades** from its sending and its contact, as `email_recipients` does: its rows are narrow, and a deleted contact may stay in no audience.
+- **`email_audience` cascades** from its sending, and not from its contact, whose place stays and names nobody (39.9).
 - **Who edited a sending last** is the pair `updated_by_…`, as on templates, whose revisions a sending follows.
 - **The channel of a share is in its `placement`**: a column for it would be empty for every other count.
 - Beyond the indexes of the reads, whatever a cascade or a `set null` looks up leads one, `notification_deliveries.email_activity_id` included, since activity goes row by row.
-
-**The five new notification kinds are in the API and in MCP, and not yet on screen.** What a team chooses is kept, and nothing announces them before the reports and notices of this release are built; a switch that does nothing is not shown.
 
 ### 39.2 The rules of sendings, shared and pure
 
@@ -9067,6 +9066,7 @@ On the development machine at a load of 5, 100,000 recipients beside 204,000 con
 - **The value of a parameter is judged by `reachesGoal`**, not in ClickHouse: the query answers the first event for each value. Analytics keeps values as text, so it is read as the goal writes its own: a number for a number.
 - **A goal is over once it was read a day after its last window.** Until then it stays open, whatever the date.
 - **A link is the one a sending began with if it is older than the sending.** Taken away and made again it is another, since nobody knows what was missed, and the goal ends with the figures it has.
+- **One way is left by which an event of somebody erased may come back**: an insert was given up, the same batch was tried again and accepted, the person was erased, that erasure ended, and only then ClickHouse finished the first insert. The batch is over, so nothing looks for it. It takes an insert that hangs for longer than an erasure, within ten minutes, and brings a user ID and no address. Another erasure of the same user ID removes it. *Rejected*: keeping every batch for ten minutes more, which keeps the user IDs of everybody for the sake of this.
 
 
 ### 39.11 Newsletters and their issues
@@ -9079,7 +9079,8 @@ On the development machine at a load of 5, 100,000 recipients beside 204,000 con
 - **An issue leaves by the clocks of its newsletter alone.** `schedule` fills in the timezone, and refuses another: a page that still shows the former one says so, instead of being off by some hours. The instant is kept, so a later change of the timezone moves nothing.
 - **"Sent" in EM-466 begins with the first message accepted**, whatever becomes of the rest. A plan may last days, and a reader of its first wave who passes the address on would send people to a 404; one that was stopped has readers as well. It is read from `email_recipients`, which outlives the messages. The test connection writes none, so there the page waits for the end.
 - **The page shows what was sent, unless somebody corrected it since the sending began.** What was published on the web before that is what nobody received, so it gives way. No act has to write it: `pageOf` compares the two times. A correction made between the start and the first message begins with what is sent.
-- **`public` and the address are of the page, not of the message.** They are saved in any state and are never "changes not in the scheduled version": an issue made private an hour before its time would else be public at its time. The address stays once it was published or a wave was released, private or deleted since or not, since readers may hold it. It is free again when the issue itself is deleted, with its report.
+- **`public` and the address are of the page, not of the message.** They are saved in any state and are never "changes not in the scheduled version": an issue made private an hour before its time would else be public at its time. The address stays once it was published or a wave was released, private or deleted since or not, since readers may hold it. It is free again when the issue itself is deleted, with its report: that takes an Admin and a second request, and keeping the addresses of what is gone would take a table of its own.
+- **Once a sending has ended before anything left, a correction begins again with what the page shows.** While it was under way it began with what was being sent; nobody will receive that any more.
 - **A follow-up has no page and no address**, nor has a copy of one. Its readers open the page of the issue it follows.
 - **A correction belongs to the revision of the issue.** Of two people who correct a page, the second is refused.
 - **What is published on the web has to compile, in each complete edition, and no more.** The checks of a message ask for a way to leave and a postal address, which a page has no use for.
@@ -9140,7 +9141,7 @@ On the development machine at a load of 5, 100,000 recipients beside 204,000 con
 - **Who may see an issue is asked in `issues.ts` alone**: anybody, by what is switched on and what is public; a member, any issue that was not deleted; the holder of a message, by its own link, whatever is switched off. The feed goes on with the reader off, since it holds whole issues, and then has no link to them.
 - **An article is the body compiled anew, without the layout and the footer.** With the brand of now (EM-453), and without asking whether an attribute or a list it names still exists: deleting one would else unpublish old issues. Its first headings are second ones, under the title of the page.
 - **HTML is read by the tokenizer of parse5, never by a pattern.** The former one found an anchor in an attribute. One pass, with a bound on depth: a parser that builds a tree takes minutes over 100,000 open elements.
-- **What is hidden ends where HTML ends it**: at a sibling or at the end of its parent for a paragraph, an item or a cell without an end tag, and later for a bold word, which goes on in the next paragraph. Where the rules leave a doubt it stays hidden. A test compares twenty thousand broken documents with what a browser builds: nothing hidden may show.
+- **What is hidden ends where HTML ends it**: at a sibling or at the end of its parent for a paragraph, an item or a cell without an end tag, and later for a bold word, which goes on in the next paragraph. Where the rules leave a doubt it stays hidden. A test compares twenty thousand broken documents with what a browser builds: nothing hidden may show. `colgroup`, `col` and `caption` are among its tags since a `colgroup` that ended nothing let hidden words show.
 - **A document of the team's own is shown without its layout.** *Rejected*: a frame, which cannot size itself without a script, has no middle for a card, and holds text that no search engine reads as the page's.
 - **Styles on elements are allowed on this page alone** (`style-src-attr`), since blocks are written with them for mail clients. Those of a team's document are dropped, and those of a raw HTML block were checked. No script runs but the one named by its hash.
 - **Cards and buttons lead to the subscribe page**, and do not hold a form: what the form asks, and the words a consent record keeps, stay in one place. The address says what led there, and the form carries it on.

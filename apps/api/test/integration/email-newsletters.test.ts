@@ -491,6 +491,22 @@ describe('newsletters', () => {
       expect(await at(made.id, 'winter-tides')).toMatchObject(page);
     });
 
+    it('a title corrected once its sending ended before anything left keeps the text that the page shows', async () => {
+      const made = await newsletter();
+      await readers(made);
+      const { id } = await issue(made);
+      await c.ok('POST', `/issues/${id}/publish-web`, { revision: 0 });
+      await save(id, 1, { name: 'Spring tides', content: { en: edition('Spring', 'Warmer') } });
+      await c.ok('POST', `/sendings/${id}/send`, { confirmRecipientCount: 2 });
+      await c.ok('POST', `/sendings/${id}/stop`, {});
+      await c.leave();
+      expect([fake.accepted.length, (await read(id)).state]).toEqual([0, 'stopped']);
+      expect(await at(made.id, 'winter-tides')).toMatchObject({ title: 'Winter tides', content: CONTENT });
+      expect(await c.ok('GET', `/issues/${id}/web-page`)).toMatchObject({ title: 'Winter tides', content: { en: { subject: CONTENT.en.subject } } });
+      await c.ok('PATCH', `/issues/${id}/web-page`, { revision: 2, title: 'Winter tides, corrected' });
+      expect(await at(made.id, 'winter-tides')).toMatchObject({ title: 'Winter tides, corrected', content: CONTENT });
+    });
+
     it('its address stays once readers may hold it, private or deleted, and no other issue takes it', async () => {
       const made = await newsletter();
       await readers(made);

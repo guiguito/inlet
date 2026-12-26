@@ -126,6 +126,11 @@ test('creates Harbour Notes, a reader subscribes and confirms, the issue is prev
   // An issue.
   await page.goto(s.at(`&open=${newsletterId}`));
   await expect(page.getByTestId('readers')).toContainText('1');
+  // EM-485: its people are the contacts of its list, with their filters, their import and their export.
+  await page.getByTestId('readers').getByRole('link', { name: /Readers/ }).click();
+  await expect(page).toHaveURL(new RegExp(`panel=contacts.*list=${listId}.*subscription=subscribed`));
+  await expect(page.getByRole('link', { name: 'ada@example.com' })).toBeVisible();
+  await page.goBack();
   await page.getByRole('link', { name: 'Write an issue' }).first().click();
   await page.getByLabel('Title', { exact: true }).fill('Winter tides');
   await page.getByRole('button', { name: 'Create the issue' }).click();

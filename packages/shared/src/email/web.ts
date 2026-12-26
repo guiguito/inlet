@@ -72,13 +72,13 @@ const names = (list: string): Set<string> => new Set(list.split(' '));
 /** Begins outside of a paragraph, and so ends the one that is open. A table does too, but not in a document without a doctype. */
 const ENDS_P = names('address article aside blockquote center details dialog dir div dl fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header hgroup hr li dd dt main menu nav ol p pre search section summary table ul');
 /** An end tag of something else does not end one of these. */
-const BLOCKS = new Set([...ENDS_P, ...names('body caption head html tbody td tfoot th thead tr')]);
+const BLOCKS = new Set([...ENDS_P, ...names('body caption colgroup head html tbody td tfoot th thead tr')]);
 /** Nothing in one of these ends what is around it, but a part of the table. */
 const WALLS = names('table td th caption');
 const SECTIONS = 'tbody thead tfoot';
 /** What each part of a table stands in: what else is open there, wherever it was opened, ends before it. */
 const STANDS_IN: Record<string, Set<string>> = {
-  td: names(`table ${SECTIONS} tr`), th: names(`table ${SECTIONS} tr`), tr: names(`table ${SECTIONS}`), tbody: names('table'), thead: names('table'), tfoot: names('table'), caption: names('table'),
+  td: names(`table ${SECTIONS} tr`), th: names(`table ${SECTIONS} tr`), tr: names(`table ${SECTIONS}`), tbody: names('table'), thead: names('table'), tfoot: names('table'), caption: names('table'), colgroup: names('table'), col: names('table colgroup'),
 };
 const IN_HEAD = names('base link meta noscript script style template title');
 /** These go on after the block they stand in has ended, until a tag ends them or the cell does. */
@@ -169,6 +169,7 @@ export function articleOf(html: string, ours: boolean): ArticleHtml {
   /** What begins ends what cannot hold it. */
   const makeRoom = (name: string): void => {
     if (open.at(-1)?.name === 'head' && !IN_HEAD.has(name)) shut(true);
+    if (open.at(-1)?.name === 'colgroup' && name !== 'col') shut(true);
     if (name === 'a') end('a');
     if (name === 'li' || name === 'dd' || name === 'dt') {
       const same = (one: string): boolean => (name === 'li' ? one === 'li' : one === 'dd' || one === 'dt');

@@ -7,6 +7,7 @@ import { apiError } from '../../lib/errors.js';
 import type { Principal } from '../access.js';
 import { recordEmailActivity } from './activity.js';
 import { lockEmailDatabase } from './databases.js';
+import { openSendingsSql } from './sending-states.js';
 import { readAddress } from './suppressions.js';
 
 /** Senders (EM-245): who messages come from. The default of each stream is with its connection, in `assignStream`. */
@@ -105,6 +106,9 @@ export async function deleteSender(ctx: AppContext, database: EmailDatabaseRow, 
     if (!sender) throw apiError('not_found', 'That sender does not exist.');
     const streams = await tx.select({ stream: emailStreamAssignments.stream }).from(emailStreamAssignments).where(eq(emailStreamAssignments.defaultSenderId, senderId));
     if (streams.length > 0) throw apiError('sending_state_conflict', `${sender.label} is the default sender of the ${streams.map(({ stream }) => stream).join(' and ')} stream. Choose another one there first.`);
+    // One that waits for its time, or that has begun and has no message yet, is in no queue. The version is what will be sent.
+    const { rows: [used] } = await tx.execute<{ name: string; kind: string; state: string }>(sql`select name, kind, state from email_sendings where email_database_id = ${database.id} and ${openSendingsSql} and version ->> 'senderId' = ${senderId} limit 1`);
+    if (used) throw apiError('sending_state_conflict', `The ${used.kind} ${used.name} is ${used.state} and leaves from ${sender.label}. Give it another sender, or delete this one once it is over.`);
     const waiting = await tx.execute(sql`select 1 from email_messages where email_database_id = ${database.id} and state in ('pending', 'queued') and sender_id = ${senderId} limit 1`);
     if (waiting.rows.length > 0) throw apiError('sending_state_conflict', `Messages from ${sender.label} wait to leave. Cancel them, or delete the sender once they have left.`);
     await tx.delete(emailSenders).where(eq(emailSenders.id, senderId));

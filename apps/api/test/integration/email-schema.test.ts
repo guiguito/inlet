@@ -75,8 +75,8 @@ const READS: [string, string, SQL][] = [
   ['the goals a contact reached (EM-064)', 'email_messages_goal_idx', sql`select 1 from email_messages where contact_id = 'ctc_1' and goal_reached_at is not null and goal_reached_at >= now() order by goal_reached_at limit 1`],
   ['the events of a contact (EM-631)', 'email_custom_events_contact_idx', sql`select id from email_custom_events where contact_id = 'ctc_1' order by occurred_at desc limit 50`],
   ['custom events past their months (EM-631)', 'email_custom_events_recorded_idx', sql`select id from email_custom_events where email_database_id = ${D} and recorded_at < now() order by recorded_at limit 5000`],
-  ['events to copy to the linked database (EM-106)', 'email_message_events_default_email_database_id_recorded_at_idx', waitingForAnalyticsSql(D, new Date(0))],
-  ['events to copy (EM-107)', 'email_message_events_default_recorded_at_idx', sql`select id from email_message_events where not copied_to_event_store order by recorded_at limit 1000`],
+  ['events to copy to the linked database (EM-106)', 'email_message_events_analytics_idx', waitingForAnalyticsSql(D, new Date(0))],
+  ['events to copy (EM-107)', 'email_message_events_copy_idx', sql`select id from email_message_events where not copied_to_event_store order by recorded_at limit 1000`],
 ];
 
 describe('the indexes of the email tables', () => {
@@ -116,7 +116,9 @@ describe('the indexes of the email tables', () => {
 
   it.each(READS)('give %s in order, from %s', async (_, index, query) => {
     const text = await plan(query);
-    expect(text).toContain(`"Index Name":"${index}"`);
+    // An index of a partitioned table is read by that of a partition, which PostgreSQL names as it likes.
+    const { rows } = await h.ctx.db.execute<{ name: string }>(sql`select inhrelid::regclass::text as name from pg_inherits where inhparent = to_regclass(${index})`);
+    expect([index, ...rows.map(({ name }) => name)].filter((name) => text.includes(`"Index Name":"${name}"`)), index).not.toHaveLength(0);
     expect(text).not.toContain('"Node Type":"Sort"');
   });
 
