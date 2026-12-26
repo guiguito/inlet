@@ -240,6 +240,38 @@ describe('erasing a person from email databases', () => {
     expect(contact).toBeDefined();
   }, 30_000);
 
+  it('takes an address out of the key of a campaign and the web address of an issue, which were made of the name', async () => {
+    const ada = 'ada.o-neil@example.com';
+    const c = await campaigns(h);
+    id = c.id;
+    projectId = c.projectId;
+    await addPeople(h.ctx, id, 1, { lists: [c.listId] });
+    await ok('POST', '/contacts', { address: ada });
+    await ok('POST', '/webhooks', { name: 'CRM', url: 'https://hooks.example.com/crm', events: ['sending.finished'] });
+    const sent = await c.write({ name: `Offer for ${ada}`, content: { en: { format: 'text', subject: 'Hello', preheader: '', text: 'See [the shop](https://shop.example/a?b=1). {{unsubscribe_url}}' } } });
+    const second = await c.write({ name: `Offer for ${ada}` });
+    // Cut at the end of the longest key, in the middle of the address.
+    const cut = await c.write({ name: `A long name of a campaign that is written for ${ada}` });
+    const other = await c.write({ name: `Offer for x${ada}` });
+    const renamed = await c.write({ name: `Only ${ada}` });
+    await c.ok('PATCH', `/campaigns/${renamed.id}`, { revision: renamed.revision, name: 'Another name' });
+    const n = await c.ok('POST', '/newsletters', { name: 'Notes', timezone: 'Europe/Paris' });
+    const issue = await c.ok('POST', `/newsletters/${n.id}/issues`, { name: `Dear ${ada}` });
+    expect([sent.key, second.key, cut.key, renamed.key, issue.issue.slug]).toEqual(['offer-for-ada-o-neil-example-com', 'offer-for-ada-o-neil-example-com-2', 'a-long-name-of-a-campaign-that-is-written-for-ada-o-neil', 'only-ada-o-neil-example-com', 'dear-ada-o-neil-example-com']);
+    await c.ok('POST', `/sendings/${sent.id}/send`, { confirmRecipientCount: 1 });
+    await c.leave();
+    await erase('address', ada);
+    const keys = async (one: { id: string }) => (await h.ctx.db.select({ key: emailSendings.key, slug: emailSendings.slug }).from(emailSendings).where(eq(emailSendings.id, one.id)))[0];
+    expect(await Promise.all([sent, second, cut, renamed, issue, other].map(keys))).toEqual([
+      { key: 'offer-for-erased', slug: null }, { key: 'offer-for-erased-2', slug: null }, { key: 'a-long-name-of-a-campaign-that-is-written-for-erased', slug: null }, { key: 'only-erased', slug: null }, { key: null, slug: 'dear-erased' }, { key: other.key, slug: null },
+    ]);
+    expect(await findPerson(h, ['ada-o-neil'])).toEqual([expect.stringContaining('email_sendings')]);
+    const { rows } = await h.ctx.db.execute<{ key: string }>(sql`select distinct data ->> 'key' as key from email_webhook_deliveries`);
+    expect(rows).toEqual([{ key: 'offer-for-erased' }]);
+    expect((await h.ctx.db.execute(sql`select distinct link_params ->> 'utm_campaign' as utm from email_content_versions where sending_id = ${sent.id}`)).rows).toEqual([{ utm: 'offer-for-erased' }]);
+    expect((await h.ctx.db.execute(sql`select count(*)::int as n from email_links where url like '%utm_campaign=offer-for-erased'`)).rows).toEqual([{ n: 1 }]);
+  });
+
   it('holds the issues and campaigns it changes, and the connections, before any message, as the queue does', async () => {
     const c = await campaigns(h);
     id = c.id;
