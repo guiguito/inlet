@@ -924,6 +924,9 @@ test('every screen of campaigns, in both themes, at 1440, 390 and 1920 pixels', 
   await s.api(`/sendings/${held.id}/schedule`, { local: '2031-03-04T09:00', timezone: 'UTC', confirmRecipientCount: await s.count(held.id) }, 'PUT');
   await sql(`update email_sendings set state = 'held', held_reason = 'restored_from_backup', held_at = now(), held_details = '{}' where id = $1`, [held.id]);
   const many = await large(s);
+  const waves = await s.write({ name: 'In three waves', audience: { segmentId: segment.id }, plan: { steps: [{ percent: 20, release: 'by_itself' }, { percent: 30 }, { rest: true }], release: 'by_hand', everyMinutes: 240 } });
+  await s.sendNow(waves.id);
+  await s.handed(waves.id);
   await s.handed(tested.id);
   await signIn(page);
   await page.goto(s.at());
@@ -933,7 +936,7 @@ test('every screen of campaigns, in both themes, at 1440, 390 and 1920 pixels', 
   };
   const screens: [string, string, (() => Promise<void>)?][] = [
     ['list', ''], ['new', '&open=new-campaign'], ['editor', `&open=${full.id}`], ['scheduled', `&open=${scheduled.id}`], ['test', `&open=${tested.id}`], ['guard', `&open=${paused.id}`], ['sent', `&open=${over.id}`], ['restored', `&open=${held.id}`], ['large', `&open=${many}`],
-    ['send', `&open=${full.id}`, press(/^Send$/)], ['schedule', `&open=${full.id}`, press('Schedule')], ['resume', `&open=${paused.id}`, press('Resume')], ['follow-up', `&open=${over.id}`, press('Follow it up')], ['choose', `&open=${tested.id}`, press('Choose B for the others')],
+    ['send', `&open=${full.id}`, press(/^Send$/)], ['schedule', `&open=${full.id}`, press('Schedule')], ['resume', `&open=${paused.id}`, press('Resume')], ['follow-up', `&open=${over.id}`, press('Follow it up')], ['choose', `&open=${tested.id}`, press('Choose B for the others')], ['waves', `&open=${waves.id}`], ['plan', `&open=${waves.id}`, press('Change the plan')],
   ];
   for (const [width, theme] of [[1440, 'light'], [1440, 'dark'], [390, 'light'], [390, 'dark'], [1920, 'light']] as const) {
     await page.setViewportSize({ width, height: 900 });
