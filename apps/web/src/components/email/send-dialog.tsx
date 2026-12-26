@@ -10,7 +10,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
 import { RadioGroup } from '@/components/ui/radio-group';
-import { Languages } from './audience-field';
+import { Languages, tellsLanguages } from './audience-field';
 import { CheckList } from './content-editor';
 import { ActProblem, DeliveryLink, focusTitle, useConnections, type STREAM_WORDS } from './delivery-parts';
 import { Choice, Failed, Field, peopleKey, useAct, usePeople, usePlace } from './parts';
@@ -235,7 +235,7 @@ function Confirming({ sending: opened, act, onClose, winner = 'a', hadLeft, zone
               <p className={`numeric text-[22px] font-semibold leading-none tracking-tight ${counting ? 'text-muted-foreground' : ''}`}>{count === null ? (counting ? 'Counting' : 'Nobody could be counted') : people(count)}</p>
               {count !== null ? <p className="text-muted-foreground">{WHO[act](sending)}</p> : null}
               {preflight?.audience ? <LeftOut leftOut={preflight.audience.leftOut} /> : null}
-              {preflight?.audience && preflight.audience.languages.length > 0 ? <Languages languages={preflight.audience.languages} /> : null}
+              {preflight?.audience && tellsLanguages(preflight.audience.languages) ? <Languages languages={preflight.audience.languages} heldOut={preflight.audience.leftOut.held_out ?? 0} /> : null}
             </section>
           ) : null}
 
@@ -250,7 +250,7 @@ function Confirming({ sending: opened, act, onClose, winner = 'a', hadLeft, zone
             </section>
           ) : null}
 
-          {preflight ? (
+          {preflight && act !== 'choose' ? (
             <section aria-label="Checks" className="space-y-2 border-t pt-4">
               {preflight.sendable || !checked ? null : <p className="font-medium">It cannot leave until this is corrected.</p>}
               <CheckList checks={preflight.checks} />
@@ -258,7 +258,8 @@ function Confirming({ sending: opened, act, onClose, winner = 'a', hadLeft, zone
           ) : null}
           {service ? <Tick checked={promised} onChange={setPromised} label={PROMOTES_NOTHING} /> : null}
         </div>
-        <DialogFooter>
+        {/* In sight whatever the length of the checks: the number and the act are read together. */}
+        <DialogFooter className="sticky -bottom-6 -mx-6 -mb-6 border-t bg-popover px-6 pb-6 pt-4">
           <Button type="button" variant="outline" disabled={run.isPending} onClick={onClose}>
             {unsure ? 'Close' : 'Cancel'}
           </Button>
@@ -377,8 +378,8 @@ function Leaves({ sending, count, plan, act }: { sending: Sending; count: number
   return (
     <p className="numeric text-[13px] text-muted-foreground">
       Through <DeliveryLink panel="connections">{connection.name}</DeliveryLink>
-      {connection.test ? ', which delivers nothing' : ''}. {left === Infinity ? 'It has no quota for a day.' : `${pluralize(left, 'message')} left today for messages to many.`}{' '}
-      {days > 0 ? `The quota spreads it over ${pluralize(days + 1, 'day')}.` : `It takes the provider about ${spanText(seconds)}${inOne ? '' : ', the time between the waves apart'}.`}
+      {connection.test ? ', which delivers nothing' : ''}. {left === Infinity ? 'It has no daily quota.' : `${pluralize(left, 'message')} left today for messages to many.`}{' '}
+      {days > 0 ? `The quota spreads it over ${pluralize(days + 1, 'day')}.` : `Sending takes about ${spanText(seconds)}${inOne ? '' : ', beside the time between the waves'}.`}
     </p>
   );
 }
@@ -423,7 +424,7 @@ export function FollowUpDialog({ sending, onClose }: { sending: Sending; onClose
     <Dialog open onOpenChange={(open) => !open && !make.isPending && onClose()}>
       <DialogContent className="max-w-xl">
         <DialogHeader>
-          <DialogTitle className="pr-6">Write to whoever it left</DialogTitle>
+          <DialogTitle className="pr-6">Follow it up</DialogTitle>
           <DialogDescription>A campaign that is over is not started again. This makes a draft with the same words{sending.test ? ', of the version that won,' : ''} for the people below. You read it and send it as any other.</DialogDescription>
         </DialogHeader>
         <div className="min-w-0 space-y-4 text-sm">

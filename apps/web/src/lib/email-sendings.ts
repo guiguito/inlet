@@ -139,8 +139,12 @@ export const sendingsApi = {
 
   eventNames: (id: string) => request<{ events: EventName[] }>(at(id, '/event-names')).then((answer) => answer.events),
   analyticsLink: (id: string) => request<{ linked: { analyticsDatabaseId: string; name: string | null } | null }>(at(id, '/analytics-link')).then((answer) => answer.linked),
-  report: (id: string, sendingId: string) => request<SendingReport>(at(id, `/reports/campaign/${sendingId}`)),
-  exportHref: (id: string, what: 'people' | 'report', sendingId: string, format: 'csv' | 'json') => at(id, `/export/${what}${query({ format, sending: sendingId, ...(what === 'report' ? { kind: 'campaign' } : {}) })}`),
+  /** EM-202: the messages of the test connection are a side of their own. A campaign leaves by one or the other: the one that has its messages. */
+  report: async (id: string, sendingId: string): Promise<SendingReport> => {
+    const real = await request<SendingReport>(at(id, `/reports/campaign/${sendingId}`));
+    return real.messagesOnTheOtherSide > 0 && !real.figures.recipients ? request<SendingReport>(at(id, `/reports/campaign/${sendingId}?test=true`)) : real;
+  },
+  exportHref: (id: string, what: 'people' | 'report', sendingId: string, format: 'csv' | 'json', test: boolean) => at(id, `/export/${what}${query({ format, sending: sendingId, ...(what === 'report' ? { kind: 'campaign', ...(test ? { test: 'true' } : {}) } : {}) })}`),
 };
 
 // --- What a page computes of one -------------------------------------------------------------

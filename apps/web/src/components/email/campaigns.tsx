@@ -27,7 +27,7 @@ const PAGE = 50;
 /** When it left, leaves or was written. */
 function when({ state, startedAt, schedule, createdAt }: SendingListed): string {
   if (startedAt) return formatDateTime(startedAt);
-  if (state === 'scheduled' && schedule) return `${formatDateTime(schedule.at)}, ${schedule.local.slice(11, 16)} in ${cityOf(schedule.timezone)}`;
+  if (state === 'scheduled' && schedule) return `${formatDateTime(schedule.at)}, which is ${schedule.local.slice(11, 16)} in ${cityOf(schedule.timezone)}`;
   return `Written ${formatDateTime(createdAt)}`;
 }
 const meant = ({ audience, confirmedCount }: SendingListed) => (audience ? audience.size - audience.heldOut : confirmedCount);

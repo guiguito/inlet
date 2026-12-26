@@ -69,7 +69,7 @@ export const STATES: Record<State_, { words: string; tone: Tone }> = {
 export function SendingState({ sending, live = false }: { sending: Pick<SendingSummary, 'state'>; live?: boolean }) {
   const { words, tone } = STATES[sending.state];
   return (
-    <span {...(live ? { role: 'status', 'data-testid': 'sending-state' } : {})} className="text-foreground">
+    <span {...(live ? { role: 'status', 'data-testid': 'sending-state' } : {})} className="inline-flex text-foreground">
       <State tone={tone}>{words}</State>
     </span>
   );
@@ -201,7 +201,8 @@ export function useImportNames(ids: readonly string[]): (id: string) => string {
 
 // --- The guard ------------------------------------------------------------------------------
 
-const MEASURES = { bounces: 'bounced for good', complaints: 'reported as spam' } as const;
+const MEASURES = { bounces: 'bounced for good', complaints: 'were reported as spam' } as const;
+const MEASURED = { bounces: 'Bounced for good', complaints: 'Reported as spam' } as const;
 /** EM-670: what the guard sees beside its limits. */
 export function GuardFigures({ guard }: { guard: { bounces: Judged; complaints: Judged } }) {
   return (
@@ -210,7 +211,7 @@ export function GuardFigures({ guard }: { guard: { bounces: Judged; complaints: 
         const { count, of, limitPercent, minimum, crossed } = guard[name];
         return (
           <div key={name}>
-            <dt className="text-[13px] text-muted-foreground">{MEASURES[name][0]!.toUpperCase() + MEASURES[name].slice(1)}</dt>
+            <dt className="text-[13px] text-muted-foreground">{MEASURED[name]}</dt>
             <dd className="numeric">
               <span className={cn('font-medium', crossed && 'text-destructive')}>
                 {count.toLocaleString()} of {of.toLocaleString()}
@@ -239,7 +240,7 @@ export function GuardReason({ figures }: { figures: GuardFound }) {
         .filter((name) => figures[name].crossed)
         .map((name) => (
           <p key={name} className="numeric">
-            {figures[name].count.toLocaleString()} of {figures[name].of.toLocaleString()} messages were {MEASURES[name]}: {percentText(figures[name].count / figures[name].of)}, over the limit of {figures[name].limitPercent.toLocaleString()}%.
+            {figures[name].count.toLocaleString()} of {figures[name].of.toLocaleString()} messages {MEASURES[name]}: {percentText(figures[name].count / figures[name].of)}, over the limit of {figures[name].limitPercent.toLocaleString()}%.
           </p>
         ))}
       {sources.length > 0 ? (
@@ -286,6 +287,8 @@ export function WaveTrack({ sending }: { sending: Pick<Sending, 'waves' | 'nextW
 export function WaveTable({ sending }: { sending: Sending }) {
   const nameOf = useActorName();
   const { waves, goal, draft } = sending;
+  const { database } = usePeople();
+  const tracking = draft.tracking ?? database.tracking;
   const share = (count: number, of: number) => (of > 0 ? <span className="block text-xs text-muted-foreground">{percentText(count / of)}</span> : null);
   const sum = (name: keyof Wave['figures']) => waves.reduce((total, { figures }) => total + figures[name], 0);
   const columns: { label: string; cell: (figures: Wave['figures']) => ReactNode }[] = [
@@ -295,7 +298,8 @@ export function WaveTable({ sending }: { sending: Sending }) {
     { label: 'Spam', cell: ({ complained }) => complained.toLocaleString() },
     ...(sum('failed') + sum('unknown') > 0 ? [{ label: 'Failed or unknown', cell: ({ failed, unknown }: Wave['figures']) => (failed + unknown).toLocaleString() }] : []),
     ...(sum('skippedFrequencyCap') > 0 ? [{ label: 'Over the cap', cell: ({ skippedFrequencyCap }: Wave['figures']) => skippedFrequencyCap.toLocaleString() }] : []),
-    { label: 'Clicked, of those tracked', cell: ({ trackedClicked }) => trackedClicked.toLocaleString() },
+    // Clicks counted in total are of no wave: a column of zeros would say that nobody clicked.
+    ...(tracking.clicks === 'individual' || sum('trackedClicked') > 0 ? [{ label: 'Clicked, of those tracked', cell: ({ trackedClicked }: Wave['figures']) => trackedClicked.toLocaleString() }] : []),
     ...(goal || draft.goal ? [{ label: 'Did it after', cell: ({ goalReached }: Wave['figures']) => goalReached.toLocaleString() }] : []),
   ];
   return (
@@ -317,9 +321,9 @@ export function WaveTable({ sending }: { sending: Sending }) {
         <TableBody>
           {waves.map((wave) => (
             <TableRow key={wave.number}>
-              <TableCell className="numeric">{wave.number}</TableCell>
-              <TableCell className="numeric text-right font-medium">{wave.people.toLocaleString()}</TableCell>
-              <TableCell className="min-w-44">
+              <TableCell className="numeric align-top">{wave.number}</TableCell>
+              <TableCell className="numeric text-right align-top font-medium">{wave.people.toLocaleString()}</TableCell>
+              <TableCell className="min-w-44 align-top">
                 {wave.releasedBy ? `By ${nameOf(wave.releasedBy)}` : 'By itself'}
                 <span className="numeric block text-xs text-muted-foreground">
                   {formatDateTime(wave.releasedAt)}

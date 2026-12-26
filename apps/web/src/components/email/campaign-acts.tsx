@@ -129,7 +129,7 @@ export function CampaignActs({ sending, onAsk, before, children }: { sending: Se
         return button('Make it a draft again', press(() => sendingsApi.unschedule(database.id, id), 'It is a draft again.'), { main: true });
       case 'sent':
       case 'stopped':
-        return audience ? button('Write to whoever it left', () => onAsk('follow-up')) : null;
+        return audience ? button('Follow it up', () => onAsk('follow-up')) : null;
       default:
         return null;
     }
@@ -235,7 +235,7 @@ export function Why({ sending, onAsk }: { sending: Sending; onAsk: (act: SendAct
       {paused ? <Paused sending={sending} /> : null}
       {newer ? (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t pt-3">
-          <div className="min-w-0 max-w-[84ch] flex-1 basis-72">
+          <div className="min-w-0 flex-1 basis-72 [&>p]:max-w-[84ch]">
             <p className="font-medium">{changesNotInVersion ? 'Changes not in the scheduled version' : 'The brand, the sender or the list changed since'}</p>
             <p>{changesNotInVersion ? 'What you see below is newer than what leaves. If the time comes first, the scheduled version leaves, and the changes are kept in a copy.' : 'It leaves as it was scheduled, unless you update it.'}</p>
           </div>
@@ -317,7 +317,7 @@ function Paused({ sending }: { sending: Sending }) {
   if (by === 'guard' && figures) {
     return (
       <div className="flex flex-wrap items-start gap-x-6 gap-y-3">
-        <div className="min-w-0 max-w-[84ch] flex-1 basis-80 space-y-1.5">
+        <div className="min-w-0 flex-1 basis-80 space-y-1.5 [&>p]:max-w-[84ch]">
           <State tone="bad" className="font-medium">
             The guard paused it
           </State>
@@ -336,7 +336,7 @@ function Paused({ sending }: { sending: Sending }) {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
-        <div className="min-w-0 max-w-[84ch] flex-1 basis-72 space-y-1">
+        <div className="min-w-0 flex-1 basis-72 space-y-1">
           <State tone="paused" className="font-medium">
             Your team paused it
           </State>
@@ -424,7 +424,7 @@ function WithoutThem({ sending, onClose }: { sending: Sending; onClose: () => vo
         </>
       }
     >
-      <ActProblem error={make.error} lost={stopped.current ? 'It is stopped, and the copy could not be made. Try again, or make it later from “Write to whoever it left”.' : undefined} />
+      <ActProblem error={make.error} lost={stopped.current ? 'It is stopped, and the copy could not be made. Try again, or make it later from “Follow it up”.' : undefined} />
     </ConfirmDialog>
   );
 }

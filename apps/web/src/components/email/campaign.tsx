@@ -115,7 +115,7 @@ function Progress({ sending }: { sending: Sending }) {
   return (
     <div className="space-y-2.5">
       <p className="numeric text-[22px] font-semibold leading-tight tracking-tight">
-        {taken.toLocaleString()} of {people(all)} sent theirs
+        Sent to {taken.toLocaleString()} of {people(all)}
       </p>
       <WaveTrack sending={sending} />
       <p className="numeric text-[13px] text-muted-foreground">
@@ -168,7 +168,7 @@ function NextWave({ sending }: { sending: Sending }) {
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
       {said ? (
-        <p className="min-w-0 max-w-[72ch] flex-1 basis-60" data-testid="next-wave">
+        <p className="min-w-0 flex-1 basis-60" data-testid="next-wave">
           {said}
         </p>
       ) : null}
@@ -253,11 +253,13 @@ function Test({ sending, test, onChoose }: { sending: Sending; test: TestResults
     );
   }
   const share = ({ count, of }: { count: number; of: number }) => `${count.toLocaleString()} of ${of.toLocaleString()}${of > 0 ? `, ${percentText(count / of)}` : ''}`;
+  // Of nobody, a click tells nothing: "0 of 0" would read as a version that nobody clicked.
+  const tracked = test.clicks.a.of + test.clicks.b.of > 0;
   const rows: { label: string; a: string; b: string }[] = [
     { label: 'Taken by the provider', a: test.figures.a.accepted.toLocaleString(), b: test.figures.b.accepted.toLocaleString() },
     { label: 'Delivered', a: test.figures.a.delivered.toLocaleString(), b: test.figures.b.delivered.toLocaleString() },
     { label: 'Unsubscribed', a: test.figures.a.unsubscribed.toLocaleString(), b: test.figures.b.unsubscribed.toLocaleString() },
-    { label: 'Clicked, of those tracked', a: share(test.clicks.a), b: share(test.clicks.b) },
+    ...(tracked ? [{ label: 'Clicked, of those tracked', a: share(test.clicks.a), b: share(test.clicks.b) }] : []),
     ...(test.goal ? [{ label: 'Did it after, of those delivered', a: share(test.goal.a), b: share(test.goal.b) }] : []),
     ...(test.counted && (test.counted.a.clicks !== null || test.counted.b.clicks !== null) ? [{ label: 'Clicks in total, which are no people', a: (test.counted.a.clicks ?? 0).toLocaleString(), b: (test.counted.b.clicks ?? 0).toLocaleString() }] : []),
     ...(test.counted && (test.counted.a.opens !== null || test.counted.b.opens !== null) ? [{ label: 'Openings in total, which are no people', a: (test.counted.a.opens ?? 0).toLocaleString(), b: (test.counted.b.opens ?? 0).toLocaleString() }] : []),
@@ -284,7 +286,7 @@ function Test({ sending, test, onChoose }: { sending: Sending; test: TestResults
               <span className="sr-only">Figure</span>
             </TableHead>
             {(['a', 'b'] as const).map((version) => (
-              <TableHead key={version} className="min-w-36 whitespace-normal py-2 align-top">
+              <TableHead key={version} className="min-w-28 whitespace-normal py-2 align-top">
                 Version {version.toUpperCase()}
                 {says[version] ? <span className="block break-words font-normal text-muted-foreground" dir="auto">{says[version]}</span> : null}
               </TableHead>
@@ -310,7 +312,7 @@ function Test({ sending, test, onChoose }: { sending: Sending; test: TestResults
         ) : null}
         <div>
           <h4 className="text-[13px] font-medium">By clicks</h4>
-          <Difference of={test.clicks} better="B does better." worse="A does better." />
+          {tracked ? <Difference of={test.clicks} better="B does better." worse="A does better." /> : <p className="text-[13px] text-muted-foreground">Nobody who received it is tracked one by one, so clicks cannot tell the two apart.</p>}
         </div>
         {test.counted === null ? <p className="text-[13px] text-muted-foreground">Clicks and openings in total are not shown any more: the others received {chosen ?? 'the version that won'} too, and theirs cannot be told apart.</p> : null}
         {test.note ? <p className="text-[13px]">{test.note}</p> : null}
@@ -385,7 +387,7 @@ function CampaignReport({ sending }: { sending: Sending }) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h3 id="report-title" className="text-[15px] font-semibold">
-            What became of it
+            The report
           </h3>
           {data.testConnection ? <p className="text-[13px] text-muted-foreground">Through the test connection, which delivers nothing: these are made-up outcomes.</p> : null}
         </div>
@@ -403,7 +405,7 @@ function CampaignReport({ sending }: { sending: Sending }) {
             <DropdownMenuContent align="end" className="max-w-72">
               {([['people', 'csv', 'Everybody it was for, as CSV'], ['people', 'json', 'Everybody it was for, as JSON'], ['report', 'csv', 'The report, as CSV'], ['report', 'json', 'The report, as JSON']] as const).map(([what, format, words]) => (
                 <DropdownMenuItem key={words} asChild>
-                  <a href={sendingsApi.exportHref(database.id, what, sending.id, format)} download>
+                  <a href={sendingsApi.exportHref(database.id, what, sending.id, format, data.testConnection)} download>
                     {words}
                   </a>
                 </DropdownMenuItem>

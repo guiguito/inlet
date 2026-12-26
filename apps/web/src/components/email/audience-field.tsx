@@ -215,7 +215,7 @@ function Exclusions({ exclude, onChange, disabled }: { exclude: Audience['exclud
           {lines.map(({ of, one }) => (
             <li key={`${of} ${one}`} className="flex items-center justify-between gap-2 py-1 pl-3 pr-1.5">
               <span className="min-w-0 break-words">
-                <span className="text-muted-foreground">Not: {KINDS[of].says.toLowerCase()}</span> {nameOf(of, one)}
+                <span className="text-muted-foreground">Without {KINDS[of].says.toLowerCase()}</span> {nameOf(of, one)}
               </span>
               {disabled ? null : (
                 <Button type="button" size="icon-sm" variant="ghost" aria-label={`Do not leave out: ${KINDS[of].says.toLowerCase()} ${of === 'imports' ? importName(one) : one}`} onClick={() => (onChange({ ...exclude, [of]: exclude[of].filter((other) => other !== one) }), focusNext(add))}>
@@ -316,10 +316,10 @@ export function AudienceCountCard({ query, waitsFor }: { query: ReturnType<typeo
             </p>
             {data.recipients === 0 ? <p>Nobody would receive it, so it cannot be sent.</p> : null}
             <LeftOut leftOut={data.leftOut} />
-            {data.languages.length > 1 || data.languages.some(({ language, edition }) => language !== edition) ? (
+            {tellsLanguages(data.languages) ? (
               <div>
                 <h4 className="text-[13px] font-medium">What they read</h4>
-                <Languages languages={data.languages} />
+                <Languages languages={data.languages} heldOut={data.leftOut.held_out ?? 0} />
               </div>
             ) : null}
             {data.contacts.length > 0 ? (
@@ -342,8 +342,10 @@ export function AudienceCountCard({ query, waitsFor }: { query: ReturnType<typeo
     </Card>
   );
 }
+/** Nothing to say of one language that everybody reads. */
+export const tellsLanguages = (languages: { language: string; edition: string }[]) => languages.length > 1 || languages.some(({ language, edition }) => language !== edition);
 /** Readers by language, and the edition each receives when it is not their own. */
-export function Languages({ languages }: { languages: { language: string; people: number; edition: string }[] }) {
+export function Languages({ languages, heldOut }: { languages: { language: string; people: number; edition: string }[]; heldOut: number }) {
   const shown = [...languages].sort((a, b) => b.people - a.people);
   return (
     <ul className="numeric space-y-0.5 text-[13px]">
@@ -353,7 +355,8 @@ export function Languages({ languages }: { languages: { language: string; people
           {edition !== language ? <span className="text-muted-foreground">, who receive the {calledLanguage(edition)} one</span> : null}
         </li>
       ))}
-      {shown.length > 8 ? <li>and {shown.length - 8} more</li> : null}
+      {shown.length > 8 ? <li>and {shown.length - 8} more languages</li> : null}
+      {heldOut > 0 ? <li className="text-muted-foreground">With those held out.</li> : null}
     </ul>
   );
 }

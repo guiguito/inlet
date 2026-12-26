@@ -108,6 +108,7 @@ function Steps({ plan, count, first, disabled, onChange, onRelease }: { plan: St
                     <option value="by_itself">{index === 0 ? 'at the start' : 'by itself'}</option>
                     <option value="by_hand">when somebody releases it</option>
                   </select>
+                  {'rest' in step && !disabled && plan.steps.length > 2 ? <span className="hidden size-8 sm:block" /> : null}
                   {'rest' in step || disabled || plan.steps.length <= 2 ? null : (
                     <Button type="button" size="icon-sm" variant="ghost" aria-label={`Remove wave ${number}`} onClick={() => (steps((all) => all.filter((_, place) => place !== index)), focusNext(add))}>
                       <TrashIcon />

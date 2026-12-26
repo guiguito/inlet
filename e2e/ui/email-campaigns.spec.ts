@@ -1,5 +1,6 @@
 import { expect, test, type APIRequestContext, type Browser, type Page } from '@playwright/test';
 import { Client } from 'pg';
+import { quotaLeft, timeToSend } from '../../apps/web/src/lib/email-sendings';
 import { E2E } from '../env';
 
 /**
@@ -156,6 +157,8 @@ test('a bounce past the limit pauses it, the page says why, and a copy leaves ou
   await expect(why).toContainText('bounced for good');
   await expect(why).toContainText('2%');
   await expect(why).toContainText('old-tool.csv');
+  // Those of the test connection are a side of their own, and are shown when there is no other.
+  await expect(page.getByTestId('campaign-report')).toContainText('Taken by the provider');
   expect(await acts(page)).toEqual(expect.arrayContaining(['Resume', 'Stop']));
   await why.getByRole('button', { name: 'Go on in a copy without them' }).click();
   await expect(dialog(page)).toContainText('old-tool.csv');
@@ -242,6 +245,83 @@ test('a double press sends once, an answer that is lost is looked up, and a fail
   await expect(dialog(page).getByRole('button', { name: 'Send to 3 people' })).toBeVisible();
 });
 
+test('how long it takes is that of the slowest of three', () => {
+  const connection = (rate: number | null, daily: number | null, usageToday = 0) => ({ usageToday, capabilities: { rate: { messages: rate }, daily: { messages: daily, window: 'utc_day' }, events: { arrive: 'webhook', proof: null } } }) as Parameters<typeof timeToSend>[1];
+  expect(timeToSend(100_000, connection(null, null))).toEqual({ seconds: 250, days: 0 });
+  // A tenth of the rate and of the quota is kept for receipts.
+  expect(timeToSend(1_260, connection(14, null))).toEqual({ seconds: 100, days: 0 });
+  expect(quotaLeft(connection(14, 50_000, 5_000))).toBe(40_000);
+  expect(timeToSend(100_000, connection(14, 50_000, 5_000)).days).toBe(2);
+  expect(timeToSend(1, connection(14, 50_000))).toEqual({ seconds: 1, days: 0 });
+});
+
+test('beyond 2,000 people a first tenth leaves, unless somebody says otherwise in the dialog', async ({ page, request }) => {
+  test.setTimeout(120_000);
+  const s = await seed(request, 'First tenth');
+  await s.people(named('p', 2_100));
+  const { id } = await s.write();
+  await signIn(page);
+  await page.goto(s.at(`&open=${id}`));
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(dialog(page)).toContainText('500 people first, then 1 more wave, 30 min after the one before.');
+  await dialog(page).getByRole('checkbox', { name: 'Begin with a first tenth' }).click();
+  await expect(dialog(page)).toContainText('Everybody at once.');
+  // The choice was saved, on a revision of its own, which is the one that is sent.
+  await dialog(page).getByRole('button', { name: 'Send to 2,100 people' }).click();
+  await expect(page.getByTestId('wave-table')).toContainText('2,100', { timeout: 30_000 });
+  expect((await s.read(id)).draft.skipFirstTenth).toBe(true);
+});
+
+test('failed messages are sent again by their number, and those nobody knows about only when somebody accepts it', async ({ page, request }) => {
+  test.setTimeout(90_000);
+  const s = await seed(request, 'Again');
+  await s.people([...named('p', 3), 'failed+1@test.inlet', 'failed+2@test.inlet', 'unknown+1@test.inlet']);
+  const { id } = await s.write({ plan: { steps: [{ percent: 100, release: 'by_itself' }, { rest: true }], release: 'by_hand', everyMinutes: 240 } });
+  await s.sendNow(id);
+  await expect.poll(async () => (await s.read(id)).waves[0]?.figures.failed, { timeout: 30_000 }).toBe(2);
+  // One that has nobody left ends, and is followed up instead.
+  await s.state(id, 'sent');
+  await signIn(page);
+  await page.goto(s.at(`&open=${id}`));
+  await page.getByRole('button', { name: 'Follow it up' }).click();
+  await dialog(page).getByRole('radio', { name: /Those whose message failed/ }).click();
+  await expect(dialog(page)).toContainText('Nobody knows whether 1 message left');
+  await expect(dialog(page).getByRole('button', { name: 'Make the draft' })).toBeDisabled();
+  await dialog(page).getByRole('checkbox', { name: /may receive it twice/ }).click();
+  await dialog(page).getByRole('button', { name: 'Make the draft' }).click();
+  await expect(page.getByTestId('audience-count')).toContainText('3 people');
+
+  // While it is under way they go again in place.
+  const other = await s.write({ name: 'Under way', plan: { steps: [{ people: 5, release: 'by_itself' }, { rest: true }], release: 'by_hand', everyMinutes: 240 } });
+  await s.sendNow(other.id);
+  await s.handed(other.id);
+  await expect.poll(async () => (await s.read(other.id)).waves[0].figures.failed, { timeout: 20_000 }).toBeGreaterThan(0);
+  const failed = (await s.read(other.id)).waves[0].figures.failed as number;
+  await page.goto(s.at(`&open=${other.id}`));
+  await page.getByRole('button', { name: 'Send them again' }).click();
+  await dialog(page).getByRole('button', { name: `Send again to ${failed} ${failed === 1 ? 'person' : 'people'}` }).click();
+  await expect(dialog(page)).toHaveCount(0);
+  await expect.poll(async () => (await s.api('/activity?limit=20')).activity.filter((one: Json) => one.kind === 'sending_retried').map((one: Json) => one.details.recipients)).toEqual([failed]);
+});
+
+test('a goal on an event of the product says whom it can count', async ({ page, request }) => {
+  const s = await seed(request, 'Product goal');
+  await s.people(named('p', 2));
+  const analytics = await (await request.post(`/v1/projects/${s.projectId}/analytics-databases`, { data: { name: 'Harbour app' } })).json();
+  await s.api('/analytics-link', { analyticsDatabaseId: analytics.id }, 'PUT');
+  const { id } = await s.write();
+  await signIn(page);
+  await page.goto(s.at(`&open=${id}`));
+  await page.getByRole('switch', { name: 'Set a goal' }).click();
+  const goal = page.getByTestId('goal-field');
+  await goal.getByLabel('Where the event comes from').selectOption({ label: 'The product: Harbour app' });
+  await goal.getByLabel('Event', { exact: true }).fill('chart_opened');
+  await expect(goal).toContainText('Only people with a user ID can be followed into the product');
+  await expect(goal).toContainText('No event of this name was ever reported');
+  await saved(page);
+  expect((await s.read(id)).draft.goal).toMatchObject({ source: 'analytics', event: 'chart_opened' });
+});
+
 // --- States -----------------------------------------------------------------------------------------
 
 test('every state offers its acts and no other', async ({ page, request }) => {
@@ -294,8 +374,8 @@ test('every state offers its acts and no other', async ({ page, request }) => {
   await expect(dialog(page)).toContainText('13 people');
   await dialog(page).getByRole('button', { name: 'Stop it for good' }).click();
   await expect(page.getByTestId('sending-state')).toContainText('Stopped');
-  await expect.poll(() => acts(page)).toEqual(['Write to whoever it left', 'More']);
-  await page.getByRole('button', { name: 'Write to whoever it left' }).click();
+  await expect.poll(() => acts(page)).toEqual(['Follow it up', 'More']);
+  await page.getByRole('button', { name: 'Follow it up' }).click();
   await dialog(page).getByRole('radio', { name: /Those it was stopped before/ }).click();
   await dialog(page).getByRole('button', { name: 'Make the draft' }).click();
   await expect(page.getByRole('heading', { name: 'Draft (follow-up)', level: 2 })).toBeVisible();
@@ -309,7 +389,7 @@ test('every state offers its acts and no other', async ({ page, request }) => {
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'More' }).click();
   await page.getByRole('menuitem', { name: 'Archive' }).click();
-  await expect(page.getByText('Archived')).toBeVisible();
+  await expect(page.getByTestId('control-room').getByText('Archived', { exact: true })).toBeVisible();
   await page.goto(s.at());
   await expect(page.getByRole('link', { name: 'Draft', exact: true })).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Scheduled', exact: true })).toBeVisible();
@@ -496,6 +576,13 @@ async function large(s: Seeded): Promise<string> {
   await s.api(`/sendings/${id}/schedule`, { local: '2031-03-04T09:00', timezone: 'UTC', confirmRecipientCount: await s.count(id) }, 'PUT');
   await sql(`update email_sendings set state = 'paused', paused_by = 'person', scheduled_at = null, scheduled_local = null, scheduled_timezone = null, started_at = now() - interval '9 hours', audience_size = 111111, held_out = 11111, released_place = 55555, staged_place = 111111, staged_at = now(), confirmed_count = 100000, left_out = '{"suppressed": 1204, "marketing_paused": 87, "frequency_cap": 312}' where id = $1`, [id]);
   for (const [number, people, from] of [[1, 5000, 1], [2, 15000, 5556], [3, 30000, 22223]] as const) await sql(`insert into email_waves (sending_id, number, from_place, to_place, people, created_at, released_at, handed_over_at) values ($1, $2, $3, $4, $5, now() - make_interval(hours => $6), now(), $7)`, [id, number, from, from + people, people, 9 - number * 2, number === 3 ? null : new Date()]);
+  const waves = [[1, 5000, 5000, 4931, 21, 1, 402], [2, 15000, 15000, 14760, 74, 4, 1190], [3, 30000, 18244, 17102, 81, 3, 640]] as const;
+  for (const [wave, , accepted, delivered, bounced, complained, reached] of waves) {
+    for (const [dimension, value] of [['total', ''], ['domain', 'gmail.com'], ['language', 'en']] as const) {
+      await sql(`insert into email_counters (email_database_id, sending_kind, sending_id, step, wave, variant, day, stream, on_test_connection, dimension, value, recipients, attempted, accepted, delivered, bounced_hard, complained, clicks, unsubscribed, goal_reached)
+        values ($1, 'campaign', $2, '', $3, '', current_date, 'marketing', false, $4, $5, $6, $6, $6, $7, $8, $9, $10, $11, $12)`, [s.databaseId, id, wave, dimension, value, accepted, delivered, bounced, complained, Math.round(delivered / 9), Math.round(delivered / 700), reached]);
+    }
+  }
   return id;
 }
 
@@ -531,7 +618,7 @@ test('every screen of campaigns, in both themes, at 1440, 390 and 1920 pixels', 
   };
   const screens: [string, string, (() => Promise<void>)?][] = [
     ['list', ''], ['new', '&open=new-campaign'], ['editor', `&open=${full.id}`], ['scheduled', `&open=${scheduled.id}`], ['test', `&open=${tested.id}`], ['guard', `&open=${paused.id}`], ['sent', `&open=${over.id}`], ['restored', `&open=${held.id}`], ['large', `&open=${many}`],
-    ['send', `&open=${full.id}`, press(/^Send$/)], ['schedule', `&open=${full.id}`, press('Schedule')], ['resume', `&open=${paused.id}`, press('Resume')], ['follow-up', `&open=${over.id}`, press('Write to whoever it left')], ['choose', `&open=${tested.id}`, press('Choose B for the others')],
+    ['send', `&open=${full.id}`, press(/^Send$/)], ['schedule', `&open=${full.id}`, press('Schedule')], ['resume', `&open=${paused.id}`, press('Resume')], ['follow-up', `&open=${over.id}`, press('Follow it up')], ['choose', `&open=${tested.id}`, press('Choose B for the others')],
   ];
   for (const [width, theme] of [[1440, 'light'], [1440, 'dark'], [390, 'light'], [390, 'dark'], [1920, 'light']] as const) {
     await page.setViewportSize({ width, height: 900 });
@@ -540,6 +627,13 @@ test('every screen of campaigns, in both themes, at 1440, 390 and 1920 pixels', 
       await page.goto(s.at(open));
       await expect(page.locator('main .animate-pulse')).toHaveCount(0);
       await then?.();
+      if (name === 'editor') {
+        const frame = page.getByTestId('preview').locator('iframe');
+        await expect(frame.contentFrame().getByText('it works without a network')).toBeVisible();
+        // A picture of the whole page leaves such a frame white: another one of what is in sight.
+        await frame.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: test.info().outputPath(`${width}-${theme}-preview.png`), animations: 'disabled' });
+      }
       await noSideways(page, `${name} at ${width}`);
       const unnamed = await page.evaluate(() =>
         [...document.querySelectorAll('main :is(input:not([type=file]), select, textarea, button, iframe), [role=dialog] :is(input, select, textarea, button)')]

@@ -255,7 +255,7 @@
     background-size: 1rem;
   }
   /* The browser draws the calendar's button itself, in black unless told. */
-  .dark input:is([type='date'], [type='datetime-local']) {
+  .dark input:is([type='date'], [type='time'], [type='datetime-local']) {
     color-scheme: dark;
   }
   .select-native option {
