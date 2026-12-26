@@ -93657,6 +93657,10 @@
                       "type": "boolean",
                       "description": "EM-453: the brand, the sender, the layout or the name of the list changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
                     },
+                    "nothingLeft": {
+                      "type": "boolean",
+                      "description": "EM-477, EM-605: none of its messages left, or may have. A Creator deletes it, whole. False while it leaves and once it did: an Admin deletes it with its report, once it is over."
+                    },
                     "followUps": {
                       "type": "integer",
                       "minimum": -9007199254740991,
@@ -94822,6 +94826,7 @@
                     "updatedAt",
                     "draft",
                     "updateAvailable",
+                    "nothingLeft",
                     "followUps",
                     "waves",
                     "nextWave",
@@ -95688,6 +95693,10 @@
                       "type": "boolean",
                       "description": "EM-453: the brand, the sender, the layout or the name of the list changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
                     },
+                    "nothingLeft": {
+                      "type": "boolean",
+                      "description": "EM-477, EM-605: none of its messages left, or may have. A Creator deletes it, whole. False while it leaves and once it did: an Admin deletes it with its report, once it is over."
+                    },
                     "followUps": {
                       "type": "integer",
                       "minimum": -9007199254740991,
@@ -96853,6 +96862,7 @@
                     "updatedAt",
                     "draft",
                     "updateAvailable",
+                    "nothingLeft",
                     "followUps",
                     "waves",
                     "nextWave",
@@ -100665,6 +100675,10 @@
                       "type": "boolean",
                       "description": "EM-453: the brand, the sender, the layout or the name of the list changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
                     },
+                    "nothingLeft": {
+                      "type": "boolean",
+                      "description": "EM-477, EM-605: none of its messages left, or may have. A Creator deletes it, whole. False while it leaves and once it did: an Admin deletes it with its report, once it is over."
+                    },
                     "followUps": {
                       "type": "integer",
                       "minimum": -9007199254740991,
@@ -101830,6 +101844,7 @@
                     "updatedAt",
                     "draft",
                     "updateAvailable",
+                    "nothingLeft",
                     "followUps",
                     "waves",
                     "nextWave",
@@ -105254,6 +105269,10 @@
                       "type": "boolean",
                       "description": "EM-453: the brand, the sender, the layout or the name of the list changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
                     },
+                    "nothingLeft": {
+                      "type": "boolean",
+                      "description": "EM-477, EM-605: none of its messages left, or may have. A Creator deletes it, whole. False while it leaves and once it did: an Admin deletes it with its report, once it is over."
+                    },
                     "followUps": {
                       "type": "integer",
                       "minimum": -9007199254740991,
@@ -106419,6 +106438,7 @@
                     "updatedAt",
                     "draft",
                     "updateAvailable",
+                    "nothingLeft",
                     "followUps",
                     "waves",
                     "nextWave",
@@ -107267,6 +107287,10 @@
                       "type": "boolean",
                       "description": "EM-453: the brand, the sender, the layout or the name of the list changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
                     },
+                    "nothingLeft": {
+                      "type": "boolean",
+                      "description": "EM-477, EM-605: none of its messages left, or may have. A Creator deletes it, whole. False while it leaves and once it did: an Admin deletes it with its report, once it is over."
+                    },
                     "followUps": {
                       "type": "integer",
                       "minimum": -9007199254740991,
@@ -108432,6 +108456,7 @@
                     "updatedAt",
                     "draft",
                     "updateAvailable",
+                    "nothingLeft",
                     "followUps",
                     "waves",
                     "nextWave",
@@ -110031,6 +110056,10 @@
                       "type": "boolean",
                       "description": "EM-453: the brand, the sender, the layout or the name of the list changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
                     },
+                    "nothingLeft": {
+                      "type": "boolean",
+                      "description": "EM-477, EM-605: none of its messages left, or may have. A Creator deletes it, whole. False while it leaves and once it did: an Admin deletes it with its report, once it is over."
+                    },
                     "followUps": {
                       "type": "integer",
                       "minimum": -9007199254740991,
@@ -111196,6 +111225,7 @@
                     "updatedAt",
                     "draft",
                     "updateAvailable",
+                    "nothingLeft",
                     "followUps",
                     "waves",
                     "nextWave",
@@ -112103,6 +112133,10 @@
                       "type": "boolean",
                       "description": "EM-453: the brand, the sender, the layout or the name of the list changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
                     },
+                    "nothingLeft": {
+                      "type": "boolean",
+                      "description": "EM-477, EM-605: none of its messages left, or may have. A Creator deletes it, whole. False while it leaves and once it did: an Admin deletes it with its report, once it is over."
+                    },
                     "followUps": {
                       "type": "integer",
                       "minimum": -9007199254740991,
@@ -113268,6 +113302,7 @@
                     "updatedAt",
                     "draft",
                     "updateAvailable",
+                    "nothingLeft",
                     "followUps",
                     "waves",
                     "nextWave",
@@ -114142,6 +114177,10 @@
                       "type": "boolean",
                       "description": "EM-453: the brand, the sender, the layout or the name of the list changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
                     },
+                    "nothingLeft": {
+                      "type": "boolean",
+                      "description": "EM-477, EM-605: none of its messages left, or may have. A Creator deletes it, whole. False while it leaves and once it did: an Admin deletes it with its report, once it is over."
+                    },
                     "followUps": {
                       "type": "integer",
                       "minimum": -9007199254740991,
@@ -115307,6 +115346,7 @@
                     "updatedAt",
                     "draft",
                     "updateAvailable",
+                    "nothingLeft",
                     "followUps",
                     "waves",
                     "nextWave",
@@ -116198,6 +116238,10 @@
                       "type": "boolean",
                       "description": "EM-453: the brand, the sender, the layout or the name of the list changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
                     },
+                    "nothingLeft": {
+                      "type": "boolean",
+                      "description": "EM-477, EM-605: none of its messages left, or may have. A Creator deletes it, whole. False while it leaves and once it did: an Admin deletes it with its report, once it is over."
+                    },
                     "followUps": {
                       "type": "integer",
                       "minimum": -9007199254740991,
@@ -117363,6 +117407,7 @@
                     "updatedAt",
                     "draft",
                     "updateAvailable",
+                    "nothingLeft",
                     "followUps",
                     "waves",
                     "nextWave",
@@ -118258,6 +118303,10 @@
                       "type": "boolean",
                       "description": "EM-453: the brand, the sender, the layout or the name of the list changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
                     },
+                    "nothingLeft": {
+                      "type": "boolean",
+                      "description": "EM-477, EM-605: none of its messages left, or may have. A Creator deletes it, whole. False while it leaves and once it did: an Admin deletes it with its report, once it is over."
+                    },
                     "followUps": {
                       "type": "integer",
                       "minimum": -9007199254740991,
@@ -119423,6 +119472,7 @@
                     "updatedAt",
                     "draft",
                     "updateAvailable",
+                    "nothingLeft",
                     "followUps",
                     "waves",
                     "nextWave",
@@ -120328,6 +120378,10 @@
                       "type": "boolean",
                       "description": "EM-453: the brand, the sender, the layout or the name of the list changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
                     },
+                    "nothingLeft": {
+                      "type": "boolean",
+                      "description": "EM-477, EM-605: none of its messages left, or may have. A Creator deletes it, whole. False while it leaves and once it did: an Admin deletes it with its report, once it is over."
+                    },
                     "followUps": {
                       "type": "integer",
                       "minimum": -9007199254740991,
@@ -121493,6 +121547,7 @@
                     "updatedAt",
                     "draft",
                     "updateAvailable",
+                    "nothingLeft",
                     "followUps",
                     "waves",
                     "nextWave",
@@ -122382,6 +122437,10 @@
                       "type": "boolean",
                       "description": "EM-453: the brand, the sender, the layout or the name of the list changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
                     },
+                    "nothingLeft": {
+                      "type": "boolean",
+                      "description": "EM-477, EM-605: none of its messages left, or may have. A Creator deletes it, whole. False while it leaves and once it did: an Admin deletes it with its report, once it is over."
+                    },
                     "followUps": {
                       "type": "integer",
                       "minimum": -9007199254740991,
@@ -123547,6 +123606,7 @@
                     "updatedAt",
                     "draft",
                     "updateAvailable",
+                    "nothingLeft",
                     "followUps",
                     "waves",
                     "nextWave",
@@ -124443,6 +124503,10 @@
                       "type": "boolean",
                       "description": "EM-453: the brand, the sender, the layout or the name of the list changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
                     },
+                    "nothingLeft": {
+                      "type": "boolean",
+                      "description": "EM-477, EM-605: none of its messages left, or may have. A Creator deletes it, whole. False while it leaves and once it did: an Admin deletes it with its report, once it is over."
+                    },
                     "followUps": {
                       "type": "integer",
                       "minimum": -9007199254740991,
@@ -125608,6 +125672,7 @@
                     "updatedAt",
                     "draft",
                     "updateAvailable",
+                    "nothingLeft",
                     "followUps",
                     "waves",
                     "nextWave",
@@ -126495,6 +126560,10 @@
                     "updateAvailable": {
                       "type": "boolean",
                       "description": "EM-453: the brand, the sender, the layout or the name of the list changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
+                    },
+                    "nothingLeft": {
+                      "type": "boolean",
+                      "description": "EM-477, EM-605: none of its messages left, or may have. A Creator deletes it, whole. False while it leaves and once it did: an Admin deletes it with its report, once it is over."
                     },
                     "followUps": {
                       "type": "integer",
@@ -127696,6 +127765,7 @@
                     "updatedAt",
                     "draft",
                     "updateAvailable",
+                    "nothingLeft",
                     "followUps",
                     "waves",
                     "nextWave",
@@ -128590,6 +128660,10 @@
                       "type": "boolean",
                       "description": "EM-453: the brand, the sender, the layout or the name of the list changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
                     },
+                    "nothingLeft": {
+                      "type": "boolean",
+                      "description": "EM-477, EM-605: none of its messages left, or may have. A Creator deletes it, whole. False while it leaves and once it did: an Admin deletes it with its report, once it is over."
+                    },
                     "followUps": {
                       "type": "integer",
                       "minimum": -9007199254740991,
@@ -129755,6 +129829,7 @@
                     "updatedAt",
                     "draft",
                     "updateAvailable",
+                    "nothingLeft",
                     "followUps",
                     "waves",
                     "nextWave",
@@ -130638,6 +130713,10 @@
                       "type": "boolean",
                       "description": "EM-453: the brand, the sender, the layout or the name of the list changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
                     },
+                    "nothingLeft": {
+                      "type": "boolean",
+                      "description": "EM-477, EM-605: none of its messages left, or may have. A Creator deletes it, whole. False while it leaves and once it did: an Admin deletes it with its report, once it is over."
+                    },
                     "followUps": {
                       "type": "integer",
                       "minimum": -9007199254740991,
@@ -131803,6 +131882,7 @@
                     "updatedAt",
                     "draft",
                     "updateAvailable",
+                    "nothingLeft",
                     "followUps",
                     "waves",
                     "nextWave",
@@ -132682,6 +132762,10 @@
                       "type": "boolean",
                       "description": "EM-453: the brand, the sender, the layout or the name of the list changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
                     },
+                    "nothingLeft": {
+                      "type": "boolean",
+                      "description": "EM-477, EM-605: none of its messages left, or may have. A Creator deletes it, whole. False while it leaves and once it did: an Admin deletes it with its report, once it is over."
+                    },
                     "followUps": {
                       "type": "integer",
                       "minimum": -9007199254740991,
@@ -133847,6 +133931,7 @@
                     "updatedAt",
                     "draft",
                     "updateAvailable",
+                    "nothingLeft",
                     "followUps",
                     "waves",
                     "nextWave",
@@ -134710,6 +134795,10 @@
                       "type": "boolean",
                       "description": "EM-453: the brand, the sender, the layout or the name of the list changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
                     },
+                    "nothingLeft": {
+                      "type": "boolean",
+                      "description": "EM-477, EM-605: none of its messages left, or may have. A Creator deletes it, whole. False while it leaves and once it did: an Admin deletes it with its report, once it is over."
+                    },
                     "followUps": {
                       "type": "integer",
                       "minimum": -9007199254740991,
@@ -135875,6 +135964,7 @@
                     "updatedAt",
                     "draft",
                     "updateAvailable",
+                    "nothingLeft",
                     "followUps",
                     "waves",
                     "nextWave",
@@ -138565,6 +138655,128 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 64
+                  },
+                  "correction": {
+                    "description": "EM-472. For `reader` with an `issueId`: its page as it would be with this title and this content, which are not published.",
+                    "type": "object",
+                    "properties": {
+                      "title": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "content": {
+                        "description": "By language, such as `{\"en\": {\"format\": \"blocks\", \"subject\": \"…\", \"preheader\": \"…\", \"markdown\": \"…\"}}`. A body is `blocks` or `markdown` in the format `blocks`, `html` or `text` in the others, with an optional `plainText`. Every language has the same format.",
+                        "type": "object",
+                        "propertyNames": {
+                          "type": "string"
+                        },
+                        "additionalProperties": {
+                          "oneOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "format": {
+                                  "type": "string",
+                                  "enum": [
+                                    "blocks"
+                                  ]
+                                },
+                                "subject": {
+                                  "default": "",
+                                  "type": "string"
+                                },
+                                "preheader": {
+                                  "default": "",
+                                  "type": "string"
+                                },
+                                "blocks": {
+                                  "type": "array",
+                                  "items": {
+                                    "$ref": "#/components/schemas/EmailBlockInput"
+                                  }
+                                },
+                                "plainText": {
+                                  "type": "string"
+                                },
+                                "plainTextFor": {
+                                  "type": "string",
+                                  "maxLength": 64
+                                }
+                              },
+                              "required": [
+                                "format",
+                                "blocks"
+                              ]
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "format": {
+                                  "type": "string",
+                                  "enum": [
+                                    "html"
+                                  ]
+                                },
+                                "subject": {
+                                  "default": "",
+                                  "type": "string"
+                                },
+                                "preheader": {
+                                  "default": "",
+                                  "type": "string"
+                                },
+                                "html": {
+                                  "type": "string"
+                                },
+                                "plainText": {
+                                  "type": "string"
+                                },
+                                "plainTextFor": {
+                                  "type": "string",
+                                  "maxLength": 64
+                                }
+                              },
+                              "required": [
+                                "format",
+                                "html"
+                              ]
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "format": {
+                                  "type": "string",
+                                  "enum": [
+                                    "text"
+                                  ]
+                                },
+                                "subject": {
+                                  "default": "",
+                                  "type": "string"
+                                },
+                                "preheader": {
+                                  "default": "",
+                                  "type": "string"
+                                },
+                                "text": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "format",
+                                "text"
+                              ]
+                            }
+                          ]
+                        }
+                      }
+                    },
+                    "required": [
+                      "title",
+                      "content"
+                    ],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -144060,6 +144272,10 @@
                       "type": "boolean",
                       "description": "EM-453: the brand, the sender, the layout or the name of the list changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
                     },
+                    "nothingLeft": {
+                      "type": "boolean",
+                      "description": "EM-477, EM-605: none of its messages left, or may have. A Creator deletes it, whole. False while it leaves and once it did: an Admin deletes it with its report, once it is over."
+                    },
                     "followUps": {
                       "type": "integer",
                       "minimum": -9007199254740991,
@@ -145225,6 +145441,7 @@
                     "updatedAt",
                     "draft",
                     "updateAvailable",
+                    "nothingLeft",
                     "followUps",
                     "waves",
                     "nextWave",
@@ -146101,6 +146318,10 @@
                       "type": "boolean",
                       "description": "EM-453: the brand, the sender, the layout or the name of the list changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
                     },
+                    "nothingLeft": {
+                      "type": "boolean",
+                      "description": "EM-477, EM-605: none of its messages left, or may have. A Creator deletes it, whole. False while it leaves and once it did: an Admin deletes it with its report, once it is over."
+                    },
                     "followUps": {
                       "type": "integer",
                       "minimum": -9007199254740991,
@@ -147266,6 +147487,7 @@
                     "updatedAt",
                     "draft",
                     "updateAvailable",
+                    "nothingLeft",
                     "followUps",
                     "waves",
                     "nextWave",
@@ -151030,6 +151252,10 @@
                       "type": "boolean",
                       "description": "EM-453: the brand, the sender, the layout or the name of the list changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
                     },
+                    "nothingLeft": {
+                      "type": "boolean",
+                      "description": "EM-477, EM-605: none of its messages left, or may have. A Creator deletes it, whole. False while it leaves and once it did: an Admin deletes it with its report, once it is over."
+                    },
                     "followUps": {
                       "type": "integer",
                       "minimum": -9007199254740991,
@@ -152195,6 +152421,7 @@
                     "updatedAt",
                     "draft",
                     "updateAvailable",
+                    "nothingLeft",
                     "followUps",
                     "waves",
                     "nextWave",
@@ -153177,6 +153404,10 @@
                       "type": "boolean",
                       "description": "EM-453: the brand, the sender, the layout or the name of the list changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
                     },
+                    "nothingLeft": {
+                      "type": "boolean",
+                      "description": "EM-477, EM-605: none of its messages left, or may have. A Creator deletes it, whole. False while it leaves and once it did: an Admin deletes it with its report, once it is over."
+                    },
                     "followUps": {
                       "type": "integer",
                       "minimum": -9007199254740991,
@@ -154342,6 +154573,7 @@
                     "updatedAt",
                     "draft",
                     "updateAvailable",
+                    "nothingLeft",
                     "followUps",
                     "waves",
                     "nextWave",
@@ -155195,6 +155427,10 @@
                       "type": "boolean",
                       "description": "EM-453: the brand, the sender, the layout or the name of the list changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
                     },
+                    "nothingLeft": {
+                      "type": "boolean",
+                      "description": "EM-477, EM-605: none of its messages left, or may have. A Creator deletes it, whole. False while it leaves and once it did: an Admin deletes it with its report, once it is over."
+                    },
                     "followUps": {
                       "type": "integer",
                       "minimum": -9007199254740991,
@@ -156360,6 +156596,7 @@
                     "updatedAt",
                     "draft",
                     "updateAvailable",
+                    "nothingLeft",
                     "followUps",
                     "waves",
                     "nextWave",
@@ -157513,6 +157750,10 @@
                       "type": "boolean",
                       "description": "EM-453: the brand, the sender, the layout or the name of the list changed since it was scheduled, or the newsletter of an issue. It leaves as it was until it is updated."
                     },
+                    "nothingLeft": {
+                      "type": "boolean",
+                      "description": "EM-477, EM-605: none of its messages left, or may have. A Creator deletes it, whole. False while it leaves and once it did: an Admin deletes it with its report, once it is over."
+                    },
                     "followUps": {
                       "type": "integer",
                       "minimum": -9007199254740991,
@@ -158678,6 +158919,7 @@
                     "updatedAt",
                     "draft",
                     "updateAvailable",
+                    "nothingLeft",
                     "followUps",
                     "waves",
                     "nextWave",

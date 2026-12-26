@@ -81,6 +81,8 @@ export type GoalResults = {
 export type Sending = SendingSummary & {
   draft: SendingDraft;
   updateAvailable: boolean;
+  /** None of its messages left, or may have: whoever writes it deletes it, whole. */
+  nothingLeft: boolean;
   followUps: number;
   waves: Wave[];
   nextWave: { number: number; people: number; release: 'by_hand' | 'by_itself'; at: string | null } | null;
@@ -194,6 +196,8 @@ export function countNow(error: unknown): number | null {
 }
 /** No answer came, or none that Inlet wrote: what was asked may be done. */
 export const isLost = (error: unknown): boolean => !(error instanceof ApiError) || error.status >= 500;
+/** It may be done all the same, or somebody saved before it: what the server holds says which. */
+export const isInDoubt = (error: unknown): boolean => isLost(error) || (error instanceof ApiError && error.code === 'stale_revision');
 
 /** EM-227: all connections together, and what each keeps for transactional messages. */
 const MOST_A_SECOND = 400;

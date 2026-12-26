@@ -34,12 +34,12 @@ export const findingsOf = (checks: Check[], language: string): Finding[] => chec
 
 /** Nothing is written yet: what is missing is known, and no mistake. */
 export const isBlank = (edition: Edition): boolean => edition.subject.trim() === '' && !isCompleteEdition({ ...edition, subject: 'x' });
-const missing = (edition: Edition) => (isBlank(edition) ? 'has no subject and no body' : edition.subject.trim() === '' ? 'has no subject' : 'has no body');
+const missing = (edition: Edition, title = 'subject') => (isBlank(edition) ? `has no ${title} and no body` : edition.subject.trim() === '' ? `has no ${title}` : 'has no body');
 
 /** A mistake to go to: the edition, and the path in it. */
 export type Target = { language: string; path: string };
 
-export function ContentEditor({ content, onChange, language, onLanguage, defaultLanguage, kind, values, checks, disabled, target }: {
+export function ContentEditor({ content, onChange, language, onLanguage, defaultLanguage, kind, values, checks, disabled, target, page = false }: {
   content: Content;
   onChange: (change: (before: Content) => Content) => void;
   language: string;
@@ -50,6 +50,8 @@ export function ContentEditor({ content, onChange, language, onLanguage, default
   checks: Check[];
   disabled: boolean;
   target: Target | null;
+  /** EM-472: of the page of an issue, and of no message: it has no inbox, no preheader and no plain text. */
+  page?: boolean;
 }) {
   const reference = useReference();
   const edition = content[language];
@@ -62,8 +64,8 @@ export function ContentEditor({ content, onChange, language, onLanguage, default
     <ReadableContext.Provider value={readable}>
       <Card data-testid="content-editor">
         <CardContent className="space-y-4 pt-5">
-          <Languages history={(histories.current[language] ??= newHistory())} content={content} language={language} onLanguage={onLanguage} defaultLanguage={defaultLanguage} onChange={onChange} disabled={disabled} />
-          {edition ? <EditionFields key={language} history={histories.current[language]!} edition={edition} language={language} onChange={set} findings={findings} disabled={disabled} target={target?.language === language ? target : null} /> : null}
+          <Languages history={(histories.current[language] ??= newHistory())} content={content} language={language} onLanguage={onLanguage} defaultLanguage={defaultLanguage} onChange={onChange} disabled={disabled} page={page} />
+          {edition ? <EditionFields key={language} history={histories.current[language]!} edition={edition} language={language} onChange={set} findings={findings} disabled={disabled} target={target?.language === language ? target : null} {...(page ? { page: language === defaultLanguage ? 'default' : 'translation' } : {})} /> : null}
         </CardContent>
       </Card>
     </ReadableContext.Provider>
@@ -72,7 +74,7 @@ export function ContentEditor({ content, onChange, language, onLanguage, default
 
 // --- Languages ------------------------------------------------------------------------
 
-function Languages({ history, content, language, onLanguage, defaultLanguage, onChange, disabled }: { history: History; content: Content; language: string; onLanguage: (language: string) => void; defaultLanguage: string; onChange: (change: (before: Content) => Content) => void; disabled: boolean }) {
+function Languages({ history, content, language, onLanguage, defaultLanguage, onChange, disabled, page }: { history: History; page: boolean; content: Content; language: string; onLanguage: (language: string) => void; defaultLanguage: string; onChange: (change: (before: Content) => Content) => void; disabled: boolean }) {
   const [adding, setAdding] = useState(false);
   const [asking, setAsking] = useState<'remove' | 'copy' | null>(null);
   const add = useRef<HTMLButtonElement>(null);
@@ -117,21 +119,22 @@ function Languages({ history, content, language, onLanguage, defaultLanguage, on
       <p className="text-[13px] text-muted-foreground" data-testid="completeness">
         {codes.length === 1
           ? incomplete.length === 0
-            ? 'Everybody receives this one.'
-            : 'It needs a subject and a body.'
+            ? page ? 'Everybody reads this one.' : 'Everybody receives this one.'
+            : page ? 'It needs a body.' : 'It needs a subject and a body.'
           : incomplete.length === 0
-            ? `All ${codes.length} languages are complete. Whoever reads another receives the ${calledLanguage(defaultLanguage)} one.`
+            ? `All ${codes.length} languages are complete. Whoever reads another ${page ? 'gets' : 'receives'} the ${calledLanguage(defaultLanguage)} one.`
             : incomplete.includes(defaultLanguage) && fromDefault
-              ? `${calledLanguage(defaultLanguage)}, the default, ${missing(fromDefault)}. Nothing can be sent before: it is for whoever reads a language you do not write.`
+              ? `${calledLanguage(defaultLanguage)}, the default, ${missing(fromDefault)}. ${page ? 'The page cannot do without' : 'Nothing can be sent before'}: it is for whoever reads a language you do not write.`
               : `${codes.length - incomplete.length} of ${codes.length} are complete. ${incomplete
                 .slice(0, 3)
-                .map((code) => `${calledLanguage(code)} ${missing(content[code]!)}`)
-                .join(', ')}${incomplete.length > 3 ? ` and ${incomplete.length - 3} more` : ''}: ${incomplete.length === 1 ? 'its' : 'their'} readers receive the ${calledLanguage(defaultLanguage)} one.`}
+                .map((code) => `${calledLanguage(code)} ${missing(content[code]!, page ? 'title' : undefined)}`)
+                .join(', ')}${incomplete.length > 3 ? ` and ${incomplete.length - 3} more` : ''}: ${incomplete.length === 1 ? 'its' : 'their'} readers ${page ? 'get' : 'receive'} the ${calledLanguage(defaultLanguage)} one.`}
       </p>
       {adding ? (
         <AddLanguage
           content={content}
           defaultLanguage={defaultLanguage}
+          page={page}
           onClose={() => setAdding(false)}
           onAdd={(code, copy) => {
             const model = fromDefault ?? Object.values(content)[0]!;
@@ -145,7 +148,7 @@ function Languages({ history, content, language, onLanguage, defaultLanguage, on
         open={asking === 'remove'}
         onOpenChange={(open) => !open && setAsking(null)}
         title={`Remove ${calledLanguage(language)}?`}
-        description={<p>Its subject and its body go from this draft. Its readers receive the {calledLanguage(defaultLanguage)} one. What is published stays until you publish again.</p>}
+        description={page ? <p>Its title and its text leave the page once you correct it. Its readers get the {calledLanguage(defaultLanguage)} one.</p> : <p>Its subject and its body go from this draft. Its readers receive the {calledLanguage(defaultLanguage)} one. What is published stays until you publish again.</p>}
         confirmLabel="Remove the language"
         onConfirm={() => {
           setAsking(null);
@@ -159,7 +162,7 @@ function Languages({ history, content, language, onLanguage, defaultLanguage, on
         open={asking === 'copy'}
         onOpenChange={(open) => !open && setAsking(null)}
         title={`Copy ${calledLanguage(defaultLanguage)} into ${calledLanguage(language)}?`}
-        description={<p>What is written in {calledLanguage(language)} is replaced by the {calledLanguage(defaultLanguage)} subject and body, for you to translate.</p>}
+        description={<p>What is written in {calledLanguage(language)} is replaced by the {calledLanguage(defaultLanguage)} {page ? 'title and text' : 'subject and body'}, for you to translate.</p>}
         confirmLabel="Replace it"
         onConfirm={() => {
           setAsking(null);
@@ -177,7 +180,7 @@ export function emptyLike(edition: Pick<Edition, 'format'>): Edition {
   return edition.format === 'blocks' ? { format: 'blocks', ...heads, blocks: [] } : edition.format === 'html' ? { format: 'html', ...heads, html: '' } : { format: 'text', ...heads, text: '' };
 }
 
-function AddLanguage({ content, defaultLanguage, onAdd, onClose }: { content: Content; defaultLanguage: string; onAdd: (language: string, copy: boolean) => void; onClose: () => void }) {
+function AddLanguage({ content, defaultLanguage, page, onAdd, onClose }: { page: boolean; content: Content; defaultLanguage: string; onAdd: (language: string, copy: boolean) => void; onClose: () => void }) {
   const [typed, setTyped] = useState('');
   const [copy, setCopy] = useState(true);
   const id = useId();
@@ -188,7 +191,7 @@ function AddLanguage({ content, defaultLanguage, onAdd, onClose }: { content: Co
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Add a language</DialogTitle>
-          <DialogDescription>Each contact receives their own language, or the nearest: a reader of fr-CA receives fr. The words Inlet adds, such as the footer, follow.</DialogDescription>
+          <DialogDescription>{page ? 'The page opens in the language of whoever reads it, or the nearest: a reader of fr-CA gets fr. The words Inlet adds, such as the date, follow.' : 'Each contact receives their own language, or the nearest: a reader of fr-CA receives fr. The words Inlet adds, such as the footer, follow.'}</DialogDescription>
         </DialogHeader>
         <form
           className="space-y-4"
@@ -227,7 +230,7 @@ const VIEWS = [
   { value: 'markdown', label: 'Markdown' },
 ] as const;
 
-function EditionFields({ edition, language, history, onChange, findings, disabled, target }: { edition: Edition; language: string; history: History; onChange: (edition: Edition) => void; findings: Finding[]; disabled: boolean; target: Target | null }) {
+function EditionFields({ edition, language, history, onChange, findings, disabled, target, page }: { page?: 'default' | 'translation'; edition: Edition; language: string; history: History; onChange: (edition: Edition) => void; findings: Finding[]; disabled: boolean; target: Target | null }) {
   const [view, setView] = useState<'blocks' | 'markdown'>('blocks');
   const at = (path: string) => findings.filter((one) => one.path === path);
   const dir = languageDirection(language);
@@ -242,23 +245,30 @@ function EditionFields({ edition, language, history, onChange, findings, disable
   if (target?.path.startsWith('blocks.') && view !== 'blocks' && edition.format === 'blocks') setView('blocks');
   return (
     <div className="space-y-4">
-      <Heading label="Subject" value={edition.subject} dir={dir} disabled={disabled} findings={at('subject')} onChange={(subject) => onChange({ ...edition, subject })} />
-      <Heading
-        label="Preheader"
-        hint={edition.format === 'blocks' ? (at('preheader').length > 0 ? 'What an inbox shows after the subject.' : 'What an inbox shows after the subject. Left empty, the first words of the body.') : `Not sent in the ${edition.format} format.`}
-        value={edition.preheader}
-        dir={dir}
-        disabled={disabled}
-        findings={at('preheader')}
-        onChange={(preheader) => onChange({ ...edition, preheader })}
-      />
+      {page ? null : <Heading label="Subject" value={edition.subject} dir={dir} disabled={disabled} findings={at('subject')} onChange={(subject) => onChange({ ...edition, subject })} />}
+      {page === 'translation' ? (
+        <Field label={`Title in ${calledLanguage(language)}`}>
+          {(id) => <Input id={id} dir={edition.subject ? 'auto' : dir} maxLength={CONTENT_LIMITS.subjectLength} disabled={disabled} value={edition.subject} onChange={(event) => onChange({ ...edition, subject: event.target.value })} />}
+        </Field>
+      ) : null}
+      {page ? null : (
+        <Heading
+          label="Preheader"
+          hint={edition.format === 'blocks' ? (at('preheader').length > 0 ? 'What an inbox shows after the subject.' : 'What an inbox shows after the subject. Left empty, the first words of the body.') : `Not sent in the ${edition.format} format.`}
+          value={edition.preheader}
+          dir={dir}
+          disabled={disabled}
+          findings={at('preheader')}
+          onChange={(preheader) => onChange({ ...edition, preheader })}
+        />
+      )}
       <div className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-medium">Body</h3>
           {edition.format === 'blocks' ? <Switcher label="How to write the body" options={VIEWS} value={view} onChange={setView} /> : null}
         </div>
         {edition.format !== 'blocks' ? (
-          <SourceField label={edition.format === 'html' ? 'HTML' : 'Text of the message'} mono={edition.format === 'html'} value={edition.format === 'html' ? edition.html : edition.text} disabled={disabled} dir={edition.format === 'html' ? 'ltr' : dir} onChange={(body) => onChange(edition.format === 'html' ? { ...edition, html: body } : { ...edition, text: body })} />
+          <SourceField label={edition.format === 'html' ? 'HTML' : page ? 'Text of the page' : 'Text of the message'} mono={edition.format === 'html'} value={edition.format === 'html' ? edition.html : edition.text} disabled={disabled} dir={edition.format === 'html' ? 'ltr' : dir} onChange={(body) => onChange(edition.format === 'html' ? { ...edition, html: body } : { ...edition, text: body })} />
         ) : view === 'blocks' ? (
           <BlockEditor blocks={edition.blocks} history={history} onChange={editBlocks} onBack={setBlocks} findings={findings} disabled={disabled} target={target} />
         ) : (
@@ -266,7 +276,7 @@ function EditionFields({ edition, language, history, onChange, findings, disable
         )}
         <Findings findings={rest} />
       </div>
-      {edition.format === 'text' ? null : <PlainText edition={edition} dir={dir} disabled={disabled} findings={at('plainText')} onChange={onChange} />}
+      {edition.format === 'text' || page ? null : <PlainText edition={edition} dir={dir} disabled={disabled} findings={at('plainText')} onChange={onChange} />}
     </div>
   );
 }

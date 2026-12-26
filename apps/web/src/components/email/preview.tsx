@@ -35,16 +35,17 @@ export function MessageFrame({ html, width, dark, remote, title, className }: { 
   const [box, room] = useWidth<HTMLDivElement>(WIDTHS[width]);
   const source = useMemo(() => frameDocument(html, { dark, remote }), [html, dark, remote]);
   const scale = Math.min(1, room / WIDTHS[width]);
-  const height = 640;
+  // `--frame-room`: of a place that stays in sight, what the window leaves it.
+  const tall = `min(${640 * scale}px, var(--frame-room, 640px))`;
   return (
-    <div ref={box} className={cn('mx-auto overflow-hidden rounded-md border', dark ? 'bg-[#111]' : 'bg-white', className)} style={{ height: height * scale, maxWidth: WIDTHS[width] + 2 }}>
+    <div ref={box} className={cn('mx-auto overflow-hidden rounded-md border', dark ? 'bg-[#111]' : 'bg-white', className)} style={{ height: tall, maxWidth: WIDTHS[width] + 2 }}>
       <iframe
         title={title}
         sandbox=""
         referrerPolicy="no-referrer"
         srcDoc={source}
         className="mx-auto block border-0"
-        style={{ width: WIDTHS[width], height, transform: scale < 1 ? `scale(${scale})` : undefined, transformOrigin: 'top left' }}
+        style={{ width: WIDTHS[width], height: `calc(${tall} / ${scale})`, transform: scale < 1 ? `scale(${scale})` : undefined, transformOrigin: 'top left' }}
       />
     </div>
   );

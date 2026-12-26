@@ -5,7 +5,8 @@ import { TrashIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { originSchema } from '@inlet/shared';
 import { canonicalLanguage, fillWords, languageDirection, newsletterWordsSchema, WORDS_LANGUAGES, wordsFor, type NewsletterPages, type NewsletterWords } from '@inlet/shared/email';
-import { ApiError } from '@/lib/api';
+import { sameText } from '@/lib/email-blocks';
+import { isInDoubt } from '@/lib/email-sendings';
 import { mergeSettings, newslettersApi, type Newsletter, type NewsletterChange, type View } from '@/lib/email-newsletters';
 import { languageName, pluralize } from '@/lib/format';
 import { ConfirmDialog } from '@/components/confirm-dialog';
@@ -33,12 +34,15 @@ const FIELDS = ['name', 'slug', 'description', 'senderId', 'brandId', 'timezone'
 type Form = Required<Pick<Newsletter, (typeof FIELDS)[number]>>;
 const formOf = (newsletter: Newsletter): Form => Object.fromEntries(FIELDS.map((field) => [field, newsletter[field]])) as Form;
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-const changeOf = (form: Form, base: Form): NewsletterChange => Object.fromEntries(FIELDS.filter((field) => !same(form[field], base[field])).map((field) => [field, form[field]]));
+const changeOf = (form: Form, base: Form): NewsletterChange => Object.fromEntries(FIELDS.filter((field) => !sameText(form[field], base[field])).map((field) => [field, form[field]]));
 
 const NAMES: Record<string, string> = {
   name: 'Name', slug: 'Address', description: 'Description', senderId: 'Sender', brandId: 'Brand', timezone: 'Timezone', defaultLanguage: 'Default language', languages: 'Languages', embedding: 'Who may frame the form', embedOrigins: 'The sites that may frame it', frequencyCap: 'Frequency cap', quietHours: 'Quiet hours',
   headline: 'Headline', formButton: 'Button that subscribes', trackingConsent: 'Words of the box', subscribeButton: 'Button at the top', middleCard: 'Card in the middle', endCard: 'Card at the end', shareBar: 'Share bar', ownButton: 'Your own button',
 };
+/** What a save makes of it: one space for many, and an address of a site as a browser writes it. */
+const asKept = (text: string) => (/^https?:\/\//i.test(text.trim()) ? (originSchema.safeParse(text).data ?? text.trim()) : text.replace(/\s+/g, ' ').trim());
+
 /** The path of a field, said to a person. */
 function nameOf(path: string): string {
   const [group, second, third] = path.split('.') as [string, string?, string?];
@@ -70,6 +74,9 @@ export function SettingsPage({ newsletter }: { newsletter: Newsletter }) {
   const base = formOf(saved);
   const change = changeOf(form, base);
   const changed = Object.keys(change).length > 0;
+  /** As it is on screen when an answer comes, which may be long after the press. */
+  const onScreen = useRef(form);
+  onScreen.current = form;
   const set = (patch: Partial<Form>) => setForm((before) => ({ ...before, ...patch }));
   const [taken, setTaken] = useState<string | null>(null);
   /** What a colleague saved while this was being changed: what both changed, and theirs. */
@@ -95,28 +102,28 @@ export function SettingsPage({ newsletter }: { newsletter: Newsletter }) {
     queryClient.setQueryData(peopleKey(database.id, 'newsletter', answer.id), answer);
     setSaved(answer);
   };
-  const save = useAct<Newsletter>({
-    mutationFn: async () => {
+  const save = useAct<Newsletter, Form>({
+    mutationFn: async (sent) => {
       try {
         return await newslettersApi.save(database.id, saved.id, { ...change, revision: saved.revision });
       } catch (error) {
-        // Our own save, whose answer was lost, reads as a colleague's.
-        if (error instanceof ApiError && error.code !== 'stale_revision') throw error;
+        if (!isInDoubt(error)) throw error;
         const now = await newslettersApi.one(database.id, saved.id).catch(() => null);
-        if (now && now.revision > saved.revision && same(formOf(now), form)) return now;
-        if (now && now.revision > saved.revision) {
-          const both: string[] = [];
-          setForm(mergeSettings(form, base, formOf(now), both));
-          kept(now);
-          setMeanwhile({ both, theirs: now });
-        }
+        if (!now || now.revision <= saved.revision) throw error;
+        // Our own save, whose answer was lost, reads as a colleague's: nothing of it is left to save.
+        if (sameText(mergeSettings(sent, base, formOf(now), []), formOf(now), asKept)) return now;
+        const both: string[] = [];
+        setForm(mergeSettings(onScreen.current, base, formOf(now), both));
+        kept(now);
+        setMeanwhile({ both, theirs: now });
         throw error;
       }
     },
     onMutate: () => (setMeanwhile(null), setJustSaved(false)),
-    onSuccess: (answer) => {
+    onSuccess: (answer, sent) => {
       kept(answer);
-      setForm(formOf(answer));
+      // What was typed since the press stays, and is still to be saved.
+      setForm(mergeSettings(onScreen.current, sent, formOf(answer), []));
       setTaken(null);
       setJustSaved(true);
       void refresh();
@@ -164,7 +171,7 @@ export function SettingsPage({ newsletter }: { newsletter: Newsletter }) {
           className="min-w-0 space-y-5"
           onSubmit={(event) => {
             event.preventDefault();
-            if (changed && problems.length === 0) save.mutate();
+            if (changed && problems.length === 0) save.mutate(form);
           }}
         >
           <Section title="The newsletter" explains="What it is called, where it is, and whose clocks it leaves by.">
@@ -327,7 +334,7 @@ export function SettingsPage({ newsletter }: { newsletter: Newsletter }) {
           ) : null}
         </form>
 
-        <div ref={shown} tabIndex={-1} aria-label="What readers will see" role="region" className="min-w-0 scroll-mt-20 rounded-lg xl:sticky xl:top-[4.25rem]">
+        <div ref={shown} tabIndex={-1} aria-label="What readers will see" role="region" className="min-w-0 scroll-mt-20 rounded-lg xl:sticky xl:top-[4.25rem] xl:max-h-[calc(100vh-5.25rem)] xl:overflow-y-auto xl:[--frame-room:max(16rem,calc(100vh-30rem))]">
           <Card>
             <CardHeader>
               <CardTitle>What readers will see</CardTitle>
@@ -350,7 +357,7 @@ export function SettingsPage({ newsletter }: { newsletter: Newsletter }) {
         </div>
       </div>
       <Deletion newsletter={newsletter} isAdmin={isAdmin} />
-      <AskBeforeLeaving when={canEdit && dirty && !save.isPending} lost={`What you changed in the settings of ${newsletter.name} is not saved, and is lost.`} />
+      <AskBeforeLeaving when={canEdit && dirty} lost={save.isPending ? `What you changed in the settings of ${newsletter.name} is being saved. This page closes by itself once it is. Leave now, and what you typed since is lost.` : `What you changed in the settings of ${newsletter.name} is not saved, and is lost.`} />
     </div>
   );
 }

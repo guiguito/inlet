@@ -983,7 +983,7 @@ or a plain form, in your own look, which Inlet answers with a page:
 - **`asks` and the words can change while somebody reads.** A box ticked beside words you have changed since is not counted.
 - Neither needs a script or sets a cookie. The only script of the embed tells its height.
 
-`POST …/newsletters/{id}/preview` answers the HTML of a page or a message with words you have not saved (`{"what": "reader", "language": "fr", "words": {…}}`), for a frame that runs no script.
+`POST …/newsletters/{id}/preview` answers the HTML of a page or a message with words you have not saved (`{"what": "reader", "language": "fr", "words": {…}}`), for a frame that runs no script. With an `issueId` and a `correction` of a `title` and a `content`, it is the page of that issue as it would be corrected.
 
 The page, the embed and the form answer 404 while `pages.subscribe` is off, and while the list of the newsletter is private.
 

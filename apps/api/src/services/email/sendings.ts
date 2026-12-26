@@ -20,7 +20,7 @@ import { capabilitiesOf } from './provider-clients.js';
 import { sumCounters, trackedIn, trackedOf } from './reports.js';
 import { guardLimitsOf } from './reputation.js';
 import { settleSending } from './notices.js';
-import { clearDraw, findSending, freezingOfSending, hasLeft, listNames, moveSending, startedByKey, stateConflict, withNewsletter, wordOf, writtenOf, type SendingRow } from './sending-states.js';
+import { clearDraw, findSending, freezingOfSending, isUnsent, listNames, moveSending, OVER, startedByKey, stateConflict, withNewsletter, wordOf, writtenOf, type SendingRow } from './sending-states.js';
 import { guardOf, newsOf, strictest } from './sending-guard.js';
 import { assertMaySend } from './sending-to-many.js';
 import { checkSegment } from './segment-sql.js';
@@ -137,6 +137,7 @@ export async function readSending(ctx: AppContext, database: EmailDatabaseRow, r
     ...summary(row, (await issuePagesOf(ctx, database, [row])).get(row.id) ?? null),
     draft: await withNewsletter(ctx.db, row, row.draft),
     updateAvailable: await updateAvailable(ctx, database, row),
+    nothingLeft: await isUnsent(ctx.db, row),
     waves: waves.map(({ number, people, releasedByUserId, releasedByCredentialId, createdAt, handedOverAt }) => ({ number, people, releasedBy: actorView(releasedByUserId, releasedByCredentialId), releasedAt: createdAt, handedOverAt, figures: figuresOf(number) })),
     nextWave: under && { number: under.number, people: under.people, release: under.release, at: await nextWaveAt(ctx.db, row, under) },
     waits: await waitsOf(ctx.db, database, row, waves),
@@ -231,7 +232,6 @@ export async function readDraft(ctx: AppContext, db: Db, database: EmailDatabase
 
 export type SendingChange = SendingPatch & { /** EM-470: the address of an issue. */ slug?: string | undefined; /** EM-604: of a person's pause. Null takes its end away. */ pausedUntil?: Date | null };
 
-const OVER: readonly SendingState[] = ['sent', 'stopped', 'failed'];
 /** EM-604: what a started one still takes. */
 const ADJUSTABLE = ['plan', 'guard', 'pausedUntil'];
 /** EM-466: of the page of an issue, and of nothing that is sent. They are saved in any state, and at once. */
@@ -370,8 +370,7 @@ export async function deleteSending(ctx: AppContext, database: EmailDatabaseRow,
   return ctx.db.transaction(async (tx) => {
     await lockEmailDatabase(tx, database.id, 'no key update');
     const row = await findSending(tx, database.id, id, true);
-    const unsent = ['draft', 'scheduled', 'held', 'failed'].includes(row.state) && !(await hasLeft(tx, id));
-    if (unsent) await clearDraw(tx, row, 'be deleted');
+    if (await isUnsent(tx, row)) await clearDraw(tx, row, 'be deleted');
     else {
       if (!OVER.includes(row.state)) throw stateConflict(row, 'be deleted. Stop it first');
       if (row.finishedAt === null) throw stateConflict(row, 'be deleted until its last messages are canceled. Try again in a moment');

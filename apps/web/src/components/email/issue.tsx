@@ -22,8 +22,8 @@ export function IssuePage({ issueId }: { issueId: string }) {
 function Correcting({ issueId }: { issueId: string }) {
   const sending = useSending(issueId);
   const newsletter = useNewsletter(sending.data?.issue?.newsletterId ?? null);
-  // What cannot be read is said by the page of the issue.
-  if (sending.error || newsletter.error) return <CampaignPage campaignId={issueId} />;
+  // What cannot be read is said by the page of the issue. A later read that fails takes nothing off the page: somebody may be writing.
+  if ((sending.error && !sending.data) || (newsletter.error && !newsletter.data)) return <CampaignPage campaignId={issueId} />;
   return newsletter.data ? <CorrectionPage issueId={issueId} newsletter={newsletter.data} /> : <Skeleton className="h-96" />;
 }
 

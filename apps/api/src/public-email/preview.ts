@@ -1,5 +1,5 @@
 import { and, desc, eq, isNull } from 'drizzle-orm';
-import { completeLanguages, markdownToBlocks, type Edition } from '@inlet/shared/email';
+import { completeLanguages, markdownToBlocks, type Content, type Edition } from '@inlet/shared/email';
 import type { AppContext } from '../context.js';
 import { emailSendings, emailSubscriptions, type EmailDatabaseRow } from '../db/schema.js';
 import { apiError } from '../lib/errors.js';
@@ -35,9 +35,9 @@ ${'Your own issues take its place here as soon as one is written in this languag
 ${'The cards ask people to subscribe, and lead to your form. One stands in the middle of a long issue and one at its end. You choose their words, or leave them out. The words you leave empty are said by Inlet, in the language of the page. '.repeat(2)}`).blocks;
 const sampleEdition: Edition = { format: 'blocks', subject: 'A first issue', preheader: 'What an inbox shows after the subject', blocks: SAMPLE };
 
-export type PreviewAsk = { what: 'subscribe' | 'embed' | 'reader' | 'message'; language?: string | undefined; issueId?: string | undefined } & Omit<NewsletterPatch, 'slug' | 'embedding' | 'embedOrigins'>;
+export type PreviewAsk = { what: 'subscribe' | 'embed' | 'reader' | 'message'; language?: string | undefined; issueId?: string | undefined; /** EM-472: what the page of `issueId` would say. */ correction?: { title: string; content: Content } | undefined } & Omit<NewsletterPatch, 'slug' | 'embedding' | 'embedOrigins'>;
 
-export async function previewNewsletter(ctx: AppContext, database: EmailDatabaseRow, id: string, { what, language: asked, issueId, ...patch }: PreviewAsk) {
+export async function previewNewsletter(ctx: AppContext, database: EmailDatabaseRow, id: string, { what, language: asked, issueId, correction, ...patch }: PreviewAsk) {
   const newsletter = await editedNewsletter(ctx, database, id, patch);
   const saved = await roomOf(ctx, newsletter);
   if (!saved) throw apiError('not_found', 'That newsletter does not exist.');
@@ -56,7 +56,8 @@ export async function previewNewsletter(ctx: AppContext, database: EmailDatabase
     return { ...plain, language, html: document(subscribe(shown, { placement: 'subscribe_page', trackingKey: '', readers, issues: room.pages.latestIssues ? await publicIssues(ctx.db, newsletter, { limit: LATEST }) : [] })) };
   }
 
-  const issue = await issueToShow(ctx, database, id, issueId, language, what);
+  const found = await issueToShow(ctx, database, id, issueId, language, what);
+  const issue = correction && issueId !== undefined && what === 'reader' ? { ...found, ...correction, correctedAt: new Date(ctx.now()) } : found;
   const shownIn = issueId === undefined ? language : (editionFor(editionsOf(issue, true), [language], newsletter) ?? language);
   const about = { sample: issue.id === '', issue: issue.id === '' ? null : { id: issue.id, name: issue.title }, language: shownIn };
   if (what === 'message') {

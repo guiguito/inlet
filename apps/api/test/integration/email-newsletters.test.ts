@@ -553,6 +553,21 @@ describe('newsletters', () => {
       expect(await at(made.id, 'draft')).toBeNull();
     });
 
+    it('says of each whether anything left, by which it is deleted whole or keeps its report', async () => {
+      const made = await newsletter();
+      await readers(made);
+      const { id } = await issue(made);
+      expect((await read(id)).nothingLeft).toBe(true);
+      await send(id);
+      expect((await read(id)).nothingLeft).toBe(false);
+      // As if its provider had refused every message.
+      await h.ctx.db.execute(sql`update email_sendings set state = 'failed' where id = ${id}`);
+      await h.ctx.db.execute(sql`update email_messages set state = 'failed', accepted_at = null, delivered_at = null where sending_id = ${id}`);
+      await h.ctx.db.execute(sql`delete from email_recipients where sending_id = ${id}`);
+      expect((await read(id)).nothingLeft).toBe(true);
+      expect((await (await member('creator'))('DELETE', `/issues/${id}`)).json()).toEqual({ deleted: true, followUps: 0 });
+    });
+
     it('a file shown by an issue says where it is used', async () => {
       const made = await newsletter();
       const key = 'k'.repeat(43);

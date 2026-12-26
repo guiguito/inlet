@@ -78,7 +78,11 @@ export function CampaignEditor({ sending, newsletter, onUnsaved }: { /** As it w
         void queryClient.invalidateQueries({ queryKey: peopleKey(database.id, noun.many) });
         return answer;
       }),
-    read: () => sendingsApi.read(database.id, sending.id),
+    read: () =>
+      sendingsApi.read(database.id, sending.id).then((answer) => {
+        queryClient.setQueryData(sendingKey(database.id, sending.id), answer);
+        return answer;
+      }),
   });
   const { saved } = draft;
   const { listId, senderId, brandId } = sending.draft;
@@ -153,6 +157,7 @@ export function CampaignEditor({ sending, newsletter, onUnsaved }: { /** As it w
   const count = waitsFor === null ? (audience.data?.recipients ?? null) : null;
   const heldOut = audience.data?.leftOut.held_out ?? 0;
   const disabled = !canEdit;
+  const changedSince = (sending.state === 'scheduled' || sending.state === 'held') && (sending.changesNotInVersion || unsaved);
 
   return (
     <div className="space-y-5" data-testid="campaign-page">
@@ -280,7 +285,7 @@ export function CampaignEditor({ sending, newsletter, onUnsaved }: { /** As it w
                     <Beside edition={beside} language={defaultLanguage} />
                   ) : side === 'web' && newsletter ? (
                     <>
-                      <p className="text-[13px] text-muted-foreground">{sending.issue?.onWeb ? 'Its page as anybody reads it now. What you write does not change it: correct the page for that.' : `As it will read on its page${unsaved ? ', once what you typed is saved' : ''}.`}</p>
+                      <p className="text-[13px] text-muted-foreground">{sending.issue?.onWeb ? 'Its page as anybody reads it now. What you write does not change it: correct the page for that.' : changedSince ? 'As it is written now. Its page shows the scheduled version until you update that.' : `As it will read on its page${unsaved ? ', once what you typed is saved' : ''}.`}</p>
                       <PagesPreview newsletterId={newsletter.id} ask={{ what: 'reader', language, issueId: sending.id }} revision={saved.revision} title="Preview of its page" />
                     </>
                   ) : (

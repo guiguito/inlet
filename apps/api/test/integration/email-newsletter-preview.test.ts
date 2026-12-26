@@ -81,6 +81,17 @@ describe('the previews of a newsletter', () => {
     }
   });
 
+  it('shows the page of an issue with a correction that nobody published', async () => {
+    const one = await c.ok('POST', `/newsletters/${n.id}/issues`, { name: 'Winter tides', content: { en: edition('Winter tides', 'As it was.') } });
+    await c.ok('POST', `/issues/${one.id}/publish-web`, { revision: 0 });
+    const correction = { title: 'Tides of winter', content: { en: edition('Winter tides', 'As it should be.') } };
+    const { html } = await preview({ what: 'reader', issueId: one.id, correction });
+    for (const said of ['Tides of winter', 'As it should be.', 'Corrected']) expect(html, said).toContain(said);
+    expect(html).not.toContain('As it was.');
+    expect((await visit(h.app, '/n/harbour-notes/winter-tides')).body).toContain('As it was.');
+    expect((await c.ask('POST', `/newsletters/${n.id}/preview`, { what: 'reader', issueId: one.id, correction: { title: 'x', content: {} } })).statusCode).toBe(400);
+  });
+
   it('shows one issue as it is written, and refuses what is not of this newsletter', async () => {
     const one = await c.ok('POST', `/newsletters/${n.id}/issues`, { name: 'Draft', public: false, content: { en: edition('Draft', 'Not sent yet.') } });
     await c.ok('POST', `/newsletters/${n.id}/issues`, { name: 'Newer', content: { en: edition('Newer', 'x') } });

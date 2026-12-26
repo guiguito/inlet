@@ -1,6 +1,7 @@
 import type { EmbeddingMode } from '@inlet/shared';
 import type { Content, NewsletterAsks, NewsletterPages, NewsletterWords, SendingState, ShareChannel } from '@inlet/shared/email';
 import { request } from '@/lib/api';
+import { sameText } from '@/lib/email-blocks';
 import type { Sending, SendingChange, SendingListed } from '@/lib/email-sendings';
 
 /** Newsletters, their issues, their pages and the calendar (Email Content and Newsletters 4), as the API answers them. */
@@ -35,7 +36,7 @@ export type NewsletterChange = Partial<Pick<Newsletter, 'name' | 'slug' | 'descr
 export type NewsletterImpact = { name: string; readers: Newsletter['readers']; issues: number; reports: number; usedBy: number };
 
 export type View = 'subscribe' | 'embed' | 'reader' | 'message';
-export type PagesAsk = Omit<NewsletterChange, 'slug' | 'embedding' | 'embedOrigins' | 'frequencyCap' | 'quietHours'> & { what: View; language: string; issueId?: string };
+export type PagesAsk = Omit<NewsletterChange, 'slug' | 'embedding' | 'embedOrigins' | 'frequencyCap' | 'quietHours'> & { what: View; language: string; issueId?: string; correction?: { title: string; content: Content } };
 export type PagesShown = { language: string; html: string | null; sample: boolean; issue: { id: string; name: string } | null; message: { subject: string; preheader: string; from: { name: string; address: string; replyTo: string | null } } | null };
 
 export type PageCounts = { views: number; presses: number; buttonPresses: number; shares: number; signUps: number; confirmed: number };
@@ -125,14 +126,13 @@ export function embedSnippets({ slug, address, name, asks }: Pick<Newsletter, 's
 // --- Two people who change the settings of one (EM-405) ----------------------------------------------------
 
 const isPlain = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 /**
  * What is on screen, over what a colleague saved since `base` was read: each keeps what they alone changed. `both`: the paths that the two
  * changed, each in their own way, where mine stays and is to be told.
  */
 export function mergeSettings<T>(mine: T, base: T, theirs: T, both: string[], path = ''): T {
-  if (same(mine, base)) return theirs;
-  if (same(theirs, base) || same(mine, theirs)) return mine;
+  if (sameText(mine, base) || sameText(mine, theirs)) return theirs;
+  if (sameText(theirs, base)) return mine;
   if (!isPlain(mine) || !isPlain(theirs)) {
     // A whole group that one took away is told by its name.
     both.push(path);

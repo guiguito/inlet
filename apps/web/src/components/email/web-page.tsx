@@ -1,11 +1,12 @@
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { ExternalLinkIcon, GlobeIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { issueSlugSchema, type Content } from '@inlet/shared/email';
 import { ApiError } from '@/lib/api';
-import { hasStarted, isLost, isOver, type Sending, sendingsApi } from '@/lib/email-sendings';
+import { sameText } from '@/lib/email-blocks';
+import { hasStarted, isInDoubt, isOver, type Sending, sendingsApi } from '@/lib/email-sendings';
 import { newslettersApi, type Newsletter, type WebPage } from '@/lib/email-newsletters';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { AskBeforeLeaving } from '@/components/unsaved';
@@ -21,14 +22,17 @@ import { ActProblem, CopyLine, Note, State } from './delivery-parts';
 import { Conflict, differences } from './draft';
 import { calledLanguage } from './message-words';
 import { Failed, Field, focusNext, peopleKey, useAct, usePeople, usePlace, ViewHeader } from './parts';
+import { PagesPreview } from './newsletter-preview';
 import { BothTimes, useSending, useSendingWritten } from './sending-parts';
 
 /** The page of an issue on the web (EM-466, EM-467, EM-470, EM-472, EM-476): who can open it, at what address, and what it shows. */
 
 type Act = (revision: number) => Promise<Sending>;
+/** Whether it is done, of an issue read again. */
+type Done = (now: Sending) => boolean;
 const HOLDS = 'Readers may hold this address, so it stays as it is.';
 
-export function WebPageCard({ sending, newsletter, content = sending.draft.content, through, blocked = false }: { sending: Sending; newsletter: Newsletter; /** What is on screen, when it is being written. */ content?: Content; /** An act on the draft that is open, after what is typed is saved. Null when that could not be. */ through?: (act: Act) => Promise<Sending | null>; blocked?: boolean }) {
+export function WebPageCard({ sending, newsletter, content = sending.draft.content, through, blocked = false }: { sending: Sending; newsletter: Newsletter; /** What is on screen, when it is being written. */ content?: Content; /** An act on the draft that is open, after what is typed is saved. Null when that could not be. */ through?: (act: Act, done: Done) => Promise<Sending | null>; blocked?: boolean }) {
   const { database, canEdit } = usePeople();
   const { to } = usePlace();
   const written = useSendingWritten();
@@ -37,8 +41,20 @@ export function WebPageCard({ sending, newsletter, content = sending.draft.conte
   const button = useRef<HTMLButtonElement>(null);
   const page = sending.issue!;
   const { slug, address, onWeb, publishedAt, correctedAt, removedAt } = page;
-  const change = useAct<Sending | null, { act: Act; said: string }>({
-    mutationFn: ({ act }) => (through ? through(act) : act(sending.revision)),
+  /** Of one that nobody writes any more: without an answer, or after a colleague's save, the page shows how it is now. */
+  const alone = async (act: Act, done: Done): Promise<Sending> => {
+    try {
+      return await act(sending.revision);
+    } catch (error) {
+      const now = isInDoubt(error) ? await sendingsApi.read(database.id, sending.id).catch(() => null) : null;
+      if (!now || now.revision <= sending.revision) throw error;
+      void written(now);
+      if (done(now)) return now;
+      throw error;
+    }
+  };
+  const change = useAct<Sending | null, { act: Act; done: Done; said: string }>({
+    mutationFn: ({ act, done }) => (through ?? alone)(act, done),
     onSuccess: (now, { said }) => {
       if (now === null) return;
       void written(now);
@@ -75,6 +91,7 @@ export function WebPageCard({ sending, newsletter, content = sending.draft.conte
   // The page itself, on the host that is open: where a member is signed in. The public address may be of another one.
   const here = `/n/${newsletter.slug}/${slug}`;
   const busy = change.isPending || blocked;
+  const accepted = sending.waves.reduce((sum, { figures }) => sum + figures.accepted, 0);
   return (
     <Card data-testid="web-page">
       {title}
@@ -87,7 +104,7 @@ export function WebPageCard({ sending, newsletter, content = sending.draft.conte
           ) : onWeb ? (
             <State tone="good">Anybody can read it{publishedAt ? <>, since <BothTimes at={publishedAt} timezone={page.timezone} /></> : null}.</State>
           ) : (
-            <State tone="waiting">{begun ? 'Nobody can open it yet: no message of it was accepted.' : `Nobody can open it yet. Its page opens with the first message that leaves${closed ? `, once the ${closed} of the newsletter is on` : ''}.`}</State>
+            <State tone="waiting">{begun ? (accepted > 0 ? `Nobody can open it${isOver(sending) ? '' : ' yet'}: it ${isOver(sending) ? 'left' : 'leaves'} through the test connection, which delivers to nobody.` : `Nobody can open it${isOver(sending) ? ': none of its messages was accepted' : ' yet: no message of it was accepted so far'}.`) : `Nobody can open it yet. Its page opens with the first message that leaves${closed ? `, once the ${closed} of the newsletter is on` : ''}.`}</State>
           )}
           {correctedAt ? <p>Corrected on <BothTimes at={correctedAt} timezone={page.timezone} />. The page says the day.</p> : null}
           {onWeb && !begun ? <p>What you write here does not change its page. Once the issue is sent, the page shows what was sent.</p> : null}
@@ -104,7 +121,7 @@ export function WebPageCard({ sending, newsletter, content = sending.draft.conte
           </Note>
         ) : null}
         <div className="flex items-start gap-3">
-          <Switch id={id} checked={page.public} disabled={!canEdit || busy} aria-describedby={`${id}-hint`} onCheckedChange={(on) => change.mutate({ act: (revision) => sendingsApi.save(database.id, sending.id, { revision, public: on }), said: on ? 'Public.' : 'Private. Its page answers 404.' })} />
+          <Switch id={id} checked={page.public} disabled={!canEdit || busy} aria-describedby={`${id}-hint`} onCheckedChange={(on) => change.mutate({ act: (revision) => sendingsApi.save(database.id, sending.id, { revision, public: on }), done: ({ issue }) => issue?.public === on, said: on ? 'Public.' : 'Private. Its page answers 404.' })} />
           <div className="space-y-1">
             <Label htmlFor={id}>Public</Label>
             <p id={`${id}-hint`} className="text-[13px] text-muted-foreground">
@@ -147,7 +164,7 @@ export function WebPageCard({ sending, newsletter, content = sending.draft.conte
         confirmLabel="Publish the page"
         pendingLabel="Publishing"
         pending={change.isPending}
-        onConfirm={() => change.mutate({ act: (revision) => newslettersApi.publishOnWeb(database.id, sending.id, revision), said: 'Anybody can read it now. No message left.' })}
+        onConfirm={() => change.mutate({ act: (revision) => newslettersApi.publishOnWeb(database.id, sending.id, revision), done: ({ issue }) => issue?.onWeb === true, said: 'Anybody can read it now. No message left.' })}
         description={
           <>
             <p>Anybody can read it at once, as it is written{sending.state === 'scheduled' ? ' in the scheduled version' : ' now'}, in the archive and the feed. No message leaves, and you can still send it afterwards.</p>
@@ -158,7 +175,7 @@ export function WebPageCard({ sending, newsletter, content = sending.draft.conte
       >
         <ActProblem error={change.error} lost="No answer came. Close this: the page shows whether it is public." />
       </ConfirmDialog>
-      {asking === 'address' ? <AddressDialog slug={slug} before={address.slice(0, address.length - slug.length)} pending={change.isPending} error={change.error} onUse={(next) => change.mutate({ act: (revision) => sendingsApi.save(database.id, sending.id, { revision, slug: next }), said: 'Its address is changed.' })} onClose={() => setAsking(null)} /> : null}
+      {asking === 'address' ? <AddressDialog slug={slug} before={address.slice(0, address.length - slug.length)} pending={change.isPending} error={change.error} onUse={(next) => change.mutate({ act: (revision) => sendingsApi.save(database.id, sending.id, { revision, slug: next }), done: ({ issue }) => issue?.slug === next, said: 'Its address is changed.' })} onClose={() => setAsking(null)} /> : null}
     </Card>
   );
 }
@@ -184,7 +201,7 @@ function AddressDialog({ slug, before, pending, error, onUse, onClose }: { slug:
           <Field label="Address of its page" hint={read.success ? <span className="break-all">{before}{read.data}</span> : <span className="text-destructive">{read.error.issues[0]!.message}</span>}>
             {(id, hint) => <Input id={id} className="font-mono" autoComplete="off" spellCheck={false} maxLength={64} aria-describedby={hint} aria-invalid={!read.success} value={typed} onChange={(event) => setTyped(event.target.value)} />}
           </Field>
-          {taken ? <p role="alert" className="text-[13px] text-destructive">Another issue of this newsletter has this address. Choose another one.</p> : <ActProblem error={error} />}
+          {taken ? <p role="alert" className="text-[13px] text-destructive">Another issue of this newsletter has this address. Choose another one.</p> : <ActProblem error={error} lost="No answer came. Close this: the page shows the address it has." />}
           <DialogFooter>
             <Button type="button" variant="outline" disabled={pending} onClick={onClose}>
               Cancel
@@ -221,7 +238,7 @@ export function CorrectionPage({ issueId, newsletter }: { issueId: string; newsl
 
 type Correcting = Pick<WebPage, 'title' | 'content'>;
 const correcting = ({ title, content }: WebPage): Correcting => ({ title, content });
-const same = (a: Correcting, b: Correcting) => JSON.stringify([a.title, a.content]) === JSON.stringify([b.title, b.content]);
+const same = (a: Correcting, b: Correcting) => sameText([a.title, a.content], [b.title, b.content]);
 
 function Correction({ sending, newsletter, first }: { sending: Sending; newsletter: Newsletter; first: WebPage }) {
   const { database } = usePeople();
@@ -234,32 +251,50 @@ function Correction({ sending, newsletter, first }: { sending: Sending; newslett
   const { defaultLanguage } = newsletter;
   const [language, setLanguage] = useState(() => (Object.hasOwn(first.content, defaultLanguage) ? defaultLanguage : Object.keys(first.content)[0]!));
   const changed = !same(value, base);
-  const save = useAct<Sending, number>({
-    mutationFn: async (revision) => {
+  /** As it is on screen when an answer comes. */
+  const onScreen = useRef(value);
+  onScreen.current = value;
+  const here = useRef(true);
+  useEffect(() => ((here.current = true), () => void (here.current = false)), []);
+  /** What was typed while the page was being corrected. */
+  const [since, setSince] = useState(false);
+  const save = useAct<Sending, { revision: number; sent: Correcting }>({
+    onMutate: () => setSince(false),
+    mutationFn: async ({ revision, sent }) => {
+      const correction = { title: sent.title.trim(), content: sent.content };
       try {
-        return await newslettersApi.correct(database.id, sending.id, { revision, title: value.title.trim(), content: value.content });
+        return await newslettersApi.correct(database.id, sending.id, { revision, ...correction });
       } catch (error) {
+        if (!isInDoubt(error)) throw error;
         const stale = error instanceof ApiError && error.code === 'stale_revision';
-        if (!stale && !isLost(error)) throw error;
         // A lost answer may be that of a correction that was made.
         const now = await newslettersApi.webPage(database.id, sending.id).catch(() => null);
-        if (now && same(correcting(now), { title: value.title.trim(), content: value.content })) return sendingsApi.read(database.id, sending.id);
+        if (now && same(correcting(now), correction)) return sendingsApi.read(database.id, sending.id);
         if (now && stale && same(correcting(now), base)) {
           // The issue was saved, or sent on, and nobody touched its page.
           setBase(now);
-          return newslettersApi.correct(database.id, sending.id, { revision: now.revision, title: value.title.trim(), content: value.content });
+          return newslettersApi.correct(database.id, sending.id, { revision: now.revision, ...correction });
         }
         if (now && stale) setTheirs(now);
         throw error;
       }
     },
-    onSuccess: (now) => {
+    onSuccess: (now, { sent }) => {
       void written(now);
-      toast.success('The page is corrected. What was sent stays as it was.');
-      go({ on: null }, { settled: true });
+      // Left meanwhile, for another page.
+      if (!here.current) return;
+      if (same(onScreen.current, sent)) {
+        toast.success('The page is corrected. What was sent stays as it was.');
+        return go({ on: null }, { settled: true });
+      }
+      setBase({ ...base, ...sent, revision: now.revision });
+      setSince(true);
     },
   });
-  const differs = !same({ title: sending.name, content: sending.draft.content }, value);
+  /** An edition needs a subject, which the page shows nowhere in the default language: the title, where a draft has none yet. */
+  const own = sending.draft.content[defaultLanguage];
+  const ofIssue: Correcting = { title: sending.name, content: own && own.subject.trim() === '' ? { ...sending.draft.content, [defaultLanguage]: { ...own, subject: sending.name } } : sending.draft.content };
+  const differs = !same(ofIssue, value);
   /** What stood here before the words of the issue took its place. */
   const [aside, setAside] = useState<Correcting | null>(null);
   const put = (next: Correcting) => (setValue(next), setGeneration(generation + 1), setLanguage(Object.hasOwn(next.content, language) ? language : (Object.keys(next.content)[0] ?? defaultLanguage)));
@@ -276,44 +311,57 @@ function Correction({ sending, newsletter, first }: { sending: Sending; newslett
           what="this page"
           changes={() => differences(correcting(theirs), value)}
           onTheirs={() => (setBase(theirs), put(correcting(theirs)), setTheirs(null), save.reset())}
-          onOurs={() => (setBase(theirs), setTheirs(null), save.mutate(theirs.revision))}
+          onOurs={() => (setBase(theirs), setTheirs(null), save.mutate({ revision: theirs.revision, sent: value }))}
         />
       ) : null}
-      <div key={generation} className="max-w-4xl space-y-5">
-        <Card>
-          <CardContent className="max-w-3xl space-y-4 pt-5">
-            <Field label="Title of the page" hint={Object.keys(value.content).length > 1 ? 'In the default language. An edition in another shows its subject.' : undefined}>
-              {(id, hint) => <Input id={id} dir="auto" maxLength={200} aria-describedby={hint} value={value.title} onChange={(event) => setValue({ ...value, title: event.target.value })} />}
-            </Field>
-            {aside && !differs ? (
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px]">
-                <p className="min-w-0 flex-1 basis-60 text-muted-foreground">These are the words of the issue. What was here before is not lost.</p>
-                <Button type="button" size="sm" variant="outline" onClick={() => (put(aside), setAside(null))}>
-                  Put back what was here
-                </Button>
-              </div>
-            ) : differs ? (
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px]">
-                <p className="min-w-0 flex-1 basis-60 text-muted-foreground">The issue itself says something else than what is here.</p>
-                <Button type="button" size="sm" variant="outline" onClick={() => (setAside(value), put({ title: sending.name, content: sending.draft.content }))}>
-                  Take the words of the issue
-                </Button>
-              </div>
-            ) : null}
-          </CardContent>
-        </Card>
-        <ContentEditor content={value.content} onChange={(next) => setValue((before) => ({ ...before, content: next(before.content) }))} language={language} onLanguage={setLanguage} defaultLanguage={defaultLanguage} kind="marketing" values={[]} checks={[]} disabled={false} target={null} />
-      </div>
-      <div className="sticky bottom-0 z-10 -mx-1 max-w-4xl space-y-2 border-t bg-background px-1 py-3">
-        {theirs ? null : <ActProblem error={save.error} lost="No answer came, and the page is as it was. Check your connection, then try again." />}
-        <div className="flex flex-wrap items-center gap-3">
-          <Button disabled={!changed || value.title.trim() === '' || save.isPending || theirs !== null} onClick={() => save.mutate(base.revision)}>
-            {save.isPending ? 'One moment' : 'Correct the page'}
-          </Button>
-          <span role="status" className="text-[13px] text-muted-foreground">{value.title.trim() === '' ? 'The page needs a title.' : changed ? 'Not public yet' : 'Nothing is changed'}</span>
+      <div key={generation} className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(24rem,0.8fr)]">
+        <div className="min-w-0 space-y-5">
+          <Card>
+            <CardContent className="space-y-4 pt-5">
+              <Field label="Title of the page" hint={Object.keys(value.content).length > 1 ? `In ${calledLanguage(defaultLanguage)}. Each other language has a title of its own.` : undefined}>
+                {(id, hint) => <Input id={id} dir="auto" maxLength={200} aria-describedby={hint} value={value.title} onChange={(event) => setValue({ ...value, title: event.target.value })} />}
+              </Field>
+              {aside && !differs ? (
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px]">
+                  <p className="min-w-0 flex-1 basis-60 text-muted-foreground">These are the words of the issue. What was here before is not lost.</p>
+                  <Button type="button" size="sm" variant="outline" onClick={() => (put(aside), setAside(null))}>
+                    Put back what was here
+                  </Button>
+                </div>
+              ) : differs ? (
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px]">
+                  <p className="min-w-0 flex-1 basis-60 text-muted-foreground">The issue itself says something else than what is here.</p>
+                  <Button type="button" size="sm" variant="outline" onClick={() => (setAside(value), put(ofIssue))}>
+                    Take the words of the issue
+                  </Button>
+                </div>
+              ) : null}
+            </CardContent>
+          </Card>
+          <ContentEditor content={value.content} onChange={(next) => setValue((before) => ({ ...before, content: next(before.content) }))} language={language} onLanguage={setLanguage} defaultLanguage={defaultLanguage} kind="marketing" values={[]} checks={[]} disabled={false} target={null} page />
+          <div className="sticky bottom-0 z-10 -mx-1 space-y-2 border-t bg-background px-1 py-3">
+            {theirs ? null : <ActProblem error={save.error} lost="No answer came, so the page may be corrected already. Check your connection, then press again: that changes nothing twice." />}
+            <div className="flex flex-wrap items-center gap-3">
+              <Button disabled={!changed || value.title.trim() === '' || save.isPending || theirs !== null} onClick={() => save.mutate({ revision: base.revision, sent: value })}>
+                {save.isPending ? 'One moment' : 'Correct the page'}
+              </Button>
+              <span role="status" data-testid="correction-state" className="text-[13px] text-muted-foreground">{value.title.trim() === '' ? 'The page needs a title.' : save.isPending ? '' : !changed ? 'Nothing is changed' : since ? 'The page is corrected. What you typed since is not public yet.' : 'Not public yet'}</span>
+            </div>
+          </div>
+        </div>
+        <div className="min-w-0 xl:sticky xl:top-[4.25rem] xl:max-h-[calc(100vh-5.25rem)] xl:overflow-y-auto xl:[--frame-room:max(16rem,calc(100vh-27rem))]">
+          <Card>
+            <CardHeader>
+              <CardTitle>What readers will see</CardTitle>
+              <CardDescription>{changed ? 'The page as it will be once you correct it.' : 'The page as it is now.'}</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <PagesPreview newsletterId={newsletter.id} ask={{ what: 'reader', language, issueId: sending.id, ...(changed ? { correction: { title: value.title.trim() || base.title, content: value.content } } : {}) }} revision={base.revision} title="Preview of its page" />
+            </CardContent>
+          </Card>
         </div>
       </div>
-      <AskBeforeLeaving when={changed && !save.isPending && !save.isSuccess} lost="The page is not corrected yet, and what you typed is lost." />
+      <AskBeforeLeaving when={changed} lost={save.isPending ? 'The page is being corrected with what you typed before you pressed. Stay to see that it is: what you typed since is lost.' : 'The page is not corrected yet, and what you typed is lost.'} />
     </div>
   );
 }

@@ -58,7 +58,7 @@ export function CampaignActs({ sending, onAsk, before, children }: { sending: Se
   const { id, name, state, nextWave, waves, test, audience, followUps, issue } = sending;
   const noun = nounOf(id);
   /** EM-477: an issue that was sent leaves the archive first, and its report stays until an Admin deletes that too. */
-  const keepsReport = issue !== null && issue.removedAt === null && isOver(sending) && (state !== 'failed' || waves.length > 0);
+  const keepsReport = issue !== null && issue.removedAt === null && isOver(sending) && !sending.nothingLeft;
   const [stopping, setStopping] = useState(false);
   const [deleting, setDeleting] = useState(false);
   /** One press, and its answer on the page. */
@@ -83,7 +83,7 @@ export function CampaignActs({ sending, onAsk, before, children }: { sending: Se
     },
   });
   const remove = useAct({
-    mutationFn: () => sendingsApi.remove(database.id, id, issue !== null && !keepsReport && isOver(sending)),
+    mutationFn: () => sendingsApi.remove(database.id, id, Boolean(issue?.removedAt)),
     onSuccess: ({ deleted }) => {
       toast.success(deleted ? 'Deleted.' : 'Out of the archive. Its report is kept, among the deleted ones.');
       go({ open: issue?.newsletterId ?? null, on: null }, { replace: true, settled: true });
@@ -94,7 +94,7 @@ export function CampaignActs({ sending, onAsk, before, children }: { sending: Se
 
   const restored = isRestored(sending);
   const over = isOver(sending);
-  const nothingLeft = waves.length === 0;
+  const { nothingLeft } = sending;
   const button = (words: string, onClick: () => void, { icon, main = false, bad = false }: { icon?: ReactNode; main?: boolean; bad?: boolean } = {}) => (
     <Button key={words} size="sm" variant={main ? 'default' : bad ? 'destructive-outline' : 'outline'} disabled={now.isPending} onClick={onClick}>
       {icon}
@@ -116,7 +116,7 @@ export function CampaignActs({ sending, onAsk, before, children }: { sending: Se
           <>
             {may ? button('Let it go on', () => onAsk('confirm'), { icon: <PlayIcon />, main: true }) : null}
             {goesOn(sending) ? release : null}
-            {nothingLeft ? <>{move}{again}</> : null}
+            {waves.length === 0 ? <>{move}{again}</> : null}
             {stop}
           </>
         );
@@ -133,7 +133,7 @@ export function CampaignActs({ sending, onAsk, before, children }: { sending: Se
         // One that the guard paused is resumed beside the reason, once that is read.
         return <>{may && !isGuarded(sending) ? button('Resume', () => onAsk('resume'), { icon: <PlayIcon />, main: true }) : null}{stop}</>;
       case 'failed':
-        return button('Make it a draft again', press(() => sendingsApi.unschedule(database.id, id), 'It is a draft again.'), { main: true });
+        return nothingLeft ? button('Make it a draft again', press(() => sendingsApi.unschedule(database.id, id), 'It is a draft again.'), { main: true }) : audience ? button('Follow it up', () => onAsk('follow-up')) : null;
       case 'sent':
       case 'stopped':
         return audience ? button('Follow it up', () => onAsk('follow-up')) : null;
@@ -143,7 +143,7 @@ export function CampaignActs({ sending, onAsk, before, children }: { sending: Se
   };
   const left = notWrittenTo(sending);
   // EM-605: while nothing left, by who writes one; once it is over, by an Admin, and what follows another goes with that one.
-  const mayDelete = state === 'draft' || state === 'scheduled' || (state === 'held' && nothingLeft) || keepsReport || (over && isAdmin && sending.followsId === null) || (state === 'failed' && !issue && sending.followsId === null);
+  const mayDelete = nothingLeft || keepsReport || (over && isAdmin && sending.followsId === null);
   return (
     <div className="flex flex-col items-end gap-2">
       <div className="flex flex-wrap gap-2" data-testid="campaign-acts">
@@ -171,7 +171,7 @@ export function CampaignActs({ sending, onAsk, before, children }: { sending: Se
             {mayDelete ? (
               <DropdownMenuItem onSelect={() => (remove.reset(), setDeleting(true))}>
                 <TrashIcon />
-                <MenuWords label={issue && over && !keepsReport ? 'Delete its report' : 'Delete'} />
+                <MenuWords label={issue && over && !keepsReport && !nothingLeft ? 'Delete its report' : 'Delete'} />
               </DropdownMenuItem>
             ) : over ? (
               <p className="px-2 py-1.5 text-xs text-muted-foreground">{sending.followsId ? `It is deleted with the ${noun.one} it follows.` : issue ? 'An Admin deletes its report.' : 'An Admin deletes a campaign that was sent.'}</p>
@@ -209,9 +209,9 @@ export function CampaignActs({ sending, onAsk, before, children }: { sending: Se
             <p>
               {keepsReport
                 ? `${issue.onWeb ? 'Its page answers 404 from now on, and it leaves the archive and the feed. ' : ''}The messages that were sent stay in their inboxes. Its report is kept, among the deleted issues, until an Admin deletes that too. This cannot be undone.`
-                : over
-                  ? `Its report goes ${issue ? 'for good' : 'with it'}. Its messages stay in the log.${issue ? '' : ' To keep the report, archive it.'}`
-                  : `What is written goes. Nothing of it has left.${issue?.onWeb ? ' Its page, which anybody can read now, answers 404.' : ''}`}
+                : nothingLeft
+                  ? `What is written goes${over || waves.length > 0 ? ', with its report and its messages in the log' : ''}. ${over || waves.length > 0 ? 'None of its messages left.' : 'Nothing of it has left.'}${issue?.onWeb ? ' Its page, which anybody can read now, answers 404.' : ''}`
+                  : `Its report goes ${issue ? 'for good' : 'with it'}. Its messages stay in the log.${issue ? '' : ' To keep the report, archive it.'}`}
             </p>
             {followUps > 0 && !keepsReport ? <p className="font-medium text-foreground">{pluralize(followUps, `${noun.one} that follows`, `${noun.many} that follow`)} it {followUps === 1 ? 'is' : 'are'} deleted too, with {followUps === 1 ? 'its report' : 'their reports'}.</p> : null}
           </>

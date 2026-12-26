@@ -152,7 +152,7 @@ function ReadersChart({ data }: { data: NewsletterReport }) {
             {words}
           </li>
         ))}
-        {each > 1 ? <li className="text-muted-foreground">Seven days a bar</li> : null}
+        <li className="text-muted-foreground">{each > 1 ? 'Seven days a bar. The last ends today, still under way' : 'The last bar is today, still under way'}</li>
       </ul>
       <div
         ref={frame}
@@ -191,7 +191,7 @@ function ReadersChart({ data }: { data: NewsletterReport }) {
         </svg>
         {shown && hover !== null ? (
           <div aria-hidden="true" className="pointer-events-none absolute top-2 z-10 min-w-36 rounded-md border bg-popover px-3 py-2 text-xs shadow-md" style={hover > periods.length / 2 ? { right: width - (pad.left + hover * slot) + 8 } : { left: pad.left + (hover + 1) * slot + 8 }}>
-            <p className="mb-1 text-muted-foreground">{named(shown)}</p>
+            <p className="mb-1 text-muted-foreground">{named(shown)}{shown.to === data.range.to ? ', so far' : ''}</p>
             {SERIES.map(({ name, words, colour }) => (
               <p key={name} className="flex items-center gap-2 py-0.5">
                 <span className="size-2 rounded-sm" style={{ backgroundColor: colour }} />
@@ -217,7 +217,7 @@ function ReadersChart({ data }: { data: NewsletterReport }) {
             <tbody>
               {days.toReversed().map(({ to, gained, lost }) => (
                 <tr key={to} className="border-t">
-                  <th scope="row" className="whitespace-nowrap px-3 py-1.5 text-left font-normal">{dayText(to)}</th>
+                  <th scope="row" className="whitespace-nowrap px-3 py-1.5 text-left font-normal">{dayText(to)}{to === data.range.to ? ', so far' : ''}</th>
                   <td className="numeric px-3 py-1.5 text-right">{gained.toLocaleString()}</td>
                   <td className="numeric px-3 py-1.5 text-right">{lost.toLocaleString()}</td>
                 </tr>

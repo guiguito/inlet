@@ -37,6 +37,10 @@ export function AskBeforeLeaving({
     return () => window.removeEventListener('beforeunload', ask);
   }, [when]);
   const blocked = blocker.state === 'blocked';
+  // Saved while the question was on screen: nothing is lost any more, and one goes where one was going.
+  useEffect(() => {
+    if (blocked && !when && !save) blocker.proceed?.();
+  }, [blocked, when]);
   const [refused, setRefused] = useState(false);
   const now = useRef({ blocker, save });
   now.current = { blocker, save };

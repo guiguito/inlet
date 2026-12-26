@@ -2,8 +2,9 @@ import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouse
 import { toast } from 'sonner';
 import { blocksToMarkdown, type Content, type Edition } from '@inlet/shared/email';
 import { ApiError } from '@/lib/api';
-import { diffLines, sameValue } from '@/lib/email-blocks';
+import { diffLines, sameText } from '@/lib/email-blocks';
 import type { Difference } from '@/lib/email-messages';
+import { isInDoubt } from '@/lib/email-sendings';
 import { languageName } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { AskBeforeLeaving } from '@/components/unsaved';
@@ -37,8 +38,8 @@ export function useDraft<Value, Saved extends { revision: number }>({ first, val
   const now = useRef({ value, saved: value, revision: first.revision, conflict: false });
   const running = useRef<Promise<boolean> | null>(null);
   const timer = useRef<number | undefined>(undefined);
-  const calls = useRef({ save, read, valueOf });
-  calls.current = { save, read, valueOf };
+  const calls = useRef({ save, read, valueOf, hold });
+  calls.current = { save, read, valueOf, hold };
 
   const taken = (answer: Saved, held: Value) => {
     now.current.saved = held;
@@ -66,7 +67,7 @@ export function useDraft<Value, Saved extends { revision: number }>({ first, val
           try {
             const other = await calls.current.read();
             // Our own last save, whose answer was lost.
-            if (sameValue(calls.current.valueOf(other), held)) {
+            if (sameText(calls.current.valueOf(other), held)) {
               taken(other, held);
               return true;
             }
@@ -130,22 +131,6 @@ export function useDraft<Value, Saved extends { revision: number }>({ first, val
     };
   }, [again, flush]);
 
-  /** Another act on the same row, which moves its revision: after what is typed is saved, and before what is typed meanwhile is. Null when that could not be saved; what the act refuses is thrown. */
-  const through = useCallback(async (act: (revision: number) => Promise<Saved>): Promise<Saved | null> => {
-    if (!(await flush())) return null;
-    const held = now.current.value;
-    const acting = act(now.current.revision);
-    running.current = acting.then(() => true, () => false);
-    try {
-      const answer = await acting;
-      taken(answer, held);
-      return answer;
-    } finally {
-      running.current = null;
-      if (now.current.value !== held) void flush();
-    }
-  }, [flush]);
-
   /** What the server holds, in place of what is on screen: theirs, or what a publication or a restoration answered. */
   const adopt = useCallback((answer: Saved, inPlace: boolean) => {
     const held = inPlace ? calls.current.valueOf(answer) : now.current.value;
@@ -157,6 +142,41 @@ export function useDraft<Value, Saved extends { revision: number }>({ first, val
     taken(answer, held);
     setState('saved');
   }, []);
+  /**
+   * Another act on the same row, which moves its revision: after what is typed is saved, and before what is typed meanwhile is. Null when that could
+   * not be saved; what the act refuses is thrown. Without an answer, or after a colleague's save, the row is read again: `done` says whether the act
+   * is, and what is there now is on screen, or beside what was typed meanwhile.
+   */
+  const through = useCallback(async (act: (revision: number) => Promise<Saved>, done: (now: Saved) => boolean): Promise<Saved | null> => {
+    if (!(await flush())) return null;
+    const { value: held, revision } = now.current;
+    const acting = (async () => {
+      try {
+        const answer = await act(revision);
+        taken(answer, held);
+        return answer;
+      } catch (failure) {
+        const other = isInDoubt(failure) ? await calls.current.read().catch(() => null) : null;
+        if (!other || other.revision <= revision) throw failure;
+        if (sameText(calls.current.valueOf(other), held)) taken(other, held);
+        else if (now.current.value === held && !calls.current.hold) adopt(other, true);
+        else {
+          now.current.conflict = true;
+          setTheirs(other);
+          setState('conflict');
+        }
+        if (done(other)) return other;
+        throw failure;
+      }
+    })();
+    running.current = acting.then(() => true, () => false);
+    try {
+      return await acting;
+    } finally {
+      running.current = null;
+      if (now.current.value !== held) void flush();
+    }
+  }, [flush, adopt]);
   /** Ours over theirs, after reading them. Refused again if somebody saved since. */
   const replaceTheirs = useCallback(() => {
     if (!theirs) return;

@@ -181,6 +181,10 @@ export async function hasLeft(db: Db, sendingId: string, but: SQL = sql`false`):
   return rows[0]!.left;
 }
 
+export const OVER: readonly SendingState[] = ['sent', 'stopped', 'failed'];
+/** EM-477, EM-605: whoever may write it may delete it, with whatever is left of it. Said on its page too, so that this decides alone. */
+export const isUnsent = async (db: Db, { id, state }: SendingRow): Promise<boolean> => ['draft', 'scheduled', 'held', 'failed'].includes(state) && !(await hasLeft(db, id));
+
 export const alreadyLeft = (sending: SendingRow, what: string) =>
   apiError('sending_state_conflict', `Some messages of this ${wordOf(sending)} have left, or may have, so it cannot ${what}. Stop it, and send another to those it did not reach.`);
 

@@ -23,6 +23,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Textarea } from '@/components/ui/textarea';
 import { ActProblem, Note } from './delivery-parts';
+import { useNewsletter } from './sending-parts';
 import { errorText, Failed, Field, focusNext, peopleKey, STATE_WORDS, Toggle, useAct, useLists, usePeople, usePlace, useRefresh, useSegments, ViewHeader } from './parts';
 
 // The editor of messages, loaded with the first message that is opened.
@@ -225,6 +226,8 @@ function ListForm({ list }: { list: EmailList | null }) {
   const { translations } = form;
   /** Given by its newsletter, where they are changed. */
   const given = Boolean(list?.newsletterId);
+  const newsletter = useNewsletter(list?.newsletterId ?? null);
+  const namedIn = newsletter.data?.defaultLanguage ?? database.defaultLanguage;
   const set = (patch: Partial<typeof form>) => setForm({ ...form, ...patch });
   const [was, is] = [written(before), written(form)];
   const change = Object.fromEntries(Object.entries(is).filter(([field, value]) => JSON.stringify(value) !== JSON.stringify(was[field as keyof typeof was]))) as EmailListChange;
@@ -259,7 +262,7 @@ function ListForm({ list }: { list: EmailList | null }) {
             <CardDescription>The name and the description are shown to people where they choose what they receive, in their own language when you write it.</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            <Field label={`Name, in ${languageName(database.defaultLanguage) ?? database.defaultLanguage}`}>{(id) => <Input id={id} dir="auto" required maxLength={200} disabled={given} value={form.name} onChange={(event) => set({ name: event.target.value })} />}</Field>
+            <Field label={given && !newsletter.data ? 'Name' : `Name, in ${languageName(namedIn) ?? namedIn}`}>{(id) => <Input id={id} dir="auto" required maxLength={200} disabled={given} value={form.name} onChange={(event) => set({ name: event.target.value })} />}</Field>
             <Field label="Description" hint="What they receive, and how often.">
               {(id, hint) => <Textarea id={id} rows={2} className="min-h-0" dir="auto" maxLength={2000} disabled={given} aria-describedby={hint} value={form.description} onChange={(event) => set({ description: event.target.value })} />}
             </Field>

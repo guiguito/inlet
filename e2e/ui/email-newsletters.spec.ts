@@ -332,6 +332,261 @@ test('two people change the settings, and neither loses a word', async ({ page, 
   await expect(page.getByLabel('Headline')).toHaveValue('Autre');
 });
 
+// --- Slow answers, lost answers, failed reads --------------------------------------------------------
+
+/** Holds the next request of this kind until `go`, which lets its answer through. */
+async function slow(page: Page, method: string, url: RegExp): Promise<{ asked: Promise<void>; go: () => void }> {
+  let go = () => {};
+  let ask = () => {};
+  const gate = new Promise<void>((resolve) => (go = resolve));
+  const asked = new Promise<void>((resolve) => (ask = resolve));
+  let held = false;
+  await page.route(url, async (route) => {
+    if (held || route.request().method() !== method) return route.fallback();
+    held = true;
+    ask();
+    await gate;
+    await route.continue();
+  });
+  return { asked, go };
+}
+/** The next one arrives, and its answer does not. */
+async function losing(page: Page, method: string, url: RegExp) {
+  let done = false;
+  await page.route(url, async (route) => {
+    if (done || route.request().method() !== method) return route.fallback();
+    done = true;
+    await route.fetch();
+    await route.abort();
+  });
+}
+const NO_REVISION = /revision/i;
+
+test('what is typed while the settings are being saved stays, is not said to be saved, and is asked about on leaving', async ({ page, request }) => {
+  const s = await seed(request, 'Slow settings');
+  const n = await s.newsletter();
+  await signIn(page);
+  await page.goto(s.at(`&open=${n.id}&on=settings`));
+  const description = page.getByLabel('Description', { exact: true });
+  const state = page.getByTestId('settings-state');
+  const save = page.getByRole('button', { name: 'Save', exact: true });
+  await description.fill('Sent');
+  const first = await slow(page, 'PATCH', /\/newsletters\/nwl_[^/]+$/);
+  await save.click();
+  await first.asked;
+  await description.fill('Sent, and typed since');
+  await page.getByLabel('Headline').fill('Typed since');
+  // Leaving meanwhile asks.
+  await page.getByRole('link', { name: 'Overview' }).or(page.getByRole('tab', { name: 'Overview' })).first().click();
+  await expect(dialog(page)).toContainText('What you changed in the settings');
+  await dialog(page).getByRole('button', { name: 'Keep editing' }).click();
+  first.go();
+  await expect(save).toBeEnabled();
+  await expect(description).toHaveValue('Sent, and typed since');
+  await expect(page.getByLabel('Headline')).toHaveValue('Typed since');
+  await expect(state).toContainText('Not saved yet');
+  expect(await s.api(`/newsletters/${n.id}`)).toMatchObject({ description: 'Sent', words: {} });
+
+  // A colleague's save is found while one types on: the three are kept.
+  await s.api(`/newsletters/${n.id}`, { revision: 1, timezone: 'Asia/Tokyo' }, 'PATCH');
+  const second = await slow(page, 'PATCH', /\/newsletters\/nwl_[^/]+$/);
+  await save.click();
+  await second.asked;
+  await page.getByLabel('Headline').fill('Typed later still');
+  second.go();
+  await expect(state).toContainText('Somebody saved these settings');
+  await expect(page.getByLabel('Headline')).toHaveValue('Typed later still');
+  await expect(page.getByLabel('Timezone')).toHaveValue('Asia/Tokyo');
+  await save.click();
+  await expect(state).toContainText('Saved. Its pages show it now.');
+  expect(await s.api(`/newsletters/${n.id}`)).toMatchObject({ description: 'Sent, and typed since', timezone: 'Asia/Tokyo', words: { en: { headline: 'Typed later still' } } });
+});
+
+test('a save of the settings whose answer is lost is one’s own, and not somebody else’s', async ({ page, request }) => {
+  const s = await seed(request, 'Lost settings');
+  const n = await s.newsletter();
+  await signIn(page);
+  await page.goto(s.at(`&open=${n.id}&on=settings`));
+  const state = page.getByTestId('settings-state');
+  // Written in another order than the database keeps, and with spaces that it takes away.
+  await page.getByLabel('Description', { exact: true }).fill('The sea, daily. ');
+  await page.getByText('The button and the bar of an issue').click();
+  await page.getByLabel('Above the bar to share').fill('Pass it on ');
+  await page.getByLabel('Headline').fill(' Read  the harbour');
+  await page.getByLabel('Who may show it in a frame').selectOption('listed');
+  await page.getByLabel('These sites, one on each line').fill('https://Example.com/');
+  await losing(page, 'PATCH', /\/newsletters\/nwl_[^/]+$/);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(state).toContainText('Saved. Its pages show it now.');
+  await expect(state).not.toContainText('Somebody');
+  await expect(page.getByLabel('Description', { exact: true })).toHaveValue('The sea, daily.');
+  expect(await s.api(`/newsletters/${n.id}`)).toMatchObject({ revision: 1, description: 'The sea, daily.', words: { en: { headline: 'Read the harbour', shareBar: 'Pass it on' } }, embedOrigins: ['https://example.com'] });
+  // A space at the end is nothing to save.
+  await page.getByLabel('Description', { exact: true }).fill('The sea, daily. ');
+  await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+  await expect(state).not.toContainText('Not saved yet');
+});
+
+test('a read that fails in the background takes no editor away', async ({ page, request }) => {
+  test.setTimeout(120_000);
+  const s = await seed(request, 'Failed reads');
+  const n = await s.newsletter();
+  const { id } = await s.write(n.id);
+  await s.api(`/issues/${id}/publish-web`, { revision: 0 });
+  await signIn(page);
+  for (const [open, label] of [[`&open=${id}&on=page`, 'Title of the page'], [`&open=${n.id}&on=settings`, 'Headline'], [`&open=${id}`, 'Preheader']] as const) {
+    await page.goto(s.at(open));
+    const field = page.getByLabel(label, { exact: true });
+    await field.fill('Half a sentence');
+    // Past the time for which an answer is fresh, the network goes and comes back, and the server does not answer yet.
+    await page.waitForTimeout(5_500);
+    let failed = 0;
+    await page.route(/\/v1\/email-databases\/[^?]*\/(issues|newsletters)\/[^/?]+(\?|$)/, (route) => (route.request().method() === 'GET' ? ((failed += 1), route.fulfill({ status: 503, contentType: 'text/plain', body: 'no' })) : route.fallback()));
+    await page.context().setOffline(true);
+    await page.context().setOffline(false);
+    await expect.poll(() => failed, { message: open }).toBeGreaterThan(0);
+    await page.waitForTimeout(500);
+    await expect(field, open).toHaveValue('Half a sentence');
+    await page.unroute(/\/v1\/email-databases\/[^?]*\/(issues|newsletters)\/[^/?]+(\?|$)/);
+    if (label !== 'Preheader') {
+      await page.getByRole('link', { name: 'Overview' }).or(page.getByRole('tab', { name: 'Overview' })).first().click();
+      await dialog(page).getByRole('button', { name: 'Leave without saving' }).click();
+    } else await saved(page);
+  }
+});
+
+test('what is typed while a correction is being published stays, and is said not to be public', async ({ page, request }) => {
+  const s = await seed(request, 'Slow correction');
+  const n = await s.newsletter();
+  const { id } = await s.write(n.id);
+  await s.api(`/issues/${id}/publish-web`, { revision: 0 });
+  await signIn(page);
+  await page.goto(s.at(`&open=${id}&on=page`));
+  const title = page.getByLabel('Title of the page');
+  await title.fill('First');
+  const held = await slow(page, 'PATCH', /\/web-page$/);
+  await page.getByRole('button', { name: 'Correct the page' }).click();
+  await held.asked;
+  await title.fill('First, and second');
+  held.go();
+  await expect(page.getByTestId('correction-state')).toContainText('What you typed since is not public yet');
+  await expect(title).toHaveValue('First, and second');
+  expect((await s.api(`/issues/${id}/web-page`)).title).toBe('First');
+  // Its answer is lost this time: it is public all the same, and the page closes.
+  await losing(page, 'PATCH', /\/web-page$/);
+  await page.getByRole('button', { name: 'Correct the page' }).click();
+  await expect(page.getByTestId('web-page')).toContainText('Corrected');
+  expect((await s.api(`/issues/${id}/web-page`)).title).toBe('First, and second');
+});
+
+test('public, its address and its publication: a lost answer and a colleague’s save are told truly, without a number', async ({ page, request }) => {
+  test.setTimeout(120_000);
+  const s = await seed(request, 'Lost acts');
+  const n = await s.newsletter();
+  const { id, issue } = await s.write(n.id);
+  await signIn(page);
+  await page.goto(s.at(`&open=${id}`));
+  const card = page.getByTestId('web-page');
+  const isPublic = card.getByRole('switch', { name: 'Public' });
+  const ONE = /\/(issues|sendings)\/iss_[^/]+$/;
+  // Done, though nobody answered.
+  await losing(page, 'PATCH', ONE);
+  await isPublic.click();
+  await expect(card).toContainText('Private');
+  await expect(card.getByRole('alert')).toHaveCount(0);
+  await isPublic.click();
+  await expect(card).not.toContainText('Private');
+  await losing(page, 'PATCH', ONE);
+  await card.getByRole('button', { name: 'Change the address' }).click();
+  await dialog(page).getByLabel('Address of its page').fill('tides');
+  await dialog(page).getByRole('button', { name: 'Use this address' }).click();
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(card).toContainText(`/n/${n.slug}/tides`);
+  expect(issue.slug).not.toBe('tides');
+
+  // A colleague saved meanwhile, and nothing is typed here: what they wrote is on the page, and one presses again.
+  const now = await s.read(id);
+  await s.api(`/issues/${id}`, { revision: now.revision, name: 'Renamed by another' }, 'PATCH');
+  await card.getByRole('button', { name: 'Publish it on the web' }).click();
+  await dialog(page).getByRole('button', { name: 'Publish the page' }).click();
+  await expect(dialog(page).getByRole('alert')).toContainText('Somebody saved');
+  await expect(dialog(page).getByRole('alert')).not.toContainText(NO_REVISION);
+  await expect(page.locator('input[value="Renamed by another"]')).toHaveCount(1);
+  await losing(page, 'POST', /\/publish-web$/);
+  await dialog(page).getByRole('button', { name: 'Publish the page' }).click();
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(card).toContainText('Anybody can read it');
+
+  // Something is typed while it is refused: the two are compared.
+  const latest = await s.read(id);
+  await s.api(`/issues/${id}`, { revision: latest.revision, name: 'Renamed again' }, 'PATCH');
+  const held = await slow(page, 'PATCH', ONE);
+  await isPublic.click();
+  await held.asked;
+  await page.getByLabel('Preheader', { exact: true }).fill('Typed meanwhile');
+  held.go();
+  await expect(page.getByTestId('conflict')).toBeVisible();
+  await expect(page.getByLabel('Preheader', { exact: true })).toHaveValue('Typed meanwhile');
+  await expect(page.locator('body')).not.toContainText(/revision \d/);
+
+  // Of one that was sent, which nobody writes any more.
+  const over = await s.write(n.id, { name: 'Over' });
+  await s.people(n.listId, named('p', 1));
+  await s.send(over.id);
+  await s.state(over.id, 'sent');
+  await page.goto(s.at(`&open=${over.id}`));
+  await expect(card).toContainText('Anybody can read it');
+  await s.api(`/issues/${over.id}/web-page`, { revision: (await s.read(over.id)).revision, title: 'Corrected by another' }, 'PATCH');
+  await isPublic.click();
+  await expect(card.getByRole('alert')).toContainText('Somebody saved');
+  await expect(card.getByRole('alert')).not.toContainText(NO_REVISION);
+  await expect(card).toContainText('Corrected on');
+  await isPublic.click();
+  await expect(card).toContainText('Private');
+});
+
+test('one of which nothing left is deleted whole by a Creator, and the words say what goes', async ({ request, browser }) => {
+  test.setTimeout(120_000);
+  const s = await seed(request, 'Failed');
+  const n = await s.newsletter();
+  await s.people(n.listId, ['failed+1@test.inlet', 'failed+2@test.inlet']);
+  // The test connection accepts before it gives up: as if its provider had refused each of them.
+  const refusedAll = async (id: string) => {
+    await s.send(id);
+    await expect.poll(async () => (await s.api(id.startsWith('iss_') ? `/issues/${id}` : `/campaigns/${id}`)).state, { timeout: 30_000 }).toBe('sent');
+    await expect.poll(async () => (await sql(`select count(*)::int as n from email_messages where sending_id = $1 and state = 'failed'`, [id])).rows[0].n, { timeout: 30_000 }).toBe(2);
+    await sql('update email_messages set accepted_at = null where sending_id = $1', [id]);
+    await sql('delete from email_recipients where sending_id = $1', [id]);
+    await sql(`update email_sendings set state = 'failed' where id = $1`, [id]);
+  };
+  const failed = await s.write(n.id, { name: 'All failed' });
+  await refusedAll(failed.id);
+  const early = await s.write(n.id, { name: 'Failed early' });
+  await sql(`update email_sendings set state = 'failed', finished_at = now() where id = $1`, [early.id]);
+  const campaign = await s.api('/campaigns', { name: 'Campaign failed', content: { en: words('Offline') }, listId: n.listId });
+  await refusedAll(campaign.id);
+  const page = await as(browser, s, 'creator');
+  for (const { id } of [failed, early, campaign]) {
+    await page.goto(id.startsWith('iss_') ? s.at(`&open=${id}`) : `/email-databases/${s.databaseId}?tab=messages&panel=campaigns&open=${id}`);
+    await page.getByRole('button', { name: 'More' }).click();
+    await page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
+    await expect(dialog(page)).toContainText('None of its messages left');
+    await expect(dialog(page)).not.toContainText(/report is kept|out of the archive|stay in/);
+    await dialog(page).getByRole('button', { name: /^Delete the / }).click();
+    await expect(page.getByText('Deleted.', { exact: true })).toBeVisible();
+    expect((await s.raw(id.startsWith('iss_') ? `/issues/${id}` : `/campaigns/${id}`)).status()).toBe(404);
+  }
+  // Once something may have left, its report is kept, and an Admin deletes that.
+  const late = await s.write(n.id, { name: 'Late news' });
+  await refusedAll(late.id);
+  await sql(`update email_messages set delivered_at = now() where id = (select id from email_messages where sending_id = $1 limit 1)`, [late.id]);
+  await page.goto(s.at(`&open=${late.id}`));
+  await page.getByRole('button', { name: 'More' }).click();
+  await page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
+  await expect(dialog(page)).toContainText('Its report is kept');
+  await page.context().close();
+});
+
 test('a list made private closes the subscribe page, and both places say so', async ({ page, request }) => {
   const s = await seed(request, 'Private');
   const n = await s.newsletter();
@@ -606,7 +861,8 @@ test('the calendar shows two sendings to one list on one day, in the days of the
   await expect(day).toContainText('2 to the same list');
   const of = (name: string) => calendar.getByRole('listitem').filter({ has: page.getByRole('link', { name, exact: true }) });
   await expect(of('One')).toContainText('09:00');
-  await expect(of('One')).toContainText('Same readers as Two');
+  // Said once a day, by the notice.
+  await expect(day).not.toContainText('Same readers');
   await expect(of('Elsewhere')).not.toContainText('Same readers');
   await expect(calendar).toContainText('Two lists may hold the same person');
   await page.getByRole('button', { name: 'Next month' }).click();

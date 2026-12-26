@@ -10,7 +10,7 @@ import { actorOf } from '../config-databases.js';
 import { compileContext, contentInvalid, emptyContent } from './content.js';
 import { lockEmailDatabase } from './databases.js';
 import { assertSlugFree, freeSlug, onWebSql, pageFacts, pageOf, publishedAtOf, reachedSql, type ShownPage } from './issue-pages.js';
-import { findNewsletter, findSending, hasLeft, moveSending, stateConflict, type SendingRow } from './sending-states.js';
+import { findNewsletter, findSending, isUnsent, moveSending, OVER, stateConflict, type SendingRow } from './sending-states.js';
 import { assertMayExempt, deleteSending, listSendings, readDraft, same, staleRevision, type SendingFilter } from './sendings.js';
 import { contentOfTemplate } from './templates.js';
 
@@ -122,7 +122,7 @@ export async function deleteIssue(ctx: AppContext, database: EmailDatabaseRow, p
     const kept = await ctx.db.transaction(async (tx) => {
       await lockEmailDatabase(tx, database.id);
       const row = await findIssue(tx, database.id, id, true);
-      if (row.state !== 'sent' && row.state !== 'stopped' && !(row.state === 'failed' && (await hasLeft(tx, id)))) return false;
+      if (!OVER.includes(row.state) || (await isUnsent(tx, row))) return false;
       const now = new Date();
       await moveSending(tx, id, [row.state], { webRemovedAt: row.webRemovedAt ?? now, archivedAt: row.archivedAt ?? now });
       return true;

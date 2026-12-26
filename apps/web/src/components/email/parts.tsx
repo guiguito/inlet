@@ -235,6 +235,11 @@ const SHAPE = 'The request does not match the expected shape.';
 export function errorText(error: unknown, fallback = 'That did not complete. Check your connection and try again.'): string {
   if (!(error instanceof ApiError)) return fallback;
   switch (error.code) {
+    case 'stale_revision':
+      return 'Somebody saved this while you had it open, so nothing was changed. Look at how it is now, then press again.';
+    case 'email_limit_reached':
+      // A program reads which setting it is; a person, who can change it.
+      return / \(INLET_\w+\)/.test(error.message) ? `${error.message.replace(/ \(INLET_\w+\)/, '')} Whoever runs this Inlet server can allow more.` : error.message;
     case 'contact_unsubscribed':
       return 'This person left, and only they can come back.';
     case 'recipient_suppressed':

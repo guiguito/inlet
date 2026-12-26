@@ -8,10 +8,12 @@ import {
 import type { AppContext } from '../../context.js';
 import { previewNewsletter } from '../../public-email/preview.js';
 import { requireEmailDatabase } from '../../services/access.js';
+import { CONTENT_BODY_LIMIT } from '../../services/email/content.js';
 import { createNewsletter, deleteNewsletter, listNewsletters, newsletterImpact, proposeSlug, readNewsletter, saveNewsletter } from '../../services/email/newsletters.js';
 import { NEWSLETTER_REPORT_DAYS, readNewsletterReport } from '../../services/email/page-figures.js';
 import { requireManagementPrincipal } from '../../services/principal.js';
 import { databaseIdParam, errorsFor } from '../schemas.js';
+import { contentBodySchema } from './content.js';
 
 /** Newsletters (EM-460, Email Content and Newsletters 4). Their issues are in `issues.ts`, and their public pages are not under `/v1`. */
 
@@ -101,6 +103,7 @@ const previewBody = z.strictObject({
   what: z.enum(['subscribe', 'embed', 'reader', 'message']),
   language: languageSchema.optional().describe('Left out: the default one.'),
   issueId: z.string().min(1).max(64).optional().describe('For `reader` and `message`: this one, as it is written now, or as its page is once that is public. Left out: the newest that has an edition in this language, else a sample.'),
+  correction: z.strictObject({ title: nameSchema, content: contentBodySchema.refine((content) => Object.keys(content).length > 0, 'Write it in one language at least.') }).optional().describe('EM-472. For `reader` with an `issueId`: its page as it would be with this title and this content, which are not published.'),
 });
 
 export function emailNewsletterRoutes(ctx: AppContext): FastifyPluginAsyncZod {
@@ -165,6 +168,7 @@ export function emailNewsletterRoutes(ctx: AppContext): FastifyPluginAsyncZod {
     app.post(
       `${base}/:newsletterId/preview`,
       {
+        bodyLimit: CONTENT_BODY_LIMIT,
         schema: {
           tags, summary: 'Preview the pages and a message of a newsletter',
           description: 'EM-486. Viewer or above. As they would be with what you send, which is not saved: the subscribe page, the embed, an issue on the web or an issue as a message, in one language, by the code that serves them. Show `html` in a frame that runs no script. Switched off or private, a page is shown all the same. Counts nobody.',

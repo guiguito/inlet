@@ -104,7 +104,7 @@ export function CalendarPage({ back }: { back: string }) {
               <p>More than 2,000 issues and campaigns are in these weeks. The latest of them are left out, so a day that looks empty may not be.</p>
             </Note>
           ) : null}
-          <Card className="hidden overflow-hidden md:block">
+          <Card className="hidden overflow-hidden lg:block">
             <table className="w-full table-fixed border-collapse text-sm">
               <caption className="sr-only">What leaves in {title}, by week</caption>
               <thead>
@@ -135,7 +135,7 @@ export function CalendarPage({ back }: { back: string }) {
             </table>
           </Card>
           {inMonth.length === 0 ? <p className="text-sm text-muted-foreground">Nothing is scheduled in {title}, and nothing left. Drafts are not shown here.</p> : null}
-          <ol className="space-y-3 md:hidden">
+          <ol className="space-y-3 lg:hidden">
             {[...byDay].filter(([day]) => day.startsWith(month)).map(([day, those]) => (
               <li key={day} className="space-y-2 rounded-lg border bg-card px-4 py-3">
                 <h4 className="text-sm font-medium">
@@ -179,6 +179,9 @@ function Entries({ entries, zone }: { entries: CalendarEntry[]; zone: string }) 
   const nameOf = (id: string) => once.find((one) => one.id === id)?.name;
   const service = once.some(({ stream, sameList }) => stream === 'service' && sameList.length > 0);
   const lists = [...grouped(once.filter(({ stream, list }) => stream !== 'service' && list !== null), ({ listId, list }) => `${listId} ${list}`)].filter(([, those]) => those.length > 1);
+  const isNamed = ({ stream, listId, list }: CalendarEntry) => stream !== 'service' && lists.some(([key]) => key === `${listId} ${list}`);
+  // One notice for the whole day says of whom each of them is.
+  const ofOne = lists.length === 1 && once.every(isNamed);
   const row = (entry: CalendarEntry) => {
     const [there, here] = [clock(entry.at, zone), clock(entry.at, readerZone)];
     const otherDay = dayIn(entry.at, zone) !== dayIn(entry.at, readerZone);
@@ -194,12 +197,12 @@ function Entries({ entries, zone }: { entries: CalendarEntry[]; zone: string }) 
         </p>
         <p className="text-xs text-muted-foreground">
           {entry.recipients === null ? '' : `${people(entry.recipients)}${entry.what === 'wave' ? ', in a later wave' : ''}`}
-          <span className="line-clamp-2 break-words">{entry.kind === 'issue' ? entry.newsletter : (entry.list ?? 'Everybody')}</span>
+          {ofOne ? null : <span className="line-clamp-2 break-words">{entry.kind === 'issue' ? entry.newsletter : (entry.list ?? 'Everybody')}</span>}
         </p>
         <p className="text-xs [&_svg]:size-3.5">
           <SendingState sending={entry} />
         </p>
-        {others.length > 0 ? <p className="line-clamp-2 break-words text-xs font-medium">{entry.stream === 'service' ? 'May reach the readers of ' : 'Same readers as '}{new Intl.ListFormat('en').format(others.slice(0, 3))}{others.length > 3 ? ` and ${others.length - 3} more` : ''}</p> : null}
+        {others.length > 0 && !isNamed(entry) ? <p className="line-clamp-2 break-words text-xs font-medium">{entry.stream === 'service' ? 'May reach the readers of ' : 'Same readers as '}{others.length > 3 ? `${others.slice(0, 2).join(', ')} and ${others.length - 2} more` : new Intl.ListFormat('en').format(others)}</p> : null}
       </li>
     );
   };

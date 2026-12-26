@@ -168,7 +168,7 @@ function Issues({ newsletter }: { newsletter: Newsletter }) {
 /** EM-461: why nobody can subscribe from its page, wherever somebody may look for the reason. */
 export function Closed({ newsletter }: { newsletter: Newsletter }) {
   const lists = useLists();
-  const { to } = usePlace();
+  const { to, params } = usePlace();
   const isPrivate = lists.data?.find(({ id }) => id === newsletter.listId)?.public === false;
   if (isPrivate) {
     return (
@@ -188,8 +188,17 @@ export function Closed({ newsletter }: { newsletter: Newsletter }) {
   }
   if (newsletter.pages.subscribe) return null;
   return (
-    <Note tone="plain">
-      <p>Its subscribe page is off, so the page, the embed and every form that posts to it answer 404. Switch it on in the settings.</p>
+    <Note
+      tone="plain"
+      action={
+        params.get('on') === 'settings' ? undefined : (
+          <Button size="sm" variant="outline" asChild>
+            <Link to={to({ on: 'settings' })}>Open the settings</Link>
+          </Button>
+        )
+      }
+    >
+      <p>Its subscribe page is off, so the page, the embed and every form that posts to it answer 404. {params.get('on') === 'settings' ? 'Switch it on below, under “Its pages”.' : 'Switch it on in the settings.'}</p>
     </Note>
   );
 }
