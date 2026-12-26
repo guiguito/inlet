@@ -16,7 +16,7 @@ export const fr: Words = {
     firstName: 'Prénom (facultatif)',
     button: 'S’abonner',
     consent: 'Vous recevrez {list}. Vous pouvez vous désabonner à tout moment.',
-    trackingConsent: 'J’accepte que {sender} enregistre les e-mails que j’ouvre et les liens que je suis.',
+    trackingConsent: 'J’accepte que {sender} enregistre les e-mails que j’ouvre et les liens sur lesquels je clique.',
     readers: 'Lecteurs\u00a0: {count}',
     latestIssues: 'Derniers numéros',
     thanksTitle: 'Merci.',

@@ -72,7 +72,7 @@ A first reading was made on December 26, 2026 by the model that wrote this file,
 | `subscribePage.firstName` | First name (optional) | Prénom (facultatif) |
 | `subscribePage.button` | Subscribe | S’abonner |
 | `subscribePage.consent` | You will receive {list}. You can unsubscribe at any time. | Vous recevrez {list}. Vous pouvez vous désabonner à tout moment. |
-| `subscribePage.trackingConsent` | I agree that {sender} records which emails I open and which links I follow. | J’accepte que {sender} enregistre les e-mails que j’ouvre et les liens que je suis. |
+| `subscribePage.trackingConsent` | I agree that {sender} records which emails I open and which links I follow. | J’accepte que {sender} enregistre les e-mails que j’ouvre et les liens sur lesquels je clique. |
 | `subscribePage.readers` | Readers: {count} | Lecteurs : {count} |
 | `subscribePage.latestIssues` | Latest issues | Derniers numéros |
 | `subscribePage.thanksTitle` | Thank you. | Merci. |
