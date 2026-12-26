@@ -316,7 +316,7 @@ async function pages() {
   const page = `/n/${newsletter.slug}`;
   const asks = {
     'the subscribe page': () => ['GET', page],
-    'an issue': (n) => ['GET', `${page}/${issues[n % issues.length].slug}`],
+    'an issue': (n) => ['GET', `${page}/${issues[n % issues.length].issue.slug}`],
     'the feed': () => ['GET', `${page}/feed.xml`],
     'the form (a beat of 400 ms)': (n) => ['POST', `${page}/subscribe`, `email=visitor${Date.now()}x${n}@example.com`],
   };
@@ -337,6 +337,7 @@ async function pages() {
         answers[answer.status] = (answers[answer.status] ?? 0) + 1;
       }
     }));
+    if (!answers[200]) throw new Error(`${name} answered ${JSON.stringify(answers)}`);
     figures[name] = { visitors, ...told(took), perSecond: Math.round(took.length / ((performance.now() - began) / 1_000)), answers: JSON.stringify(answers) };
   }
   console.table(figures);

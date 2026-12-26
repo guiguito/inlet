@@ -230,6 +230,9 @@ export function readRefusal(code: string | null): Refusal | null {
  * over whatever rows the caller joins. Each part is a column or a value: `contactId` null when the
  * contact is gone, `addressHash` that of the address the message goes to, which for marketing and
  * service is the contact's present one. It never says `frequency_cap`, which is asked apart, holding the contacts (`cap.ts`).
+ *
+ * `s.list_id || ''` keeps PostgreSQL from the index of lists. Of a list it has no statistics of, as after an import, it expects one row, and read the
+ * whole list for each person of it: 100,000 were not counted in 20 seconds (DECISIONS 39.20). Somebody is on a few lists, found by their own index.
  */
 export function refusalSql(message: { databaseId: SQL | string; addressHash: SQL; contactId: SQL; pausedUntil: SQL; stream: SQL; critical: SQL; listId: SQL }): SQL<string | null> {
   const { databaseId, addressHash: hash, contactId, pausedUntil, stream, critical, listId } = message;
@@ -243,7 +246,7 @@ export function refusalSql(message: { databaseId: SQL | string; addressHash: SQL
     when ${contactId} is null then 'contact_deleted'
     when ${optOut(sql`'unsubscribed_all'`)} then 'unsubscribed_all'
     when ${stream} = 'service' then null
-    when ${optOut(listId)} or not exists (select 1 from email_subscriptions s where s.contact_id = ${contactId} and s.list_id = ${listId} and s.state = 'subscribed') then 'not_subscribed'
+    when ${optOut(listId)} or not exists (select 1 from email_subscriptions s where s.contact_id = ${contactId} and s.list_id || '' = ${listId} and s.state = 'subscribed') then 'not_subscribed'
     when ${pausedUntil} > now() then 'marketing_paused'
   end)`;
 }

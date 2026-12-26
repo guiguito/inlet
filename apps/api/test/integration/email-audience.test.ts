@@ -11,6 +11,7 @@ import { stillToReceive } from '../../src/services/email/sending-acts.js';
 import { contactTransaction } from '../../src/services/email/contacts-transaction.js';
 import { stageMessages } from '../../src/services/email/staging.js';
 import { changeMessages, forgetRecipient } from '../../src/services/email/states.js';
+import { refusalSql } from '../../src/services/email/suppressions.js';
 import { asAdmin, createCredential, createProject, errorCode, withKey } from '../setup/api.js';
 import { TEST_ENCRYPTION_KEYS } from '../setup/config.js';
 import { installFakeProvider } from '../setup/fake-provider.js';
@@ -51,6 +52,20 @@ describe('the audience of a sending', () => {
   });
 
   describe('the condition (EM-601 to EM-603)', () => {
+    it('asks whether somebody is on a list by the person, also of a list that PostgreSQL has no statistics of yet, as after an import', async () => {
+      await h.ctx.db.execute(sql`insert into email_contacts (id, email_database_id, address, address_normalized, address_hash, source) select 'ctc_' || i, ${id}, 'p' || i || '@example.com', 'p' || i || '@example.com', 'h' || i, 'import' from generate_series(1, 20000) i`);
+      await h.ctx.db.execute(sql`insert into email_subscriptions (contact_id, list_id, state, source) select id, ${beta}, 'subscribed', 'import' from email_contacts`);
+      await h.ctx.db.execute(sql`analyze email_contacts, email_subscriptions`);
+      await h.ctx.db.execute(sql`insert into email_subscriptions (contact_id, list_id, state, source) select id, ${news}, 'subscribed', 'import' from email_contacts limit 1500`);
+      const asked = refusalSql({ databaseId: id, addressHash: sql`c.address_hash`, contactId: sql`c.id`, pausedUntil: sql`c.marketing_paused_until`, stream: sql`'marketing'`, critical: sql`false`, listId: sql`${news}::text` });
+      const { rows } = await h.ctx.db.execute(sql`explain select ${asked} from email_contacts c where exists (select 1 from email_subscriptions s where s.contact_id = c.id and s.list_id = ${news} and s.state = 'subscribed')`);
+      const plan = rows.map((row) => Object.values(row)[0]).join('\n');
+      // Through the list, each person would read all of it: 100,000 people did not count in 20 seconds.
+      expect(plan.slice(plan.indexOf('SubPlan'))).toContain('email_subscriptions_contact_id_list_id_pk');
+      expect(plan.slice(plan.indexOf('SubPlan'))).not.toContain('email_subscriptions_list_idx');
+      expect((await count({ listId: news })).recipients).toBe(1_500);
+    });
+
     it('narrows a list by a segment and tags, and leaves out lists, tags and an earlier campaign with its follow-ups', async () => {
       await addPeople(h.ctx, id, 2, { prefix: 'plain', lists: [news], language: 'fr' });
       await addPeople(h.ctx, id, 2, { prefix: 'vip', lists: [news], language: 'fr', tags: ['VIP'] });
