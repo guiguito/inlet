@@ -1221,7 +1221,7 @@ by the rewritten rules from the next fetch.
 An email database holds the people your product writes to and what each agreed to receive. Create one from
 the project page with **New email database**. While it is empty it opens on **People**, where you bring your contacts in; afterwards on
 **Messages**. It works at once on a test connection that delivers nothing; **Delivery** takes you from there to
-[your first real message](#sending-real-mail). Automatic series come with a later release. [EMAIL.md](EMAIL.md) is the same
+[your first real message](#sending-real-mail). Your backend sends receipts and alerts through it, and you send [newsletters](#publishing-a-newsletter) and [campaigns](#sending-a-campaign). Automatic series come with a later release. [EMAIL.md](EMAIL.md) is the same
 for whoever writes the code.
 
 Five words are enough to begin:
@@ -1293,6 +1293,42 @@ What it said opens on a press, because it is somebody's mail: its pictures load 
 **Send again** makes a new message; when nobody knows whether the first arrived, you are told that the person may receive it twice.
 **Save as a template** makes a draft of a message whose text your code wrote itself, with its values as expected values and none of what this person was sent. Look for a name written in the text
 itself: it is copied, and stays when the message is deleted. A message sent with a template has **Open its template** instead.
+
+### Publishing a newsletter
+
+**Messages → Newsletters → New newsletter.** A name, and the address of its pages; the timezone decides what "Thursday at 9:00" means. Creating one creates its list.
+
+1. **Settings** has its sender, its look, its languages and the words of its pages, beside what readers will see. A language you do not translate is said in Inlet's words. **Save** when it is right.
+2. **Share** has the address of the subscribe page, and two pieces of code for your own site: a frame that sizes itself, and a plain form. Whoever subscribes is asked to confirm, unless you turned that off on the list.
+3. **Write an issue.** The editor is the one of templates. Look at it as a message and **On the web**, read the checks, and **Send a test** to yourself.
+4. **Send** or **Schedule**. The button says to how many people: "Schedule for 812 people". If that number changes before you press, nothing leaves and you read the new one.
+5. The issue has its page, and is in the archive and the feed, as soon as the first message has left. The page of the newsletter says what each issue did, and what its pages brought.
+
+| To | Do this |
+| --- | --- |
+| Move a scheduled issue | **Change the time**, or **Back to draft** |
+| Change what a scheduled issue says | Type: it is saved beside. Nothing of it leaves until you press **Update the scheduled version** |
+| Publish without sending | **Publish it on the web**. You may still send it later |
+| Correct an issue that was sent | **Correct its page**. The messages stay as they were, and the page says when it was corrected |
+| Keep an issue out of the archive | Switch **Public** off, on its page. It works before and after it is sent. Whoever received it can still open it from their message |
+| Greet whoever joins | **Write the welcome message** in the settings, publish it, then switch **Welcome whoever joins** on. Each person receives it once |
+| See what leaves on the same day | **Calendar**. It compares lists: two lists may hold the same person |
+
+The figures of the pages count visits and not visitors: Inlet does not know who reads.
+
+### Sending a campaign
+
+**Messages → Campaigns → New campaign.** Say who it is for: a list, narrowed by a segment or tags, without the people you choose to leave out. The number follows as you choose, with who is left out and why. Then write it, and **Send** or **Schedule**.
+
+- **In waves** sends to a few first, such as 5%, then 15%, 30% and everyone left, four hours apart. A wave leaves by itself only while nothing is wrong. Even at once, more than 2,000 people begin with a first tenth.
+- **The guard** pauses a campaign when too many messages bounce or are reported as spam, and the page says where they came from. If it was an old import, press **Go on in a copy without them**.
+- **Test two versions** sends each to a part of the people; the others receive the better one, which you choose or a rule does. With few people the answer is often "Not enough people to tell", and version A leaves.
+- **Set a goal** counts who did something afterwards, such as opening the feature you wrote about. **Hold some people out** sends them nothing, so that you can compare: without it you know who did it after your message, not because of it.
+- **Pause**, **Hold the next wave** and **Stop** are on its page. Stopping is for good. Afterwards **Follow it up** writes to those it did not reach, and never twice to the same person without asking you.
+
+**On hold** means that it waits for you, and the page says why: more people than you confirmed, a check that failed, no news from the provider. Read it, put it right, and confirm.
+
+A **service** campaign tells people something about their use of the product, such as an incident or a change of terms, whatever their lists. Only an Admin sends one, and confirms that it promotes nothing.
 
 ### Bringing your contacts in
 
@@ -1462,7 +1498,8 @@ already, so none of it is sent by itself. [DEPLOYMENT.md](DEPLOYMENT.md) says ho
 | Read, search and export | Yes | Yes | Yes |
 | Add, edit, import, subscribe; write lists and segments; suppress | | Yes | Yes |
 | Write and publish templates, brands and confirmation messages; add pictures; send a message, cancel one, send one again | | Yes | Yes |
-| Delete contacts, lift a suppression | | | Yes |
+| Write, send, schedule, pause and stop issues and campaigns; create a newsletter and change it | | Yes | Yes |
+| Delete contacts, lift a suppression; delete a newsletter, or the report of what was sent; send a service campaign; set the cap and the quiet hours, and exempt a campaign | | | Yes |
 | See the health, the domains and their records, the activity; inspect a domain | Yes | Yes | Yes |
 | Add domains and senders, plan a warm-up, check or pause a connection, send a diagnostic message | | Yes | Yes |
 | Connect a provider, replace a credential, resume a connection, choose the streams, webhooks, tracking, retention | | | Yes |

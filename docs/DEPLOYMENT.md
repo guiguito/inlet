@@ -1018,9 +1018,21 @@ docker compose --profile analytics up -d --build
 
 Drop `--profile analytics` from both commands on a deployment without analytics.
 
+### To the release with newsletters and campaigns
+
+A deployment of the release with Email upgrades itself: [back it up, then run the commands](#upgrading). There is no migration to run by hand and no variable to set. The new version adds its tables and columns when it starts, keeps every row and changes none.
+
+- **Check that your proxy lets `/n/` through**, `POST` included, on the address of Inlet and on each [link domain](#link-domains-for-email). Newsletters have their pages there, and nothing tells you when a proxy keeps them back: open `/n/` followed by the address of your first newsletter from outside.
+- **Behind a proxy, name it in `INLET_TRUSTED_PROXIES`** if you have not: subscribe forms are then limited for each visitor.
+- **Without Docker, install the fonts** that draw the sharing images ([which ones](#behind-a-reverse-proxy)).
+- Nothing is sent by the upgrade. Marketing leaves through the test connection until an Admin assigns a real one to it, and API keys write to nobody by the hundred until an Admin allows it.
+- **To go back, stop or finish every issue and campaign first**: [Upgrading](#upgrading) says why, and what to run when you are on the new version again.
+
+If the version you start has support too, read the next section as well.
+
 ### To the release with Customer Support
 
-Newsletters and campaigns come with the same version, or just after it. A deployment of the release with Email upgrades itself when the new version starts, by added migrations: two for support, and one after them for newsletters and campaigns, which adds their tables and columns to those of email.
+A deployment of the release with Email upgrades itself when the new version starts, by added migrations: two for support, and one after them for [newsletters and campaigns](#to-the-release-with-newsletters-and-campaigns).
 A deployment that has support already applies the last one alone. The upgrade keeps every row and changes none. For support it adds its tables, a few columns to `projects`, `invitations`,
 `notification_deliveries` and `analytics_pending_erasures`, and values to one type. Those two took 0.3 seconds with a million Slack announcements in the database. All of it happens in one transaction.
 

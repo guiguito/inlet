@@ -362,8 +362,8 @@ database ID routes to that database.
 ## Email tools
 
 Release 10 adds a fifth database type. An **email database** (`eml_…`) holds the people a product
-writes to, the lists they agreed to be on, and the mail sent to them. A new one works at once on a
-test connection that delivers nothing.
+writes to, the lists they agreed to be on, and the mail sent to them: single messages, and from Release 11
+newsletters and campaigns. A new one works at once on a test connection that delivers nothing.
 
 **The list depends on the project** (EM-155). Until a project has an email database, only
 `create_email_database` and `list_email_databases` are listed, because a longer list costs every

@@ -2,7 +2,7 @@
 
 An email database holds the contacts of one product, the lists they agreed to be on, and the messages
 Inlet sends them through your own Amazon SES or Resend account. This guide is for whoever writes those
-messages or builds on them. Why it is built this way is in `DECISIONS.md`, section 37.
+messages or builds on them. Why it is built this way is in `DECISIONS.md`, sections 37 and 39.
 
 ## Content
 
@@ -255,7 +255,7 @@ A draft with problems is saved all the same, and says where each is. It cannot b
 
 **The purpose** (`transactional`, `campaign`, `newsletter`, `flow`) is chosen once. It decides which tags
 mean something, and only a transactional template has values and its own tracking: `clicks` and `opens`,
-counted in total and off by default. One for newsletters may belong to a single one (`newsletterId`). Campaigns and newsletters are sent from Release 11, flows from
+counted in total and off by default. One for newsletters may belong to a single one (`newsletterId`). Flows come with
 Release 12; their templates can be prepared now.
 
 **Deleting** a transactional template asks for its key. Requests that name it are refused afterwards.
@@ -916,7 +916,7 @@ curl -s -X PUT "$API/sendings/iss_…/schedule" -H "$AUTH" -H "$JSON" -d '{"loca
 - `web-page` corrects its text after the fact, at the next visit of each reader. The messages stay as they were, and the page says when it was corrected. `GET …/web-page` is its text as it is now: begin the next correction there.
 - A follow-up has no page: its readers open the one of the issue it follows. A test of two versions shows A until there is a winner.
 
-**Deleting an issue** that was sent takes it out of the archive and keeps its report, among those `archived=true` lists, until an Admin deletes that with `?report=true`.
+**Deleting an issue** that was sent takes it out of the archive and keeps its report, among those `archived=true` lists, until an Admin deletes that with `?report=true`. Its address is then free for another issue: whoever still holds a link to it would read that one.
 
 **Another address** for the newsletter redirects the former one, until another newsletter of the deployment takes it.
 
@@ -1079,7 +1079,7 @@ Then **resume** it, and the guard judges only what is accepted from then on (a n
 curl -s -X PATCH "$API/limits" -H "$AUTH" -H "$JSON" -d '{"frequencyCap": {"messages": 2, "days": 7}, "quietHours": {"from": "22:00", "to": "08:00"}}'
 ```
 
-- **The frequency cap** is the most messages one person receives in so many days, to the second. Every campaign counts, and the issues of the newsletters that choose it. A message counts once, from the moment it is handed to the provider, also when nobody knows whether it arrived; one the provider refused does not, nor one through the test connection.
+- **The frequency cap** is the most messages one person receives in so many days, to the second. Every campaign counts, and the issues of the newsletters that choose it. A message counts once, from its last attempt, also when nobody knows whether it arrived; one the provider refused does not, nor one through the test connection.
 - **Whoever is over it is skipped**, and told apart: `leftOut.frequency_cap` before you send, `skippedFrequencyCap` for each wave afterwards. Write to them later with `/follow-up` and `{"what": "capped"}`.
 - **The number you confirm leaves them out.** They are looked at again at their turn, and those the cap has freed by then receive it, up to a tenth or ten people more than you confirmed. The others stay for the follow-up. For a campaign you schedule, the number is of who the cap leaves at that time, as far as is known now.
 - **An Admin may exempt a campaign** (`capExempt`), before it starts. It still counts for the next one. When somebody else, or a key, changes its content, test, audience or list, the exemption goes.
