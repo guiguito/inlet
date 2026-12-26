@@ -25,6 +25,25 @@ const refused = (sql: string, before = '') => {
   });
 };
 
+/**
+ * What a later migration asks of rows that are there already: a CHECK, a unique index or constraint, a primary key, on a table that an earlier file made. A live server may hold a row that breaks it, and then does not start.
+ * A foreign key may stand on a column that the same file adds, which is null everywhere. For anything else, write why no row can break it, and let it through here by its name.
+ */
+const asksOfRows = (sql: string) => {
+  const statements = sql.split('--> statement-breakpoint').map((one) => one.trim());
+  const made = new Set(statements.flatMap((one) => /^CREATE TABLE (?:IF NOT EXISTS )?("[^"]+")/i.exec(one)?.[1] ?? []));
+  const added = new Set(statements.flatMap((one) => { const [, table, column] = /^ALTER TABLE ("[^"]+") ADD COLUMN (?:IF NOT EXISTS )?("[^"]+")(?![^;]*\bDEFAULT\b)/i.exec(one) ?? []; return table ? [`${table} ${column}`] : []; }));
+  return statements.filter((one) => {
+    const [, index] = /^CREATE UNIQUE INDEX [^;]*? ON (?:ONLY )?("[^"]+")/i.exec(one) ?? [];
+    if (index) return !made.has(index);
+    const [, table, rest] = /^ALTER TABLE (?:ONLY )?("[^"]+") (ADD [^;]*)/i.exec(one) ?? [];
+    if (!table || made.has(table)) return false;
+    if (/\b(?:CHECK|UNIQUE|PRIMARY KEY|EXCLUDE)\b/i.test(rest!)) return true;
+    const [, column] = /\bFOREIGN KEY \(("[^"]+")\)/i.exec(rest!) ?? [];
+    return /\bFOREIGN KEY\b/i.test(rest!) && !added.has(`${table} ${column}`);
+  });
+};
+
 describe('the PostgreSQL migrations', () => {
   it('the baseline of Release 10 is byte for byte what the live server applied', () => {
     // `git show 87c2e79:apps/api/drizzle/0000_initial_schema.sql | shasum -a 256`
@@ -56,6 +75,21 @@ describe('the PostgreSQL migrations', () => {
     // Nothing else hides behind it.
     expect(file(drop, create, 'DROP TABLE "a";')).toEqual(['DROP TABLE "a";']);
     expect(file(`${drop} DROP TABLE "a";`, create)).toEqual([`${drop} DROP TABLE "a";`]);
+  });
+
+  it('a later migration asks nothing of the rows of a table that is there already, which could refuse on a live server', () => {
+    const file = (...statements: string[]) => asksOfRows(statements.join('--> statement-breakpoint\n'));
+    const [table, column] = ['CREATE TABLE "a" (\n\t"b" text\n);', 'ALTER TABLE "a" ADD COLUMN "c" text;'];
+    const foreign = 'ALTER TABLE "a" ADD CONSTRAINT "a_c_fk" FOREIGN KEY ("c") REFERENCES "public"."d"("id") ON DELETE cascade;';
+    for (const asks of ['ALTER TABLE "a" ADD CONSTRAINT "a_b" CHECK ("a"."b" <> \'\');', 'ALTER TABLE "a" ADD CONSTRAINT "a_b" UNIQUE("b");', 'ALTER TABLE "a" ADD PRIMARY KEY ("b");', 'CREATE UNIQUE INDEX "a_b_idx" ON "a" USING btree ("b") WHERE "a"."b" is not null;', 'ALTER TABLE "a" ADD COLUMN "e" integer DEFAULT 0 CHECK ("e" > 0);']) {
+      expect(file(column, asks)).toEqual([asks]);
+      expect(file(table, asks)).toEqual([]);
+    }
+    expect([file(foreign), file(column, foreign), file(table, foreign)]).toEqual([[foreign], [], []]);
+    // A column that has a value in every row at once may point at nothing.
+    expect(file(column.replace(';', " DEFAULT 'x';"), foreign)).toEqual([foreign]);
+    expect(file('CREATE INDEX "a_b_idx" ON "a" USING btree ("b");', column)).toEqual([]);
+    for (const name of files.slice(1)) expect(asksOfRows(read(name)), name).toEqual([]);
   });
 
   // The migrator applies only what is dated after the last one it applied.
