@@ -17,7 +17,7 @@ import { Choice, Failed, Field, useAct, usePeople, usePlace, useRefresh } from '
 import { planSentence } from './plan-field';
 import { useSettled } from './preview';
 import { localOf, readWhen, ScheduleField, tomorrow, whenOf, type When } from './schedule-field';
-import { BothTimes, LeftOut, NumberInput, people, sendingKey, spanText, STATES, useImportNames, useSendingWritten } from './sending-parts';
+import { BothTimes, LeftOut, NumberInput, PauseBefore, people, sendingKey, spanText, STATES, useImportNames, useSendingWritten } from './sending-parts';
 
 /**
  * Whatever makes an issue or a campaign leave (EM-150, EM-151, EM-440, hub 8.1). The button names the act and the number, which the server counts as the
@@ -352,7 +352,7 @@ function wordsOf({ act, sending, winner, over }: { act: Exclude<SendAct, 'follow
       return { title: `Release wave ${sending.nextWave?.number ?? ''} now?`, explains: 'It leaves whatever the plan says, and without waiting for news of the waves before. Look at the figures of the guard first.', button: (count) => (count ? `Release to ${count}` : 'Release'), done: 'The wave is on its way.', not: 'It was not released', may: 'It may have been released.' };
     case 'confirm': {
       const early = schedule !== null && Date.parse(schedule.at) > Date.now() && sending.waves.length === 0;
-      return { title: `Let ${name} go on?`, explains: <>{held?.reason ? HELD_GOES_ON[held.reason] : 'It goes on from where it was.'}{early ? <> It waits for its time again: <BothTimes {...schedule} />.</> : sending.waves.length === 0 && held?.reason !== 'preflight_failed' ? ' It begins to leave as soon as you press.' : null}</>, button: (count) => (count ? `Let it go on, for ${count}` : 'Let it go on'), done: 'It goes on.', not: 'It was not confirmed', may: 'It may have been confirmed.' };
+      return { title: `Let ${name} go on?`, explains: <>{held?.reason ? HELD_GOES_ON[held.reason] : 'It goes on from where it was.'} <PauseBefore held={held} reasons />{early ? <> It waits for its time again: <BothTimes {...schedule} />.</> : sending.waves.length === 0 && held?.reason !== 'preflight_failed' && !held?.details.paused && !held?.details.waveHeld ? ' It begins to leave as soon as you press.' : null}</>, button: (count) => (count ? `Let it go on, for ${count}` : 'Let it go on'), done: 'It goes on.', not: 'It was not confirmed', may: 'It may have been confirmed.' };
     }
     case 'resume':
       return { title: `Resume ${name}?`, explains: sending.paused?.by === 'guard' ? 'It goes on where it stopped. The guard judges only what leaves from now on, and pauses it again if that is as bad.' : 'It goes on where it stopped.', button: (count) => (count ? `Resume, for ${count}` : 'Resume'), done: 'It goes on.', not: 'It was not resumed', may: 'It may have been resumed.' };

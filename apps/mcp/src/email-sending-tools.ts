@@ -23,7 +23,7 @@ const confirmRecipientCount = z.int().min(0).describe('The exact number of peopl
 
 const TO_MANY = 'It needs key sending: with key_sending_disabled nothing is sent, and the answer holds the page where a person can do it. A service campaign is a signed-in Admin’s alone.';
 /** EM-217, section 11. On every tool that reads an issue or a campaign. */
-export const HELD = '`held` waits for somebody, and `held.reason` says for what: `audience_grew`, `preflight_failed`, `events_missing` and `wave_held` for confirm_email_sending once what it names is settled; `key_sending_off` and `restored_from_backup` for a signed-in person alone. The last came back with a backup and may have left since: only a person can say whether it had, in the interface, and only a person follows up what had begun before.';
+export const HELD = '`held` waits for somebody, and `held.reason` says for what: `audience_grew`, `preflight_failed`, `events_missing` and `wave_held` for confirm_email_sending once what it names is settled; `key_sending_off` and `restored_from_backup` for a signed-in person alone. The last came back with a backup and may have left since: only a person can say whether it had, in the interface, and only a person follows up what had begun before. `held.details.paused` says that it was paused when it was held, `by` a person, `until` when, or by the guard, with its `figures`: that pause does not come back, so it leaves at once if somebody lets it go on. Say so before they do.';
 
 export const page = {
   search: z.string().optional().describe('In the name.'),

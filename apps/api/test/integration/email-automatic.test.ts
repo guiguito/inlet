@@ -527,12 +527,43 @@ describe('automatic messages a key causes', () => {
     await c.ok('POST', `/sendings/${silent}/confirm`, { confirmRecipientCount: 6 });
     expect((await row(silent)).guardSince).not.toBeNull();
     expect((await row(waiting)).heldDetails).toEqual({ waveHeld: true });
-    expect((await row(guarded)).heldDetails).toEqual({ guard: true });
+    expect((await row(guarded)).heldDetails).toEqual({ guard: true, paused: { by: 'guard', until: null, figures: {} } });
     await c.ok('POST', `/sendings/${waiting}/confirm`, { confirmRecipientCount: 6 });
     expect(await row(waiting)).toMatchObject({ state: 'held', heldReason: 'wave_held', startedByCredentialId: null });
     await c.ok('POST', `/sendings/${guarded}/confirm`, { confirmRecipientCount: 6 });
     const after = await row(guarded);
     expect([after.state, after.guardSince !== null]).toEqual(['sending', true]);
+  });
+
+  it('turning it off says that one was paused, by whom, until when and why; confirmed, it leaves at once all the same', async () => {
+    await readers(10);
+    await c.ok('PATCH', '', { keySending: true });
+    const until = '2031-01-01T00:00:00.000Z';
+    const measured = (crossed: boolean) => ({ crossed, count: 12, of: 200, limitPercent: 2 });
+    const figures = { bounces: measured(true), complaints: measured(false), domains: [{ domain: 'old.example', count: 12, of: 20 }], imports: [] };
+    const start = async (name: string) => {
+      const { id } = await c.write({ name });
+      expect((await c.byKey('POST', `/sendings/${id}/send`, { confirmRecipientCount: 10 })).statusCode).toBe(200);
+      const { drainSendings } = await import('../../src/services/email/sending-runner.js');
+      await drainSendings(h.ctx);
+      return id as string;
+    };
+    const [wrong, ends, guarded, before, going] = [await start('wrong'), await start('ends'), await start('guarded'), await start('before'), await start('going')];
+    for (const id of [wrong, before]) await c.ok('POST', `/sendings/${id}/pause`, {});
+    await c.ok('POST', `/sendings/${ends}/pause`, { until });
+    await h.ctx.db.update(emailSendings).set({ state: 'paused', pausedBy: 'guard', pausedFigures: figures }).where(eq(emailSendings.id, guarded));
+    await c.ok('PATCH', '', { keySending: false });
+    // One held before this was kept, of which nothing is said.
+    await h.ctx.db.execute(sql`update email_sendings set held_details = '{}' where id = ${before}`);
+    const details = async (id: string) => (await c.ok('GET', `/campaigns/${id}`)).held.details;
+    expect(await Promise.all([wrong, ends, guarded, before, going].map(details))).toEqual([
+      { paused: { by: 'person', until: null, figures: null } }, { paused: { by: 'person', until, figures: null } }, { guard: true, paused: { by: 'guard', until: null, figures } }, {}, {},
+    ]);
+    fake.accepted.length = 0;
+    await c.ok('POST', `/sendings/${wrong}/confirm`, { confirmRecipientCount: 10 });
+    expect(await row(wrong)).toMatchObject({ state: 'sending', heldDetails: null, pausedBy: null });
+    await c.leave();
+    expect(fake.accepted).toHaveLength(10);
   });
 
   it('turning it off holds the welcomes a key asked for that have not left, and what its import still asks for', async () => {

@@ -159,18 +159,20 @@ export const startedByKey = (principal: Principal): Partial<ReturnType<typeof st
 
 // --- Holding and going back --------------------------------------------------------
 
-/** What Inlet itself found: nothing more is released until a person decides (EM-217). Null when it is no longer as it was read. The caller holds the database, which the activity refers to. */
+/** What Inlet itself found: nothing more is released until a person decides (EM-217). One whose next wave is on hold already is held for this instead, and goes back to that. Null when it is no longer as it was read. The caller holds the database, which the activity refers to. */
 export async function holdSending(tx: Db, sending: SendingRow, reason: HeldReason, details: HeldDetails, where?: SQL): Promise<SendingRow | null> {
-  const held = await moveSending(tx, sending.id, ['scheduled', 'sending'], { state: 'held', heldReason: reason, heldAt: new Date(), heldDetails: details }, where);
-  if (held) await sendingMoved(tx, held, { kind: 'sending_held', principal: null, details: { reason, ...details } });
+  const why = sending.heldReason === 'wave_held' ? { ...details, waveHeld: true as const } : details;
+  const held = await moveSending(tx, sending.id, ['scheduled', 'sending', ...(goesOnHeld(sending) ? (['held'] as const) : [])], { state: 'held', heldReason: reason, heldAt: new Date(), heldDetails: why }, where);
+  if (held) await sendingMoved(tx, held, { kind: 'sending_held', principal: null, details: { reason, ...why } });
   return held;
 }
 
-/** What to keep of one that is held whatever it was doing (EM-153, section 11): what it goes back to once somebody confirms it. */
-export const heldFrom = ({ heldReason, heldDetails, pausedBy, pausedFigures }: SendingRow): HeldDetails => ({
+/** What to keep of one that is held whatever it was doing (EM-153, section 11): what it goes back to once somebody confirms it, and the pause that it does not go back to, for them to read first. */
+export const heldFrom = ({ state, heldReason, heldDetails, pausedBy, pausedUntil, pausedFigures }: SendingRow): HeldDetails => ({
   ...(heldReason === 'events_missing' ? { ...heldDetails, eventsMissing: true } : heldReason === 'key_sending_off' ? heldDetails : {}),
   ...(heldReason === 'wave_held' || pausedFigures?.waveHeld ? { waveHeld: true } : {}),
   ...(pausedBy === 'guard' ? { guard: true } : {}),
+  ...(state === 'paused' && pausedBy !== null ? { paused: { by: pausedBy, until: pausedUntil?.toISOString() ?? null, figures: pausedFigures } } : {}),
 });
 
 /** EM-217, EM-605: whether one of its messages left, or may have. By the contacts it reached too, which outlive its messages (EM-142): an event may have proved it late, of a sending that had failed. `but`: messages `m` that do not count. */

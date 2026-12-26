@@ -192,7 +192,7 @@ function sentence({ kind, details: d }: ActivityEntry, subject?: string): string
     case 'sending_stopped': return `${titled} was stopped for good.`;
     case 'sending_finished': return `${titled} is over: ${pluralize(n(d.accepted), 'message')} accepted${n(d.unknown) > 0 ? `, ${n(d.unknown).toLocaleString()} unknown` : ''}.`;
     case 'sending_failed': return `${titled} failed: no message was accepted.`;
-    case 'sending_held': return `${titled} is held${HELD[t(d.reason)] ? `: ${HELD[t(d.reason)]}` : ''}.`;
+    case 'sending_held': return `${titled} is held${HELD[t(d.reason)] ? `: ${HELD[t(d.reason)]}` : ''}.${d.paused ? ` ${facts(d.paused).by === 'guard' ? 'The guard' : 'Somebody'} had paused it.` : ''}`;
     case 'analytics_linked': return d.after ? `What happens to messages is copied to ${subject ?? 'an analytics database'} from now on.` : `The link to ${subject ?? 'the analytics database'} was taken away.`;
     case 'variant_chosen': {
       const version = `Version ${t(d.winner).toUpperCase()}`;

@@ -417,6 +417,44 @@ describe('waves', () => {
       expect(errorCode(await press())).toBe('sending_state_conflict');
     });
 
+    it.each(['before anybody is drawn', 'while its messages are made'])('held %s, all is made ready, nothing leaves, and a wave released leaves once', async (when) => {
+      await people(1_200);
+      const { id } = await c.write({ plan: plan(50) });
+      await c.ok('POST', `/sendings/${id}/send`, { confirmRecipientCount: 1_200 });
+      if (when === 'while its messages are made') {
+        // Drawn, and a thousand messages made.
+        await drainSendings(mortal(h.ctx, 2, true)).catch(() => undefined);
+        expect(await sendingRow(h.ctx, id)).toMatchObject({ stagedPlace: 1_000, stagedAt: null });
+      }
+      await c.ok('POST', `/sendings/${id}/hold`);
+      await c.leave();
+      expect(await sendingRow(h.ctx, id)).toMatchObject({ state: 'held', heldReason: 'wave_held', audienceSize: 1_200, stagedPlace: 1_200, stagedAt: expect.any(Date), releasedPlace: 0 });
+      expect(fake.accepted).toEqual([]);
+      await c.ok('POST', `/sendings/${id}/release`, { people: 30, wave: 1, confirmRecipientCount: 30 });
+      await c.leave();
+      once(30);
+    });
+
+    it('one held before anybody is drawn is held for what is found then, and its wave stays on hold; a hold for anything else stops it', async () => {
+      await people(3);
+      const start = async () => {
+        const { id } = await c.write({});
+        await c.ok('POST', `/sendings/${id}/send`, { confirmRecipientCount: 3 });
+        return id as string;
+      };
+      const [grown, stopped] = [await start(), await start()];
+      await c.ok('POST', `/sendings/${grown}/hold`);
+      await h.ctx.db.update(emailSendings).set({ state: 'held', heldReason: 'key_sending_off', heldAt: new Date(), heldDetails: {} }).where(eq(emailSendings.id, stopped));
+      await people(20, 'more');
+      await c.leave();
+      expect(await sendingRow(h.ctx, stopped)).toMatchObject({ state: 'held', heldReason: 'key_sending_off', audienceSize: null });
+      expect(await sendingRow(h.ctx, grown)).toMatchObject({ state: 'held', heldReason: 'audience_grew', heldDetails: { confirmed: 3, recipients: 23, waveHeld: true }, audienceSize: null });
+      await c.ok('POST', `/sendings/${grown}/confirm`, { confirmRecipientCount: 23 });
+      await c.leave();
+      expect(await sendingRow(h.ctx, grown)).toMatchObject({ state: 'held', heldReason: 'wave_held', audienceSize: 23, releasedPlace: 0 });
+      expect(fake.accepted).toEqual([]);
+    });
+
     it('a key releases while key sending is on, and holds always (EM-150)', async () => {
       await people(4);
       const id = await started(4, { plan: byHand });

@@ -26,6 +26,8 @@ export type HeldReason = (typeof HELD_REASONS)[number];
 export type HeldDetails = { checks?: { check: string; message: string }[]; confirmed?: number; recipients?: number; accepted?: number; silent?: number; failed?: number; unknown?: number;
   /** EM-153, of one held because key sending was turned off: what it goes back to once confirmed. Its next wave was on hold; the guard had paused it; no news of its messages arrived. */
   waveHeld?: true; guard?: true; eventsMissing?: true;
+  /** What it was paused by, for one held whatever it was doing (EM-153, section 11): the pause is over once somebody lets it go on, so whoever does is told of it first. Absent of one that was not paused, and of those held before this was kept. */
+  paused?: { by: 'person' | 'guard'; /** When a person's would have ended by itself. */ until: string | null; /** EM-263: why the guard paused it. */ figures: GuardPause | null };
   /** Section 11, of one that a backup brought back: what a person said, from before the work it asks for until that work is done. */
   hadLeft?: boolean };
 

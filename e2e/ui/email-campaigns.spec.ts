@@ -907,6 +907,57 @@ test('each reason for which one is held says what it waits for, and what going o
   }
 });
 
+test('one that was paused when it was held says so, by whom and why, before anybody lets it go on', async ({ page, request }, info) => {
+  test.setTimeout(120_000);
+  const s = await seed(request, 'Held after a pause');
+  await s.people(named('p', 10));
+  await signIn(page);
+  const measured = (crossed: boolean) => ({ crossed, count: 24, of: 400, limitPercent: 2 });
+  const figures = { bounces: measured(true), complaints: measured(false), domains: [{ domain: 'old.example', count: 20, of: 31 }], imports: [] };
+  const [until, off] = ['2031-07-01T09:00:00.000Z', 'Key sending was turned off'];
+  const table = [
+    { name: 'By a person', details: { paused: { by: 'person', until: null, figures: null } }, says: [off, 'Your team had paused it, until somebody resumed it. That pause does not come back: it leaves at once if somebody lets it go on.'], dialog: ['Your team had paused it', 'it leaves at once'] },
+    { name: 'With an end', details: { paused: { by: 'person', until, figures: null } }, says: ['Your team had paused it until Tuesday, July 1, 2031 at 09:00 in UTC'], dialog: ['paused it until Tuesday, July 1, 2031', 'it leaves at once'] },
+    { name: 'By the guard', details: { guard: true, paused: { by: 'guard', until: null, figures } }, says: ['The guard had paused it.', '24 of 400 messages bounced for good: 6%, over the limit of 2%.', 'old.example: 20 of 31'], dialog: ['The guard had paused it. 24 of 400 messages bounced for good', 'it leaves at once'], copy: true },
+    { name: 'And on hold', details: { waveHeld: true, guard: true, paused: { by: 'guard', until: null, figures } }, says: ['what was released leaves at once if somebody lets it go on, and its next wave is on hold again'], dialog: ['its next wave is on hold again'], copy: true },
+    { name: 'By the guard, before', details: { guard: true }, says: ['The guard had paused it.'], dialog: ['The guard had paused it.'], copy: true },
+    { name: 'Before this was kept', details: {}, says: [off], dialog: ['It goes on from where it was'], silent: true },
+    { name: 'Restored', restored: true, details: { paused: { by: 'person', until, figures: null } }, says: ['Had it left?', 'Your team had paused it until'], dialog: ['Your team had paused it until', 'it leaves at once'] },
+  ];
+  for (const row of table) {
+    const { id } = await s.write({ name: row.name, plan: BY_HAND(20) });
+    await s.sendNow(id);
+    await s.handed(id);
+    await sql(`update email_sendings set state = 'held', held_reason = $2, held_at = now(), held_details = $3, guard_cause = $4 where id = $1`, [id, row.restored ? 'restored_from_backup' : 'key_sending_off', JSON.stringify(row.details), row.copy ? '{"imports": [], "domains": ["old.example"]}' : null]);
+    await page.goto(s.at(`&open=${id}`));
+    const why = page.getByTestId('why');
+    for (const words of row.says) await expect(why, row.name).toContainText(words);
+    if (row.silent) await expect(why).not.toContainText('paused');
+    await expect(why.getByRole('button', { name: 'Go on in a copy without them' }), row.name).toHaveCount(row.copy ? 1 : 0);
+    const ask = async () => page.getByRole('button', { name: row.restored ? 'It had not left' : 'Let it go on' }).click();
+    if (row.copy || row.restored) {
+      for (const theme of ['light', 'dark'] as const) {
+        await page.evaluate((value) => localStorage.setItem('inlet-theme', value), theme);
+        for (const width of [1440, 390]) {
+          await page.setViewportSize({ width, height: 900 });
+          await page.reload();
+          await expect(why).toContainText(row.says[0]!);
+          await why.scrollIntoViewIfNeeded();
+          expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${row.name} at ${width}`).toBe(true);
+          await page.screenshot({ path: info.outputPath(`${row.name}-${theme}-${width}.png`) });
+        }
+      }
+      await page.setViewportSize({ width: 1440, height: 900 });
+    }
+    await ask();
+    for (const words of row.dialog) await expect(dialog(page), row.name).toContainText(words);
+    if (row.silent) await expect(dialog(page)).not.toContainText('paused');
+    await expect(dialog(page).getByRole('button', { name: /^Let it go on, for/ })).toBeVisible();
+    await page.screenshot({ path: info.outputPath(`${row.name}-dialog.png`), animations: 'disabled' });
+    await page.keyboard.press('Escape');
+  }
+});
+
 test('an answer that takes long is looked up, and the dialog can be closed without a word that nothing was sent', async ({ page, request }) => {
   test.setTimeout(90_000);
   const s = await seed(request, 'Slow');

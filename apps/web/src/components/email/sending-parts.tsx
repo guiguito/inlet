@@ -270,6 +270,24 @@ export function GuardFigures({ guard }: { guard: { bounces: Judged; complaints: 
     </dl>
   );
 }
+const limitText = ({ count, of, limitPercent }: GuardFound['bounces'], name: keyof typeof MEASURES): string =>
+  `${count.toLocaleString()} of ${of.toLocaleString()} messages ${MEASURES[name]}: ${percentText(count / of)}, over the limit of ${limitPercent.toLocaleString()}%.`;
+const crossedIn = (figures: GuardFound) => (['bounces', 'complaints'] as const).filter((name) => figures[name].crossed);
+
+/** The pause that a hold took the place of (EM-153, section 11), or nothing when there was none, or none is known. It does not come back. */
+export function PauseBefore({ held, reasons = false }: { held: Sending['held']; /** With the limit that the guard found passed, where nothing else says it. */ reasons?: boolean }) {
+  const { database } = usePeople();
+  const { paused, guard, waveHeld } = held?.details ?? {};
+  if (!paused && !guard) return null;
+  const { by, until, figures } = paused ?? { by: 'guard', until: null, figures: null };
+  return (
+    <>
+      {by === 'guard' ? 'The guard had paused it.' : until ? <>Your team had paused it until <BothTimes at={until} timezone={database.timezone} />.</> : 'Your team had paused it, until somebody resumed it.'}
+      {reasons && figures ? ` ${crossedIn(figures).map((name) => limitText(figures[name], name)).join(' ')}` : ''} That pause does not come back: {waveHeld ? 'what was released leaves' : 'it leaves'} at once if somebody lets it go on{waveHeld ? ', and its next wave is on hold again' : ''}.
+    </>
+  );
+}
+
 /** EM-263: which limit, by how much, and where most of it came from. */
 export function GuardReason({ figures }: { figures: GuardFound }) {
   const nameOf = useImportNames(figures.imports.map(({ importId }) => importId));
@@ -279,13 +297,11 @@ export function GuardReason({ figures }: { figures: GuardFound }) {
   ];
   return (
     <>
-      {(['bounces', 'complaints'] as const)
-        .filter((name) => figures[name].crossed)
-        .map((name) => (
-          <p key={name} className="numeric">
-            {figures[name].count.toLocaleString()} of {figures[name].of.toLocaleString()} messages {MEASURES[name]}: {percentText(figures[name].count / figures[name].of)}, over the limit of {figures[name].limitPercent.toLocaleString()}%.
-          </p>
-        ))}
+      {crossedIn(figures).map((name) => (
+        <p key={name} className="numeric">
+          {limitText(figures[name], name)}
+        </p>
+      ))}
       {sources.length > 0 ? (
         <div>
           <p>Where most of it came from:</p>

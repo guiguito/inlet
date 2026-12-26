@@ -157,9 +157,11 @@ export class SendingRunner {
         if (all) return false;
         if (await this.choose(sending)) return true;
       }
-      if (sending.state !== 'sending') return false;
+      // One whose next wave is on hold is made ready as well, or nobody could release it.
+      if (!maySend(sending)) return false;
       if (sending.audienceSize === null) return await this.draw(found);
       if (sending.stagedAt === null) return await this.stage(sending);
+      if (sending.state !== 'sending') return false;
       return await this.release(sending);
     } catch (error) {
       // Deleted meanwhile, with everything that was to be done.
@@ -215,7 +217,7 @@ export class SendingRunner {
       await this.ctx.db.transaction(async (tx) => {
         const { recipients } = await drawAudience(this.ctx, tx, sending, new Date());
         const drawn = await findSending(tx, database.id, sending.id);
-        if (drawn.state !== 'sending') throw new SendingChanged();
+        if (!maySend(drawn)) throw new SendingChanged();
         // Drawn meanwhile by another process, which compared them.
         if (recipients === null) return;
         if (recipients === 0) throw new Unfit('preflight_failed', NOBODY);

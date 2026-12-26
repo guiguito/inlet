@@ -12,7 +12,7 @@ import { focusNext, MenuWords, useAct, usePeople, usePlace, useRefresh, ViewHead
 import { readWhen, ScheduleField, tomorrow } from './schedule-field';
 import { SaveAsTemplate } from './save-as-template';
 import { SendDialog, type SendAct } from './send-dialog';
-import { BothTimes, GuardReason, people, SendingLink, SendingState, useImportNames, useMaySend, useNewsletter, useSendingWritten } from './sending-parts';
+import { BothTimes, GuardReason, PauseBefore, people, SendingLink, SendingState, useImportNames, useMaySend, useNewsletter, useSendingWritten } from './sending-parts';
 
 /** What can be done with an issue or a campaign by its state (EM-217, EM-605, EM-670), and why one that waits does. */
 
@@ -318,6 +318,8 @@ function Held({ sending }: { sending: Sending }) {
         <>
           {title('Key sending was turned off, and an API key had sent this')}
           <p>What had not left waits for a person. Read what it says, then let it go on, or stop it.</p>
+          <WasPaused sending={sending} />
+          {details.guard ? <GoOnWithout sending={sending} /> : null}
         </>
       ) : (
         <>
@@ -329,11 +331,39 @@ function Held({ sending }: { sending: Sending }) {
   );
 }
 
+/** Before anybody lets it go on: somebody may have paused it for a wrong text. */
+function WasPaused({ sending: { held } }: { sending: Sending }) {
+  const { paused, guard } = held!.details;
+  if (!paused && !guard) return null;
+  return (
+    <div className="space-y-1.5" data-testid="was-paused">
+      <p className="font-medium">
+        <PauseBefore held={held} />
+      </p>
+      {paused?.figures ? <GuardReason figures={paused.figures} /> : null}
+    </div>
+  );
+}
+
+/** EM-263: beside what the guard found, when it named somebody to leave out. */
+function GoOnWithout({ sending }: { sending: Sending }) {
+  const { may } = useMaySend(sending);
+  const [copying, setCopying] = useState(false);
+  if (!may || !sending.guardCause || sending.guardCause.imports.length + sending.guardCause.domains.length === 0) return null;
+  return (
+    <>
+      <Button size="sm" onClick={() => setCopying(true)}>
+        Go on in a copy without them
+      </Button>
+      {copying ? <WithoutThem sending={sending} onClose={() => setCopying(false)} /> : null}
+    </>
+  );
+}
+
 function Paused({ sending, onAsk }: { sending: Sending; onAsk: (act: SendAct) => void }) {
   const { database } = usePeople();
   const { may } = useMaySend(sending);
   const written = useSendingWritten();
-  const [copying, setCopying] = useState(false);
   const [ending, setEnding] = useState(false);
   const timing = useRef<HTMLButtonElement>(null);
   const { by, until, figures } = sending.paused!;
@@ -355,17 +385,12 @@ function Paused({ sending, onAsk }: { sending: Sending; onAsk: (act: SendAct) =>
         </div>
         {may ? (
           <span className="flex flex-wrap gap-2">
-            {sending.guardCause && sending.guardCause.imports.length + sending.guardCause.domains.length > 0 ? (
-              <Button size="sm" onClick={() => setCopying(true)}>
-                Go on in a copy without them
-              </Button>
-            ) : null}
+            <GoOnWithout sending={sending} />
             <Button size="sm" variant="outline" onClick={() => onAsk('resume')}>
               Resume
             </Button>
           </span>
         ) : null}
-        {copying ? <WithoutThem sending={sending} onClose={() => setCopying(false)} /> : null}
       </div>
     );
   }
@@ -493,6 +518,7 @@ function Restored({ sending }: { sending: Sending }) {
           A backup brought it back
         </State>
         <p>Nobody here knows whether it had left since. You are asked once an Admin has released this email database, at the top of the page.</p>
+        <WasPaused sending={sending} />
       </div>
     );
   }
@@ -518,6 +544,7 @@ function Restored({ sending }: { sending: Sending }) {
         ) : (
           <p>{answered ? 'The same answer finishes it.' : sending.waves.length === 0 ? 'Finish that and it is sent, or make it a draft and nothing is.' : 'Finish that and it goes on being sent.'} The other answer is not taken any more: to change your mind, stop it.</p>
         )}
+        {answered ? null : <WasPaused sending={sending} />}
       </div>
       {may || (canEdit && answered !== false) ? (
         <div className="flex flex-wrap gap-2">

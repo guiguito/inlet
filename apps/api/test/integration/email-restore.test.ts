@@ -229,8 +229,8 @@ describe('sendings of a database restored from a backup', () => {
     })));
     const reason = 'restored_from_backup';
     expect(found).toEqual({
-      draft: ['draft', null, null], sent: ['sent', null, null], sending: ['held', reason, {}], person: ['held', reason, {}], scheduled: ['held', reason, {}],
-      guard: ['held', reason, { guard: true }], wave: ['held', reason, { waveHeld: true }],
+      draft: ['draft', null, null], sent: ['sent', null, null], sending: ['held', reason, {}], person: ['held', reason, { paused: { by: 'person', until: expect.any(String), figures: null } }], scheduled: ['held', reason, {}],
+      guard: ['held', reason, { guard: true, paused: { by: 'guard', until: null, figures: null } }], wave: ['held', reason, { waveHeld: true }],
     });
     expect(await h.ctx.db.$count(emailActivity, sql`kind = 'sending_held' and details ->> 'reason' = ${reason}`)).toBe(5);
     await release();
