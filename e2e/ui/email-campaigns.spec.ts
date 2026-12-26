@@ -12,7 +12,7 @@ test.use({ viewport: { width: 1440, height: 900 } });
 type Json = Record<string, any>;
 type Seeded = Awaited<ReturnType<typeof seed>>;
 const CONTENT = { en: { format: 'blocks', subject: 'Offline mode is here', preheader: 'It works on a train', markdown: 'Hello {{first_name | "there"}}, it works without a network.\n\n[CTA: Try it -> https://example.com/offline]' } };
-const BY_HAND = (percent: number) => ({ steps: [{ percent }, { rest: true }], release: 'by_hand', everyMinutes: 240 });
+const BY_HAND = (percent: number) => ({ steps: [{ percent, release: 'by_itself' }, { rest: true }], release: 'by_hand', everyMinutes: 240 });
 
 async function seed(request: APIRequestContext, name: string) {
   await request.post('/v1/auth/sign-in', { data: { email: E2E.adminEmail, password: E2E.adminPassword } });
@@ -25,6 +25,8 @@ async function seed(request: APIRequestContext, name: string) {
     return response.json();
   };
   const [list] = (await api('/lists')).lists;
+  // EM-245: marketing needs one.
+  for (const { id } of (await api('/senders')).senders) await api(`/senders/${id}`, { postalAddress: '1 Quay Street, 29200 Brest, France' }, 'PATCH');
   /** Through a file, so that each has the import they came from. */
   const people = async (addresses: string[], { filename = 'people.csv', tags = [] as string[] } = {}): Promise<string> => {
     const { id } = await api('/imports', { csv: ['email,first', ...addresses.map((address, n) => `${address},Person ${n + 1}`)].join('\n'), filename });
@@ -285,7 +287,7 @@ test('every state offers its acts and no other', async ({ page, request }) => {
   await expect(page.getByTestId('sending-state')).toContainText('Paused');
   await expect(page.getByTestId('why')).toContainText('Your team paused it');
   await expect.poll(() => acts(page)).toEqual(['Resume', 'Stop', 'More']);
-  await page.getByRole('button', { name: 'Resume' }).click();
+  await page.getByRole('button', { name: 'Resume', exact: true }).click();
   await dialog(page).getByRole('button', { name: /^Resume, for 13 people/ }).click();
   await expect(page.getByTestId('sending-state')).toContainText('Being sent');
   await page.getByRole('button', { name: 'Stop' }).click();
@@ -326,10 +328,15 @@ test('a version is chosen by a person, once, and the others receive it', async (
   await expect(results).toContainText('Other words');
   await expect(page.getByTestId('next-wave')).toContainText('wait for the version you choose');
   await expect(page.getByRole('button', { name: 'Release a wave' })).toHaveCount(0);
-  await results.getByRole('button', { name: 'Send B to the others' }).click();
-  await dialog(page).getByRole('button', { name: 'Send B to 20 people' }).click();
-  await s.state(id, 'sent');
+  await results.getByRole('button', { name: 'Choose B for the others' }).click();
+  // It is not a send: the plan says when they leave.
+  await expect(dialog(page)).toContainText('4 h after the test');
+  await dialog(page).getByRole('button', { name: 'Choose B for 20 people' }).click();
   await expect(results).toContainText('B was chosen');
+  await expect(page.getByTestId('next-wave')).toContainText(/In (?:4 h|3 h 5\d min)/);
+  await page.getByRole('button', { name: 'Release a wave' }).click();
+  await dialog(page).getByRole('button', { name: 'Release to 20 people' }).click();
+  await s.state(id, 'sent');
   await expect(results).toContainText('Clicks and openings in total are not shown any more');
 });
 
@@ -447,7 +454,7 @@ test('a time is said in its zone and in the reader’s, and one that a clock cha
   await expect(dialog(page)).toContainText('The clocks show 02:30 twice that night in Paris: it leaves the first time');
   await dialog(page).getByLabel('Date').fill('2020-01-01');
   await expect(dialog(page)).toContainText('That time has passed');
-  await expect(dialog(page).getByRole('button', { name: /^Schedule for/ })).toBeDisabled();
+  await expect(dialog(page).getByRole('button', { name: 'Schedule' })).toBeDisabled();
   await dialog(page).getByLabel('Date').fill('2031-05-05');
   await dialog(page).getByRole('button', { name: 'Schedule for 2 people' }).click();
   await expect(page.getByTestId('sending-state')).toContainText('Scheduled');
@@ -524,7 +531,7 @@ test('every screen of campaigns, in both themes, at 1440, 390 and 1920 pixels', 
   };
   const screens: [string, string, (() => Promise<void>)?][] = [
     ['list', ''], ['new', '&open=new-campaign'], ['editor', `&open=${full.id}`], ['scheduled', `&open=${scheduled.id}`], ['test', `&open=${tested.id}`], ['guard', `&open=${paused.id}`], ['sent', `&open=${over.id}`], ['restored', `&open=${held.id}`], ['large', `&open=${many}`],
-    ['send', `&open=${full.id}`, press(/^Send$/)], ['schedule', `&open=${full.id}`, press('Schedule')], ['resume', `&open=${paused.id}`, press('Resume')], ['follow-up', `&open=${over.id}`, press('Write to whoever it left')], ['choose', `&open=${tested.id}`, press('Send B to the others')],
+    ['send', `&open=${full.id}`, press(/^Send$/)], ['schedule', `&open=${full.id}`, press('Schedule')], ['resume', `&open=${paused.id}`, press('Resume')], ['follow-up', `&open=${over.id}`, press('Write to whoever it left')], ['choose', `&open=${tested.id}`, press('Choose B for the others')],
   ];
   for (const [width, theme] of [[1440, 'light'], [1440, 'dark'], [390, 'light'], [390, 'dark'], [1920, 'light']] as const) {
     await page.setViewportSize({ width, height: 900 });

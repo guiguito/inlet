@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { AT_ONCE, firstTenth, planOf, type HeldReason } from '@inlet/shared/email';
+import { AT_ONCE, firstTenth, planOf, releaseOfWave, type HeldReason } from '@inlet/shared/email';
 import { ApiError } from '@/lib/api';
 import { countNow, isLost, quotaLeft, receiving, sendingsApi, timeToSend, type Confirmed, type FollowUp, type Preflight, type Sending } from '@/lib/email-sendings';
 import { formatDateTime, pluralize } from '@/lib/format';
@@ -106,7 +106,8 @@ function Confirming({ sending: opened, act, onClose, winner = 'a', hadLeft, zone
   });
   const preflight = counted.data?.preflight ?? null;
   const count = counted.data?.count ?? null;
-  const counting = counts && (!settled || counted.isFetching || counted.isPlaceholderData);
+  const timed = act !== 'schedule' || leaves !== undefined;
+  const counting = counts && timed && (!settled || counted.isFetching || counted.isPlaceholderData);
 
   // --- The act ------------------------------------------------------------------------------------
 
@@ -267,7 +268,7 @@ function Confirming({ sending: opened, act, onClose, winner = 'a', hadLeft, zone
             </Button>
           ) : stale ? null : (
             <Button type="button" disabled={!ready || run.isPending || resting || firstSteps.isPending} onClick={() => run.mutate('act')}>
-              {run.isPending ? 'One moment' : counting ? 'Counting' : words.button(count === null ? '' : people(count))}
+              {run.isPending ? 'One moment' : counting ? 'Counting' : words.button(count === null || !timed ? '' : people(count))}
             </Button>
           )}
         </DialogFooter>
@@ -307,10 +308,19 @@ function wordsOf({ act, sending, winner, over }: { act: Exclude<SendAct, 'follow
     case 'resume':
       return { title: `Resume ${name}?`, explains: sending.paused?.by === 'guard' ? 'It goes on where it stopped. The guard judges only what leaves from now on, and pauses it again if that is as bad.' : 'It goes on where it stopped.', button: (count) => (count ? `Resume, for ${count}` : 'Resume'), done: 'It goes on.', not: 'It was not resumed', may: 'It may have been resumed.' };
     case 'choose':
-      return { title: over ? `Choose ${letter}?` : `Send ${letter} to everybody else?`, explains: over ? 'It is over, so nothing leaves. The report keeps the choice, and whatever follows it sends that version.' : `The others receive version ${letter}, and the plan goes on. A choice does not change.`, button: (count) => (over || !count ? `Choose ${letter}` : `Send ${letter} to ${count}`), done: `Version ${letter} is the one the others receive.`, not: 'Nothing was chosen', may: 'It may have been chosen.' };
+      return { title: over ? `Choose ${letter}?` : `Choose ${letter} for everybody else?`, explains: over ? 'It is over, so nothing leaves. The report keeps the choice, and whatever follows it sends that version.' : `A choice does not change. ${afterTest(sending)}`, button: (count) => (over || !count ? `Choose ${letter}` : `Choose ${letter} for ${count}`), done: `Version ${letter} is the one the others receive.`, not: 'Nothing was chosen', may: 'It may have been chosen.' };
     case 'retry':
       return { title: 'Send the failed messages again?', explains: 'Do it once the cause is gone. Each leaves once more.', button: (count) => (count ? `Send again to ${count}` : 'Send again'), done: 'They are on their way again.', not: 'They were not sent again', may: 'They may have been sent again.' };
   }
+}
+
+/** When those outside the test leave, once there is a winner: the plan goes on from the test. */
+function afterTest(sending: Sending): string {
+  if (sending.state === 'paused') return 'The others receive it once the campaign is resumed.';
+  if (sending.held) return 'The others receive it once the campaign goes on.';
+  const plan = planOf(sending.draft, receiving(sending));
+  const next = sending.waves.length + 1;
+  return releaseOfWave(plan, next) === 'by_hand' ? 'The others receive it when somebody releases the next wave.' : `The next wave leaves ${spanText(plan.everyMinutes * 60)} after the test, or as soon as somebody releases it.`;
 }
 
 function Tick({ checked, onChange, label, explains, disabled }: { checked: boolean; onChange: (on: boolean) => void; label: string; explains?: ReactNode; disabled?: boolean }) {

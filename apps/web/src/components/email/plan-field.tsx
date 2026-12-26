@@ -96,7 +96,7 @@ function Steps({ plan, count, first, disabled, onChange, onRelease }: { plan: St
                     ) : (
                       <>
                         <NumberInput aria-label={`Size of wave ${number}`} disabled={disabled} min={1} max={'percent' in step ? 100 : 10_000_000} value={'percent' in step ? step.percent : step.people} onValue={(value) => steps(at(index, { ...('percent' in step ? { percent: value } : { people: value }), ...kept(step) }))} />
-                        <select className="select-native" aria-label={`What the size of wave ${number} is in`} disabled={disabled} value={'percent' in step ? 'percent' : 'people'} onChange={(event) => steps(at(index, { ...(event.target.value === 'percent' ? { percent: Math.min(100, 'people' in step && count ? Math.max(1, Math.round((step.people / count) * 100)) : 10) } : { people: Math.max(1, size) }), ...kept(step) }))}>
+                        <select className="select-native" aria-label={`Wave ${number}, in percent or in people`} disabled={disabled} value={'percent' in step ? 'percent' : 'people'} onChange={(event) => steps(at(index, { ...(event.target.value === 'percent' ? { percent: Math.min(100, 'people' in step && count ? Math.max(1, Math.round((step.people / count) * 100)) : 10) } : { people: Math.max(1, size) }), ...kept(step) }))}>
                           <option value="percent">%</option>
                           <option value="people">people</option>
                         </select>

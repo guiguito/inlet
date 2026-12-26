@@ -468,7 +468,7 @@ function Restored({ sending }: { sending: Sending }) {
                 <span className="font-medium">It had left:</span> nothing more is sent, and it ends. Whoever it was for is recorded as unknown.
               </li>
               <li>
-                <span className="font-medium">It had not left:</span> it goes on from where the backup has it. If it had, people receive it twice.
+                <span className="font-medium">It had not left:</span> it goes on from where the backup has it, or is made a draft again. If it had, people receive it twice.
               </li>
             </ul>
             <p>The first answer stands.</p>
@@ -491,7 +491,7 @@ function Restored({ sending }: { sending: Sending }) {
               ) : null}
               {sending.waves.length === 0 ? (
                 <Button size="sm" variant="ghost" disabled={draftAgain.isPending} onClick={() => draftAgain.mutate()}>
-                  It had not left: make it a draft
+                  Make it a draft
                 </Button>
               ) : null}
             </>

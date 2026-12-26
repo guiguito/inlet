@@ -318,7 +318,7 @@ function Test({ sending, test, onChoose }: { sending: Sending; test: TestResults
           <div className="flex flex-wrap gap-2 border-t pt-4">
             {(['a', 'b'] as const).map((version) => (
               <Button key={version} size="sm" variant="outline" onClick={() => onChoose(version)}>
-                {others ? `Send ${version.toUpperCase()} to the others` : `Choose ${version.toUpperCase()}`}
+                {others ? `Choose ${version.toUpperCase()} for the others` : `Choose ${version.toUpperCase()}`}
               </Button>
             ))}
           </div>
