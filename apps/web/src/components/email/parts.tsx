@@ -91,14 +91,18 @@ export function useRest(): [boolean, () => void] {
  */
 export function useEdits<T extends object>(stored: T) {
   const [edits, setEdits] = useState<Partial<T>>({});
-  const sent = useRef<Partial<T>>({});
+  const sent = useRef<Partial<T> | null>(null);
   return {
     draft: { ...stored, ...edits } as T,
     edit: (patch: Partial<T>) => setEdits((before) => ({ ...before, ...patch })),
     /** As a save leaves with what is on screen. */
     sending: () => void (sent.current = edits),
-    /** Once it is kept: what was typed since stays, and is not saved. */
-    reset: () => setEdits((before) => Object.fromEntries(Object.entries(before).filter(([field, value]) => value !== sent.current[field as keyof T])) as Partial<T>),
+    /** Once it is kept: what was typed since `sending` stays, and is not saved. A form that does not say when its save leaves lets go of everything. */
+    reset: () => {
+      const kept = sent.current;
+      sent.current = null;
+      setEdits((before) => (kept === null ? {} : (Object.fromEntries(Object.entries(before).filter(([field, value]) => value !== kept[field as keyof T])) as Partial<T>)));
+    },
   };
 }
 
