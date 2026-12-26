@@ -117,12 +117,12 @@ Recorded in `docs/DECISIONS.md` section 38 by the task that carries them out. An
 | B1 | Context panel: other conversations, crash groups, submissions, profile, contact, received configuration (SU-100 to SU-103) | | |
 | B2 | Links and the snooze on a crash group (SU-072, SU-015) | | |
 | B3 | Links back from the profile, contact, submission and crash report (SU-104), with their screens and tools | | |
-| **C** | **The email channel** | A | |
+| **C** | **The email channel**: tasks in `support-release-13-c.md` | A | |
 | C1 | Receiving: `receive` on the SES and Resend adapters, receiving domains (EM-247, EM-289, EM-297), stored events (SU-051, SU-054) | | |
 | C2 | Linking, support addresses, checks, incidents (SU-050, SU-052, SU-053) | | |
 | C3 | Inbound: verdicts, threading, participants, quoted text, HTML, files, automatic mail, spam, attaching to a user ID (SU-055 to SU-064, the email half of SU-032 and SU-064) | | |
 | C4 | Outbound: deliveries, delay, reply addresses, bounces, signatures, acknowledgement, the restore hold (SU-061, SU-065 to SU-069, SU-083) | | |
-| C5 | Replies to Email's messages (SU-075), its screens and tools | | |
+| C5 | Replies to Email's messages (SU-075): proposed for Release 12, which builds EM-660 | | |
 | C6 | Conversations from a submission, submission rules (SU-070, SU-071), moved here from B2: only email can answer them (owner, December 25, 2026) | | |
 | **D** | **Figures, ratings and webhooks** | A; C for the email rating | |
 | D1 | Measures, Reports, reply target and Late (SU-120 to SU-124) | | |
@@ -145,7 +145,7 @@ Order of work in stage A: 1 to 6 one after the other; then 7 with 9; then 8, 10;
 | SU-041 | 8 |
 | SU-050 to SU-062, SU-065 to SU-069 | C |
 | SU-063, SU-064 | 8 for held, spam, devices and user IDs; the rest C3 |
-| SU-070 to SU-072 | B2 |
+| SU-070 to SU-072 | SU-072: B2; the others: C6 |
 | SU-073, SU-074 | 13 for a user ID; opening to an address: C4 |
 | SU-075 | C5 |
 | SU-080 | 2 and every route's role |
