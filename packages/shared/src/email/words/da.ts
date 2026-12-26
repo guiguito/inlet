@@ -11,10 +11,10 @@ export const da: Words = {
     sentWithInlet: 'Sendt med Inlet',
   },
   subscribePage: {
-    headline: 'Abonner på {list}',
+    headline: 'Abonnér på {list}',
     email: 'E-mailadresse',
     firstName: 'Fornavn (valgfrit)',
-    button: 'Abonner',
+    button: 'Abonnér',
     consent: 'Du vil modtage {list}. Du kan afmelde dig når som helst.',
     trackingConsent: 'Jeg accepterer, at {sender} registrerer, hvilke e-mails jeg åbner, og hvilke links jeg følger.',
     readers: 'Læsere: {count}',

@@ -16,7 +16,7 @@ export const hi: Words = {
     firstName: 'पहला नाम (वैकल्पिक)',
     button: 'सदस्यता लें',
     consent: 'आपको {list} के ईमेल मिलेंगे। आप कभी भी सदस्यता रद्द कर सकते हैं।',
-    trackingConsent: 'मुझे स्वीकार है कि {sender} मेरे खोले गए ईमेल और मेरे देखे गए लिंक का रिकॉर्ड रखे।',
+    trackingConsent: 'मुझे स्वीकार है कि {sender} मेरे द्वारा खोले गए ईमेल और क्लिक किए गए लिंक का रिकॉर्ड रखे।',
     readers: 'पाठक: {count}',
     latestIssues: 'ताज़ा अंक',
     thanksTitle: 'धन्यवाद।',
