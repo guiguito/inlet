@@ -692,7 +692,8 @@ Each task appends what the next ones build on.
 - **`ConfirmationPage` takes `which`**: `confirmation` or `welcome`, at `on=welcome` of a list. The switch of the welcome is in the form of the list. `messagesApi.listMessage`, `saveListMessage` and `publishListMessage` take it as well.
 - **Task 19**: `web/held.tsx` is not begun. The page of a list and that of the welcome message do not say how many messages wait: they can link to it. The Overview and the media page lead to an issue already. An import and a bulk action still offer no welcome.
 - **Task 19**: the newsletter has the two choices, frequency cap and quiet hours, with a link to Sending limits; `useLimits` does not type `quietHours`. The editor of an issue shows the cap only when its newsletter follows it.
-- **Release 12**: `useDraft` has `through(act)` for an act that moves the revision of what is being written.
+- **Release 12**: `useDraft` has `through(act, done)` for an act that moves the revision of what is being written.
+- **For any page that saves**: `isInDoubt(error)` (`lib/email-sendings.ts`) says that an act may be done all the same, `sameText` (`lib/email-blocks.ts`) compares what was typed with what was kept, and `nothingLeft` of a sending says who may delete it. `MessageFrame` fits `--frame-room` where a sticky place sets it.
 - **`POST /newsletters/{id}/preview`** (`public-email/preview.ts`) takes a view and any field of a save that changes how it looks. `roomOf` and `shownOf` (`public-email/reader.ts`) make what the public pages show; `documentOf` (`page.ts`) is a page as text.
 - **Not on screen**: saving an issue or a campaign as a template (EM-422).
 - **Tests**: `e2e/ui/email-newsletters.spec.ts` has `seed` with `newsletter`, `write`, `people(listId, …)`, and `busy`, which writes a year of figures.

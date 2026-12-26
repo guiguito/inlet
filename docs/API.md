@@ -3230,7 +3230,7 @@ GET    …/newsletters/{newsletterId}/issues     ?state=&search=&archived=true&c
 POST   …/newsletters/{newsletterId}/issues     {name, slug?, public?, content? | templateId?, audience?, …} → 201 the issue, a draft
 GET    …/issues/{issueId}                      ?body=markdown
 PATCH  …/issues/{issueId}                      {revision, …what changes}
-DELETE …/issues/{issueId}                      → {deleted, followUps}. Once it was sent, `deleted` is false and its report is kept; ?report=true, by an Admin, deletes that too
+DELETE …/issues/{issueId}                      → {deleted, followUps}. Once it was sent, `deleted` is false and its report is kept; ?report=true, by an Admin, deletes that too. `nothingLeft` of the issue says which it will be
 POST   …/issues/{issueId}/duplicate            → 201 a draft
 POST   …/issues/{issueId}/publish-web          {revision}: a page, and no message
 GET    …/issues/{issueId}/web-page             its page as it reads now, for the next correction to begin with

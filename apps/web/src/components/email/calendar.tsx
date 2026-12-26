@@ -11,7 +11,7 @@ import { Failed, peopleKey, usePeople, usePlace, ViewHeader } from './parts';
 import { todayIn } from './report-parts';
 import { cityOf, people, readerZone, SendingLink, SendingState } from './sending-parts';
 
-/** What left and what is to leave, across newsletters and campaigns, by day of the email database (EM-479): a table by week, and on a phone the days that hold something. */
+/** What left and what is to leave, across newsletters and campaigns, by day of the email database (EM-479): a table by week where there is room, else the days that hold something. */
 
 export function CalendarLink() {
   const { to } = usePlace();
@@ -104,7 +104,7 @@ export function CalendarPage({ back }: { back: string }) {
               <p>More than 2,000 issues and campaigns are in these weeks. The latest of them are left out, so a day that looks empty may not be.</p>
             </Note>
           ) : null}
-          <Card className="hidden overflow-hidden lg:block">
+          <Card className="hidden overflow-hidden xl:block">
             <table className="w-full table-fixed border-collapse text-sm">
               <caption className="sr-only">What leaves in {title}, by week</caption>
               <thead>
@@ -135,14 +135,14 @@ export function CalendarPage({ back }: { back: string }) {
             </table>
           </Card>
           {inMonth.length === 0 ? <p className="text-sm text-muted-foreground">Nothing is scheduled in {title}, and nothing left. Drafts are not shown here.</p> : null}
-          <ol className="space-y-3 lg:hidden">
+          <ol className="space-y-3 xl:hidden">
             {[...byDay].filter(([day]) => day.startsWith(month)).map(([day, those]) => (
               <li key={day} className="space-y-2 rounded-lg border bg-card px-4 py-3">
                 <h4 className="text-sm font-medium">
                   {inUtc(day, { weekday: 'long' })} {named(day)}
                   {day === today ? ', today' : ''}
                 </h4>
-                <Entries entries={those} zone={zone} />
+                <Entries entries={those} zone={zone} wide />
               </li>
             ))}
           </ol>
@@ -172,7 +172,8 @@ function DayName({ day, today }: { day: string; today: boolean }) {
 }
 
 const MOST = 5;
-function Entries({ entries, zone }: { entries: CalendarEntry[]; zone: string }) {
+function Entries({ entries, zone, wide = false }: { entries: CalendarEntry[]; zone: string; /** The whole width of the page is theirs. */ wide?: boolean }) {
+  const rows = cn('space-y-2.5', wide && 'sm:grid sm:grid-cols-2 sm:gap-x-5 sm:gap-y-3 sm:space-y-0 lg:grid-cols-3');
   if (entries.length === 0) return null;
   // The same one twice on a day is no meeting.
   const once = [...new Map(entries.map((one) => [one.id, one])).values()];
@@ -214,11 +215,11 @@ function Entries({ entries, zone }: { entries: CalendarEntry[]; zone: string }) 
         </p>
       ))}
       {service ? <p className="rounded-md border border-warning/60 bg-warning/10 px-2 py-1 text-xs">A service campaign may reach everybody, whatever their lists</p> : null}
-      <ul className="space-y-2.5">{entries.slice(0, MOST).map(row)}</ul>
+      <ul className={rows}>{entries.slice(0, MOST).map(row)}</ul>
       {entries.length > MOST ? (
         <details className="text-[13px]">
           <summary className="font-medium">{entries.length - MOST} more</summary>
-          <ul className="mt-2 space-y-2.5">{entries.slice(MOST).map(row)}</ul>
+          <ul className={cn('mt-2', rows)}>{entries.slice(MOST).map(row)}</ul>
         </details>
       ) : null}
     </div>

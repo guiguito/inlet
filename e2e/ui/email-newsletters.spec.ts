@@ -587,6 +587,58 @@ test('one of which nothing left is deleted whole by a Creator, and the words say
   await page.context().close();
 });
 
+test('a correction is seen before it is public, in words of a page and not of a message', async ({ page, request }) => {
+  const s = await seed(request, 'Seen');
+  const n = await s.newsletter({ defaultLanguage: 'fr', languages: ['en'] });
+  const { id } = await s.write(n.id, { name: 'Marées', content: { fr: words('Marées d’hiver'), en: words('Winter tides') } });
+  await s.api(`/issues/${id}/publish-web`, { revision: 0 });
+  await signIn(page);
+  await page.goto(s.at(`&open=${id}&on=page`));
+  const correction = page.getByTestId('correction');
+  await expect(framed(page).getByRole('heading', { level: 1 })).toHaveText('Marées');
+  await expect(framed(page).locator('body')).not.toContainText('Corrigé');
+  await page.getByLabel('Title of the page').fill('Les marées');
+  await expect(framed(page).getByRole('heading', { level: 1 })).toHaveText('Les marées');
+  await expect(framed(page).locator('body')).toContainText('Corrigé');
+  expect(await (await page.request.get(`/n/${n.slug}/marees`)).text()).not.toContain('Les marées');
+  await correction.getByLabel('Language', { exact: true }).selectOption('en');
+  await expect(correction.getByLabel('Title in English')).toHaveValue('Winter tides');
+  await expect(framed(page).getByRole('heading', { level: 1 })).toHaveText('Winter tides');
+  await expect(correction).not.toContainText(/inbox|plain text|every message|Preheader|receives/i);
+  // The name of its list is in the default language of the newsletter.
+  await page.goto(`/email-databases/${s.databaseId}?tab=people&panel=lists&open=${n.listId}`);
+  await expect(page.getByLabel('Name, in French')).toBeDisabled();
+});
+
+test('the most newsletters there may be, the settings of a closed page and what a scheduled page shows are said to a person', async ({ page, request }) => {
+  test.setTimeout(120_000);
+  const s = await seed(request, 'Said');
+  const n = await s.newsletter({ pages: { subscribe: false } });
+  await s.people(n.listId, named('p', 2));
+  await signIn(page);
+  await page.goto(s.at(`&open=${n.id}&on=share`));
+  await page.getByRole('link', { name: 'Open the settings' }).click();
+  await expect(page.getByTestId('newsletter-settings')).toContainText('Switch it on below');
+  await page.goto(s.at(`&open=${n.id}&on=figures`));
+  await expect(page.getByTestId('newsletter-figures')).toContainText('The last bar is today, still under way');
+  const { id } = await s.write(n.id);
+  await s.api(`/sendings/${id}/schedule`, { local: '2031-03-04T09:00', confirmRecipientCount: 2 }, 'PUT');
+  await page.goto(s.at(`&open=${id}`));
+  await page.getByRole('button', { name: 'On the web', exact: true }).click();
+  await expect(page.getByText('As it will read on its page.')).toBeVisible();
+  await page.getByLabel('Subject', { exact: true }).fill('Newer');
+  await expect(page.getByText('Its page shows the scheduled version until you update that.')).toBeVisible();
+  await saved(page);
+  await expect(page.getByText('Its page shows the scheduled version until you update that.')).toBeVisible();
+  for (let made = 1; made < 50; made += 1) await s.newsletter({ name: `Number ${made} ${Date.now()}` });
+  await page.goto(s.at('&open=new-newsletter'));
+  await page.getByLabel('Name', { exact: true }).fill('One too many');
+  await page.getByRole('button', { name: 'Create the newsletter' }).click();
+  const refused = page.getByRole('alert').filter({ hasText: '50 newsletters' });
+  await expect(refused).toContainText('Whoever runs this Inlet server can allow more.');
+  await expect(refused).not.toContainText('INLET_');
+});
+
 test('a list made private closes the subscribe page, and both places say so', async ({ page, request }) => {
   const s = await seed(request, 'Private');
   const n = await s.newsletter();
@@ -731,6 +783,7 @@ test('every state of an issue offers its acts and no other, and words of a campa
   await expect(dialog(page)).toContainText('8 people have not been written to, and will not be by this issue.');
   await dialog(page).getByRole('button', { name: 'Stop it for good' }).click();
   await see(waves.id, 'Stopped', ['Follow it up', 'More']);
+  await expect(page.getByTestId('web-page')).toContainText('left through the test connection, which delivers to nobody');
   await page.getByRole('button', { name: 'Follow it up' }).click();
   await dialog(page).getByRole('button', { name: 'Make the draft' }).click();
   await expect(page.getByRole('heading', { name: 'Waves (follow-up)', level: 2 })).toBeVisible();

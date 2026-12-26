@@ -349,7 +349,7 @@ function Correction({ sending, newsletter, first }: { sending: Sending; newslett
             </div>
           </div>
         </div>
-        <div className="min-w-0 xl:sticky xl:top-[4.25rem] xl:max-h-[calc(100vh-5.25rem)] xl:overflow-y-auto xl:[--frame-room:max(16rem,calc(100vh-27rem))]">
+        <div className="min-w-0 xl:sticky xl:top-[4.25rem] xl:max-h-[calc(100vh-5.25rem)] xl:overflow-y-auto xl:[--frame-room:max(16rem,calc(100vh-22rem))]">
           <Card>
             <CardHeader>
               <CardTitle>What readers will see</CardTitle>
