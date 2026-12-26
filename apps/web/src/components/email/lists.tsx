@@ -23,6 +23,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Textarea } from '@/components/ui/textarea';
 import { ActProblem, Note } from './delivery-parts';
+import { HeldNote } from './held';
 import { useNewsletter } from './sending-parts';
 import { errorText, Failed, Field, focusNext, peopleKey, STATE_WORDS, Toggle, useAct, useLists, usePeople, usePlace, useRefresh, useSegments, ViewHeader } from './parts';
 
@@ -172,6 +173,7 @@ export function ListPage({ listId }: { listId: string | null }) {
           ) : undefined
         }
       />
+      <HeldNote listId={data.id} />
       <Card className="grid grid-cols-3 divide-x overflow-hidden">{(['subscribed', 'pending', 'unsubscribed'] as const).map(figure)}</Card>
       {newsletterId ? (
         <Note

@@ -8,6 +8,7 @@ import { Card } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { STREAM_WORDS, useConnections, useSenders } from './delivery-parts';
+import { SendingLink } from './sending-parts';
 import { Failed, Pager, peopleKey, usePages, usePeople } from './parts';
 
 const PAGE = 50;
@@ -24,7 +25,7 @@ export function ActivityPanel() {
   return (
     <div className="space-y-4">
       <p className="max-w-[84ch] text-sm text-muted-foreground">Who changed what in this email database, kept for as long as it exists. It holds counts and settings, and never the address of a contact.</p>
-      {log.error ? (
+      {!log.data && log.error ? (
         <Failed error={log.error} retry={log.refetch} />
       ) : !log.data ? (
         <Skeleton className="h-64" />
@@ -44,7 +45,15 @@ export function ActivityPanel() {
             <TableBody>
               {rows.map((entry) => (
                 <TableRow key={entry.id} data-testid="activity-row">
-                  <TableCell className="min-w-64 max-w-2xl whitespace-normal break-words">{sentence(entry, nameOf(entry.subjectId))}</TableCell>
+                  <TableCell className="min-w-64 max-w-2xl whitespace-normal break-words">{sentence(entry, entry.sendingName ?? nameOf(entry.subjectId))}
+                    {entry.subjectId && entry.sendingName ? (
+                      <>
+                        {' '}
+                        <SendingLink id={entry.subjectId}>
+                          Open it<span className="sr-only">: {entry.sendingName}</span>
+                        </SendingLink>
+                      </>
+                    ) : null}</TableCell>
                   <TableCell className="whitespace-nowrap">
                     {entry.actor === null ? (
                       <span className="text-muted-foreground">Inlet itself</span>

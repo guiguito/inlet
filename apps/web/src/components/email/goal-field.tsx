@@ -2,6 +2,7 @@ import { useId, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { CUSTOM_EVENT_NAME_PATTERN, goalSchema, peopleNeeded, type Goal } from '@inlet/shared/email';
 import { api } from '@/lib/api';
+import { deliveryApi } from '@/lib/email-delivery';
 import { sendingsApi } from '@/lib/email-sendings';
 import { formatRelative } from '@/lib/format';
 import { Input } from '@/components/ui/input';
@@ -24,7 +25,7 @@ const valueOf = ({ operator, value }: Form, types: readonly string[]): string | 
 /** The events there are to choose from: those reported here, or those of the linked analytics database. */
 function useEvents(source: Goal['source']) {
   const { database } = usePeople();
-  const link = useQuery({ queryKey: peopleKey(database.id, 'analytics-link'), queryFn: () => sendingsApi.analyticsLink(database.id) });
+  const link = useQuery({ queryKey: peopleKey(database.id, 'analytics-link'), queryFn: () => deliveryApi.analyticsLink(database.id) });
   const custom = useQuery({ queryKey: peopleKey(database.id, 'event-names'), queryFn: () => sendingsApi.eventNames(database.id) });
   const linked = link.data ?? null;
   const product = useQuery({

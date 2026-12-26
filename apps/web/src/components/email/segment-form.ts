@@ -13,12 +13,14 @@ export type RuleForm = {
   id: number;
   field: FieldName;
   operator: Operator;
-  /** Of an attribute: its name, and the type its values are compared as. */
+  /** Of an attribute: its name, and the type its values are compared as. Of an event: its name. */
   key: string;
   type: AttributeType;
   /** The list a rule is about, or that narrows an engagement rule. */
   list: string;
-  /** One value; for `one_of`, one a line. */
+  /** The issue or the campaign that narrows an engagement rule, in place of a list. */
+  sending: string;
+  /** One value; for `one_of`, one a line; of an event, how many times. */
   text: string;
   days: string;
   /** Written through the API in a way these fields cannot show, such as texts and numbers mixed: kept as it is. */
@@ -54,8 +56,7 @@ export const FIELDS: Record<FieldName, Described> = {
   list: { label: 'List', group: 'What they agreed to', kind: 'choice', operators: [...EQUALITY, ...PRESENCE], options: (['subscribed', 'pending', 'unsubscribed'] as const).map((state) => [state, STATE_WORDS[state].toLowerCase()]) },
   subscribedAt: { label: 'Joined a list', group: 'What they agreed to', kind: 'time', operators: TIME },
   trackingChoice: { label: 'Individual tracking', group: 'What they agreed to', kind: 'choice', operators: EQUALITY, options: (['granted', 'refused', 'unknown'] as const).map((choice) => [choice, TRACKING_WORDS[choice].toLowerCase()]) },
-  engagement: { label: 'Marketing messages', group: 'What they did', kind: 'engagement', operators: ['received', 'not_received', 'clicked', 'not_clicked', 'opened', 'not_opened'] },
-  // Read here and written through the API, until the editor has its inputs (Task 19): `formOf` keeps such a rule as it is.
+  engagement: { label: 'Marketing messages', group: 'What they did', kind: 'engagement', operators: ['received', 'not_received', 'clicked', 'not_clicked', 'opened', 'not_opened', 'reached_goal'] },
   event: { label: 'What your app reported', group: 'What they did', kind: 'event', operators: ['performed', 'not_performed'] },
 };
 export const FIELD_GROUPS = [...new Set(Object.values(FIELDS).map((field) => field.group))];
@@ -115,7 +116,9 @@ export function operatorsOf(rule: Pick<RuleForm, 'field' | 'type' | 'operator'>)
 
 export const isPresence = (operator: Operator) => PRESENCE.includes(operator);
 export const isDays = (operator: Operator) => operator === 'within_last' || operator === 'more_than_ago';
-export const isTracked = (operator: Operator) => ['clicked', 'not_clicked', 'opened', 'not_opened', 'reached_goal'].includes(operator);
+/** Known only within a time, since messages and events are deleted. */
+export const isTimed = (operator: Operator) => isTracked(operator) || operator === 'reached_goal';
+export const isTracked = (operator: Operator) => ['clicked', 'not_clicked', 'opened', 'not_opened'].includes(operator);
 export const lines = (text: string) => [...new Set(text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean))];
 
 let ids = 0;
@@ -125,18 +128,18 @@ export function newRule(field: FieldName = 'attribute'): RuleForm {
   const type: AttributeType = 'string';
   const described = FIELDS[field];
   const operator = described.operators[0]!;
-  return { id: nextId(), field, type, operator, key: '', list: '', text: firstValue(described, operator), days: described.kind === 'time' ? '30' : '', touched: false };
+  return { id: nextId(), field, type, operator, key: '', list: '', sending: '', text: firstValue(described, operator), days: described.kind === 'time' || described.kind === 'event' ? '30' : '', touched: false };
 }
 export const newGroup = (): GroupForm => ({ id: nextId(), match: 'all', rules: [newRule()] });
 
-const firstValue = (field: Described, operator: Operator) => (field.kind === 'choice' && !isPresence(operator) ? field.options![0]![0] : '');
+const firstValue = (field: Described, operator: Operator) => (field.kind === 'choice' && !isPresence(operator) ? field.options![0]![0] : field.kind === 'event' ? '1' : '');
 
 /** Another operator: a value that still means something is kept. */
 export function withOperator(rule: RuleForm, operator: Operator): RuleForm {
   const kind = (one: Operator) => (isPresence(one) ? 'none' : isDays(one) ? 'days' : one === 'one_of' ? 'many' : one === 'before' || one === 'after' ? 'time' : 'one');
   const [from, to] = [kind(rule.operator), kind(operator)];
   const text = from === to || (from === 'one' && to === 'many') ? rule.text : from === 'many' && to === 'one' ? (lines(rule.text)[0] ?? '') : rule.type === 'boolean' && rule.field === 'attribute' ? 'true' : firstValue(FIELDS[rule.field], operator);
-  return { ...rule, operator, text, days: rule.days || (isDays(operator) || isTracked(operator) ? '30' : ''), touched: true };
+  return { ...rule, operator, text, days: rule.days || (isDays(operator) || isTimed(operator) ? '30' : ''), touched: true };
 }
 
 export function withType(rule: RuleForm, type: AttributeType): RuleForm {
@@ -158,8 +161,9 @@ export function ruleOf(rule: RuleForm): Record<string, unknown> {
   if (rule.fixed) return rule.fixed;
   const { field, operator, list, text } = rule;
   const days = { days: rule.days.trim() === '' ? undefined : Number(rule.days) };
-  const base = { field, ...(field === 'attribute' ? { key: rule.key } : {}), ...(field === 'list' || field === 'subscribedAt' || (field === 'engagement' && list) ? { list } : {}), operator };
-  if (field === 'engagement') return { ...base, ...(isTracked(operator) || days.days !== undefined ? days : {}) };
+  const base = { field, ...(field === 'attribute' ? { key: rule.key } : {}), ...(field === 'list' || field === 'subscribedAt' || (field === 'engagement' && list) ? { list } : {}), ...(field === 'engagement' && rule.sending ? { sending: rule.sending } : {}), operator };
+  if (field === 'event') return { ...base, name: rule.key.trim(), ...days, times: text.trim() === '' ? undefined : Number(text) };
+  if (field === 'engagement') return { ...base, ...(isTimed(operator) || days.days !== undefined ? days : {}) };
   if (isPresence(operator)) return base;
   if (isDays(operator)) return { ...base, ...days };
   const read = (value: string) => (field === 'attribute' && operator !== 'before' && operator !== 'after' ? typed(rule.type, value) : value);
@@ -176,14 +180,16 @@ function formOf(rule: SegmentRule): RuleForm {
     id: nextId(),
     field,
     operator,
-    key: 'key' in rule ? rule.key : '',
+    key: 'key' in rule ? rule.key : 'name' in rule ? rule.name : '',
     type,
     list: 'list' in rule && rule.list !== undefined ? rule.list : '',
-    text: Array.isArray(value) ? value.map(String).join('\n') : value === undefined ? '' : String(value),
+    sending: 'sending' in rule && rule.sending !== undefined ? rule.sending : '',
+    text: 'times' in rule ? String(rule.times) : Array.isArray(value) ? value.map(String).join('\n') : value === undefined ? '' : String(value),
     days: 'days' in rule && rule.days !== undefined ? String(rule.days) : '',
     touched: true,
   };
-  return same(ruleOf(form), rule) ? form : { ...form, fixed: rule };
+  // The page narrows by one of the two.
+  return same(ruleOf(form), rule) && !(form.list && form.sending) ? form : { ...form, fixed: rule };
 }
 
 const sorted = (value: object) => JSON.stringify(Object.entries(value).filter(([, one]) => one !== undefined).sort(([a], [b]) => (a < b ? -1 : 1)));
@@ -203,7 +209,7 @@ export function describeRule(rule: SegmentRule, listName: (id: string) => string
   const when = days === undefined ? '' : ` ${operator === 'more_than_ago' ? `more than ${days} days ago` : `in the last ${days} days`}`;
   if (field === 'engagement') {
     const did = operator === 'received' ? 'received a marketing message' : operator === 'not_received' ? 'received no marketing message' : operatorWords(rule);
-    return `${did}${list && ` of ${list}`}${when}`;
+    return `${did}${list && ` of ${list}`}${'sending' in rule && rule.sending ? ` of one ${rule.sending.startsWith('iss_') ? 'issue' : 'campaign'}` : ''}${when}`;
   }
   if (field === 'event') return `${operatorWords(rule)} ${rule.name}${rule.times > 1 ? ` ${rule.times} times` : ''}${when}`;
   if (field === 'list') return operator === 'exists' ? `on ${list}, in any state` : operator === 'not_exists' ? `not on ${list}` : `${operator === 'not_equals' ? 'not ' : ''}${values} on ${list}`;

@@ -18,6 +18,7 @@ import { peopleKey, usePeople, usePlace } from './parts';
 /** What the pages of campaigns and of issues share: one that is read while it moves, its state in words, its waves, and times in two zones. */
 
 export const people = (count: number) => pluralize(count, 'person', 'people');
+export const sendingsText = (count: number) => pluralize(count, 'issue or campaign', 'issues and campaigns');
 
 // --- Reading one ------------------------------------------------------------------
 
@@ -209,6 +210,24 @@ export function usePreviewOf(draft: Omit<SendingDraft, 'public'>, version: 'a' |
 
 // --- Names of what it reads -----------------------------------------------------------------
 
+/** ponytail: the newest 200 campaigns, and the newest 50 issues of each newsletter, one request for each, which the field says; a search if somebody needs an older one. */
+const [CAMPAIGNS, ISSUES] = [200, 50];
+/** The issues and campaigns that may be named, the newest first. `more`: there are older ones. */
+export function useSendingNames(enabled = true) {
+  const { database } = usePeople();
+  return useQuery({
+    queryKey: peopleKey(database.id, 'sending-names'),
+    queryFn: async () => {
+      const [first, newsletters] = await Promise.all([sendingsApi.campaigns(database.id, { limit: CAMPAIGNS }), newslettersApi.all(database.id)]);
+      const issues = await Promise.all(newsletters.map(({ id }) => newslettersApi.issues(database.id, id, { limit: ISSUES })));
+      const sendings = [...first.campaigns, ...issues.flatMap((page) => page.issues)].sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+      return { sendings, more: first.nextCursor !== null || issues.some(({ nextCursor }) => nextCursor !== null) };
+    },
+    enabled,
+    staleTime: 60_000,
+  });
+}
+
 /** The files that imports came from, by ID. */
 export function useImportNames(ids: readonly string[]): (id: string) => string {
   const { database } = usePeople();
@@ -305,6 +324,7 @@ export function WaveTrack({ sending }: { sending: Pick<Sending, 'waves' | 'nextW
   );
 }
 
+const WAITS_FOR: Record<string, string> = { quota: 'for the quota', quiet_hours: 'for the morning', warmup: 'for the next day of the warm-up' };
 /** EM-615: each wave with its own figures. */
 export function WaveTable({ sending }: { sending: Sending }) {
   const nameOf = useActorName();
@@ -315,10 +335,12 @@ export function WaveTable({ sending }: { sending: Sending }) {
   const leaves = sending.state === 'sending' || sending.held?.reason === 'wave_held' || sending.held?.reason === 'events_missing';
   const open = waves.filter(({ handedOverAt }) => handedOverAt === null).length;
   const waiting = (wave: Wave): string => {
-    if (!sending.waits) return leaves ? ', leaving now' : ', not all of it has left';
+    const { waits } = sending;
+    if (waits.length === 0) return leaves ? ', leaving now' : ', not all of it has left';
     // Of several waves at once, each by its own figures.
-    const count = open === 1 ? sending.waits.people : Math.max(0, wave.people - done(wave));
-    return `, ${count.toLocaleString()} ${count === 1 ? 'waits' : 'wait'} for the quota`;
+    if (open === 1) return waits.map(({ for: what, people: count }) => `, ${count.toLocaleString()} ${count === 1 ? 'waits' : 'wait'} ${WAITS_FOR[what] ?? ''}`).join('');
+    const count = Math.max(0, wave.people - done(wave));
+    return `, ${count.toLocaleString()} ${count === 1 ? 'waits' : 'wait'} ${waits.length === 1 ? (WAITS_FOR[waits[0]!.for] ?? '') : ''}`.trimEnd();
   };
   const share = (count: number, of: number) => (of > 0 ? <span className="block text-xs text-muted-foreground">{percentText(count / of)}</span> : null);
   const sum = (name: keyof Wave['figures']) => waves.reduce((total, { figures }) => total + figures[name], 0);

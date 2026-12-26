@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { CopyIcon, PlusIcon, TrashIcon } from 'lucide-react';
 import { toast } from 'sonner';
-import { readSegment, SEGMENT_LIMITS, type AttributeType, type SegmentProblem } from '@inlet/shared/email';
+import { CUSTOM_EVENT_NAME_PATTERN, readSegment, SEGMENT_LIMITS, type AttributeType, type SegmentProblem } from '@inlet/shared/email';
 import { ApiError } from '@/lib/api';
 import { emailApi, type Segment } from '@/lib/email';
+import { sendingsApi } from '@/lib/email-sendings';
 import { languageName, pluralize, toLocalInput } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { ConfirmDialog } from '@/components/confirm-dialog';
@@ -18,7 +19,8 @@ import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
 import { ContactLink, errorText, Failed, Field, focusNext, fullName, peopleKey, SuppressionBadge, useAct, useLists, usePeople, usePlace, useRefresh, useTags, ViewHeader } from './parts';
-import { definitionOf, FIELD_GROUPS, FIELDS, formOfDefinition, inPageWords, isDays, isPresence, isTracked, lines, newGroup, newRule, operatorsOf, operatorWords, withOperator, withType, type FieldName, type GroupForm, type Operator, type RuleForm, type SegmentForm } from './segment-form';
+import { useSendingNames } from './sending-parts';
+import { definitionOf, FIELD_GROUPS, FIELDS, formOfDefinition, inPageWords, isDays, isPresence, isTimed, isTracked, lines, newGroup, newRule, operatorsOf, operatorWords, withOperator, withType, type FieldName, type GroupForm, type Operator, type RuleForm, type SegmentForm } from './segment-form';
 
 export function SegmentPage({ segmentId }: { segmentId: string | null }) {
   const { database, canEdit } = usePeople();
@@ -385,7 +387,7 @@ function RuleRow({ rule, label, problems, judged, onChange, onRemove }: { rule: 
           >
             {FIELD_GROUPS.map((group) => (
               <optgroup key={group} label={group}>
-                {(Object.keys(FIELDS) as FieldName[]).filter((name) => FIELDS[name].group === group && name !== 'event').map((name) => (
+                {(Object.keys(FIELDS) as FieldName[]).filter((name) => FIELDS[name].group === group).map((name) => (
                   <option key={name} value={name}>
                     {FIELDS[name].label}
                   </option>
@@ -444,15 +446,9 @@ function RuleRow({ rule, label, problems, judged, onChange, onRemove }: { rule: 
             ))}
           </select>
         </div>
+        {rule.field === 'event' ? <EventName rule={rule} onChange={(key) => onChange({ ...rule, key, touched: true })} /> : null}
         <RuleValue rule={rule} onChange={(patch) => onChange({ ...rule, ...patch, touched: true })} />
-        {rule.field === 'engagement' ? (
-          <div className="min-w-32 flex-1 sm:max-w-56">
-            <select className={select} aria-label="Sent under" value={rule.list} onChange={(event) => onChange({ ...rule, list: event.target.value })}>
-              <option value="">on any list</option>
-              {listOptions}
-            </select>
-          </div>
-        ) : null}
+        {rule.field === 'engagement' ? <OfWhich rule={rule} listOptions={listOptions} onChange={(patch) => onChange({ ...rule, ...patch, touched: true })} /> : null}
         </div>
         {remove}
       </div>
@@ -462,9 +458,68 @@ function RuleRow({ rule, label, problems, judged, onChange, onRemove }: { rule: 
           {judged === undefined ? 'Known only of people who accept individual tracking and received a message that could tell.' : `This rule can judge ${pluralize(judged, 'contact')}. It is false for everyone else.`}
         </p>
       ) : null}
+      {rule.field === 'event' ? <Unreported name={rule.key.trim()} /> : null}
       {words.map((message) => (
         <Problem key={message}>{message}</Problem>
       ))}
+    </div>
+  );
+}
+
+function useEventNames() {
+  const { database } = usePeople();
+  return useQuery({ queryKey: peopleKey(database.id, 'event-names'), queryFn: () => sendingsApi.eventNames(database.id) });
+}
+/** EM-631: the names reported so far are offered, and another may be written. */
+function EventName({ rule, onChange }: { rule: RuleForm; onChange: (name: string) => void }) {
+  const names = useEventNames();
+  const id = useId();
+  return (
+    <div className="min-w-32 flex-1 sm:max-w-56">
+      <Input list={id} className="font-mono text-[13px]" aria-label="Event" placeholder="order_paid" spellCheck={false} autoComplete="off" maxLength={64} value={rule.key} onChange={(event) => onChange(event.target.value)} />
+      <datalist id={id}>
+        {(names.data ?? []).map(({ name }) => (
+          <option key={name} value={name} />
+        ))}
+      </datalist>
+    </div>
+  );
+}
+function Unreported({ name }: { name: string }) {
+  const names = useEventNames();
+  if (!names.data || !CUSTOM_EVENT_NAME_PATTERN.test(name) || names.data.some((one) => one.name === name)) return null;
+  return <p className="text-[13px]">No event of this name was ever reported. Check the spelling, or have your backend report it.</p>;
+}
+
+/** EM-064: marketing messages of any list, of one, or one issue or campaign. */
+function OfWhich({ rule, listOptions, onChange }: { rule: RuleForm; listOptions: ReactNode; onChange: (patch: Pick<RuleForm, 'list' | 'sending'>) => void }) {
+  const [opened, setOpened] = useState(rule.sending !== '');
+  const sendings = useSendingNames(opened);
+  const known = sendings.data?.sendings;
+  const LIST = 'lst_';
+  return (
+    <div className="min-w-32 flex-1 sm:max-w-56">
+      <select
+        className="select-native w-full"
+        aria-label="Of which messages"
+        value={rule.sending || rule.list}
+        // Read when somebody is about to choose: most rules are of no single one.
+        onFocus={() => setOpened(true)}
+        onChange={({ target: { value } }) => onChange(value === '' || value.startsWith(LIST) ? { list: value, sending: '' } : { list: '', sending: value })}
+      >
+        <option value="">on any list</option>
+        <optgroup label="Of one list">{listOptions}</optgroup>
+        {rule.sending && !known?.some(({ id }) => id === rule.sending) ? <option value={rule.sending}>{known ? 'An earlier issue or campaign' : 'Loading'}</option> : null}
+        {known && known.length > 0 ? (
+          <optgroup label="One issue or campaign, the newest">
+            {known.map(({ id, name }) => (
+              <option key={id} value={id}>
+                {name}
+              </option>
+            ))}
+          </optgroup>
+        ) : null}
+      </select>
     </div>
   );
 }
@@ -482,7 +537,7 @@ function RuleValue({ rule, onChange }: { rule: RuleForm; onChange: (patch: Parti
       </>
     );
     // What was opened or clicked goes with the messages; who received what is kept (EM-064).
-    if (isTracked(operator)) return <span className="flex h-9 items-center gap-2 text-sm">in the last {days}</span>;
+    if (isTimed(operator)) return <span className="flex h-9 items-center gap-2 text-sm">in the last {days}</span>;
     return (
       <span className="flex h-9 items-center gap-2 text-sm">
         <select className="select-native" aria-label="When" value={rule.days === '' ? 'ever' : 'days'} onChange={(event) => onChange({ days: event.target.value === 'ever' ? '' : '30' })}>
@@ -490,6 +545,17 @@ function RuleValue({ rule, onChange }: { rule: RuleForm; onChange: (patch: Parti
           <option value="days">in the last</option>
         </select>
         {rule.days === '' ? null : days}
+      </span>
+    );
+  }
+  if (rule.field === 'event') {
+    return (
+      <span className="flex min-h-9 flex-wrap items-center gap-2 text-sm">
+        at least
+        <Input className="numeric w-20" type="number" min={1} max={SEGMENT_LIMITS.times} aria-label="At least so many times" value={rule.text} onChange={(event) => onChange({ text: event.target.value })} />
+        {rule.text.trim() === '1' ? 'time' : 'times'} in the last
+        <Input className="numeric w-20" type="number" min={1} max={SEGMENT_LIMITS.days} aria-label="Days" value={rule.days} onChange={(event) => onChange({ days: event.target.value })} />
+        days
       </span>
     );
   }

@@ -132,7 +132,7 @@ export type BulkAction =
 export type BulkTarget = { contactIds: string[] } | { filter: ContactFilter };
 export type BulkAnswer = {
   contacts: number;
-  /** With `sendConfirmations`: how many would receive a message now (EM-151). */
+  /** With `sendConfirmations` or `sendWelcome`: how many would receive a message now (EM-151). */
   recipients: number | null;
   started: boolean;
   changed: number;
@@ -172,6 +172,8 @@ export type ImportStart = {
   consent?: string;
   /** EM-024: ask each person instead of stating where they agreed, with the exact number of them. */
   sendConfirmations?: true;
+  /** Beside a consent: those it subscribes receive the welcome message of their lists, where it is on. */
+  sendWelcome?: true;
   confirmRecipientCount?: number;
   statuses?: Record<string, ImportStatus>;
   reason?: SuppressionReason;
@@ -200,7 +202,7 @@ export const emailApi = {
   contactMessages: (id: string, contactId: string, cursor?: string) =>
     request<{ messages: ContactMessage[]; nextCursor: string | null }>(at(id, '/messages/search'), { method: 'POST', body: { contactId, limit: 10, ...(cursor ? { cursor } : {}) } }),
   contactExportHref: (id: string, contactId: string) => at(id, `/contacts/${contactId}/export`),
-  bulk: (id: string, body: BulkTarget & { action: BulkAction; confirmContactCount?: number; sendConfirmations?: true; confirmRecipientCount?: number; cursor?: string }) => request<BulkAnswer>(at(id, '/contacts/bulk'), { method: 'POST', body }),
+  bulk: (id: string, body: BulkTarget & { action: BulkAction; confirmContactCount?: number; sendConfirmations?: true; sendWelcome?: true; confirmRecipientCount?: number; cursor?: string }) => request<BulkAnswer>(at(id, '/contacts/bulk'), { method: 'POST', body }),
 
   attributes: (id: string) => request<{ attributes: { key: string; types: string[] }[] }>(at(id, '/attributes')).then((answer) => answer.attributes),
   tags: (id: string) => request<{ tags: { tag: string; contacts: number }[] }>(at(id, '/tags?limit=200')).then((answer) => answer.tags),

@@ -16,7 +16,7 @@ import { Choice, ContactLink, errorText, Field, focusNext, peopleKey, tagsDraft,
 import { useSettled } from './preview';
 import { SegmentRules } from './segment-editor';
 import { definitionOf, formOfDefinition, newGroup, type SegmentForm } from './segment-form';
-import { LeftOut, people, SendingLink, useImportNames } from './sending-parts';
+import { LeftOut, people, SendingLink, useImportNames, useSendingNames } from './sending-parts';
 
 /** Who an issue or a campaign is for (EM-601 to EM-603, EM-470): the readers of its newsletter, a list, or everyone for a service one, narrowed, and without some. */
 
@@ -166,45 +166,39 @@ const KINDS: Record<Kind, { choose: string; says: string }> = {
   lists: { choose: 'The subscribers of a list', says: 'Subscribers of' },
   segments: { choose: 'The people of a segment', says: 'People in the segment' },
   tags: { choose: 'Whoever has a tag', says: 'People tagged' },
-  sendings: { choose: 'Whoever received a campaign', says: 'Whoever received' },
+  sendings: { choose: 'Whoever received an issue or a campaign', says: 'Whoever received' },
   imports: { choose: 'Whoever came from an import', says: 'Whoever came from the import' },
   domains: { choose: 'The addresses of a domain', says: 'Addresses at' },
 };
 
 /** ponytail: the newest 200 to choose from, which the field says; a search if somebody needs an older one. */
 const MOST = 200;
-/** The campaigns that may be named, the newest first. */
-export function useCampaignNames(enabled = true) {
-  const { database } = usePeople();
-  return useQuery({ queryKey: peopleKey(database.id, 'campaign-names'), queryFn: () => sendingsApi.campaigns(database.id, { limit: MOST }).then(({ campaigns }) => campaigns), enabled });
-}
-
 function Exclusions({ exclude, onChange, onUnfinished, disabled }: { exclude: Audience['exclude']; onChange: (exclude: Audience['exclude']) => void; onUnfinished: Unfinished; disabled: boolean }) {
   const { database } = usePeople();
   const [kind, setKind] = useState<Kind | ''>('');
   const [chosen, setChosen] = useState('');
   const add = useRef<HTMLSelectElement>(null);
   const [lists, segments, tags] = [useLists(), useSegments(), useTags()];
-  const campaigns = useCampaignNames(kind === 'sendings' || exclude.sendings.length > 0);
+  const sendings = useSendingNames(kind === 'sendings' || exclude.sendings.length > 0);
   const imports = useQuery({ queryKey: peopleKey(database.id, 'imports', 'first'), queryFn: () => emailApi.imports(database.id, undefined, MOST), enabled: kind === 'imports' });
   const importName = useImportNames(exclude.imports);
   const nameOf = (of: Kind, value: string): string => {
     const named = (known: { id: string; name: string }[] | undefined, gone: string) => known?.find(({ id }) => id === value)?.name ?? (known ? gone : value);
     if (of === 'lists') return named(lists.data, 'a list since deleted');
     if (of === 'segments') return named(segments.data, 'a segment since deleted');
-    if (of === 'sendings') return named(campaigns.data, isIssue(value) ? 'an earlier issue' : 'an earlier campaign');
+    if (of === 'sendings') return named(sendings.data?.sendings, isIssue(value) ? 'an earlier issue' : 'an earlier campaign');
     return of === 'imports' ? importName(value) : value;
   };
   const options: { value: string; label: string }[] =
     kind === 'lists' ? (lists.data ?? []).map(({ id, name }) => ({ value: id, label: name }))
     : kind === 'segments' ? (segments.data ?? []).map(({ id, name }) => ({ value: id, label: name }))
-    : kind === 'sendings' ? (campaigns.data ?? []).filter(({ startedAt }) => startedAt !== null).map(({ id, name }) => ({ value: id, label: name }))
+    : kind === 'sendings' ? (sendings.data?.sendings ?? []).filter(({ startedAt }) => startedAt !== null).map(({ id, name }) => ({ value: id, label: name }))
     : kind === 'imports' ? (imports.data?.imports ?? []).filter((one) => one.kind === 'contacts').map(({ id, filename, records }) => ({ value: id, label: `${filename ?? id}, ${pluralize(records, 'line')}` }))
     : kind === 'tags' ? (tags.data ?? []).map(({ tag }) => ({ value: tag, label: tag }))
     : [];
   // Chosen on screen and not in the draft: it would be written to.
   useUnfinished(onUnfinished, 'exclude', kind ? `${KINDS[kind].choose}${chosen.trim() ? `: ${kind === 'domains' ? chosen.trim() : options.find((one) => one.value === chosen)?.label}` : ''}: not left out yet. Press “Leave them out”, or choose “Nobody else”.` : null);
-  const more = (kind === 'imports' && Boolean(imports.data?.nextCursor)) || (kind === 'sendings' && (campaigns.data?.length ?? 0) >= MOST);
+  const more = (kind === 'imports' && Boolean(imports.data?.nextCursor)) || (kind === 'sendings' && Boolean(sendings.data?.more));
   const value = kind === 'domains' ? domainToAscii(chosen.trim()) : chosen;
   const lines = (Object.keys(KINDS) as Kind[]).flatMap((of) => exclude[of].map((one) => ({ of, one })));
   const take = () => {
@@ -248,7 +242,7 @@ function Exclusions({ exclude, onChange, onUnfinished, disabled }: { exclude: Au
           </Field>
           {kind ? (
             <>
-              <Field label={kind === 'domains' ? 'Domain' : 'Which one'} hint={more ? `The newest ${MOST}.` : undefined} className="min-w-40 flex-1">
+              <Field label={kind === 'domains' ? 'Domain' : 'Which one'} hint={!more ? undefined : kind === 'sendings' ? 'The newest ones.' : `The newest ${MOST}.`} className="min-w-40 flex-1">
                 {(id, hint) =>
                   kind === 'domains' ? (
                     <Input id={id} autoFocus placeholder="example.com" spellCheck={false} autoComplete="off" value={chosen} onChange={(event) => setChosen(event.target.value)} onKeyDown={(event) => event.key === 'Enter' && (event.preventDefault(), take())} />

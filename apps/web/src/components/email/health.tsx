@@ -2,8 +2,9 @@ import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { ExternalLinkIcon } from 'lucide-react';
-import type { LedgerEffect, ReputationLevel } from '@inlet/shared/email';
+import type { HeldReason, LedgerEffect, ReputationLevel } from '@inlet/shared/email';
 import { deliveryApi, type Deliverability, type GuardMeasure, type Incident, type Reputation } from '@/lib/email-delivery';
+import { isIssue } from '@/lib/email-sendings';
 import { formatDateTime, formatRelative, pluralize } from '@/lib/format';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -12,13 +13,14 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { dayText, DeliveryLink, percentText, State, useDomains } from './delivery-parts';
 import { Failed, peopleKey, usePeople, usePlace } from './parts';
+import { HELD_WORDS, SendingLink } from './sending-parts';
 import { SetupSteps } from './setup-steps';
 
 /** EM-270 to EM-272: whether receivers welcome this mail, what lowered that, and what to do. */
 export function HealthPanel() {
   const { database } = usePeople();
   const health = useQuery({ queryKey: peopleKey(database.id, 'deliverability'), queryFn: () => deliveryApi.deliverability(database.id), refetchInterval: 60_000 });
-  if (health.error) return <Failed error={health.error} retry={health.refetch} />;
+  if (!health.data && health.error) return <Failed error={health.error} retry={health.refetch} />;
   if (!health.data) return <Skeleton className="h-64" />;
   const { overall, domains, days, minimumMessages, guard, ledger, incidents, notSeen } = health.data;
   const open = incidents.filter(({ closedAt }) => closedAt === null);
@@ -250,7 +252,7 @@ function Ledger({ ledger, days }: { ledger: Deliverability['ledger']; days: numb
           <TableBody>
             {ledger.map((line) => (
               <TableRow key={`${line.sendingKind} ${line.sendingId}`}>
-                <TableCell className="min-w-48 break-words font-medium">{line.sendingName ?? SENDINGS[line.sendingKind] ?? line.sendingKind}</TableCell>
+                <TableCell className="min-w-48 break-words font-medium">{line.sendingId && line.sendingName ? <SendingLink id={line.sendingId} className="underline-offset-4 hover:underline">{line.sendingName}</SendingLink> : (SENDINGS[line.sendingKind] ?? 'Other messages')}</TableCell>
                 <TableCell className="whitespace-nowrap">
                   <State tone={EFFECTS[line.effect].tone}>{EFFECTS[line.effect].words}</State>
                 </TableCell>
@@ -277,7 +279,7 @@ const n = (value: unknown) => Number(value ?? 0).toLocaleString();
 const text = (value: unknown) => (typeof value === 'string' ? value : '');
 
 /** What an incident says while it lasts. Piece by piece the same facts as the Slack message (EM-122), with the way to it. */
-function told({ kind, subject, figures }: Incident, { canEdit, isAdmin, domainId, toSettings, toSuppressions }: { canEdit: boolean; isAdmin: boolean; domainId: (connectionId: string, name: string) => string | undefined; toSettings: (panel: string) => ReactNode; toSuppressions: (reason: string) => ReactNode }): Told {
+function told({ kind, subject, figures }: Incident, { canEdit, isAdmin, domainId, toSettings, toHeld, toSuppressions }: { toHeld: ReactNode; canEdit: boolean; isAdmin: boolean; domainId: (connectionId: string, name: string) => string | undefined; toSettings: (panel: string) => ReactNode; toSuppressions: (reason: string) => ReactNode }): Told {
   const id = subject.split(' ')[0]!;
   // Nobody is sent to a page that is closed to them (7.2).
   const connection = canEdit ? (
@@ -291,6 +293,7 @@ function told({ kind, subject, figures }: Incident, { canEdit, isAdmin, domainId
       {domain ? 'Open the domain' : 'Open the domains'}
     </DeliveryLink>
   );
+  const sending = <SendingLink id={id}>Open the {isIssue(id) ? 'issue' : 'campaign'}</SendingLink>;
   switch (kind) {
     case 'connection':
       return { title: `${text(figures.connection)} does not send`, words: text(figures.message), meanwhile: figures.until ? `It goes on by itself on ${formatDateTime(text(figures.until))}, and its messages wait until then.` : 'What was accepted waits, and new requests are refused until it sends again.', way: connection };
@@ -323,7 +326,7 @@ function told({ kind, subject, figures }: Incident, { canEdit, isAdmin, domainId
     case 'key_ceiling':
       return { title: 'An API key is near its limit of the day', words: `It wrote to ${n(figures.reached)} of the ${n(figures.ceiling)} different people it may.`, meanwhile: 'Past that its messages are refused until midnight UTC.', way: toSettings('keys') };
     case 'automatic_held':
-      return { title: 'Automatic messages wait for somebody', words: 'API keys caused more of them than they may, or key sending was turned off before they left.', way: toSettings('keys') };
+      return { title: 'Automatic messages wait for somebody', words: 'API keys caused more of them than they may, or key sending was turned off before they left.', way: toHeld };
     case 'webhook':
       return { title: `The webhook ${text(figures.webhook)} is disabled`, words: 'It failed for three days.', meanwhile: 'Its events wait, for 30 days at most, until an Admin resumes it.', way: isAdmin ? toSettings('webhooks') : undefined };
     case 'sending_paused':
@@ -331,11 +334,12 @@ function told({ kind, subject, figures }: Incident, { canEdit, isAdmin, domainId
         title: `${text(figures.sending)} was paused by the guard`,
         words: `${n(figures.count)} of ${n(figures.of)} messages ${figures.measure === 'complaints' ? 'were reported as spam' : 'bounced for good'}, above the limit of ${String(figures.limitPercent)}%.`,
         meanwhile: 'Nothing more of it leaves until somebody resumes it.',
+        way: sending,
       };
     case 'sending_held':
-      return { title: `${text(figures.sending)} waits for somebody`, words: figures.code === 'restored_from_backup' ? 'A backup brought it back, and it may have left since. Say whether it had.' : figures.code === 'audience_grew' ? `${n(figures.recipients)} people would receive it, and ${n(figures.confirmed)} were confirmed.` : text(figures.message) || 'It sends nothing more by itself.' };
+      return { title: `${text(figures.sending)} waits for somebody`, words: figures.code === 'restored_from_backup' ? 'A backup brought it back, and it may have left since. Say whether it had.' : figures.code === 'audience_grew' ? `${n(figures.recipients)} people would receive it, and ${n(figures.confirmed)} were confirmed.` : text(figures.message) || (HELD_WORDS[text(figures.code) as HeldReason] ? `${HELD_WORDS[text(figures.code) as HeldReason]}.` : 'It sends nothing more by itself.'), way: sending };
     default:
-      return { title: kind, words: '' };
+      return { title: 'Something to look at', words: '' };
   }
 }
 
@@ -354,10 +358,15 @@ function IncidentList({ incidents }: { incidents: Incident[] }) {
       Open {panel === 'keys' ? 'Keys and agents' : 'Webhooks'}
     </Link>
   );
+  const toHeld = (
+    <Link className="font-medium underline underline-offset-4" to={to({ tab: 'settings', panel: 'keys' })}>
+      {canEdit ? 'Send them or drop them' : 'See what waits'}
+    </Link>
+  );
   return (
     <ul className="divide-y border-t text-sm">
       {incidents.map((incident) => {
-        const { title, words, meanwhile, way } = told(incident, { canEdit, isAdmin, domainId, toSettings, toSuppressions });
+        const { title, words, meanwhile, way } = told(incident, { canEdit, isAdmin, domainId, toSettings, toHeld, toSuppressions });
         const over = incident.closedAt !== null;
         return (
           <li key={incident.id} className="grid grid-cols-1 gap-x-6 gap-y-1 px-5 py-3.5 md:grid-cols-[minmax(0,1fr)_minmax(0,18rem)]">

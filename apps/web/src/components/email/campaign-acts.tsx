@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from 'react';
-import { ArchiveIcon, CopyIcon, EllipsisIcon, PauseIcon, PlayIcon, SquareIcon, TrashIcon } from 'lucide-react';
+import { ArchiveIcon, CopyIcon, EllipsisIcon, FileTextIcon, PauseIcon, PlayIcon, SquareIcon, TrashIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { isIssue, isLost, isOver, nounOf, receiving, sendingsApi, type Sending } from '@/lib/email-sendings';
 import { pluralize } from '@/lib/format';
@@ -10,6 +10,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { ActProblem, DeliveryLink, focusTitle, State } from './delivery-parts';
 import { focusNext, MenuWords, useAct, usePeople, usePlace, useRefresh, ViewHeader } from './parts';
 import { readWhen, ScheduleField, tomorrow } from './schedule-field';
+import { SaveAsTemplate } from './save-as-template';
 import { SendDialog, type SendAct } from './send-dialog';
 import { BothTimes, GuardReason, people, SendingLink, SendingState, useImportNames, useMaySend, useNewsletter, useSendingWritten } from './sending-parts';
 
@@ -49,7 +50,7 @@ export const notWrittenTo = (sending: Sending): number =>
   Math.max(0, receiving(sending) - sending.waves.reduce((sum, { figures }) => sum + figures.accepted + figures.failed + figures.unknown + figures.skippedFrequencyCap, 0));
 
 /** `children`: the acts of a draft. `before`: what comes first in every state that is still written. */
-export function CampaignActs({ sending, onAsk, before, children }: { sending: Sending; onAsk: (act: SendAct) => void; before?: ReactNode; children?: ReactNode }) {
+export function CampaignActs({ sending, onAsk, before, children, flush }: { sending: Sending; onAsk: (act: SendAct) => void; before?: ReactNode; children?: ReactNode; /** Of what is being written: saves it first, and answers whether that was done. */ flush?: () => Promise<boolean> }) {
   const { database, canEdit, isAdmin } = usePeople();
   const { go } = usePlace();
   const refresh = useRefresh();
@@ -61,6 +62,7 @@ export function CampaignActs({ sending, onAsk, before, children }: { sending: Se
   const keepsReport = issue !== null && issue.removedAt === null && isOver(sending) && !sending.nothingLeft;
   const [stopping, setStopping] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [templating, setTemplating] = useState(false);
   /** One press, and its answer on the page. */
   const now = useAct<Sending, { act: () => Promise<Sending>; said: string }>({
     mutationFn: ({ act }) => act(),
@@ -162,6 +164,10 @@ export function CampaignActs({ sending, onAsk, before, children }: { sending: Se
               <CopyIcon />
               <MenuWords label="Duplicate" />
             </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => void (flush ?? (async () => true))().then((kept) => kept && setTemplating(true))}>
+              <FileTextIcon />
+              <MenuWords label="Save as a template" />
+            </DropdownMenuItem>
             {over && !issue ? (
               <DropdownMenuItem onSelect={() => now.mutate({ act: () => sendingsApi.archive(database.id, id, sending.archivedAt === null), said: sending.archivedAt ? 'It is in the list again.' : 'Archived. Its report is kept.' })}>
                 <ArchiveIcon />
@@ -179,6 +185,15 @@ export function CampaignActs({ sending, onAsk, before, children }: { sending: Se
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
+      {templating ? (
+        <SaveAsTemplate
+          from={{ fromSendingId: id }}
+          name={name}
+          title={`Save this ${noun.one} as a template`}
+          explains={`Its words are copied as they are written now, in every language${sending.draft.test ? ': those of version A, without the test' : ''}. Who receives it, its plan and its goal are not. Later changes to either leave the other as it is.`}
+          onClose={() => setTemplating(false)}
+        />
+      ) : null}
       {!stopping ? <ActProblem error={now.error ?? duplicate.error} lost="No answer came. The page shows how it is now: look before you press again." /> : null}
       <ConfirmDialog
         open={stopping}
@@ -307,7 +322,7 @@ function Held({ sending }: { sending: Sending }) {
       ) : (
         <>
           {title('Its next wave is on hold')}
-          <p>What was released goes on leaving. The next wave waits until somebody lets the plan go on, or releases it.</p>
+          <p>This does not stop what was released. The next wave waits until somebody lets the plan go on, or releases it.</p>
         </>
       )}
     </div>

@@ -5,6 +5,7 @@ import { FileUpIcon, TriangleAlertIcon } from 'lucide-react';
 import { KEY_PATTERN, KNOWN_STATUSES, statusKey, type ImportStatus } from '@inlet/shared/email';
 import { ApiError } from '@/lib/api';
 import { emailApi, type AttributeColumnType, type EmailImport, type ImportColumn, type ImportDetail, type ImportKind, type SuppressionReason } from '@/lib/email';
+import { countNow, isLost } from '@/lib/email-sendings';
 import { formatBytes, formatDateTime, pluralize } from '@/lib/format';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { EmptyState } from '@/components/empty-state';
@@ -21,7 +22,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
-import { Choice, ConsentField, errorText, Failed, Field, Pager, peopleKey, Progress, reasonOptions, REASONS, tagsDraft, TagsField, tagsOf, useAct, useLists, usePages, usePeople, usePlace, useRefresh, ViewHeader } from './parts';
+import { Choice, ConsentField, errorText, Failed, Field, Pager, peopleKey, Progress, reasonOptions, REASONS, tagsDraft, TagsField, tagsOf, Toggle, useAct, useLists, usePages, usePeople, usePlace, useRefresh, useWelcomes, ViewHeader } from './parts';
 
 /** Imports (EM-017, EM-018, EM-056): a file or a paste, what each column is, what each status means, then its progress and its refusals. */
 
@@ -243,14 +244,17 @@ function Mapping({ run, preview, to }: { run: ImportDetail; preview: NonNullable
   const [consent, setConsent] = useState('');
   // EM-024: each person the file would subscribe is asked by a message, in place of saying where they agreed.
   const [ask, setAsk] = useState(false);
+  const [greet, setGreet] = useState(false);
   const [recipients, setRecipients] = useState<number | null>(null);
+  /** The number of before, when the one confirmed is no longer true. */
+  const [was, setWas] = useState<number | null>(null);
   const [trackingConsent, setTrackingConsent] = useState('');
   const [reason, setReason] = useState<SuppressionReason>('manual');
   const [tags, setTags] = useState(tagsDraft);
   const [said, setSaid] = useState<Record<string, ImportStatus | ''>>({});
   const [more, setMore] = useState<string[]>([]);
   const [word, setWord] = useState('');
-  const answers = JSON.stringify([header, columns, listId, consent, ask, trackingConsent, reason, tags, said, more]);
+  const answers = JSON.stringify([header, columns, listId, consent, ask, greet, trackingConsent, reason, tags, said, more, word]);
   const [proposed] = useState(answers);
 
   const chosen = columns.filter((one) => one !== null);
@@ -269,6 +273,9 @@ function Mapping({ run, preview, to }: { run: ImportDetail; preview: NonNullable
   const unread = preview.columns.filter((_, index) => columns[index] === null);
   const list = lists.data?.find((one) => one.id === listId);
   const subscribing = listId !== '' || has('list');
+  const welcomes = useWelcomes([listId, ...chosen.flatMap((one) => (one.to === 'list' && one.list ? [listIdOf(one.list, lists.data)] : []))].filter(Boolean));
+  // Never by default, and only where there is one to send.
+  const greeting = subscribing && !ask && greet && welcomes;
   const suspects = unread.filter((one) => MAY_SAY_WHO_LEFT.test(one.name));
 
   const count = run.records - (header ? 1 : 0);
@@ -283,6 +290,8 @@ function Mapping({ run, preview, to }: { run: ImportDetail; preview: NonNullable
           ? 'Say which list each of those columns is about.'
           : listId !== '' && chosen.some((one) => one.to === 'list' && one.list === listId)
             ? `A column says already who is on ${list?.name ?? 'this list'}. Choose “Nobody” below, or leave that column out.`
+            : status && word.trim() !== ''
+              ? 'A word is typed and not added. Press “Add the word”, or clear it.'
             : unexplained.length > 0
               ? 'Say what each status means.'
               : subscribing && !ask && consent.trim() === ''
@@ -299,14 +308,21 @@ function Mapping({ run, preview, to }: { run: ImportDetail; preview: NonNullable
         header,
         columns: chosen,
         ...(listId ? { list: listId } : {}),
-        ...(!subscribing ? {} : ask ? { sendConfirmations: true as const, ...(confirmed === null ? {} : { confirmRecipientCount: confirmed }) } : { consent: consent.trim() }),
+        ...(!subscribing ? {} : ask ? { sendConfirmations: true as const, ...(confirmed === null ? {} : { confirmRecipientCount: confirmed }) } : { consent: consent.trim(), ...(greeting ? { sendWelcome: true as const, ...(confirmed === null ? {} : { confirmRecipientCount: confirmed }) } : {}) }),
         ...(status ? { statuses: Object.fromEntries(words.filter(([, word]) => word.length <= 200).map(([key, word]) => [word, meaning(key) as ImportStatus])) } : {}),
         ...(contacts ? { tags: tagsOf(tags) } : { reason }),
         ...(has('tracking') ? { trackingConsent: trackingConsent.trim() } : {}),
       }),
     // Asked without a number, the start is refused with it, and nothing has begun: the question then names it (EM-151).
-    onError: (error) => {
-      if (error instanceof ApiError && error.code === 'recipient_count_mismatch') setRecipients(Number(error.details[0]?.message ?? 0));
+    onError: (error, confirmed) => {
+      const now = countNow(error);
+      if (now !== null) {
+        setWas(confirmed);
+        setRecipients(now);
+      } else if (isLost(error)) {
+        // It may have begun all the same: the page then follows it, and offers no second start.
+        void queryClient.invalidateQueries({ queryKey: peopleKey(database.id, 'import', run.id) });
+      }
     },
     onSuccess: async (started) => {
       setRecipients(null);
@@ -502,7 +518,7 @@ function Mapping({ run, preview, to }: { run: ImportDetail; preview: NonNullable
           <CardTitle>{contacts ? 'What they agreed to' : 'Why they are suppressed'}</CardTitle>
           <CardDescription>
             {contacts
-              ? `Whoever left a list, or is suppressed, is imported and stays as they are. No address changes${ask ? '.' : ', and no message is sent.'}`
+              ? `Whoever left a list, or is suppressed, is imported and stays as they are. No address changes${ask || greeting ? '.' : ', and no message is sent.'}`
               : status
                 ? 'The status column says it for each address.'
                 : 'For every address of the file, since no column says it.'}
@@ -523,11 +539,12 @@ function Mapping({ run, preview, to }: { run: ImportDetail; preview: NonNullable
               ) : null}
               {subscribing ? (
                 <RadioGroup aria-label="How they agree" value={ask ? 'ask' : 'agreed'} onValueChange={(value) => setAsk(value === 'ask')}>
-                  <Choice value="agreed" label="They agreed already" explains="They are subscribed at once, and no message is sent. Say where they agreed." />
+                  <Choice value="agreed" label="They agreed already" explains={`They are subscribed at once, and no message is sent${welcomes ? ' unless you ask for it below' : ''}. Say where they agreed.`} />
                   <Choice value="ask" label="Ask each of them to confirm" explains="They receive the confirmation message of the list, and are subscribed once they press Confirm. You see how many before anything is sent." />
                 </RadioGroup>
               ) : null}
               {subscribing && !ask ? <ConsentField value={consent} onChange={setConsent} /> : null}
+              {subscribing && !ask && welcomes ? <Toggle checked={greet} onChange={setGreet} label="Send them the welcome message" explains="Whoever this subscribes receives it once. Whoever has had it already, has left or is suppressed does not. You see how many before anything is sent." /> : null}
               {has('tracking') ? <ConsentField label="Where did they answer about tracking?" value={trackingConsent} onChange={setTrackingConsent} example="Account settings of our former tool" /> : null}
               <TagsField label="Tag them all (optional)" hint="So that you can find the people of this file again." draft={tags} onChange={setTags} />
             </>
@@ -548,7 +565,7 @@ function Mapping({ run, preview, to }: { run: ImportDetail; preview: NonNullable
       </Card>
 
       <div className="space-y-2">
-        <Problem>{start.error && recipients === null ? errorText(start.error) : null}</Problem>
+        <Problem>{start.error && recipients === null ? errorText(start.error, LOST) : null}</Problem>
         <div className="flex flex-wrap items-center gap-3">
           <Button type="submit" disabled={blocker !== null || start.isPending}>
             {start.isPending ? 'Starting' : `Import ${pluralize(count, noun, contacts ? 'lines' : 'addresses')}`}
@@ -562,24 +579,37 @@ function Mapping({ run, preview, to }: { run: ImportDetail; preview: NonNullable
       </div>
       <ConfirmDialog
         open={recipients !== null}
-        onOpenChange={(open) => !open && !start.isPending && (setRecipients(null), start.reset())}
-        title={recipients === 0 ? 'Nobody would be asked' : `Send a message to ${pluralize(recipients ?? 0, 'person', 'people')}?`}
-        confirmLabel={recipients === 0 ? 'Import without asking anybody' : `Import, and ask ${pluralize(recipients ?? 0, 'person', 'people')}`}
+        onOpenChange={(open) => !open && !start.isPending && (setRecipients(null), setWas(null), start.reset())}
+        harmless
+        title={recipients === 0 ? `Nobody would be ${ask ? 'asked' : 'welcomed'}` : `Send a message to ${pluralize(recipients ?? 0, 'person', 'people')}?`}
+        confirmLabel={recipients === 0 ? `Import without ${ask ? 'asking' : 'welcoming'} anybody` : `Import, and ${ask ? 'ask' : 'welcome'} ${pluralize(recipients ?? 0, 'person', 'people')}`}
         pendingLabel="Starting"
         pending={start.isPending}
         onConfirm={() => start.mutate(recipients)}
         description={
           recipients === 0 ? (
-            <p>Everybody in the file is subscribed already, has left, is suppressed or was asked a moment ago. The rest of the file is imported all the same.</p>
+            <p>Everybody in the file is subscribed already, has left, is suppressed or was {ask ? 'asked a moment ago' : 'welcomed before'}. The rest of the file is imported all the same.</p>
+          ) : !ask ? (
+            <p>Each is subscribed, and receives the welcome message once. The others of this file are subscribed already, have left, are suppressed or were welcomed before. A message cannot be taken back once it has left.</p>
           ) : (
             <p>Each receives the confirmation message of the list, and is subscribed once they press Confirm. The others of this file are subscribed already, have left, are suppressed or were asked a moment ago. A message cannot be taken back once it has left.</p>
           )
         }
-      />
+      >
+        {was !== null && recipients !== null && !start.isPending ? (
+          <Problem>
+            It is for {pluralize(recipients, 'person', 'people')} now, not {was.toLocaleString()}. Nothing was imported or sent. Press again if that is right.
+          </Problem>
+        ) : (
+          <Problem>{start.error && countNow(start.error) === null ? errorText(start.error, LOST) : null}</Problem>
+        )}
+      </ConfirmDialog>
       <AskBeforeLeaving when={answers !== proposed && !start.isPending} title="Leave the import?" lost="What you said of its columns is lost. The file waits under Past imports for seven days, and nothing is imported until you start it." leave="Leave" stay="Stay here" />
     </form>
   );
 }
+
+const LOST = 'No answer came. If the import began, this page shows it. If not, check your connection and press again.';
 
 /** "Plan type" as a name an attribute can have. */
 const attributeName = (name: string) => name.normalize('NFKD').replace(/\p{M}/gu, '').replace(/[^A-Za-z0-9]+/g, '_').replace(/^[^A-Za-z]+|_+$/g, '').toLowerCase().slice(0, 64);
@@ -695,8 +725,7 @@ function Problems({ importId }: { importId: string }) {
   const { database } = usePeople();
   const pages = usePages(`problems:${importId}`, '');
   const problems = useQuery({ queryKey: peopleKey(database.id, 'import-problems', importId, pages.cursor), queryFn: () => emailApi.importProblems(database.id, importId, pages.cursor) });
-  if (problems.error) return <Failed error={problems.error} retry={problems.refetch} />;
-  if (!problems.data) return <Skeleton className="h-24" />;
+  if (!problems.data) return problems.error ? <Failed error={problems.error} retry={problems.refetch} /> : <Skeleton className="h-24" />;
   if (problems.data.problems.length === 0) return null;
   return (
     <Card>

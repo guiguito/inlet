@@ -800,7 +800,7 @@ test('every state of an issue offers its acts and no other, and words of a campa
     await expect(page.getByTestId('sending-state')).toContainText(state, { timeout: 20_000 });
     await expect.poll(() => acts(page), { message: state }).toEqual(offered);
     // But for the parameter of links and those that may be left out, which are campaigns.
-    const said = (await page.locator('[data-testid=control-room], [data-testid=campaign-page]').innerText()).split('\n').filter((line) => /campaign/i.test(line) && !/utm_campaign|Whoever received a campaign/.test(line));
+    const said = (await page.locator('[data-testid=control-room], [data-testid=campaign-page]').innerText()).split('\n').filter((line) => /campaign/i.test(line) && !/utm_campaign|Whoever received an issue or a campaign/.test(line));
     expect(said, state).toEqual([]);
   };
   const draft = await s.write(n.id, { name: 'Draft' });

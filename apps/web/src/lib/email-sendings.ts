@@ -78,6 +78,7 @@ export type GoalResults = {
   refreshedAt: string | null;
   note: string | null;
 };
+export type Wait = { for: 'quiet_hours' | 'warmup' | 'quota'; connection: string | null; domain: string | null; people: number; until: string | null; expectedEnd: string | null };
 export type Sending = SendingSummary & {
   draft: SendingDraft;
   updateAvailable: boolean;
@@ -89,9 +90,9 @@ export type Sending = SendingSummary & {
   guard: { bounces: Judged; complaints: Judged } | null;
   /** What a follow-up may leave out, of one that the guard paused. */
   guardCause: { imports: string[]; domains: string[] } | null;
+  /** EM-227, EM-266, EM-621: what its released messages wait for. Empty while they leave. */
+  waits: Wait[];
   /** Where what was written beside the version that left is now. */
-  /** EM-227: what its released messages wait for. Null while they leave. */
-  waits: { for: 'quota'; connection: string; people: number; until: string | null; expectedEnd: string } | null;
   changes: { id: string; name: string } | null;
   goal: GoalResults | null;
   test: TestResults | null;
@@ -163,7 +164,6 @@ export const sendingsApi = {
   stop: (id: string, sendingId: string) => send<Sending>(id, 'POST', `/sendings/${sendingId}/stop`),
 
   eventNames: (id: string) => request<{ events: EventName[] }>(at(id, '/event-names')).then((answer) => answer.events),
-  analyticsLink: (id: string) => request<{ linked: { analyticsDatabaseId: string; name: string | null } | null }>(at(id, '/analytics-link')).then((answer) => answer.linked),
   /** EM-202: the messages of the test connection are a side of their own. A campaign leaves by one or the other: the one that has its messages. */
   report: async (id: string, sendingId: string): Promise<SendingReport> => {
     const real = await request<SendingReport>(at(id, `/reports/${nounOf(sendingId).one}/${sendingId}`));

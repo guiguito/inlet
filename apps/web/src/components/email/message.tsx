@@ -21,6 +21,7 @@ import { MessageStateWords } from './message-log';
 import { calledLanguage, EVENT_WORDS, inWords, KIND_WORDS, MESSAGE_STATES, useActorName, useTemplates, waitText } from './message-words';
 import { Failed, Field, peopleKey, useAct, useLists, usePeople, usePlace, useRefresh, ViewHeader } from './parts';
 import { Heads, MessageView } from './preview';
+import { SaveAsTemplate } from './save-as-template';
 
 /** One message (EM-091 to EM-094): where it stands, what happened to it, and what it said, for whoever presses to read it. */
 
@@ -148,56 +149,16 @@ export function MessagePage({ messageId }: { messageId: string }) {
         <ActProblem error={cancel.error} />
       </ConfirmDialog>
       {asking === 'resend' ? <Resend message={data} onClose={() => setAsking(null)} /> : null}
-      {asking === 'template' ? <SaveAsTemplate messageId={data.id} onClose={() => setAsking(null)} /> : null}
+      {asking === 'template' ? (
+        <SaveAsTemplate
+          from={{ fromMessageId: data.id }}
+          title="Save this message as a template"
+          explains="What your code wrote is copied, in each language it gave. The values of this person are not: each becomes an expected value, without an example of theirs."
+          warns="A name or an order number that your code wrote in the text itself is copied with it, and stays in the template once this message is deleted. Look for one before you publish."
+          onClose={() => setAsking(null)}
+        />
+      ) : null}
     </div>
-  );
-}
-
-/** EM-422, of a message whose content came with its request. */
-function SaveAsTemplate({ messageId, onClose }: { messageId: string; onClose: () => void }) {
-  const { database } = usePeople();
-  const { go } = usePlace();
-  const refresh = useRefresh();
-  const [name, setName] = useState('');
-  const save = useAct({
-    mutationFn: () => messagesApi.createTemplate(database.id, { name: name.trim(), fromMessageId: messageId }),
-    onSuccess: ({ id }) => {
-      onClose();
-      go({ panel: 'templates', open: id });
-      void refresh();
-      toast.success('Template created. Nothing is sent before you publish it.');
-    },
-  });
-  return (
-    <Dialog open onOpenChange={(open) => !open && !save.isPending && onClose()}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>Save this message as a template</DialogTitle>
-          <DialogDescription>What your code wrote is copied, in each language it gave. The values of this person are not: each becomes an expected value, without an example of theirs.</DialogDescription>
-        </DialogHeader>
-        <form
-          className="space-y-4"
-          onSubmit={(event) => {
-            event.preventDefault();
-            save.mutate();
-          }}
-        >
-          <Note>A name or an order number that your code wrote in the text itself is copied with it, and stays in the template once this message is deleted. Look for one before you publish.</Note>
-          <Field label="Name" hint="For your team. Its key is made from it, and you can change both.">
-            {(id, hint) => <Input id={id} required autoFocus maxLength={200} aria-describedby={hint} value={name} onChange={(event) => setName(event.target.value)} />}
-          </Field>
-          <ActProblem error={save.error} />
-          <DialogFooter>
-            <Button type="button" variant="outline" disabled={save.isPending} onClick={onClose}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={save.isPending || name.trim() === ''}>
-              {save.isPending ? 'Creating' : 'Create the template'}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
   );
 }
 

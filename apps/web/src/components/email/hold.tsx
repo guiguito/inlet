@@ -5,11 +5,13 @@ import { toast } from 'sonner';
 import type { Role } from '@inlet/shared';
 import type { EmailDatabase } from '@/lib/api';
 import { deliveryApi, STREAMS, type Hold } from '@/lib/email-delivery';
+import { isIssue } from '@/lib/email-sendings';
 import { formatDateTime, pluralize } from '@/lib/format';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { Button } from '@/components/ui/button';
 import { ActProblem, State, STREAM_WORDS } from './delivery-parts';
 import { Failed, peopleKey, useAct } from './parts';
+import { BothTimes, people, sendingsText } from './sending-parts';
 
 /** Hub section 11: restored from a backup, it sends nothing until an Admin has read this and released it. Over every group. */
 export default function HoldBanner({ database, role }: { database: EmailDatabase; role: Role | undefined }) {
@@ -54,7 +56,7 @@ export default function HoldBanner({ database, role }: { database: EmailDatabase
           <p className="text-[13px]">Only an Admin can release it.</p>
         )}
       </div>
-      {hold.error ? <Failed error={hold.error} retry={hold.refetch} /> : null}
+      {!now && hold.error ? <Failed error={hold.error} retry={hold.refetch} /> : null}
       {now ? <Facts hold={now} databaseId={database.id} canEdit={role === 'admin' || role === 'creator'} /> : null}
       <ConfirmDialog
         open={asking}
@@ -67,6 +69,9 @@ export default function HoldBanner({ database, role }: { database: EmailDatabase
         onConfirm={() => release.mutate()}
         description={
           <>
+            {now?.waiting && now.waiting.sendings > 0 ? (
+              <p className="text-foreground">{sendingsText(now.waiting.sendings)} {now.waiting.sendings === 1 ? 'is' : 'are'} not sent by this. Afterwards, somebody says on the page of each whether it had left.</p>
+            ) : null}
             {now?.waiting ? (
               <ul className="list-disc space-y-1 pl-5">
                 <li>{staged(now) === 0 ? 'No message waited in the backup.' : `${pluralize(staged(now), 'message')} that waited in the backup will be marked as unknown. None leaves by itself. A person can send a transactional one again.`}</li>
@@ -94,7 +99,7 @@ export default function HoldBanner({ database, role }: { database: EmailDatabase
 const staged = ({ waiting }: Hold) => (waiting ? STREAMS.reduce((sum, stream) => sum + waiting.stagedBefore[stream], waiting.inDoubt) : 0);
 
 function Facts({ hold, databaseId, canEdit }: { hold: Hold; databaseId: string; canEdit: boolean }) {
-  const { waiting, lastActivityAt, optOutsLostSince, suppressionLists } = hold;
+  const { waiting, lastActivityAt, optOutsLostSince, suppressionLists, sendings } = hold;
   const kinds = waiting ? STREAMS.filter((stream) => waiting.stagedBefore[stream] > 0).map((stream) => `${waiting.stagedBefore[stream].toLocaleString()} ${STREAM_WORDS[stream].name.toLowerCase()}`).concat(waiting.inDoubt > 0 ? `${waiting.inDoubt.toLocaleString()} without an answer` : []) : [];
   const fact = (name: string, value: string, what: ReactNode) => (
     <div className="min-w-0 space-y-0.5">
@@ -106,7 +111,7 @@ function Facts({ hold, databaseId, canEdit }: { hold: Hold; databaseId: string; 
     </div>
   );
   const link = (label: string, search: string) => (
-    <Link className="font-medium underline underline-offset-4" to={`/email-databases/${databaseId}?${search}`}>
+    <Link className="break-words font-medium underline underline-offset-4" to={`/email-databases/${databaseId}?${search}`}>
       {label}
     </Link>
   );
@@ -129,6 +134,26 @@ function Facts({ hold, databaseId, canEdit }: { hold: Hold; databaseId: string; 
           waiting && waiting.webhooks > 0 ? 'The messages accepted since the restore. A webhook delivery that had left before is repeated under the same ID.' : 'The messages accepted since the restore.',
         )}
       </dl>
+      {sendings.length > 0 ? (
+        <section aria-labelledby="hold-sendings" className="space-y-2 border-t border-warning/40 pt-3" data-testid="hold-sendings">
+          <h3 id="hold-sendings" className="font-medium">
+            Had they left? {sendingsText(waiting?.sendings ?? sendings.length)} that the backup brought back
+          </h3>
+          <p className="max-w-[84ch]">They may have left after the backup was taken, and nothing here can tell. The release sends none of them. Once it is done, a person says on the page of each whether it had left: look at an inbox, or at what your mail provider sent, before you answer.</p>
+          <ul className="grid grid-cols-1 gap-x-6 gap-y-2 lg:grid-cols-2">
+            {sendings.map(({ id, name, scheduledAt, timezone, startedAt, people: count, hadLeft }) => (
+              <li key={id} className="min-w-0">
+                {link(name, `tab=messages&panel=${isIssue(id) ? 'newsletters' : 'campaigns'}&open=${id}`)}
+                <span className="numeric block text-[13px]">
+                  {startedAt ? `It had begun on ${formatDateTime(startedAt)}` : scheduledAt ? <>It was to leave on <BothTimes at={scheduledAt} timezone={timezone ?? 'UTC'} /></> : 'It waited'}
+                  {count === null ? '' : `, for ${people(count)}`}.{hadLeft === null ? '' : ` Somebody said that it had ${hadLeft ? '' : 'not '}left, and that work was cut short.`}
+                </span>
+              </li>
+            ))}
+          </ul>
+          {waiting && waiting.sendings > sendings.length ? <p>And {(waiting.sendings - sendings.length).toLocaleString()} more, among your issues and campaigns.</p> : null}
+        </section>
+      ) : null}
       {suppressionLists.length > 0 ? (
         <ul role="status" className="space-y-1">
           {read.length > 0 ? (

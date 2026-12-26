@@ -30,7 +30,7 @@ export function DomainPage({ domainId }: { domainId: string }) {
   });
   const connections = useConnections();
   const senders = useSenders();
-  if (domain.error)
+  if (!domain.data && domain.error)
     return (
       <div className="space-y-4">
         <ViewHeader back="Domains and senders" title="Domain" />

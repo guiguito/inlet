@@ -131,7 +131,10 @@ export type Deliverability = {
   notSeen: { provider: string; message: string; url: string }[];
 };
 type Percents = { bouncePercent: number; complaintPercent: number };
-export type Limits = { guard: Percents & { defaults: Percents; maximums: Percents; minimums: { bounces: number; complaints: number }; windowDays: number }; frequencyCap: { messages: number; days: number } | null };
+export type FrequencyCap = { messages: number; days: number };
+/** On the clocks of whoever it is for: "22:00". */
+export type QuietHours = { from: string; to: string };
+export type Limits = { guard: Percents & { defaults: Percents; maximums: Percents; minimums: { bounces: number; complaints: number }; windowDays: number }; frequencyCap: FrequencyCap | null; quietHours: QuietHours | null; proposed: { frequencyCap: FrequencyCap; quietHours: QuietHours } };
 
 export type Warmup = {
   id: string;
@@ -193,7 +196,7 @@ export type FollowedMessage = {
   events: { type: string; occurredAt: string; diagnostic: string | null }[];
 };
 
-export type ActivityEntry = { id: number; kind: string; actor: { kind: 'user' | 'key'; id: string; name: string | null } | null; subjectId: string | null; details: Record<string, unknown>; createdAt: string };
+export type ActivityEntry = { id: number; kind: string; actor: { kind: 'user' | 'key'; id: string; name: string | null } | null; subjectId: string | null; sendingName: string | null; details: Record<string, unknown>; createdAt: string };
 
 export type Hold = {
   held: boolean;
@@ -201,11 +204,27 @@ export type Hold = {
   since: string | null;
   lastActivityAt: string | null;
   optOutsLostSince: string | null;
-  waiting: { stagedBefore: Record<Stream, number>; inDoubt: number; acceptedSince: number; webhooks: number } | null;
+  waiting: { stagedBefore: Record<Stream, number>; inDoubt: number; acceptedSince: number; webhooks: number; sendings: number } | null;
   suppressionLists: { connectionId: string; name: string; state: 'reading' | 'read' | 'failed'; readAt: string | null; problem: string | null }[];
+  /** The first of `waiting.sendings`: somebody says of each whether it had left, after the release. */
+  sendings: { id: string; kind: 'issue' | 'campaign'; name: string; scheduledAt: string | null; timezone: string | null; startedAt: string | null; people: number | null; hadLeft: boolean | null }[];
   canRelease: boolean;
   notice: string | null;
 };
+
+export type NamedSending = { id: string; kind: 'issue' | 'campaign'; name: string };
+/** EM-153: what a key made wait for a person. `recipients`: of `people`, those who would receive one now. */
+export type Held = {
+  messages: { id: string; kind: string; contactId: string | null; to: string | null; listId: string | null; listName: string | null; createdAt: string; heldAt: string }[];
+  people: number;
+  recipients: number;
+  sendings: NamedSending[];
+  wouldHold: { sendings: NamedSending[]; messages: number } | null;
+  nextCursor: string | null;
+};
+type HeldChoice = ({ messageIds: string[] } | { all: true }) & { confirmRecipientCount?: number };
+/** EM-106. */
+export type AnalyticsLink = { analyticsDatabaseId: string; name: string | null; since: string; waiting: { events: number; since: string | null }; refused: { code: string; events: number; lastAt: string }[]; openGoals: NamedSending[] };
 
 const at = (databaseId: string, path: string) => `/v1/email-databases/${databaseId}${path}`;
 const send = <T>(id: string, method: 'POST' | 'PATCH' | 'PUT' | 'DELETE', path: string, body?: unknown) => request<T>(at(id, path), { method, ...(body === undefined ? {} : { body }) });
@@ -245,7 +264,7 @@ export const deliveryApi = {
 
   deliverability: (id: string) => request<Deliverability>(at(id, '/deliverability')),
   limits: (id: string) => request<Limits>(at(id, '/limits')),
-  changeLimits: (id: string, guard: Partial<Percents>) => send<Limits>(id, 'PATCH', '/limits', { guard }),
+  changeLimits: (id: string, change: { guard?: Partial<Percents>; frequencyCap?: FrequencyCap | null; quietHours?: QuietHours | null }) => send<Limits>(id, 'PATCH', '/limits', change),
   warmups: (id: string) => request<{ warmups: Warmup[] }>(at(id, '/warmups')).then((answer) => answer.warmups),
   startWarmup: (id: string, body: WarmupInput) => send<Warmup>(id, 'POST', '/warmups', body),
   changeWarmup: (id: string, warmupId: string, body: { state?: Warmup['state']; day?: number; advisory?: boolean }) => send<Warmup>(id, 'PATCH', `/warmups/${warmupId}`, body),
@@ -262,6 +281,13 @@ export const deliveryApi = {
   redeliver: (id: string, webhookId: string, deliveryId: string) => send<WebhookDelivery>(id, 'POST', `/webhooks/${webhookId}/deliveries/${deliveryId}/redeliver`),
 
   activity: (id: string, page: { cursor?: string | undefined; limit: number }) => request<{ activity: ActivityEntry[]; nextCursor: string | null }>(at(id, `/activity?${new URLSearchParams({ limit: String(page.limit), ...(page.cursor ? { cursor: page.cursor } : {}) })}`)),
+
+  held: (id: string, ask: { cursor?: string | undefined; listId?: string; wouldHold?: boolean; limit?: number } = {}) =>
+    request<Held>(at(id, `/held?${new URLSearchParams(Object.entries(ask).flatMap(([key, value]) => (value === undefined ? [] : [[key, String(value)]])))}`)),
+  releaseHeld: (id: string, choice: HeldChoice) => send<{ released: number; skipped: number }>(id, 'POST', '/held/release', choice),
+  dropHeld: (id: string, choice: HeldChoice) => send<{ dropped: number }>(id, 'POST', '/held/drop', choice),
+  analyticsLink: (id: string) => request<{ linked: AnalyticsLink | null }>(at(id, '/analytics-link')).then((answer) => answer.linked),
+  linkAnalytics: (id: string, analyticsDatabaseId: string | null) => send<{ linked: AnalyticsLink | null }>(id, 'PUT', '/analytics-link', { analyticsDatabaseId }).then((answer) => answer.linked),
 
   hold: (id: string) => request<Hold>(at(id, '/hold')),
   release: (id: string, label: string) => send<Hold>(id, 'POST', '/hold/release', { label }),

@@ -1,11 +1,11 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { DownloadIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { firstTenth, planOf, type Plan } from '@inlet/shared/email';
 import { ApiError } from '@/lib/api';
-import { contentOfB, hasStarted, isOver, nounOf, receiving, releasedPeople, sendingsApi, type GoalResults, type Sending, type SendingReport, type TestResults } from '@/lib/email-sendings';
+import { contentOfB, hasStarted, isOver, nounOf, receiving, releasedPeople, sendingsApi, type GoalResults, type Sending, type SendingReport, type TestResults, type Wait } from '@/lib/email-sendings';
 import type { Newsletter } from '@/lib/email-newsletters';
 import { formatDateTime, languageName, pluralize } from '@/lib/format';
 import { EmptyState } from '@/components/empty-state';
@@ -17,7 +17,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { CampaignActs, CampaignHeader, notWrittenTo, Why } from './campaign-acts';
 import { CampaignEditor, GuardField } from './campaign-editor';
-import { ActProblem, Note, percentText } from './delivery-parts';
+import { ActProblem, DeliveryLink, Note, percentText } from './delivery-parts';
 import { calledLanguage } from './message-words';
 import { Failed, peopleKey, useAct, usePeople, usePlace, ViewHeader } from './parts';
 import { PlanField } from './plan-field';
@@ -26,7 +26,7 @@ import { Days, Detail, Links, Outcomes, RATES, Rows, Titled } from './report';
 import { COLUMNS, RateFigure, Strip } from './report-parts';
 import { WebPageCard } from './web-page';
 import { SendDialog, sumOf, type SendAct } from './send-dialog';
-import { Countdown, Difference, GuardFigures, LeftOut, people, SendingLink, SendingState, spanText, useMaySend, useNewsletter, usePreviewOf, useSending, useSendingWritten, WaveTable, WaveTrack } from './sending-parts';
+import { BothTimes, Countdown, Difference, GuardFigures, LeftOut, people, SendingLink, SendingState, spanText, useMaySend, useNewsletter, usePreviewOf, useSending, useSendingWritten, WaveTable, WaveTrack } from './sending-parts';
 
 /** One issue or campaign: written until it leaves, and then its control room (EM-670, EM-671). */
 
@@ -143,13 +143,41 @@ function Progress({ sending }: { sending: Sending }) {
 }
 
 const dateText = (at: string, time: Intl.DateTimeFormatOptions = {}) => new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'long', ...time }).format(new Date(at));
-/** EM-227: what was released waits for the quota, and until when. */
-function Waits({ waits: { connection, people: count, until, expectedEnd }, all }: { waits: NonNullable<Sending['waits']>; /** Everybody was released. */ all: boolean }) {
+const AT = { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' } as const;
+/** EM-227, EM-266, EM-621: what was released waits for the morning, for the next day of a warm-up or for the quota, and until when. */
+function Waits({ waits, all }: { waits: Wait[]; /** Everybody was released. */ all: boolean }) {
+  const { database } = usePeople();
+  const why = ({ for: what, connection, domain, people: count, until, expectedEnd }: Wait): ReactNode => {
+    const them = `${pluralize(count, 'message')} ${count === 1 ? 'waits' : 'wait'}`;
+    switch (what) {
+      case 'quiet_hours':
+        return (
+          <>
+            {them} for the end of the quiet hours of whoever {count === 1 ? 'it is' : 'they are'} for. {until === expectedEnd ? (count === 1 ? 'It leaves' : 'They leave') : 'The first leaves'} on <BothTimes at={until!} timezone={database.timezone} />
+            {until === expectedEnd ? '' : `, and the last on ${dateText(expectedEnd!, AT)}`}.
+          </>
+        );
+      case 'warmup':
+        return (
+          <>
+            {them} for the next day of the warm-up of {domain}, which begins on <BothTimes at={until!} timezone={database.timezone} />. <DeliveryLink panel="limits">See what each day lets through</DeliveryLink>
+          </>
+        );
+      case 'quota':
+        return `${them} for the daily quota of ${connection}, which renews ${until ? `on ${dateText(until, AT)}` : 'little by little'}. ${all ? 'It should finish' : count === 1 ? 'It should leave' : 'The last of them should leave'} around ${dateText(expectedEnd!)}.`;
+      default:
+        return `${them}.`;
+    }
+  };
   return (
-    <p className="numeric" data-testid="waits">
-      {all ? 'Everybody was released. ' : ''}
-      {pluralize(count, 'message')} {count === 1 ? 'waits' : 'wait'} for the daily quota of {connection}, which renews {until ? `on ${dateText(until, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}` : 'little by little'}. {all ? 'It should finish' : count === 1 ? 'It should leave' : 'The last of them should leave'} around {dateText(expectedEnd)}.
-    </p>
+    <div className="numeric space-y-1" data-testid="waits">
+      {waits.map((one, index) => (
+        <p key={one.for}>
+          {all && index === 0 ? 'Everybody was released. ' : ''}
+          {why(one)}
+        </p>
+      ))}
+    </div>
   );
 }
 
@@ -173,7 +201,7 @@ function NextWave({ sending }: { sending: Sending }) {
         'The others wait for the version you choose, below.'
       );
     }
-    if (!next || next.people === 0) return still || waits ? null : 'Everybody was released. The last messages are leaving.';
+    if (!next || next.people === 0) return still || waits.length > 0 ? null : 'Everybody was released. The last messages are leaving.';
     const wave = (
       <span className="numeric font-medium">
         Next, wave {next.number}: {people(next.people)}.
@@ -193,9 +221,9 @@ function NextWave({ sending }: { sending: Sending }) {
   const said = words();
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
-      {said || waits ? (
+      {said || waits.length > 0 ? (
         <div className="min-w-0 flex-1 basis-60 space-y-2">
-          {waits ? <Waits waits={waits} all={all} /> : null}
+          {waits.length > 0 ? <Waits waits={waits} all={all} /> : null}
           {said ? <p data-testid="next-wave">{said}</p> : null}
         </div>
       ) : null}

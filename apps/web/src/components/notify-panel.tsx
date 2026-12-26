@@ -446,7 +446,7 @@ const EMAIL_KINDS: Record<EmailNotificationKind, { label: string; note: string }
   },
   email_automatic_held: {
     label: 'Automatic messages wait for somebody',
-    note: 'An API key caused more of them than it may in an hour or a day. You send them or drop them.',
+    note: 'API keys caused more of them than they may in an hour or a day, or key sending was turned off before they left. You send them or drop them under Keys and agents.',
   },
 };
 

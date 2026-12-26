@@ -8,7 +8,7 @@ import { AskBeforeLeaving } from '@/components/unsaved';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { RadioGroup } from '@/components/ui/radio-group';
-import { Choice, ConsentField, ContactLink, errorText, Failed, Field, peopleKey, Progress, tagsDraft, TagsField, tagsOf, useLists, usePeople, useRefresh } from './parts';
+import { Choice, ConsentField, ContactLink, errorText, Failed, Field, peopleKey, Progress, tagsDraft, TagsField, tagsOf, Toggle, useLists, usePeople, useRefresh, useWelcomes } from './parts';
 
 export type BulkKind = BulkAction['do'];
 
@@ -65,6 +65,7 @@ export function BulkDialog({ kind, target: chosen, onDone, onClose }: { kind: Bu
   const [consent, setConsent] = useState('');
   // EM-024: they agreed already and that is stated, or each of them is asked by a message.
   const [ask, setAsk] = useState(false);
+  const [greet, setGreet] = useState(false);
   const [answer, setAnswer] = useState<BulkAnswer | null>(null);
   const [refusals, setRefusals] = useState<BulkAnswer['refusals']>([]);
   const [running, setRunning] = useState(false);
@@ -86,10 +87,14 @@ export function BulkDialog({ kind, target: chosen, onDone, onClose }: { kind: Bu
         ? { do: kind }
         : list === '' ? null : kind === 'subscribe' ? (ask ? { do: kind, list } : { do: kind, list, consent: consent.trim() || '…' }) : { do: kind, list };
   const ready = action !== null && (kind !== 'subscribe' || ask || consent.trim() !== '');
-  const asking = ask ? { sendConfirmations: true as const } : {};
+  const welcomes = useWelcomes(list ? [list] : []);
+  // Never by default, and only where there is one to send.
+  const greeting = kind === 'subscribe' && !ask && greet && welcomes;
+  const writes = ask || greeting;
+  const asking = ask ? { sendConfirmations: true as const } : greeting ? { sendWelcome: true as const } : {};
   // Asked once the action can be read, and again when the number is refused. The number does not depend on the tags or the words.
   const count = useQuery({
-    queryKey: peopleKey(database.id, 'bulk-count', target, kind, list, ask),
+    queryKey: peopleKey(database.id, 'bulk-count', target, kind, list, ask, greeting),
     queryFn: () => emailApi.bulk(database.id, { ...target, action: action!, ...asking }),
     enabled: action !== null && answer === null,
     staleTime: 0,
@@ -108,7 +113,7 @@ export function BulkDialog({ kind, target: chosen, onDone, onClose }: { kind: Bu
     let last = from;
     try {
       do {
-        last = await emailApi.bulk(database.id, { ...target, action: action!, confirmContactCount: last?.contacts ?? contacts!, ...asking, ...(ask ? { confirmRecipientCount: last?.recipients ?? recipients } : {}), ...(last?.nextCursor ? { cursor: last.nextCursor } : {}) });
+        last = await emailApi.bulk(database.id, { ...target, action: action!, confirmContactCount: last?.contacts ?? contacts!, ...asking, ...(writes ? { confirmRecipientCount: last?.recipients ?? recipients } : {}), ...(last?.nextCursor ? { cursor: last.nextCursor } : {}) });
         setAnswer(last);
         onDone();
         const { refusals: more } = last;
@@ -171,14 +176,15 @@ export function BulkDialog({ kind, target: chosen, onDone, onClose }: { kind: Bu
               ) : null}
               {kind === 'subscribe' ? (
                 <RadioGroup aria-label="How they agree" value={ask ? 'ask' : 'agreed'} onValueChange={(value) => setAsk(value === 'ask')}>
-                  <Choice value="agreed" label="They agreed already" explains="They are subscribed at once, and no message is sent. Say where they agreed." />
+                  <Choice value="agreed" label="They agreed already" explains={`They are subscribed at once, and no message is sent${welcomes ? ' unless you ask for it below' : ''}. Say where they agreed.`} />
                   <Choice value="ask" label="Ask each of them to confirm" explains="They receive the confirmation message of the list, and are subscribed once they press Confirm. Whoever was asked in the last hour is not asked again." />
                 </RadioGroup>
               ) : null}
               {kind === 'subscribe' && !ask ? <ConsentField value={consent} onChange={setConsent} /> : null}
-              {ask && count.data ? (
+              {kind === 'subscribe' && !ask && welcomes ? <Toggle checked={greet} onChange={setGreet} label="Send them the welcome message" explains="Whoever this subscribes receives it once. Whoever has had it already, has left or is suppressed does not." /> : null}
+              {writes && count.data ? (
                 <p className="numeric text-sm" role="status" data-testid="recipients">
-                  {recipients === 0 ? 'Nobody would receive a message: they are subscribed, have left, are suppressed or were asked a moment ago.' : <><strong>{pluralize(recipients, 'person', 'people')}</strong> would receive a message now, of {pluralize(count.data.contacts, 'contact')} chosen.</>}
+                  {recipients === 0 ? `Nobody would receive a message: they are subscribed, have left, are suppressed or ${ask ? 'were asked a moment ago' : 'were welcomed before'}.` : <><strong>{pluralize(recipients, 'person', 'people')}</strong> would receive a message now, of {pluralize(count.data.contacts, 'contact')} chosen.</>}
                 </p>
               ) : null}
             </fieldset>
@@ -219,7 +225,7 @@ export function BulkDialog({ kind, target: chosen, onDone, onClose }: { kind: Bu
                 Cancel
               </Button>
               <Button type="submit" form="bulk-form" variant={final ? 'destructive' : 'default'} disabled={!ready || !contacts || (ask && recipients === 0) || count.isFetching || running}>
-                {running ? words.doing : contacts === undefined ? words.label : ask ? `Send to ${pluralize(recipients, 'person', 'people')}` : words.does(pluralize(contacts, 'contact'))}
+                {running ? words.doing : contacts === undefined ? words.label : ask ? `Send to ${pluralize(recipients, 'person', 'people')}` : greeting && recipients > 0 ? `Subscribe them, and welcome ${pluralize(recipients, 'person', 'people')}` : words.does(pluralize(contacts, 'contact'))}
               </Button>
             </>
           ) : running ? (

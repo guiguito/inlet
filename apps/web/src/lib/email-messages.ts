@@ -1,4 +1,4 @@
-import type { Block, Brand, CheckStatus, Content, MessageKind, RateBasis, RateName } from '@inlet/shared/email';
+import type { Block, Brand, CheckStatus, Content, HeldReason, MessageKind, RateBasis, RateName, SendingState } from '@inlet/shared/email';
 import { request } from '@/lib/api';
 import type { Reputation, Stream } from '@/lib/email-delivery';
 
@@ -132,7 +132,10 @@ export type Overview = {
   reputation: Reputation;
   attention: { about: string; subjectId: string; name: string | null; message: string; since: string | null }[];
   onTestConnection: Stream[];
+  sendings: Record<'inProgress' | 'scheduled' | 'last', OverviewSending[]>;
 };
+/** `audience`: how many it is for. Without the test connection, as every figure of the Overview. */
+export type OverviewSending = { id: string; kind: 'issue' | 'campaign'; name: string; state: SendingState; heldReason: HeldReason | null; scheduledAt: string | null; startedAt: string | null; finishedAt: string | null; audience: number | null; accepted: number; delivered: number };
 
 export type ReportKind = 'transactional' | 'confirmation' | 'label' | 'campaign' | 'issue';
 export type ReportRow = { value: string; name: string | null; figures: Figures; rates: RateValues };
@@ -201,7 +204,7 @@ export const messagesApi = {
 
   templates: (id: string) => request<{ templates: TemplateSummary[]; starters: Starter[] }>(at(id, '/templates')),
   template: (id: string, templateId: string) => request<Template>(at(id, `/templates/${templateId}`)),
-  createTemplate: (id: string, body: TemplateChange & { purpose?: Purpose; starter?: string; fromMessageId?: string }) => send<Template>(id, 'POST', '/templates', body),
+  createTemplate: (id: string, body: TemplateChange & { purpose?: Purpose; starter?: string; fromMessageId?: string; fromSendingId?: string }) => send<Template>(id, 'POST', '/templates', body),
   saveTemplate: (id: string, templateId: string, body: TemplateChange & { revision: number }) => send<Template>(id, 'PATCH', `/templates/${templateId}`, body),
   deleteTemplate: (id: string, templateId: string, confirm?: string) => send<{ deleted: true }>(id, 'DELETE', `/templates/${templateId}${query({ confirm })}`),
   publishTemplate: (id: string, templateId: string, revision: number) => send<{ version: number; created: boolean; template: Template }>(id, 'POST', `/templates/${templateId}/publish`, { revision }),

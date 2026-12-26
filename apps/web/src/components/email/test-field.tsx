@@ -21,7 +21,7 @@ export function TestField({ test, onChange, content, count, heldOut, hasGoal, di
   const written = useRef<{ [What in SendingTest['what']]?: Extract<SendingTest, { what: What }>['b'] }>({});
   const last = useRef(test);
   const copied = () => Object.fromEntries(Object.entries(content).map(([language, edition]) => [language, copyOf(edition)]));
-  /** What a B of its own content began as: until somebody writes in it, it is A and follows it. */
+  /** What a B of its own content began as. While it is still that, nobody has written in it: turning the test on again copies A as it is then, in place of a stale copy. */
   const began = useRef<Content | null>(null);
   if (began.current === null && test?.what === 'content' && sameValue(test.b.content, content)) began.current = copied();
   if (test) {

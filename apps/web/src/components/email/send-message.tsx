@@ -243,7 +243,7 @@ export function Samples() {
       <ViewHeader back="Transactional" title="Code samples" meta={<span>Ready to run: the addresses and the IDs are those of this email database.</span>} />
       <Note tone="plain">
         <p>
-          Both need a <strong>secret key</strong> of the project, in <code className="font-mono text-[12.5px]">INLET_SECRET_KEY</code>:{' '}
+          Each needs a <strong>secret key</strong> of the project, in <code className="font-mono text-[12.5px]">INLET_SECRET_KEY</code>:{' '}
           <Link className={link} to={`/projects/${database.projectId}?tab=keys`}>
             create one here
           </Link>
@@ -257,7 +257,7 @@ export function Samples() {
             </>
           ) : (
             <>
-              <strong>Key sending is off, and everything on this page works.</strong> The key writes to one person at a time. What it cannot do is cause mail to many: ask a whole batch to confirm, or publish the message that asks. It is answered{' '}
+              <strong>Key sending is off, and everything on this page works.</strong> The key writes to one person at a time. What it cannot do is cause mail to many: send a campaign, ask a whole batch to confirm, or publish the message that asks. It is answered{' '}
               <code className="font-mono text-[12.5px]">key_sending_disabled</code> with the page where a person can do it.
             </>
           )}{' '}

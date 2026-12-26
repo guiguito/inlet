@@ -3,7 +3,7 @@ import { Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { ChevronsRightIcon, PauseIcon, PlayIcon, PlusIcon } from 'lucide-react';
 import { toast } from 'sonner';
-import { WARMUP, warmupVolumes } from '@inlet/shared/email';
+import { FREQUENCY_CAP, WARMUP, warmupVolumes } from '@inlet/shared/email';
 import { ApiError } from '@/lib/api';
 import { deliveryApi, type Limits, type Warmup } from '@/lib/email-delivery';
 import { formatDateTime, pluralize } from '@/lib/format';
@@ -17,15 +17,16 @@ import { Input } from '@/components/ui/input';
 import { RadioGroup } from '@/components/ui/radio-group';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ActProblem, dayText, DeliveryLink, Note, useDomains, useWritten } from './delivery-parts';
-import { Choice, Failed, Field, peopleKey, Progress, useAct, useEdits, usePeople, usePlace, ViewHeader } from './parts';
+import { Choice, editsOf, Failed, Field, peopleKey, Progress, Toggle, useAct, useDirty, useEdits, usePeople, usePlace, useUnsaved, ViewHeader, type Unsaved } from './parts';
 import { WarmupChart } from './warmup-chart';
 
-/** The guard (EM-260, EM-261) and warm-up plans (EM-265 to EM-268). The frequency cap and quiet hours come with Release 11. */
+/** Warm-up plans (EM-265 to EM-268), the frequency cap and quiet hours (EM-620 to EM-623), and the guard (EM-260, EM-261). */
 export function LimitsPanel() {
   const { database, canEdit } = usePeople();
   const { to } = usePlace();
   const limits = useQuery({ queryKey: peopleKey(database.id, 'limits'), queryFn: () => deliveryApi.limits(database.id) });
   const warmups = useQuery({ queryKey: peopleKey(database.id, 'warmups'), queryFn: () => deliveryApi.warmups(database.id), refetchInterval: 60_000 });
+  const [dirty, unsaved] = useUnsaved();
   const going = warmups.data?.filter(({ state }) => state !== 'ended') ?? [];
   const over = warmups.data?.filter(({ state }) => state === 'ended') ?? [];
   const start = canEdit ? (
@@ -48,10 +49,8 @@ export function LimitsPanel() {
           </div>
           {going.length + over.length > 0 ? start : null}
         </div>
-        {warmups.error ? (
-          <Failed error={warmups.error} retry={warmups.refetch} />
-        ) : !warmups.data ? (
-          <Skeleton className="h-40" />
+        {!warmups.data ? (
+          warmups.error ? <Failed error={warmups.error} retry={warmups.refetch} /> : <Skeleton className="h-40" />
         ) : (
           <>
             {going.length === 0 ? <EmptyState title="No domain is warming up" description="Plan one before you write to many people from a domain that has never sent. A domain that has sent for months needs none." action={start ?? undefined} className="py-10" /> : null}
@@ -77,20 +76,139 @@ export function LimitsPanel() {
           </>
         )}
       </section>
-      {limits.error ? <Failed error={limits.error} retry={limits.refetch} /> : !limits.data ? <Skeleton className="h-40" /> : <Guard limits={limits.data} />}
+      {limits.data ? (
+        <div className="settings space-y-4">
+          <AskBeforeLeaving when={dirty} lost="The limits you changed are not saved." />
+          <CapAndNight limits={limits.data} unsaved={unsaved} />
+          <Guard limits={limits.data} unsaved={unsaved} />
+        </div>
+      ) : limits.error ? (
+        <Failed error={limits.error} retry={limits.refetch} />
+      ) : (
+        <Skeleton className="h-40" />
+      )}
     </div>
+  );
+}
+
+// --- How often, and when (EM-620 to EM-623) --------------------------------------------
+
+const between = (text: string, max: number) => /^\d+$/.test(text.trim()) && Number(text) >= 1 && Number(text) <= max;
+
+function CapAndNight({ limits: { frequencyCap: cap, quietHours: night, proposed }, unsaved }: { limits: Limits; unsaved: Unsaved }) {
+  const { database, isAdmin } = usePeople();
+  const written = useWritten();
+  const [capped, quiet] = [cap ?? proposed.frequencyCap, night ?? proposed.quietHours];
+  const stored = { cap: cap !== null, messages: String(capped.messages), days: String(capped.days), night: night !== null, from: quiet.from, to: quiet.to };
+  const { draft, edit, sending, reset } = useEdits(stored);
+  // What is typed under a switch that is off changes nothing.
+  const capDiffers = draft.cap !== stored.cap || (draft.cap && (draft.messages !== stored.messages || draft.days !== stored.days));
+  const nightDiffers = draft.night !== stored.night || (draft.night && (draft.from !== stored.from || draft.to !== stored.to));
+  const dirty = isAdmin && (capDiffers || nightDiffers);
+  useDirty(unsaved, 'cap', dirty);
+  const wrong = {
+    messages: draft.cap && !between(draft.messages, FREQUENCY_CAP.messagesMax) ? `A whole number, from 1 to ${FREQUENCY_CAP.messagesMax}.` : null,
+    days: draft.cap && !between(draft.days, FREQUENCY_CAP.daysMax) ? `A whole number, from 1 to ${FREQUENCY_CAP.daysMax}.` : null,
+    night: !draft.night ? null : !draft.from || !draft.to ? 'Give both times.' : draft.from === draft.to ? 'The same time twice is no night. Give two, or switch it off.' : null,
+  };
+  const ready = Object.values(wrong).every((one) => one === null);
+  const save = useAct({
+    mutationFn: () =>
+      deliveryApi.changeLimits(database.id, {
+        ...(capDiffers ? { frequencyCap: draft.cap ? { messages: Number(draft.messages), days: Number(draft.days) } : null } : {}),
+        ...(nightDiffers ? { quietHours: draft.night ? { from: draft.from, to: draft.to } : null } : {}),
+      }),
+    onMutate: sending,
+    onSuccess: async () => {
+      await written('limits');
+      reset();
+      toast.success('Limits saved.');
+    },
+  });
+  const problem = (why: string | null, otherwise?: string) => (why ? <span className="text-destructive">{why}</span> : otherwise);
+  return (
+    <Card data-testid="cap-and-night">
+      <CardHeader>
+        <CardTitle>How often, and when</CardTitle>
+        <CardDescription>For marketing messages, over the whole email database. Receipts, service messages, confirmations and tests are outside both.</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <form
+          className="space-y-5"
+          noValidate
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (dirty && ready) save.mutate();
+          }}
+        >
+          <div className="space-y-3">
+            <Toggle
+              checked={draft.cap}
+              disabled={!isAdmin}
+              onChange={(on) => edit({ cap: on })}
+              label="Limit how often one person is written to"
+              explains="Whoever has received that many is skipped by a campaign, and by the issues of the newsletters that follow this limit. The campaign says how many it will skip before you send, and you can write to them afterwards. Welcome messages are not counted and not skipped."
+            />
+            {draft.cap ? (
+              <div className="grid grid-cols-1 items-start gap-4 pl-12 sm:grid-cols-2">
+                <Field label="Marketing messages" hint={problem(wrong.messages, 'To one person, at most.')}>
+                  {(id, hint) => <Input id={id} className="numeric" inputMode="numeric" autoComplete="off" disabled={!isAdmin} aria-invalid={wrong.messages !== null} aria-describedby={hint} value={draft.messages} onChange={(event) => edit({ messages: event.target.value })} />}
+                </Field>
+                <Field label="In so many days" hint={problem(wrong.days, 'Counted back from each message.')}>
+                  {(id, hint) => <Input id={id} className="numeric" inputMode="numeric" autoComplete="off" disabled={!isAdmin} aria-invalid={wrong.days !== null} aria-describedby={hint} value={draft.days} onChange={(event) => edit({ days: event.target.value })} />}
+                </Field>
+              </div>
+            ) : null}
+          </div>
+          <div className="space-y-3">
+            <Toggle
+              checked={draft.night}
+              disabled={!isAdmin}
+              onChange={(on) => edit({ night: on })}
+              label="Let people sleep"
+              explains="A message that would arrive at night waits for the morning, and is never dropped. It is so for campaigns, for welcome messages, and for the issues of the newsletters that choose it."
+            />
+            {draft.night ? (
+              <div className="space-y-1.5 pl-12">
+                <div className="grid grid-cols-2 items-start gap-4 sm:max-w-xs">
+                  <Field label="From">{(id) => <Input id={id} type="time" disabled={!isAdmin} aria-invalid={wrong.night !== null} value={draft.from} onChange={(event) => edit({ from: event.target.value })} />}</Field>
+                  <Field label="Until">{(id) => <Input id={id} type="time" disabled={!isAdmin} aria-invalid={wrong.night !== null} value={draft.to} onChange={(event) => edit({ to: event.target.value })} />}</Field>
+                </div>
+                <p className="text-[13px] text-muted-foreground">{problem(wrong.night, `By the clock of each person. Whoever has no timezone has that of the email database, ${database.timezone.replaceAll('_', ' ')}.`)}</p>
+              </div>
+            ) : null}
+            {nightDiffers && stored.night ? <p className="text-[13px]">What waits for the morning already leaves when it was going to.</p> : null}
+          </div>
+          <ActProblem error={save.error} />
+          {isAdmin ? (
+            <div className="flex flex-wrap items-center gap-3">
+              <Button type="submit" disabled={save.isPending || !dirty || !ready}>
+                Save
+              </Button>
+              {dirty ? <span className="text-[13px] text-muted-foreground">{save.isPending ? 'Saving' : 'Not saved yet'}</span> : null}
+            </div>
+          ) : (
+            <p className="text-[13px] text-muted-foreground">Only an Admin changes these limits.</p>
+          )}
+        </form>
+      </CardContent>
+    </Card>
   );
 }
 
 // --- The guard -------------------------------------------------------------------
 
-function Guard({ limits: { guard } }: { limits: Limits }) {
+function Guard({ limits: { guard }, unsaved }: { limits: Limits; unsaved: Unsaved }) {
   const { database, isAdmin } = usePeople();
   const written = useWritten();
-  const { draft: typed, edit, reset } = useEdits({ bouncePercent: String(guard.bouncePercent), complaintPercent: String(guard.complaintPercent) });
+  const stored = { bouncePercent: String(guard.bouncePercent), complaintPercent: String(guard.complaintPercent) };
+  const { draft: typed, edit, sending, reset } = useEdits(stored);
+  const empty = Object.values(typed).some((value) => value.trim() === '');
+  useDirty(unsaved, 'guard', Object.keys(editsOf(typed, stored)).length > 0);
   const changed = Object.fromEntries((['bouncePercent', 'complaintPercent'] as const).filter((field) => typed[field].trim() !== '' && Number(typed[field]) !== guard[field]).map((field) => [field, Number(typed[field])]));
   const save = useAct({
-    mutationFn: () => deliveryApi.changeLimits(database.id, changed),
+    mutationFn: () => deliveryApi.changeLimits(database.id, { guard: changed }),
+    onMutate: sending,
     onSuccess: async () => {
       await written('limits');
       reset();
@@ -103,13 +221,11 @@ function Guard({ limits: { guard } }: { limits: Limits }) {
     </Field>
   );
   return (
-    <div className="settings">
-      <AskBeforeLeaving when={Object.keys(changed).length > 0} lost="The limits you typed are not saved." />
       <Card>
         <CardHeader>
           <CardTitle>The guard</CardTitle>
           <CardDescription>
-            Above these limits, mailbox providers begin to send your mail to spam. Inlet looks at your transactional messages over {guard.windowDays} days, tells your team when a limit is passed, and never stops a receipt.
+            Above these limits, mailbox providers begin to send your mail to spam. An issue or a campaign that passes one is paused, and waits for a person. Inlet looks at your transactional messages over {guard.windowDays} days too, tells your team when a limit is passed, and never stops a receipt.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -127,7 +243,7 @@ function Guard({ limits: { guard } }: { limits: Limits }) {
             </div>
             <ActProblem error={save.error} />
             {isAdmin ? (
-              <Button type="submit" disabled={save.isPending || Object.keys(changed).length === 0}>
+              <Button type="submit" disabled={save.isPending || empty || Object.keys(changed).length === 0}>
                 Save
               </Button>
             ) : (
@@ -136,7 +252,6 @@ function Guard({ limits: { guard } }: { limits: Limits }) {
           </form>
         </CardContent>
       </Card>
-    </div>
   );
 }
 

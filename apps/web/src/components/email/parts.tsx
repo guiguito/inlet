@@ -84,7 +84,25 @@ export function useAct<Answer, Given = void>(options: UseMutationOptions<Answer,
  */
 export function useEdits<T extends object>(stored: T) {
   const [edits, setEdits] = useState<Partial<T>>({});
-  return { draft: { ...stored, ...edits } as T, edit: (patch: Partial<T>) => setEdits((before) => ({ ...before, ...patch })), reset: () => setEdits({}) };
+  const sent = useRef<Partial<T>>({});
+  return {
+    draft: { ...stored, ...edits } as T,
+    edit: (patch: Partial<T>) => setEdits((before) => ({ ...before, ...patch })),
+    /** As a save leaves with what is on screen. */
+    sending: () => void (sent.current = edits),
+    /** Once it is kept: what was typed since stays, and is not saved. */
+    reset: () => setEdits((before) => Object.fromEntries(Object.entries(before).filter(([field, value]) => value !== sent.current[field as keyof T])) as Partial<T>),
+  };
+}
+
+/** Several forms stand on one page, and one question is enough for all of them. */
+export type Unsaved = (form: string, dirty: boolean) => void;
+export function useUnsaved(): [boolean, Unsaved] {
+  const [forms, setForms] = useState<Record<string, boolean>>({});
+  return [Object.values(forms).some(Boolean), (form, dirty) => setForms((before) => (before[form] === dirty ? before : { ...before, [form]: dirty }))];
+}
+export function useDirty(unsaved: Unsaved, form: string, dirty: boolean) {
+  useEffect(() => unsaved(form, dirty), [form, dirty]);
 }
 /** The fields of `draft` that are not as they are stored. */
 export const editsOf = <T extends object>(draft: T, stored: T) => Object.fromEntries(Object.entries(draft).filter(([field, value]) => value !== stored[field as keyof T])) as Partial<T>;
@@ -92,6 +110,12 @@ export const editsOf = <T extends object>(draft: T, stored: T) => Object.fromEnt
 export function useLists() {
   const { database } = usePeople();
   return useQuery({ queryKey: peopleKey(database.id, 'lists'), queryFn: () => emailApi.lists(database.id) });
+}
+/** EM-024, EM-465: whether joining one of these brings a welcome message, of the list itself or of one that it brings. */
+export function useWelcomes(ids: readonly string[]): boolean {
+  const lists = useLists().data ?? [];
+  const joined = new Set(ids.flatMap((id) => [id, ...(lists.find((list) => list.id === id)?.alsoSubscribeTo ?? [])]));
+  return lists.some(({ id, welcomeOn }) => welcomeOn && joined.has(id));
 }
 export function useSegments() {
   const { database } = usePeople();

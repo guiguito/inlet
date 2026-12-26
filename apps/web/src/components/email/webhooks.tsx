@@ -45,7 +45,7 @@ export function WebhooksPanel() {
   const webhooks = useWebhooks();
   useWayBack();
   if (!isAdmin) return <NotYours />;
-  if (webhooks.error) return <Failed error={webhooks.error} retry={webhooks.refetch} />;
+  if (!webhooks.data && webhooks.error) return <Failed error={webhooks.error} retry={webhooks.refetch} />;
   if (!webhooks.data) return <Skeleton className="h-48" />;
   const { webhooks: all, allowedOrigins, canStoreSecrets } = webhooks.data;
   const full = all.length >= WEBHOOK_LIMITS.endpoints;
@@ -128,7 +128,7 @@ export function WebhookPage({ webhookId, secret, onSecret }: { webhookId: string
         <AskBeforeLeaving key="form" when={dirty} lost="What you wrote about this webhook is not saved." />
       )}
       {secret ? <Secret secret={secret} onStored={stored} /> : null}
-      {webhooks.error ? (
+      {!webhooks.data && webhooks.error ? (
         <Failed error={webhooks.error} retry={webhooks.refetch} />
       ) : !webhooks.data ? (
         <Skeleton className="h-64" />

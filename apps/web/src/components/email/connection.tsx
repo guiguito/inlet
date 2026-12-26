@@ -30,7 +30,7 @@ export function ConnectionPage({ connectionId }: { connectionId: string }) {
   const forms = useProviders();
   if (!canEdit) return <EmptyState title="Connections are for those who send" description="A Creator or an Admin of this email database can see them." />;
   if (deleted) return <Deleted name={connection.data?.name ?? 'The connection'} remains={deleted} />;
-  if (connection.error) return <><ViewHeader back="Connections" title="Connection" /><div className="mt-4"><Failed error={connection.error} retry={connection.refetch} /></div></>;
+  if (!connection.data && connection.error) return <><ViewHeader back="Connections" title="Connection" /><div className="mt-4"><Failed error={connection.error} retry={connection.refetch} /></div></>;
   if (!connection.data || forms.isLoading) return <Skeleton className="h-64" />;
   const one = connection.data;
   const form = forms.data?.providers.find(({ provider }) => provider === one.provider);

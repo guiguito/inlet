@@ -168,6 +168,7 @@ export function CampaignEditor({ sending, newsletter, onUnsaved }: { /** As it w
           <CampaignActs
             sending={sending}
             onAsk={(act) => void ask(act)}
+            flush={draft.flush}
             before={
               canEdit ? (
                 <Button size="sm" variant="outline" onClick={() => void ask('test')}>

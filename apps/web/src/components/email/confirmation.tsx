@@ -15,6 +15,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Beside, CheckList, ContentEditor, type Target } from './content-editor';
 import { ActProblem, Note } from './delivery-parts';
 import { AskDraft, Conflict, differences, SaveStateLine, useDraft } from './draft';
+import { HeldNote } from './held';
 import { calledLanguage } from './message-words';
 import { Preview, ReaderChoice, Switcher, type Reader } from './preview';
 import { Failed, peopleKey, useAct, usePeople, usePlace, useRefresh, ViewHeader } from './parts';
@@ -125,6 +126,7 @@ function Editor({ list, which, first }: { list: EmailList; which: ListMessage; f
         }
       />
       {draft.theirs ? <Conflict what="this message" changes={() => differences({ content: draft.theirs!.content }, { content })} onTheirs={() => draft.adopt(draft.theirs!, true)} onOurs={draft.replaceTheirs} /> : null}
+      <HeldNote listId={list.id} />
       {asks ? null : (
         <Note tone="plain">
           <p className="font-medium">{list.welcomeOn ? 'It is on.' : 'It is off: nobody receives it.'}</p>
