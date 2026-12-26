@@ -870,7 +870,7 @@ test('a confirmation message is written, published and received, and asked of ma
   await signIn(page);
   await page.goto(`/email-databases/${s.databaseId}?tab=people&panel=lists&open=${lists[0].id}`);
   await expect(page.getByTestId('confirmation-line')).toContainText('Inlet’s own words');
-  await page.getByRole('link', { name: 'Write it' }).click();
+  await page.getByTestId('confirmation-line').getByRole('link', { name: 'Write it' }).click();
   const at = page.getByTestId('confirmation-page');
   await expect(at.getByTestId('completeness')).toContainText('All 18 languages are complete');
   await expect(preview(page).getByText('Product updates').first()).toBeVisible();

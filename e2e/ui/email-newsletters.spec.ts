@@ -118,7 +118,7 @@ test('creates Harbour Notes, a reader subscribes and confirms, the issue is prev
   await expect(reader.getByRole('heading', { level: 1 })).toHaveText('Check your inbox to confirm.');
   const [{ id: asked }] = (await s.api('/messages/search', { address: 'ada@example.com' })).messages;
   const signingSecret = (await sql('select signing_secret as secret from email_databases where id = $1', [s.databaseId])).rows[0].secret;
-  await reader.goto(`/e/c/${confirmSecret({ id: s.databaseId, signingSecret }, asked)}`);
+  await reader.goto(`/e/c/${confirmSecret({ signingSecret }, asked)}`);
   await reader.getByRole('button', { name: 'Confirm', exact: true }).click();
   await expect(reader.getByRole('heading', { level: 1 })).toHaveText('Your subscription is confirmed.');
   expect(JSON.stringify(await s.api('/contacts/find', { address: 'ada@example.com' }))).toContain('You will receive');

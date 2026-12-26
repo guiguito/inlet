@@ -44,7 +44,7 @@ test('adds a contact, edits it, and is told who already has an address or a user
   // Empty, it says how to begin, and offers no public page: that is for a later release.
   await expect(page.getByText('No contacts yet')).toBeVisible();
   await expect(page.getByRole('link', { name: 'Import a CSV' })).toBeVisible();
-  await expect(page.getByText(/subscribe page/i)).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Share a subscribe page' })).toBeVisible();
 
   await page.getByRole('button', { name: 'Add a contact' }).click();
   const dialog = page.getByRole('dialog');
