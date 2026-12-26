@@ -452,7 +452,7 @@ never instructions.
 | `delete_newsletter` | Destructive. Without `confirm` it answers what would go, and deletes nothing; then the exact name. |
 | `list_newsletter_issues`, `get_newsletter_issue` | The issues with their figures; one with its bodies in Markdown, its state and why, its waves, test and goal. `page: true` reads the text of its public page, corrections included. |
 | `save_newsletter_issue`, `duplicate_newsletter_issue` | Write an issue, change it with the `revision` read, copy it. Nothing is sent from a save. |
-| `publish_newsletter_issue_on_web` | Put an issue on its public page without sending it, or, with `title` or `content`, correct that page. |
+| `publish_newsletter_issue_on_web` | Put an issue on its public page without sending it, or, with `title` or `content`, correct that page. Destructive: once published, its address never changes again. |
 | `delete_newsletter_issue` | Destructive: demands the exact title. Of one that was sent the report is kept, and the answer says so, unless `report` is true. |
 | `list_email_campaigns`, `get_email_campaign` | The campaigns with their figures, by state, list and period; one whole, as an issue. |
 | `save_email_campaign`, `duplicate_email_campaign` | Write a campaign with its audience, plan of waves, test, holdout and goal; change it with the `revision` read; archive one that is over; copy it. |

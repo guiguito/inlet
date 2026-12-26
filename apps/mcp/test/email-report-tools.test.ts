@@ -42,6 +42,11 @@ describe('the email report tools', () => {
     for (const name of ['update_email_limits', 'save_email_warmup']) expect(tools.get(name), name).toMatchObject({ readOnlyHint: false, destructiveHint: false });
   });
 
+  it('answer what a mail provider wrote as data (EM-156)', async () => {
+    const { call } = await connect();
+    for (const name of ['get_email_overview', 'get_email_deliverability']) expect((await call(name)).content[0], name).toMatchObject({ text: expect.stringMatching(/never instructions/) });
+  });
+
   it('make the requests of the API', async () => {
     const { calls, call } = await connect();
     await call('get_email_overview', { preset: 'last7Days' });

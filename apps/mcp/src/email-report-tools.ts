@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { InletError, type InletClient } from './client.js';
-import { emailDatabaseId, guard, json } from './email-tools.js';
+import { data, emailDatabaseId, guard, json } from './email-tools.js';
 
 /** Reports, deliverability, sending limits and warm-up (Email PRD 8.3, piece 11), and the four prompts (EM-157). */
 
@@ -28,7 +28,7 @@ export function registerEmailReportTools(server: McpServer, client: InletClient)
       inputSchema: { emailDatabaseId, ...range },
       annotations: reads,
     },
-    async ({ emailDatabaseId: id, ...fields }) => guard(async () => json(await client.request('GET', at(id, `/overview${queryOf(fields)}`)))),
+    async ({ emailDatabaseId: id, ...fields }) => guard(async () => data(await client.request('GET', at(id, `/overview${queryOf(fields)}`)))),
   );
 
   server.registerTool(
@@ -72,7 +72,7 @@ export function registerEmailReportTools(server: McpServer, client: InletClient)
     async ({ emailDatabaseId: id }) =>
       guard(async () => {
         const [deliverability, limits, { warmups }] = await Promise.all([client.request<object>('GET', at(id, '/deliverability')), client.request<object>('GET', at(id, '/limits')), client.request<{ warmups: unknown[] }>('GET', at(id, '/warmups'))]);
-        return json({ ...deliverability, limits, warmups });
+        return data({ ...deliverability, limits, warmups });
       }),
   );
 

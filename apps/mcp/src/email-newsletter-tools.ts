@@ -145,12 +145,12 @@ export function registerEmailNewsletterTools(server: McpServer, client: InletCli
     'publish_newsletter_issue_on_web',
     {
       title: 'Publish an issue on the web, or correct its page',
-      description: 'Without `title` and `content`: puts an issue on its public page, where anybody reads it, as it is written or scheduled. No message leaves, it needs no key sending, and it can still be sent. Ask the user first. With one of them, corrects the page of an issue that is public or was sent, in the archive and the feed too (`content` replaces every language: begin with that of get_newsletter_issue with `page` true): nothing that was sent changes, and the page says when it was corrected. save_newsletter_issue with `public` false takes a page away.',
+      description: 'Without `title` and `content`: puts an issue on its public page, where anybody reads it, as it is written or scheduled. No message leaves, it needs no key sending, and it can still be sent. Its address can never change afterwards, even once it is private again. Ask the user first. With one of them, corrects the page of an issue that is public or was sent, in the archive and the feed too (`content` replaces every language: begin with that of get_newsletter_issue with `page` true): nothing that was sent changes, and the page says when it was corrected. save_newsletter_issue with `public` false takes a page away.',
       inputSchema: {
         emailDatabaseId, issueId, revision: z.int().min(0).describe('The one you read and showed. stale_revision when somebody saved since.'),
         title: z.string().optional(), content: content.optional(),
       },
-      annotations: writes,
+      annotations: destroys,
     },
     async ({ emailDatabaseId: id, issueId: one, revision, ...correction }) =>
       guard(async () =>

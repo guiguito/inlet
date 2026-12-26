@@ -9,8 +9,9 @@ describe('the newsletter tools', () => {
     const tools = await (await connectEmail()).tools();
     const annotated = (name: string) => (expect(isEmailTool(name), name).toBe(true), tools.get(name)?.annotations);
     for (const name of ['list_newsletters', 'get_newsletter', 'get_newsletter_report', 'list_newsletter_issues', 'get_newsletter_issue']) expect(annotated(name)?.readOnlyHint, name).toBe(true);
-    for (const name of ['save_newsletter', 'save_newsletter_issue', 'duplicate_newsletter_issue', 'publish_newsletter_issue_on_web']) expect(annotated(name), name).toMatchObject({ readOnlyHint: false, destructiveHint: false });
-    for (const name of ['delete_newsletter', 'delete_newsletter_issue']) expect(annotated(name)?.destructiveHint, name).toBe(true);
+    for (const name of ['save_newsletter', 'save_newsletter_issue', 'duplicate_newsletter_issue']) expect(annotated(name), name).toMatchObject({ readOnlyHint: false, destructiveHint: false });
+    // The address of a page that was public once never changes again.
+    for (const name of ['delete_newsletter', 'delete_newsletter_issue', 'publish_newsletter_issue_on_web']) expect(annotated(name)?.destructiveHint, name).toBe(true);
   });
 
   it('make the requests of the API', async () => {
