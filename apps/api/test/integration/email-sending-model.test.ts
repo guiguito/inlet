@@ -300,7 +300,8 @@ describe('sendings against a model', () => {
       if (new Set(places).size !== places.length) wrong.push(`${id} has two messages for a place`);
       const audience = await audienceOf(h.ctx, id);
       const drawn = audience.filter(({ heldOut }) => !heldOut);
-      if (state !== 'stopped' && drawn.some(({ place }) => !places.includes(place))) wrong.push(`${id} is ${state} and somebody has no message`);
+      // Whoever was deleted between the draw and their message has none.
+      if (state !== 'stopped' && drawn.some(({ place, contactId }) => !places.includes(place) && !contactId.startsWith('gone_'))) wrong.push(`${id} is ${state} and somebody has no message`);
       if (audience.some(({ heldOut, place }) => heldOut && places.includes(place))) wrong.push(`${id} wrote to somebody held out`);
       if (state !== 'stopped' && audience.some(({ startedAt }) => startedAt === null)) wrong.push(`${id} is ${state} and somebody has not started`);
     }
