@@ -168,10 +168,24 @@ export async function changeMessages(tx: Db, ids: readonly string[], decide: (me
 
 type NewRow = typeof emailMessages.$inferInsert;
 
-/** The one insert of messages (`queueMessage`, `staging.ts`), with what they count for. The caller holds the database. A thousand at most: a statement takes 65,535 parameters. */
+/**
+ * Rows with the same columns, as one parameter. Drizzle writes each value and each default of a thousand rows as text and parameters of their own: 90 ms
+ * of the event loop for each batch, which every request then waited for, and most of the time that staging took (DECISIONS 39.20).
+ */
+async function insertMany(tx: Db, values: readonly NewRow[]): Promise<MessageFacts[]> {
+  const columns = getTableColumns(emailMessages);
+  const used = Object.keys(values[0]!) as (keyof NewRow)[];
+  const names = sql.join(used.map((key) => sql.identifier(columns[key].name)), sql`, `);
+  const typed = sql.join(used.map((key) => sql`${sql.identifier(columns[key].name)} ${sql.raw(columns[key].getSQLType())}`), sql`, `);
+  const rows = JSON.stringify(values.map((row) => Object.fromEntries(used.map((key) => [columns[key].name, row[key]]))));
+  await tx.execute(sql`insert into email_messages (${names}) select ${names} from jsonb_to_recordset(${rows}::jsonb) as r (${typed})`);
+  return tx.select(FACTS).from(emailMessages).where(sql`${emailMessages.id} = any(${sql.param(values.map((row) => row.id))}::text[])`);
+}
+
+/** The one insert of messages (`queueMessage`, `staging.ts`), with what they count for. The caller holds the database. */
 export async function createMessages(tx: Db, values: readonly NewRow[]): Promise<void> {
   if (values.length === 0) return;
-  const rows = await tx.insert(emailMessages).values([...values]).returning(FACTS);
+  const rows = values.length === 1 ? await tx.insert(emailMessages).values([...values]).returning(FACTS) : await insertMany(tx, values);
   await moveCounters(tx, rows.map((after) => ({ before: null, after })));
   await removeContent(tx, rows.filter((row) => !row.storeContent && LEFT.has(row.state)).map((row) => row.id));
 }
