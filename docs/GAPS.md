@@ -41,6 +41,7 @@ What is known to be missing or weak, and is not planned in a release yet. Whoeve
 | In an opened crash report, the card of the conversations comes late | It moves the reports below it once |
 | "Link a crash…" needs a role in the project | Somebody with a role in the crash database alone can link only what the panel found. No route lists the crash databases for them |
 | A crash filter with no conversation has no name | It says "Linked to a crash group": no route gives the name of a group from its ID alone |
+| A conversation that returns is easy to miss | It stands last in To answer, after everyone who waits, already read. Nothing in the list says that it is back, or why |
 | Two people proven on one installation are each warned of | As on a shared computer. Nothing tells which of the two a crash without a user ID is of |
 | The clock of a device decides what came before the message | An event that happened just after the message is shown as before it, when the clock is behind by less than a minute |
 | The usage part was not measured at 10 million events a day | A late second look costs the older events alone, and says so |

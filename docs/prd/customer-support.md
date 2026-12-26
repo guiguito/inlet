@@ -1,14 +1,14 @@
 # Inlet — Customer Support PRD
 
 ## Document Status
-**Status:** Release 13 (section 15), built in stages. Stage A is built and not released yet: the application channel, the inbox, keys and MCP, the SDK module. The context panel, email, figures, ratings and webhooks are not built.
+**Status:** Release 13 (section 15), built in stages. The first two steps are built and not released yet: the application channel, the inbox, keys and MCP, the SDK module; the context panel, links to crash groups, a conversation that waits for a crash. Email, conversations from submissions, figures, ratings and webhooks are not built.
 **Product:** Inlet — Customer Support capability
 **Language:** English
 **Foundations:** Accounts, roles, keys, user tokens (FD-036), notification plumbing, outbound webhooks (FD-034), export, deletion, deployment, brand, SDK packaging, the shared SDK identity (FD-016), the project's erasure (FD-033) and MCP conventions are on the Foundations PRD and are not repeated here.
 **Sources:** the product owner's request of December 24, 2026 (section 14), the competitor and provider research in Appendix A, and the Inlet codebase and PRDs.
 **Notion page:** https://app.notion.com/p/440d33dfffca81c289dcf00d6167e9a8
 **Repository mirror:** `docs/prd/customer-support.md`
-**Last revised:** December 25, 2026
+**Last revised:** December 26, 2026
 
 > **Positioning in one line.** Answer the person, with everything they reported on the same screen. Inlet gives a small team one inbox for what people write from inside its applications and by email, beside the crash they hit, the feedback they sent and what they did before. It is not Zendesk or Intercom: no seats to buy, no phone or social channels, no bot that answers your customers, and no chat bubble imposed on your interface.
 
@@ -293,7 +293,7 @@ Under `/v1/support-databases/{id}/client`, with a publishable or secret key as t
 Under `/v1/support-databases/{id}` unless shown otherwise, with a secret key or a signed-in session, logged by their pattern.
 - `GET` and `POST /v1/projects/{projectId}/support-databases`; `GET`, `PATCH`, `DELETE /v1/support-databases/{id}`
 - `/conversations` — list, and `POST` to open one (SU-070, SU-073, SU-074); `/conversations/search` — `POST`, since a search may hold an address; `/conversations/bulk`
-- `/conversations/{conversationId}` — read, change, delete; `/entries`; `/messages` — a message on the person's behalf (SU-074); `/replies`, `/replies/{entryId}/undo`, `/replies/{entryId}/resend`; `/notes`; `/proposal` — read, set, discard, `/send`; `/draft` — one's own; `/participants`, `/participants/{participantId}`; `/links`; `/attach` — to a verified user ID; `/merge`; `/spam` and `/restore`; `/context`; `/read`; `/presence`
+- `/conversations/{conversationId}` — read, change, delete; `/entries`; `/messages` — a message on the person's behalf (SU-074); `/replies`, `/replies/{entryId}/undo`, `/replies/{entryId}/resend`; `/notes`; `/proposal` — read, set, discard, `/send`; `/draft` — one's own; `/participants`, `/participants/{participantId}`; `/links` — to crash groups, `/links/{groupId}`; `/attach` — to a verified user ID; `/merge`; `/spam` and `/restore`; `/context/{part}` — `conversations`, `crashes`, `submissions`, `usage`, `email` or `config`, each asked for apart; `/read`; `/presence`
 - `/uploads` — an image for a reply or a note, usable for one hour by the member or key that sent it
 - `/tags`, `/saved-replies`, `/blocks`, `/members/me` — one's shown name and signature
 - `/addresses`, `/addresses/{addressId}/test`; `/channel` — the linked email database and its state; `/rules` — SU-071
@@ -431,7 +431,7 @@ Everything lives in PostgreSQL, and files in object storage.
 | Inbound email, from the provider's event to the inbox | 10 s, or the queue's polling interval |
 | A view of the inbox with its counts | 300 ms |
 | A conversation of 200 entries, without its context | 200 ms |
-| Context panel, each database apart | 1 s; a slow one never delays the others |
+| Context panel, each database apart, on a host that also runs the event store (UX Analytics section 9.5, Small) | 1 s; a slow one never delays the others |
 | Text search | 1 s |
 
 The server keeps in memory, for the conversations being followed, the position of the last entry a client may see. It is lost at a restart and rebuilt by one read each.
@@ -565,7 +565,7 @@ The server keeps in memory, for the conversations being followed, the position o
 ## 15. Release Plan
 **Release 13 — Support.** Support databases, conversations and their states, the client routes and `inlet-sdk/support`, user tokens (Foundations FD-036), the inbox, notes, saved replies, tags, snooze, context, the email channel in both directions, submissions and crash groups as sources and links, figures, ratings, notifications, webhooks, retention, export, erasure, and MCP for all of it. *A team can drop its helpdesk.*
 
-It needs Release 10. It does not need Releases 11 and 12; what it shares with them is in SU-051 and SU-075. It is built in this order, each step useful alone: in-app conversations and the inbox; context and links; the email channel; figures, ratings and webhooks.
+It needs Release 10. It does not need Releases 11 and 12; what it shares with them is in SU-051 and SU-075. It is built in this order, each step useful alone: in-app conversations and the inbox; context and links to crash groups; the email channel, with conversations from submissions, whose authors only email can answer (SU-070, SU-071); figures, ratings and webhooks.
 
 ## Appendix A — Landscape
 Research performed December 24, 2026, from the vendors' pages where they could be read, and otherwise from comparisons, whose figures are indicative.
