@@ -286,7 +286,7 @@ export function Samples() {
             <CardDescription>{sample.note}</CardDescription>
           </CardHeader>
           <CardContent>
-            <RuntimeSnippets key={template?.id} snippets={sample.snippets} testIdPrefix={index === 0 ? 'message-' : 'contact-'} />
+            <RuntimeSnippets key={template?.id} snippets={sample.snippets} testIdPrefix={['message-', 'contact-', 'event-'][index]!} />
           </CardContent>
         </Card>
       ))}

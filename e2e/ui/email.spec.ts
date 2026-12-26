@@ -84,7 +84,9 @@ for (const look of [
       await page.getByRole('tab', { name: 'Keys and agents' }).click();
       const sending = page.getByRole('switch', { name: 'Let keys and agents send to many people' });
       await expect(sending).not.toBeChecked();
+      // What it lets happen is said first.
       await sending.click();
+      await page.getByRole('dialog').getByRole('button', { name: 'Let keys send' }).click();
       await expect(sending).toBeChecked();
       await page.getByLabel('People an hour, automatic messages').fill('250');
       await page.getByRole('button', { name: 'Save' }).click();

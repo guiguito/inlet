@@ -1218,7 +1218,7 @@ by the rewritten rules from the next fetch.
 An email database holds the people your product writes to and what each agreed to receive. Create one from
 the project page with **New email database**. While it is empty it opens on **People**, where you bring your contacts in; afterwards on
 **Messages**. It works at once on a test connection that delivers nothing; **Delivery** takes you from there to
-[your first real message](#sending-real-mail). Newsletters, campaigns and automatic series come with later releases. [EMAIL.md](EMAIL.md) is the same
+[your first real message](#sending-real-mail). Automatic series come with a later release. [EMAIL.md](EMAIL.md) is the same
 for whoever writes the code.
 
 Five words are enough to begin:
@@ -1410,6 +1410,23 @@ how many days, and see every day's volume before you start. Marketing and servic
 plan shows how many more may be sent today, and you can pause it, begin the next day at once, or end it. A plan does not go back a day. Ending it, or making it only
 warn, lets everything that waits leave: the question says how many.
 
+### How often, and at night
+
+The same page has two limits for marketing messages. **Limit how often one person is written to** skips whoever has received so many in so many days: a campaign says how many
+it will skip before you send it. **Let people sleep** keeps a message that would arrive at night for the morning of whoever it is for. Both are off until an Admin turns them on.
+
+### What waits for a person
+
+An API key may put people on a list, and the list may welcome them. When keys cause more of these messages than their limits, the messages wait, and Slack, the Overview and the
+page of the list say so. **Settings → Keys and agents → What waits for a person** shows who they are for: a Creator sends them or drops them, all or chosen, and the button has the number of
+people. Whoever left meanwhile receives nothing. Turning **Let keys and agents send to many people** off also holds the issues and campaigns that a key was sending, and the question names them. Turning it on
+again lets none of that go: read each, then decide.
+
+### Clicks and purchases in one funnel
+
+**Settings → General → Linked analytics database** copies what happens to messages, from then on, to an analytics database of the same project. The link needs an Admin of both. Changing it deletes the copied clicks, and names the
+issues and campaigns whose goal would end.
+
 ### Telling your own programs
 
 **Settings → Webhooks** sends a signed request to a program of yours when somebody subscribes or leaves, or a message bounces. Whoever runs
@@ -1427,7 +1444,7 @@ has the events and a function that checks the signature.
 ### After a restore from a backup
 
 A yellow panel over every page says that nothing is sent. Waiting loses nothing, so take the time to read it. It gives the last activity in the backup: people who
-unsubscribed after it are not known here. If you have them elsewhere, import them under **Suppressions** first, and erase again whoever was erased since. Then an Admin presses **Release it** and types the label shown. What waited in the backup may have left
+unsubscribed after it are not known here. If you have them elsewhere, import them under **Suppressions** first, and erase again whoever was erased since. Then an Admin presses **Release it** and types the label shown. The panel also names the issues and campaigns that the backup brought back. Releasing sends none of them: open each and say whether it had left. What waited in the backup may have left
 already, so none of it is sent by itself. [DEPLOYMENT.md](DEPLOYMENT.md) says how the operator starts a restored server.
 
 ### Who may do what

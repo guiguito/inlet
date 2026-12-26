@@ -3039,7 +3039,7 @@ PUT    …/lists/{listId}/confirmation      {revision, content | null}
 POST   …/lists/{listId}/confirmation/publish   {revision}
 GET|PUT …/lists/{listId}/welcome, POST …/publish   the same for its welcome message, with `on`
 POST   …/lists/{listId}/subscriptions     {contactId | address | userId, state?, consent?, askAgain?} → {contactId, listId, listKey, state, automaticMessagesHeld}
-GET    …/held                             ?cursor=&limit= → {messages, people, recipients, nextCursor}: the automatic messages that wait for a person
+GET    …/held                             ?cursor=&limit=&listId=&wouldHold= → {messages, people, recipients, sendings, wouldHold, nextCursor}: the automatic messages that wait for a person
 POST   …/held/release                     {messageIds | all: true, confirmRecipientCount} → {released, skipped}. Never a key
 POST   …/held/drop                        {messageIds | all: true, confirmRecipientCount} → {dropped}. Never a key
 
@@ -3088,6 +3088,8 @@ times a day; beyond that the answer is the same and nothing is sent. A key's con
 keys together cause them for `keyLimits.automaticPerHour` people in an hour and `automaticPerDay` in 24, each counted once: the welcome of whoever joins without a confirmation, and
 `askAgain`. The contact is subscribed all the same. What a signed-in user does, and what follows once a person has confirmed, never waits.
 The answers of `/contacts/batch` and `/contacts/bulk` have it too: above 0 when key sending was turned off while a key's run went on.
+`sendings` names the issues and campaigns held since key sending was turned off, which neither act of `/held` concerns. With `wouldHold=true`, `wouldHold` says what turning it off would hold now: `{sendings, messages}`.
+
 One question at a time waits for a person: asked again about the same list, it is counted again; about another list, nothing is written and nothing is counted, as within the hour after a confirmation (EM-035). Ask again once it was dropped, or an hour after it was released. [`docs/EMAIL.md`](EMAIL.md#what-a-key-may-cause) says what to do with them.
 
 A batch holds at most 24 MB, which the proxy settings of [DEPLOYMENT.md](DEPLOYMENT.md) let
@@ -3300,7 +3302,7 @@ an event of an analytics database is saved, and refused with `validation_failed`
 `{count, of}`, with `difference` (B minus A), `low`, `high` and `clear`. While `waiting`, `nextWave.at` is null and `/release` is `409 sending_state_conflict` with the path `winner`. So is `/choose-variant` before all of the test was released, and once there is a winner.
 
 **A plan** is `{steps, release, everyMinutes}`, whose steps are `{percent}`, `{people}` and last `{rest: true}`, each with a `release` of its own when it has one; or `{warmup: true}`.
-Once people are drawn, the campaign has `waves` with their figures, `nextWave` (`number`, `people`, `release`, `at`), `guard`, what the guard sees beside its limits, and `news`, of how many of the messages accepted nothing was heard. `waits` is null while the messages released are leaving, and otherwise says what holds them: `{for: "quota", connection, people, until, expectedEnd}` once the daily quota is used up, `until` null for a quota over any 24 hours.
+Once people are drawn, the campaign has `waves` with their figures, `nextWave` (`number`, `people`, `release`, `at`), `guard`, what the guard sees beside its limits, and `news`, of how many of the messages accepted nothing was heard. `waits` is empty while the messages released are leaving, and otherwise says what holds them, each reason with its number: `{for, connection, domain, people, until, expectedEnd}`. `for` is `quiet_hours` for those who sleep, from the first to wake (`until`) to the last; `warmup` once the day of the `domain` is full, whose plan says when it ends; `quota` once the daily quota of the `connection` is used up, `until` null when it is over any 24 hours. One held for its next wave alone, or for want of news, says it too: what was released goes on.
 `wave` is the `nextWave.number` you read: once it is released, by somebody else or by the same request sent before, a release is `409 sending_state_conflict` and not the wave after it. `/hold` takes it too, null when `nextWave` was null, and then holds no other; left out, it holds whichever is next. `held.reason` `events_missing` has `accepted` and `silent` in its `details`, or `failed` and `unknown` when none was accepted. `key_sending_off`: key sending was turned off, and a key had made it leave. A signed-in person alone confirms it (`403 insufficient_scope` for a key, even once key sending is on again); `paused.figures` has what the
 guard found. A plan that follows by itself is not a promise of a time: `nextWave.at` passes while too little was heard.
 
@@ -3411,7 +3413,7 @@ first answer. It works in the same way on `resend`.
 and only a signed-in person sends it again (`insufficient_scope` for a key).
 
 **The hold after a restore.** While the server runs with `INLET_EMAIL_HOLD`, `hold` of an email database is `{label, since}` until it is released, and null otherwise; its messages wait with `waitingFor.reason: "hold"`.
-`GET …/hold` answers `{held, label, since, lastActivityAt, optOutsLostSince, waiting, suppressionLists, canRelease, notice}`: what waited in the backup (`waiting.stagedBefore`, by stream), what was in doubt, what was accepted
+`GET …/hold` answers `{held, label, since, lastActivityAt, optOutsLostSince, waiting, suppressionLists, sendings, canRelease, notice}`: what waited in the backup (`waiting.stagedBefore`, by stream), what was in doubt, what was accepted
 since, and the webhooks that wait. The release takes the `label` repeated. It answers `409 sending_state_conflict` while the suppression list of a provider is read for the first time (`canRelease: false`) or when
 nothing is held, and may be asked for again without harm. It is recorded as `restore_released` in the activity. `GET /v1/health` counts what is not released in `heldEmailDatabases`.
 

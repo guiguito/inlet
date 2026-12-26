@@ -205,7 +205,7 @@ function RetentionSettings({ database, role, unsaved }: { database: EmailDatabas
             else save.mutate({ retention: change });
           }}
         >
-          <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-2">
             {RETENTION_FIELDS.map(({ field, label, unit }) => (
               <NumberField
                 key={field}

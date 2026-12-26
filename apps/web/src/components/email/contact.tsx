@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { ApiError } from '@/lib/api';
 import { profileHref } from '@/lib/analytics-profiles';
 import { emailApi, type ContactDetail, type TimelineEntry } from '@/lib/email';
+import { noSubject } from '@/lib/email-messages';
 import { formatDateTime, formatRelative, pluralize } from '@/lib/format';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { CopyField } from '@/components/copy-field';
@@ -303,7 +304,7 @@ function MessagesCard({ contactId }: { contactId: string }) {
           <ul className="divide-y text-sm">
             {rows.map((message) => (
               <li key={message.id} className="space-y-0.5 py-2.5 first:pt-0 last:pb-0">
-                <MessageLink id={message.id}>{message.subject ?? 'Content deleted'}</MessageLink>
+                <MessageLink id={message.id}>{message.subject ?? noSubject(message)}</MessageLink>
                 <p className="numeric flex flex-wrap items-center gap-x-2 text-[13px] text-muted-foreground">
                   <span>
                     {stateWords(message.state)}
@@ -380,7 +381,7 @@ function describeEntry(entry: TimelineEntry, subjects: Map<unknown, unknown>): R
   if (kind === 'message') {
     return (
       <>
-        <MessageLink id={code(details.messageId)}>{details.subject ?? 'A message whose content is deleted'}</MessageLink>{' '}
+        <MessageLink id={code(details.messageId)}>{details.subject ?? noSubject({ state: code(details.state), sendingKind: code(details.sendingKind) })}</MessageLink>{' '}
         {muted(`${KIND_WORDS[code(details.sendingKind)] ?? 'Message'}. ${stateWords(code(details.state))}${details.stateReason ? `, ${whyWords(code(details.stateReason))}` : ''}.`)}
       </>
     );

@@ -221,37 +221,37 @@ function Guard({ limits: { guard }, unsaved }: { limits: Limits; unsaved: Unsave
     </Field>
   );
   return (
-      <Card>
-        <CardHeader>
-          <CardTitle>The guard</CardTitle>
-          <CardDescription>
-            Above these limits, mailbox providers begin to send your mail to spam. An issue or a campaign that passes one is paused, and waits for a person. Inlet looks at your transactional messages over {guard.windowDays} days too, tells your team when a limit is passed, and never stops a receipt.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <form
-            className="space-y-4"
-            noValidate
-            onSubmit={(event) => {
-              event.preventDefault();
-              save.mutate();
-            }}
-          >
-            <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2">
-              {field('bouncePercent', 'Refused for good, in % of accepted', guard.minimums.bounces)}
-              {field('complaintPercent', 'Reported as spam, in % of delivered', guard.minimums.complaints)}
-            </div>
-            <ActProblem error={save.error} />
-            {isAdmin ? (
-              <Button type="submit" disabled={save.isPending || empty || Object.keys(changed).length === 0}>
-                Save
-              </Button>
-            ) : (
-              <p className="text-[13px] text-muted-foreground">Only an Admin changes these limits.</p>
-            )}
-          </form>
-        </CardContent>
-      </Card>
+    <Card data-testid="guard">
+      <CardHeader>
+        <CardTitle>The guard</CardTitle>
+        <CardDescription>
+          Above these limits, mailbox providers begin to send your mail to spam. An issue or a campaign that passes one is paused, and waits for a person. Inlet looks at your transactional messages over {guard.windowDays} days too, tells your team when a limit is passed, and never stops a receipt.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <form
+          className="space-y-4"
+          noValidate
+          onSubmit={(event) => {
+            event.preventDefault();
+            save.mutate();
+          }}
+        >
+          <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2">
+            {field('bouncePercent', 'Refused for good, in % of accepted', guard.minimums.bounces)}
+            {field('complaintPercent', 'Reported as spam, in % of delivered', guard.minimums.complaints)}
+          </div>
+          <ActProblem error={save.error} />
+          {isAdmin ? (
+            <Button type="submit" disabled={save.isPending || empty || Object.keys(changed).length === 0}>
+              Save
+            </Button>
+          ) : (
+            <p className="text-[13px] text-muted-foreground">Only an Admin changes these limits.</p>
+          )}
+        </form>
+      </CardContent>
+    </Card>
   );
 }
 

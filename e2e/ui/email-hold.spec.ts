@@ -147,7 +147,7 @@ test('answers whether a restored campaign had left', async ({ request, browser }
     await page.goto(`/email-databases/${databaseId}?tab=messages&panel=campaigns&open=${ids[0]}`);
     await page.getByTestId('why').getByRole('button', { name: 'It had left' }).click();
     await dialog.getByRole('button', { name: 'It had left' }).click();
-    await expect(page.getByTestId('sending-state')).toContainText('Sent');
+    await expect(page.getByTestId('sending-state')).toContainText('Stopped');
     await page.goto(`/email-databases/${databaseId}?tab=messages&panel=campaigns&open=${ids[1]}`);
     await page.getByTestId('why').getByRole('button', { name: 'It had not left' }).click();
     await dialog.getByRole('button', { name: /to 3 people|3 people/ }).click();

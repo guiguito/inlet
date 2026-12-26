@@ -80,6 +80,13 @@ export type Reference = {
 };
 
 export type MessageState = 'pending' | 'queued' | 'sending' | 'accepted' | 'delivered' | 'bounced' | 'failed' | 'unknown' | 'canceled' | 'skipped';
+/** A message to many is written for each person as it leaves, and has no subject before. */
+export const noSubject = ({ state, sendingKind, storeContent = true, contentRemovedAt }: { state: string; sendingKind: string; storeContent?: boolean; contentRemovedAt?: string | null }): string =>
+  !storeContent ? 'Content not kept'
+  : contentRemovedAt ? 'Content deleted'
+  : ['pending', 'queued', 'sending', 'held'].includes(state) ? 'Written when it leaves'
+  : ['canceled', 'skipped'].includes(state) && sendingKind !== 'transactional' ? 'Never written'
+  : 'Content deleted';
 export type LoggedMessage = {
   id: string;
   to: string | null;

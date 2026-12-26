@@ -5,7 +5,7 @@ import { BanIcon, FileTextIcon, ImageIcon, MailOpenIcon, SendIcon } from 'lucide
 import { toast } from 'sonner';
 import { ApiError } from '@/lib/api';
 import { loadsRemote } from '@/lib/email-frame';
-import { messagesApi, type MessageDetail } from '@/lib/email-messages';
+import { messagesApi, noSubject, type MessageDetail } from '@/lib/email-messages';
 import { formatBytes, formatDateTime } from '@/lib/format';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { CopyField } from '@/components/copy-field';
@@ -75,7 +75,7 @@ export function MessagePage({ messageId }: { messageId: string }) {
         meta={
           <>
             <span className="text-foreground" dir="auto">
-              {data.subject ?? (data.storeContent ? 'Content deleted' : 'Content not kept')}
+              {data.subject ?? noSubject(data)}
             </span>
             {data.critical ? <Badge variant="outline">Critical</Badge> : null}
             {data.sendingKind === 'test' || data.sendingKind === 'diagnostic' ? <Badge variant="outline">Test: no report counts it</Badge> : data.test ? <Badge variant="outline">On the test connection</Badge> : null}

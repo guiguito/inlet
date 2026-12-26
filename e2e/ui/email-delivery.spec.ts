@@ -358,10 +358,10 @@ test('a warm-up is seen before it starts, then paused, advanced and ended; a pau
   await expect(page.getByText('1 plan that ended')).toBeVisible();
 
   await page.getByLabel('Refused for good, in % of accepted').fill('9');
-  await page.getByRole('button', { name: 'Save' }).click();
+  await page.getByTestId('guard').getByRole('button', { name: 'Save' }).click();
   await expect(page.getByRole('alert')).toBeVisible();
   await page.getByLabel('Refused for good, in % of accepted').fill('1.5');
-  await page.getByRole('button', { name: 'Save' }).click();
+  await page.getByTestId('guard').getByRole('button', { name: 'Save' }).click();
   await expect(page.getByText('Limits saved.')).toBeVisible();
   expect((await s.api('/limits')).guard.bouncePercent).toBe(1.5);
 

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -15,14 +15,13 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { ActProblem, Note, State } from './delivery-parts';
-import { ContactLink, Failed, focusNext, Pager, peopleKey, useAct, usePages, usePeople, usePlace, useRefresh } from './parts';
+import { Failed, focusNext, Pager, peopleKey, useAct, usePages, usePeople, usePlace, useRefresh } from './parts';
 import { people, SendingLink, sendingsText } from './sending-parts';
 
 /** What a key made wait for a person, with key sending off (EM-150, EM-153), and the switch itself. A person alone sends or drops, and states the number. */
 
-const PAGE = 25;
+const PAGE = 10;
 /** Beyond these, how many more. */
 const NAMED = 5;
 export function SendingNames({ sendings }: { sendings: NamedSending[] }) {
@@ -106,7 +105,8 @@ export function HeldCard() {
       {!data ? (
         <CardContent>{held.error ? <Failed error={held.error} retry={held.refetch} /> : <Skeleton className="h-16" />}</CardContent>
       ) : (
-        <>
+        // One child: a card of the settings puts what it holds in its second column.
+        <div className={cn('min-w-0', empty && 'hidden')}>
           {data.sendings.length > 0 ? (
             <CardContent className="space-y-1.5 text-sm" data-testid="held-sendings">
               <p className="font-medium">{data.sendings.length >= 50 ? '50 issues and campaigns or more' : sendingsText(data.sendings.length)}, on hold since key sending was turned off</p>
@@ -145,7 +145,7 @@ export function HeldCard() {
               {pages.index > 0 || data.nextCursor ? <Pager pages={pages} size={PAGE} shown={rows.length} next={data.nextCursor} noun="messages" busy={held.isPlaceholderData} /> : null}
             </>
           ) : null}
-        </>
+        </div>
       )}
       {asking ? <Deciding {...asking} onClose={() => (setAsking(null), setChosen([]), focusNext(title))} /> : null}
     </Card>
@@ -154,48 +154,39 @@ export function HeldCard() {
 
 function Rows({ held: { messages }, chosen, onChosen }: { held: Held; chosen: string[]; onChosen: ((ids: string[]) => void) | null }) {
   const { to } = usePlace();
-  const all = chosen.length === messages.length;
+  const all = useId();
+  const whole = chosen.length === messages.length;
   return (
-    <Table region="Automatic messages that wait">
-      <caption className="sr-only">Automatic messages that wait, the oldest first</caption>
-      <TableHeader>
-        <TableRow>
-          {onChosen ? (
-            <TableHead className="w-10">
-              <Checkbox aria-label="Choose all of this page" checked={all ? true : chosen.length > 0 ? 'indeterminate' : false} onCheckedChange={() => onChosen(all ? [] : messages.map(({ id }) => id))} />
-            </TableHead>
-          ) : null}
-          <TableHead>To</TableHead>
-          <TableHead>What</TableHead>
-          <TableHead>Waits since</TableHead>
-        </TableRow>
-      </TableHeader>
-      <TableBody>
+    <div className="border-t">
+      {onChosen ? (
+        <div className="flex items-center gap-3 px-5 py-2.5">
+          <Checkbox id={all} checked={whole ? true : chosen.length > 0 ? 'indeterminate' : false} onCheckedChange={() => onChosen(whole ? [] : messages.map(({ id }) => id))} />
+          <Label htmlFor={all} className="font-normal">
+            Choose the {messages.length} shown
+          </Label>
+        </div>
+      ) : null}
+      <ul className={cn('divide-y text-sm', onChosen && 'border-t')} aria-label="Automatic messages that wait, the oldest first">
         {messages.map((one) => (
-          <TableRow key={one.id}>
-            {onChosen ? (
-              <TableCell className="align-top">
-                <Checkbox aria-label={`Choose the message to ${one.to ?? 'somebody deleted'}`} checked={chosen.includes(one.id)} onCheckedChange={(on) => onChosen(on ? [...chosen, one.id] : chosen.filter((id) => id !== one.id))} />
-              </TableCell>
-            ) : null}
-            <TableCell className="min-w-44 max-w-sm break-words align-top">
+          <li key={one.id} className="flex items-start gap-3 px-5 py-2.5">
+            {onChosen ? <Checkbox className="mt-0.5" aria-label={`Choose the message to ${one.to ?? 'somebody deleted'}`} checked={chosen.includes(one.id)} onCheckedChange={(on) => onChosen(on ? [...chosen, one.id] : chosen.filter((id) => id !== one.id))} /> : null}
+            <div className="min-w-0 flex-1">
               {one.contactId ? (
-                <Link className="font-medium underline-offset-4 hover:underline" to={to({ tab: 'people', panel: 'contacts', open: one.contactId, on: null })}>
+                <Link className="break-all font-medium underline-offset-4 hover:underline" to={to({ tab: 'people', panel: 'contacts', open: one.contactId, on: null })}>
                   {one.to}
                 </Link>
               ) : (
                 (one.to ?? 'Somebody deleted')
               )}
-            </TableCell>
-            <TableCell className="min-w-40 align-top">
-              {KINDS[one.kind] ?? 'Automatic message'}
-              {one.listName ? <span className="block break-words text-[13px] text-muted-foreground">{one.listName}</span> : null}
-            </TableCell>
-            <TableCell className="numeric whitespace-nowrap align-top text-muted-foreground">{formatDateTime(one.heldAt)}</TableCell>
-          </TableRow>
+              <p className="numeric break-words text-[13px] text-muted-foreground">
+                {KINDS[one.kind] ?? 'Automatic message'}
+                {one.listName ? `, ${one.listName}` : ''}. Since {formatDateTime(one.heldAt)}
+              </p>
+            </div>
+          </li>
         ))}
-      </TableBody>
-    </Table>
+      </ul>
+    </div>
   );
 }
 

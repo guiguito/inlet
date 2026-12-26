@@ -334,10 +334,19 @@ test('a segment of what an app reported, and of who received one campaign, is wr
   await expect(rule).toContainText('No event of this name was ever reported');
 
   // One campaign alone, by its name.
-  const campaign = await s.api<{ id: string }>('/campaigns', { name: 'Offline mode', listId: s.listId });
+  const { senders } = await s.api<{ senders: { id: string }[] }>('/senders');
+  for (const { id } of senders) expect((await request.patch(`/v1/email-databases/${s.databaseId}/senders/${id}`, { data: { postalAddress: '1 Quay Street, 29200 Brest, France' } })).ok()).toBe(true);
+  await s.api('/contacts', { address: 'ada@example.com', subscriptions: [agreed] });
+  const campaign = await s.api<{ id: string }>('/campaigns', { name: 'Offline mode', listId: s.listId, content: { en: { format: 'blocks', subject: 'Offline mode', preheader: '', blocks: [{ type: 'text', text: 'It works without a network.' }] } } });
+  await s.api('/campaigns', { name: 'Still a draft', listId: s.listId });
+  await s.api(`/sendings/${campaign.id}/send`, { confirmRecipientCount: 1 });
+  await expect.poll(async () => (await s.api<{ startedAt: string | null }>(`/campaigns/${campaign.id}`)).startedAt).not.toBeNull();
+  await page.reload();
   await rule.getByLabel('Field').selectOption({ label: 'Marketing messages' });
-  await rule.getByLabel('Condition').selectOption({ label: 'reached the goal' });
+  await rule.getByLabel('Condition').selectOption({ label: 'reached a goal' });
   await rule.getByLabel('Of which messages').selectOption({ label: 'Offline mode' });
+  // One that has not begun has reached nobody, and the server refuses it.
+  await expect(rule.getByLabel('Of which messages').getByRole('option', { name: 'Still a draft' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Save the segment' }).click();
   await expect(page.getByText('Segment saved.')).toBeVisible();
   expect((await s.api<{ definition: { groups: { rules: unknown[] }[] } }>(`/segments/${made!.id}`)).definition.groups[0]!.rules).toEqual([{ field: 'engagement', operator: 'reached_goal', days: 30, sending: campaign.id }]);

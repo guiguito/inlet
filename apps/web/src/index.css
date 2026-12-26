@@ -282,6 +282,10 @@
     max-width: 48rem;
     padding-top: 1.25rem;
   }
+  /* Several panels in the second column. */
+  .settings > [data-slot='card'] > div:not([data-slot]) {
+    padding-top: 1.25rem;
+  }
 }
 
 /* A table inside a panel's or dialog's own padding lines up with the text above it. */

@@ -498,6 +498,8 @@ curl -s -X POST "$API/held/release" -H "Cookie: $SESSION" -H "$JSON" -d '{"all":
 curl -s -X POST "$API/held/drop" -H "Cookie: $SESSION" -H "$JSON" -d '{"messageIds": ["msg_…"], "confirmRecipientCount": 1}'
 ```
 
+On screen: Settings, Keys and agents, which also names the issues and campaigns held since key sending was turned off. The question before the switch says what it will hold, or what it does not let go.
+
 Only a signed-in Creator or Admin releases or drops them, with the exact number: `recipients` to release, `people` to drop. Whoever left the list meanwhile receives nothing,
 nor does somebody asked to come back who has come back since. **They wait until one of you decides**, however long that takes: a confirmation that waited leaves with a link that is good for seven days. A welcome that
 was dropped is not made again. Somebody whose question was dropped can be asked again. A question that waits stops nobody from asking for themselves: when they use a form, theirs leaves and the other is canceled.
@@ -1456,8 +1458,10 @@ Link the email database to an analytics database of the same project, and what h
 ```bash
 curl -s -X PUT "$API/analytics-link" -H "$JSON" -b "$SESSION" -d '{"analyticsDatabaseId": "adb_…"}'   # signed in, as an Admin of both; null takes it away
 curl -s "$API/analytics-link" -H "$AUTH"
-# {"linked": {"analyticsDatabaseId": "adb_…", "name": "Usage", "since": "…", "waiting": {"events": 0, "since": null}, "refused": [{"code": "event_too_old", "events": 12, "lastAt": "…"}]}}
+# {"linked": {"analyticsDatabaseId": "adb_…", "name": "Usage", "since": "…", "waiting": {"events": 0, "since": null}, "refused": [{"code": "event_too_old", "events": 12, "lastAt": "…"}]}, "openGoals": []}
 ```
+
+On screen: Settings, General. `openGoals` names the issues and campaigns whose goal a change would end.
 
 Each message of a contact with a user ID then makes background events of that user: `email_sent`, `email_delivered`, `email_clicked`, `email_bounced`, `email_complained` and `email_unsubscribed`, of the category `email`, with the parameters `sending`, `sendingKind`, `step`, `variant` and `list`. A funnel by user goes from `email_clicked` to
 `order_paid`; a cohort can begin with an email. They count in no active figure, as any background event.

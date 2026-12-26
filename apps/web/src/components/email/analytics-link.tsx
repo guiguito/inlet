@@ -143,7 +143,7 @@ export function AnalyticsLinkCard({ unsaved }: { unsaved: Unsaved }) {
                     <SendingNames sendings={linked.openGoals} />
                   </div>
                 ) : null}
-                <p>A draft or a scheduled one whose goal is an event of {nameOf(linked)} {asking === 'away' ? 'cannot be sent until its goal is changed' : 'looks for that event in the new one'}.</p>
+                <p>What is a draft or scheduled, with an event of {nameOf(linked)} as its goal, {asking === 'away' ? 'cannot be sent until its goal is changed' : 'looks for that event in the new one'}.</p>
               </>
             ) : null}
             {asking === 'link' ? (

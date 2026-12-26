@@ -90,6 +90,8 @@ describe('the previews of a newsletter', () => {
     expect(html).not.toContain('As it was.');
     expect((await visit(h.app, '/n/harbour-notes/winter-tides')).body).toContain('As it was.');
     expect((await c.ask('POST', `/newsletters/${n.id}/preview`, { what: 'reader', issueId: one.id, correction: { title: 'x', content: {} } })).statusCode).toBe(400);
+    const broken = await c.ask('POST', `/newsletters/${n.id}/preview`, { what: 'reader', issueId: one.id, correction: { title: 'x', content: { en: edition('Winter tides', '{{#if first_name}}Hello') } } });
+    expect([broken.statusCode, broken.json().error]).toMatchObject([400, { code: 'content_invalid', details: [{ path: expect.stringMatching(/^en\.blocks\.0/), message: expect.stringMatching(/./) }] }]);
     // Of the page of one issue alone: elsewhere it would be left out without a word.
     for (const elsewhere of [{ what: 'reader' }, { what: 'message', issueId: one.id }, { what: 'subscribe', issueId: one.id }]) expect((await c.ask('POST', `/newsletters/${n.id}/preview`, { ...elsewhere, correction })).statusCode, elsewhere.what).toBe(400);
   });

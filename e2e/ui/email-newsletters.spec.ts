@@ -486,12 +486,12 @@ test('a correction with a mistake says where it is, and leaving while one is pub
   await s.api(`/issues/${id}/publish-web`, { revision: 0 });
   await signIn(page);
   await page.goto(s.at(`&open=${id}&on=page`));
-  const text = page.getByTestId('correction').locator('[data-block] [contenteditable=true]').first();
+  const text = page.getByTestId('correction').getByRole('textbox', { name: 'Text', exact: true }).first();
   await text.click();
   await page.keyboard.press('End');
   await page.keyboard.type(' {{#if first_name}}Hello');
   // Before it is pressed, by the preview.
-  await expect(page.getByTestId('pages-preview').getByTestId('checks')).toContainText(/first_name|condition|\{\{/i);
+  await expect(page.getByTestId('pages-preview').getByTestId('checks')).toContainText('means nothing here');
   await page.getByRole('button', { name: 'Correct the page' }).click();
   await expect(page.getByTestId('correction')).toContainText('Body: to correct');
   await page.getByRole('button', { name: 'Go to it' }).first().click();

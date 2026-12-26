@@ -377,7 +377,7 @@ function RuleRow({ rule, label, problems, judged, onChange, onRemove }: { rule: 
     <div role="group" aria-label={label} className="space-y-2 rounded-md border p-3" data-testid="segment-rule">
       <div className="flex items-start gap-2">
         <div className="flex min-w-0 flex-1 flex-wrap items-start gap-2">
-        <div className="w-full sm:w-48">
+        <div className="w-full sm:w-56">
           <select
             className={select}
             aria-label="Field"
@@ -493,9 +493,9 @@ function Unreported({ name }: { name: string }) {
 
 /** EM-064: marketing messages of any list, of one, or one issue or campaign. */
 function OfWhich({ rule, listOptions, onChange }: { rule: RuleForm; listOptions: ReactNode; onChange: (patch: Pick<RuleForm, 'list' | 'sending'>) => void }) {
-  const [opened, setOpened] = useState(rule.sending !== '');
-  const sendings = useSendingNames(opened);
-  const known = sendings.data?.sendings;
+  const sendings = useSendingNames();
+  // The server refuses one that has not begun: "received none" of it would hold for everyone.
+  const known = sendings.data?.sendings.filter(({ startedAt }) => startedAt !== null);
   const LIST = 'lst_';
   return (
     <div className="min-w-32 flex-1 sm:max-w-56">
@@ -503,8 +503,6 @@ function OfWhich({ rule, listOptions, onChange }: { rule: RuleForm; listOptions:
         className="select-native w-full"
         aria-label="Of which messages"
         value={rule.sending || rule.list}
-        // Read when somebody is about to choose: most rules are of no single one.
-        onFocus={() => setOpened(true)}
         onChange={({ target: { value } }) => onChange(value === '' || value.startsWith(LIST) ? { list: value, sending: '' } : { list: '', sending: value })}
       >
         <option value="">on any list</option>

@@ -852,8 +852,13 @@ test('the code samples run as they are printed', async ({ page, request }) => {
   expect(again).toContain(sent.id);
   const contact = JSON.parse(execFileSync('bash', ['-c', (await page.getByTestId('contact-curl').textContent())!], { env, encoding: 'utf8' }));
   expect(contact).toMatchObject({ outcome: 'created', contact: { address: 'ada@example.com', subscriptions: [{ listKey: 'product-updates', state: 'pending' }] } });
-  await page.getByRole('tab', { name: 'Node' }).last().click();
+  await page.getByRole('tab', { name: 'Node' }).nth(1).click();
   expect(execFileSync('node', ['--input-type=module', '-e', (await page.getByTestId('contact-Node').textContent())!], { env, encoding: 'utf8' })).toContain('unchanged');
+  // What they did, twice with the same eventId: on their timeline once.
+  execFileSync('bash', ['-c', (await page.getByTestId('event-curl').textContent())!], { env });
+  await page.getByRole('tab', { name: 'Node' }).last().click();
+  execFileSync('node', ['--input-type=module', '-e', (await page.getByTestId('event-Node').textContent())!], { env });
+  expect((await s.api(`/contacts/${contact.contact.id}/timeline`)).timeline.filter(({ kind }: { kind: string }) => kind === 'custom_event')).toHaveLength(1);
   await page.reload();
   await expect(page.getByTestId('labels')).toContainText('receipt');
   // And found by its own ID.

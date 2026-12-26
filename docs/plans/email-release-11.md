@@ -404,9 +404,9 @@ When its time comes: held if pre-flight fails or the audience grew (`audienceGre
 
 **Files:** modify `web/limits.tsx` (cap, quiet hours), `settings.tsx` (`KeySettings`: automatic messages and what is held; the linked analytics database; custom events' months), `segment-editor.tsx` with `segment-form.ts` (events, goals, a given sending), `contact.tsx` (events on the timeline), `contacts-bulk.tsx` and `imports.tsx` (confirmations and welcomes asked for, with the number), `overview.tsx`, `health.tsx` (`SENDINGS`), `activity.tsx`, `notify-panel.tsx`, `webhooks.tsx`, `hold.tsx` (each sending: had it left?), `lib/email-snippets.ts` (reporting an event). Create `web/held.tsx`. Tests: `e2e/ui/email-limits.spec.ts`, and additions to `email-hold.spec.ts` and `email-people.spec.ts`.
 
-- [ ] **Red:** browser: "sets a cap and a night, and the campaign says how many it will skip"; "releases what a key made wait"; "links an analytics database and says what is copied"; "answers whether a restored campaign had left"; "an import asks its people to confirm, with the number".
-- [ ] **Green**, **Whole**, **Record**
-- [ ] **Commit** `The settings, limits and records of sendings on screen`
+- [x] **Red:** browser: "sets a cap and a night, and the campaign says how many it will skip"; "releases what a key made wait"; "links an analytics database and says what is copied"; "answers whether a restored campaign had left"; "an import asks its people to confirm, with the number".
+- [x] **Green**, **Whole**, **Record**
+- [x] **Commit** `The settings, limits and records of sendings on screen`
 
 ### Task 20: Verification, documents, PRDs
 
@@ -697,3 +697,14 @@ Each task appends what the next ones build on.
 - **`POST /newsletters/{id}/preview`** (`public-email/preview.ts`) takes a view and any field of a save that changes how it looks. `roomOf` and `shownOf` (`public-email/reader.ts`) make what the public pages show; `documentOf` (`page.ts`) is a page as text.
 - **Not on screen**: saving an issue or a campaign as a template (EM-422).
 - **Tests**: `e2e/ui/email-newsletters.spec.ts` has `seed` with `newsletter`, `write`, `people(listId, …)`, and `busy`, which writes a year of figures.
+
+### From task 19
+
+- **`held.tsx`**: `HeldCard` (Settings, Keys and agents), `HeldNote({listId})` for any page whose messages may wait, `KeySwitch`, `SendingNames`. **Release 12**: the messages of a flow that a key caused are held by the same `ofKeysSql` (`services/email/automatic.ts`), and the words "welcome" in `held.tsx` need theirs.
+- **`Waits`** (`web/campaign.tsx`) has a sentence for each `for` of `WAITS_FOR` (`sending-parts.tsx`). A new reason is added there and in `waitsOf`.
+- **`useEdits`, `useUnsaved`, `useDirty`, `Unsaved`** (`web/parts.tsx`): several forms on one page with one question before leaving. `sending()` before a save and `reset()` after it keep what was typed in between. **`AskBeforeLeaving` takes `leaving`**, a ref: whether somebody was already on the way out when an answer came.
+- **`SaveAsTemplate`** (`web/save-as-template.tsx`) serves a message, an issue and a campaign.
+- **`noSubject`** (`lib/email-messages.ts`) says why a message shows no subject.
+- **`useSendingNames`** reads the newest 200 campaigns, and 50 issues of each newsletter; an older one is said to be earlier, without its name. It has drafts too: filter by `startedAt` where the server wants one that has begun.
+- **The segment editor** has the rule `event` and the scope `sending`, in a segment as in the audience of a campaign.
+- **Tests**: `e2e/ui/email-limits.spec.ts` has `waiting`, people whose welcome a key made wait, and `slow`, an answer held until it is let go. Its last test takes the pictures.

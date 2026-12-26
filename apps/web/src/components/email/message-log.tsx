@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { SearchIcon, XIcon } from 'lucide-react';
-import { messagesApi, type LoggedMessage, type MessageFilter, type MessageState } from '@/lib/email-messages';
+import { messagesApi, noSubject, type LoggedMessage, type MessageFilter, type MessageState } from '@/lib/email-messages';
 import { STREAMS } from '@/lib/email-delivery';
 import { formatDateTime, toLocalInput } from '@/lib/format';
 import { EmptyState } from '@/components/empty-state';
@@ -190,7 +190,7 @@ export function LogPanel() {
                   </TableCell>
                   <TableCell className="min-w-52 max-w-md">
                     <span className="line-clamp-2 break-words" dir="auto">
-                      {message.subject ?? <span className="text-muted-foreground">{message.storeContent ? 'Content deleted' : 'Content not kept'}</span>}
+                      {message.subject ?? <span className="text-muted-foreground">{noSubject(message)}</span>}
                     </span>
                   </TableCell>
                   <TableCell className="min-w-44 max-w-64">

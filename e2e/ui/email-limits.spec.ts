@@ -188,6 +188,10 @@ test('a campaign says who sleeps and until when, also while its next wave is on 
   await expect(page.getByTestId('why')).toContainText('Its next wave is on hold');
   await expect(page.getByTestId('waits')).toContainText('6 messages wait');
   await expect(page.getByText('The last messages are leaving')).toHaveCount(0);
+  // Its messages have no subject yet: nothing of them was deleted.
+  await page.goto(s.at('messages', '&panel=log'));
+  await expect(page.getByText('Written when it leaves')).toHaveCount(10);
+  await expect(page.getByText('Content deleted')).toHaveCount(0);
 });
 
 // --- What a key made wait -----------------------------------------------------------------------------
@@ -217,8 +221,8 @@ test('releases what a key made wait', async ({ page, request, browser }) => {
   }
 
   // Some of them: the number is the server's, of that moment, and is on the button.
-  await held.getByRole('row').filter({ hasText: 'ada@example.com' }).getByRole('checkbox').click();
-  await held.getByRole('row').filter({ hasText: 'cy@example.com' }).getByRole('checkbox').click();
+  await held.getByRole('listitem').filter({ hasText: 'ada@example.com' }).getByRole('checkbox').click();
+  await held.getByRole('listitem').filter({ hasText: 'cy@example.com' }).getByRole('checkbox').click();
   await held.getByRole('button', { name: 'Send the 2 chosen' }).click();
   await expect(dialog(page)).toContainText('1 person');
   await expect(dialog(page)).toContainText('left since');
@@ -270,7 +274,7 @@ test('the switch of key sending says what it holds, and what it does not let go'
   const key = page.getByRole('switch', { name: 'Let keys and agents send to many people' });
   await key.click();
   await expect(dialog(page)).toContainText('to everybody it can reach');
-  await expect(key).not.toBeChecked();
+  expect((await s.api('')).keySending).toBe(false);
   await dialog(page).getByRole('button', { name: 'Let keys send' }).click();
   await expect(key).toBeChecked();
   await expect(key).toBeFocused();
@@ -432,5 +436,84 @@ test('a read that fails behind a page leaves what the page has', async ({ page, 
     await page.waitForTimeout(500);
     await expect(page.locator('main'), search).toContainText(has);
     await page.unroute(/\/v1\/email-databases\/[^/]+\/.+/, block);
+  }
+});
+
+// --- Pictures ----------------------------------------------------------------------------------------------
+
+test('every screen of limits and of what waits, in both themes, at 1440 and 390 pixels', async ({ page, request }) => {
+  test.setTimeout(420_000);
+  const s = await seed(request, 'Screens');
+  await s.people(named('p', 12));
+  // Of key sending: what was held, and what would be.
+  await s.api('', { keySending: true }, 'PATCH');
+  const byAgent = await s.write({ name: 'The autumn release, as an agent wrote it for everybody who follows the harbour charts and their many updates' });
+  await s.byKey(`/sendings/${byAgent.id}/schedule`, { local: '2031-03-04T09:00', timezone: 'UTC', confirmRecipientCount: 12 }, 'PUT');
+  await s.api('', { keySending: false }, 'PATCH');
+  await s.waiting(['ada.of.a.very.long.address.that.does.not.end@subsidiary.example.com', ...named('customer', 30)]);
+  await s.api(`/lists/${s.list.id}/subscriptions`, { address: 'customer1@example.com', state: 'unsubscribed' });
+  await s.api('/limits', { frequencyCap: { messages: 2, days: 7 }, quietHours: { from: '22:00', to: '08:00' } }, 'PATCH');
+  // Two sent, one going on and one to come.
+  const last = await s.write({ name: 'Last week' });
+  await s.sendNow(last.id);
+  const minute = (from: number) => new Date(Date.now() + from * 60_000).toISOString().slice(11, 16);
+  const asleep = await s.write({ name: 'To those who sleep', plan: { steps: [{ people: 6, release: 'by_itself' }, { rest: true }], release: 'by_hand', everyMinutes: 240 } });
+  await s.api('/limits', { quietHours: { from: minute(-660), to: minute(720) } }, 'PATCH');
+  await s.sendNow(asleep.id);
+  await expect.poll(async () => (await s.read(asleep.id)).waits.length, { timeout: 30_000 }).toBe(1);
+  await s.api('/limits', { quietHours: { from: '22:00', to: '08:00' } }, 'PATCH');
+  const later = await s.write({ name: 'Next year' });
+  await s.api(`/sendings/${later.id}/schedule`, { local: '2031-03-04T09:00', timezone: 'Asia/Tokyo', confirmRecipientCount: await s.count(later.id) }, 'PUT');
+  // The link, with something late and something refused.
+  for (const name of ['Harbour app', 'Harbour site']) await request.post(`/v1/projects/${s.projectId}/analytics-databases`, { data: { name, timezone: 'UTC' } });
+  const [app] = (await (await request.get(`/v1/projects/${s.projectId}/analytics-databases`)).json()) as { id: string; name: string }[];
+  await s.api('/analytics-link', { analyticsDatabaseId: app!.id }, 'PUT');
+  await sql(`insert into email_analytics_refusals (email_database_id, code, events, last_at) values ($1, 'event_name_limit', 1204, now()), ($1, 'event_too_old', 3, now())`, [s.databaseId]);
+  await s.api('/events', { contact: { address: 'p1@example.com' }, name: 'order_paid', params: { total: 42, currency: 'EUR' } });
+  await s.api('/segments', { name: 'Buyers', description: '', definition: { match: 'all', groups: [{ match: 'all', rules: [{ field: 'event', name: 'order_paid', operator: 'performed', days: 30, times: 2 }, { field: 'engagement', operator: 'reached_goal', days: 90, sending: last.id }] }] } });
+  const [segment] = (await s.api('/segments')).segments;
+  const [contact] = (await s.api('/contacts/search', { search: 'p1@' })).contacts;
+
+  await signIn(page);
+  await page.goto(s.at('messages'));
+  const press = (name: string | RegExp, role: 'button' | 'switch' = 'button') => async () => {
+    await page.getByRole(role, { name }).first().click();
+    await expect(dialog(page)).toBeVisible();
+    await expect(dialog(page)).not.toContainText(/Counting|Looking at/);
+  };
+  const imported = async () => {
+    await page.getByRole('tab', { name: 'Paste rows' }).click();
+    await page.getByRole('textbox').first().fill('email\nnew1@example.com\nnew2@example.com');
+    await page.getByRole('button', { name: /^Read the/ }).click();
+    await page.getByLabel('Where did they agree?').fill('Sign-up form, 2025');
+    await page.getByRole('switch', { name: 'Send them the welcome message' }).click();
+  };
+  const screens: [string, string, (() => Promise<void>)?][] = [
+    ['overview', s.at('messages')], ['health', s.at('delivery', '&panel=health')], ['limits', s.at('delivery', '&panel=limits')],
+    ['keys', s.at('settings', '&panel=keys')], ['send-held', s.at('settings', '&panel=keys'), press('Send them all')], ['drop-held', s.at('settings', '&panel=keys'), press('Drop them all')], ['switch-on', s.at('settings', '&panel=keys'), press(/Let keys and agents/, 'switch')],
+    ['general', s.at('settings', '&panel=general')], ['unlink', s.at('settings', '&panel=general'), press('Take the link away')], ['activity', s.at('settings', '&panel=activity')], ['notify', s.at('settings', '&panel=notifications')],
+    ['list', s.at('people', `&panel=lists&open=${s.list.id}`)], ['segment', s.at('people', `&panel=segments&open=${segment.id}`)], ['contact', s.at('people', `&open=${contact.id}`)], ['asleep', s.at('messages', `&panel=campaigns&open=${asleep.id}`)],
+    ['template', s.at('messages', `&panel=campaigns&open=${last.id}`), async () => { await page.getByRole('button', { name: 'More', exact: true }).click(); await page.getByRole('menuitem', { name: 'Save as a template' }).click(); }],
+    ['import', s.at('people', `&open=import&to=${s.list.id}`), imported], ['import-asks', s.at('people', `&open=import&to=${s.list.id}`), async () => { await imported(); await page.getByRole('button', { name: 'Import 2 lines' }).click(); await expect(dialog(page)).toBeVisible(); }],
+    ['samples', s.at('messages', '&panel=transactional&open=samples')],
+  ];
+  for (const [width, theme] of [[1440, 'light'], [1440, 'dark'], [390, 'light'], [390, 'dark']] as const) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.evaluate((value) => localStorage.setItem('inlet-theme', value), theme);
+    for (const [name, href, then] of screens) {
+      // One that was typed in asks before it is left, in the browser's own words.
+      await page.goto('about:blank').catch(() => undefined);
+      await page.goto(href);
+      await expect(page.locator('main .animate-pulse')).toHaveCount(0);
+      await then?.();
+      await noSideways(page, `${name} at ${width}`);
+      const unnamed = await page.evaluate(() =>
+        [...document.querySelectorAll('main :is(input:not([type=file]), select, textarea, button, iframe), [role=dialog] :is(input, select, textarea, button)')]
+          .filter((one) => !(one as HTMLInputElement).labels?.length && !one.getAttribute('aria-label') && !one.getAttribute('aria-labelledby') && !one.getAttribute('title') && !one.textContent?.trim() && !one.hasAttribute('aria-hidden'))
+          .map((one) => one.outerHTML.slice(0, 200)),
+      );
+      expect(unnamed, name).toEqual([]);
+      await page.screenshot({ path: test.info().outputPath(`${width}-${theme}-${name}.png`), fullPage: !then || name === 'import', animations: 'disabled' });
+    }
   }
 });

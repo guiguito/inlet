@@ -8358,3 +8358,16 @@ On the development machine at a load of 5, 100,000 recipients beside 204,000 con
 - **Deleting an issue that was sent is two acts with two names**: "Take it out of the archive", then "Delete its report" among the deleted ones.
 - **The calendar is a table by week from 1280 pixels, and below that a list of the days that hold something**: a seventh of anything narrower cuts names. It names those of one list on one day, and says that it compares lists. Times are those of the email database, with the reader's own where they differ.
 - **The figures of a newsletter have one chart**, gained above zero and lost below, on one scale, by day, and by seven days over a year. The way from a view to a subscription is a table: a funnel drawn across pages, cards and forms of other sites would compare what nobody counted. What does not apply is a dash, what nobody counts says so, and neither is a zero.
+
+### 38.19 Limits, what waits, the link and the restore on screen
+
+- **`waits` is a list**, one line for each reason: quiet hours, warm-up, quota. Sleepers are counted apart, since they leave at their own morning whatever the quota does. It is also said while the next wave is on hold, because what was released goes on. The end of a wait for a warm-up is left to the plan, which a person may change at any moment.
+- **`/held` answers all that its page says**: `listId` narrows it, `sendings` names the issues and campaigns held since key sending was turned off, `wouldHold` what turning it off would hold now. *Rejected*: a route for each, whose numbers would be of different moments.
+- **The number of people is asked of the server as the dialog opens**, by a release or a drop without a number, which it refuses with the right one, as in 38.17. Dropping counts everybody; sending leaves out who left.
+- **What waits is a list of ten and not a table**: in the second column of the settings and on a phone, a table scrolled sideways.
+- **The switch of key sending asks both ways.** Off names what it holds; on says that it lets go nothing of what waits.
+- **The link to an analytics database is in Settings, General**, beside what the email database is. `openGoals` names the goals that a change ends.
+- **The restore hold names each sending with its question, and the question is answered on the page of each**: it needs the report to be answered well.
+- **A segment names an issue or a campaign only once it has begun**: the server refuses any other, since "received none" of it would hold for everybody.
+- **A message to many without a subject is "Written when it leaves"**: it is written for each person at that moment. It was said to be deleted.
+- **A correction with a mistake is refused by the preview too, with its places**: the page was shown without the part that could not be made.

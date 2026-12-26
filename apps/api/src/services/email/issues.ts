@@ -54,7 +54,7 @@ export async function listIssues(ctx: AppContext, database: EmailDatabaseRow, ne
 // --- Its page ----------------------------------------------------------------------
 
 /** That each edition a page would show can be shown, the default one of its newsletter among them. What only a message needs, such as a way to leave, is not asked. */
-async function assertShowable(ctx: AppContext, tx: Db, database: EmailDatabaseRow, newsletter: EmailNewsletterRow, content: Content): Promise<void> {
+export async function assertShowable(ctx: AppContext, tx: Db, database: EmailDatabaseRow, newsletter: EmailNewsletterRow, content: Content): Promise<void> {
   const languages = completeLanguages(content);
   if (!languages.includes(newsletter.defaultLanguage)) throw contentInvalid(`The edition in ${newsletter.defaultLanguage}, the default language of the newsletter, needs a subject and a body.`, [], newsletter.defaultLanguage);
   const context = await compileContext(ctx, tx, database, content, { kind: 'marketing', senderId: newsletter.senderId, brandId: newsletter.brandId });

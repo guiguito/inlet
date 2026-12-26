@@ -5,7 +5,7 @@ import { emailSendings, emailSubscriptions, type EmailDatabaseRow } from '../db/
 import { apiError } from '../lib/errors.js';
 import { previewContent, readIn } from '../services/email/content.js';
 import { pageFacts, pageOf, publishedAtOf } from '../services/email/issue-pages.js';
-import { findIssue, publicIssues, type IssueShown } from '../services/email/issues.js';
+import { assertShowable, findIssue, publicIssues, type IssueShown } from '../services/email/issues.js';
 import { editedNewsletter, type NewsletterPatch } from '../services/email/newsletters.js';
 import { listWords } from '../services/email/subscriptions-confirmation.js';
 import { subscribe } from './newsletter-views.js';
@@ -67,6 +67,8 @@ export async function previewNewsletter(ctx: AppContext, database: EmailDatabase
     return { ...about, html, message: { subject, preheader, from } };
   }
   const [article] = await articlesOf(ctx, room, [{ edition: issue.content[shownIn]!, language: shownIn }]);
+  // A correction that could not be published says where its mistakes are, and is not shown as a page without its text (EM-407).
+  if (!article && correction) await assertShowable(ctx, ctx.db, database, newsletter, correction.content);
   const more = (await publicIssues(ctx.db, newsletter, { limit: LATEST + 1 })).filter((one) => one.id !== issue.id).slice(0, LATEST);
   return { ...about, message: null, html: document(reader(ctx, room, { issue, language: shownIn, article: article ?? null, preview: false, more, subscribable: subscribable(room), referrer: '' })) };
 }
