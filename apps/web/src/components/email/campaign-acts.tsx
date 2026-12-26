@@ -2,13 +2,13 @@ import { useRef, useState, type ReactNode } from 'react';
 import { ArchiveIcon, CopyIcon, EllipsisIcon, PauseIcon, PlayIcon, SquareIcon, TrashIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { isLost, isOver, receiving, sendingsApi, type Sending } from '@/lib/email-sendings';
-import { formatDateTime, pluralize } from '@/lib/format';
+import { pluralize } from '@/lib/format';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { ActProblem, DeliveryLink, focusTitle, State } from './delivery-parts';
-import { MenuWords, useAct, usePeople, usePlace, useRefresh, ViewHeader } from './parts';
+import { focusNext, MenuWords, useAct, usePeople, usePlace, useRefresh, ViewHeader } from './parts';
 import { readWhen, ScheduleField, tomorrow } from './schedule-field';
 import { SendDialog, type SendAct } from './send-dialog';
 import { BothTimes, GuardReason, people, SendingLink, SendingState, useImportNames, useMaySend, useSendingWritten } from './sending-parts';
@@ -41,6 +41,7 @@ export function CampaignHeader({ sending, meta, acts }: { sending: Sending; meta
 /** EM-217: what goes on once a person confirms it, waves already released included. */
 const goesOn = ({ held }: Sending) => held?.reason === 'wave_held' || held?.reason === 'events_missing';
 export const isRestored = ({ held }: Sending) => held?.reason === 'restored_from_backup';
+const isGuarded = ({ paused }: Sending): boolean => paused?.by === 'guard' && paused.figures !== null;
 /** How many are not written to if it stops now. */
 export const notWrittenTo = (sending: Sending): number =>
   Math.max(0, receiving(sending) - sending.waves.reduce((sum, { figures }) => sum + figures.accepted + figures.failed + figures.unknown + figures.skippedFrequencyCap, 0));
@@ -124,7 +125,8 @@ export function CampaignActs({ sending, onAsk, before, children }: { sending: Se
           </>
         );
       case 'paused':
-        return <>{may ? button('Resume', () => onAsk('resume'), { icon: <PlayIcon />, main: true }) : null}{stop}</>;
+        // One that the guard paused is resumed beside the reason, once that is read.
+        return <>{may && !isGuarded(sending) ? button('Resume', () => onAsk('resume'), { icon: <PlayIcon />, main: true }) : null}{stop}</>;
       case 'failed':
         return button('Make it a draft again', press(() => sendingsApi.unschedule(database.id, id), 'It is a draft again.'), { main: true });
       case 'sent':
@@ -232,7 +234,7 @@ export function Why({ sending, onAsk }: { sending: Sending; onAsk: (act: SendAct
         </div>
       ) : null}
       {held ? <Held sending={sending} /> : null}
-      {paused ? <Paused sending={sending} /> : null}
+      {paused ? <Paused sending={sending} onAsk={onAsk} /> : null}
       {newer ? (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t pt-3">
           <div className="min-w-0 flex-1 basis-72 [&>p]:max-w-[84ch]">
@@ -301,16 +303,17 @@ function Held({ sending }: { sending: Sending }) {
   );
 }
 
-function Paused({ sending }: { sending: Sending }) {
+function Paused({ sending, onAsk }: { sending: Sending; onAsk: (act: SendAct) => void }) {
   const { database } = usePeople();
   const { may } = useMaySend(sending);
   const written = useSendingWritten();
   const [copying, setCopying] = useState(false);
   const [ending, setEnding] = useState(false);
+  const timing = useRef<HTMLButtonElement>(null);
   const { by, until, figures } = sending.paused!;
   const end = useAct<Sending, string | null>({
     mutationFn: (pausedUntil) => sendingsApi.save(database.id, sending.id, { revision: sending.revision, pausedUntil }),
-    onSuccess: (now) => (void written(now), setEnding(false)),
+    onSuccess: (now) => (void written(now), setEnding(false), focusNext(timing)),
   });
   const [when, setWhen] = useState(() => tomorrow(database.timezone));
   const found = readWhen(when);
@@ -324,10 +327,17 @@ function Paused({ sending }: { sending: Sending }) {
           <GuardReason figures={figures} />
           <p>Going on may send all your mail to spam. Resume it if you know why this happened and that it is over.{figures.waveHeld ? ' Its next wave was on hold, and will be again.' : ''}</p>
         </div>
-        {may && sending.guardCause && sending.guardCause.imports.length + sending.guardCause.domains.length > 0 ? (
-          <Button size="sm" onClick={() => setCopying(true)}>
-            Go on in a copy without them
-          </Button>
+        {may ? (
+          <span className="flex flex-wrap gap-2">
+            {sending.guardCause && sending.guardCause.imports.length + sending.guardCause.domains.length > 0 ? (
+              <Button size="sm" onClick={() => setCopying(true)}>
+                Go on in a copy without them
+              </Button>
+            ) : null}
+            <Button size="sm" variant="outline" onClick={() => onAsk('resume')}>
+              Resume
+            </Button>
+          </span>
         ) : null}
         {copying ? <WithoutThem sending={sending} onClose={() => setCopying(false)} /> : null}
       </div>
@@ -340,11 +350,11 @@ function Paused({ sending }: { sending: Sending }) {
           <State tone="paused" className="font-medium">
             Your team paused it
           </State>
-          <p>{until ? `It goes on by itself on ${formatDateTime(until)}.` : 'Nothing more leaves until somebody resumes it.'}</p>
+          <p>{until ? <>It goes on by itself on <BothTimes at={until} timezone={database.timezone} />.</> : 'Nothing more leaves until somebody resumes it.'}</p>
         </div>
         {may && !ending ? (
           <span className="flex flex-wrap gap-2">
-            <Button size="sm" variant="outline" onClick={() => setEnding(true)}>
+            <Button ref={timing} size="sm" variant="outline" onClick={() => setEnding(true)}>
               {until ? 'Change that time' : 'Resume it at a time'}
             </Button>
             {until ? (
@@ -362,7 +372,7 @@ function Paused({ sending }: { sending: Sending }) {
             <Button size="sm" disabled={end.isPending || !('at' in found)} onClick={() => 'at' in found && end.mutate(found.at.toISOString())}>
               Resume it then
             </Button>
-            <Button size="sm" variant="outline" onClick={() => (end.reset(), setEnding(false))}>
+            <Button size="sm" variant="outline" onClick={() => (end.reset(), setEnding(false), focusNext(timing))}>
               Cancel
             </Button>
           </div>
@@ -434,7 +444,7 @@ function Restored({ sending }: { sending: Sending }) {
   const { database, canEdit } = usePeople();
   const { may } = useMaySend(sending);
   const written = useSendingWritten();
-  const [asking, setAsking] = useState<'left' | 'not' | null>(null);
+  const [asking, setAsking] = useState<'left' | 'not' | 'draft' | null>(null);
   const answered = sending.held!.details.hadLeft;
   const ended = useAct({
     mutationFn: () => sendingsApi.confirm(database.id, sending.id, { hadLeft: true, ...(sending.draft.stream === 'service' ? { promotesNothing: true } : {}) }),
@@ -442,8 +452,14 @@ function Restored({ sending }: { sending: Sending }) {
   });
   const draftAgain = useAct({
     mutationFn: () => sendingsApi.unschedule(database.id, sending.id, false),
-    onSuccess: (now) => (void written(now), toast.success('It is a draft again.'), focusTitle()),
+    onSuccess: (now) => (void written(now), toast.success('It is a draft again.'), setAsking(null), focusTitle()),
   });
+  const draftInstead =
+    sending.waves.length === 0 ? (
+      <Button size="sm" variant="outline" onClick={() => (draftAgain.reset(), setAsking('draft'))}>
+        Make it a draft
+      </Button>
+    ) : null;
   if (database.hold) {
     return (
       <div className="max-w-[84ch] space-y-1">
@@ -474,7 +490,7 @@ function Restored({ sending }: { sending: Sending }) {
             <p>The first answer stands.</p>
           </>
         ) : (
-          <p>The same answer finishes it. The other one is not taken any more: to change your mind, stop it.</p>
+          <p>{answered ? 'The same answer finishes it.' : sending.waves.length === 0 ? 'Finish that and it is sent, or make it a draft and nothing is.' : 'Finish that and it goes on being sent.'} The other answer is not taken any more: to change your mind, stop it.</p>
         )}
       </div>
       {may || (canEdit && answered !== false) ? (
@@ -489,22 +505,32 @@ function Restored({ sending }: { sending: Sending }) {
                   It had not left
                 </Button>
               ) : null}
-              {sending.waves.length === 0 ? (
-                <Button size="sm" variant="ghost" disabled={draftAgain.isPending} onClick={() => draftAgain.mutate()}>
-                  Make it a draft
-                </Button>
-              ) : null}
+              {draftInstead}
             </>
           ) : (
-            <Button size="sm" onClick={() => setAsking(answered ? 'left' : 'not')}>
-              Finish that
-            </Button>
+            <>
+              <Button size="sm" onClick={() => setAsking(answered ? 'left' : 'not')}>
+                Finish that
+              </Button>
+              {answered ? null : draftInstead}
+            </>
           )}
         </div>
       ) : (
         <p>{sending.draft.stream === 'service' ? 'An Admin answers for a service campaign.' : 'A Creator or Admin answers.'}</p>
       )}
-      <ActProblem error={draftAgain.error} />
+      <ConfirmDialog
+        open={asking === 'draft'}
+        onOpenChange={(open) => !open && setAsking(null)}
+        title={`Make ${sending.name} a draft again?`}
+        confirmLabel="It had not left: make it a draft"
+        pendingLabel="Making it a draft"
+        pending={draftAgain.isPending}
+        onConfirm={() => draftAgain.mutate()}
+        description={<p>This says that it had not left. Nothing is sent: you read it and send it as any other. If it had left, people would receive it twice.</p>}
+      >
+        <ActProblem error={draftAgain.error} lost="No answer came. Close this: the page shows whether it is a draft." />
+      </ConfirmDialog>
       {asking === 'not' ? <SendDialog sending={sending} act="confirm" hadLeft={false} onClose={() => setAsking(null)} /> : null}
       <ConfirmDialog
         open={asking === 'left'}

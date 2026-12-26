@@ -1,5 +1,5 @@
 {
-  "id": "240170b6-d685-4eb6-b920-b93bc00011d7",
+  "id": "90bd9059-66c6-4cab-8786-9ff56d5a21b4",
   "prevId": "3dd5663b-6722-48ce-afb8-73b20e2d8a05",
   "version": "7",
   "dialect": "postgresql",
@@ -12715,6 +12715,18 @@
         "guard_since": {
           "name": "guard_since",
           "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "guard_cause": {
+          "name": "guard_cause",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "changes_id": {
+          "name": "changes_id",
+          "type": "text",
           "primaryKey": false,
           "notNull": false
         },

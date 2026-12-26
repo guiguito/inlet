@@ -1631,6 +1631,10 @@ export const emailSendings = pgTable(
     winnerAt: time('winner_at'),
     /** EM-260: after a resume, the guard judges what was accepted since. */
     guardSince: time('guard_since'),
+    /** EM-263: the imports and the domains to leave out of what follows it, of every pause of the guard. */
+    guardCause: jsonb('guard_cause').$type<{ imports: string[]; domains: string[] }>(),
+    /** EM-472: the draft that holds what was typed beside the version that left. It may be deleted since. */
+    changesId: text('changes_id'),
     // --- The goal (EM-624 to EM-627): when it stops being read, and its figures from then on ---
     goalUntil: time('goal_until'),
     goalFigures: jsonb('goal_figures').$type<Record<string, unknown>>(),

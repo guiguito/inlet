@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import { groupSizes, type Content, type SendingTest } from '@inlet/shared/email';
 import { copyOf } from '@/lib/email-blocks';
 import { Input } from '@/components/ui/input';
@@ -14,12 +15,20 @@ const TELLS_FROM = 30;
 
 export function TestField({ test, onChange, content, count, heldOut, hasGoal, disabled }: { test: SendingTest | null; onChange: (test: SendingTest | null) => void; content: Content; /** Who receives it, and who is held out. */ count: number | null; heldOut: number; hasGoal: boolean; disabled: boolean }) {
   const shared = test ? { sharePercent: test.sharePercent, splitPercent: test.splitPercent, choose: test.choose } : ({ sharePercent: 20, splitPercent: 50, choose: 'person' } as const);
-  const begin = (what: SendingTest['what']): SendingTest => (what === 'subject' ? { what, b: { subjects: {} }, ...shared } : what === 'sender_name' ? { what, b: { senderName: '' }, ...shared } : { what, b: { content: Object.fromEntries(Object.entries(content).map(([language, edition]) => [language, copyOf(edition)])) }, ...shared });
+  // EM-405: what was written of a B is kept while the page is open, whatever is chosen meanwhile.
+  const written = useRef<{ [What in SendingTest['what']]?: Extract<SendingTest, { what: What }>['b'] }>({});
+  const last = useRef(test);
+  if (test) {
+    last.current = test;
+    Object.assign(written.current, { [test.what]: test.b });
+  }
+  const begin = (what: SendingTest['what']): SendingTest => ({ ...fresh(what), ...(written.current[what] ? { b: written.current[what] } : {}) }) as SendingTest;
+  const fresh = (what: SendingTest['what']): SendingTest => (what === 'subject' ? { what, b: { subjects: {} }, ...shared } : what === 'sender_name' ? { what, b: { senderName: '' }, ...shared } : { what, b: { content: Object.fromEntries(Object.entries(content).map(([language, edition]) => [language, copyOf(edition)])) }, ...shared });
   const by = test === null || test.choose === 'person' ? 'person' : test.choose.by;
   const sizes = test && count !== null ? groupSizes(count, { holdoutPercent: 0, sharePercent: test.sharePercent, splitPercent: test.splitPercent }) : null;
   return (
     <div className="space-y-5" data-testid="test-field">
-      <Toggle checked={test !== null} disabled={disabled} onChange={(on) => onChange(on ? begin('subject') : null)} label="Test two versions" explains="Some receive A, some B, and everybody else the one that did better." />
+      <Toggle checked={test !== null} disabled={disabled} onChange={(on) => onChange(on ? (last.current ?? begin('subject')) : null)} label="Test two versions" explains="Some receive A, some B, and everybody else the one that did better." />
       {test ? (
         <fieldset disabled={disabled} className="min-w-0 space-y-4">
           <Field label="What differs in version B" className="max-w-md">

@@ -5,7 +5,7 @@ import { toast } from 'sonner';
 import type { Content, SendingDraft } from '@inlet/shared/email';
 import { ApiError } from '@/lib/api';
 import { deliveryApi } from '@/lib/email-delivery';
-import { contentOfB, sendingsApi, type Sending } from '@/lib/email-sendings';
+import { contentOfB, hasStarted, isOver, sendingsApi, type Sending } from '@/lib/email-sendings';
 import { formatRelative } from '@/lib/format';
 import { AskBeforeLeaving } from '@/components/unsaved';
 import { Problem } from '@/components/page-parts';
@@ -41,10 +41,24 @@ export function CampaignEditor({ sending, onUnsaved }: { /** As it was last read
   const queryClient = useQueryClient();
   const actorName = useActorName();
   const { may, service } = useMaySend(sending);
+  // --- What is typed and cannot be kept yet ---------------------------------------------------
+  const [unfinished, setUnfinished] = useState<Record<string, string>>({});
+  const report = useCallback((field: string, why: string | null) => setUnfinished((before) => {
+    if ((before[field] ?? null) === why) return before;
+    const { [field]: _, ...rest } = before;
+    return why === null ? rest : { ...rest, [field]: why };
+  }), []);
+  const reasons = Object.values(unfinished);
+  // A list that is still to be chosen is a draft like another: only what is typed and not kept would be lost.
+  const wouldBeLost = Object.entries(unfinished).filter(([field]) => field !== 'list').map(([, why]) => why);
+  // Neither a colleague's save nor the start of the campaign takes a rule half written off the page.
+  const hold = wouldBeLost.length > 0;
+
   /** An exemption from the cap is an Admin's to give, and goes when another rewrites it: theirs is what the server has. */
   const bodyOf = ({ capExempt, ...value }: Value) => ({ ...value, ...(isAdmin ? { capExempt } : {}) });
   const draft = useDraft<Value, Sending>({
     first: sending,
+    hold,
     valueOf,
     save: (value, revision) =>
       sendingsApi.save(database.id, sending.id, { ...bodyOf(value), revision }).then((answer) => {
@@ -57,20 +71,10 @@ export function CampaignEditor({ sending, onUnsaved }: { /** As it was last read
   const { value, saved } = draft;
   const set: Setter = (patch) => draft.change((before) => ({ ...before, ...(typeof patch === 'function' ? patch(before) : patch) }));
 
-  // --- What is typed and cannot be kept yet ---------------------------------------------------
-  const [unfinished, setUnfinished] = useState<Record<string, string>>({});
-  const report = useCallback((field: string, why: string | null) => setUnfinished((before) => {
-    if ((before[field] ?? null) === why) return before;
-    const { [field]: _, ...rest } = before;
-    return why === null ? rest : { ...rest, [field]: why };
-  }), []);
-  const reasons = Object.values(unfinished);
-  // A list that is still to be chosen is a draft like another: only what is typed and not kept would be lost.
-  const wouldBeLost = Object.entries(unfinished).filter(([field]) => field !== 'list').map(([, why]) => why);
   const [pressed, setPressed] = useState(false);
   const missing = useRef<HTMLDivElement>(null);
   const unsaved = draft.state !== 'saved';
-  useEffect(() => onUnsaved(unsaved), [unsaved]);
+  useEffect(() => onUnsaved(unsaved || hold), [unsaved, hold]);
   useEffect(() => () => onUnsaved(false), []);
 
   // --- Acts -------------------------------------------------------------------------------------
@@ -96,7 +100,10 @@ export function CampaignEditor({ sending, onUnsaved }: { /** As it was last read
       void refresh();
     },
   });
-  const started = draft.error instanceof ApiError && draft.error.code === 'sending_state_conflict';
+  // It began, or was sent by somebody else, with something on this page that it does not have.
+  const began = hasStarted(sending) || isOver(sending) || (draft.error instanceof ApiError && draft.error.code === 'sending_state_conflict');
+  const [copyAsked, setCopyAsked] = useState(false);
+  const keepMine = () => (wouldBeLost.length > 0 ? setCopyAsked(true) : copy.mutate());
 
   // --- What it says -------------------------------------------------------------------------------
   const [language, setLanguage] = useState(() => (Object.hasOwn(value.content, database.defaultLanguage) ? database.defaultLanguage : (Object.keys(value.content)[0] ?? database.defaultLanguage)));
@@ -117,7 +124,7 @@ export function CampaignEditor({ sending, onUnsaved }: { /** As it was last read
   const beside = language !== database.defaultLanguage && written[database.defaultLanguage];
 
   // --- Who ------------------------------------------------------------------------------------------
-  const waitsFor = ['list', 'segment', 'rules', 'tags'].map((field) => unfinished[field]).find(Boolean) ?? null;
+  const waitsFor = ['list', 'segment', 'rules', 'tags', 'exclude'].map((field) => unfinished[field]).find(Boolean) ?? null;
   const audience = useAudience(sending.id, { stream: value.stream, listId: value.listId, audience: value.audience, holdoutPercent: value.holdoutPercent }, waitsFor === null);
   const count = waitsFor === null ? (audience.data?.recipients ?? null) : null;
   const heldOut = audience.data?.leftOut.held_out ?? 0;
@@ -127,7 +134,7 @@ export function CampaignEditor({ sending, onUnsaved }: { /** As it was last read
     <div className="space-y-5" data-testid="campaign-page">
       <CampaignHeader
         sending={{ ...sending, name: value.name || saved.name }}
-        meta={canEdit ? <SaveStateLine draft={draft} /> : null}
+        meta={canEdit ? <SaveStateLine draft={draft} ended={began ? { why: 'It began to leave while you were writing, so what you typed is on this page only.', label: 'Keep mine as a copy', act: keepMine } : null} /> : null}
         acts={
           <CampaignActs
             sending={sending}
@@ -177,18 +184,26 @@ export function CampaignEditor({ sending, onUnsaved }: { /** As it was last read
           copying={copy.isPending}
         />
       ) : null}
-      {started ? (
-        <Note
-          tone="bad"
-          action={
-            <Button size="sm" variant="outline" disabled={copy.isPending} onClick={() => copy.mutate()}>
-              Keep mine as a copy
-            </Button>
-          }
-        >
-          <p className="font-medium">It began to leave while you were writing.</p>
-          <p>What it says cannot change any more, and what you typed since is on this page only. Keep it as a copy, or leave and lose it.</p>
-        </Note>
+      {began ? (
+        <div data-testid="began">
+          <Note
+            tone="bad"
+            action={
+              <span className="flex flex-wrap gap-2">
+                <Button size="sm" disabled={copy.isPending} onClick={keepMine}>
+                  Keep mine as a copy
+                </Button>
+                <Button size="sm" variant="outline" disabled={copy.isPending} onClick={() => draft.adopt(sending, true)}>
+                  Drop mine
+                </Button>
+              </span>
+            }
+          >
+            <p className="font-medium">It began to leave while you were writing.</p>
+            <p>What leaves is settled, and what you typed since is on this page only. Keep it as a copy, or drop it and follow the campaign.</p>
+            {copyAsked && wouldBeLost.length > 0 ? <p role="alert">{wouldBeLost.join(' ')} The copy could not hold it as it is.</p> : null}
+          </Note>
+        </div>
       ) : null}
       <ActProblem error={copy.error} lost="No answer came. Look at the list of campaigns before you try again: the copy may be there." />
 

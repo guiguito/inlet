@@ -93968,7 +93968,31 @@
                           "type": "null"
                         }
                       ],
-                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before it was over. Null otherwise."
+                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before. Null otherwise."
+                    },
+                    "changes": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-472: the draft that keeps what was written beside the version that left. Null when nothing was, or once it is deleted."
                     },
                     "goal": {
                       "anyOf": [
@@ -94748,6 +94772,7 @@
                     "nextWave",
                     "guard",
                     "guardCause",
+                    "changes",
                     "goal",
                     "test",
                     "news"
@@ -95918,7 +95943,31 @@
                           "type": "null"
                         }
                       ],
-                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before it was over. Null otherwise."
+                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before. Null otherwise."
+                    },
+                    "changes": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-472: the draft that keeps what was written beside the version that left. Null when nothing was, or once it is deleted."
                     },
                     "goal": {
                       "anyOf": [
@@ -96698,6 +96747,7 @@
                     "nextWave",
                     "guard",
                     "guardCause",
+                    "changes",
                     "goal",
                     "test",
                     "news"
@@ -100814,7 +100864,31 @@
                           "type": "null"
                         }
                       ],
-                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before it was over. Null otherwise."
+                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before. Null otherwise."
+                    },
+                    "changes": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-472: the draft that keeps what was written beside the version that left. Null when nothing was, or once it is deleted."
                     },
                     "goal": {
                       "anyOf": [
@@ -101594,6 +101668,7 @@
                     "nextWave",
                     "guard",
                     "guardCause",
+                    "changes",
                     "goal",
                     "test",
                     "news"
@@ -105322,7 +105397,31 @@
                           "type": "null"
                         }
                       ],
-                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before it was over. Null otherwise."
+                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before. Null otherwise."
+                    },
+                    "changes": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-472: the draft that keeps what was written beside the version that left. Null when nothing was, or once it is deleted."
                     },
                     "goal": {
                       "anyOf": [
@@ -106102,6 +106201,7 @@
                     "nextWave",
                     "guard",
                     "guardCause",
+                    "changes",
                     "goal",
                     "test",
                     "news"
@@ -107254,7 +107354,31 @@
                           "type": "null"
                         }
                       ],
-                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before it was over. Null otherwise."
+                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before. Null otherwise."
+                    },
+                    "changes": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-472: the draft that keeps what was written beside the version that left. Null when nothing was, or once it is deleted."
                     },
                     "goal": {
                       "anyOf": [
@@ -108034,6 +108158,7 @@
                     "nextWave",
                     "guard",
                     "guardCause",
+                    "changes",
                     "goal",
                     "test",
                     "news"
@@ -109937,7 +110062,31 @@
                           "type": "null"
                         }
                       ],
-                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before it was over. Null otherwise."
+                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before. Null otherwise."
+                    },
+                    "changes": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-472: the draft that keeps what was written beside the version that left. Null when nothing was, or once it is deleted."
                     },
                     "goal": {
                       "anyOf": [
@@ -110717,6 +110866,7 @@
                     "nextWave",
                     "guard",
                     "guardCause",
+                    "changes",
                     "goal",
                     "test",
                     "news"
@@ -111928,7 +112078,31 @@
                           "type": "null"
                         }
                       ],
-                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before it was over. Null otherwise."
+                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before. Null otherwise."
+                    },
+                    "changes": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-472: the draft that keeps what was written beside the version that left. Null when nothing was, or once it is deleted."
                     },
                     "goal": {
                       "anyOf": [
@@ -112708,6 +112882,7 @@
                     "nextWave",
                     "guard",
                     "guardCause",
+                    "changes",
                     "goal",
                     "test",
                     "news"
@@ -113886,7 +114061,31 @@
                           "type": "null"
                         }
                       ],
-                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before it was over. Null otherwise."
+                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before. Null otherwise."
+                    },
+                    "changes": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-472: the draft that keeps what was written beside the version that left. Null when nothing was, or once it is deleted."
                     },
                     "goal": {
                       "anyOf": [
@@ -114666,6 +114865,7 @@
                     "nextWave",
                     "guard",
                     "guardCause",
+                    "changes",
                     "goal",
                     "test",
                     "news"
@@ -115861,7 +116061,31 @@
                           "type": "null"
                         }
                       ],
-                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before it was over. Null otherwise."
+                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before. Null otherwise."
+                    },
+                    "changes": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-472: the draft that keeps what was written beside the version that left. Null when nothing was, or once it is deleted."
                     },
                     "goal": {
                       "anyOf": [
@@ -116641,6 +116865,7 @@
                     "nextWave",
                     "guard",
                     "guardCause",
+                    "changes",
                     "goal",
                     "test",
                     "news"
@@ -117840,7 +118065,31 @@
                           "type": "null"
                         }
                       ],
-                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before it was over. Null otherwise."
+                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before. Null otherwise."
+                    },
+                    "changes": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-472: the draft that keeps what was written beside the version that left. Null when nothing was, or once it is deleted."
                     },
                     "goal": {
                       "anyOf": [
@@ -118620,6 +118869,7 @@
                     "nextWave",
                     "guard",
                     "guardCause",
+                    "changes",
                     "goal",
                     "test",
                     "news"
@@ -119829,7 +120079,31 @@
                           "type": "null"
                         }
                       ],
-                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before it was over. Null otherwise."
+                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before. Null otherwise."
+                    },
+                    "changes": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-472: the draft that keeps what was written beside the version that left. Null when nothing was, or once it is deleted."
                     },
                     "goal": {
                       "anyOf": [
@@ -120609,6 +120883,7 @@
                     "nextWave",
                     "guard",
                     "guardCause",
+                    "changes",
                     "goal",
                     "test",
                     "news"
@@ -121802,7 +122077,31 @@
                           "type": "null"
                         }
                       ],
-                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before it was over. Null otherwise."
+                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before. Null otherwise."
+                    },
+                    "changes": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-472: the draft that keeps what was written beside the version that left. Null when nothing was, or once it is deleted."
                     },
                     "goal": {
                       "anyOf": [
@@ -122582,6 +122881,7 @@
                     "nextWave",
                     "guard",
                     "guardCause",
+                    "changes",
                     "goal",
                     "test",
                     "news"
@@ -123782,7 +124082,31 @@
                           "type": "null"
                         }
                       ],
-                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before it was over. Null otherwise."
+                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before. Null otherwise."
+                    },
+                    "changes": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-472: the draft that keeps what was written beside the version that left. Null when nothing was, or once it is deleted."
                     },
                     "goal": {
                       "anyOf": [
@@ -124562,6 +124886,7 @@
                     "nextWave",
                     "guard",
                     "guardCause",
+                    "changes",
                     "goal",
                     "test",
                     "news"
@@ -125754,7 +126079,31 @@
                           "type": "null"
                         }
                       ],
-                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before it was over. Null otherwise."
+                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before. Null otherwise."
+                    },
+                    "changes": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-472: the draft that keeps what was written beside the version that left. Null when nothing was, or once it is deleted."
                     },
                     "goal": {
                       "anyOf": [
@@ -126569,6 +126918,7 @@
                     "nextWave",
                     "guard",
                     "guardCause",
+                    "changes",
                     "goal",
                     "test",
                     "news",
@@ -127767,7 +128117,31 @@
                           "type": "null"
                         }
                       ],
-                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before it was over. Null otherwise."
+                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before. Null otherwise."
+                    },
+                    "changes": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-472: the draft that keeps what was written beside the version that left. Null when nothing was, or once it is deleted."
                     },
                     "goal": {
                       "anyOf": [
@@ -128547,6 +128921,7 @@
                     "nextWave",
                     "guard",
                     "guardCause",
+                    "changes",
                     "goal",
                     "test",
                     "news"
@@ -129734,7 +130109,31 @@
                           "type": "null"
                         }
                       ],
-                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before it was over. Null otherwise."
+                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before. Null otherwise."
+                    },
+                    "changes": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-472: the draft that keeps what was written beside the version that left. Null when nothing was, or once it is deleted."
                     },
                     "goal": {
                       "anyOf": [
@@ -130514,6 +130913,7 @@
                     "nextWave",
                     "guard",
                     "guardCause",
+                    "changes",
                     "goal",
                     "test",
                     "news"
@@ -131697,7 +132097,31 @@
                           "type": "null"
                         }
                       ],
-                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before it was over. Null otherwise."
+                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before. Null otherwise."
+                    },
+                    "changes": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-472: the draft that keeps what was written beside the version that left. Null when nothing was, or once it is deleted."
                     },
                     "goal": {
                       "anyOf": [
@@ -132477,6 +132901,7 @@
                     "nextWave",
                     "guard",
                     "guardCause",
+                    "changes",
                     "goal",
                     "test",
                     "news"
@@ -133644,7 +134069,31 @@
                           "type": "null"
                         }
                       ],
-                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before it was over. Null otherwise."
+                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before. Null otherwise."
+                    },
+                    "changes": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-472: the draft that keeps what was written beside the version that left. Null when nothing was, or once it is deleted."
                     },
                     "goal": {
                       "anyOf": [
@@ -134424,6 +134873,7 @@
                     "nextWave",
                     "guard",
                     "guardCause",
+                    "changes",
                     "goal",
                     "test",
                     "news"
@@ -142502,7 +142952,31 @@
                           "type": "null"
                         }
                       ],
-                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before it was over. Null otherwise."
+                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before. Null otherwise."
+                    },
+                    "changes": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-472: the draft that keeps what was written beside the version that left. Null when nothing was, or once it is deleted."
                     },
                     "goal": {
                       "anyOf": [
@@ -143282,6 +143756,7 @@
                     "nextWave",
                     "guard",
                     "guardCause",
+                    "changes",
                     "goal",
                     "test",
                     "news"
@@ -144462,7 +144937,31 @@
                           "type": "null"
                         }
                       ],
-                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before it was over. Null otherwise."
+                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before. Null otherwise."
+                    },
+                    "changes": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-472: the draft that keeps what was written beside the version that left. Null when nothing was, or once it is deleted."
                     },
                     "goal": {
                       "anyOf": [
@@ -145242,6 +145741,7 @@
                     "nextWave",
                     "guard",
                     "guardCause",
+                    "changes",
                     "goal",
                     "test",
                     "news"
@@ -149310,7 +149810,31 @@
                           "type": "null"
                         }
                       ],
-                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before it was over. Null otherwise."
+                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before. Null otherwise."
+                    },
+                    "changes": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-472: the draft that keeps what was written beside the version that left. Null when nothing was, or once it is deleted."
                     },
                     "goal": {
                       "anyOf": [
@@ -150090,6 +150614,7 @@
                     "nextWave",
                     "guard",
                     "guardCause",
+                    "changes",
                     "goal",
                     "test",
                     "news"
@@ -151376,7 +151901,31 @@
                           "type": "null"
                         }
                       ],
-                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before it was over. Null otherwise."
+                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before. Null otherwise."
+                    },
+                    "changes": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-472: the draft that keeps what was written beside the version that left. Null when nothing was, or once it is deleted."
                     },
                     "goal": {
                       "anyOf": [
@@ -152156,6 +152705,7 @@
                     "nextWave",
                     "guard",
                     "guardCause",
+                    "changes",
                     "goal",
                     "test",
                     "news"
@@ -153313,7 +153863,31 @@
                           "type": "null"
                         }
                       ],
-                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before it was over. Null otherwise."
+                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before. Null otherwise."
+                    },
+                    "changes": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-472: the draft that keeps what was written beside the version that left. Null when nothing was, or once it is deleted."
                     },
                     "goal": {
                       "anyOf": [
@@ -154093,6 +154667,7 @@
                     "nextWave",
                     "guard",
                     "guardCause",
+                    "changes",
                     "goal",
                     "test",
                     "news"
@@ -155395,7 +155970,31 @@
                           "type": "null"
                         }
                       ],
-                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before it was over. Null otherwise."
+                      "description": "EM-263: what `excludeCause` of a follow-up leaves out, of one that the guard has paused, now or before. Null otherwise."
+                    },
+                    "changes": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-472: the draft that keeps what was written beside the version that left. Null when nothing was, or once it is deleted."
                     },
                     "goal": {
                       "anyOf": [
@@ -156175,6 +156774,7 @@
                     "nextWave",
                     "guard",
                     "guardCause",
+                    "changes",
                     "goal",
                     "test",
                     "news"

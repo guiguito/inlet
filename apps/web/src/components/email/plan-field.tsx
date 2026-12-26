@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { useId, useRef, useState } from 'react';
+import { useId, useRef, useState, type ReactNode } from 'react';
 import { PlusIcon, TrashIcon } from 'lucide-react';
 import { firstTenth, planSteps, releaseOfWave, WAVE_PLANS, type Plan, type WaveStep } from '@inlet/shared/email';
 import { deliveryApi } from '@/lib/email-delivery';
@@ -22,7 +22,8 @@ export function useWarmups() {
   return useQuery({ queryKey: peopleKey(database.id, 'warmups'), queryFn: () => deliveryApi.warmups(database.id) });
 }
 
-export function PlanField({ plan, onChange, count, disabled, first = 1 }: { plan: Plan | null; onChange: (plan: Plan | null) => void; /** Who receives it, when it is known. */ count: number | null; disabled: boolean; /** The first wave that is not released yet: those before it are fixed. */ first?: number }) {
+export function PlanField({ plan, onChange, count, disabled, underWay }: { plan: Plan | null; onChange: (plan: Plan | null) => void; /** Who receives it, when it is known. */ count: number | null; disabled: boolean; /** Of one that has begun: the waves before `next` are fixed, and `left` people are in none. */ underWay?: { next: number; left: number; words: (plan: Plan | null) => ReactNode } }) {
+  const first = underWay?.next ?? 1;
   const running = useWarmups().data?.find(({ state, advisory }) => state === 'running' && !advisory);
   const inWaves = plan !== null && !('steps' in plan && plan.steps.length === 1);
   const [own, setOwn] = useState(() => inWaves && !('warmup' in plan) && !WAVE_PLANS.some((one) => sizes(one) === sizes(plan)));
@@ -30,7 +31,7 @@ export function PlanField({ plan, onChange, count, disabled, first = 1 }: { plan
   return (
     <div className="space-y-5" data-testid="plan-field">
       <RadioGroup aria-label="How it leaves" value={inWaves ? 'waves' : 'once'} disabled={disabled} onValueChange={(next) => onChange(next === 'waves' ? WAVE_PLANS[0]! : null)} className="grid grid-cols-1 gap-x-8 gap-y-3 sm:grid-cols-2">
-        <Choice value="once" label="At once" explains={tenth ? `To ${people('steps' in tenth && 'people' in tenth.steps[0]! ? tenth.steps[0].people : 0)} first, and to the rest 30 minutes later if nothing is wrong. You can turn that off when you send.` : 'Beyond 2,000 people, a first tenth leaves 30 minutes before the rest.'} />
+        <Choice value="once" label={underWay ? 'Everyone left in one wave' : 'At once'} explains={underWay ? underWay.words(null) : tenth ? `To ${people('steps' in tenth && 'people' in tenth.steps[0]! ? tenth.steps[0].people : 0)} first, and to the rest 30 minutes later if nothing is wrong. You can turn that off when you send.` : 'Beyond 2,000 people, a first tenth leaves 30 minutes before the rest.'} />
         <Choice value="waves" label="In waves" explains="A few at first. Each wave shows what the message does before the next one leaves." />
       </RadioGroup>
       {inWaves ? (
@@ -84,13 +85,13 @@ function Steps({ plan, count, first, disabled, onChange, onRelease }: { plan: St
           const [number, gone] = [index + 1, index + 1 < first];
           const size = waves?.[index] ?? 0;
           return (
-            <li key={index} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-3 py-2 text-sm" data-testid="plan-step">
+            <li key={index} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2 text-sm" data-testid="plan-step">
               <span className="numeric w-16 shrink-0">Wave {number}</span>
               {gone ? (
                 <span className="text-muted-foreground">Released already</span>
               ) : (
                 <>
-                  <span className="flex items-center gap-1.5">
+                  <span className="flex items-center gap-1.5 sm:w-44">
                     {'rest' in step ? (
                       <span className="flex h-9 items-center">Everyone left</span>
                     ) : (
@@ -103,7 +104,7 @@ function Steps({ plan, count, first, disabled, onChange, onRelease }: { plan: St
                       </>
                     )}
                   </span>
-                  <span className="numeric min-w-24 font-medium">{waves === null ? '' : size === 0 ? 'Nobody left by then' : people(size)}</span>
+                  <span className="numeric min-w-20 font-medium">{waves === null ? '' : size === 0 ? 'Nobody left by then' : people(size)}</span>
                   <select className="select-native sm:ml-auto" aria-label={`How wave ${number} leaves`} disabled={disabled} value={releaseOfWave(plan, number)} onChange={(event) => onRelease({ ...plan, steps: at(index, { ...step, release: event.target.value as 'by_hand' | 'by_itself' })([...plan.steps]) })}>
                     <option value="by_itself">{index === 0 ? 'at the start' : 'by itself'}</option>
                     <option value="by_hand">when somebody releases it</option>

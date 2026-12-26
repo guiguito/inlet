@@ -163,6 +163,8 @@ CREATE TABLE "email_sendings" (
 	"winner_by" text,
 	"winner_at" timestamp with time zone,
 	"guard_since" timestamp with time zone,
+	"guard_cause" jsonb,
+	"changes_id" text,
 	"goal_until" timestamp with time zone,
 	"goal_figures" jsonb,
 	"goal_refreshed_at" timestamp with time zone,

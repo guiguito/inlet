@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { PlusIcon, XIcon } from 'lucide-react';
 import { domainToAscii, readSegment, type Audience, type SendingDraft } from '@inlet/shared/email';
@@ -127,7 +127,7 @@ export function AudienceField({ value, onChange, onUnfinished, disabled, follows
               if (next.tags !== tags.tags) set({ tags: next.tags });
             }}
           />
-          <Exclusions exclude={audience.exclude} onChange={(exclude) => set({ exclude })} disabled={disabled} />
+          <Exclusions exclude={audience.exclude} onChange={(exclude) => set({ exclude })} onUnfinished={onUnfinished} disabled={disabled} />
         </fieldset>
       </CardContent>
     </Card>
@@ -170,35 +170,40 @@ const KINDS: Record<Kind, { choose: string; says: string }> = {
   domains: { choose: 'The addresses of a domain', says: 'Addresses at' },
 };
 
-/** The campaigns that may be named, the newest first. ponytail: 200 of them; a search if somebody has more to choose from. */
+/** ponytail: the newest 200 to choose from, which the field says; a search if somebody needs an older one. */
+const MOST = 200;
+/** The campaigns that may be named, the newest first. */
 export function useCampaignNames(enabled = true) {
   const { database } = usePeople();
-  return useQuery({ queryKey: peopleKey(database.id, 'campaign-names'), queryFn: () => sendingsApi.campaigns(database.id, { limit: 200 }).then(({ campaigns }) => campaigns), enabled });
+  return useQuery({ queryKey: peopleKey(database.id, 'campaign-names'), queryFn: () => sendingsApi.campaigns(database.id, { limit: MOST }).then(({ campaigns }) => campaigns), enabled });
 }
 
-function Exclusions({ exclude, onChange, disabled }: { exclude: Audience['exclude']; onChange: (exclude: Audience['exclude']) => void; disabled: boolean }) {
+function Exclusions({ exclude, onChange, onUnfinished, disabled }: { exclude: Audience['exclude']; onChange: (exclude: Audience['exclude']) => void; onUnfinished: Unfinished; disabled: boolean }) {
   const { database } = usePeople();
   const [kind, setKind] = useState<Kind | ''>('');
   const [chosen, setChosen] = useState('');
   const add = useRef<HTMLSelectElement>(null);
   const [lists, segments, tags] = [useLists(), useSegments(), useTags()];
   const campaigns = useCampaignNames(kind === 'sendings' || exclude.sendings.length > 0);
-  const imports = useQuery({ queryKey: peopleKey(database.id, 'imports', 'first'), queryFn: () => emailApi.imports(database.id).then((answer) => answer.imports.filter((one) => one.kind === 'contacts')), enabled: kind === 'imports' });
+  const imports = useQuery({ queryKey: peopleKey(database.id, 'imports', 'first'), queryFn: () => emailApi.imports(database.id, undefined, MOST), enabled: kind === 'imports' });
   const importName = useImportNames(exclude.imports);
-  const nameOf = (of: Kind, value: string): ReactNode => {
+  const nameOf = (of: Kind, value: string): string => {
     const named = (known: { id: string; name: string }[] | undefined, gone: string) => known?.find(({ id }) => id === value)?.name ?? (known ? gone : value);
     if (of === 'lists') return named(lists.data, 'a list since deleted');
     if (of === 'segments') return named(segments.data, 'a segment since deleted');
-    if (of === 'sendings') return <SendingLink id={value}>{campaigns.data?.find(({ id }) => id === value)?.name ?? value}</SendingLink>;
+    if (of === 'sendings') return named(campaigns.data, 'an earlier campaign');
     return of === 'imports' ? importName(value) : value;
   };
   const options: { value: string; label: string }[] =
     kind === 'lists' ? (lists.data ?? []).map(({ id, name }) => ({ value: id, label: name }))
     : kind === 'segments' ? (segments.data ?? []).map(({ id, name }) => ({ value: id, label: name }))
     : kind === 'sendings' ? (campaigns.data ?? []).filter(({ startedAt }) => startedAt !== null).map(({ id, name }) => ({ value: id, label: name }))
-    : kind === 'imports' ? (imports.data ?? []).map(({ id, filename, records }) => ({ value: id, label: `${filename ?? id}, ${pluralize(records, 'line')}` }))
+    : kind === 'imports' ? (imports.data?.imports ?? []).filter((one) => one.kind === 'contacts').map(({ id, filename, records }) => ({ value: id, label: `${filename ?? id}, ${pluralize(records, 'line')}` }))
     : kind === 'tags' ? (tags.data ?? []).map(({ tag }) => ({ value: tag, label: tag }))
     : [];
+  // Chosen on screen and not in the draft: it would be written to.
+  useUnfinished(onUnfinished, 'exclude', kind ? `${KINDS[kind].choose}${chosen.trim() ? `: ${kind === 'domains' ? chosen.trim() : options.find((one) => one.value === chosen)?.label}` : ''}: not left out yet. Press “Leave them out”, or choose “Nobody else”.` : null);
+  const more = (kind === 'imports' && Boolean(imports.data?.nextCursor)) || (kind === 'sendings' && (campaigns.data?.length ?? 0) >= MOST);
   const value = kind === 'domains' ? domainToAscii(chosen.trim()) : chosen;
   const lines = (Object.keys(KINDS) as Kind[]).flatMap((of) => exclude[of].map((one) => ({ of, one })));
   const take = () => {
@@ -215,10 +220,10 @@ function Exclusions({ exclude, onChange, disabled }: { exclude: Audience['exclud
           {lines.map(({ of, one }) => (
             <li key={`${of} ${one}`} className="flex items-center justify-between gap-2 py-1 pl-3 pr-1.5">
               <span className="min-w-0 break-words">
-                <span className="text-muted-foreground">Without {KINDS[of].says.toLowerCase()}</span> {nameOf(of, one)}
+                <span className="text-muted-foreground">Without {KINDS[of].says.toLowerCase()}</span> {of === 'sendings' ? <SendingLink id={one}>{nameOf(of, one)}</SendingLink> : nameOf(of, one)}
               </span>
               {disabled ? null : (
-                <Button type="button" size="icon-sm" variant="ghost" aria-label={`Do not leave out: ${KINDS[of].says.toLowerCase()} ${of === 'imports' ? importName(one) : one}`} onClick={() => (onChange({ ...exclude, [of]: exclude[of].filter((other) => other !== one) }), focusNext(add))}>
+                <Button type="button" size="icon-sm" variant="ghost" aria-label={`Do not leave out: ${KINDS[of].says.toLowerCase()} ${nameOf(of, one)}`} onClick={() => (onChange({ ...exclude, [of]: exclude[of].filter((other) => other !== one) }), focusNext(add))}>
                   <XIcon />
                 </Button>
               )}
@@ -242,12 +247,12 @@ function Exclusions({ exclude, onChange, disabled }: { exclude: Audience['exclud
           </Field>
           {kind ? (
             <>
-              <Field label={kind === 'domains' ? 'Domain' : 'Which one'} className="min-w-40 flex-1">
-                {(id) =>
+              <Field label={kind === 'domains' ? 'Domain' : 'Which one'} hint={more ? `The newest ${MOST}.` : undefined} className="min-w-40 flex-1">
+                {(id, hint) =>
                   kind === 'domains' ? (
                     <Input id={id} autoFocus placeholder="example.com" spellCheck={false} autoComplete="off" value={chosen} onChange={(event) => setChosen(event.target.value)} onKeyDown={(event) => event.key === 'Enter' && (event.preventDefault(), take())} />
                   ) : (
-                    <select id={id} autoFocus className="select-native w-full" value={chosen} onChange={(event) => setChosen(event.target.value)}>
+                    <select id={id} autoFocus className="select-native w-full" aria-describedby={hint} value={chosen} onChange={(event) => setChosen(event.target.value)}>
                       <option value="">{options.length === 0 ? 'There is none' : 'Choose one'}</option>
                       {options.map((one) => (
                         <option key={one.value} value={one.value}>

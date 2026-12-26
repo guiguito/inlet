@@ -9,7 +9,6 @@ import { recordEmailActivity } from './activity.js';
 import { lockEmailDatabase } from './databases.js';
 import { releasedMore } from './delivery.js';
 import { answeredSinceBackup, fromBackupSql } from './restored-sendings.js';
-import { causeOf } from './sending-guard.js';
 import { findSending, hasLeft, moveSending, startedByKey, stateConflict, versionOf, wordOf, type SendingRow } from './sending-states.js';
 import { assertMaySend, assertMaySendToMany, assertRecipientCount, sendingPage } from './sending-to-many.js';
 import { nudgeSendings } from './sending-runner.js';
@@ -31,8 +30,7 @@ function assertMayRepeat(principal: Principal, restored: boolean): void {
 }
 
 /** EM-263: what the guard named, with what is left out already. */
-async function excludeCause(ctx: AppContext, sending: SendingRow, exclude: SendingDraft['audience']['exclude']): Promise<SendingDraft['audience']['exclude']> {
-  const cause = await causeOf(ctx.db, sending);
+function excludeCause({ guardCause: cause, ...sending }: SendingRow, exclude: SendingDraft['audience']['exclude']): SendingDraft['audience']['exclude'] {
   if (cause === null) throw apiError('validation_failed', `The guard did not pause this ${wordOf(sending)}, so it named nobody to leave out.`, [{ path: 'excludeCause', code: 'invalid', message: 'Take this out.' }]);
   return { ...exclude, imports: [...new Set([...exclude.imports, ...cause.imports])], domains: [...new Set([...exclude.domains, ...cause.domains])] };
 }
@@ -65,7 +63,7 @@ export async function followUp(ctx: AppContext, database: EmailDatabaseRow, prin
   }
   const version = withoutTest(versionOf(row), row.winner);
   const { audience } = version;
-  const exclude = without ? await excludeCause(ctx, row, audience.exclude) : audience.exclude;
+  const exclude = without ? excludeCause(row, audience.exclude) : audience.exclude;
   const draft: SendingDraft = { ...version, holdoutPercent: 0, public: row.kind === 'issue' ? false : version.public, audience: what === 'joined_since' ? { ...audience, exclude } : { tags: [], exclude } };
   return ctx.db.transaction(async (tx) => {
     await lockEmailDatabase(tx, database.id, 'no key update');

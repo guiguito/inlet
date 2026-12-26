@@ -229,7 +229,7 @@ export const emailApi = {
   },
   import: (id: string, importId: string) => request<ImportDetail>(at(id, `/imports/${importId}`)),
   startImport: (id: string, importId: string, body: ImportStart) => request<ImportDetail>(at(id, `/imports/${importId}/start`), { method: 'POST', body }),
-  imports: (id: string, cursor?: string) => request<{ imports: EmailImport[]; nextCursor: string | null }>(at(id, `/imports${query({ cursor, limit: '25' })}`)),
+  imports: (id: string, cursor?: string, limit = 25) => request<{ imports: EmailImport[]; nextCursor: string | null }>(at(id, `/imports${query({ cursor, limit: String(limit) })}`)),
   importProblems: (id: string, importId: string, cursor?: string) => request<{ problems: ImportProblem[]; nextCursor: string | null }>(at(id, `/imports/${importId}/problems${query({ cursor, limit: '100' })}`)),
 
   exportHref: (id: string, what: 'contacts' | 'suppressions', format: 'csv' | 'json', filter: Omit<ContactFilter, 'search'> = {}) => at(id, `/export/${what}${query({ format, ...filter })}`),

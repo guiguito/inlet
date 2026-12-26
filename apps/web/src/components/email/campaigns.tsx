@@ -49,6 +49,8 @@ export function CampaignsPanel() {
     placeholderData: keepPreviousData,
     refetchInterval: (query) => (query.state.data?.campaigns.some(({ state }) => state === 'sending') ? 5_000 : 60_000),
   });
+  /** On a phone only: elsewhere they stand in a row. One that is in use is in sight. */
+  const [folded, setFolded] = useState(!(filter.state || filter.listId || filter.from || filter.to || archived));
   const filtered = search !== '' || Boolean(filter.state || filter.listId || filter.from || filter.to);
   const set = (name: string) => (event: { target: { value: string } }) => go({ [name]: event.target.value || null }, { replace: true });
   const create = canEdit ? (
@@ -78,8 +80,13 @@ export function CampaignsPanel() {
         <EmptyState title="No campaign yet" description={canEdit ? 'Write one for a list. Nothing is sent before you have seen how many people receive it, and pressed.' : 'A Creator or Admin writes campaigns.'} action={create} />
       ) : (
         <>
-          <search className="flex flex-wrap items-end gap-2">
-            <Field label="Name" className="w-full min-[420px]:w-56">{(id) => <Input id={id} type="search" autoComplete="off" value={typed} onChange={(event) => setTyped(event.target.value)} />}</Field>
+          <search className="flex flex-wrap items-end gap-2 max-sm:[&[data-folded=true]>:not([data-stays])]:hidden" data-folded={folded}>
+            <div data-stays="" className="flex w-full items-end gap-2 sm:w-56">
+              <Field label="Name" className="flex-1">{(id) => <Input id={id} type="search" autoComplete="off" value={typed} onChange={(event) => setTyped(event.target.value)} />}</Field>
+              <Button type="button" variant="outline" className="sm:hidden" aria-expanded={!folded} onClick={() => setFolded(!folded)}>
+                Filters
+              </Button>
+            </div>
             <Field label="State" className="w-full min-[420px]:w-36">
               {(id) => (
                 <select id={id} className="select-native w-full" value={filter.state} onChange={set('state')}>

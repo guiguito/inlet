@@ -18,7 +18,7 @@ import { sumCounters, trackedIn, trackedOf } from './reports.js';
 import { guardLimitsOf } from './reputation.js';
 import { settleSending } from './notices.js';
 import { clearDraw, findSending, freezingOfSending, hasLeft, listNames, moveSending, startedByKey, stateConflict, withNewsletter, wordOf, writtenOf, type SendingRow } from './sending-states.js';
-import { causeOf, guardOf, newsOf, strictest } from './sending-guard.js';
+import { guardOf, newsOf, strictest } from './sending-guard.js';
 import { assertMaySend } from './sending-to-many.js';
 import { checkSegment } from './segment-sql.js';
 import { likePattern, readCursor, writeCursor } from './suppressions.js';
@@ -90,6 +90,13 @@ async function followUpsOf(db: Db, id: string): Promise<number> {
   return rows[0]!.n;
 }
 
+/** EM-472: where what was typed beside the version that left is now. Null when nothing was, or once it is deleted. */
+async function changesOf(db: Db, { changesId, emailDatabaseId }: SendingRow) {
+  if (changesId === null) return null;
+  const [copy] = await db.select({ id: emailSendings.id, name: emailSendings.name }).from(emailSendings).where(and(eq(emailSendings.id, changesId), eq(emailSendings.emailDatabaseId, emailDatabaseId)));
+  return copy ?? null;
+}
+
 /** One, with what is written of it, its waves, the next one, and what the guard sees beside its limits (EM-670). `updateAvailable`: the brand, the sender, the layout or the name of the list changed since it was scheduled, or what an issue takes from its newsletter (EM-453). */
 export async function readSending(ctx: AppContext, database: EmailDatabaseRow, row: SendingRow) {
   const waves = await ctx.db.select().from(emailWaves).where(eq(emailWaves.sendingId, row.id)).orderBy(emailWaves.number);
@@ -107,7 +114,8 @@ export async function readSending(ctx: AppContext, database: EmailDatabaseRow, r
     waves: waves.map(({ number, people, releasedByUserId, releasedByCredentialId, createdAt, handedOverAt }) => ({ number, people, releasedBy: actorView(releasedByUserId, releasedByCredentialId), releasedAt: createdAt, handedOverAt, figures: figuresOf(number) })),
     nextWave: under && { number: under.number, people: under.people, release: under.release, at: await nextWaveAt(ctx.db, row, under) },
     guard: row.audienceSize === null ? null : await guardOf(ctx.db, database, row, true),
-    guardCause: row.pausedBy === 'guard' || OVER.includes(row.state) ? await causeOf(ctx.db, row) : null,
+    guardCause: row.guardCause,
+    changes: await changesOf(ctx.db, row),
     followUps: await followUpsOf(ctx.db, row.id),
     goal,
     test: await testOf(ctx.db, database, row, under, goal),
@@ -319,9 +327,9 @@ export async function duplicateSending(ctx: AppContext, database: EmailDatabaseR
  */
 export async function keepChanges(tx: Db, row: SendingRow): Promise<Partial<typeof emailSendings.$inferInsert>> {
   if (!changed(row)) return {};
-  await copyOf(tx, row, row.draft, `${row.draft.name.slice(0, 190)} (changes)`, { userId: row.updatedByUserId, credentialId: row.updatedByCredentialId });
+  const copy = await copyOf(tx, row, row.draft, `${row.draft.name.slice(0, 190)} (changes)`, { userId: row.updatedByUserId, credentialId: row.updatedByCredentialId });
   const revision = row.revision + 1;
-  return { draft: writtenOf(row.kind, row.version!), name: row.version!.name, public: row.version!.public, revision, versionRevision: revision };
+  return { draft: writtenOf(row.kind, row.version!), name: row.version!.name, public: row.version!.public, revision, versionRevision: revision, changesId: copy.id };
 }
 
 // --- Removing ----------------------------------------------------------------------

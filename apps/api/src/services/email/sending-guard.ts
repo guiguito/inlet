@@ -1,7 +1,7 @@
-import { and, desc, eq, sql, type SQL } from 'drizzle-orm';
+import { sql, type SQL } from 'drizzle-orm';
 import { judgeGuard, type GuardLimits, type GuardPause, type GuardVerdict, type SendingDraft } from '@inlet/shared/email';
 import type { Db } from '../../db/index.js';
-import { emailActivity, type EmailDatabaseRow } from '../../db/schema.js';
+import type { EmailDatabaseRow } from '../../db/schema.js';
 import { Lru } from '../../lib/lru.js';
 import { sumCounters } from './reports.js';
 import { guardLimitsOf } from './reputation.js';
@@ -115,20 +115,13 @@ export async function pauseOf(db: Db, sending: Judged, verdict: GuardVerdict): P
   };
 }
 
+type Cause = NonNullable<SendingRow['guardCause']>;
 /**
  * EM-263: what a copy leaves out so as not to be paused for the same reason: the imports the guard named when at least half of what it found came
- * from them, and otherwise the domains with them. From the activity, which keeps what each pause found. Null when it never paused it.
+ * from them, and otherwise the domains with them. With those of the pauses before.
  */
-export async function causeOf(db: Db, { id, emailDatabaseId }: Pick<SendingRow, 'id' | 'emailDatabaseId'>): Promise<{ imports: string[]; domains: string[] } | null> {
-  const pauses = await db.select({ details: emailActivity.details }).from(emailActivity)
-    .where(and(eq(emailActivity.emailDatabaseId, emailDatabaseId), eq(emailActivity.kind, 'sending_paused'), eq(emailActivity.subjectId, id), sql`${emailActivity.details} ->> 'by' = 'guard'`)).orderBy(desc(emailActivity.id));
-  if (pauses.length === 0) return null;
-  const [imports, domains] = [new Set<string>(), new Set<string>()];
-  for (const { details } of pauses) {
-    const found = details as unknown as GuardPause;
-    for (const { importId } of found.imports) imports.add(importId);
-    const all = (found.bounces.crossed ? found.bounces : found.complaints).count;
-    if (found.imports.reduce((sum, { count }) => sum + count, 0) * 2 < all) for (const { domain } of found.domains) domains.add(domain);
-  }
-  return { imports: [...imports], domains: [...domains] };
+export function causeOf({ imports, domains, bounces, complaints }: GuardPause, before: Cause | null): Cause {
+  const all = (bounces.crossed ? bounces : complaints).count;
+  const enough = imports.reduce((sum, { count }) => sum + count, 0) * 2 >= all;
+  return { imports: [...new Set([...(before?.imports ?? []), ...imports.map(({ importId }) => importId)])], domains: [...new Set([...(before?.domains ?? []), ...(enough ? [] : domains.map(({ domain }) => domain))])] };
 }

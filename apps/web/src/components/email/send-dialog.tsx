@@ -4,7 +4,7 @@ import { toast } from 'sonner';
 import { AT_ONCE, firstTenth, planOf, releaseOfWave, type HeldReason } from '@inlet/shared/email';
 import { ApiError } from '@/lib/api';
 import { countNow, isLost, quotaLeft, receiving, sendingsApi, timeToSend, type Confirmed, type FollowUp, type Preflight, type Sending } from '@/lib/email-sendings';
-import { formatDateTime, pluralize } from '@/lib/format';
+import { pluralize } from '@/lib/format';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -13,11 +13,11 @@ import { RadioGroup } from '@/components/ui/radio-group';
 import { Languages, tellsLanguages } from './audience-field';
 import { CheckList } from './content-editor';
 import { ActProblem, DeliveryLink, focusTitle, useConnections, type STREAM_WORDS } from './delivery-parts';
-import { Choice, Failed, Field, useAct, usePeople, usePlace } from './parts';
+import { Choice, Failed, Field, useAct, usePeople, usePlace, useRefresh } from './parts';
 import { planSentence } from './plan-field';
 import { useSettled } from './preview';
 import { localOf, readWhen, ScheduleField, tomorrow, whenOf, type When } from './schedule-field';
-import { LeftOut, NumberInput, people, sendingKey, spanText, useImportNames, useSendingWritten } from './sending-parts';
+import { BothTimes, LeftOut, NumberInput, people, sendingKey, spanText, STATES, useImportNames, useSendingWritten } from './sending-parts';
 
 /**
  * Whatever makes an issue or a campaign leave (EM-150, EM-151, EM-440, hub 8.1). The button names the act and the number, which the server counts as the
@@ -34,24 +34,41 @@ export function SendDialog(props: Props) {
   return props.act === 'follow-up' ? <FollowUpDialog sending={props.sending} onClose={props.onClose} /> : <Confirming {...props} act={props.act} />;
 }
 
-/** No answer came, and what it became could not be read. */
-class Unsure extends Error {}
+/** The answer is not here yet. */
+class Slow extends Error {}
+/** No answer came, or none yet, and what it became is not known. */
+class Unsure extends Error {
+  constructor(readonly yet: boolean) {
+    super();
+  }
+}
 /** No answer came, and it was not done. */
 class NotDone extends Error {}
+/** It was not done, and the campaign is no longer as it was when this was opened. */
+class Elsewhere extends Error {
+  constructor(readonly now: Sending) {
+    super();
+  }
+}
+
+/** Longer than any answer should take, shorter than somebody waits before they press elsewhere. */
+const PATIENCE = 10_000;
+const within = <T,>(answer: Promise<T>, ms: number): Promise<T> => Promise.race([answer, new Promise<never>((_, reject) => window.setTimeout(() => reject(new Slow()), ms))]);
 
 const HELD_GOES_ON: Record<HeldReason, string> = {
-  audience_grew: 'More people would receive it than were confirmed. It leaves for all of them.',
+  audience_grew: 'More people would receive it than were confirmed. It goes to all of them.',
   preflight_failed: 'It leaves once every check passes.',
   events_missing: 'The guard judges only what leaves from now on. Check first that events arrive, or it is blind.',
   key_sending_off: 'It goes on from where it was.',
   restored_from_backup: 'It goes on from where the backup has it. Whoever a provider may have taken it for already does not receive it again.',
   wave_held: 'Its plan goes on: the next wave leaves when its time comes.',
 };
-type Words = { title: string; explains: string; button: (count: string) => string; done: string; not: string; may: string };
+type Words = { title: string; explains: ReactNode; button: (count: string) => string; done: string; not: string; may: string };
 
 function Confirming({ sending: opened, act, onClose, winner = 'a', hadLeft, zone }: Props & { act: Exclude<SendAct, 'follow-up'> }) {
-  const { database } = usePeople();
+  const { database, userId } = usePeople();
   const written = useSendingWritten();
+  const refresh = useRefresh();
   const queryClient = useQueryClient();
   // As it was read when the dialog opened, and as this dialog changes it: what moves behind it must not change what is confirmed.
   const [sending, setSending] = useState(opened);
@@ -132,28 +149,33 @@ function Confirming({ sending: opened, act, onClose, winner = 'a', hadLeft, zone
       case 'retry': return sendingsApi.retry(database.id, id, { ...confirmed, mayReceiveTwice: twice });
     }
   };
-  /** Whether what is read now is what this act makes of it. */
+  /** Whether what is read now is what this act makes of it: what a colleague did meanwhile is not. */
   const isDone = (now: Sending): boolean => {
     switch (act) {
-      case 'send': return now.state !== 'draft';
+      case 'send': return now.state === 'sending' || now.state === 'sent' || (now.state === 'held' && now.schedule === null);
       case 'schedule': return now.schedule !== null && 'at' in time && Date.parse(now.schedule.at) === time.at.getTime() && now.state === 'scheduled';
-      case 'update': return !now.changesNotInVersion && !now.updateAvailable;
-      case 'confirm': return now.state !== 'held';
-      case 'release': return now.waves.some(({ number }) => number === (next?.number ?? 1));
-      case 'resume': return now.state !== 'paused';
+      case 'update': return now.state === state && now.revision === revision && !now.changesNotInVersion && !now.updateAvailable;
+      case 'confirm': return now.state === 'sending' || now.state === 'sent' || (now.state === 'scheduled' && now.schedule?.at === sending.schedule?.at) || (now.held?.reason === 'wave_held' && sending.held?.reason !== 'wave_held');
+      case 'release': return now.waves.some(({ number, people: size, releasedBy }) => number === (next?.number ?? 1) && size === count && releasedBy?.id === userId);
+      case 'resume': return now.state === 'sending' || now.state === 'sent' || now.held?.reason === 'wave_held';
       case 'choose': return now.test?.winner === winner;
       // The messages that went again are not told from the others: it is counted again.
       case 'retry': return false;
     }
   };
+  const isElsewhere = (now: Sending): boolean =>
+    act !== 'retry' && (now.state !== state || now.held?.reason !== sending.held?.reason || now.waves.length !== sending.waves.length || now.test?.winner !== sending.test?.winner);
   const lookUp = async (failure: unknown): Promise<Sending> => {
     let now: Sending;
     try {
-      now = await sendingsApi.campaign(database.id, id);
+      now = await within(sendingsApi.campaign(database.id, id), PATIENCE);
     } catch {
-      throw isLost(failure) ? new Unsure() : failure;
+      throw isLost(failure) ? new Unsure(failure instanceof Slow) : failure;
     }
     if (isDone(now)) return now;
+    if (isElsewhere(now)) throw new Elsewhere(now);
+    // It may still arrive: that nothing has moved says nothing.
+    if (failure instanceof Slow) throw new Unsure(true);
     throw isLost(failure) ? new NotDone() : failure;
   };
   const words = wordsOf({ act, sending, winner, over });
@@ -165,12 +187,16 @@ function Confirming({ sending: opened, act, onClose, winner = 'a', hadLeft, zone
     onClose();
     focusTitle();
   };
+  /** The request itself, which goes on when nobody waits for it any more. */
+  const going = useRef<Promise<Sending> | null>(null);
   const run = useAct<Sending, 'act' | 'look'>({
     mutationFn: async (what) => {
-      if (what === 'look') return lookUp(new TypeError('No answer yet.'));
+      if (what === 'act') going.current = doIt();
       try {
-        return await doIt();
+        return await within(going.current!, what === 'act' ? PATIENCE : 1_000);
       } catch (failure) {
+        // The page follows whenever it comes, this dialog open or not.
+        if (failure instanceof Slow && what === 'act') void going.current!.then(() => refresh(), () => refresh());
         // Pressed before with an answer that was lost, or by a colleague a moment ago.
         if (isLost(failure) || (failure instanceof ApiError && failure.code === 'sending_state_conflict')) return lookUp(failure);
         throw failure;
@@ -188,6 +214,7 @@ function Confirming({ sending: opened, act, onClose, winner = 'a', hadLeft, zone
         window.setTimeout(() => setResting(false), 1_000);
       } else if (error instanceof NotDone && act === 'retry') await counted.refetch();
       // What somebody else saved or did is on the page behind.
+      else if (error instanceof Elsewhere) void written(error.now);
       else if (error instanceof ApiError) void queryClient.invalidateQueries({ queryKey: sendingKey(database.id, id) });
     },
   });
@@ -209,8 +236,10 @@ function Confirming({ sending: opened, act, onClose, winner = 'a', hadLeft, zone
   const ready = !counting && (!counts || count !== null || act === 'resume' || act === 'choose') && (!checked || preflight?.sendable === true) && !nobody && (!service || promised) && (act !== 'schedule' || leaves !== undefined);
   const failure = run.error;
   const stale = failure instanceof ApiError && failure.code === 'stale_revision';
+  const moved = failure instanceof Elsewhere;
   const said =
-    failure instanceof Unsure ? `No answer came. ${words.may} Look again before you do anything.`
+    failure instanceof Unsure ? `${failure.yet ? 'No answer yet.' : 'No answer came.'} ${words.may} Look again before you do anything.`
+    : failure instanceof Elsewhere ? `${act === 'choose' && failure.now.test?.winner ? `Version ${failure.now.test.winner.toUpperCase()} was chosen meanwhile` : act === 'release' && failure.now.waves.length > sending.waves.length ? `Wave ${failure.now.waves.length} was released meanwhile` : `This campaign is now ${STATES[failure.now.state].words.toLowerCase()}`}. Somebody changed it, or it went on by itself. Read its page before you do anything.`
     : failure instanceof NotDone ? (act === 'retry' ? 'No answer came. How many are left to send again was counted anew below.' : `${words.not}: no answer came, and nothing has moved. Check your connection, then try again.`)
     : changed ? `It is for ${people(changed.now)} now, not ${changed.was.toLocaleString()}. ${act === 'schedule' || act === 'update' ? 'Nothing was changed.' : 'Nothing was sent.'} Look at who they are, then press again if that is right.`
     : stale ? `Somebody changed this campaign since you opened this. ${words.not}. Close it, and read what they changed.`
@@ -245,7 +274,7 @@ function Confirming({ sending: opened, act, onClose, winner = 'a', hadLeft, zone
 
           {count !== null && count > 0 && act !== 'choose' ? (
             <section aria-label="How it leaves" className="space-y-2 border-t pt-4">
-              {act === 'send' || act === 'schedule' || act === 'update' ? <p className="numeric">{planSentence(plan, count)}</p> : null}
+              {act === 'send' || act === 'schedule' || act === 'update' || (act === 'confirm' && sending.waves.length === 0 && !sending.changesNotInVersion) ? <p className="numeric">{planSentence(plan, count)}</p> : null}
               {tenth ? (
                 <Tick checked={!draft.skipFirstTenth} disabled={firstSteps.isPending || run.isPending} onChange={(on) => firstSteps.mutate(!on)} label="Begin with a first tenth" explains="The rest leaves 30 minutes after it, if nothing is wrong. Without it, everything has left before the first bounce is known. Complaints often come hours later still." />
               ) : null}
@@ -265,13 +294,13 @@ function Confirming({ sending: opened, act, onClose, winner = 'a', hadLeft, zone
         {/* In sight whatever the length of the checks: the number and the act are read together. */}
         <DialogFooter className="sticky -bottom-6 -mx-6 -mb-6 border-t bg-popover px-6 pb-6 pt-4">
           <Button type="button" variant="outline" disabled={run.isPending} onClick={onClose}>
-            {unsure ? 'Close' : 'Cancel'}
+            {unsure || moved ? 'Close' : 'Cancel'}
           </Button>
           {unsure ? (
             <Button type="button" disabled={run.isPending} onClick={() => run.mutate('look')}>
               Look again
             </Button>
-          ) : stale ? null : (
+          ) : stale || moved ? null : (
             <Button type="button" disabled={!ready || run.isPending || resting || firstSteps.isPending} onClick={() => run.mutate('act')}>
               {run.isPending ? 'One moment' : counting ? 'Counting' : words.button(count === null || !timed ? '' : people(count))}
             </Button>
@@ -285,7 +314,7 @@ function Confirming({ sending: opened, act, onClose, winner = 'a', hadLeft, zone
 const still = 'have not been sent theirs, and would receive it.';
 const WHO: Record<Exclude<SendAct, 'follow-up'>, (sending: Sending) => string> = {
   send: () => 'would receive it now.',
-  schedule: () => 'would receive it at that time, as things are now. If more than a tenth, or ten people, join by then, it waits for you.',
+  schedule: () => 'would receive it at that time, as things are now. If more than a tenth or more than ten people, whichever is larger, join by then, it waits for you.',
   update: () => 'would receive it, as it is written now.',
   release: () => 'in this wave.',
   confirm: ({ audience }) => (audience ? still : 'would receive it now.'),
@@ -303,12 +332,12 @@ function wordsOf({ act, sending, winner, over }: { act: Exclude<SendAct, 'follow
     case 'schedule':
       return { title: state === 'draft' ? `Schedule ${name}?` : `When should ${name} leave?`, explains: state === 'draft' ? 'It leaves as it is written now. You can still change it, move it or take it back.' : 'The version that was scheduled is moved. What was typed since stays beside it.', button: (count) => (count ? `${state === 'draft' ? 'Schedule' : 'Move it,'} for ${count}` : 'Schedule'), done: 'It leaves at that time.', not: 'It was not scheduled', may: 'It may have been scheduled.' };
     case 'update':
-      return { title: `Update the scheduled version of ${name}?`, explains: `What is written now takes its place, with the brand and the sender of now.${schedule ? ` It still leaves on ${formatDateTime(schedule.at)}.` : ''}`, button: (count) => (count ? `Update it, for ${count}` : 'Update it'), done: 'The scheduled version is what is written now.', not: 'It was not updated', may: 'It may have been updated.' };
+      return { title: `Update the scheduled version of ${name}?`, explains: <>What is written now takes its place, with the brand and the sender of now.{schedule ? <> It still leaves on <BothTimes {...schedule} />.</> : null}</>, button: (count) => (count ? `Update it, for ${count}` : 'Update it'), done: 'The scheduled version is what is written now.', not: 'It was not updated', may: 'It may have been updated.' };
     case 'release':
       return { title: `Release wave ${sending.nextWave?.number ?? ''} now?`, explains: 'It leaves whatever the plan says, and without waiting for news of the waves before. Look at the figures of the guard first.', button: (count) => (count ? `Release to ${count}` : 'Release'), done: 'The wave is on its way.', not: 'It was not released', may: 'It may have been released.' };
     case 'confirm': {
       const early = schedule !== null && Date.parse(schedule.at) > Date.now() && sending.waves.length === 0;
-      return { title: `Let ${name} go on?`, explains: `${held?.reason ? HELD_GOES_ON[held.reason] : 'It goes on from where it was.'}${early ? ` It waits for its time again: ${formatDateTime(schedule.at)}.` : sending.waves.length === 0 ? ' It leaves at once.' : ''}`, button: (count) => (count ? `Let it go on, for ${count}` : 'Let it go on'), done: 'It goes on.', not: 'It was not confirmed', may: 'It may have been confirmed.' };
+      return { title: `Let ${name} go on?`, explains: <>{held?.reason ? HELD_GOES_ON[held.reason] : 'It goes on from where it was.'}{early ? <> It waits for its time again: <BothTimes {...schedule} />.</> : sending.waves.length === 0 && held?.reason !== 'preflight_failed' ? ' It begins to leave as soon as you press.' : null}</>, button: (count) => (count ? `Let it go on, for ${count}` : 'Let it go on'), done: 'It goes on.', not: 'It was not confirmed', may: 'It may have been confirmed.' };
     }
     case 'resume':
       return { title: `Resume ${name}?`, explains: sending.paused?.by === 'guard' ? 'It goes on where it stopped. The guard judges only what leaves from now on, and pauses it again if that is as bad.' : 'It goes on where it stopped.', button: (count) => (count ? `Resume, for ${count}` : 'Resume'), done: 'It goes on.', not: 'It was not resumed', may: 'It may have been resumed.' };
@@ -394,7 +423,8 @@ export function FollowUpDialog({ sending, onClose }: { sending: Sending; onClose
   const { database } = usePeople();
   const { go } = usePlace();
   const written = useSendingWritten();
-  const { waves, guardCause, state, audience } = sending;
+  const { waves, state, audience } = sending;
+  const guardCause = sending.guardCause && sending.guardCause.imports.length + sending.guardCause.domains.length > 0 ? sending.guardCause : null;
   const nameOf = useImportNames(guardCause?.imports ?? []);
   const [capped, failed, unknown] = [sumOf(sending, 'skippedFrequencyCap'), sumOf(sending, 'failed'), sumOf(sending, 'unknown')];
   const left = receiving(sending) - waves.reduce((sum, wave) => sum + wave.figures.accepted + wave.figures.failed + wave.figures.unknown + wave.figures.skippedFrequencyCap, 0);

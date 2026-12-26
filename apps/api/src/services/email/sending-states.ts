@@ -186,7 +186,7 @@ export const alreadyLeft = (sending: SendingRow, what: string) =>
 
 const NOT_DRAWN = {
   salt: null, audienceSize: null, heldOut: 0, testSize: 0, leftOut: {}, stagedPlace: 0, stagedAt: null, releasedPlace: 0, nextWaveAt: null,
-  winner: null, winnerBy: null, winnerAt: null, guardSince: null, goalUntil: null, goalFigures: null, goalRefreshedAt: null, startedAt: null, finishedAt: null,
+  winner: null, winnerBy: null, winnerAt: null, guardSince: null, guardCause: null, changesId: null, goalUntil: null, goalFigures: null, goalRefreshedAt: null, startedAt: null, finishedAt: null,
 } as const satisfies Columns;
 const NOT_FROZEN = { version: null, versionRevision: null, contentVersionId: null, stream: null, listId: null, segmentIds: [] as string[], scheduledAt: null, scheduledLocal: null, scheduledTimezone: null, confirmedCount: null, startedByUserId: null, startedByCredentialId: null } satisfies Columns;
 

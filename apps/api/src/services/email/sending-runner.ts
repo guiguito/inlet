@@ -12,7 +12,7 @@ import { releasedSql } from './hold.js';
 import { preflightSending } from './preflight.js';
 import { isRestored } from './restored-sendings.js';
 import { sendingMoved, tellEnd } from './sending-notices.js';
-import { crossed, guardOf, mayContinue, pauseOf } from './sending-guard.js';
+import { causeOf, crossed, guardOf, mayContinue, pauseOf } from './sending-guard.js';
 import { backToDraft, findSending, goesOnHeld, goesOnHeldSql, hasLeft, holdSending, maySend, moveSending, openSendingsSql, problemsOf, versionOf, type SendingRow } from './sending-states.js';
 import { keepChanges } from './sendings.js';
 import { stageMessages } from './staging.js';
@@ -275,7 +275,7 @@ export class SendingRunner {
       // Resumed, it goes back to the hold a person had put it on.
       const figures = now.heldReason === 'wave_held' ? { ...found, waveHeld: true } : found;
       if (goesOnHeld(now)) await moveSending(tx, now.id, ['held'], { state: 'sending' });
-      const paused = await moveSending(tx, now.id, ['sending'], { state: 'paused', pausedBy: 'guard', pausedFigures: figures });
+      const paused = await moveSending(tx, now.id, ['sending'], { state: 'paused', pausedBy: 'guard', pausedFigures: figures, guardCause: causeOf(figures, now.guardCause) });
       await sendingMoved(tx, paused!, { kind: 'sending_paused', principal: null, details: { by: 'guard', ...figures } });
     });
     return true;

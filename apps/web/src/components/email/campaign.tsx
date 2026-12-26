@@ -3,8 +3,9 @@ import { Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { DownloadIcon } from 'lucide-react';
 import { toast } from 'sonner';
+import { planOf, type Plan } from '@inlet/shared/email';
 import { ApiError } from '@/lib/api';
-import { contentOfB, hasStarted, isOver, receiving, releasedPeople, sendingsApi, type GoalResults, type Sending, type SendingReport, type TestResults } from '@/lib/email-sendings';
+import { contentOfB, hasStarted, isOver, quotaLeft, receiving, releasedPeople, sendingsApi, timeToSend, type GoalResults, type Sending, type SendingReport, type TestResults } from '@/lib/email-sendings';
 import { formatDateTime, languageName, pluralize } from '@/lib/format';
 import { EmptyState } from '@/components/empty-state';
 import { Button } from '@/components/ui/button';
@@ -15,7 +16,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { CampaignActs, CampaignHeader, notWrittenTo, Why } from './campaign-acts';
 import { CampaignEditor, GuardField } from './campaign-editor';
-import { ActProblem, percentText } from './delivery-parts';
+import { ActProblem, dayText, Note, percentText, useConnections } from './delivery-parts';
 import { calledLanguage } from './message-words';
 import { Failed, peopleKey, useAct, usePeople, usePlace, ViewHeader } from './parts';
 import { PlanField } from './plan-field';
@@ -58,6 +59,13 @@ function ControlRoom({ sending }: { sending: Sending }) {
       <CampaignHeader sending={sending} meta={<Times sending={sending} />} acts={<CampaignActs sending={sending} onAsk={ask} />} />
       {canEdit && service && !may ? <p className="text-[13px] text-muted-foreground">Only an Admin sends a service campaign, or lets one go on. You can pause it or stop it.</p> : null}
       <Why sending={sending} onAsk={ask} />
+      {sending.changes ? (
+        <Note tone="plain">
+          <p>
+            What was written after it was scheduled is not in it. It is kept as a draft: <SendingLink id={sending.changes.id}>{sending.changes.name}</SendingLink>.
+          </p>
+        </Note>
+      ) : null}
       <Card>
         <CardContent className="grid grid-cols-1 gap-x-8 gap-y-5 pt-5 lg:grid-cols-[minmax(0,1fr)_16rem]">
           <div className="min-w-0 space-y-4">
@@ -123,8 +131,22 @@ function Progress({ sending }: { sending: Sending }) {
         {left > 0 ? `, ${left.toLocaleString()} ${isOver(sending) ? 'never written to' : 'still to be written to'}` : ''}
         {audience.heldOut > 0 ? `, ${audience.heldOut.toLocaleString()} held out to compare` : ''}.
       </p>
+      <ExpectedEnd sending={sending} left={left} />
       <LeftOut leftOut={audience.leftOut} />
     </div>
+  );
+}
+
+/** EM-227: released messages wait for the renewal of the quota. Said to whoever may read the connection. */
+function ExpectedEnd({ sending, left }: { sending: Sending; left: number }) {
+  const connection = useConnections().data?.find(({ streams }) => streams.includes(sending.draft.stream));
+  const waiting = releasedPeople(sending) - (receiving(sending) - left);
+  if (sending.state !== 'sending' || !connection || waiting <= 0 || quotaLeft(connection) > 0) return null;
+  const end = new Date(Date.now() + timeToSend(waiting, connection).days * 86_400_000).toISOString().slice(0, 10);
+  return (
+    <p className="text-sm" data-testid="expected-end">
+      The daily quota of {connection.name} is used up, so the rest waits until it renews. {releasedPeople(sending) < receiving(sending) ? 'What is released' : 'It'} should finish around {dayText(end)}, if nothing else takes the quota.
+    </p>
   );
 }
 
@@ -191,6 +213,17 @@ function PlanDialog({ sending: opened, onClose }: { sending: Sending; onClose: (
   const [plan, setPlan] = useState(draft.plan);
   const [guard, setGuard] = useState(draft.guard);
   const left = receiving(sending) - releasedPeople(sending);
+  const next = nextWave?.number ?? 1;
+  const before = sending.waves.at(-1);
+  /** When everyone left would leave: the time of the plan after the wave before (EM-612), whose first tenth is behind. */
+  const words = (one: Plan | null) => {
+    const { everyMinutes } = planOf({ plan: one, skipFirstTenth: draft.skipFirstTenth }, receiving(sending));
+    const every = spanText(everyMinutes * 60);
+    if (!before) return `${people(left)}, as soon as the campaign goes on.`;
+    if (before.handedOverAt === null) return `${people(left)}, ${every} after the last message of the wave before has left, if nothing is wrong.`;
+    const at = new Date(Date.parse(before.handedOverAt) + everyMinutes * 60_000);
+    return at.getTime() <= Date.now() ? `${people(left)}. The ${every} after the wave before have passed, so they leave at once if nothing is wrong.` : `${people(left)}, ${every} after the wave before: ${formatDateTime(at)}, if nothing is wrong.`;
+  };
   const changed = JSON.stringify([plan, guard]) !== JSON.stringify([draft.plan, draft.guard]);
   const save = useAct({
     mutationFn: () => sendingsApi.save(database.id, sending.id, { revision, ...(JSON.stringify(plan) === JSON.stringify(draft.plan) ? {} : { plan }), ...(JSON.stringify(guard) === JSON.stringify(draft.guard) ? {} : { guard }) }),
@@ -203,14 +236,14 @@ function PlanDialog({ sending: opened, onClose }: { sending: Sending; onClose: (
   const stale = save.error instanceof ApiError && save.error.code === 'stale_revision';
   return (
     <Dialog open onOpenChange={(open) => !open && !save.isPending && onClose()}>
-      <DialogContent className="max-w-2xl">
+      <DialogContent className="max-w-3xl">
         <DialogHeader>
           <DialogTitle className="pr-6">Change how the rest leaves</DialogTitle>
           <DialogDescription>
             {people(left)} {left === 1 ? 'is' : 'are'} not released yet. What was released goes on. A percentage is of everybody, {receiving(sending).toLocaleString()} in all.
           </DialogDescription>
         </DialogHeader>
-        <PlanField plan={plan} onChange={setPlan} count={receiving(sending)} disabled={save.isPending} first={nextWave?.number ?? 1} />
+        <PlanField plan={plan} onChange={setPlan} count={receiving(sending)} disabled={save.isPending} underWay={{ next, left, words }} />
         <GuardField guard={guard} onChange={setGuard} disabled={save.isPending} />
         {stale ? (
           <p role="alert" className="text-[13px] text-destructive">
@@ -286,7 +319,7 @@ function Test({ sending, test, onChoose }: { sending: Sending; test: TestResults
               <span className="sr-only">Figure</span>
             </TableHead>
             {(['a', 'b'] as const).map((version) => (
-              <TableHead key={version} className="min-w-28 whitespace-normal py-2 align-top">
+              <TableHead key={version} className="min-w-28 whitespace-normal py-2 text-right align-top">
                 Version {version.toUpperCase()}
                 {says[version] ? <span className="block break-words font-normal text-muted-foreground" dir="auto">{says[version]}</span> : null}
               </TableHead>
@@ -297,8 +330,8 @@ function Test({ sending, test, onChoose }: { sending: Sending; test: TestResults
           {rows.map(({ label, a, b }) => (
             <TableRow key={label}>
               <TableCell>{label}</TableCell>
-              <TableCell className="numeric">{a}</TableCell>
-              <TableCell className="numeric">{b}</TableCell>
+              <TableCell className="numeric text-right">{a}</TableCell>
+              <TableCell className="numeric text-right">{b}</TableCell>
             </TableRow>
           ))}
         </TableBody>

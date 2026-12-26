@@ -310,12 +310,16 @@ describe('newsletters', () => {
       expect(issues).toMatchObject([{ name: 'Changed (changes)', issue: { slug: 'changed-changes' } }]);
       expect((await sendingRow(h.ctx, issues[0].id)).draft).toMatchObject({ listId: null, senderId: null, brandId: null });
       expect((await read(issues[0].id)).draft).toMatchObject({ listId: made.listId, brandId: brand.id });
+      // EM-472: where it went, until somebody deletes it.
+      expect((await read(id)).changes).toEqual({ id: issues[0].id, name: 'Changed (changes)' });
       const sent = await sendingRow(h.ctx, id);
       expect([sent.draft.listId, sent.name, (await read(id)).changesNotInVersion]).toEqual([null, 'Winter tides', false]);
       // The next one takes them up.
       await send(issues[0].id);
       expect(fake.accepted.at(-1)!.html).toContain('By night');
       expect((await messagesOf(h.ctx, c.id)).filter(({ sendingId }) => sendingId === issues[0].id).map(({ countsTowardCap }) => countsTowardCap)).toEqual([true, true]);
+      await h.ctx.db.execute(sql`update email_sendings set changes_id = 'iss_deleted' where id = ${id}`);
+      expect((await read(id)).changes).toBeNull();
     });
 
     it('leaves under the name its list had when it was scheduled, and says that there is another', async () => {

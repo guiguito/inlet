@@ -287,7 +287,7 @@ export function WaveTrack({ sending }: { sending: Pick<Sending, 'waves' | 'nextW
   const next = isOver(sending) ? 0 : Math.min(nextWave?.people ?? 0, all - released);
   const rest = Math.max(0, all - released - next);
   return (
-    <div className="flex h-5 w-full gap-0.5 overflow-hidden rounded-md" role="img" aria-label={`${released.toLocaleString()} of ${people(all)} released, in ${pluralize(waves.length, 'wave')}`} data-testid="wave-track">
+    <div className="flex h-5 w-full gap-0.5 [&>:first-child]:rounded-l-md [&>:last-child]:rounded-r-md" role="img" aria-label={`${released.toLocaleString()} of ${people(all)} released, in ${pluralize(waves.length, 'wave')}`} data-testid="wave-track">
       {waves.map((wave) => (
         <span key={wave.number} className="relative min-w-0.5 overflow-hidden bg-primary/25" style={wide(wave.people)}>
           <span className="absolute inset-y-0 left-0 bg-primary transition-[width]" style={{ width: `${Math.min(100, (done(wave) / Math.max(1, wave.people)) * 100)}%` }} />
@@ -305,6 +305,8 @@ export function WaveTable({ sending }: { sending: Sending }) {
   const { waves, goal, draft } = sending;
   const { database } = usePeople();
   const tracking = draft.tracking ?? database.tracking;
+  // EM-217: what was released goes on under these two holds.
+  const leaves = sending.state === 'sending' || sending.held?.reason === 'wave_held' || sending.held?.reason === 'events_missing';
   const share = (count: number, of: number) => (of > 0 ? <span className="block text-xs text-muted-foreground">{percentText(count / of)}</span> : null);
   const sum = (name: keyof Wave['figures']) => waves.reduce((total, { figures }) => total + figures[name], 0);
   const columns: { label: string; cell: (figures: Wave['figures']) => ReactNode }[] = [
@@ -343,7 +345,7 @@ export function WaveTable({ sending }: { sending: Sending }) {
                 {wave.releasedBy ? `By ${nameOf(wave.releasedBy)}` : 'By itself'}
                 <span className="numeric block text-xs text-muted-foreground">
                   {formatDateTime(wave.releasedAt)}
-                  {wave.handedOverAt === null ? ', leaving now' : ''}
+                  {wave.handedOverAt !== null ? '' : leaves ? ', leaving now' : ', not all of it has left'}
                 </span>
               </TableCell>
               {columns.map(({ label, cell }) => (

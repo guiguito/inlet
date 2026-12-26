@@ -82,6 +82,8 @@ export type Sending = SendingSummary & {
   guard: { bounces: Judged; complaints: Judged } | null;
   /** What a follow-up may leave out, of one that the guard paused. */
   guardCause: { imports: string[]; domains: string[] } | null;
+  /** Where what was written beside the version that left is now. */
+  changes: { id: string; name: string } | null;
   goal: GoalResults | null;
   test: TestResults | null;
   news: { accepted: number; silent: number } | null;

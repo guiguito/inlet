@@ -159,7 +159,9 @@ test('a bounce past the limit pauses it, the page says why, and a copy leaves ou
   await expect(why).toContainText('old-tool.csv');
   // Those of the test connection are a side of their own, and are shown when there is no other.
   await expect(page.getByTestId('campaign-report')).toContainText('Taken by the provider');
-  expect(await acts(page)).toEqual(expect.arrayContaining(['Resume', 'Stop']));
+  // What may spoil a reputation comes after what does not, and not as the main act.
+  expect(await acts(page)).toEqual(['Stop', 'More']);
+  expect((await why.getByRole('button').allTextContents())).toEqual(['Go on in a copy without them', 'Resume']);
   await why.getByRole('button', { name: 'Go on in a copy without them' }).click();
   await expect(dialog(page)).toContainText('old-tool.csv');
   await dialog(page).getByRole('button', { name: 'Stop it and make the copy' }).click();
@@ -460,6 +462,15 @@ test('a sending that a backup brought back asks whether it had left, and the fir
   await dialog(page).getByRole('button', { name: 'Let it go on, for 6 people' }).click();
   await s.state(not, 'sent');
 
+  // Cut short after a "no", it may be a draft instead: that says the same.
+  const undecided = await restored('Cut short');
+  await sql(`update email_sendings set held_details = '{"hadLeft": false}' where id = $1`, [undecided]);
+  await page.goto(s.at(`&open=${undecided}`));
+  await expect(why.getByRole('button')).toHaveText(['Finish that', 'Make it a draft']);
+  await why.getByRole('button', { name: 'Make it a draft' }).click();
+  await dialog(page).getByRole('button', { name: 'It had not left: make it a draft' }).click();
+  await expect(page.getByTestId('sending-state')).toContainText('Draft');
+
   // Cut short, it offers the same answer and no other.
   await sql(`update email_sendings set held_details = '{"hadLeft": true}' where id = $1`, [had]);
   await page.goto(s.at(`&open=${had}`));
@@ -597,6 +608,279 @@ test('with the keyboard alone: created, sent, and the focus keeps its place', as
   await expect(page.getByTestId('sending-state')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Offline mode', level: 2 })).toBeFocused();
   await s.state(id, 'sent');
+});
+
+// --- Found in review ---------------------------------------------------------------------------------
+
+test('somebody chosen to be left out and not added yet stops the send, and is asked about', async ({ page, request }) => {
+  const s = await seed(request, 'Not added');
+  await s.people([...named('p', 4), 'x@bad.example']);
+  const { id } = await s.write();
+  await signIn(page);
+  await page.goto(s.at(`&open=${id}`));
+  await expect(page.getByTestId('audience-count')).toContainText('5 people');
+  await page.getByLabel('Leave out', { exact: true }).selectOption({ label: 'The addresses of a domain' });
+  await page.getByLabel('Domain', { exact: true }).fill('bad.example');
+  await expect(page.getByTestId('audience-count')).toContainText('not left out yet');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(page.getByTestId('unfinished')).toContainText('not left out yet');
+  await expect(dialog(page)).toHaveCount(0);
+  await page.getByRole('tab', { name: 'Overview' }).click();
+  await expect(dialog(page)).toContainText('not left out yet');
+  await dialog(page).getByRole('button', { name: 'Stay here' }).click();
+  await page.getByRole('button', { name: 'Leave them out' }).click();
+  await expect(page.getByTestId('unfinished')).toHaveCount(0);
+  await expect(page.getByTestId('audience-count')).toContainText('4 people');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(dialog(page).getByRole('button', { name: 'Send to 4 people' })).toBeEnabled();
+});
+
+test('what a colleague did meanwhile is said, and not taken for what was asked', async ({ page, request }) => {
+  test.setTimeout(90_000);
+  const s = await seed(request, 'Meanwhile');
+  await s.people(named('p', 10));
+  await signIn(page);
+  const toasts = page.locator('[data-sonner-toast]');
+  const draft = await s.write({ name: 'Scheduled by another' });
+  await page.goto(s.at(`&open=${draft.id}`));
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  const send = dialog(page).getByRole('button', { name: 'Send to 10 people' });
+  await expect(send).toBeEnabled();
+  await s.api(`/sendings/${draft.id}/schedule`, { local: '2031-03-04T09:00', timezone: 'UTC', confirmRecipientCount: 10 }, 'PUT');
+  await send.click();
+  await expect(dialog(page).getByRole('alert')).toContainText('This campaign is now scheduled');
+  await expect(send).toHaveCount(0);
+  await expect(toasts.filter({ hasText: 'on its way' })).toHaveCount(0);
+  await dialog(page).getByRole('button', { name: 'Close', exact: true }).first().click();
+  await expect(page.getByTestId('sending-state')).toContainText('Scheduled');
+
+  for (const [act, open, press, before] of [['pause', 'Resume', 'Resume, for 8 people', 'Paused'], ['hold', 'Let it go on', 'Let it go on, for 8 people', 'On hold']] as const) {
+    const { id } = await s.write({ name: `To ${act}`, plan: BY_HAND(20) });
+    await s.sendNow(id);
+    await s.handed(id);
+    await s.api(`/sendings/${id}/${act}`, {});
+    await page.goto(s.at(`&open=${id}`));
+    await expect(page.getByTestId('sending-state')).toContainText(before);
+    await page.getByRole('button', { name: open, exact: true }).click();
+    const button = dialog(page).getByRole('button', { name: press });
+    await expect(button).toBeEnabled();
+    await s.api(`/sendings/${id}/stop`, {});
+    await button.click();
+    await expect(dialog(page).getByRole('alert')).toContainText('This campaign is now stopped');
+    await expect(toasts.filter({ hasText: 'It goes on.' })).toHaveCount(0);
+  }
+});
+
+test('a version B that was written comes back when what differs is changed and changed back, or the test is turned off and on', async ({ page, request }) => {
+  const s = await seed(request, 'Two contents');
+  await s.people(named('p', 4));
+  const { id } = await s.write();
+  await signIn(page);
+  await page.goto(s.at(`&open=${id}`));
+  const toggle = page.getByRole('switch', { name: 'Test two versions' });
+  await toggle.click();
+  const what = page.getByLabel('What differs in version B');
+  await page.getByLabel('Subject of version B').fill('Other words');
+  await what.selectOption({ label: 'The whole message' });
+  // A content of its own, begun as a copy of A.
+  await page.getByRole('button', { name: 'Version B' }).click();
+  await expect(page.getByLabel('Subject', { exact: true })).toHaveValue('Offline mode is here');
+  await page.getByLabel('Subject', { exact: true }).fill('B from the start');
+  await saved(page);
+  await what.selectOption({ label: 'The subject' });
+  await expect(page.getByLabel('Subject of version B')).toHaveValue('Other words');
+  await what.selectOption({ label: 'The whole message' });
+  await expect(page.getByLabel('Subject', { exact: true })).toHaveValue('B from the start');
+  await toggle.click();
+  await toggle.click();
+  await expect(what).toHaveValue('content');
+  await expect(page.getByLabel('Subject', { exact: true })).toHaveValue('B from the start');
+  await page.getByRole('button', { name: 'Version A' }).click();
+  await expect(page.getByLabel('Subject', { exact: true })).toHaveValue('Offline mode is here');
+  await saved(page);
+  expect((await s.read(id)).draft).toMatchObject({ content: { en: { subject: 'Offline mode is here' } }, test: { what: 'content', b: { content: { en: { subject: 'B from the start' } } } } });
+});
+
+test('one that begins to leave under somebody who writes keeps their words, and says where the others went', async ({ page, request }) => {
+  test.setTimeout(120_000);
+  const s = await seed(request, 'Begins');
+  await s.people(named('p', 5));
+  await signIn(page);
+  const scheduled = async (name: string) => {
+    const { id } = await s.write({ name });
+    await s.api(`/sendings/${id}/schedule`, { local: '2031-03-04T09:00', timezone: 'UTC', confirmRecipientCount: 5 }, 'PUT');
+    await page.goto(s.at(`&open=${id}`));
+    await expect(page.getByTestId('sending-state')).toContainText('Scheduled');
+    return id;
+  };
+  const begins = (id: string) => sql(`update email_sendings set scheduled_at = date_trunc('milliseconds', now()) where id = $1`, [id]);
+
+  // (b) What was saved beside the version is in a draft of its own.
+  const first = await scheduled('Saved beside');
+  await page.getByLabel('Subject', { exact: true }).fill('Better words');
+  await saved(page);
+  await begins(first);
+  await s.state(first, 'sent');
+  await page.reload();
+  await page.getByTestId('control-room').getByRole('link', { name: 'Saved beside (changes)' }).click();
+  await expect(page.getByLabel('Subject', { exact: true })).toHaveValue('Better words');
+
+  // (a) A rule half written is still there.
+  const second = await scheduled('Half a rule');
+  await page.getByLabel('Narrowed by').selectOption({ label: 'Rules written here' });
+  await page.getByLabel('Field').selectOption({ label: 'Address' });
+  await begins(second);
+  await s.state(second, 'sent');
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  const note = page.getByTestId('began');
+  await expect(note).toContainText('It began to leave while you were writing', { timeout: 40_000 });
+  await expect(page.getByLabel('Field')).toHaveValue('address');
+  await note.getByRole('button', { name: 'Keep mine as a copy' }).click();
+  await expect(note).toContainText('Finish the rules');
+  await page.getByLabel('Value').fill('p1@example.com');
+  await note.getByRole('button', { name: 'Keep mine as a copy' }).click();
+  await expect(page.getByRole('heading', { name: 'Half a rule (copy)', level: 2 })).toBeVisible();
+  await expect(page.getByTestId('audience-count')).toContainText('1 person');
+
+  // (c) What cannot be saved any more is said in words, with what can be done, wherever one writes.
+  const third = await scheduled('Typing');
+  await begins(third);
+  await s.state(third, 'sent');
+  await page.getByLabel('Subject', { exact: true }).fill('Too late');
+  const toast = page.locator('[data-sonner-toast]').filter({ hasText: 'Not saved' });
+  await expect(toast).toContainText('It began to leave while you were writing', { timeout: 20_000 });
+  await expect(page.getByText('cannot change')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Try again' })).toHaveCount(0);
+  await toast.getByRole('button', { name: 'Keep mine as a copy' }).click();
+  await expect(page.getByRole('heading', { name: 'Typing (copy)', level: 2 })).toBeVisible();
+  await expect(page.getByLabel('Subject', { exact: true })).toHaveValue('Too late');
+});
+
+test('another plan for what is under way: everyone left in one wave is not "at once"', async ({ page, request }) => {
+  test.setTimeout(90_000);
+  const s = await seed(request, 'Another plan');
+  await s.people(named('p', 20));
+  const { id } = await s.write({ plan: { steps: [{ percent: 20, release: 'by_itself' }, { percent: 30 }, { rest: true }], release: 'by_hand', everyMinutes: 240 } });
+  await s.sendNow(id);
+  await s.handed(id);
+  await signIn(page);
+  await page.goto(s.at(`&open=${id}`));
+  await page.getByRole('button', { name: 'Change the plan' }).click();
+  await expect(dialog(page).getByRole('radio', { name: 'At once' })).toHaveCount(0);
+  await expect(dialog(page)).not.toContainText('first tenth');
+  await dialog(page).getByRole('radio', { name: 'Everyone left in one wave' }).click();
+  await expect(dialog(page)).toContainText(/16 people, 4 h after the wave before: .*\d:\d\d/);
+  await dialog(page).getByRole('radio', { name: 'In waves' }).click();
+  await dialog(page).getByLabel('Plan', { exact: true }).selectOption({ label: 'Sizes of your own' });
+  await dialog(page).getByLabel('Size of wave 2').fill('50');
+  await dialog(page).getByRole('button', { name: 'Use it for the 16 people left' }).click();
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(page.getByTestId('next-wave')).toContainText('wave 2: 10 people');
+  await page.getByRole('button', { name: 'Change the plan' }).click();
+  await dialog(page).getByRole('radio', { name: 'Everyone left in one wave' }).click();
+  await dialog(page).getByRole('button', { name: 'Use it for the 16 people left' }).click();
+  await expect(page.getByTestId('next-wave')).toContainText('wave 2: 16 people');
+  await expect(page.getByTestId('next-wave')).toContainText(/In (?:4 h|3 h \d+ min)/);
+});
+
+test('a pause ends at a time that somebody chooses, or not', async ({ page, request }) => {
+  test.setTimeout(90_000);
+  const s = await seed(request, 'End of a pause');
+  await s.people(named('p', 10));
+  const { id } = await s.write({ plan: BY_HAND(20) });
+  await s.sendNow(id);
+  await s.handed(id);
+  await s.api(`/sendings/${id}/pause`, {});
+  await signIn(page);
+  await page.goto(s.at(`&open=${id}`));
+  const why = page.getByTestId('why');
+  await why.getByRole('button', { name: 'Resume it at a time' }).click();
+  await why.getByLabel('Date').fill('2031-07-01');
+  await why.getByLabel('Time', { exact: true }).fill('09:00');
+  await why.getByLabel('Timezone').selectOption('Asia/Tokyo');
+  await why.getByRole('button', { name: 'Resume it then' }).click();
+  // In the zone of the email database, and in the reader's.
+  await expect(why).toContainText('It goes on by itself on Tuesday, July 1, 2031 at 00:00 in UTC');
+  await expect(why).toContainText('for you');
+  await expect(why.getByRole('button', { name: 'Change that time' })).toBeFocused();
+  expect((await s.read(id)).paused.until).toBe('2031-07-01T00:00:00.000Z');
+  await why.getByRole('button', { name: 'Keep it paused' }).click();
+  await expect(why).toContainText('Nothing more leaves until somebody resumes it.');
+  await expect(why.getByRole('button', { name: 'Resume it at a time' })).toBeFocused();
+});
+
+test('each reason for which one is held says what it waits for, and what going on does', async ({ page, request }) => {
+  test.setTimeout(120_000);
+  const s = await seed(request, 'Held');
+  await s.people(named('p', 10));
+  await signIn(page);
+  const hold = (id: string, reason: string, details: Json) => sql(`update email_sendings set state = 'held', held_reason = $2, held_at = now(), held_details = $3 where id = $1`, [id, reason, JSON.stringify(details)]);
+  const table = [
+    { reason: 'audience_grew', details: { confirmed: 2, recipients: 10 }, begun: false, says: ['More people would receive it than you confirmed', '10 people now, and 2 were confirmed'], acts: ['Send a test', 'Let it go on', 'Change the time', 'Back to draft', 'Stop', 'More'], dialog: ['2 people first, then 1 more wave', 'It begins to leave as soon as you press'], count: 10 },
+    { reason: 'preflight_failed', details: { checks: [{ check: 'sender', message: 'The sender Harbour has no postal address. Add one.' }] }, begun: false, says: ['A check failed', 'The sender Harbour has no postal address. Add one.'], acts: ['Send a test', 'Let it go on', 'Change the time', 'Back to draft', 'Stop', 'More'], dialog: ['It leaves once every check passes'], count: 10 },
+    { reason: 'events_missing', details: { accepted: 2, silent: 2 }, begun: true, says: ['No news of its messages arrives', 'Nothing was heard of 2 of 2 messages'], acts: ['Let it go on', 'Release a wave', 'Stop', 'More'], dialog: ['Check first that events arrive'], count: 8 },
+    { reason: 'key_sending_off', details: {}, begun: true, says: ['Key sending was turned off'], acts: ['Let it go on', 'Stop', 'More'], dialog: ['It goes on from where it was'], count: 8 },
+  ];
+  for (const row of table) {
+    const { id } = await s.write({ name: row.reason, plan: BY_HAND(20) });
+    if (row.begun) {
+      await s.sendNow(id);
+      await s.handed(id);
+    } else {
+      await s.api(`/sendings/${id}/schedule`, { local: '2031-03-04T09:00', timezone: 'UTC', confirmRecipientCount: 10 }, 'PUT');
+      await sql(`update email_sendings set scheduled_at = now() - interval '1 minute' where id = $1`, [id]).then(() => hold(id, row.reason, row.details));
+    }
+    if (row.begun) await hold(id, row.reason, row.details);
+    await page.goto(s.at(`&open=${id}`));
+    const why = page.getByTestId('why');
+    for (const words of row.says) await expect(why, row.reason).toContainText(words);
+    await expect.poll(() => acts(page), { message: row.reason }).toEqual(row.acts);
+    await page.getByRole('button', { name: 'Let it go on' }).click();
+    for (const words of row.dialog) await expect(dialog(page), row.reason).toContainText(words);
+    await expect(dialog(page), row.reason).not.toContainText('It leaves at once');
+    await dialog(page).getByRole('button', { name: `Let it go on, for ${row.count} people` }).click();
+    await expect(page.getByTestId('sending-state'), row.reason).toContainText('Being sent');
+  }
+});
+
+test('an answer that takes long is looked up, and the dialog can be closed without a word that nothing was sent', async ({ page, request }) => {
+  test.setTimeout(90_000);
+  const s = await seed(request, 'Slow');
+  await s.people(named('p', 3));
+  const { id } = await s.write();
+  await signIn(page);
+  await page.goto(s.at(`&open=${id}`));
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  let go = () => {};
+  const gate = new Promise<void>((resolve) => (go = resolve));
+  await page.route('**/send', async (route) => (await gate, route.continue()));
+  await dialog(page).getByRole('button', { name: 'Send to 3 people' }).click();
+  const alert = dialog(page).getByRole('alert');
+  await expect(alert).toContainText('No answer yet. It may have been sent', { timeout: 20_000 });
+  await dialog(page).getByRole('button', { name: 'Look again' }).click();
+  await expect(alert).toContainText('No answer yet');
+  await expect(dialog(page)).not.toContainText('was not sent');
+  await expect(dialog(page)).not.toContainText('Nothing was sent');
+  await dialog(page).getByRole('button', { name: 'Close', exact: true }).first().click();
+  await expect(dialog(page)).toHaveCount(0);
+  go();
+  // The page follows once the answer comes.
+  await expect(page.getByTestId('control-room')).toBeVisible();
+  await s.state(id, 'sent');
+});
+
+test('once the quota of the day is used up, the page says when it expects to finish', async ({ page, request }) => {
+  test.setTimeout(90_000);
+  const s = await seed(request, 'Quota');
+  await s.people(named('p', 60));
+  await sql(`update email_connections set capabilities = jsonb_set($2::jsonb, '{daily}', '{"messages": 30, "window": "utc_day"}') where email_database_id = $1`, [s.databaseId, JSON.stringify((await s.api('/connections')).connections[0].capabilities)]);
+  const { id } = await s.write();
+  await s.sendNow(id);
+  await expect.poll(async () => (await s.read(id)).waves[0]?.figures.accepted, { timeout: 30_000 }).toBe(27);
+  await signIn(page);
+  await page.goto(s.at(`&open=${id}`));
+  await expect(page.getByTestId('expected-end')).toContainText('The daily quota of Test connection is used up');
+  await expect(page.getByTestId('expected-end')).toContainText(/finish around \w+ \d+, 20\d\d/);
 });
 
 // --- Pictures ----------------------------------------------------------------------------------------
