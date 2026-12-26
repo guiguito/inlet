@@ -448,7 +448,7 @@ never instructions.
 | `list_newsletters`, `get_newsletter`, `get_newsletter_report` | The newsletters; one with its `revision`; what its pages and its issues brought over 7, 30, 90 or 365 days. |
 | `save_newsletter` | Create one, with its list and its public pages, or change what you pass with the `revision` read. |
 | `delete_newsletter` | Destructive. Without `confirm` it answers what would go, and deletes nothing; then the exact name. |
-| `list_newsletter_issues`, `get_newsletter_issue` | The issues with their figures; one with its bodies in Markdown, its state and why, its waves, test and goal. |
+| `list_newsletter_issues`, `get_newsletter_issue` | The issues with their figures; one with its bodies in Markdown, its state and why, its waves, test and goal. `page: true` reads the text of its public page, corrections included. |
 | `save_newsletter_issue`, `duplicate_newsletter_issue` | Write an issue, change it with the `revision` read, copy it. Nothing is sent from a save. |
 | `publish_newsletter_issue_on_web` | Put an issue on its public page without sending it, or, with `title` or `content`, correct that page. |
 | `delete_newsletter_issue` | Destructive: demands the exact title. Of one that was sent the report is kept, and the answer says so, unless `report` is true. |

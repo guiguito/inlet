@@ -102,11 +102,11 @@ export function registerEmailNewsletterTools(server: McpServer, client: InletCli
     'get_newsletter_issue',
     {
       title: 'Read an issue',
-      description: `What is written, with bodies as Markdown, and the \`revision\` that a save or a sending needs; its state and why; its page (\`issue\`); its waves, test and goal once it has started. Its list, sender and brand are those of its newsletter. ${HELD}`,
-      inputSchema: { emailDatabaseId, issueId },
+      description: `What is written, with bodies as Markdown, and the \`revision\` that a save or a sending needs; its state and why; its page (\`issue\`); its waves, test and goal once it has started. Its list, sender and brand are those of its newsletter. With \`page\` true, the text of its public page alone, corrections included: read it before you correct the page. ${HELD}`,
+      inputSchema: { emailDatabaseId, issueId, page: z.boolean().optional().describe('True: what its public page says, in place of what is written.') },
       annotations: reads,
     },
-    async ({ emailDatabaseId: id, issueId: one }) => guard(async () => data(await client.request('GET', at(id, `/issues/${one}?body=markdown`)))),
+    async ({ emailDatabaseId: id, issueId: one, page: ofPage }) => guard(async () => data(await client.request('GET', at(id, `/issues/${one}${ofPage ? '/web-page' : ''}?body=markdown`)))),
   );
 
   server.registerTool(
@@ -145,7 +145,7 @@ export function registerEmailNewsletterTools(server: McpServer, client: InletCli
     'publish_newsletter_issue_on_web',
     {
       title: 'Publish an issue on the web, or correct its page',
-      description: 'Without `title` and `content`: puts an issue on its public page, where anybody reads it, as it is written or scheduled. No message leaves, it needs no key sending, and it can still be sent. Ask the user first. With one of them, corrects the page of an issue that is public or was sent, in the archive and the feed too: nothing that was sent changes, and the page says when it was corrected. save_newsletter_issue with `public` false takes a page away.',
+      description: 'Without `title` and `content`: puts an issue on its public page, where anybody reads it, as it is written or scheduled. No message leaves, it needs no key sending, and it can still be sent. Ask the user first. With one of them, corrects the page of an issue that is public or was sent, in the archive and the feed too (`content` replaces every language: begin with that of get_newsletter_issue with `page` true): nothing that was sent changes, and the page says when it was corrected. save_newsletter_issue with `public` false takes a page away.',
       inputSchema: {
         emailDatabaseId, issueId, revision: z.int().min(0).describe('The one you read and showed. stale_revision when somebody saved since.'),
         title: z.string().optional(), content: content.optional(),

@@ -1,13 +1,15 @@
-import { articleStyle, compileContent, completeLanguages, fillWords, formatDate, formatMinutes, RADIUS_PX, renderArticle, resolveLanguage, safeAddress, wordsFor, type Article, type Brand, type Edition, type NewsletterPages, type NewsletterWords, type ShareChannel, type SignUpPlacement } from '@inlet/shared/email';
+import { and, eq, inArray } from 'drizzle-orm';
+import { articleStyle, compileContent, completeLanguages, fillWords, formatDate, formatMinutes, newsletterAsksSchema, newsletterPagesSchema, RADIUS_PX, renderArticle, resolveLanguage, safeAddress, wordsFor, type Article, type Brand, type Edition, type NewsletterPages, type NewsletterWords, type ShareChannel, type SignUpPlacement } from '@inlet/shared/email';
 import type { AppContext } from '../context.js';
-import type { EmailDatabaseRow, EmailListRow, EmailNewsletterRow } from '../db/schema.js';
+import { emailDatabases, emailLists, type EmailDatabaseRow, type EmailListRow, type EmailNewsletterRow } from '../db/schema.js';
 import { canonicalJson, sha256 } from '../lib/crypto.js';
 import { Lru } from '../lib/lru.js';
+import { loadBrand } from '../services/email/brands.js';
 import { imageSizes, senderOfList } from '../services/email/content.js';
 import { openedBy, type IssueShown, type PublicIssue } from '../services/email/issues.js';
 import { emailPublicUrl } from '../services/email/public-url.js';
 import { listWords } from '../services/email/subscriptions-confirmation.js';
-import { issueList, LIST_CSS, metaOf, nameOf, titleIn } from './newsletter-views.js';
+import { issueList, LIST_CSS, metaOf, nameOf, titleIn, type Shown } from './newsletter-views.js';
 import { html, Html, say, type Page } from './page.js';
 import { page, spokenIn, type Look } from './views.js';
 
@@ -22,6 +24,22 @@ export type Room = {
   brand: Brand;
   sender: Awaited<ReturnType<typeof senderOfList>>;
 };
+
+/** What the pages of `newsletter` are made of, its own row or one with words that are not saved yet. Null once it is deleted. */
+export async function roomOf(ctx: AppContext, newsletter: EmailNewsletterRow): Promise<Room | null> {
+  const [row] = await ctx.db.select({ list: emailLists, database: emailDatabases }).from(emailLists).innerJoin(emailDatabases, eq(emailDatabases.id, emailLists.emailDatabaseId)).where(eq(emailLists.id, newsletter.listId));
+  if (!row) return null;
+  const sender = await senderOfList(ctx.db, row.database.id, newsletter.senderId);
+  return { ...row, newsletter, sender, pages: newsletterPagesSchema.parse(newsletter.pages), brand: await loadBrand(ctx, ctx.db, row.database, newsletter.brandId, sender?.brandId ?? null) };
+}
+/** Whether its subscribe page and its embed are there for anybody. */
+export const subscribable = ({ pages: on, list }: Room): boolean => on.subscribe && list.public;
+
+/** What its subscribe page shows, in one of its languages. */
+export async function shownOf(ctx: AppContext, { newsletter, list, database, sender, brand, pages }: Room, language: string): Promise<Shown> {
+  const brought = list.alsoSubscribeTo.length === 0 ? [] : await ctx.db.select().from(emailLists).where(and(eq(emailLists.emailDatabaseId, database.id), inArray(emailLists.id, list.alsoSubscribeTo))).orderBy(emailLists.createdAt, emailLists.id);
+  return { look: { ...wordsFor(language), brand }, language, database, newsletter, pages, asks: newsletterAsksSchema.parse(newsletter.asks), lists: [list, ...brought], sender: sender?.fromName ?? database.name };
+}
 
 // --- Articles ---------------------------------------------------------------------
 

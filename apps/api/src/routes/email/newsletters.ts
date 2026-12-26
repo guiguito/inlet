@@ -6,6 +6,7 @@ import {
   languageSchema, newsletterAsksPatchSchema, newsletterAsksSchema, newsletterPagesPatchSchema, newsletterPagesSchema, newsletterSlugSchema, newsletterWordsByLanguageSchema, newsletterWordsSchema, SHARE_CHANNELS, timezoneSchema,
 } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
+import { previewNewsletter } from '../../public-email/preview.js';
 import { requireEmailDatabase } from '../../services/access.js';
 import { createNewsletter, deleteNewsletter, listNewsletters, newsletterImpact, proposeSlug, readNewsletter, saveNewsletter } from '../../services/email/newsletters.js';
 import { NEWSLETTER_REPORT_DAYS, readNewsletterReport } from '../../services/email/page-figures.js';
@@ -94,6 +95,14 @@ const fields = {
   quietHours: z.boolean().optional(),
 };
 
+const { slug: _, embedding: __, embedOrigins: ___, frequencyCap: ____, quietHours: _____, ...looks } = fields;
+const previewBody = z.strictObject({
+  ...looks, name: nameSchema.optional(),
+  what: z.enum(['subscribe', 'embed', 'reader', 'message']),
+  language: languageSchema.optional().describe('Left out: the default one.'),
+  issueId: z.string().min(1).max(64).optional().describe('For `reader` and `message`: this one, as it is written now, or as its page is once that is public. Left out: the newest that has an edition in this language, else a sample.'),
+});
+
 export function emailNewsletterRoutes(ctx: AppContext): FastifyPluginAsyncZod {
   return async (app) => {
     const base = '/email-databases/:databaseId/newsletters';
@@ -151,6 +160,24 @@ export function emailNewsletterRoutes(ctx: AppContext): FastifyPluginAsyncZod {
         const { revision, ...patch } = request.body;
         return saveNewsletter(ctx, database, principal, request.params.newsletterId, revision, patch);
       },
+    );
+
+    app.post(
+      `${base}/:newsletterId/preview`,
+      {
+        schema: {
+          tags, summary: 'Preview the pages and a message of a newsletter',
+          description: 'EM-486. Viewer or above. As they would be with what you send, which is not saved: the subscribe page, the embed, an issue on the web or an issue as a message, in one language, by the code that serves them. Show `html` in a frame that runs no script. Switched off or private, a page is shown all the same. Counts nobody.',
+          params, body: previewBody,
+          response: {
+            200: z.object({
+              language: z.string().describe('That of the edition shown.'), html: z.string().nullable().describe('Null for a message in plain text.'), sample: z.boolean().describe('No issue is written in this language yet: its text is Inlet’s.'),
+              issue: z.object({ id: z.string(), name: z.string() }).nullable(), message: z.object({ subject: z.string(), preheader: z.string(), from: z.object({ name: z.string(), address: z.string(), replyTo: z.string().nullable() }) }).nullable(),
+            }), ...errorsFor(400, 401, 403, 404),
+          },
+        },
+      },
+      async (request) => previewNewsletter(ctx, (await access(request, 'viewer')).database, request.params.newsletterId, request.body),
     );
 
     app.get(

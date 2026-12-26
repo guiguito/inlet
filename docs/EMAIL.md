@@ -886,6 +886,8 @@ address of the deployment, the domain, the sender, then every check of the conte
 
 ## Newsletters
 
+On screen: Messages, Newsletters. `?tab=messages&panel=newsletters&open=nwl_…` opens one with its issues, and `open=iss_…` an issue. The calendar is there too.
+
 A newsletter is a list people join, and the issues you send to it. Creating one creates its list, public and with double opt-in, and gives it an address, `/n/{slug}`.
 
 ```bash
@@ -908,7 +910,7 @@ curl -s -X PUT "$API/sendings/iss_…/schedule" -H "$AUTH" -H "$JSON" -d '{"loca
 - It is public once its first message was accepted, so that a reader who passes it on is not answered 404 while the last wave waits.
 - `publish-web` publishes it without sending anything. You may still send it: the page then shows what was sent.
 - `"public": false` makes it private, at any time.
-- `web-page` corrects its text after the fact, at the next visit of each reader. The messages stay as they were, and the page says when it was corrected.
+- `web-page` corrects its text after the fact, at the next visit of each reader. The messages stay as they were, and the page says when it was corrected. `GET …/web-page` is its text as it is now: begin the next correction there.
 - A follow-up has no page: its readers open the one of the issue it follows. A test of two versions shows A until there is a winner.
 
 **Deleting an issue** that was sent takes it out of the archive and keeps its report, among those `archived=true` lists, until an Admin deletes that with `?report=true`.
@@ -980,6 +982,8 @@ or a plain form, in your own look, which Inlet answers with a page:
 - **The box for tracking starts empty.** Whoever ticks it is asked again on the page of the confirmation, beside the same words, in a box that is empty too: the tick there is the agreement, and confirming without it agrees to nothing. Without double opt-in the first tick counts, for a new contact only. A plain form of yours cannot carry this box: use the page or the embed.
 - **`asks` and the words can change while somebody reads.** A box ticked beside words you have changed since is not counted.
 - Neither needs a script or sets a cookie. The only script of the embed tells its height.
+
+`POST …/newsletters/{id}/preview` answers the HTML of a page or a message with words you have not saved (`{"what": "reader", "language": "fr", "words": {…}}`), for a frame that runs no script.
 
 The page, the embed and the form answer 404 while `pages.subscribe` is off, and while the list of the newsletter is private.
 

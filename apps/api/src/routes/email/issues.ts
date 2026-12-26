@@ -6,11 +6,11 @@ import { issueSlugSchema } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import { requireEmailDatabase } from '../../services/access.js';
 import { CONTENT_BODY_LIMIT } from '../../services/email/content.js';
-import { correctWebPage, createIssue, deleteIssue, findIssue, listIssues, publishOnWeb } from '../../services/email/issues.js';
+import { correctWebPage, createIssue, deleteIssue, findIssue, listIssues, publishOnWeb, readWebPage } from '../../services/email/issues.js';
 import { duplicateSending, saveSending } from '../../services/email/sendings.js';
 import { requireManagementPrincipal } from '../../services/principal.js';
 import { databaseIdParam, errorsFor } from '../schemas.js';
-import { bodyAsSchema, contentBodySchema } from './content.js';
+import { bodyAsSchema, contentBodySchema, contentSchemaOut, presentContent } from './content.js';
 import { pausedUntilSchema, presentSending, sendingFieldsSchema, sendingSchema, sendingStateSchema, sendingListedSchema } from './sendings.js';
 
 /** Issues as they are written and published (Email Content and Newsletters 4). What is done with one is in `sendings.ts`, as for a campaign. */
@@ -138,6 +138,23 @@ export function emailIssueRoutes(ctx: AppContext): FastifyPluginAsyncZod {
       async (request) => {
         const { principal, database: row } = await access(request);
         return presentSending(ctx, row, await publishOnWeb(ctx, row, principal, request.params.issueId, request.body.revision));
+      },
+    );
+
+    app.get(
+      `${database}/issues/:issueId/web-page`,
+      {
+        schema: {
+          tags, summary: 'Read the text of the page of an issue',
+          description: 'EM-472. Viewer or above. What its public page says, corrections included: a new correction begins there, since `content` replaces every language. `sending_state_conflict` for one that has no public page.',
+          params, querystring: bodyAsSchema,
+          response: { 200: z.object({ title: z.string(), content: contentSchemaOut, correctedAt: z.date().nullable(), revision: z.int().describe('Send it back with the correction.') }), ...errorsFor(401, 403, 404, 409) },
+        },
+      },
+      async (request) => {
+        const { database: row } = await access(request, 'viewer');
+        const page = await readWebPage(ctx, row, request.params.issueId);
+        return { ...page, content: presentContent(page.content, request.query.body) };
       },
     );
 

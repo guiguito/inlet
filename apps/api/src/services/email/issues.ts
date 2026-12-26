@@ -89,13 +89,24 @@ export const publishOnWeb = (ctx: AppContext, database: EmailDatabaseRow, princi
     return { web: { title, content }, webPublishedAt: new Date() };
   });
 
+const NO_PAGE = 'have its page corrected: it has no public page';
+/** What a correction changes: the page as anybody reads it, an earlier correction included, or what is being sent of one that has begun. */
+const correctable = (row: SendingRow, reached: boolean) => pageOf(row, reached || row.startedAt !== null);
+/** EM-472: the text of its page, for the next correction to begin with. */
+export async function readWebPage(ctx: AppContext, database: EmailDatabaseRow, id: string) {
+  const row = await findIssue(ctx.db, database.id, id);
+  const { onWeb, reached } = (await pageFacts(ctx.db, [id])).get(id)!;
+  if (!onWeb) throw stateConflict(row, NO_PAGE);
+  return { ...correctable(row, reached), revision: row.revision };
+}
+
 /** EM-472: the text of a public page, whatever was sent, which stays as it was. The page, the feed and the archive show it, and say since when. */
 export const correctWebPage = (ctx: AppContext, database: EmailDatabaseRow, principal: Principal, id: string, revision: number, correction: { title?: string | undefined; content?: Content | undefined }): Promise<SendingRow> =>
   changePage(ctx, database, principal, id, revision, async (tx, row, { onWeb, reached }) => {
-    if (!onWeb) throw stateConflict(row, 'have its page corrected: it has no public page');
+    if (!onWeb) throw stateConflict(row, NO_PAGE);
     const shown = pageOf(row, reached);
     // Once it has started, what is published before gives way to what is sent, though nobody has it yet: a correction begins there, or it would keep the old text.
-    const { title, content } = pageOf(row, reached || row.startedAt !== null);
+    const { title, content } = correctable(row, reached);
     const web = { title: correction.title ?? title, content: correction.content ?? content };
     if (same(web, { title, content }) && same(web, { title: shown.title, content: shown.content })) return null;
     await assertShowable(ctx, tx, database, await findNewsletter(tx, database.id, row.newsletterId!), web.content);

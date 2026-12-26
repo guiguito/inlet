@@ -138334,6 +138334,417 @@
         }
       }
     },
+    "/v1/email-databases/{databaseId}/newsletters/{newsletterId}/preview": {
+      "post": {
+        "summary": "Preview the pages and a message of a newsletter",
+        "tags": [
+          "Email newsletters"
+        ],
+        "description": "EM-486. Viewer or above. As they would be with what you send, which is not saved: the subscribe page, the embed, an issue on the web or an issue as a message, in one language, by the code that serves them. Show `html` in a frame that runs no script. Switched off or private, a page is shown all the same. Counts nobody.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "description": {
+                    "type": "string",
+                    "maxLength": 2000
+                  },
+                  "senderId": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "brandId": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "timezone": {
+                    "description": "That of the email database when left out.",
+                    "type": "string"
+                  },
+                  "defaultLanguage": {
+                    "description": "That of the email database when left out.",
+                    "type": "string"
+                  },
+                  "languages": {
+                    "description": "The default one is always among them.",
+                    "maxItems": 50,
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "words": {
+                    "description": "EM-454: your own words, by language: `headline`, `description`, `formButton`, `trackingConsent`, `subscribeButton`, `middleCard` and `endCard` (`title`, `text`, `button`), `shareBar`, `ownButton` (`label`, `url`). Inlet’s own are shown for what is left out. Replaces them all.",
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {
+                      "type": "object",
+                      "properties": {
+                        "headline": {
+                          "type": "string",
+                          "maxLength": 200
+                        },
+                        "description": {
+                          "type": "string",
+                          "maxLength": 2000
+                        },
+                        "formButton": {
+                          "type": "string",
+                          "maxLength": 80
+                        },
+                        "trackingConsent": {
+                          "type": "string",
+                          "maxLength": 1000
+                        },
+                        "subscribeButton": {
+                          "type": "string",
+                          "maxLength": 80
+                        },
+                        "middleCard": {
+                          "type": "object",
+                          "properties": {
+                            "title": {
+                              "type": "string",
+                              "maxLength": 200
+                            },
+                            "text": {
+                              "type": "string",
+                              "maxLength": 1000
+                            },
+                            "button": {
+                              "type": "string",
+                              "maxLength": 80
+                            }
+                          },
+                          "additionalProperties": false
+                        },
+                        "endCard": {
+                          "type": "object",
+                          "properties": {
+                            "title": {
+                              "type": "string",
+                              "maxLength": 200
+                            },
+                            "text": {
+                              "type": "string",
+                              "maxLength": 1000
+                            },
+                            "button": {
+                              "type": "string",
+                              "maxLength": 80
+                            }
+                          },
+                          "additionalProperties": false
+                        },
+                        "shareBar": {
+                          "type": "string",
+                          "maxLength": 200
+                        },
+                        "ownButton": {
+                          "type": "object",
+                          "properties": {
+                            "label": {
+                              "type": "string",
+                              "maxLength": 80
+                            },
+                            "url": {
+                              "type": "string",
+                              "maxLength": 2000
+                            }
+                          },
+                          "required": [
+                            "label",
+                            "url"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "pages": {
+                    "description": "What is on: the pages `subscribe`, `archive`, `reader` and `feed`; on the subscribe page `latestIssues` and `readerCount`; on the reader `subscribeButton`, `middleCard`, `endCard`, `shareBar` and `ownButton`; and `noindex`, which asks search engines to leave them out. All on when a newsletter is created but `readerCount`, `ownButton` and `noindex`. Send only the switches that change.",
+                    "type": "object",
+                    "properties": {
+                      "subscribe": {
+                        "type": "boolean"
+                      },
+                      "archive": {
+                        "type": "boolean"
+                      },
+                      "reader": {
+                        "type": "boolean"
+                      },
+                      "feed": {
+                        "type": "boolean"
+                      },
+                      "latestIssues": {
+                        "type": "boolean"
+                      },
+                      "readerCount": {
+                        "type": "boolean"
+                      },
+                      "subscribeButton": {
+                        "type": "boolean"
+                      },
+                      "middleCard": {
+                        "type": "boolean"
+                      },
+                      "endCard": {
+                        "type": "boolean"
+                      },
+                      "shareBar": {
+                        "type": "boolean"
+                      },
+                      "ownButton": {
+                        "type": "boolean"
+                      },
+                      "noindex": {
+                        "type": "boolean"
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "asks": {
+                    "description": "What the form asks beside the address: `firstName`, on when a newsletter is created, `language`, and `trackingConsent`, a box that starts empty (EM-463). Send only the switches that change.",
+                    "type": "object",
+                    "properties": {
+                      "firstName": {
+                        "type": "boolean"
+                      },
+                      "language": {
+                        "type": "boolean"
+                      },
+                      "trackingConsent": {
+                        "type": "boolean"
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "what": {
+                    "type": "string",
+                    "enum": [
+                      "subscribe",
+                      "embed",
+                      "reader",
+                      "message"
+                    ]
+                  },
+                  "language": {
+                    "description": "Left out: the default one.",
+                    "type": "string"
+                  },
+                  "issueId": {
+                    "description": "For `reader` and `message`: this one, as it is written now, or as its page is once that is public. Left out: the newest that has an edition in this language, else a sample.",
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  }
+                },
+                "required": [
+                  "what"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "path",
+            "name": "databaseId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "in": "path",
+            "name": "newsletterId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "language": {
+                      "type": "string",
+                      "description": "That of the edition shown."
+                    },
+                    "html": {
+                      "description": "Null for a message in plain text.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "sample": {
+                      "type": "boolean",
+                      "description": "No issue is written in this language yet: its text is Inlet’s."
+                    },
+                    "issue": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "message": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "subject": {
+                              "type": "string"
+                            },
+                            "preheader": {
+                              "type": "string"
+                            },
+                            "from": {
+                              "type": "object",
+                              "properties": {
+                                "name": {
+                                  "type": "string"
+                                },
+                                "address": {
+                                  "type": "string"
+                                },
+                                "replyTo": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "name",
+                                "address",
+                                "replyTo"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "required": [
+                            "subject",
+                            "preheader",
+                            "from"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "language",
+                    "html",
+                    "sample",
+                    "issue",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/email-databases/{databaseId}/newsletters/{newsletterId}/report": {
       "get": {
         "summary": "What the pages and the issues of a newsletter brought",
@@ -156019,6 +156430,161 @@
       }
     },
     "/v1/email-databases/{databaseId}/issues/{issueId}/web-page": {
+      "get": {
+        "summary": "Read the text of the page of an issue",
+        "tags": [
+          "Email issues and campaigns"
+        ],
+        "description": "EM-472. Viewer or above. What its public page says, corrections included: a new correction begins there, since `content` replaces every language. `sending_state_conflict` for one that has no public page.",
+        "parameters": [
+          {
+            "schema": {
+              "default": "blocks",
+              "type": "string",
+              "enum": [
+                "blocks",
+                "markdown"
+              ]
+            },
+            "in": "query",
+            "name": "body",
+            "required": false,
+            "description": "EM-400: how the bodies of the format `blocks` are answered."
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "path",
+            "name": "databaseId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "in": "path",
+            "name": "issueId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "title": {
+                      "type": "string"
+                    },
+                    "content": {
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string"
+                      },
+                      "additionalProperties": {
+                        "type": "object",
+                        "properties": {
+                          "format": {
+                            "type": "string",
+                            "enum": [
+                              "blocks",
+                              "html",
+                              "text"
+                            ]
+                          },
+                          "subject": {
+                            "type": "string"
+                          },
+                          "preheader": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "format",
+                          "subject",
+                          "preheader"
+                        ],
+                        "additionalProperties": {}
+                      },
+                      "description": "By language: `{format, subject, preheader, blocks | markdown | html | text, plainText?}`."
+                    },
+                    "correctedAt": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "revision": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991,
+                      "description": "Send it back with the correction."
+                    }
+                  },
+                  "required": [
+                    "title",
+                    "content",
+                    "correctedAt",
+                    "revision"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
       "patch": {
         "summary": "Correct the page of an issue",
         "tags": [

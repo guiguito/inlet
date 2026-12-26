@@ -1,8 +1,8 @@
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import type { FastifyInstance, FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
-import { contactNameSchema, newsletterAsksSchema, newsletterPagesSchema, normalizeAddress, pagePressSchema, resolveLanguage, SIGN_UP_PLACEMENTS, SUBSCRIBE_PLACEMENTS, wordsFor, type SignUpPlacement } from '@inlet/shared/email';
+import { contactNameSchema, normalizeAddress, pagePressSchema, resolveLanguage, SIGN_UP_PLACEMENTS, SUBSCRIBE_PLACEMENTS, wordsFor, type SignUpPlacement } from '@inlet/shared/email';
 import type { AppContext } from '../context.js';
-import { emailDatabases, emailLists, emailSubscriptions } from '../db/schema.js';
+import { emailSubscriptions } from '../db/schema.js';
 import { PLATFORM_CEILING } from '../env.js';
 import { createAddressCeiling } from '../lib/address-ceiling.js';
 import { BucketedCounters } from '../lib/buckets.js';
@@ -11,8 +11,6 @@ import { ApiError } from '../lib/errors.js';
 import { Lru } from '../lib/lru.js';
 import { readSession, readSessionCookie } from '../lib/session.js';
 import { requireEmailDatabase } from '../services/access.js';
-import { loadBrand } from '../services/email/brands.js';
-import { senderOfList } from '../services/email/content.js';
 import { issueForMember, newsletterAt, openedBy, publicIssue, publicIssueId, publicIssues, type IssueShown } from '../services/email/issues.js';
 import { isMachine } from '../services/email/machines.js';
 import { notePage, referrerOf, type PageEvent, type PageFigure } from '../services/email/page-figures.js';
@@ -25,7 +23,7 @@ import { NOBODY } from './acts.js';
 import { feed, sitemap } from './feed.js';
 import * as pages from './newsletter-views.js';
 import { fresh, guarded, send } from './page.js';
-import { addressOf, articlesOf, editionFor, editionsOf, feedOf, inOrder, reader, type Room } from './reader.js';
+import { addressOf, articlesOf, editionFor, editionsOf, feedOf, inOrder, reader, roomOf, shownOf, subscribable, type Room } from './reader.js';
 import { browserLanguages, plainLook, readForm, takeAnyBody } from './requests.js';
 import * as views from './views.js';
 
@@ -111,22 +109,17 @@ export function newsletterRoutes(ctx: AppContext): FastifyPluginAsync {
   async function enter({ params: { slug } }: SlugRequest): Promise<(Room & { moved: boolean }) | null> {
     const found = SLUG.test(slug) ? await newsletterAt(ctx.db, slug) : null;
     if (!found) return null;
-    const { newsletter, moved } = found;
-    const [row] = await ctx.db.select({ list: emailLists, database: emailDatabases }).from(emailLists).innerJoin(emailDatabases, eq(emailDatabases.id, emailLists.emailDatabaseId)).where(eq(emailLists.id, newsletter.listId));
-    if (!row) return null;
-    const sender = await senderOfList(ctx.db, row.database.id, newsletter.senderId);
-    return { ...row, newsletter, moved, sender, pages: newsletterPagesSchema.parse(newsletter.pages), brand: await loadBrand(ctx, ctx.db, row.database, newsletter.brandId, sender?.brandId ?? null) };
+    const room = await roomOf(ctx, found.newsletter);
+    return room && { ...room, moved: found.moved };
   }
-  const subscribable = ({ pages: on, list }: Room): boolean => on.subscribe && list.public;
 
   /** What its subscribe page shows, or null when there is none for anybody. */
   async function open(request: SlugRequest): Promise<{ shown: pages.Shown; room: Room; moved: boolean } | null> {
     const room = await enter(request);
     if (!room || !subscribable(room)) return null;
-    const { newsletter, list, database, sender, brand, moved } = room;
-    const brought = list.alsoSubscribeTo.length === 0 ? [] : await ctx.db.select().from(emailLists).where(and(eq(emailLists.emailDatabaseId, database.id), inArray(emailLists.id, list.alsoSubscribeTo))).orderBy(emailLists.createdAt, emailLists.id);
+    const { newsletter, moved } = room;
     const language = [one(request.query.language), ...browserLanguages(request)].map((wanted) => resolveLanguage(wanted, newsletter.languages, '')).find(Boolean) ?? newsletter.defaultLanguage;
-    return { moved, room, shown: { look: { ...wordsFor(language), brand }, language, database, newsletter, pages: room.pages, asks: newsletterAsksSchema.parse(newsletter.asks), lists: [list, ...brought], sender: sender?.fromName ?? database.name } };
+    return { moved, room, shown: await shownOf(ctx, room, language) };
   }
 
   const missing = (request: FastifyRequest, reply: FastifyReply) => send(reply, views.problem(plainLook(request), 'notFound', 404));

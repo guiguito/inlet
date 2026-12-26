@@ -96,6 +96,12 @@ async function columnsOf(tx: Db, database: EmailDatabaseRow, { slug: _, pages, a
   return set;
 }
 
+/** EM-486: the row that a save of `patch` would leave, checked as a save is, and not written. */
+export const editedNewsletter = async (ctx: AppContext, database: EmailDatabaseRow, id: string, patch: NewsletterPatch): Promise<EmailNewsletterRow> => {
+  const row = await findNewsletter(ctx.db, database.id, id);
+  return { ...row, ...((await columnsOf(ctx.db, database, patch, row)) as Partial<EmailNewsletterRow>) };
+};
+
 /** EM-460, EM-030: with its list, public and with double opt-in, in one transaction. Its address is made of its name unless one is given. */
 export async function createNewsletter(ctx: AppContext, database: EmailDatabaseRow, { slug, ...input }: NewsletterPatch & { name: string }) {
   return ctx.db.transaction(async (tx) => {

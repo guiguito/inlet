@@ -268,10 +268,10 @@ describe('Release 10 acceptance', () => {
       ['vkca', 'GET /newsletters'], ['-kca', 'POST /newsletters', { name: 'Notes' }], ['-kca', 'GET /newsletters/free-slug', undefined, { query: '?name=Notes' }], ['vkca', 'GET /newsletters/{newsletterId}'], ['-kca', 'PATCH /newsletters/{newsletterId}', { revision: 0, description: 'x' }, { path: letter }],
       ['-kca', 'PATCH /newsletters/{newsletterId}', { revision: 0, frequencyCap: true, quietHours: true }, { path: letter, as: 'its cap and its night switched on' }],
       ...(['frequencyCap', 'quietHours'] as const).map((choice): Row => ['--ca', 'PATCH /newsletters/{newsletterId}', { revision: 1, [choice]: false }, { path: async () => { const made = await letter(); await make('PATCH', `/newsletters/${made.newsletterId}`, { revision: 0, [choice]: true }); return made; }, as: `${choice} switched off` }]),
-      ['vkca', 'GET /newsletters/{newsletterId}/report'], ['-k-a', 'GET /newsletters/{newsletterId}/deletion-impact'], ['-k-a', 'DELETE /newsletters/{newsletterId}', undefined, { path: letter, query: ({ name }) => `?confirm=${encodeURIComponent(name!)}` }],
+      ['vkca', 'POST /newsletters/{newsletterId}/preview', { what: 'subscribe' }], ['vkca', 'GET /newsletters/{newsletterId}/report'], ['-k-a', 'GET /newsletters/{newsletterId}/deletion-impact'], ['-k-a', 'DELETE /newsletters/{newsletterId}', undefined, { path: letter, query: ({ name }) => `?confirm=${encodeURIComponent(name!)}` }],
       ['vkca', 'GET /newsletters/{newsletterId}/issues'], ['-kca', 'POST /newsletters/{newsletterId}/issues', { name: 'I' }], ['vkca', 'GET /issues/{issueId}'], ['-kca', 'PATCH /issues/{issueId}', { revision: 0, name: 'J' }, { path: letter }],
       ['-kca', 'DELETE /issues/{issueId}', undefined, { path: letter, as: 'a draft' }], ['-kca', 'DELETE /issues/{issueId}', undefined, { path: () => letter('sent'), as: 'one that was sent, its report kept' }], ['-k-a', 'DELETE /issues/{issueId}', undefined, { path: () => letter('sent'), query: '?report=true', as: 'its report too' }],
-      ['-kca', 'POST /issues/{issueId}/duplicate'], ['-kca', 'POST /issues/{issueId}/publish-web', { revision: 0 }, { path: letter }], ['-kca', 'PATCH /issues/{issueId}/web-page', { revision: 0, title: 'K' }, { path: () => letter('sent') }],
+      ['-kca', 'POST /issues/{issueId}/duplicate'], ['-kca', 'POST /issues/{issueId}/publish-web', { revision: 0 }, { path: letter }], ['vkca', 'GET /issues/{issueId}/web-page', undefined, { path: () => letter('sent') }], ['-kca', 'PATCH /issues/{issueId}/web-page', { revision: 0, title: 'K' }, { path: () => letter('sent') }],
       // Reports.
       ['vkca', 'GET /overview'], ['vkca', 'GET /calendar', undefined, { query: '?from=2030-01-01&to=2030-01-31' }], ['vkca', 'GET /reports/{kind}'], ['vkca', 'GET /reports/{kind}/{sendingId}'], ['vkca', 'GET /reports/{kind}/{sendingId}/hours'], ['vkca', 'GET /reports/{kind}/{sendingId}/time-to-click'], ['vkca', 'GET /history/sendings'], ['vkca', 'GET /history/recipient-domains'],
       // Delivery.
@@ -505,6 +505,7 @@ describe('Release 10 acceptance', () => {
     'GET /senders/{senderId}': 'list_email_senders holds each whole.',
     'GET /warmups/{warmupId}': 'get_email_deliverability holds each whole.',
     'GET /newsletters/free-slug': 'For the form, which shows the address before it is saved. save_newsletter makes a free one from the name.',
+    'POST /newsletters/{newsletterId}/preview': 'The pages as HTML with words not saved yet, for the frame of the settings. An agent saves, and its user opens the pages; render_email_preview shows a message.',
   };
 
   /** Newsletters, issues and campaigns by an agent: written, counted, refused while key sending is off, then sent with the number that pre-flight gave. */
@@ -602,6 +603,7 @@ describe('Release 10 acceptance', () => {
     const onWeb = await tool('publish_newsletter_issue_on_web', { issueId: issue.id, revision: issue.revision });
     expect(onWeb.issue.onWeb).toBe(true);
     expect((await tool('publish_newsletter_issue_on_web', { issueId: issue.id, revision: onWeb.revision, title: 'Winter tide' })).issue.correctedAt).not.toBeNull();
+    expect(await tool('get_newsletter_issue', { issueId: issue.id, page: true })).toMatchObject({ title: 'Winter tide', content: { en: { markdown: expect.any(String) } } });
     const second = await tool('duplicate_newsletter_issue', { issueId: issue.id });
     const read = await tool('get_newsletter_issue', { issueId: issue.id });
     const { recipients: readers } = await tool('preflight_email_sending', { sendingId: issue.id });

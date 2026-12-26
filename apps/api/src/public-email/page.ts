@@ -103,17 +103,11 @@ export type Page = {
 
 const hashOf = (text: string): string => `'sha256-${createHash('sha256').update(text).digest('base64')}'`;
 
-/**
- * Sent with everything that keeps a page with a token in its address to itself: never stored, listed, framed or
- * named to another site, and able to load only its own style and the logo of its brand.
- */
-export function send(reply: FastifyReply, page: Page): FastifyReply {
-  const { brand, language, title, index = false, frame, script, article = false } = page;
-  const sheet = style(brand) + (page.css ?? '');
-  const logo = brand.logo ? new URL(brand.logo.url).origin : null;
-  const icon = brand.icon ? new URL(brand.icon).origin : null;
-  const images = article ? 'https: http:' : [...new Set([logo, icon, page.icon ? "'self'" : null].filter((one) => one !== null))].join(' ');
-  const document = html`<!doctype html>
+const sheetOf = ({ brand, css }: Page): string => style(brand) + (css ?? '');
+/** The whole page as HTML: what `send` answers, and what a preview of the interface shows. */
+export function documentOf(page: Page): Html {
+  const { brand, language, title, index = false, frame, script } = page;
+  return html`<!doctype html>
 <html lang="${language}" dir="${languageDirection(language)}">
 <head>
 <meta charset="utf-8">
@@ -123,7 +117,7 @@ ${index ? null : new Html('<meta name="robots" content="noindex,nofollow">\n')}<
 <title>${title} · ${brand.name}</title>
 ${brand.icon || page.icon ? html`<link rel="icon" href="${brand.icon ?? page.icon!}">` : html`<link rel="icon" href="data:,">`}
 ${page.head ? html`${page.head}
-` : null}<style>${new Html(sheet)}</style>
+` : null}<style>${new Html(sheetOf(page))}</style>
 </head>
 <body>
 <div class="page">
@@ -136,6 +130,19 @@ ${script ? html`<script>${new Html(script)}</script>
 ` : null}</body>
 </html>
 `;
+}
+
+/**
+ * Sent with everything that keeps a page with a token in its address to itself: never stored, listed, framed or
+ * named to another site, and able to load only its own style and the logo of its brand.
+ */
+export function send(reply: FastifyReply, page: Page): FastifyReply {
+  const { brand, language, index = false, frame, script, article = false } = page;
+  const sheet = sheetOf(page);
+  const logo = brand.logo ? new URL(brand.logo.url).origin : null;
+  const icon = brand.icon ? new URL(brand.icon).origin : null;
+  const images = article ? 'https: http:' : [...new Set([logo, icon, page.icon ? "'self'" : null].filter((one) => one !== null))].join(' ');
+  const document = documentOf(page);
   guarded(reply);
   if (index) reply.removeHeader('x-robots-tag');
   if (frame) reply.removeHeader('x-frame-options');

@@ -3233,6 +3233,7 @@ PATCH  …/issues/{issueId}                      {revision, …what changes}
 DELETE …/issues/{issueId}                      → {deleted, followUps}. Once it was sent, `deleted` is false and its report is kept; ?report=true, by an Admin, deletes that too
 POST   …/issues/{issueId}/duplicate            → 201 a draft
 POST   …/issues/{issueId}/publish-web          {revision}: a page, and no message
+GET    …/issues/{issueId}/web-page             its page as it reads now, for the next correction to begin with
 PATCH  …/issues/{issueId}/web-page             {revision, title?, content?}: corrects the page alone
 ```
 
