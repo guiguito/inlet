@@ -10,7 +10,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { ActProblem, DeliveryLink, focusTitle, State } from './delivery-parts';
 import { MenuWords, useAct, usePeople, usePlace, useRefresh, ViewHeader } from './parts';
 import { readWhen, ScheduleField, tomorrow } from './schedule-field';
-import { SendDialog, sumOf, type SendAct } from './send-dialog';
+import { SendDialog, type SendAct } from './send-dialog';
 import { BothTimes, GuardReason, people, SendingLink, SendingState, useImportNames, useMaySend, useSendingWritten } from './sending-parts';
 
 /** What can be done with a campaign by its state (EM-217, EM-605, EM-670), and why one that waits does. */

@@ -24,7 +24,7 @@ import { PlanField } from './plan-field';
 import { Preview, ReaderChoice, Switcher, type Reader } from './preview';
 import { SendDialog, type SendAct } from './send-dialog';
 import { SendTestDialog } from './send-test';
-import { KeptInput, NumberInput, sendingKey, useMaySend } from './sending-parts';
+import { KeptInput, NumberInput, sendingKey, useMaySend, usePreviewOf } from './sending-parts';
 import { useBrands } from './templates';
 import { TestField } from './test-field';
 
@@ -112,7 +112,7 @@ export function CampaignEditor({ sending, onUnsaved }: { /** As it was last read
   const checks = useQuery({ queryKey: peopleKey(database.id, 'campaign-checks', sending.id, saved.revision), queryFn: () => sendingsApi.preflight(database.id, sending.id, 'draft'), placeholderData: (before) => before });
   const found = checks.data?.checks ?? [];
   const ofVersion = found.map((check) => ({ ...check, findings: check.findings.filter(({ variant }) => (variant === 'b') === writesB) }));
-  const preview = useMemo(() => ({ content: written, kind, language, ...(value.senderId ? { senderId: value.senderId } : {}), ...(value.brandId ? { brandId: value.brandId } : {}) }), [written, kind, language, value.senderId, value.brandId]);
+  const preview = usePreviewOf(value, shown, language);
   const versions = value.test ? <Switcher label="Which version" options={[{ value: 'a', label: 'Version A' }, { value: 'b', label: 'Version B' }]} value={shown} onChange={setVersion} /> : null;
   const beside = language !== database.defaultLanguage && written[database.defaultLanguage];
 
@@ -242,7 +242,7 @@ export function CampaignEditor({ sending, onUnsaved }: { /** As it was last read
                   ) : (
                     <>
                       <ReaderChoice reader={reader} onChange={setReader} />
-                      <Preview ask={preview} reader={reader} />
+                      <Preview {...preview} reader={reader} />
                     </>
                   )}
                 </CardContent>

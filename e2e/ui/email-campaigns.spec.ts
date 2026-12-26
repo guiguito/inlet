@@ -307,7 +307,7 @@ test('failed messages are sent again by their number, and those nobody knows abo
 test('a goal on an event of the product says whom it can count', async ({ page, request }) => {
   const s = await seed(request, 'Product goal');
   await s.people(named('p', 2));
-  const analytics = await (await request.post(`/v1/projects/${s.projectId}/analytics-databases`, { data: { name: 'Harbour app' } })).json();
+  const analytics = await (await request.post(`/v1/projects/${s.projectId}/analytics-databases`, { data: { name: 'Harbour app', timezone: 'UTC' } })).json();
   await s.api('/analytics-link', { analyticsDatabaseId: analytics.id }, 'PUT');
   const { id } = await s.write();
   await signIn(page);
@@ -632,6 +632,7 @@ test('every screen of campaigns, in both themes, at 1440, 390 and 1920 pixels', 
         await expect(frame.contentFrame().getByText('it works without a network')).toBeVisible();
         // A picture of the whole page leaves such a frame white: another one of what is in sight.
         await frame.scrollIntoViewIfNeeded();
+        await page.waitForTimeout(400);
         await page.screenshot({ path: test.info().outputPath(`${width}-${theme}-preview.png`), animations: 'disabled' });
       }
       await noSideways(page, `${name} at ${width}`);

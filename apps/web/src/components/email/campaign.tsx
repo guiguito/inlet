@@ -23,7 +23,7 @@ import { Preview, Switcher } from './preview';
 import { Days, Detail, Links, Outcomes, RATES, Rows, Titled } from './report';
 import { COLUMNS, RateFigure, Strip } from './report-parts';
 import { SendDialog, sumOf, type SendAct } from './send-dialog';
-import { Countdown, Difference, GuardFigures, LeftOut, people, SendingLink, SendingState, spanText, useMaySend, useSending, useSendingWritten, WaveTable, WaveTrack } from './sending-parts';
+import { Countdown, Difference, GuardFigures, LeftOut, people, SendingLink, SendingState, spanText, useMaySend, usePreviewOf, useSending, useSendingWritten, WaveTable, WaveTrack } from './sending-parts';
 
 /** One campaign: written until it leaves, and then its control room (EM-670, EM-671). */
 
@@ -494,6 +494,7 @@ function Words({ sending: { draft } }: { sending: Sending }) {
   const languages = Object.keys(draft.content);
   const [language, setLanguage] = useState(languages.includes(database.defaultLanguage) ? database.defaultLanguage : (languages[0] ?? database.defaultLanguage));
   const [version, setVersion] = useState<'a' | 'b'>('a');
+  const preview = usePreviewOf(draft, version, language);
   return (
     <details className="rounded-lg border bg-card px-5 py-3.5 text-sm shadow-xs" onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary className="font-medium">What it says</summary>
@@ -511,7 +512,7 @@ function Words({ sending: { draft } }: { sending: Sending }) {
             ) : null}
             {draft.test ? <Switcher label="Which version" options={[{ value: 'a', label: 'Version A' }, { value: 'b', label: 'Version B' }]} value={version} onChange={setVersion} /> : null}
           </div>
-          <Preview ask={{ content: version === 'b' ? contentOfB(draft.content, draft.test) : draft.content, kind: draft.stream, language, ...(draft.senderId ? { senderId: draft.senderId } : {}), ...(draft.brandId ? { brandId: draft.brandId } : {}) }} />
+          <Preview {...preview} />
         </div>
       ) : null}
     </details>

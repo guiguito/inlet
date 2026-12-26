@@ -1,15 +1,16 @@
-import { useEffect, useState, type ComponentProps, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ComponentProps, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { instantOf, type HeldReason, type SendingState as State_ } from '@inlet/shared/email';
+import { instantOf, type HeldReason, type SendingDraft, type SendingState as State_ } from '@inlet/shared/email';
 import { ApiError } from '@/lib/api';
 import { emailApi } from '@/lib/email';
-import { isOver, receiving, releasedPeople, sendingsApi, type GuardFound, type Interval, type Judged, type Sending, type SendingSummary, type Wave } from '@/lib/email-sendings';
+import { contentOfB, isOver, receiving, releasedPeople, sendingsApi, type GuardFound, type Interval, type Judged, type Sending, type SendingSummary, type Wave } from '@/lib/email-sendings';
+import type { RenderAsk } from '@/lib/email-messages';
 import { formatDateTime, pluralize } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { Input } from '@/components/ui/input';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { percentText, State } from './delivery-parts';
+import { percentText, State, useSenders } from './delivery-parts';
 import { useActorName } from './message-words';
 import { peopleKey, usePeople, usePlace } from './parts';
 
@@ -183,6 +184,21 @@ export function KeptInput({ value, valid, onValue, ...props }: Omit<ComponentPro
 export function NumberInput({ value, min, max, whole = true, onValue, className, ...props }: Omit<ComponentProps<typeof KeptInput>, 'value' | 'valid' | 'onValue' | 'min' | 'max'> & { value: number; min: number; max: number; whole?: boolean; onValue: (value: number) => void }) {
   const valid = (text: string) => text.trim() !== '' && Number.isFinite(Number(text)) && Number(text) >= min && Number(text) <= max && (!whole || Number.isInteger(Number(text)));
   return <KeptInput {...props} inputMode={whole ? 'numeric' : 'decimal'} autoComplete="off" className={cn('numeric w-20', className)} value={String(value)} valid={valid} onValue={(text) => onValue(Number(text))} />;
+}
+
+// --- What it looks like ----------------------------------------------------------------------
+
+/** A version as it leaves: with its sender, its brand, the name of its list, and the name it shows. */
+export function usePreviewOf(draft: Omit<SendingDraft, 'public'>, version: 'a' | 'b', language: string): { ask: RenderAsk; fromName: string | null } {
+  const senders = useSenders();
+  const { content, test, stream, listId, senderId, senderName, brandId } = draft;
+  // Named even when it is the usual one, or a list with a sender of its own would show that one.
+  const sender = senderId ?? senders.data?.find(({ defaultOf }) => defaultOf.includes(stream))?.id;
+  const ask = useMemo(
+    () => ({ content: version === 'b' ? contentOfB(content, test) : content, kind: stream, language, ...(sender ? { senderId: sender } : {}), ...(brandId ? { brandId } : {}), ...(stream === 'marketing' && listId && sender ? { listId } : {}) }),
+    [content, test, version, stream, language, sender, brandId, listId],
+  );
+  return { ask, fromName: version === 'b' && test?.what === 'sender_name' && test.b.senderName ? test.b.senderName : senderName };
 }
 
 // --- Names of what it reads -----------------------------------------------------------------
