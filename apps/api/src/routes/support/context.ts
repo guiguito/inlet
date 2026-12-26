@@ -118,7 +118,7 @@ const partSchema = z.discriminatedUnion('part', [
           id: z.string(),
           name: z.string(),
           contact: z.object({ id: z.string(), address: z.string() }).nullable(),
-          messages: z.array(z.object({ id: z.string(), subject: z.string().nullable().describe('Null once its content was deleted.'), state: z.enum(emailMessageStateEnum.enumValues), at: z.date() })).describe('The last 5 of the contact; without a contact, those to the address.'),
+          messages: z.array(z.object({ id: z.string(), subject: z.string().nullable().describe('Null until the message is written, as of a campaign that waits for its wave, when its content is not kept (`storeContent` false), and once it was deleted (`contentRemovedAt`).'), state: z.enum(emailMessageStateEnum.enumValues), storeContent: z.boolean(), contentRemovedAt: z.date().nullable(), at: z.date() })).describe('The last 5 of the contact; without a contact, those to the address.'),
           suppressed: z.boolean().describe('Of the contact’s address, or without a contact of the person’s.'),
           by: z.array(foundBySchema),
         }),

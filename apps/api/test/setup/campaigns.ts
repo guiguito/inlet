@@ -11,8 +11,8 @@ import { drainSendings } from '../../src/services/email/sending-runner.js';
 type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
-export async function campaigns(h: Harness) {
-  const projectId = await createProject(h, 'Shop');
+export async function campaigns(h: Harness, inProject?: string) {
+  const projectId = inProject ?? (await createProject(h, 'Shop'));
   const id = (await asAdmin(h, 'POST', `/v1/projects/${projectId}/email-databases`, { name: 'Harbour' })).json().id as string;
   const connection = await connectFake(h.ctx, id);
   const base = `/v1/email-databases/${id}`;

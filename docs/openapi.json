@@ -171842,7 +171842,7 @@
                                       "type": "string"
                                     },
                                     "subject": {
-                                      "description": "Null once its content was deleted.",
+                                      "description": "Null until the message is written, as of a campaign that waits for its wave, when its content is not kept (`storeContent` false), and once it was deleted (`contentRemovedAt`).",
                                       "type": [
                                         "string",
                                         "null"
@@ -171863,6 +171863,20 @@
                                         "skipped"
                                       ]
                                     },
+                                    "storeContent": {
+                                      "type": "boolean"
+                                    },
+                                    "contentRemovedAt": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string",
+                                          "format": "date-time"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
                                     "at": {
                                       "type": "string",
                                       "format": "date-time"
@@ -171872,6 +171886,8 @@
                                     "id",
                                     "subject",
                                     "state",
+                                    "storeContent",
+                                    "contentRemovedAt",
                                     "at"
                                   ],
                                   "additionalProperties": false

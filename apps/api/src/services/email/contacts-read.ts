@@ -190,7 +190,7 @@ export async function emailOfPerson(ctx: AppContext, principal: Principal, proje
       continue;
     }
     const messages = await ctx.db
-      .select({ id: m.id, subject: m.subject, state: m.state, at: m.createdAt })
+      .select({ id: m.id, subject: m.subject, state: m.state, storeContent: m.storeContent, contentRemovedAt: m.contentRemovedAt, at: m.createdAt })
       .from(m)
       .where(and(eq(m.emailDatabaseId, database.id), contact ? eq(m.contactId, contact.id) : eq(m.addressNormalized, key)))
       // By a sum, as `linkedSubmissions`: by the column, PostgreSQL may read the log back from the latest message of anybody.

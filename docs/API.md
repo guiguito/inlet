@@ -3759,7 +3759,7 @@ caller can read. The others are not mentioned. [SUPPORT.md](SUPPORT.md#what-your
 | `crashes` | `items`: 20 crash groups at most, those of the conversation's sessions first, then the latest. `state`, `resolvedIn`, `reports`, and `linked` |
 | `submissions` | `items`: the latest 20 |
 | `usage` | `databases`: for each analytics database, `profile` or null, and the last 20 `events` before the person's latest message: `name`, `at`, and `screen`, the screen of a `screen_viewed` as the application named it, null for any other. `answer` is `ok`; `partial` when the older events did not come in time; `unavailable` when the event store did not answer within a second. Only `ok` with a null `profile` says that there is none |
-| `email` | `databases`: `contact` or null, its last 5 `messages`, and `suppressed` |
+| `email` | `databases`: `contact` or null, its last 5 `messages`, and `suppressed`. A `subject` is null until the message is written, as of a campaign that waits for its wave; when its content is not kept (`storeContent` false); and once it was deleted (`contentRemovedAt`) |
 | `config` | `databases`: the parameters of the active version whose value for them is not the default, computed now. `?country=FR` computes with a country; without it none is used |
 
 `by`, or `foundBy`, says what found each: `{ "kind": "user" | "installation" | "session" | "address" | "device", "proof": "verified" | "vouched" | "claimed" }`. `claimed`, at the head of the part, names the kinds that may lead to
