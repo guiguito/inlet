@@ -337,4 +337,22 @@ Run on December 26, 2026, on a machine shared with another project's suites and 
 | `npm run openapi` | `docs/openapi.json` unchanged |
 | `npx playwright test --project=ui e2e/ui/email-newsletters.spec.ts -g "creates Harbour Notes\|18 languages"` | 2 passed |
 
-The other browser tests were not run: no screen changed. They passed whole, unsharded, on the merge of Customer Support (465).
+### The final run
+
+The product is that of `a846cb9`, the last commit that changes it. Two commits after it change only tests: `7d56ef1`, on which everything but the browser ran, and `ba283d6`, on which the unit tests of the API and the type check ran again, then the browser.
+
+| Command | On | Result |
+| --- | --- | --- |
+| `npx vitest run test/integration --exclude '**/*kill*' --shard=1..3/3`, in `apps/api`, the three at once | `7d56ef1` | 137 files, 2,898 passed |
+| `npx vitest run test/integration/email-acceptance-kill test/integration/email-delivery-kill`, alone | `7d56ef1` | 2 files, 5 passed |
+| `npm run test -w @inlet/mcp` | `7d56ef1` | 26 files, 208 passed |
+| `npm run test -w inlet-sdk` | `7d56ef1` | 31 files, 653 passed |
+| `npm run build -w @inlet/web` | `7d56ef1` | built |
+| `npm run test:unit -w @inlet/api` | `ba283d6` | 55 files, 1,553 passed, 15 skipped |
+| `npm run typecheck` | `ba283d6` | no error |
+| `npx playwright test`: every browser test, unsharded, on one server | `ba283d6` | 466 passed, in 44.5 minutes |
+
+Two tests were wrong, and the product was not:
+
+- `config-databases.test`, "applies the baseline to a fresh database", passed its limit of 30 s in an earlier run. `drop database` waits for a checkpoint of PostgreSQL, which writes what the suites before left in memory: 14 s once, 0.4 s when repeated at once. It has the limit of the upgrade tests now (`7d56ef1`).
+- `unit/email-media-images.test`, "stops a drawing made to take forever", failed on `7d56ef1`: its drawing takes 10.2 to 10.4 s when drawn alone, and the limit is 10 s, so it sometimes ended in time and was rightly accepted. The next test failed with it, 18 accepted of the 20 places, for the two drawings left in the queue. The drawing now takes over a minute (`ba283d6`).
