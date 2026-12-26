@@ -21,6 +21,7 @@ import { installFakeProvider, type FakeProvider } from '../setup/fake-provider.j
 import { createHarness, type Harness } from '../setup/harness.js';
 import { countersAndTruth, databaseRow, deliver } from '../setup/mail.js';
 import { interrupted } from '../setup/interrupted.js';
+import { addPeople } from '../setup/sendings.js';
 import { press } from '../setup/public.js';
 
 /** What a key may cause while key sending is off (Email EM-150, EM-153, EM-032; Delivery EM-217). */
@@ -564,6 +565,23 @@ describe('automatic messages a key causes', () => {
     expect(await row(wrong)).toMatchObject({ state: 'sending', heldDetails: null, pausedBy: null });
     await c.leave();
     expect(fake.accepted).toHaveLength(10);
+  });
+
+  it('turned off while the runner finds a reason to hold one whose next wave is on hold, that stays the reason, which only a person ends', async () => {
+    await readers(3);
+    await c.ok('PATCH', '', { keySending: true });
+    const { id } = await c.write({ name: 'Grown' });
+    expect((await c.byKey('POST', `/sendings/${id}/send`, { confirmRecipientCount: 3 })).statusCode).toBe(200);
+    expect((await c.byKey('POST', `/sendings/${id}/hold`)).statusCode).toBe(200);
+    await addPeople(h.ctx, c.id, 20, { prefix: 'more', lists: [c.listId] });
+    const { drainSendings } = await import('../../src/services/email/sending-runner.js');
+    // Drawn, and refused for its number; then it would be held for that.
+    const { ctx, count } = interrupted(h.ctx, 2, () => c.ok('PATCH', '', { keySending: false }));
+    await drainSendings(ctx);
+    expect(count()).toBeGreaterThanOrEqual(2);
+    expect(await row(id)).toMatchObject({ state: 'held', heldReason: 'key_sending_off', heldDetails: { waveHeld: true } });
+    await c.ok('PATCH', '', { keySending: true });
+    expect(errorCode(await c.byKey('POST', `/sendings/${id}/confirm`, { confirmRecipientCount: 23 }))).toBe('insufficient_scope');
   });
 
   it('turning it off holds the welcomes a key asked for that have not left, and what its import still asks for', async () => {

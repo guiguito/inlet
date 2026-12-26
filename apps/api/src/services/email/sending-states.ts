@@ -159,10 +159,10 @@ export const startedByKey = (principal: Principal): Partial<ReturnType<typeof st
 
 // --- Holding and going back --------------------------------------------------------
 
-/** What Inlet itself found: nothing more is released until a person decides (EM-217). One whose next wave is on hold already is held for this instead, and goes back to that. Null when it is no longer as it was read. The caller holds the database, which the activity refers to. */
+/** What Inlet itself found: nothing more is released until a person decides (EM-217). One whose next wave is on hold already is held for this instead, and goes back to that: not one that was held for something else since it was read, which only a person may end. Null when it is no longer as it was read. The caller holds the database, which the activity refers to. */
 export async function holdSending(tx: Db, sending: SendingRow, reason: HeldReason, details: HeldDetails, where?: SQL): Promise<SendingRow | null> {
   const why = sending.heldReason === 'wave_held' ? { ...details, waveHeld: true as const } : details;
-  const held = await moveSending(tx, sending.id, ['scheduled', 'sending', ...(goesOnHeld(sending) ? (['held'] as const) : [])], { state: 'held', heldReason: reason, heldAt: new Date(), heldDetails: why }, where);
+  const held = await moveSending(tx, sending.id, ['scheduled', 'sending', ...(goesOnHeld(sending) ? (['held'] as const) : [])], { state: 'held', heldReason: reason, heldAt: new Date(), heldDetails: why }, and(where, sql`${emailSendings.heldReason} is not distinct from ${sending.heldReason}`));
   if (held) await sendingMoved(tx, held, { kind: 'sending_held', principal: null, details: { reason, ...why } });
   return held;
 }
