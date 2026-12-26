@@ -233,6 +233,15 @@ describe('the reader of a newsletter, its archive and its feed', () => {
     expect((await c.ask('PATCH', `/issues/${made.id}`, { revision: made.revision, slug: 'spring-tides' })).statusCode).toBe(409);
   });
 
+  it('says whether the address may still change, of a private one too', async () => {
+    const fixed = async (id: string) => (await c.ok('GET', `/issues/${id}`)).issue.addressFixed;
+    const draft = await issue('Spring tides');
+    expect(await fixed(draft.id)).toBe(false);
+    const made = await publish('Winter tides');
+    await c.ok('PATCH', `/issues/${made.id}`, { revision: made.revision, public: false });
+    expect((await c.ok('GET', `/issues/${made.id}`)).issue).toMatchObject({ onWeb: false, publishedAt: null, addressFixed: true });
+  });
+
   it('a title cannot add markup to the page, the feed, the data or the image', async () => {
     const HOSTILE = '</script><!--<script>alert(1)</script><img src=x onerror=alert(1)>]]>&"\' <a href="file:///etc/passwd">';
     const SHORT = HOSTILE.slice(0, 60);
@@ -303,6 +312,38 @@ describe('the reader of a newsletter, its archive and its feed', () => {
       expect(body).toContain(`<link rel="canonical" href="https://links.harbour.example${N}/winter-tides">`);
       expect(body).toContain(`content="https://links.harbour.example${N}/image?issue=winter-tides"`);
       expect(items((await open('/feed.xml')).body)[0]!.guid).toMatch(/^iss_\w+:en$/);
+    } finally {
+      h.ctx.env.linkDomains.length = 0;
+    }
+  });
+
+  it('a link domain answers for the newsletters of its own email database alone', async () => {
+    const [mine, theirs] = ['links.harbour.example', 'links.shop.example'];
+    await publish('Winter tides');
+    const other = await campaigns(h, c.projectId);
+    const shop = await other.ok('POST', '/newsletters', { name: 'Shop Letter', timezone: 'Europe/Paris' });
+    const made = await other.ok('POST', `/newsletters/${shop.id}/issues`, { name: 'Sales', content: { en: edition('Sales', 'Hello.') } });
+    await other.ok('POST', `/issues/${made.id}/publish-web`, { revision: made.revision });
+    await other.ok('PATCH', `/newsletters/${shop.id}`, { revision: shop.revision, slug: 'the-shop' });
+    const pages = (slug: string, at: string) => ['', '/embed', `/${at}`, '/feed.xml', '/sitemap.xml', '/image', `/image?issue=${at}`, '/icon'].map((path) => `/n/${slug}${path}`);
+    const [ours, others] = [pages('harbour-notes', 'winter-tides'), [...pages('the-shop', 'sales'), '/n/shop-letter']];
+    const statuses = async (paths: string[], headers: Record<string, string>) => [...new Set(await Promise.all(paths.map(async (path) => (await visit(h.app, path, headers)).statusCode)))].toSorted();
+    const press = async (slug: string, host: string) => Promise.all([
+      h.app.inject({ method: 'POST', url: `/n/${slug}/subscribe`, headers: { host, 'content-type': 'application/x-www-form-urlencoded' }, payload: 'email=a%40example.com' }),
+      h.app.inject({ method: 'POST', url: `/n/${slug}/seen`, headers: { host }, payload: '{"placement":"own_button"}' }),
+    ]).then((answers) => answers.map(({ statusCode }) => statusCode));
+    h.ctx.env.linkDomains.push(mine, theirs);
+    try {
+      // Listed, and of no email database yet: as the deployment's own address.
+      expect(await statuses(others, { host: mine })).toEqual([200, 302]);
+      await h.ctx.db.execute(sql`update email_databases set link_domain = ${mine}, link_domain_verified_at = now() where id = ${c.id}`);
+      await h.ctx.db.execute(sql`update email_databases set link_domain = ${theirs}, link_domain_verified_at = now() where id = ${other.id}`);
+      expect([await statuses(ours, { host: mine }), await statuses(others, { host: mine }), await statuses(ours, { host: `${theirs}:443` }), await statuses(others, { host: theirs })]).toEqual([[200], [404], [404], [200, 302]]);
+      expect([await press('harbour-notes', mine), await press('the-shop', mine)]).toEqual([[200, 204], [404, 404]]);
+      const refused = await visit(h.app, '/n/the-shop', { host: mine });
+      expect(refused.body).toBe((await visit(h.app, '/n/nowhere', { host: mine })).body);
+      // The deployment's own address, and a name nobody listed, which gains nothing that the deployment does not show.
+      for (const host of ['inlet.example.com', 'evil.example']) expect([await statuses(ours, { host }), await statuses(others, { host })]).toEqual([[200], [200, 302]]);
     } finally {
       h.ctx.env.linkDomains.length = 0;
     }

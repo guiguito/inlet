@@ -135,11 +135,16 @@ export async function deleteIssue(ctx: AppContext, database: EmailDatabaseRow, p
 
 // --- For the public pages --------------------------------------------
 
-/** The newsletter at an address, or the one that had it: `moved`, to be answered by a redirect to `newsletter.slug` (EM-460). */
-export async function newsletterAt(db: Db, slug: string): Promise<{ newsletter: EmailNewsletterRow; moved: boolean } | null> {
-  const [found] = await db.select().from(emailNewsletters).where(eq(emailNewsletters.slug, slug));
+/**
+ * The newsletter at an address, or the one that had it: `moved`, to be answered by a redirect to `newsletter.slug` (EM-460). `linkHosts`: the link domains it was asked at
+ * (EM-246). One that an email database has shows the newsletters of those that have it, and no other. One that none has any more shows all, so that addresses readers hold still lead somewhere.
+ */
+export async function newsletterAt(db: Db, slug: string, linkHosts: readonly string[] = []): Promise<{ newsletter: EmailNewsletterRow; moved: boolean } | null> {
+  const here = linkHosts.length === 0 ? undefined : sql`not exists (select 1 from email_databases d where d.link_domain = any(${sql.param([...linkHosts])}::text[])
+    and d.link_domain is distinct from (select own.link_domain from email_databases own where own.id = ${emailNewsletters.emailDatabaseId}))`;
+  const [found] = await db.select().from(emailNewsletters).where(and(eq(emailNewsletters.slug, slug), here));
   if (found) return { newsletter: found, moved: false };
-  const [former] = await db.select({ newsletter: emailNewsletters }).from(emailNewsletterSlugs).innerJoin(emailNewsletters, eq(emailNewsletters.id, emailNewsletterSlugs.newsletterId)).where(eq(emailNewsletterSlugs.slug, slug));
+  const [former] = await db.select({ newsletter: emailNewsletters }).from(emailNewsletterSlugs).innerJoin(emailNewsletters, eq(emailNewsletters.id, emailNewsletterSlugs.newsletterId)).where(and(eq(emailNewsletterSlugs.slug, slug), here));
   return former ? { newsletter: former.newsletter, moved: true } : null;
 }
 

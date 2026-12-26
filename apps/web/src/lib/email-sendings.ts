@@ -13,7 +13,7 @@ type Share = { count: number; of: number };
 export type Interval = { difference: number | null; low: number | null; high: number | null; /** False: not enough people to tell. Null: too few to compute anything. */ clear: boolean | null };
 
 /** The page of an issue (EM-466). `onWeb`: public, if its newsletter has its archive and its reader on. */
-export type IssuePage = { newsletterId: string; timezone: string; slug: string | null; address: string | null; public: boolean; onWeb: boolean; publishedAt: string | null; correctedAt: string | null; removedAt: string | null };
+export type IssuePage = { newsletterId: string; timezone: string; slug: string | null; address: string | null; /** Readers may hold it, though it may be private by now. */ addressFixed: boolean; public: boolean; onWeb: boolean; publishedAt: string | null; correctedAt: string | null; removedAt: string | null };
 
 export type SendingSummary = {
   id: string;

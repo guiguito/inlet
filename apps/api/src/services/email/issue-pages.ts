@@ -46,7 +46,7 @@ export type IssuePage = {
   newsletterId: string; slug: string | null; public: boolean;
   /** Its page can be opened, if the newsletter has its reader and its archive on. */
   onWeb: boolean;
-  address: string | null; timezone: string; publishedAt: Date | null; correctedAt: Date | null; removedAt: Date | null;
+  address: string | null; /** Readers may hold it. */ addressFixed: boolean; timezone: string; publishedAt: Date | null; correctedAt: Date | null; removedAt: Date | null;
 };
 
 /** What a member is shown of the pages of these issues, by their ID. Of a campaign there is none. */
@@ -60,7 +60,7 @@ export async function issuePagesOf(ctx: AppContext, database: EmailDatabaseRow, 
     // Deleted meanwhile.
     if (!newsletter) return [];
     return [[row.id, {
-      newsletterId: newsletter.id, slug: row.slug, public: row.public, onWeb, address: row.slug === null ? null : emailPublicUrl(ctx, database, `/n/${newsletter.slug}/${row.slug}`), timezone: newsletter.timezone,
+      newsletterId: newsletter.id, slug: row.slug, public: row.public, onWeb, address: row.slug === null ? null : emailPublicUrl(ctx, database, `/n/${newsletter.slug}/${row.slug}`), addressFixed: isAddressFixed(row), timezone: newsletter.timezone,
       publishedAt: onWeb ? publishedAtOf(row) : null, correctedAt: onWeb ? pageOf(row, reached).correctedAt : null, removedAt: row.webRemovedAt,
     }] as const];
   }));
@@ -86,10 +86,13 @@ export async function assertSlugFree(tx: Db, newsletterId: string, slug: string)
   if ((await slugsOf(tx, newsletterId)).has(slug)) throw apiError('name_conflict', `Another issue of this newsletter has the address ${slug}.`, [{ path: 'slug', code: 'name_conflict', message: 'Choose another one.' }]);
 }
 
-/** Before an issue takes `slug` or becomes public: a follow-up has no page, and an address that readers may hold stays, though it is private or deleted by now: published on the web once, or in a message of a wave that was released. */
+/** Whether readers may hold its address, though it is private or deleted by now: published on the web once, or in a message of a wave that was released. */
+const isAddressFixed = ({ webPublishedAt, releasedPlace }: SendingRow): boolean => webPublishedAt !== null || releasedPlace > 0;
+
+/** Before an issue takes `slug` or becomes public: a follow-up has no page, and an address that readers may hold stays. */
 export async function assertPage(tx: Db, row: SendingRow, slug: string | null): Promise<void> {
   if (row.followsId !== null) throw stateConflict(row, 'have a page: it is a follow-up, and its readers open that of the issue it follows');
   if (slug === row.slug) return;
-  if (row.webPublishedAt !== null || row.releasedPlace > 0) throw stateConflict(row, 'have another address: readers may hold this one');
+  if (isAddressFixed(row)) throw stateConflict(row, 'have another address: readers may hold this one');
   if (row.newsletterId !== null && slug !== null) await assertSlugFree(tx, row.newsletterId, slug);
 }

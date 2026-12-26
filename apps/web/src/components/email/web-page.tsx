@@ -85,8 +85,8 @@ export function WebPageCard({ sending, newsletter, content = sending.draft.conte
   const { archive, reader } = newsletter.pages;
   const closed = !archive ? 'archive' : !reader ? 'reader' : null;
   const begun = hasStarted(sending) || isOver(sending);
-  // EM-470: until somebody may hold it.
-  const free = publishedAt === null && sending.waves.length === 0;
+  // EM-470: until somebody may hold it, which the server knows of a private one too.
+  const free = !page.addressFixed;
   const html = Object.entries(content).filter(([, edition]) => edition.format === 'html').map(([language]) => calledLanguage(language));
   // The page itself, on the host that is open: where a member is signed in. The public address may be of another one.
   const here = `/n/${newsletter.slug}/${slug}`;

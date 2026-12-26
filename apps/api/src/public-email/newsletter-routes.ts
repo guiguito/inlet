@@ -22,6 +22,7 @@ import { frameHeaders } from '../services/hosted-forms.js';
 import { NOBODY } from './acts.js';
 import { feed, sitemap } from './feed.js';
 import * as pages from './newsletter-views.js';
+import { linkHostsOf } from './link-domain.js';
 import { fresh, guarded, send } from './page.js';
 import { addressOf, articlesOf, editionFor, editionsOf, feedOf, inOrder, reader, roomOf, shownOf, subscribable, type Room } from './reader.js';
 import { browserLanguages, plainLook, readForm, takeAnyBody } from './requests.js';
@@ -105,9 +106,10 @@ export function newsletterRoutes(ctx: AppContext): FastifyPluginAsync {
     return readers;
   }
 
-  /** The newsletter at an address, whatever is on. `moved`: it is at another one now (EM-460). */
-  async function enter({ params: { slug } }: SlugRequest): Promise<(Room & { moved: boolean }) | null> {
-    const found = SLUG.test(slug) ? await newsletterAt(ctx.db, slug) : null;
+  /** The newsletter at an address, whatever is on, unless this is the link domain of others. `moved`: it is at another one now (EM-460). */
+  async function enter(request: SlugRequest): Promise<(Room & { moved: boolean }) | null> {
+    const { slug } = request.params;
+    const found = SLUG.test(slug) ? await newsletterAt(ctx.db, slug, linkHostsOf(request, ctx.env.linkDomains)) : null;
     if (!found) return null;
     const room = await roomOf(ctx, found.newsletter);
     return room && { ...room, moved: found.moved };

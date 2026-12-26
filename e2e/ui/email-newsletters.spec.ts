@@ -778,6 +778,9 @@ test('an issue is published on the web alone, corrected twice, made private, and
   await card.getByRole('switch', { name: 'Public' }).click();
   await expect(card).toContainText('Private');
   await expect(card).toContainText('opens their own copy from the message');
+  // Readers may hold its address all the same.
+  await expect(card).toContainText('Readers may hold this address, so it stays as it is.');
+  await expect(card.getByRole('button', { name: 'Change the address' })).toHaveCount(0);
   const outside = await (await page.context().browser()!.newContext({ baseURL: E2E.baseUrl })).newPage();
   expect((await outside.goto(`/n/${n.slug}/tides`))!.status()).toBe(404);
   await outside.context().close();
