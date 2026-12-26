@@ -159,9 +159,9 @@ export function ViewHeader({ back, backTo, title, meta, actions, takesFocus = fa
   }, []);
   return (
     <div className="space-y-1">
-      <Button variant="ghost" size="sm" className="-ml-2" onClick={() => go(backTo ?? { open: null, to: null, on: null })}>
+      <Button variant="ghost" size="sm" className="-ml-2 max-w-full" onClick={() => go(backTo ?? { open: null, to: null, on: null })}>
         <ArrowLeftIcon />
-        {back}
+        <span className="truncate">{back}</span>
       </Button>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 space-y-1.5">

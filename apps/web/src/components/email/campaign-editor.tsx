@@ -240,7 +240,7 @@ export function CampaignEditor({ sending, newsletter, onUnsaved }: { /** As it w
           </CardContent>
         </Card>
         <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_22rem]">
-          <AudienceField value={value} onChange={set} onUnfinished={report} disabled={disabled} follows={sending.followsId && sending.followsWhat ? { id: sending.followsId, what: sending.followsWhat } : null} mayService={isAdmin} {...(newsletter ? { readersOf: newsletter.name } : {})} />
+          <AudienceField value={value} onChange={set} onUnfinished={report} disabled={disabled} follows={sending.followsId && sending.followsWhat ? { id: sending.followsId, what: sending.followsWhat } : null} mayService={isAdmin} {...(newsletter ? { readersOf: newsletter.name, inArchive: newsletter.pages.archive && sending.issue?.public === true } : {})} />
           <AudienceCountCard query={audience} waitsFor={waitsFor ?? uncounted} />
         </div>
 
@@ -339,7 +339,7 @@ export function CampaignEditor({ sending, newsletter, onUnsaved }: { /** As it w
         </section>
       </div>
 
-      {newsletter ? <WebPageCard sending={{ ...sending, revision: saved.revision, issue: saved.issue ?? sending.issue }} newsletter={newsletter} content={value.content} through={draft.through} blocked={unsaved && draft.state !== 'waiting' && draft.state !== 'saving'} /> : null}
+      {newsletter ? <WebPageCard sending={sending} newsletter={newsletter} content={value.content} through={draft.through} blocked={unsaved && draft.state !== 'waiting' && draft.state !== 'saving'} /> : null}
 
       {asking === 'test' ? (
         <SendTestDialog content={written} kind={kind} language={language} reader={reader} values={{}} via={(to) => sendingsApi.test(database.id, sending.id, { ...to, ...(value.test ? { variant: shown } : {}) })} onClose={() => setAsking(null)} />

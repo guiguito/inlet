@@ -173,7 +173,7 @@ export function SenderAndBrand({ senderId, brandId, onChange, disabled = false }
           </select>
         )}
       </Field>
-      <Field label="Brand" hint="The look of its messages and its pages.">
+      <Field label="Brand" hint="The look of its issues and its pages. The message that asks to confirm keeps that of the sender.">
         {(id, hint) => (
           <select id={id} className="select-native w-full" aria-describedby={hint} disabled={disabled} value={brandId ?? ''} onChange={(event) => onChange({ brandId: event.target.value || null })}>
             <option value="">That of the sender</option>

@@ -40,7 +40,7 @@ export const FOLLOWS: Record<FollowUp, string> = {
 };
 
 const SERVICE = 'none';
-export function AudienceField({ value, onChange, onUnfinished, disabled, follows, mayService, readersOf }: { value: Value; onChange: (patch: Partial<Value>) => void; onUnfinished: Unfinished; disabled: boolean; follows: { id: string; what: FollowUp } | null; mayService: boolean; /** The newsletter of an issue, whose readers it goes to. */ readersOf?: string | undefined }) {
+export function AudienceField({ value, onChange, onUnfinished, disabled, follows, mayService, readersOf, inArchive = false }: { value: Value; onChange: (patch: Partial<Value>) => void; onUnfinished: Unfinished; disabled: boolean; follows: { id: string; what: FollowUp } | null; mayService: boolean; /** The newsletter of an issue, whose readers it goes to. */ readersOf?: string | undefined; inArchive?: boolean }) {
   const lists = useLists();
   const segments = useSegments();
   const { audience, stream, listId } = value;
@@ -64,7 +64,7 @@ export function AudienceField({ value, onChange, onUnfinished, disabled, follows
       </CardHeader>
       <CardContent>
         <fieldset disabled={disabled} className="min-w-0 space-y-5">
-          {readersOf === undefined ? null : <p className="break-words text-sm">The readers of {readersOf}, as they are when it leaves. Whoever subscribes later reads it in the archive.</p>}
+          {readersOf === undefined ? null : <p className="break-words text-sm">The readers of {readersOf}, as they are when it leaves.{inArchive ? ' Whoever subscribes later reads it in the archive.' : ''}</p>}
           {readersOf !== undefined ? null : <RadioGroup aria-label="What kind of message" value={stream} disabled={disabled} onValueChange={(next) => onChange(next === 'service' ? { stream: 'service', listId: null } : { stream: 'marketing' })} className="grid grid-cols-1 gap-x-8 gap-y-3 sm:grid-cols-2">
             <Choice value="marketing" label="Marketing" explains="For the subscribers of a list. They can leave it from the message." />
             <Choice value="service" label="Service" explains={`About how people use the product: an outage, a change of terms. It reaches people whatever their lists${mayService ? '' : ', and only an Admin sends it'}.`} />

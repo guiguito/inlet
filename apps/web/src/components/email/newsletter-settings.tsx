@@ -76,6 +76,8 @@ export function SettingsPage({ newsletter }: { newsletter: Newsletter }) {
   const [meanwhile, setMeanwhile] = useState<{ both: string[]; theirs: Newsletter } | null>(null);
   const [justSaved, setJustSaved] = useState(false);
   const notice = useRef<HTMLDivElement>(null);
+  /** Beside the form where there is room, and under it on a phone. */
+  const shown = useRef<HTMLDivElement>(null);
 
   const [language, setLanguage] = useState(newsletter.defaultLanguage);
   const [view, setView] = useState<View>('subscribe');
@@ -314,6 +316,9 @@ export function SettingsPage({ newsletter }: { newsletter: Newsletter }) {
                     Undo the changes
                   </Button>
                 ) : null}
+                <Button type="button" variant="outline" className="xl:hidden" onClick={() => shown.current?.focus()}>
+                  See it
+                </Button>
                 <span role="status" className="text-[13px] text-muted-foreground">
                   {dirty ? 'Not saved yet' : justSaved ? <State tone="good">Saved. Its pages show it now.</State> : ''}
                 </span>
@@ -322,7 +327,7 @@ export function SettingsPage({ newsletter }: { newsletter: Newsletter }) {
           ) : null}
         </form>
 
-        <div className="min-w-0 xl:sticky xl:top-[4.25rem]">
+        <div ref={shown} tabIndex={-1} aria-label="What readers will see" role="region" className="min-w-0 scroll-mt-20 rounded-lg xl:sticky xl:top-[4.25rem]">
           <Card>
             <CardHeader>
               <CardTitle>What readers will see</CardTitle>

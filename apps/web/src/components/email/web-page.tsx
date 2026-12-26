@@ -81,7 +81,7 @@ export function WebPageCard({ sending, newsletter, content = sending.draft.conte
       <CardContent className="space-y-4 text-sm">
         <div className="space-y-1.5" role="status">
           {!page.public ? (
-            <State tone="paused">Private. Nobody can open its page, except by whoever received it, from their message.</State>
+            <State tone="paused">Private. Its page answers 404. Whoever receives it opens their own copy from the message.</State>
           ) : onWeb && closed ? (
             <State tone="warn">It is public, and its page answers 404 all the same: the {closed} is off in the settings of the newsletter.</State>
           ) : onWeb ? (
@@ -269,11 +269,6 @@ function Correction({ sending, newsletter, first }: { sending: Sending; newslett
         backTo={{ on: null }}
         title="Correct its page"
         meta={<span>The page, the archive and the feed change at once, and the page says the day. The messages that were sent stay as they were.</span>}
-        actions={
-          <Button size="sm" disabled={!changed || value.title.trim() === '' || save.isPending || theirs !== null} onClick={() => save.mutate(base.revision)}>
-            {save.isPending ? 'One moment' : 'Correct the page'}
-          </Button>
-        }
       />
       {theirs ? (
         <Conflict
@@ -282,9 +277,7 @@ function Correction({ sending, newsletter, first }: { sending: Sending; newslett
           onTheirs={() => (setBase(theirs), put(correcting(theirs)), setTheirs(null), save.reset())}
           onOurs={() => (setBase(theirs), setTheirs(null), save.mutate(theirs.revision))}
         />
-      ) : (
-        <ActProblem error={save.error} lost="No answer came, and the page is as it was. Check your connection, then try again." />
-      )}
+      ) : null}
       <div key={generation} className="max-w-4xl space-y-5">
         <Card>
           <CardContent className="max-w-3xl space-y-4 pt-5">
@@ -309,6 +302,15 @@ function Correction({ sending, newsletter, first }: { sending: Sending; newslett
           </CardContent>
         </Card>
         <ContentEditor content={value.content} onChange={(next) => setValue((before) => ({ ...before, content: next(before.content) }))} language={language} onLanguage={setLanguage} defaultLanguage={defaultLanguage} kind="marketing" values={[]} checks={[]} disabled={false} target={null} />
+      </div>
+      <div className="sticky bottom-0 z-10 -mx-1 max-w-4xl space-y-2 border-t bg-background px-1 py-3">
+        {theirs ? null : <ActProblem error={save.error} lost="No answer came, and the page is as it was. Check your connection, then try again." />}
+        <div className="flex flex-wrap items-center gap-3">
+          <Button disabled={!changed || value.title.trim() === '' || save.isPending || theirs !== null} onClick={() => save.mutate(base.revision)}>
+            {save.isPending ? 'One moment' : 'Correct the page'}
+          </Button>
+          <span role="status" className="text-[13px] text-muted-foreground">{value.title.trim() === '' ? 'The page needs a title.' : changed ? 'Not public yet' : 'Nothing is changed'}</span>
+        </div>
       </div>
       <AskBeforeLeaving when={changed && !save.isPending && !save.isSuccess} lost="The page is not corrected yet, and what you typed is lost." />
     </div>

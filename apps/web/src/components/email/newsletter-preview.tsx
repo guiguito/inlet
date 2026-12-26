@@ -1,11 +1,13 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { newslettersApi, type PagesAsk, type PagesShown } from '@/lib/email-newsletters';
 import { ApiError } from '@/lib/api';
 import { Skeleton } from '@/components/ui/skeleton';
 import { calledLanguage } from './message-words';
 import { Heads, MessageFrame, Switcher, useSettled } from './preview';
 import { errorText, Failed, peopleKey, usePeople } from './parts';
+
+const whatOf = (ask: unknown): string => (JSON.parse(String(ask)) as PagesAsk).what;
 
 /**
  * A page of a newsletter as its readers will see it (EM-486), made by the code that serves it, with words that are not saved yet. In a frame of
@@ -17,21 +19,22 @@ export function PagesPreview({ newsletterId, ask, revision, title, children }: {
   const shown = useQuery({
     queryKey: peopleKey(database.id, 'pages', newsletterId, revision, settled),
     queryFn: ({ signal }) => newslettersApi.preview(database.id, newsletterId, JSON.parse(settled) as PagesAsk, signal),
-    placeholderData: keepPreviousData,
+    // Of the same page only: another one would stand under a name that is not its own.
+    placeholderData: (before, query) => (query && whatOf(query.queryKey.at(-1)) === ask.what ? before : undefined),
     gcTime: 30_000,
     staleTime: 10_000,
     retry: false,
   });
-  const [last, setLast] = useState<PagesShown>();
+  const [last, setLast] = useState<{ what: string; page: PagesShown }>();
   useEffect(() => {
-    if (shown.data && !shown.isPlaceholderData) setLast(shown.data);
+    if (shown.data && !shown.isPlaceholderData) setLast({ what: whatOf(settled), page: shown.data });
   }, [shown.data, shown.isPlaceholderData]);
   const [width, setWidth] = useState<'phone' | 'desktop'>('phone');
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
-  const page = shown.data ?? last;
+  const page = (whatOf(settled) === ask.what ? shown.data : undefined) ?? (last?.what === ask.what ? last.page : undefined);
   const refused = shown.error instanceof ApiError && shown.error.status === 400;
   return (
-    <div className="space-y-3" aria-busy={shown.isFetching} data-testid="pages-preview">
+    <div className="space-y-3" aria-busy={shown.isFetching || settled !== JSON.stringify(ask)} data-testid="pages-preview">
       {children}
       {refused ? (
         <p role="note" className="rounded-md border border-warning/60 bg-warning/10 px-3 py-2 text-[13px]">

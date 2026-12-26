@@ -193,9 +193,8 @@ function Entries({ entries, zone }: { entries: CalendarEntry[]; zone: string }) 
           {there === here && !otherDay ? '' : `, ${here}${otherDay ? ` on ${named(dayIn(entry.at, readerZone))}` : ''} for you`}
         </p>
         <p className="text-xs text-muted-foreground">
-          <span className="break-words">{entry.kind === 'issue' ? entry.newsletter : (entry.list ?? 'Everybody')}</span>
-          {entry.what === 'wave' ? ', a later wave' : ''}
-          {entry.recipients === null ? '' : `, ${people(entry.recipients)}`}
+          {entry.recipients === null ? '' : `${people(entry.recipients)}${entry.what === 'wave' ? ', in a later wave' : ''}`}
+          <span className="line-clamp-2 break-words">{entry.kind === 'issue' ? entry.newsletter : (entry.list ?? 'Everybody')}</span>
         </p>
         <p className="text-xs [&_svg]:size-3.5">
           <SendingState sending={entry} />
@@ -207,8 +206,8 @@ function Entries({ entries, zone }: { entries: CalendarEntry[]; zone: string }) 
   return (
     <div className="space-y-2">
       {lists.map(([key, those]) => (
-        <p key={key} className="break-words rounded-md border border-warning/60 bg-warning/10 px-2 py-1 text-xs">
-          {those.length} to the same list: {those[0]!.list}
+        <p key={key} className="rounded-md border border-warning/60 bg-warning/10 px-2 py-1 text-xs" title={those[0]!.list!}>
+          <span className="line-clamp-3 break-words">{those.length} to the same list: {those[0]!.list}</span>
         </p>
       ))}
       {service ? <p className="rounded-md border border-warning/60 bg-warning/10 px-2 py-1 text-xs">A service campaign may reach everybody, whatever their lists</p> : null}

@@ -124,12 +124,16 @@ function ReadersChart({ data }: { data: NewsletterReport }) {
   const each = data.days > 90 ? 7 : 1;
   const periods = periodsOf(data, each);
   const days = periodsOf(data, 1);
-  const ticks = axisTicks(Math.max(1, ...periods.flatMap(({ gained, lost }) => [gained, lost])), 2);
-  const max = ticks.at(-1)!;
+  const most = (name: 'gained' | 'lost') => Math.max(0, ...periods.map((period) => period[name]));
+  const ticks = axisTicks(Math.max(1, most('gained'), most('lost')), 3);
+  // One scale on both sides, and no more of either than it fills.
+  const upTo = (count: number) => ticks.find((tick) => tick >= count) ?? ticks.at(-1)!;
+  const [above, below] = [Math.max(ticks[1]!, upTo(most('gained'))), upTo(most('lost'))];
+  const max = Math.max(above, below);
   const height = 240;
   const pad = { top: 10, right: 8, bottom: 26, left: 14 + 7 * max.toLocaleString().length };
-  const middle = pad.top + (height - pad.top - pad.bottom) / 2;
-  const tall = (value: number) => (value / max) * (middle - pad.top);
+  const tall = (value: number) => (value / (above + below)) * (height - pad.top - pad.bottom);
+  const middle = pad.top + tall(above);
   const inner = width - pad.left - pad.right;
   const slot = inner / periods.length;
   const bar = Math.min(24, Math.max(1, slot - Math.max(1, Math.min(4, slot * 0.3))));
@@ -160,7 +164,7 @@ function ReadersChart({ data }: { data: NewsletterReport }) {
         }}
       >
         <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} className="block max-w-full text-muted-foreground" aria-hidden="true" focusable="false">
-          {[...ticks.slice(1).map((tick) => -tick), ...ticks].map((tick) => (
+          {[...ticks.slice(1).filter((tick) => tick <= below).map((tick) => -tick), ...ticks.filter((tick) => tick <= above)].map((tick) => (
             <g key={tick}>
               <line x1={pad.left} x2={width - pad.right} y1={middle - tall(tick)} y2={middle - tall(tick)} stroke={tick === 0 ? 'var(--muted-foreground)' : 'var(--border)'} />
               <text x={pad.left - 8} y={middle - tall(tick) + 4} textAnchor="end" fontSize={11} fill="currentColor" className="numeric">

@@ -8339,3 +8339,18 @@ On the development machine at a load of 5, 100,000 recipients beside 204,000 con
 - **How long it takes** is the number over the least of 400 a second and the rate of the connection less a tenth, then whole days once the quota less a tenth is used up. It leaves out the warm-up, about which pre-flight warns, and the transactional mail of the day.
 - **Half the figures of a test are hidden when nobody is tracked one by one**: "0 of 0 clicked" reads as a version that nobody clicked.
 - **No chart.** The waves are one line as wide as the audience, with a table under it that has every number.
+
+### 38.18 Newsletters on screen
+
+- **An issue is written, sent and watched by the pages of a campaign.** `CampaignPage`, its editor, its control room and the send dialog take either: the ID says which, `nounOf` what a person calls it, and `own` in `lib/email-sendings.ts` where it is read and saved. What its newsletter gives is left out of a save. *Rejected*: a second editor, where every protection of 38.17 would have been written again.
+- **The clocks are not a prop.** The dialog reads the timezone in the issue. One scheduled before its newsletter changed timezone opens at the same instant, read by the new clocks, the only ones a move takes.
+- **An issue is counted by its pre-flight**, of what is saved: `/audience` is of campaigns alone, and the number would be the same.
+- **`POST /newsletters/{id}/preview` answers HTML inside JSON**, made by the code that serves the pages, for a frame without a script and with an origin of its own. A page that could be opened with words not saved yet would be one that somebody sends to a reader. It shows a page that is off, and the settings say that it is. *Rejected*: letting the public pages be framed by a signed-in member, whose session would then be beside what a team wrote.
+- **The preview has a sample until an issue is written in that language**, in English, and says so: the card in the middle, the direction and Inlet's words are seen in each language from the first day.
+- **The settings are saved by a press**, unlike a draft: the pages change for everybody at once. What a colleague saved meanwhile is merged field by field, and word by word in each language; nothing is saved until somebody has looked and pressed again, and what both changed is named.
+- **A language that is taken away keeps its words**, on the server too. The page says so, and they come back with it.
+- **The page of an issue is corrected on a page of its own, by a press.** `GET /issues/{id}/web-page` was added: a correction replaces every language, and a second one that began with the draft would have undone the first. When only the issue moved meanwhile, the correction goes on; when the page did, both are compared.
+- **`through` in `useDraft`** is for an act that moves the revision of a draft under whoever writes it: its address, public or private, published on the web. It waits for what is typed and saves what is typed meanwhile.
+- **Deleting an issue that was sent is two acts with two names**: "Take it out of the archive", then "Delete its report" among the deleted ones.
+- **The calendar is a table by week, and on a phone a list of the days that hold something.** It names those of one list on one day, and says that it compares lists. Times are those of the email database, with the reader's own where they differ.
+- **The figures of a newsletter have one chart**, gained above zero and lost below, on one scale, by day, and by seven days over a year. The way from a view to a subscription is a table: a funnel drawn across pages, cards and forms of other sites would compare what nobody counted. What does not apply is a dash, what nobody counts says so, and neither is a zero.

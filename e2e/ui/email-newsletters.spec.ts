@@ -147,7 +147,9 @@ test('creates Harbour Notes, a reader subscribes and confirms, the issue is prev
   await expect(page.getByTestId('checks-card')).toContainText(/Connection|Audience/);
 
   await page.getByRole('button', { name: 'Send a test' }).click();
-  await dialog(page).getByRole('button', { name: /^Send/ }).click();
+  await dialog(page).getByRole('button', { name: 'Send the test' }).click();
+  await expect(dialog(page)).toContainText('On its way to');
+  await dialog(page).getByRole('button', { name: 'Close', exact: true }).last().click();
   await expect(dialog(page)).toHaveCount(0);
 
   // Thursday at nine by the clocks of the newsletter, wherever this browser is.
@@ -185,7 +187,7 @@ test('creates Harbour Notes, a reader subscribes and confirms, the issue is prev
   const figures = page.getByTestId('newsletter-figures');
   await expect(figures.getByTestId('figure-now')).toContainText('1');
   await expect(figures.getByTestId('by-placement')).toContainText(/The subscribe page/);
-  await expect(figures.getByTestId('by-placement').getByRole('row', { name: /The subscribe page/ })).toContainText(/\b1\b/);
+  await expect(figures.getByTestId('by-placement').getByRole('row', { name: /The subscribe page/ }).getByRole('cell')).toHaveText(['The subscribe page', '2', /Does not apply/, '1', '1']);
   await expect(figures.getByTestId('by-issue')).toContainText('Winter tides');
   expect(listId).toBeTruthy();
   await visitor.close();
@@ -429,7 +431,7 @@ test('an issue is published on the web alone, corrected twice, made private, and
 
   await card.getByRole('switch', { name: 'Public' }).click();
   await expect(card).toContainText('Private');
-  await expect(card).toContainText('except by whoever received it');
+  await expect(card).toContainText('opens their own copy from the message');
   const outside = await (await page.context().browser()!.newContext({ baseURL: E2E.baseUrl })).newPage();
   expect((await outside.goto(`/n/${n.slug}/tides`))!.status()).toBe(404);
   await outside.context().close();
@@ -714,6 +716,8 @@ test('every screen of newsletters, in both themes, at 1440, 390 and 1920 pixels'
   await s.state(sent.id, 'sent');
   await busy(s, n, sent.id);
   await sql(`insert into email_counters (email_database_id, sending_kind, sending_id, step, wave, variant, day, stream, on_test_connection, dimension, value, recipients, attempted, accepted, delivered, bounced_hard, clicks, unsubscribed) values ($1, 'issue', $2, '', 1, '', current_date, 'marketing', false, 'total', '', 100000, 100000, 99800, 98702, 210, 14210, 130) on conflict do nothing`, [s.databaseId, sent.id]);
+  await sql(`update email_sendings set audience_size = 100000, released_place = 100000, staged_place = 100000 where id = $1`, [sent.id]);
+  await sql(`update email_waves set people = 100000, to_place = 100000 where sending_id = $1`, [sent.id]);
   const draft = await s.write(n.id, { name: 'Spring, and what the harbour master said about the new pontoons, the ferry and the lights at the end of the pier', content });
   const scheduled = await s.write(n.id, { name: 'Summer tides' });
   await s.api(`/sendings/${scheduled.id}/schedule`, { local: '2031-03-04T09:00', confirmRecipientCount: 40 }, 'PUT');
@@ -724,7 +728,7 @@ test('every screen of newsletters, in both themes, at 1440, 390 and 1920 pixels'
   await page.goto(s.at());
   const view = (name: string) => async () => {
     await page.getByTestId('pages-preview').getByRole('button', { name, exact: true }).click();
-    await expect(page.getByTestId('pages-preview').locator('[aria-busy=true]')).toHaveCount(0);
+    await expect(page.getByTestId('pages-preview')).toHaveAttribute('aria-busy', 'false');
   };
   const press = (name: string | RegExp) => async () => {
     await page.getByRole('button', { name }).first().click();
@@ -753,7 +757,8 @@ test('every screen of newsletters, in both themes, at 1440, 390 and 1920 pixels'
       );
       expect(unnamed, name).toEqual([]);
       const frame = page.getByTestId('pages-preview').locator('iframe');
-      if (await frame.count()) {
+      if (!over && (await frame.count())) {
+        await expect(page.getByTestId('pages-preview')).toHaveAttribute('aria-busy', 'false');
         // A picture of the whole page leaves such a frame white: another one of what is in sight.
         await expect(frame.contentFrame().locator('main, table').first()).toBeVisible();
         await frame.scrollIntoViewIfNeeded();
