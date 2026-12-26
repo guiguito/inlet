@@ -93852,6 +93852,61 @@
                         }
                       ]
                     },
+                    "waits": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "for": {
+                              "type": "string",
+                              "enum": [
+                                "quota"
+                              ],
+                              "description": "`quota`: the daily quota of the connection is used up, less the tenth kept for transactional messages. Others may be added: show what you do not know as a wait."
+                            },
+                            "connection": {
+                              "type": "string",
+                              "description": "The name of the connection."
+                            },
+                            "people": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "How many released messages wait."
+                            },
+                            "until": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "When the quota renews. Null when it renews little by little, over any 24 hours."
+                            },
+                            "expectedEnd": {
+                              "description": "When the last of them should leave, if nothing else takes the quota.",
+                              "type": "string",
+                              "format": "date-time"
+                            }
+                          },
+                          "required": [
+                            "for",
+                            "connection",
+                            "people",
+                            "until",
+                            "expectedEnd"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-227: what the messages released wait for while it is being sent. Null when they are leaving."
+                    },
                     "guard": {
                       "anyOf": [
                         {
@@ -94770,6 +94825,7 @@
                     "followUps",
                     "waves",
                     "nextWave",
+                    "waits",
                     "guard",
                     "guardCause",
                     "changes",
@@ -95827,6 +95883,61 @@
                         }
                       ]
                     },
+                    "waits": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "for": {
+                              "type": "string",
+                              "enum": [
+                                "quota"
+                              ],
+                              "description": "`quota`: the daily quota of the connection is used up, less the tenth kept for transactional messages. Others may be added: show what you do not know as a wait."
+                            },
+                            "connection": {
+                              "type": "string",
+                              "description": "The name of the connection."
+                            },
+                            "people": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "How many released messages wait."
+                            },
+                            "until": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "When the quota renews. Null when it renews little by little, over any 24 hours."
+                            },
+                            "expectedEnd": {
+                              "description": "When the last of them should leave, if nothing else takes the quota.",
+                              "type": "string",
+                              "format": "date-time"
+                            }
+                          },
+                          "required": [
+                            "for",
+                            "connection",
+                            "people",
+                            "until",
+                            "expectedEnd"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-227: what the messages released wait for while it is being sent. Null when they are leaving."
+                    },
                     "guard": {
                       "anyOf": [
                         {
@@ -96745,6 +96856,7 @@
                     "followUps",
                     "waves",
                     "nextWave",
+                    "waits",
                     "guard",
                     "guardCause",
                     "changes",
@@ -100748,6 +100860,61 @@
                         }
                       ]
                     },
+                    "waits": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "for": {
+                              "type": "string",
+                              "enum": [
+                                "quota"
+                              ],
+                              "description": "`quota`: the daily quota of the connection is used up, less the tenth kept for transactional messages. Others may be added: show what you do not know as a wait."
+                            },
+                            "connection": {
+                              "type": "string",
+                              "description": "The name of the connection."
+                            },
+                            "people": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "How many released messages wait."
+                            },
+                            "until": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "When the quota renews. Null when it renews little by little, over any 24 hours."
+                            },
+                            "expectedEnd": {
+                              "description": "When the last of them should leave, if nothing else takes the quota.",
+                              "type": "string",
+                              "format": "date-time"
+                            }
+                          },
+                          "required": [
+                            "for",
+                            "connection",
+                            "people",
+                            "until",
+                            "expectedEnd"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-227: what the messages released wait for while it is being sent. Null when they are leaving."
+                    },
                     "guard": {
                       "anyOf": [
                         {
@@ -101666,6 +101833,7 @@
                     "followUps",
                     "waves",
                     "nextWave",
+                    "waits",
                     "guard",
                     "guardCause",
                     "changes",
@@ -105281,6 +105449,61 @@
                         }
                       ]
                     },
+                    "waits": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "for": {
+                              "type": "string",
+                              "enum": [
+                                "quota"
+                              ],
+                              "description": "`quota`: the daily quota of the connection is used up, less the tenth kept for transactional messages. Others may be added: show what you do not know as a wait."
+                            },
+                            "connection": {
+                              "type": "string",
+                              "description": "The name of the connection."
+                            },
+                            "people": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "How many released messages wait."
+                            },
+                            "until": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "When the quota renews. Null when it renews little by little, over any 24 hours."
+                            },
+                            "expectedEnd": {
+                              "description": "When the last of them should leave, if nothing else takes the quota.",
+                              "type": "string",
+                              "format": "date-time"
+                            }
+                          },
+                          "required": [
+                            "for",
+                            "connection",
+                            "people",
+                            "until",
+                            "expectedEnd"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-227: what the messages released wait for while it is being sent. Null when they are leaving."
+                    },
                     "guard": {
                       "anyOf": [
                         {
@@ -106199,6 +106422,7 @@
                     "followUps",
                     "waves",
                     "nextWave",
+                    "waits",
                     "guard",
                     "guardCause",
                     "changes",
@@ -107238,6 +107462,61 @@
                         }
                       ]
                     },
+                    "waits": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "for": {
+                              "type": "string",
+                              "enum": [
+                                "quota"
+                              ],
+                              "description": "`quota`: the daily quota of the connection is used up, less the tenth kept for transactional messages. Others may be added: show what you do not know as a wait."
+                            },
+                            "connection": {
+                              "type": "string",
+                              "description": "The name of the connection."
+                            },
+                            "people": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "How many released messages wait."
+                            },
+                            "until": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "When the quota renews. Null when it renews little by little, over any 24 hours."
+                            },
+                            "expectedEnd": {
+                              "description": "When the last of them should leave, if nothing else takes the quota.",
+                              "type": "string",
+                              "format": "date-time"
+                            }
+                          },
+                          "required": [
+                            "for",
+                            "connection",
+                            "people",
+                            "until",
+                            "expectedEnd"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-227: what the messages released wait for while it is being sent. Null when they are leaving."
+                    },
                     "guard": {
                       "anyOf": [
                         {
@@ -108156,6 +108435,7 @@
                     "followUps",
                     "waves",
                     "nextWave",
+                    "waits",
                     "guard",
                     "guardCause",
                     "changes",
@@ -109946,6 +110226,61 @@
                         }
                       ]
                     },
+                    "waits": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "for": {
+                              "type": "string",
+                              "enum": [
+                                "quota"
+                              ],
+                              "description": "`quota`: the daily quota of the connection is used up, less the tenth kept for transactional messages. Others may be added: show what you do not know as a wait."
+                            },
+                            "connection": {
+                              "type": "string",
+                              "description": "The name of the connection."
+                            },
+                            "people": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "How many released messages wait."
+                            },
+                            "until": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "When the quota renews. Null when it renews little by little, over any 24 hours."
+                            },
+                            "expectedEnd": {
+                              "description": "When the last of them should leave, if nothing else takes the quota.",
+                              "type": "string",
+                              "format": "date-time"
+                            }
+                          },
+                          "required": [
+                            "for",
+                            "connection",
+                            "people",
+                            "until",
+                            "expectedEnd"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-227: what the messages released wait for while it is being sent. Null when they are leaving."
+                    },
                     "guard": {
                       "anyOf": [
                         {
@@ -110864,6 +111199,7 @@
                     "followUps",
                     "waves",
                     "nextWave",
+                    "waits",
                     "guard",
                     "guardCause",
                     "changes",
@@ -111962,6 +112298,61 @@
                         }
                       ]
                     },
+                    "waits": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "for": {
+                              "type": "string",
+                              "enum": [
+                                "quota"
+                              ],
+                              "description": "`quota`: the daily quota of the connection is used up, less the tenth kept for transactional messages. Others may be added: show what you do not know as a wait."
+                            },
+                            "connection": {
+                              "type": "string",
+                              "description": "The name of the connection."
+                            },
+                            "people": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "How many released messages wait."
+                            },
+                            "until": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "When the quota renews. Null when it renews little by little, over any 24 hours."
+                            },
+                            "expectedEnd": {
+                              "description": "When the last of them should leave, if nothing else takes the quota.",
+                              "type": "string",
+                              "format": "date-time"
+                            }
+                          },
+                          "required": [
+                            "for",
+                            "connection",
+                            "people",
+                            "until",
+                            "expectedEnd"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-227: what the messages released wait for while it is being sent. Null when they are leaving."
+                    },
                     "guard": {
                       "anyOf": [
                         {
@@ -112880,6 +113271,7 @@
                     "followUps",
                     "waves",
                     "nextWave",
+                    "waits",
                     "guard",
                     "guardCause",
                     "changes",
@@ -113945,6 +114337,61 @@
                         }
                       ]
                     },
+                    "waits": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "for": {
+                              "type": "string",
+                              "enum": [
+                                "quota"
+                              ],
+                              "description": "`quota`: the daily quota of the connection is used up, less the tenth kept for transactional messages. Others may be added: show what you do not know as a wait."
+                            },
+                            "connection": {
+                              "type": "string",
+                              "description": "The name of the connection."
+                            },
+                            "people": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "How many released messages wait."
+                            },
+                            "until": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "When the quota renews. Null when it renews little by little, over any 24 hours."
+                            },
+                            "expectedEnd": {
+                              "description": "When the last of them should leave, if nothing else takes the quota.",
+                              "type": "string",
+                              "format": "date-time"
+                            }
+                          },
+                          "required": [
+                            "for",
+                            "connection",
+                            "people",
+                            "until",
+                            "expectedEnd"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-227: what the messages released wait for while it is being sent. Null when they are leaving."
+                    },
                     "guard": {
                       "anyOf": [
                         {
@@ -114863,6 +115310,7 @@
                     "followUps",
                     "waves",
                     "nextWave",
+                    "waits",
                     "guard",
                     "guardCause",
                     "changes",
@@ -115945,6 +116393,61 @@
                         }
                       ]
                     },
+                    "waits": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "for": {
+                              "type": "string",
+                              "enum": [
+                                "quota"
+                              ],
+                              "description": "`quota`: the daily quota of the connection is used up, less the tenth kept for transactional messages. Others may be added: show what you do not know as a wait."
+                            },
+                            "connection": {
+                              "type": "string",
+                              "description": "The name of the connection."
+                            },
+                            "people": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "How many released messages wait."
+                            },
+                            "until": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "When the quota renews. Null when it renews little by little, over any 24 hours."
+                            },
+                            "expectedEnd": {
+                              "description": "When the last of them should leave, if nothing else takes the quota.",
+                              "type": "string",
+                              "format": "date-time"
+                            }
+                          },
+                          "required": [
+                            "for",
+                            "connection",
+                            "people",
+                            "until",
+                            "expectedEnd"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-227: what the messages released wait for while it is being sent. Null when they are leaving."
+                    },
                     "guard": {
                       "anyOf": [
                         {
@@ -116863,6 +117366,7 @@
                     "followUps",
                     "waves",
                     "nextWave",
+                    "waits",
                     "guard",
                     "guardCause",
                     "changes",
@@ -117949,6 +118453,61 @@
                         }
                       ]
                     },
+                    "waits": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "for": {
+                              "type": "string",
+                              "enum": [
+                                "quota"
+                              ],
+                              "description": "`quota`: the daily quota of the connection is used up, less the tenth kept for transactional messages. Others may be added: show what you do not know as a wait."
+                            },
+                            "connection": {
+                              "type": "string",
+                              "description": "The name of the connection."
+                            },
+                            "people": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "How many released messages wait."
+                            },
+                            "until": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "When the quota renews. Null when it renews little by little, over any 24 hours."
+                            },
+                            "expectedEnd": {
+                              "description": "When the last of them should leave, if nothing else takes the quota.",
+                              "type": "string",
+                              "format": "date-time"
+                            }
+                          },
+                          "required": [
+                            "for",
+                            "connection",
+                            "people",
+                            "until",
+                            "expectedEnd"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-227: what the messages released wait for while it is being sent. Null when they are leaving."
+                    },
                     "guard": {
                       "anyOf": [
                         {
@@ -118867,6 +119426,7 @@
                     "followUps",
                     "waves",
                     "nextWave",
+                    "waits",
                     "guard",
                     "guardCause",
                     "changes",
@@ -119963,6 +120523,61 @@
                         }
                       ]
                     },
+                    "waits": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "for": {
+                              "type": "string",
+                              "enum": [
+                                "quota"
+                              ],
+                              "description": "`quota`: the daily quota of the connection is used up, less the tenth kept for transactional messages. Others may be added: show what you do not know as a wait."
+                            },
+                            "connection": {
+                              "type": "string",
+                              "description": "The name of the connection."
+                            },
+                            "people": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "How many released messages wait."
+                            },
+                            "until": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "When the quota renews. Null when it renews little by little, over any 24 hours."
+                            },
+                            "expectedEnd": {
+                              "description": "When the last of them should leave, if nothing else takes the quota.",
+                              "type": "string",
+                              "format": "date-time"
+                            }
+                          },
+                          "required": [
+                            "for",
+                            "connection",
+                            "people",
+                            "until",
+                            "expectedEnd"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-227: what the messages released wait for while it is being sent. Null when they are leaving."
+                    },
                     "guard": {
                       "anyOf": [
                         {
@@ -120881,6 +121496,7 @@
                     "followUps",
                     "waves",
                     "nextWave",
+                    "waits",
                     "guard",
                     "guardCause",
                     "changes",
@@ -121961,6 +122577,61 @@
                         }
                       ]
                     },
+                    "waits": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "for": {
+                              "type": "string",
+                              "enum": [
+                                "quota"
+                              ],
+                              "description": "`quota`: the daily quota of the connection is used up, less the tenth kept for transactional messages. Others may be added: show what you do not know as a wait."
+                            },
+                            "connection": {
+                              "type": "string",
+                              "description": "The name of the connection."
+                            },
+                            "people": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "How many released messages wait."
+                            },
+                            "until": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "When the quota renews. Null when it renews little by little, over any 24 hours."
+                            },
+                            "expectedEnd": {
+                              "description": "When the last of them should leave, if nothing else takes the quota.",
+                              "type": "string",
+                              "format": "date-time"
+                            }
+                          },
+                          "required": [
+                            "for",
+                            "connection",
+                            "people",
+                            "until",
+                            "expectedEnd"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-227: what the messages released wait for while it is being sent. Null when they are leaving."
+                    },
                     "guard": {
                       "anyOf": [
                         {
@@ -122879,6 +123550,7 @@
                     "followUps",
                     "waves",
                     "nextWave",
+                    "waits",
                     "guard",
                     "guardCause",
                     "changes",
@@ -123966,6 +124638,61 @@
                         }
                       ]
                     },
+                    "waits": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "for": {
+                              "type": "string",
+                              "enum": [
+                                "quota"
+                              ],
+                              "description": "`quota`: the daily quota of the connection is used up, less the tenth kept for transactional messages. Others may be added: show what you do not know as a wait."
+                            },
+                            "connection": {
+                              "type": "string",
+                              "description": "The name of the connection."
+                            },
+                            "people": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "How many released messages wait."
+                            },
+                            "until": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "When the quota renews. Null when it renews little by little, over any 24 hours."
+                            },
+                            "expectedEnd": {
+                              "description": "When the last of them should leave, if nothing else takes the quota.",
+                              "type": "string",
+                              "format": "date-time"
+                            }
+                          },
+                          "required": [
+                            "for",
+                            "connection",
+                            "people",
+                            "until",
+                            "expectedEnd"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-227: what the messages released wait for while it is being sent. Null when they are leaving."
+                    },
                     "guard": {
                       "anyOf": [
                         {
@@ -124884,6 +125611,7 @@
                     "followUps",
                     "waves",
                     "nextWave",
+                    "waits",
                     "guard",
                     "guardCause",
                     "changes",
@@ -125963,6 +126691,61 @@
                         }
                       ]
                     },
+                    "waits": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "for": {
+                              "type": "string",
+                              "enum": [
+                                "quota"
+                              ],
+                              "description": "`quota`: the daily quota of the connection is used up, less the tenth kept for transactional messages. Others may be added: show what you do not know as a wait."
+                            },
+                            "connection": {
+                              "type": "string",
+                              "description": "The name of the connection."
+                            },
+                            "people": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "How many released messages wait."
+                            },
+                            "until": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "When the quota renews. Null when it renews little by little, over any 24 hours."
+                            },
+                            "expectedEnd": {
+                              "description": "When the last of them should leave, if nothing else takes the quota.",
+                              "type": "string",
+                              "format": "date-time"
+                            }
+                          },
+                          "required": [
+                            "for",
+                            "connection",
+                            "people",
+                            "until",
+                            "expectedEnd"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-227: what the messages released wait for while it is being sent. Null when they are leaving."
+                    },
                     "guard": {
                       "anyOf": [
                         {
@@ -126916,6 +127699,7 @@
                     "followUps",
                     "waves",
                     "nextWave",
+                    "waits",
                     "guard",
                     "guardCause",
                     "changes",
@@ -128001,6 +128785,61 @@
                         }
                       ]
                     },
+                    "waits": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "for": {
+                              "type": "string",
+                              "enum": [
+                                "quota"
+                              ],
+                              "description": "`quota`: the daily quota of the connection is used up, less the tenth kept for transactional messages. Others may be added: show what you do not know as a wait."
+                            },
+                            "connection": {
+                              "type": "string",
+                              "description": "The name of the connection."
+                            },
+                            "people": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "How many released messages wait."
+                            },
+                            "until": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "When the quota renews. Null when it renews little by little, over any 24 hours."
+                            },
+                            "expectedEnd": {
+                              "description": "When the last of them should leave, if nothing else takes the quota.",
+                              "type": "string",
+                              "format": "date-time"
+                            }
+                          },
+                          "required": [
+                            "for",
+                            "connection",
+                            "people",
+                            "until",
+                            "expectedEnd"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-227: what the messages released wait for while it is being sent. Null when they are leaving."
+                    },
                     "guard": {
                       "anyOf": [
                         {
@@ -128919,6 +129758,7 @@
                     "followUps",
                     "waves",
                     "nextWave",
+                    "waits",
                     "guard",
                     "guardCause",
                     "changes",
@@ -129993,6 +130833,61 @@
                         }
                       ]
                     },
+                    "waits": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "for": {
+                              "type": "string",
+                              "enum": [
+                                "quota"
+                              ],
+                              "description": "`quota`: the daily quota of the connection is used up, less the tenth kept for transactional messages. Others may be added: show what you do not know as a wait."
+                            },
+                            "connection": {
+                              "type": "string",
+                              "description": "The name of the connection."
+                            },
+                            "people": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "How many released messages wait."
+                            },
+                            "until": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "When the quota renews. Null when it renews little by little, over any 24 hours."
+                            },
+                            "expectedEnd": {
+                              "description": "When the last of them should leave, if nothing else takes the quota.",
+                              "type": "string",
+                              "format": "date-time"
+                            }
+                          },
+                          "required": [
+                            "for",
+                            "connection",
+                            "people",
+                            "until",
+                            "expectedEnd"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-227: what the messages released wait for while it is being sent. Null when they are leaving."
+                    },
                     "guard": {
                       "anyOf": [
                         {
@@ -130911,6 +131806,7 @@
                     "followUps",
                     "waves",
                     "nextWave",
+                    "waits",
                     "guard",
                     "guardCause",
                     "changes",
@@ -131981,6 +132877,61 @@
                         }
                       ]
                     },
+                    "waits": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "for": {
+                              "type": "string",
+                              "enum": [
+                                "quota"
+                              ],
+                              "description": "`quota`: the daily quota of the connection is used up, less the tenth kept for transactional messages. Others may be added: show what you do not know as a wait."
+                            },
+                            "connection": {
+                              "type": "string",
+                              "description": "The name of the connection."
+                            },
+                            "people": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "How many released messages wait."
+                            },
+                            "until": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "When the quota renews. Null when it renews little by little, over any 24 hours."
+                            },
+                            "expectedEnd": {
+                              "description": "When the last of them should leave, if nothing else takes the quota.",
+                              "type": "string",
+                              "format": "date-time"
+                            }
+                          },
+                          "required": [
+                            "for",
+                            "connection",
+                            "people",
+                            "until",
+                            "expectedEnd"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-227: what the messages released wait for while it is being sent. Null when they are leaving."
+                    },
                     "guard": {
                       "anyOf": [
                         {
@@ -132899,6 +133850,7 @@
                     "followUps",
                     "waves",
                     "nextWave",
+                    "waits",
                     "guard",
                     "guardCause",
                     "changes",
@@ -133953,6 +134905,61 @@
                         }
                       ]
                     },
+                    "waits": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "for": {
+                              "type": "string",
+                              "enum": [
+                                "quota"
+                              ],
+                              "description": "`quota`: the daily quota of the connection is used up, less the tenth kept for transactional messages. Others may be added: show what you do not know as a wait."
+                            },
+                            "connection": {
+                              "type": "string",
+                              "description": "The name of the connection."
+                            },
+                            "people": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "How many released messages wait."
+                            },
+                            "until": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "When the quota renews. Null when it renews little by little, over any 24 hours."
+                            },
+                            "expectedEnd": {
+                              "description": "When the last of them should leave, if nothing else takes the quota.",
+                              "type": "string",
+                              "format": "date-time"
+                            }
+                          },
+                          "required": [
+                            "for",
+                            "connection",
+                            "people",
+                            "until",
+                            "expectedEnd"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-227: what the messages released wait for while it is being sent. Null when they are leaving."
+                    },
                     "guard": {
                       "anyOf": [
                         {
@@ -134871,6 +135878,7 @@
                     "followUps",
                     "waves",
                     "nextWave",
+                    "waits",
                     "guard",
                     "guardCause",
                     "changes",
@@ -142836,6 +143844,61 @@
                         }
                       ]
                     },
+                    "waits": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "for": {
+                              "type": "string",
+                              "enum": [
+                                "quota"
+                              ],
+                              "description": "`quota`: the daily quota of the connection is used up, less the tenth kept for transactional messages. Others may be added: show what you do not know as a wait."
+                            },
+                            "connection": {
+                              "type": "string",
+                              "description": "The name of the connection."
+                            },
+                            "people": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "How many released messages wait."
+                            },
+                            "until": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "When the quota renews. Null when it renews little by little, over any 24 hours."
+                            },
+                            "expectedEnd": {
+                              "description": "When the last of them should leave, if nothing else takes the quota.",
+                              "type": "string",
+                              "format": "date-time"
+                            }
+                          },
+                          "required": [
+                            "for",
+                            "connection",
+                            "people",
+                            "until",
+                            "expectedEnd"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-227: what the messages released wait for while it is being sent. Null when they are leaving."
+                    },
                     "guard": {
                       "anyOf": [
                         {
@@ -143754,6 +144817,7 @@
                     "followUps",
                     "waves",
                     "nextWave",
+                    "waits",
                     "guard",
                     "guardCause",
                     "changes",
@@ -144821,6 +145885,61 @@
                         }
                       ]
                     },
+                    "waits": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "for": {
+                              "type": "string",
+                              "enum": [
+                                "quota"
+                              ],
+                              "description": "`quota`: the daily quota of the connection is used up, less the tenth kept for transactional messages. Others may be added: show what you do not know as a wait."
+                            },
+                            "connection": {
+                              "type": "string",
+                              "description": "The name of the connection."
+                            },
+                            "people": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "How many released messages wait."
+                            },
+                            "until": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "When the quota renews. Null when it renews little by little, over any 24 hours."
+                            },
+                            "expectedEnd": {
+                              "description": "When the last of them should leave, if nothing else takes the quota.",
+                              "type": "string",
+                              "format": "date-time"
+                            }
+                          },
+                          "required": [
+                            "for",
+                            "connection",
+                            "people",
+                            "until",
+                            "expectedEnd"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-227: what the messages released wait for while it is being sent. Null when they are leaving."
+                    },
                     "guard": {
                       "anyOf": [
                         {
@@ -145739,6 +146858,7 @@
                     "followUps",
                     "waves",
                     "nextWave",
+                    "waits",
                     "guard",
                     "guardCause",
                     "changes",
@@ -149694,6 +150814,61 @@
                         }
                       ]
                     },
+                    "waits": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "for": {
+                              "type": "string",
+                              "enum": [
+                                "quota"
+                              ],
+                              "description": "`quota`: the daily quota of the connection is used up, less the tenth kept for transactional messages. Others may be added: show what you do not know as a wait."
+                            },
+                            "connection": {
+                              "type": "string",
+                              "description": "The name of the connection."
+                            },
+                            "people": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "How many released messages wait."
+                            },
+                            "until": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "When the quota renews. Null when it renews little by little, over any 24 hours."
+                            },
+                            "expectedEnd": {
+                              "description": "When the last of them should leave, if nothing else takes the quota.",
+                              "type": "string",
+                              "format": "date-time"
+                            }
+                          },
+                          "required": [
+                            "for",
+                            "connection",
+                            "people",
+                            "until",
+                            "expectedEnd"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-227: what the messages released wait for while it is being sent. Null when they are leaving."
+                    },
                     "guard": {
                       "anyOf": [
                         {
@@ -150612,6 +151787,7 @@
                     "followUps",
                     "waves",
                     "nextWave",
+                    "waits",
                     "guard",
                     "guardCause",
                     "changes",
@@ -151785,6 +152961,61 @@
                         }
                       ]
                     },
+                    "waits": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "for": {
+                              "type": "string",
+                              "enum": [
+                                "quota"
+                              ],
+                              "description": "`quota`: the daily quota of the connection is used up, less the tenth kept for transactional messages. Others may be added: show what you do not know as a wait."
+                            },
+                            "connection": {
+                              "type": "string",
+                              "description": "The name of the connection."
+                            },
+                            "people": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "How many released messages wait."
+                            },
+                            "until": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "When the quota renews. Null when it renews little by little, over any 24 hours."
+                            },
+                            "expectedEnd": {
+                              "description": "When the last of them should leave, if nothing else takes the quota.",
+                              "type": "string",
+                              "format": "date-time"
+                            }
+                          },
+                          "required": [
+                            "for",
+                            "connection",
+                            "people",
+                            "until",
+                            "expectedEnd"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-227: what the messages released wait for while it is being sent. Null when they are leaving."
+                    },
                     "guard": {
                       "anyOf": [
                         {
@@ -152703,6 +153934,7 @@
                     "followUps",
                     "waves",
                     "nextWave",
+                    "waits",
                     "guard",
                     "guardCause",
                     "changes",
@@ -153747,6 +154979,61 @@
                         }
                       ]
                     },
+                    "waits": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "for": {
+                              "type": "string",
+                              "enum": [
+                                "quota"
+                              ],
+                              "description": "`quota`: the daily quota of the connection is used up, less the tenth kept for transactional messages. Others may be added: show what you do not know as a wait."
+                            },
+                            "connection": {
+                              "type": "string",
+                              "description": "The name of the connection."
+                            },
+                            "people": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "How many released messages wait."
+                            },
+                            "until": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "When the quota renews. Null when it renews little by little, over any 24 hours."
+                            },
+                            "expectedEnd": {
+                              "description": "When the last of them should leave, if nothing else takes the quota.",
+                              "type": "string",
+                              "format": "date-time"
+                            }
+                          },
+                          "required": [
+                            "for",
+                            "connection",
+                            "people",
+                            "until",
+                            "expectedEnd"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-227: what the messages released wait for while it is being sent. Null when they are leaving."
+                    },
                     "guard": {
                       "anyOf": [
                         {
@@ -154665,6 +155952,7 @@
                     "followUps",
                     "waves",
                     "nextWave",
+                    "waits",
                     "guard",
                     "guardCause",
                     "changes",
@@ -155854,6 +157142,61 @@
                         }
                       ]
                     },
+                    "waits": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "for": {
+                              "type": "string",
+                              "enum": [
+                                "quota"
+                              ],
+                              "description": "`quota`: the daily quota of the connection is used up, less the tenth kept for transactional messages. Others may be added: show what you do not know as a wait."
+                            },
+                            "connection": {
+                              "type": "string",
+                              "description": "The name of the connection."
+                            },
+                            "people": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991,
+                              "description": "How many released messages wait."
+                            },
+                            "until": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "When the quota renews. Null when it renews little by little, over any 24 hours."
+                            },
+                            "expectedEnd": {
+                              "description": "When the last of them should leave, if nothing else takes the quota.",
+                              "type": "string",
+                              "format": "date-time"
+                            }
+                          },
+                          "required": [
+                            "for",
+                            "connection",
+                            "people",
+                            "until",
+                            "expectedEnd"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "EM-227: what the messages released wait for while it is being sent. Null when they are leaving."
+                    },
                     "guard": {
                       "anyOf": [
                         {
@@ -156772,6 +158115,7 @@
                     "followUps",
                     "waves",
                     "nextWave",
+                    "waits",
                     "guard",
                     "guardCause",
                     "changes",

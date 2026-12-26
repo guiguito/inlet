@@ -67,18 +67,19 @@ describe('the guard on a sending', () => {
     await people(200);
     const quota = (window: 'utc_day' | 'rolling', messages: number | null = 100) => h.ctx.db.execute(sql`update email_connections set capabilities = ${JSON.stringify({ ...fake.capabilities, daily: { messages, window } })}::jsonb`);
     await quota('utc_day');
-    vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2031-03-04T10:00:00Z') });
+    const midnight = new Date().setUTCHours(24, 0, 0, 0);
     const id = await started(200, { plan: { steps: [{ percent: 40, release: 'by_itself' }, { percent: 55 }, { rest: true }], release: 'by_hand', everyMinutes: 240 } });
     // Eighty of ninety: they left, and the next ones wait for a person.
     expect((await c.read(id)).waits).toBeNull();
     await c.ok('POST', `/sendings/${id}/release`, { people: 110, wave: 2, confirmRecipientCount: 110 });
     await c.leave();
     expect(fake.accepted).toHaveLength(90);
-    const { name } = (await c.ok('GET', '/connections')).connections[0];
-    // Ninety on the 5th, and the ten left on the 6th.
-    expect((await c.read(id)).waits).toEqual({ for: 'quota', connection: name, people: 100, until: '2031-03-05T00:00:00.000Z', expectedEnd: '2031-03-06T00:00:00.000Z' });
+    // Ninety once it renews, and the ten left a day later.
+    expect((await c.read(id)).waits).toEqual({ for: 'quota', connection: 'Fake account', people: 100, until: new Date(midnight).toISOString(), expectedEnd: new Date(midnight + 24 * HOUR).toISOString() });
     await quota('rolling');
-    expect((await c.read(id)).waits).toMatchObject({ people: 100, until: null, expectedEnd: '2031-03-06T10:00:00.000Z' });
+    const { waits } = await c.read(id);
+    expect(waits).toMatchObject({ people: 100, until: null });
+    expect(Math.abs(Date.parse(waits.expectedEnd) - Date.now() - 48 * HOUR)).toBeLessThan(MINUTE);
     await quota('utc_day', null);
     expect((await c.read(id)).waits).toBeNull();
     await quota('utc_day');

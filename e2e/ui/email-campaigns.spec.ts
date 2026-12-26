@@ -784,6 +784,8 @@ test('one that begins to leave under somebody who writes keeps their words, and 
   await expect(dialog(page)).toContainText('It began to leave while you were writing');
   await expect(dialog(page)).not.toContainText('the rest is saved');
   await dialog(page).getByRole('button', { name: 'Stay here' }).click();
+  // The closing dialog gives the keyboard back first.
+  await expect(page.getByRole('tab', { name: 'Campaigns' })).toBeFocused();
   await expect(page.getByTestId('save-state')).toHaveCount(0);
   await page.getByLabel('Value').fill('p1@example.com');
   await note.getByRole('button', { name: 'Keep mine as a copy' }).click();
@@ -803,6 +805,7 @@ test('one that begins to leave under somebody who writes keeps their words, and 
   await expect(dialog(page)).toContainText('Stay to keep it as a copy');
   await expect(dialog(page)).not.toContainText('cannot change');
   await dialog(page).getByRole('button', { name: 'Stay here' }).click();
+  await expect(page.getByRole('tab', { name: 'Campaigns' })).toBeFocused();
   await toast.getByRole('button', { name: 'Keep mine as a copy' }).click();
   await expect(page.getByRole('heading', { name: 'Typing (copy)', level: 2 })).toBeVisible();
   await expect(page.getByLabel('Subject', { exact: true })).toHaveValue('Too late');
