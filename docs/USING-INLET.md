@@ -1449,12 +1449,12 @@ already, so none of it is sent by itself. [DEPLOYMENT.md](DEPLOYMENT.md) says ho
 
 A support database holds the conversations people open in your application. Create one from the project page with **New support
 database**: it opens on **Channels**, which has the code for whoever builds your application. The first message shows in the **Inbox** within
-seconds. [SUPPORT.md](SUPPORT.md) is the page for whoever writes that code, and lists what is not built yet: there is no email, no figures, and no link to crashes or feedback.
+seconds. [SUPPORT.md](SUPPORT.md) is the page for whoever writes that code, and lists what is not built yet: there is no email and no figures.
 
 ### Answering
 
 1. **To answer** holds what waits for your team, the longest wait first. The other views are on the same list, each with its count.
-2. Open a conversation. The panel beside it shows what is known of the person. Where it says **claimed, not verified**, somebody only typed that ID, that name or that address: do not tell
+2. Open a conversation. The panel beside it shows what is known of the person: who they are, the crashes they met, and [the rest](#what-stands-beside-a-conversation). Where it says **claimed, not verified**, nothing proves that this ID, name or address is theirs: do not tell
    them about an account on that alone.
 3. Write in the **Reply** box, which goes to the person, or in the **Note** box, which only your team sees.
 4. **Send** makes the conversation wait for the person. **Send and solve** closes it. Either way you have ten seconds to take the reply back. If the person writes again, it returns to To answer.
@@ -1463,7 +1463,7 @@ If a colleague or the person wrote while you were typing, your reply is not sent
 
 | To | Do |
 | --- | --- |
-| Set it aside | **Snooze** it until a time, or until they write |
+| Set it aside | **Snooze** it until a time, until they write, or until a crash it is linked to is fixed |
 | Give it to somebody | Choose them in **Assigned to**. Replying to one that nobody has assigns it to you |
 | Write the same answer often | **Settings, Replies**: a saved reply has a shortcut and a text for each language |
 | Choose the name people see | **Settings, Replies**. It is "Support" until you do |
@@ -1473,6 +1473,19 @@ If a colleague or the person wrote while you were typing, your reply is not sent
 | Join two conversations of one person | Merge them. It cannot be undone, and is refused for two different people |
 
 People do not receive your answer by email. They read it when they open your application.
+
+### What stands beside a conversation
+
+The panel looks in the other databases of the project: **Crashes**, **Linked crashes**, **Other conversations**, **Usage**, **Submissions**, **Email** and **What their app receives**. You see what you may open anyway, and a part
+that has nothing is not there. A part that is late or failed says so, with **Show** or **Try again**. **Look again**, at the top, asks for all of it anew.
+
+Crashes of this conversation's own session come first: most often that is the one the person writes about. When you expect a crash and see none, the crash and the message may have no ID in common:
+[SUPPORT.md](SUPPORT.md#what-your-application-must-send-for-a-crash-to-be-found) says what the application must send. Find it under the crash database, then use **More actions, Link a crash…**.
+
+**To hear when it is fixed**: press **Link** on the crash, then **Snooze, Until the crash is fixed**. When the group is resolved, the conversation is back in To answer, and says in which release. Several people who wait for one crash are one click away on the page
+of its group: "3 conversations, 2 wait for this" opens the inbox with them, where you can select them all.
+
+Found by an ID that is only claimed, a crash or a submission may be somebody else's. The panel says so. Use it to understand the problem, and put nothing of it in your answer.
 
 ### A proposed reply
 
@@ -1610,7 +1623,7 @@ claude mcp add inlet \
   -- node "$PWD/apps/mcp/dist/server.js"
 ```
 
-It authenticates with a secret server key and exposes 225 tools: feedback, crash reports, analytics, remote config and, once the project has a database of the type, email and support. Read-only tools are
+It authenticates with a secret server key and exposes 228 tools: feedback, crash reports, analytics, remote config and, once the project has a database of the type, email and support. Read-only tools are
 marked as such, so an agent can explore without changing anything, and the destructive
 ones require confirmation. Full list in [MCP.md](MCP.md).
 

@@ -318,6 +318,7 @@ Set `LOAD_ADMIN_EMAIL`, `LOAD_ADMIN_PASSWORD` and `LOAD_DATABASE_URL`, then:
 
 ```bash
 node scripts/support-load.mjs setup   # four minutes, 2 GB
+node scripts/support-load.mjs context # the crashes, submissions, contacts and usage of the same people, for the panel. LOAD_CLICKHOUSE for the usage
 node scripts/support-load.mjs run     # three minutes: the polls alone with their queries counted, then everything at once
 ```
 

@@ -19208,6 +19208,47 @@
                         "releases"
                       ],
                       "additionalProperties": false
+                    },
+                    "support": {
+                      "anyOf": [
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "supportDatabaseId": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "linked": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991,
+                                "description": "Conversations linked to the group."
+                              },
+                              "waiting": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991,
+                                "description": "Of them, those that wait for its resolution."
+                              }
+                            },
+                            "required": [
+                              "supportDatabaseId",
+                              "name",
+                              "linked",
+                              "waiting"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "CR-122: the support databases you can read that have conversations linked to the group, those in Filtered left out. Null: it could not be told in time."
                     }
                   },
                   "required": [
@@ -19230,7 +19271,8 @@
                     "latestReportId",
                     "byRelease",
                     "byOs",
-                    "timeline"
+                    "timeline",
+                    "support"
                   ],
                   "additionalProperties": false
                 }
@@ -87119,6 +87161,30 @@
           {
             "schema": {
               "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "in": "query",
+            "name": "crashGroupId",
+            "required": false,
+            "description": "CR-122: those linked to this crash group. It matches the links that every reader of a conversation sees, and does not say whether the group exists."
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            },
+            "in": "query",
+            "name": "waits",
+            "required": false,
+            "description": "With `crashGroupId`: only those that wait for its resolution."
+          },
+          {
+            "schema": {
+              "type": "string",
               "maxLength": 200
             },
             "in": "query",
@@ -87242,6 +87308,13 @@
                           },
                           "snoozedUntilReply": {
                             "type": "boolean"
+                          },
+                          "snoozedGroup": {
+                            "description": "SU-015: the crash group whose resolution it waits for. What it is, `/links` says to who can read it.",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
                           },
                           "awaitingSince": {
                             "anyOf": [
@@ -87520,6 +87593,7 @@
                           "appVersion",
                           "snoozedUntil",
                           "snoozedUntilReply",
+                          "snoozedGroup",
                           "awaitingSince",
                           "filteredReason",
                           "filteredAt",
@@ -88091,6 +88165,13 @@
                           "snoozedUntilReply": {
                             "type": "boolean"
                           },
+                          "snoozedGroup": {
+                            "description": "SU-015: the crash group whose resolution it waits for. What it is, `/links` says to who can read it.",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
                           "awaitingSince": {
                             "anyOf": [
                               {
@@ -88368,6 +88449,7 @@
                           "appVersion",
                           "snoozedUntil",
                           "snoozedUntilReply",
+                          "snoozedGroup",
                           "awaitingSince",
                           "filteredReason",
                           "filteredAt",
@@ -88596,6 +88678,13 @@
                     },
                     "snoozedUntilReply": {
                       "type": "boolean"
+                    },
+                    "snoozedGroup": {
+                      "description": "SU-015: the crash group whose resolution it waits for. What it is, `/links` says to who can read it.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     },
                     "awaitingSince": {
                       "anyOf": [
@@ -89307,6 +89396,7 @@
                     "appVersion",
                     "snoozedUntil",
                     "snoozedUntilReply",
+                    "snoozedGroup",
                     "awaitingSince",
                     "filteredReason",
                     "filteredAt",
@@ -89451,7 +89541,7 @@
                     "additionalProperties": false
                   },
                   "snooze": {
-                    "description": "SU-015: until a time to come, or until the person writes, which ends either. Null ends it. Refused for a solved conversation.",
+                    "description": "SU-015: until a time to come, until the person writes, or until a crash group is resolved, ignored or deleted: one that is open, that the conversation is linked to and that you can read. A message of the person ends any of them, and so does null. Refused for a solved conversation.",
                     "anyOf": [
                       {
                         "anyOf": [
@@ -89481,6 +89571,20 @@
                             },
                             "required": [
                               "untilReply"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "crashGroupId": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 64
+                              }
+                            },
+                            "required": [
+                              "crashGroupId"
                             ],
                             "additionalProperties": false
                           }
@@ -91828,7 +91932,7 @@
                         "additionalProperties": false
                       },
                       "snooze": {
-                        "description": "SU-015: until a time to come, or until the person writes, which ends either. Null ends it. Refused for a solved conversation.",
+                        "description": "SU-015: until a time to come, until the person writes, or until a crash group is resolved, ignored or deleted: one that is open, that the conversation is linked to and that you can read. A message of the person ends any of them, and so does null. Refused for a solved conversation.",
                         "anyOf": [
                           {
                             "anyOf": [
@@ -91858,6 +91962,20 @@
                                 },
                                 "required": [
                                   "untilReply"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "crashGroupId": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 64
+                                  }
+                                },
+                                "required": [
+                                  "crashGroupId"
                                 ],
                                 "additionalProperties": false
                               }
@@ -93987,6 +94105,30 @@
           },
           {
             "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "in": "query",
+            "name": "crashGroupId",
+            "required": false,
+            "description": "CR-122: those linked to this crash group. It matches the links that every reader of a conversation sees, and does not say whether the group exists."
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            },
+            "in": "query",
+            "name": "waits",
+            "required": false,
+            "description": "With `crashGroupId`: only those that wait for its resolution."
+          },
+          {
+            "schema": {
               "default": "all",
               "type": "string",
               "enum": [
@@ -94182,6 +94324,16 @@
                     "type": "string",
                     "format": "date-time",
                     "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                  },
+                  "crashGroupId": {
+                    "description": "CR-122: those linked to this crash group. It matches the links that every reader of a conversation sees, and does not say whether the group exists.",
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "waits": {
+                    "description": "With `crashGroupId`: only those that wait for its resolution.",
+                    "type": "boolean"
                   },
                   "view": {
                     "default": "all",
@@ -94657,6 +94809,13 @@
                                     "null"
                                   ]
                                 },
+                                "sessionIds": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  },
+                                  "description": "The latest ten, that one included."
+                                },
                                 "createdAt": {
                                   "type": "string",
                                   "format": "date-time"
@@ -94671,6 +94830,7 @@
                                 "deviceId",
                                 "installationId",
                                 "sessionId",
+                                "sessionIds",
                                 "createdAt"
                               ],
                               "additionalProperties": false
@@ -94979,6 +95139,13 @@
                                     "null"
                                   ]
                                 },
+                                "sessionIds": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  },
+                                  "description": "The latest ten, that one included."
+                                },
                                 "createdAt": {
                                   "type": "string",
                                   "format": "date-time"
@@ -94993,6 +95160,7 @@
                                 "deviceId",
                                 "installationId",
                                 "sessionId",
+                                "sessionIds",
                                 "createdAt"
                               ],
                               "additionalProperties": false
@@ -95136,6 +95304,1761 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{projectId}/support-conversations/find": {
+      "post": {
+        "summary": "Find the conversations that carry an ID or an address",
+        "tags": [
+          "Support conversations"
+        ],
+        "description": "SU-104. For a page that holds the IDs: a profile, a contact, a submission, a crash report. The conversations of the support databases of the project that you can read; the others are not mentioned. Neither those in Filtered nor those merged into another. 1 to 20 IDs in all. A POST, since an address does not belong in a URL. Empty, whatever the reason, when you can read no support database there. `503 support_busy` when support does not answer within a second: it is then not known whether there are any.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "userIds": {
+                    "default": [],
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128
+                    }
+                  },
+                  "installationIds": {
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 36
+                    }
+                  },
+                  "sessionIds": {
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 36
+                    }
+                  },
+                  "addresses": {
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 320
+                    }
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "path",
+            "name": "projectId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "inlet-as",
+            "required": false,
+            "description": "SU-085. The user ID of the member the request is made for. Under the session of another member it is refused with `signed_in_as_another`, and nothing is read or done. It gives no right, and is not looked at with an API key."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "supportDatabaseId": {
+                            "type": "string"
+                          },
+                          "supportDatabaseName": {
+                            "type": "string"
+                          },
+                          "id": {
+                            "type": "string"
+                          },
+                          "number": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          "subject": {
+                            "type": "string"
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "new",
+                              "open",
+                              "waiting",
+                              "solved"
+                            ]
+                          },
+                          "assignee": {
+                            "description": "The name of the member it is assigned to.",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "foundBy": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": [
+                                    "user",
+                                    "installation",
+                                    "session",
+                                    "address",
+                                    "device"
+                                  ]
+                                },
+                                "proof": {
+                                  "type": "string",
+                                  "enum": [
+                                    "verified",
+                                    "vouched",
+                                    "claimed"
+                                  ],
+                                  "description": "How sure it is that the ID is theirs. An installation and a session are always claimed: they are what the application said."
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "proof"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "description": "The kinds that matched, whichever participant has them. Where several of a kind did, the surest."
+                          }
+                        },
+                        "required": [
+                          "supportDatabaseId",
+                          "supportDatabaseName",
+                          "id",
+                          "number",
+                          "subject",
+                          "state",
+                          "assignee",
+                          "foundBy"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "The latest 20."
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/support-databases/{databaseId}/conversations/{conversationId}/context/{part}": {
+      "get": {
+        "summary": "Read one part of what Inlet knows of the person of a conversation",
+        "tags": [
+          "Support conversations"
+        ],
+        "description": "SU-100 to SU-103. Viewer or above. Each part is asked for apart. It is found by the IDs of the requester alone, in the databases of the project that you can read: nothing says that there are others.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z]{2}$"
+            },
+            "in": "query",
+            "name": "country",
+            "required": false,
+            "description": "Of `config` alone: the country to compute with, as ISO 3166-1 alpha-2. None is used otherwise."
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "path",
+            "name": "databaseId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "path",
+            "name": "conversationId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "conversations",
+                "crashes",
+                "submissions",
+                "usage",
+                "email",
+                "config"
+              ]
+            },
+            "in": "path",
+            "name": "part",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "inlet-as",
+            "required": false,
+            "description": "SU-085. The user ID of the member the request is made for. Under the session of another member it is refused with `signed_in_as_another`, and nothing is read or done. It gives no right, and is not looked at with an API key."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "part": {
+                          "type": "string",
+                          "enum": [
+                            "conversations"
+                          ]
+                        },
+                        "claimed": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "user",
+                              "installation",
+                              "session",
+                              "address",
+                              "device"
+                            ]
+                          },
+                          "description": "SU-103: the warning at the head of the part names these. What found something here, on this page or not, and that this person only claims. An installation or a session is named only when something you can read carries it with somebody else’s identity. Each item says apart how it was found."
+                        },
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "number": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              "subject": {
+                                "type": "string"
+                              },
+                              "state": {
+                                "type": "string",
+                                "enum": [
+                                  "new",
+                                  "open",
+                                  "waiting",
+                                  "solved"
+                                ]
+                              },
+                              "lastEntryAt": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "foundBy": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "kind": {
+                                      "type": "string",
+                                      "enum": [
+                                        "user",
+                                        "installation",
+                                        "session",
+                                        "address",
+                                        "device"
+                                      ]
+                                    },
+                                    "proof": {
+                                      "type": "string",
+                                      "enum": [
+                                        "verified",
+                                        "vouched",
+                                        "claimed"
+                                      ],
+                                      "description": "How sure it is that the ID is theirs. An installation and a session are always claimed: they are what the application said."
+                                    }
+                                  },
+                                  "required": [
+                                    "kind",
+                                    "proof"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                "description": "An address is as sure as the less sure of the two conversations makes it."
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "number",
+                              "subject",
+                              "state",
+                              "lastEntryAt",
+                              "foundBy"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "description": "SU-100: the latest 20 others of this support database, by verified user ID, device or address."
+                        }
+                      },
+                      "required": [
+                        "part",
+                        "claimed",
+                        "items"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "part": {
+                          "type": "string",
+                          "enum": [
+                            "crashes"
+                          ]
+                        },
+                        "claimed": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "user",
+                              "installation",
+                              "session",
+                              "address",
+                              "device"
+                            ]
+                          },
+                          "description": "SU-103: the warning at the head of the part names these. What found something here, on this page or not, and that this person only claims. An installation or a session is named only when something you can read carries it with somebody else’s identity. Each item says apart how it was found."
+                        },
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "crashDatabaseId": {
+                                "type": "string"
+                              },
+                              "crashDatabaseName": {
+                                "type": "string"
+                              },
+                              "groupId": {
+                                "type": "string"
+                              },
+                              "title": {
+                                "type": "string"
+                              },
+                              "state": {
+                                "type": "string",
+                                "enum": [
+                                  "open",
+                                  "resolved",
+                                  "ignored"
+                                ]
+                              },
+                              "resolvedIn": {
+                                "description": "The release it was last resolved in, when one was given.",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "reports": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991,
+                                "description": "Those that carry one of the IDs."
+                              },
+                              "lastReceivedAt": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "by": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "kind": {
+                                      "type": "string",
+                                      "enum": [
+                                        "user",
+                                        "installation",
+                                        "session",
+                                        "address",
+                                        "device"
+                                      ]
+                                    },
+                                    "proof": {
+                                      "type": "string",
+                                      "enum": [
+                                        "verified",
+                                        "vouched",
+                                        "claimed"
+                                      ],
+                                      "description": "How sure it is that the ID is theirs. An installation and a session are always claimed: they are what the application said."
+                                    }
+                                  },
+                                  "required": [
+                                    "kind",
+                                    "proof"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "linked": {
+                                "type": "boolean",
+                                "description": "SU-072: the conversation is linked to it."
+                              }
+                            },
+                            "required": [
+                              "crashDatabaseId",
+                              "crashDatabaseName",
+                              "groupId",
+                              "title",
+                              "state",
+                              "resolvedIn",
+                              "reports",
+                              "lastReceivedAt",
+                              "by",
+                              "linked"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "description": "SU-101: the groups met in a session of the conversation, then the latest. 20 at most."
+                        }
+                      },
+                      "required": [
+                        "part",
+                        "claimed",
+                        "items"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "part": {
+                          "type": "string",
+                          "enum": [
+                            "submissions"
+                          ]
+                        },
+                        "claimed": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "user",
+                              "installation",
+                              "session",
+                              "address",
+                              "device"
+                            ]
+                          },
+                          "description": "SU-103: the warning at the head of the part names these. What found something here, on this page or not, and that this person only claims. An installation or a session is named only when something you can read carries it with somebody else’s identity. Each item says apart how it was found."
+                        },
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "feedbackDatabaseId": {
+                                "type": "string"
+                              },
+                              "feedbackDatabaseName": {
+                                "type": "string"
+                              },
+                              "submissionId": {
+                                "type": "string"
+                              },
+                              "receivedAt": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "firstTextAnswer": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "by": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "kind": {
+                                      "type": "string",
+                                      "enum": [
+                                        "user",
+                                        "installation",
+                                        "session",
+                                        "address",
+                                        "device"
+                                      ]
+                                    },
+                                    "proof": {
+                                      "type": "string",
+                                      "enum": [
+                                        "verified",
+                                        "vouched",
+                                        "claimed"
+                                      ],
+                                      "description": "How sure it is that the ID is theirs. An installation and a session are always claimed: they are what the application said."
+                                    }
+                                  },
+                                  "required": [
+                                    "kind",
+                                    "proof"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              }
+                            },
+                            "required": [
+                              "feedbackDatabaseId",
+                              "feedbackDatabaseName",
+                              "submissionId",
+                              "receivedAt",
+                              "firstTextAnswer",
+                              "by"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "description": "SU-101: the latest 20."
+                        }
+                      },
+                      "required": [
+                        "part",
+                        "claimed",
+                        "items"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "part": {
+                          "type": "string",
+                          "enum": [
+                            "usage"
+                          ]
+                        },
+                        "claimed": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "user",
+                              "installation",
+                              "session",
+                              "address",
+                              "device"
+                            ]
+                          },
+                          "description": "SU-103: the warning at the head of the part names these. What found something here, on this page or not, and that this person only claims. An installation or a session is named only when something you can read carries it with somebody else’s identity. Each item says apart how it was found."
+                        },
+                        "databases": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "answer": {
+                                "type": "string",
+                                "enum": [
+                                  "ok",
+                                  "partial",
+                                  "unavailable"
+                                ],
+                                "description": "`partial`: the older events were not read in time, and the rest is there. `unavailable`: the event store did not answer within a second, or is busy. That there is no profile is said with `ok`."
+                              },
+                              "profile": {
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "installationId": {
+                                        "type": "string",
+                                        "description": "Of a user ID: the installation seen last."
+                                      },
+                                      "userId": {
+                                        "description": "Of an installation: the user ID seen last on it.",
+                                        "type": [
+                                          "string",
+                                          "null"
+                                        ]
+                                      },
+                                      "installations": {
+                                        "type": "integer",
+                                        "minimum": -9007199254740991,
+                                        "maximum": 9007199254740991,
+                                        "description": "How many the user ID was seen on. 1 for an installation."
+                                      },
+                                      "platform": {
+                                        "type": [
+                                          "string",
+                                          "null"
+                                        ]
+                                      },
+                                      "platformVersion": {
+                                        "type": [
+                                          "string",
+                                          "null"
+                                        ]
+                                      },
+                                      "appVersion": {
+                                        "type": [
+                                          "string",
+                                          "null"
+                                        ]
+                                      },
+                                      "country": {
+                                        "type": [
+                                          "string",
+                                          "null"
+                                        ]
+                                      },
+                                      "firstSeen": {
+                                        "type": [
+                                          "string",
+                                          "null"
+                                        ]
+                                      },
+                                      "lastSeen": {
+                                        "type": [
+                                          "string",
+                                          "null"
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "installationId",
+                                      "userId",
+                                      "installations",
+                                      "platform",
+                                      "platformVersion",
+                                      "appVersion",
+                                      "country",
+                                      "firstSeen",
+                                      "lastSeen"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "That of the verified user ID, else of the installation, else of the user ID they claim. One, and `by` says of which."
+                              },
+                              "events": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "name": {
+                                      "type": "string"
+                                    },
+                                    "at": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "name",
+                                    "at"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                "description": "Of that profile: the last 20 before the person’s latest message, newest first."
+                              },
+                              "by": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "kind": {
+                                      "type": "string",
+                                      "enum": [
+                                        "user",
+                                        "installation",
+                                        "session",
+                                        "address",
+                                        "device"
+                                      ]
+                                    },
+                                    "proof": {
+                                      "type": "string",
+                                      "enum": [
+                                        "verified",
+                                        "vouched",
+                                        "claimed"
+                                      ],
+                                      "description": "How sure it is that the ID is theirs. An installation and a session are always claimed: they are what the application said."
+                                    }
+                                  },
+                                  "required": [
+                                    "kind",
+                                    "proof"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "name",
+                              "answer",
+                              "profile",
+                              "events",
+                              "by"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "description": "SU-101: each analytics database you can read."
+                        }
+                      },
+                      "required": [
+                        "part",
+                        "claimed",
+                        "databases"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "part": {
+                          "type": "string",
+                          "enum": [
+                            "email"
+                          ]
+                        },
+                        "claimed": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "user",
+                              "installation",
+                              "session",
+                              "address",
+                              "device"
+                            ]
+                          },
+                          "description": "SU-103: the warning at the head of the part names these. What found something here, on this page or not, and that this person only claims. An installation or a session is named only when something you can read carries it with somebody else’s identity. Each item says apart how it was found."
+                        },
+                        "databases": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "contact": {
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "id": {
+                                        "type": "string"
+                                      },
+                                      "address": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "id",
+                                      "address"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "messages": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "id": {
+                                      "type": "string"
+                                    },
+                                    "subject": {
+                                      "description": "Null once its content was deleted.",
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    },
+                                    "state": {
+                                      "type": "string",
+                                      "enum": [
+                                        "pending",
+                                        "queued",
+                                        "sending",
+                                        "accepted",
+                                        "delivered",
+                                        "bounced",
+                                        "failed",
+                                        "unknown",
+                                        "canceled",
+                                        "skipped"
+                                      ]
+                                    },
+                                    "at": {
+                                      "type": "string",
+                                      "format": "date-time"
+                                    }
+                                  },
+                                  "required": [
+                                    "id",
+                                    "subject",
+                                    "state",
+                                    "at"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                "description": "The last 5 of the contact; without a contact, those to the address."
+                              },
+                              "suppressed": {
+                                "type": "boolean",
+                                "description": "Of the contact’s address, or without a contact of the person’s."
+                              },
+                              "by": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "kind": {
+                                      "type": "string",
+                                      "enum": [
+                                        "user",
+                                        "installation",
+                                        "session",
+                                        "address",
+                                        "device"
+                                      ]
+                                    },
+                                    "proof": {
+                                      "type": "string",
+                                      "enum": [
+                                        "verified",
+                                        "vouched",
+                                        "claimed"
+                                      ],
+                                      "description": "How sure it is that the ID is theirs. An installation and a session are always claimed: they are what the application said."
+                                    }
+                                  },
+                                  "required": [
+                                    "kind",
+                                    "proof"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "name",
+                              "contact",
+                              "messages",
+                              "suppressed",
+                              "by"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "description": "SU-101: each email database you can read. The contact of the verified user ID, else of the address, else of the user ID they claim."
+                        }
+                      },
+                      "required": [
+                        "part",
+                        "claimed",
+                        "databases"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "part": {
+                          "type": "string",
+                          "enum": [
+                            "config"
+                          ]
+                        },
+                        "claimed": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "user",
+                              "installation",
+                              "session",
+                              "address",
+                              "device"
+                            ]
+                          },
+                          "description": "SU-103: of what this person only claims, that without which the values would be others."
+                        },
+                        "country": {
+                          "description": "The one you gave. Null: none was used.",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "computedAt": {
+                          "description": "Now: what their app would receive, not what it did.",
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "databases": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "version": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              "parameters": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "key": {
+                                      "type": "string"
+                                    },
+                                    "value": {},
+                                    "defaultValue": {},
+                                    "condition": {
+                                      "description": "The name of the condition that gave the value.",
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "key",
+                                    "value",
+                                    "defaultValue",
+                                    "condition"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                "description": "Those whose value is not the default."
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "name",
+                              "version",
+                              "parameters"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "description": "SU-102: the active version of each config database you can read. One with nothing published is left out."
+                        }
+                      },
+                      "required": [
+                        "part",
+                        "claimed",
+                        "country",
+                        "computedAt",
+                        "databases"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/support-databases/{databaseId}/conversations/{conversationId}/links": {
+      "get": {
+        "summary": "List the crash groups a conversation is linked to",
+        "tags": [
+          "Support conversations"
+        ],
+        "description": "SU-072, SU-101. Viewer or above. A group is described only to a reader of its crash database.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "path",
+            "name": "databaseId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "path",
+            "name": "conversationId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "inlet-as",
+            "required": false,
+            "description": "SU-085. The user ID of the member the request is made for. Under the session of another member it is refused with `signed_in_as_another`, and nothing is read or done. It gives no right, and is not looked at with an API key."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "links": {
+                      "type": "array",
+                      "items": {
+                        "oneOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "groupId": {
+                                "type": "string",
+                                "description": "Prefixed cgr_."
+                              },
+                              "linkedAt": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "readable": {
+                                "type": "boolean",
+                                "enum": [
+                                  true
+                                ]
+                              },
+                              "crashDatabaseId": {
+                                "type": "string"
+                              },
+                              "crashDatabaseName": {
+                                "type": "string"
+                              },
+                              "title": {
+                                "type": "string"
+                              },
+                              "state": {
+                                "type": "string",
+                                "enum": [
+                                  "open",
+                                  "resolved",
+                                  "ignored"
+                                ]
+                              },
+                              "resolvedIn": {
+                                "description": "The release it was last resolved in, when one was given.",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "groupId",
+                              "linkedAt",
+                              "readable",
+                              "crashDatabaseId",
+                              "crashDatabaseName",
+                              "title",
+                              "state",
+                              "resolvedIn"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "groupId": {
+                                "type": "string"
+                              },
+                              "linkedAt": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "readable": {
+                                "type": "boolean",
+                                "description": "You cannot read its crash database, or it was deleted.",
+                                "enum": [
+                                  false
+                                ]
+                              },
+                              "deleted": {
+                                "type": "boolean",
+                                "description": "The group is gone, and the link stays until it is removed. Told to a reader of its crash database, and to everybody once that database is gone too."
+                              }
+                            },
+                            "required": [
+                              "groupId",
+                              "linkedAt",
+                              "readable",
+                              "deleted"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      },
+                      "description": "In the order they were linked."
+                    }
+                  },
+                  "required": [
+                    "links"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Link a conversation to a crash group",
+        "tags": [
+          "Support conversations"
+        ],
+        "description": "SU-072. Creator or Admin, who can read the crash group: `crash_group_not_found` otherwise, whatever the reason. A group of the same project, and ten to a conversation. One that is linked already is answered with 200.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "crashDatabaseId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "groupId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  }
+                },
+                "required": [
+                  "crashDatabaseId",
+                  "groupId"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "path",
+            "name": "databaseId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "path",
+            "name": "conversationId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "inlet-as",
+            "required": false,
+            "description": "SU-085. The user ID of the member the request is made for. Under the session of another member it is refused with `signed_in_as_another`, and nothing is read or done. It gives no right, and is not looked at with an API key."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "It was linked already.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "links": {
+                      "type": "array",
+                      "items": {
+                        "oneOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "groupId": {
+                                "type": "string",
+                                "description": "Prefixed cgr_."
+                              },
+                              "linkedAt": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "readable": {
+                                "type": "boolean",
+                                "enum": [
+                                  true
+                                ]
+                              },
+                              "crashDatabaseId": {
+                                "type": "string"
+                              },
+                              "crashDatabaseName": {
+                                "type": "string"
+                              },
+                              "title": {
+                                "type": "string"
+                              },
+                              "state": {
+                                "type": "string",
+                                "enum": [
+                                  "open",
+                                  "resolved",
+                                  "ignored"
+                                ]
+                              },
+                              "resolvedIn": {
+                                "description": "The release it was last resolved in, when one was given.",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "groupId",
+                              "linkedAt",
+                              "readable",
+                              "crashDatabaseId",
+                              "crashDatabaseName",
+                              "title",
+                              "state",
+                              "resolvedIn"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "groupId": {
+                                "type": "string"
+                              },
+                              "linkedAt": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "readable": {
+                                "type": "boolean",
+                                "description": "You cannot read its crash database, or it was deleted.",
+                                "enum": [
+                                  false
+                                ]
+                              },
+                              "deleted": {
+                                "type": "boolean",
+                                "description": "The group is gone, and the link stays until it is removed. Told to a reader of its crash database, and to everybody once that database is gone too."
+                              }
+                            },
+                            "required": [
+                              "groupId",
+                              "linkedAt",
+                              "readable",
+                              "deleted"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      },
+                      "description": "In the order they were linked."
+                    }
+                  },
+                  "required": [
+                    "links"
+                  ],
+                  "additionalProperties": false,
+                  "description": "It was linked already."
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Linked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "links": {
+                      "type": "array",
+                      "items": {
+                        "oneOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "groupId": {
+                                "type": "string",
+                                "description": "Prefixed cgr_."
+                              },
+                              "linkedAt": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "readable": {
+                                "type": "boolean",
+                                "enum": [
+                                  true
+                                ]
+                              },
+                              "crashDatabaseId": {
+                                "type": "string"
+                              },
+                              "crashDatabaseName": {
+                                "type": "string"
+                              },
+                              "title": {
+                                "type": "string"
+                              },
+                              "state": {
+                                "type": "string",
+                                "enum": [
+                                  "open",
+                                  "resolved",
+                                  "ignored"
+                                ]
+                              },
+                              "resolvedIn": {
+                                "description": "The release it was last resolved in, when one was given.",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "groupId",
+                              "linkedAt",
+                              "readable",
+                              "crashDatabaseId",
+                              "crashDatabaseName",
+                              "title",
+                              "state",
+                              "resolvedIn"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "groupId": {
+                                "type": "string"
+                              },
+                              "linkedAt": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "readable": {
+                                "type": "boolean",
+                                "description": "You cannot read its crash database, or it was deleted.",
+                                "enum": [
+                                  false
+                                ]
+                              },
+                              "deleted": {
+                                "type": "boolean",
+                                "description": "The group is gone, and the link stays until it is removed. Told to a reader of its crash database, and to everybody once that database is gone too."
+                              }
+                            },
+                            "required": [
+                              "groupId",
+                              "linkedAt",
+                              "readable",
+                              "deleted"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      },
+                      "description": "In the order they were linked."
+                    }
+                  },
+                  "required": [
+                    "links"
+                  ],
+                  "additionalProperties": false,
+                  "description": "Linked."
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/support-databases/{databaseId}/conversations/{conversationId}/links/{groupId}": {
+      "delete": {
+        "summary": "Remove the link to a crash group",
+        "tags": [
+          "Support conversations"
+        ],
+        "description": "SU-072. Creator or Admin. Also of a group that was deleted, or that you cannot read.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "path",
+            "name": "databaseId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "path",
+            "name": "conversationId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "path",
+            "name": "groupId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "inlet-as",
+            "required": false,
+            "description": "SU-085. The user ID of the member the request is made for. Under the session of another member it is refused with `signed_in_as_another`, and nothing is read or done. It gives no right, and is not looked at with an API key."
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed."
           },
           "401": {
             "description": "Default Response",

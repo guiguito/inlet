@@ -31,9 +31,29 @@ What is known to be missing or weak, and is not planned in a release yet. Whoeve
 | A reopening may be counted twice | After send and solve, a message, send and solve, and an undo within ten seconds. Settle it before the figures of stage D |
 | The inbox was not tried with a real screen reader, phone or Safari | Firefox passes; WebKit does not give the focus back after a click of the mouse |
 
+## Customer Support, stage B
+
+| Gap | What it means |
+| --- | --- |
+| A crash and a message without a common ID are not matched | Above all after a restart, for somebody who is not signed in, in an application without analytics. Nothing says that a crash may be missing ([SUPPORT.md](SUPPORT.md#what-your-application-must-send-for-a-crash-to-be-found)) |
+| The panel does not name the last screen the person saw | Journey 5.2 of the PRD wants it. `analytics.screen('Checkout')` is shown as `screen_viewed`: the panel reads the names of events and not their params, which made its second look eight times slower |
+| The sessions of a conversation begin anew with another installation | With two devices, a crash of the first whose report has no user ID is not found once the second has written. An erasure could not find those sessions otherwise |
+| In an opened crash report, the card of the conversations comes late | It moves the reports below it once |
+| "Link a crash…" needs a role in the project | Somebody with a role in the crash database alone can link only what the panel found. No route lists the crash databases for them |
+| A crash filter with no conversation has no name | It says "Linked to a crash group": no route gives the name of a group from its ID alone |
+| Two people proven on one installation are each warned of | As on a shared computer. Nothing tells which of the two a crash without a user ID is of |
+| The clock of a device decides what came before the message | An event that happened just after the message is shown as before it, when the clock is behind by less than a minute |
+| The usage part was not measured at 10 million events a day | A late second look costs the older events alone, and says so |
+| A cold disk was not measured | For an ID that 10,000 conversations carry, the lookup reads up to 10,000 pages, one by one. Past a second it says that it is not known |
+| Without statistics, the preview of an erasure is slow | As after a restore, until PostgreSQL has analyzed the tables. Run `analyze` |
+| A long read of the context by an agent may show an item twice | `from` is a place in a list that is read again |
+| A regression may go untold | When a reply taken back in the same ten seconds restores the wait that the crash had ended |
+| An MCP tool drops an argument it does not know | At the top level, for every tool of the server, without a word. Inside an object, those of support refuse it |
+
 ## Documents
 
 The PRDs in `docs/prd` are ahead of their Notion pages since December 25, 2026:
 
-- Customer Support: status, SU-004, SU-082, SU-085, SU-103, SU-110, SU-142, SU-162, SU-163, SU-165, SU-167 to SU-169, sections 7.2, 7.4, 8.1, 9.4, 12 and 13.
+- Customer Support: status, SU-004, SU-012, SU-015, SU-017, SU-072, SU-082, SU-085, SU-100 to SU-104, SU-110, SU-141, SU-142, SU-153, SU-162, SU-163, SU-165, SU-167 to SU-169, sections 5.7, 7.2, 7.4, 8.1, 8.3, 9.4, 12 and 13.
+- Crash Reports: CR-122. UX Analytics: AN-128, AN-205.
 - Foundations: status, FR-088, section 28.

@@ -4,7 +4,9 @@ People write to your team from inside your application, and read the answers the
 whoever puts that in an application, and for whoever answers for the data it holds. If you answer the people,
 [Support databases](USING-INLET.md#support-databases) shows the inbox.
 
-It is the first part of Customer Support. [What is not there yet](#what-is-not-there-yet) says what the rest will add: nothing is sent or
+Beside each conversation, the inbox shows what else your Inlet knows of the person, their crashes first.
+
+These are the first two parts of Customer Support. [What is not there yet](#what-is-not-there-yet) says what the rest will add: nothing is sent or
 received by email today.
 
 ## Contents
@@ -15,6 +17,8 @@ received by email today.
 - [Your backend: a route that gives a user token](#your-backend-a-route-that-gives-a-user-token)
 - [Your application, in a browser](#your-application-in-a-browser)
 - [Your application, in React Native](#your-application-in-react-native)
+- [What your team sees beside a conversation](#what-your-team-sees-beside-a-conversation)
+- [Waiting for a crash to be fixed](#waiting-for-a-crash-to-be-fixed)
 - [Messages from elsewhere](#messages-from-elsewhere)
 - [What an agent may do](#what-an-agent-may-do)
 - [Who should hold a secret key](#who-should-hold-a-secret-key)
@@ -189,6 +193,73 @@ client.openConversation({ text, images: [{ uri: asset.uri, name: 'photo.jpg', ty
 The rest is as in a browser, `setUserId` included. AsyncStorage is not encrypted, and it holds the participant secret and the messages that wait. Where that matters, give a
 store that is encrypted, with the same three methods.
 
+## What your team sees beside a conversation
+
+The panel beside a conversation has what came with the messages, and what the other databases of the project hold for the same person:
+
+| Part | What it shows |
+| --- | --- |
+| **Crashes** | The crash groups they met, those of the conversation's own sessions first, with their state and the release that fixed them |
+| **Other conversations** | The latest 20 of theirs in this support database |
+| **Usage** | Their profile in each analytics database, and the names of their last 20 events before their latest message |
+| **Submissions** | The latest 20 responses they gave, with the first text of each |
+| **Email** | Their contact, the last 5 messages sent to it, and whether the address is suppressed |
+| **What their app receives** | The values of remote config that are not the default for them, computed now |
+
+**Each member sees only what they may read already.** A crash, feedback, analytics, email or config database that somebody cannot open adds nothing to their panel, and nothing says that it
+exists. So a member of the support database alone sees the person and their other conversations. To show somebody the crashes too, give them a role in that crash database, or in the project.
+The person who writes never sees any of it.
+
+A part with nothing to show is left out. One that did not answer says so: "not known" is never shown as "nothing". Usage needs ClickHouse, and all the rest works without it.
+
+The other way works too: a crash group, a crash report, a feedback response, a usage profile and an email contact show the conversations that carry the same IDs, to who can read the support database.
+
+### What your application must send for a crash to be found
+
+**A crash is found only when its report and the conversation have an ID in common**: the session, the installation or the user ID. Nothing is guessed from the time, the device or the text. An email address finds
+no crash. The SDK's modules share these IDs, so this is mostly a matter of which modules you use, and when you call `setUserId`:
+
+| Your application | A crash and a message are matched |
+| --- | --- |
+| `crash` and `support` alone | During one run: one page load, or one start of the application. A new run is a new session, and **an application that crashed is usually opened again before somebody writes** |
+| … and `setUserId`, for people who sign in | Always, for those crashes that happened after it was called |
+| … and `analytics`, enabled | Always, on the same device, also for people who do not sign in: it keeps an installation ID on the device. That generally needs [consent](../packages/sdk/README.md#consent-first) in the European Union |
+
+- Call `setUserId` at every start, **as early as you know the user**, before what may crash. One call is enough for all modules.
+- `identity: false`, in either module, takes the session and the installation away from what it sends, and in `support` the user ID too.
+- Crashes that you report without the SDK, or from your backend, need the same `sessionId`, `installationId` or `user.id` in the [report](API.md#crash-reports).
+- In React Native give all modules the same store, in Electron and Node the same directory, or they do not share the IDs.
+- `analytics.screen('Checkout')` shows in the panel as `screen_viewed`, without the name of the screen, because the panel shows the names of events and not their params. The profile it leads to has them.
+
+A conversation keeps its latest ten sessions. When the person goes on writing from another device, only the sessions of that one are kept.
+
+### What "claimed" means for your team
+
+Each thing in the panel says by which ID it was found, and how sure it is that the ID is theirs:
+
+| It says | Why | Your team may |
+| --- | --- | --- |
+| **Verified** | Your backend made a user token for this user ID, or sent the message with it | Treat what it found as this person's |
+| **Given by your backend** | Your backend gave the address with the token, or with the message | Trust it as much as your product checks addresses |
+| **Claimed, not verified** | The application said so. Anybody with your publishable key can say the same | Use it to find the problem. **Tell the person nothing about an account, a message or an address found that way**: it may be somebody else's |
+
+A session ID and an installation ID are always claimed, for honest people too. They are hard to guess, so the panel warns of one only when something else ties it to another person, as on a shared computer:
+"Do not disclose account details on that basis alone." A user ID that is only claimed is always warned of.
+
+In practice: "We found the crash you met, it is fixed in 1.5.1" is fine. "Your account ada@example.com paid twice" needs a verified user ID.
+
+## Waiting for a crash to be fixed
+
+1. In **Crashes**, press **Link** beside the crash. If it is not there, **More actions, Link a crash…** searches the crash groups of the project. A conversation has up to ten links.
+2. **Snooze, Until the crash is fixed.** The conversation leaves the views of the team. The crash group shows how many conversations are linked to it, and how many wait.
+3. When somebody resolves the group, the conversation is back in **To answer** within seconds, and says in which release the crash was resolved, if one was named. Write to the person, and solve it.
+
+It also comes back when the group is ignored or deleted, when the link is removed, and when the person writes. If the crash returns after it was resolved, the conversations that had waited for it open again and say so.
+
+- "Resolved" is what a member or a key said of the group, with the release they named. It does not say that the person has that release: the panel shows their version.
+- Linking and waiting need a role that can read the crash database. Without one, somebody sees "a crash group you cannot open".
+- Nothing is sent to anybody when a conversation comes back, to Slack neither.
+
 ## Messages from elsewhere
 
 Your backend can bring in what somebody said in a place Inlet does not know, such as a forum. This takes a secret key:
@@ -214,7 +285,7 @@ The `Idempotency-Key` makes the request safe to send again. [Sending again safel
 
 ## What an agent may do
 
-An agent connected over [MCP](MCP.md#customer-support-tools) works with a secret key of the project. It can read and search the inbox, set states, assign, tag, snooze,
+An agent connected over [MCP](MCP.md#customer-support-tools) works with a secret key of the project. It can read and search the inbox, read what the panel shows, from every database of the project, link crashes, set states, assign, tag, snooze,
 write notes, mark spam, block people, and **propose** a reply. A member of your team reads the proposal and sends it, under their own name.
 
 **By default it cannot write to a person.** An Admin can allow it under **Settings, Keys and agents**, and chooses the name people then see. A key may then send one reply after
@@ -270,7 +341,7 @@ Name them where you tell people what becomes of their data.
 | --- | --- |
 | The text of messages, and images. An image is encoded again, without its metadata | The person |
 | A name and an email address | Typed by the person, or given by your backend |
-| The user ID, the session ID and the installation ID | The SDK. `identity: false` stops all three; a user token still names the user |
+| The user ID, the latest ten session IDs and the installation ID | The SDK. `identity: false` stops all three; a user token still names the user |
 | The platform, the operating system, the version of your application, the runtime, the language | The SDK |
 | Up to 20 attributes, such as a plan | Your application |
 | How far the person has read | The SDK |
@@ -286,7 +357,8 @@ age. One in Filtered is deleted after 30 days.
 **When somebody asks for their data**: **One person…** in the export menu of the inbox, or `POST …/export/person`. Notes, and conversations that only claim to be theirs, are listed apart, for you to decide.
 
 **When somebody asks to be forgotten**: erase their user ID, their address or their installation ID from the
-[settings of the project](USING-INLET.md#honouring-an-erasure-request). Their conversations go whole. It does not reach your backups, the files you exported,
+[settings of the project](USING-INLET.md#honouring-an-erasure-request). Their conversations go whole. The preview names the conversations that stay and lose part of
+what stands beside them, because it came from what you erase. It does not reach your backups, the files you exported,
 what Slack received, or what the provider of your agent's model kept of what the agent read.
 
 **A message can come back once.** An application keeps a message until the server confirms it. If the answer was lost, the application still holds it. When it is sent after its
@@ -307,11 +379,10 @@ Your team can **block** a device or a verified user ID. Whoever is blocked can s
 
 ## What is not there yet
 
-This is the first of four parts. These are specified in the [requirements](prd/customer-support.md) and not built:
+These are the first two of four parts. The rest is specified in the [requirements](prd/customer-support.md) and not built:
 
 - **Email.** No support address, no reply by email, no signature, no acknowledgement. Somebody who closes your application reads the answer when they open it again, and not before. Without a user
   token, somebody who loses their device, or whose application forgot its secret, cannot be reached any more.
-- **What else you know about the person.** The inbox shows what came with the messages. It does not show their crashes, their feedback or their usage, does not link a conversation to a crash group, and does not
-  turn a feedback response into a conversation.
+- **Conversations from feedback.** A response is shown beside a conversation, and cannot be turned into one.
 - **Figures.** No reports, no reply target, no ratings.
 - **Outbound webhooks** of support events. Slack is the one place that is told.
