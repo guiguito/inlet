@@ -331,7 +331,7 @@ in memory on the API process (see Health and observability).
 | `INLET_EMAIL_EVENT_DAYS_DEFAULT` | `90` | 7 to 3,650 | Retention of message events in a new email database |
 | `INLET_EMAIL_EVENT_STORE_DAYS` | `395` | 30 to 3,650 | Days the event store keeps its copy of message events, for every email database; without ClickHouse there is no copy |
 | `INLET_LIMIT_EMAIL_SUBSCRIBE_PER_ADDRESS_PER_MINUTE` | `10` | 1 to 100,000 | Subscribe forms sent per client address per minute, applied only behind a trusted proxy |
-| `INLET_LIMIT_EMAIL_PREFERENCES_PER_ADDRESS_PER_MINUTE` | `60` | 1 to 100,000 | Preference and unsubscribe pages per client address per minute, applied only behind a trusted proxy. One-click unsubscribes are never limited |
+| `INLET_LIMIT_EMAIL_PREFERENCES_PER_ADDRESS_PER_MINUTE` | `60` | 1 to 100,000 | Preference and unsubscribe pages per client address per minute; as many pages, feeds, images and icons of newsletters; and as many presses on them. Applied only behind a trusted proxy. One-click unsubscribes are never limited |
 | `INLET_LIMIT_EMAIL_FAILURES_PER_MINUTE` | `60` | 1 to 100,000 | Requests per minute whose token or provider signature is wrong; valid ones are never limited |
 | `INLET_LIMIT_EMAIL_EVENTS_PER_MESSAGE_PER_MINUTE` | `60` | 1 to 100,000 | Clicks and opens of one message stored one by one in a minute; the rest are counted together, and none is refused |
 | `INLET_LIMIT_EMAIL_EVENTS_PER_LINK_PER_MINUTE` | `6000` | 60 to 10,000,000 | The same for one link, every recipient together |
@@ -1311,7 +1311,7 @@ What the release does:
 
 - Messages that were waiting in the backup, scheduled ones included, become `unknown`: they may have left. None is sent by itself. A signed-in person can send a transactional one again from its page.
 - Messages accepted after the restart leave.
-- **Issues and campaigns** that were scheduled, under way, paused or held have been held since the start of step 5, and stay so. On the page of each, a signed-in person says whether it had left since the backup: if so it ends, and if not it goes on ([how](EMAIL.md#after-a-backup-is-restored)).
+- **Issues and campaigns** that were scheduled, under way, paused or held have been held since the start of step 5, and stay so. On the page of each, a signed-in person says whether it had left since the backup: if so it ends, and if not it goes on ([how](EMAIL.md#after-a-backup-is-restored)). One that was paused in the backup then leaves at once, and does not go back to its pause: its page says that it was paused, and by whom. Leave it unanswered to keep it waiting.
 - Webhooks that were waiting leave, under the IDs they had: a receiver that has one already recognises it.
 - The suppression lists of your mail providers are read again, once when the server starts, which the release waits for, and once at the release.
 

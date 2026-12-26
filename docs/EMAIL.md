@@ -509,6 +509,10 @@ asked for that have not left. A person confirms each campaign, with the number: 
 gave a person's campaign another plan, an end to its pause, or sent its failed messages again, made it leave, so it is held as well; one that only paused it did not. A person who does one of these three to a key's campaign
 does not take it over: its rest is held.
 
+**One that was paused is held too, and its pause does not come back.** Once a person confirms it, it leaves at once, also when you had paused it for a wrong text. Its page and the question before the act say so, and `held.details.paused` has
+it: `by` (`person` or `guard`), `until`, when it would have gone on by itself, and `figures`, what the [guard](#the-guard-on-a-campaign) found. After a pause of the guard you can also stop it and write to the others, without those it named. One held before Inlet kept this has no `paused`,
+which says nothing either way. To keep it waiting, do not confirm it.
+
 ## What your readers can do
 
 Every marketing message ends with two links, and service messages with the second. Both open pages that Inlet
@@ -1384,7 +1388,7 @@ Links, unsubscribe pages and images lead to the address of your Inlet. With a li
    answers there. `problem` says what is wrong, and `POST …/link-domain/check` asks again.
 
 It is used from the first check that succeeds, for messages that leave from then on. **Links already sent keep the host they were sent with**, so an
-old link domain must go on answering for as long as people may open those messages. On a link domain only `/e/`, `/m/` and `/n/` answer; the interface and the API do not.
+old link domain must go on answering for as long as people may open those messages. On a link domain only `/e/`, `/m/` and `/n/` answer; the interface and the API do not. Under `/n/` it shows the newsletters of the email databases that have it, and answers 404 for those of others; the address of your Inlet shows them all.
 
 **Inlet looks at it again every day.** When it no longer finds itself there, twice in a row, it opens an incident, tells your Slack channel, and lets the links of new messages lead to
 the address of your Inlet (`INLET_PUBLIC_URL`). It looks again after a minute, then two, four and so on up to every hour, and uses the link domain again as soon as it is back. A message
@@ -1459,10 +1463,10 @@ Link the email database to an analytics database of the same project, and what h
 ```bash
 curl -s -X PUT "$API/analytics-link" -H "$JSON" -b "$SESSION" -d '{"analyticsDatabaseId": "adb_…"}'   # signed in, as an Admin of both; null takes it away
 curl -s "$API/analytics-link" -H "$AUTH"
-# {"linked": {"analyticsDatabaseId": "adb_…", "name": "Usage", "since": "…", "waiting": {"events": 0, "since": null}, "refused": [{"code": "event_too_old", "events": 12, "lastAt": "…"}]}, "openGoals": []}
+# {"linked": {"analyticsDatabaseId": "adb_…", "name": "Usage", "since": "…", "waiting": {"events": 0, "since": null}, "refused": [{"code": "event_too_old", "events": 12, "lastAt": "…"}], "openGoals": []}}
 ```
 
-On screen: Settings, General. `openGoals` names the issues and campaigns whose goal a change would end.
+On screen: Settings, General. `linked.openGoals` names the issues and campaigns whose goal a change would end.
 
 Each message of a contact with a user ID then makes background events of that user: `email_sent`, `email_delivered`, `email_clicked`, `email_bounced`, `email_complained` and `email_unsubscribed`, of the category `email`, with the parameters `sending`, `sendingKind`, `step`, `variant` and `list`. A funnel by user goes from `email_clicked` to
 `order_paid`; a cohort can begin with an email. They count in no active figure, as any background event.
@@ -1690,7 +1694,7 @@ curl -s -X POST "$P/erasures" -H "$AUTH" -H "$JSON" \
 - **Whom it finds.** The contact who has the address, or who had it before another one. Without any, the messages sent to the address. A `userIds` in the answer is how your *other* databases know the person: preview and erase that ID too.
 - **What goes.** The contact with its consent records and custom events; the content, values, attachments and diagnostics of their messages, and their address on them; the suppressions with their notes; webhook deliveries, imported files and provider
   events that name them; and the tests that showed their values to somebody else. The address is also taken out of notes, segments, the names, rules and goals of issues and campaigns, `replyTo`, the examples of template values, and labels, whose figures stay under
-  a name such as `customer [erased-4f2a81c0]`. Messages that had not left are skipped. A call to the provider nobody answered is not repeated.
+  a name such as `customer [erased-4f2a81c0]`. The key of a campaign and the web address of an issue that were made of a name with the address become `offer-for-erased`, in `utm_campaign` too: the former address of that page answers 404, wherever it was shared. Messages that had not left are skipped. A call to the provider nobody answered is not repeated.
 - **Segments never grow**, nor the audience of a campaign. A rule that named the address holds for whom it held without them: `equals` for nobody, `not_equals` for everybody. A `not_contains` whose text another contact's address holds too becomes nobody, for you to write again.
 - **What stays.** The figures, and a place in the audience of each campaign, which names nobody. And what the person left or was suppressed for, as a code made with the secret of the email database, which names nobody and only recognises the same address: an import or a key cannot subscribe them again.
 - **What it does not reach.** What was written about others, or for everybody, and names them: messages to other people and what a server answered about those, attributes, tags, consent notes and custom events of other contacts, templates, senders and
@@ -1720,7 +1724,7 @@ curl -s -X POST "$API/sendings/cmp_…/confirm" -H "$JSON" -b "$SESSION" -d '{"h
 ```
 
 One that was half sent goes on without writing to anybody twice: whoever the backup knows to have received it is not written to again, and a message that a provider may have taken as the backup was made stays `unknown`. When *some* of it left after the backup, nobody can tell to whom: say that it had left, and send a
-[follow-up](#campaigns) to those whose message is `unknown`, if receiving it twice is no harm. One that was paused goes on too, at once: leave it unanswered to keep it waiting. The first answer stands: once somebody has given one, the other is refused, also when the server stopped halfway, and the same answer again finishes it. Stopping it answers nothing, so a follow-up of it then asks a signed-in person for `mayReceiveTwice`. **One that was still a draft may have been sent since**, and nothing says so.
+[follow-up](#campaigns) to those whose message is `unknown`, if receiving it twice is no harm. One that was paused goes on too, at once, and does not go back to its pause: its page says that it was, by whom, until when and what the guard had found (`held.details.paused`). Leave it unanswered to keep it waiting. The first answer stands: once somebody has given one, the other is refused, also when the server stopped halfway, and the same answer again finishes it. Stopping it answers nothing, so a follow-up of it then asks a signed-in person for `mayReceiveTwice`. **One that was still a draft may have been sent since**, and nothing says so.
 
 ## How the queue behaves
 

@@ -9260,4 +9260,18 @@ On the development machine at a load of 5, 100,000 recipients beside 204,000 con
 **Upgraded in Docker** from 87c2e79 and from ddfb3af, back, and forward again: every row equal, 1.3 to 4.7 s without service, 3,000 receipts under way each time and none sent twice. The upgrade is not taken for a restore.
 
 **A restored campaign that a person had paused goes on at once when somebody confirms that it had not left.** It does not go back to its pause, while one whose next wave was on hold goes back to that hold (39.15). Whoever answers confirms the number of people at that moment, so nothing leaves
-unseen. To keep it waiting, leave it held: it stays so for as long as nobody answers.
+unseen. To keep it waiting, leave it held: it stays so for as long as nobody answers. Its page says that it was paused (39.21).
+
+### 39.21 What the final review changed
+
+**A hold says that it took the place of a pause, and does not give it back.** `held_details.paused` keeps by whom, until when, and what the guard found, for one held because key sending was turned off or brought back by a backup. The page, the dialog, the API and MCP say that it leaves at once. *Rejected*: going back to the pause once
+confirmed. Whoever confirms has given the number of people and pressed "Let it go on"; nothing would leave, and they would have to find out why. Of one held before this was kept nothing is said, since nothing is known.
+
+**One whose next wave is on hold is drawn and staged all the same**, or nobody could ever release a wave of it. If its audience has grown or a check fails then, it is held for that instead, and goes back to the hold of its wave once confirmed. Any other hold stops both.
+
+**A link domain shows the newsletters of the email databases that have it.** Asked in `newsletterAt`, of every host the request names that the operator lists, the forwarded one and the one that arrived: two that disagree show nothing. A host nobody listed is the deployment's own address, so a forged one gains nothing. A listed host that no email database has any more shows all of them, or changing the link domain
+would close the addresses that readers hold.
+
+**An erasure writes the key and the web address again where they were made of a name with the address**, `offer-for-erased`, in the links that were frozen and the webhooks too. An address already shared answers 404: a redirect would have to keep the old one, which names the person. A batch in doubt that holds such a link is not repeated, as `requestHash` finds it is not the same.
+
+**Whoever is recorded as having left is not asked to confirm any more**: a question that has not left is canceled in `subscriptionChanged`, whoever records it. Taking somebody off a list (EM-031) is a correction and leaves it.
