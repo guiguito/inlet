@@ -8319,3 +8319,19 @@ On the development machine at a load of 5, 100,000 recipients beside 204,000 con
 - **`delete_newsletter` without `confirm` answers what would go**, as a bulk action does with its count.
 - **No new name for what 8.3 does not name.** The link to the analytics database is in `get_email_database`, archiving in `save_email_campaign`, the correction of a page in `publish_newsletter_issue_on_web`, a test in `send_email_test`.
 - **What a person alone may do has no parameter**: whether a restored sending had left, a service campaign, an exemption from the cap. The tools that read say what it waits for.
+
+### 38.17 Campaigns on screen
+
+- **One dialog makes everything leave** (`send-dialog.tsx`): send, schedule, update, release, confirm, resume, choose a version, send the failed ones again. The server counts as it opens, and the count is never read again by itself: a number that moved under the pointer would be confirmed unread. Another number at the press sends nothing, says both, takes the keyboard away from the button and lets it rest for a second.
+- **An act without a pre-flight is asked for without a number**, which the API refuses with the right one: a release of a chosen size, failures sent again. *Rejected*: computing the number in the browser, which does not know who was deleted since.
+- **A lost answer is looked up.** No answer, or one that Inlet did not write: the page reads the campaign, and says that it was done or that it was not. When it cannot read it either, it says so and offers to look again, not to send. A second press can never send twice, since each act leaves from one state or names its wave.
+- **`held` is an answer**: the dialog closes, and the page says what it waits for.
+- **What is typed and cannot be kept yet stops every act.** A rule half written, a segment not chosen, a goal without its event stay out of the draft, since the draft without them would be for everybody or judged by nothing. The rest is saved, Send names what is missing, and leaving asks. *Rejected*: refusing the whole save, as the expected values of a template do, which would leave an hour of writing unsaved for a goal that was begun.
+- **A copy of what two people wrote goes through `/duplicate`**, then a save: a follow-up created anew would forget whom it follows, and be for the whole list.
+- **A campaign that begins to leave while somebody types keeps their page**, with a way to keep what they wrote as a copy.
+- **"Go on in a copy without them" stops the campaign first**, then follows it up with `excludeCause`. *Rejected*: a duplicate that leaves them out, beside a paused original: whoever resumed that one would write twice to the others.
+- **`guardCause` was added to what a sending answers**: what `excludeCause` leaves out, so that a person reads it before.
+- **Choosing a version is not called a send.** The others receive it when the plan says, four hours after the test unless it says otherwise, and the dialog says when.
+- **How long it takes** is the number over the least of 400 a second and the rate of the connection less a tenth, then whole days once the quota less a tenth is used up. It leaves out the warm-up, about which pre-flight warns, and the transactional mail of the day.
+- **Half the figures of a test are hidden when nobody is tracked one by one**: "0 of 0 clicked" reads as a version that nobody clicked.
+- **No chart.** The waves are one line as wide as the audience, with a table under it that has every number.

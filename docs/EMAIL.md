@@ -987,6 +987,8 @@ The page, the embed and the form answer 404 while `pages.subscribe` is off, and 
 
 ## Campaigns
 
+On screen: Messages, Campaigns. `?tab=messages&panel=campaigns&open=cmp_…` opens one, written until it leaves and then with its waves, its figures and what its state allows.
+
 A campaign is one message to many people: the subscribers of a list, or, on the `service` stream, the people who use your product. You write it, count
 who it is for, and send it at once or at a time.
 
@@ -1060,7 +1062,7 @@ curl -s -X POST "$API/sendings/cmp_…/release" -H "$AUTH" -H "$JSON" -d '{"perc
 It watches each campaign, and pauses it when at least 10 messages and more than 2% of those accepted bounced for good, or at least 5 and more than 0.1% of those delivered were reported as spam. The limits are those of the email database, or the campaign's own `guard`, which may only be
 stricter. `paused.figures` says which was passed, by how much, and names up to three domains and three imports whose own share passes the limit.
 
-Then **resume** it, and the guard judges only what is accepted from then on (a next wave you had put on hold stays on hold); **stop** it; or stop it and write to those it had not reached, without those sources: `/follow-up` with `{"what": "not_released", "excludeCause": true}`. `audience.exclude` takes `imports` and `domains` in any campaign.
+Then **resume** it, and the guard judges only what is accepted from then on (a next wave you had put on hold stays on hold); **stop** it; or stop it and write to those it had not reached, without those sources: `/follow-up` with `{"what": "not_released", "excludeCause": true}`. `guardCause` of the campaign says beforehand which. `audience.exclude` takes `imports` and `domains` in any campaign.
 
 ### Not too often, and not at night
 

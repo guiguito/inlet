@@ -197,6 +197,24 @@ test('somebody else edits the segment while the dialog is open: the new number i
   expect((await s.read(id)).audience.size).toBe(8);
 });
 
+test('somebody else saves while the dialog is open: nothing is sent, and what they wrote is on the page', async ({ page, request }) => {
+  const s = await seed(request, 'Stale');
+  await s.people(named('p', 3));
+  const made = await s.write();
+  await signIn(page);
+  await page.goto(s.at(`&open=${made.id}`));
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  const send = dialog(page).getByRole('button', { name: 'Send to 3 people' });
+  await expect(send).toBeEnabled();
+  await s.api(`/campaigns/${made.id}`, { revision: made.revision, name: 'Theirs' }, 'PATCH');
+  await send.click();
+  await expect(dialog(page).getByRole('alert')).toContainText('Somebody changed this campaign since you opened this. It was not sent.');
+  await expect(send).toHaveCount(0);
+  await dialog(page).getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.getByRole('heading', { name: 'Theirs', level: 2 })).toBeVisible();
+  expect((await s.read(made.id)).state).toBe('draft');
+});
+
 test('a double press sends once, an answer that is lost is looked up, and a failure is not taken for a send', async ({ page, request }) => {
   test.setTimeout(90_000);
   const s = await seed(request, 'Once');
@@ -450,6 +468,17 @@ test('a sending that a backup brought back asks whether it had left, and the fir
   await why.getByRole('button', { name: 'Finish that' }).click();
   await dialog(page).getByRole('button', { name: 'It had left' }).click();
   await expect(page.getByTestId('sending-state')).toContainText('Stopped');
+
+  // What was over when the backup was taken may have been followed up since: a person accepts it before.
+  await sql(`update email_databases set hold_since = now() + interval '1 second' where id = $1`, [s.databaseId]);
+  await page.goto(s.at(`&open=${not}`));
+  await page.getByRole('button', { name: 'Follow it up' }).click();
+  await dialog(page).getByRole('button', { name: 'Make the draft' }).click();
+  await expect(dialog(page).getByRole('alert')).toContainText('restored from');
+  await expect(dialog(page).getByRole('button', { name: 'Make the draft' })).toBeDisabled();
+  await dialog(page).getByRole('checkbox', { name: /may receive it twice/ }).click();
+  await dialog(page).getByRole('button', { name: 'Make the draft' }).click();
+  await expect(page.getByRole('heading', { name: 'Not left (follow-up)', level: 2 })).toBeVisible();
 });
 
 test('what a role may not do is not offered, or says who can', async ({ page, request, browser }) => {
@@ -511,6 +540,8 @@ test('two people write one campaign, and an unfinished rule never means everybod
   await page.getByRole('tab', { name: 'Overview' }).click();
   await expect(dialog(page)).toContainText('Finish the rules');
   await dialog(page).getByRole('button', { name: 'Stay here' }).click();
+  // The dialog gives the keyboard back as it closes: what is typed in those milliseconds goes there.
+  await expect(page.getByRole('tab', { name: 'Campaigns' })).toBeFocused();
   await page.getByLabel('Field').selectOption({ label: 'Address' });
   await page.getByLabel('Condition').selectOption({ label: 'is' });
   await page.getByLabel('Value').fill('p2@example.com');

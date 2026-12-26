@@ -386,9 +386,9 @@ When its time comes: held if pre-flight fails or the audience grew (`audienceGre
 
 **Interfaces, produces:** `SendDialog({sending, act: 'send' | 'schedule' | 'update' | 'release' | 'confirm' | 'follow-up'})`: pre-flight, the exact count with who is left out and why, languages, connection and remaining quota, how long it will take (number over the least of 400 a second, the connection's rate less a tenth, and the quota), the first tenth, and a button that names the act: "Send to 4,812 people". `SendingState`, `WaveTable`, `useSending(id)` (refreshed while something moves). Reused as they are: `ContentEditor`, `useDraft`, `Preview`, `ChecksCard`, `SendTestDialog`, `segment-editor`. Addresses: `?tab=messages&panel=campaigns&open=cmp_…`. The time is shown in its zone and in the reader's, and a skipped or repeated one is named.
 
-- [ ] **Red:** browser: "writes a campaign for a list and a segment, tests two subjects, sets a goal, releases 5%, and the next wave leaves by itself"; "a bounce past the limit pauses it, the page says why, and a copy leaves out the import"; "somebody else edits the segment while the dialog is open: the new number is asked for"; "every state offers its acts and no other"; by keyboard, at 390 pixels, in both themes, with a picture of each screen.
-- [ ] **Green**, **Whole**, **Record**
-- [ ] **Commit** `Campaigns on screen: written, sent and watched from one page`
+- [x] **Red:** browser: "writes a campaign for a list and a segment, tests two subjects, sets a goal, releases 5%, and the next wave leaves by itself"; "a bounce past the limit pauses it, the page says why, and a copy leaves out the import"; "somebody else edits the segment while the dialog is open: the new number is asked for"; "every state offers its acts and no other"; by keyboard, at 390 pixels, in both themes, with a picture of each screen.
+- [x] **Green**, **Whole**, **Record**
+- [x] **Commit** `Campaigns on screen: written, sent and watched from one page`
 
 ### Task 18: Interface: newsletters, issues and the calendar
 
@@ -664,3 +664,19 @@ Each task appends what the next ones build on.
 - **Task 17**: `key_sending_disabled` leads to `?tab=messages`, not to the campaign itself (`SENDINGS_PAGE`). Once the page opens at `panel=campaigns&open=…`, as Slack's links do, `assertMaySend` can give that address.
 - **Task 20**: 231 tools in MCP.md, README.md and USING-INLET.md.
 - **Tests**: `connectEmail` in `apps/mcp/test/email-harness.ts`; `agentSends` in `email-acceptance.test.ts` goes from a draft to a follow-up by tools alone.
+
+### From task 17
+
+- **`SendDialog({sending, act, onClose, winner?, hadLeft?, zone?})`** (`web/send-dialog.tsx`) is for an issue as it is: every act goes through `/sendings/{id}/…`. **Task 18** gives `zone`, the timezone of the newsletter, which fixes the field. It reads one again with `sendingsApi.campaign` when an answer is lost (`lookUp`), and so does `useSending`: both need `/issues/{id}` for `iss_…`. Its words say "campaign" in one place, the stale revision. `act: 'follow-up'` makes the draft and opens it with `open=`; an issue also needs `panel`.
+- **`sending-parts.tsx`** has `useSending`, `useSendingWritten` (after an act: its answer shown at once, the rest read again), `useMaySend`, `SendingState`, `STATES`, `WaveTable`, `WaveTrack`, `GuardFigures`, `GuardReason`, `Countdown`, `BothTimes`, `clockChange`, `Difference`, `LeftOut`, `usePreviewOf`, `KeptInput` and `NumberInput` (a field that holds a half-typed value and never gives it). `SendingLink` leads to campaigns alone.
+- **`Why`, `CampaignActs`** (`web/campaign-acts.tsx`) are what each state says and offers, those of a restored one included. Task 18 can use both: `CampaignActs` calls `/duplicate`, `/archive` and `DELETE` of campaigns, and an issue has routes of its own for them.
+- **`ControlRoom`** in `web/campaign.tsx` is not exported: everything in it but `CampaignReport` (`/reports/campaign`) is of any sending.
+- **`PlanField`, `TestField`, `GoalField`, `HoldoutField`, `ScheduleField`, `AudienceCountCard`** take values and answer values, and know nothing of a campaign. `useAudience` asks `/campaigns/{id}/audience`, which issues do not have: count them with pre-flight.
+- **`useUnfinished(report, field, why)`**: what is typed and cannot be saved yet. The editor stops its acts and asks before leaving while there is any. Use it for whatever would widen an audience if it were left out.
+- **An editor goes on with `useDraft`**, and gives it the row of `useSending` as `first`; a save puts its answer in the cache under `sendingKey`.
+- **The panels**: `studio.tsx` opens `cmp_…` and `new-campaign`; `iss_…`, `nwl_…` and `panel=newsletters` are Task 18's, with a line in `pages/email-database.tsx` and in `messages.tsx`. `key_sending_disabled` and Slack lead there already. The media page and the Overview link to a campaign, and not to an issue.
+- **`SendTestDialog` takes `via`**, for a test through `/sendings/{id}/test`, which knows its sender and its version.
+- **`SegmentRules`** (`segment-editor.tsx`) are the rules alone, of a segment or of one sending. **Task 19** adds the event field there once for both.
+- **Task 19**: `useLimits` in `campaign-editor.tsx` reads `frequencyCap`; `Limits` in `lib/email-delivery.ts` has no `quietHours` nor `proposed` yet. The goal field warns when the link to the analytics database is gone.
+- **Tests**: `e2e/ui/email-campaigns.spec.ts` has `seed`, with `people` through a file, `write`, `sendNow`, `state` and `handed`. A plan `by_hand` holds its first wave too: give the first step `release: 'by_itself'`.
+

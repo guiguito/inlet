@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { AT_ONCE, firstTenth, planOf, releaseOfWave, type HeldReason } from '@inlet/shared/email';
 import { ApiError } from '@/lib/api';
@@ -13,11 +13,11 @@ import { RadioGroup } from '@/components/ui/radio-group';
 import { Languages, tellsLanguages } from './audience-field';
 import { CheckList } from './content-editor';
 import { ActProblem, DeliveryLink, focusTitle, useConnections, type STREAM_WORDS } from './delivery-parts';
-import { Choice, Failed, Field, peopleKey, useAct, usePeople, usePlace } from './parts';
+import { Choice, Failed, Field, useAct, usePeople, usePlace } from './parts';
 import { planSentence } from './plan-field';
 import { useSettled } from './preview';
 import { localOf, readWhen, ScheduleField, tomorrow, whenOf, type When } from './schedule-field';
-import { LeftOut, NumberInput, people, spanText, useImportNames, useSendingWritten } from './sending-parts';
+import { LeftOut, NumberInput, people, sendingKey, spanText, useImportNames, useSendingWritten } from './sending-parts';
 
 /**
  * Whatever makes an issue or a campaign leave (EM-150, EM-151, EM-440, hub 8.1). The button names the act and the number, which the server counts as the
@@ -52,6 +52,7 @@ type Words = { title: string; explains: string; button: (count: string) => strin
 function Confirming({ sending: opened, act, onClose, winner = 'a', hadLeft, zone }: Props & { act: Exclude<SendAct, 'follow-up'> }) {
   const { database } = usePeople();
   const written = useSendingWritten();
+  const queryClient = useQueryClient();
   // As it was read when the dialog opened, and as this dialog changes it: what moves behind it must not change what is confirmed.
   const [sending, setSending] = useState(opened);
   const { id, state, draft, revision } = sending;
@@ -87,7 +88,8 @@ function Confirming({ sending: opened, act, onClose, winner = 'a', hadLeft, zone
   const settled = asked === JSON.stringify([act, leaves ?? null, sized, twice]);
   const counts = act !== 'choose' || !over;
   const counted = useQuery({
-    queryKey: peopleKey(database.id, 'confirm', id, revision, asked),
+    // Not with the rest of the page: what refreshes that must not move the number under the pointer.
+    queryKey: ['email-confirm', database.id, id, revision, asked],
     queryFn: async (): Promise<{ count: number | null; preflight: Preflight | null }> => {
       if (act === 'release') return { count: await refused(() => sendingsApi.release(database.id, id, { ...sized, wave: next?.number ?? 1, ...promotes })), preflight: null };
       if (act === 'retry') return { count: await refused(() => sendingsApi.retry(database.id, id, { mayReceiveTwice: twice, ...promotes })), preflight: null };
@@ -185,6 +187,8 @@ function Confirming({ sending: opened, act, onClose, winner = 'a', hadLeft, zone
         await counted.refetch();
         window.setTimeout(() => setResting(false), 1_000);
       } else if (error instanceof NotDone && act === 'retry') await counted.refetch();
+      // What somebody else saved or did is on the page behind.
+      else if (error instanceof ApiError) void queryClient.invalidateQueries({ queryKey: sendingKey(database.id, id) });
     },
   });
   // Away from the button, so that a second press of a key does not confirm what nobody read.
