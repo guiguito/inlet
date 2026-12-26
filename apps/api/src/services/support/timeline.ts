@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, inArray, isNull, lte, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNull, lte, sql, type SQL } from 'drizzle-orm';
 import type { PgUpdateSetSource } from 'drizzle-orm/pg-core';
 import { newId } from '@inlet/shared';
 import { nextState, type SupportCause } from '@inlet/shared/support-core';
@@ -6,6 +6,7 @@ import type { Db } from '../../db/index.js';
 import {
   supportAttachments,
   supportConversations,
+  supportCrashLinks,
   supportDatabases,
   supportEntries,
   supportEntryColumns,
@@ -20,6 +21,7 @@ import {
 import type { AppContext } from '../../context.js';
 import { ApiError, apiError } from '../../lib/errors.js';
 import { departureNow, type Departure } from './members.js';
+import { reached, situationOf, unsnoozed } from './undo.js';
 
 /**
  * The timeline of a conversation, and the only writer of `support_entries` (SU-016, section 9.3).
@@ -49,7 +51,8 @@ export type Actor = { kind: 'person'; participantId: string } | { kind: 'user'; 
 /** SU-016. Every piece adds the kinds of what it records. */
 export type ConversationActivityKind =
   | 'state_changed' | 'assigned' | 'priority_changed' | 'subject_changed' | 'tag_added' | 'tag_removed'
-  | 'snoozed' | 'snooze_ended' | 'filtered' | 'restored' | 'merged';
+  | 'snoozed' | 'snooze_ended' | 'filtered' | 'restored' | 'merged'
+  | 'crash_linked' | 'crash_unlinked' | 'group_regressed';
 
 type ConversationInsert = typeof supportConversations.$inferInsert;
 type ParticipantInsert = typeof supportParticipants.$inferInsert;
@@ -58,7 +61,7 @@ export type NewConversation = Pick<ConversationInsert, 'source' | 'subject'> &
   Partial<Pick<ConversationInsert, 'state' | 'assigneeId' | 'priority' | 'language' | 'sourceLabel' | 'filteredReason' | 'continues' | 'appVersion' | 'attributes'>> & {
     /** Section 9.2: the first context, and the latest until another comes. */
     context?: Record<string, unknown> | null;
-    requester: Partial<Pick<ParticipantInsert, 'deviceId' | 'userId' | 'userIdVerified' | 'email' | 'emailCertainty' | 'name' | 'installationId' | 'sessionId'>>;
+    requester: Partial<Pick<ParticipantInsert, 'deviceId' | 'userId' | 'userIdVerified' | 'email' | 'emailCertainty' | 'name' | 'installationId' | 'sessionId' | 'sessionIds'>>;
     /** `limits.supportConversationsMax`. */
     limit: number;
   };
@@ -183,7 +186,7 @@ export const inDatabase = <T>(ctx: AppContext, databaseId: string, work: (tx: Db
 export const lockWholeConversations = (tx: Db, databaseId: string) => tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`inlet.support.merge ${databaseId}`}, 0))`);
 
 /** The conversation at the end of the merges `conversationId` went through: itself, when it was not merged. */
-export const endOf = (databaseId: string, conversationId: string) => sql`(
+export const endOf = (databaseId: string, conversationId: string | SQL) => sql`(
   with recursive chain as (
     select id, merged_into from support_conversations where id = ${conversationId} and support_database_id = ${databaseId}
     union
@@ -371,10 +374,38 @@ export async function appendActivity(tx: Db, conversation: SupportConversationRo
   await write(tx, conversation, { kind: 'activity', ...authorOf(actor), activityKind: kind, details });
 }
 
+/** What the replies on their way would restore (SU-082), the latest first. Not those of a conversation merged into this one, nor the one being written, which has none yet. */
+async function leavingIn(tx: Db, conversationId: string): Promise<{ id: string; undo: ReplyUndo }[]> {
+  const e = supportEntries;
+  const rows = await tx.select({ id: e.id, undo: e.undo }).from(e).where(and(eq(e.conversationId, conversationId), eq(e.kind, 'reply'), isNull(e.releasedAt))).orderBy(desc(e.position));
+  return rows.flatMap(({ id, undo }) => (undo?.conversationId === conversationId ? [{ id, undo }] : []));
+}
+
+/** The snooze is over for the replies on their way too: to take one back restores none. */
+export async function forgetSnooze(tx: Db, conversationId: string): Promise<void> {
+  for (const { id, undo } of await leavingIn(tx, conversationId)) {
+    const without = unsnoozed(undo);
+    if (without) await keepUndo(tx, id, without);
+  }
+}
+
+/**
+ * SU-015: whoever or whatever ends the wait, or replaces it, it was over if the group is resolved by then, and a regression is to
+ * be told. While the group is open, nobody waits for its return any more. `resolved` is of a caller who has just read it so.
+ */
+export async function endWait(tx: Db, { id, snoozedGroup }: Pick<SupportConversationRow, 'id' | 'snoozedGroup'>, resolved = false): Promise<void> {
+  if (!snoozedGroup) return;
+  const l = supportCrashLinks;
+  const isResolved = resolved ? undefined : sql`exists (select 1 from crash_groups g where g.id = ${snoozedGroup} and g.state = 'resolved')`;
+  await tx.update(l).set({ wokenAt: new Date() }).where(and(eq(l.conversationId, id), eq(l.crashGroupId, snoozedGroup), isResolved));
+}
+
 /** SU-015: ends the snooze there is, with its activity. `details` says why, when it is not the actor's doing. */
 export async function endSnooze(tx: Db, conversation: SupportConversationRow, actor: Actor, details?: Record<string, unknown>): Promise<void> {
-  if (!conversation.snoozedUntil && !conversation.snoozedUntilReply) return;
-  await updateConversation(tx, conversation, { snoozedUntil: null, snoozedUntilReply: false });
+  if (!conversation.snoozedUntil && !conversation.snoozedUntilReply && !conversation.snoozedGroup) return;
+  await endWait(tx, conversation, details?.reason === 'group_resolved');
+  await updateConversation(tx, conversation, { snoozedUntil: null, snoozedUntilReply: false, snoozedGroup: null });
+  await forgetSnooze(tx, conversation.id);
   await appendActivity(tx, conversation, actor, 'snooze_ended', details);
 }
 
@@ -390,13 +421,18 @@ async function unassignDeparted(tx: Db, conversation: SupportConversationRow): P
 export const appendDeparture = (tx: Db, conversation: SupportConversationRow, from: string, reason: Departure) => appendActivity(tx, conversation, { kind: 'inlet' }, 'assigned', { from, to: null, reason });
 
 /**
- * SU-012, by `nextState`. A cause that leaves the state writes nothing. Solving ends the wait (SU-124)
+ * SU-012, by `nextState`. A cause that leaves the state writes nothing but what a reply on its way would restore: had that reply
+ * alone made it open, whatever else opens it now does so for good (`reached`). Solving ends the wait (SU-124)
  * and the snooze (SU-015); leaving `solved` is a reopening, whatever for, and what a member who left had solved is nobody's then.
  */
 export async function applyCause(tx: Db, conversation: SupportConversationRow, cause: SupportCause, actor: Actor): Promise<SupportConversationRow> {
   const from = conversation.state;
   const to = nextState(from, cause);
-  if (to === from) return conversation;
+  if (to === from) {
+    const one = to === 'open' && cause !== 'reply_and_open' ? reached(situationOf(conversation), cause, await leavingIn(tx, conversation.id)) : null;
+    if (one) await keepUndo(tx, one.id, one.undo);
+    return conversation;
+  }
   const now = new Date();
   await updateConversation(tx, conversation, {
     state: to,

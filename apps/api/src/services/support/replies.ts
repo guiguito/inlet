@@ -12,6 +12,7 @@ import { invalidField } from '../email/databases.js';
 import { forgetReply, once, takenBack, type Opened } from './idempotency.js';
 import { assertKeyMayReply, countKeyReply, keysMayReply, refuseKey, uncountKeyReply } from './key-replies.js';
 import { replyName } from './library.js';
+import { startWait } from './links.js';
 import { personSees } from './live.js';
 import { departureNow, mayBeAssigned } from './members.js';
 import { announceProposal } from './notices.js';
@@ -304,6 +305,8 @@ async function handOver(tx: Db, conversation: SupportConversationRow, reply: Sen
   const since = { answered: others.length > 0, inherited: next !== undefined && inherits(next.undo, undo), wrote };
 
   const now = without(situationOf(conversation), undo, since);
+  // SU-015: the wait begins again, unless the link was removed meanwhile.
+  if (now.snoozedGroup && now.snoozedGroup !== conversation.snoozedGroup && !(await startWait(tx, conversation.id, now.snoozedGroup))) now.snoozedGroup = null;
   const reason = now.state !== 'solved' && now.assigneeId !== null ? await departureNow(tx, conversation.supportDatabaseId, now.assigneeId) : null;
   const departed = reason && now.assigneeId;
   const nobodys = (of: ReplySituation): ReplySituation => (departed && of.state !== 'solved' && of.assigneeId === departed ? { ...of, assigneeId: null } : of);
@@ -495,9 +498,10 @@ export async function writeNote(ctx: AppContext, { database }: SupportDatabaseAc
 }
 
 /** The conversation of this database that an ID leads to (SU-017), without locking it. */
-export async function findConversation(db: Db, databaseId: string, conversationId: string): Promise<string> {
+export async function findConversation(db: Db, databaseId: string, idOrNumber: string): Promise<string> {
   const c = supportConversations;
-  const [row] = await db.select({ id: c.id }).from(c).where(eq(c.id, endOf(databaseId, conversationId)));
+  const which = /^\d{1,9}$/.test(idOrNumber) ? sql`(select n.id from support_conversations n where n.support_database_id = ${databaseId} and n.number = ${Number(idOrNumber)})` : idOrNumber;
+  const [row] = await db.select({ id: c.id }).from(c).where(eq(c.id, endOf(databaseId, which)));
   if (!row) throw apiError('conversation_not_found', 'That conversation does not exist.');
   return row.id;
 }

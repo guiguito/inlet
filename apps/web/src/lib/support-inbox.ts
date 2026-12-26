@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import type { SupportState, SupportView, TagColor } from '@inlet/shared/support-core';
-import { ApiError, query, request as fetchApi } from '@/lib/api';
+import { ApiError, query, request as fetchApi, type CrashDatabase, type CrashGroup, type CrashGroupState } from '@/lib/api';
+import type { MessageState } from '@/lib/email-messages';
 
 /** The inbox of a support database (Customer Support 7.2): what the API answers, and what a member does there. */
 
@@ -20,6 +21,8 @@ export type SupportConversationRow = {
   appVersion: string | null;
   snoozedUntil: string | null;
   snoozedUntilReply: boolean;
+  /** SU-015: the crash group it waits for. Its words are among the conversation's links, for who can read it. */
+  snoozedGroup: string | null;
   /** SU-124: since when the person waits for an answer. */
   awaitingSince: string | null;
   filteredReason: string | null;
@@ -73,12 +76,12 @@ export type SupportConversation = Omit<SupportConversationRow, 'proposal'> & {
 export type SupportConversationPage = { conversations: SupportConversationRow[]; nextCursor: string | null };
 export type SupportConversationList = SupportConversationPage & { counts: Record<SupportView, number> };
 /** SU-110. The channel is left out: there is one. */
-export type SupportFilter = { tag?: string; assigneeId?: string; priority?: string; state?: string; language?: string; appVersion?: string; from?: string; to?: string };
+export type SupportFilter = { tag?: string; assigneeId?: string; priority?: string; state?: string; language?: string; appVersion?: string; from?: string; to?: string; /** CR-122: linked to this crash group, and with `waits` those that wait for it alone. */ crashGroupId?: string; waits?: 'true' };
 export type SupportBulkChange = {
   state?: 'open' | 'waiting' | 'solved';
   assigneeId?: string | null;
   tags?: { add?: string[]; remove?: string[] };
-  snooze?: { until: string } | { untilReply: true } | null;
+  snooze?: { until: string } | { untilReply: true } | { crashGroupId: string } | null;
 };
 export type SupportChange = SupportBulkChange & { priority?: 'normal' | 'urgent'; subject?: string };
 export type SupportThen = 'wait' | 'solve';
@@ -86,6 +89,36 @@ type Sent = { then: SupportThen; lastSeen: number; assign: boolean };
 export type SupportReplyBody = Sent & { markdown: string; attachmentIds: string[] };
 /** `createdAt` is of the proposal that was read. Without a text, it goes as it is. */
 export type SupportProposalBody = Sent & { markdown?: string; createdAt: string };
+
+// --- What else Inlet knows of the person (SU-072, SU-100 to SU-103) --------------------------------
+
+/** SU-072. Who cannot read the crash database learns that there is a link, and of what no word. */
+export type CrashLink = { groupId: string; linkedAt: string } & (
+  | { readable: true; crashDatabaseId: string; crashDatabaseName: string; title: string; state: CrashGroupState; resolvedIn: string | null }
+  | { readable: false; deleted: boolean }
+);
+export type FoundBy = { kind: 'user' | 'installation' | 'session' | 'address' | 'device'; proof: 'verified' | 'vouched' | 'claimed' };
+type Part<Item> = { /** What the head of the part warns of (SU-103). */ claimed: FoundBy['kind'][]; items: Item[] };
+type DatabasesPart<Database> = Omit<Part<never>, 'items'> & { databases: (Database & { id: string; name: string })[] };
+export type ContextParts = {
+  conversations: Part<{ id: string; number: number; subject: string; state: SupportState; lastEntryAt: string; foundBy: FoundBy[] }>;
+  crashes: Part<{ crashDatabaseId: string; crashDatabaseName: string; groupId: string; title: string; state: CrashGroupState; resolvedIn: string | null; reports: number; lastReceivedAt: string; by: FoundBy[]; linked: boolean }>;
+  submissions: Part<{ feedbackDatabaseId: string; feedbackDatabaseName: string; submissionId: string; receivedAt: string; firstTextAnswer: string | null; by: FoundBy[] }>;
+  usage: DatabasesPart<{
+    /** `partial`: all but the older events. `unavailable`: no answer, which is not nobody: that is `ok` without a profile. */
+    answer: 'ok' | 'partial' | 'unavailable';
+    profile: { installationId: string; userId: string | null; installations: number; platform: string | null; platformVersion: string | null; appVersion: string | null; country: string | null; firstSeen: string | null; lastSeen: string | null } | null;
+    /** `screen`: of `screen_viewed`, as the application named it. */
+    events: { name: string; at: string; screen: string | null }[];
+    by: FoundBy[];
+  }>;
+  email: DatabasesPart<{ contact: { id: string; address: string } | null; messages: { id: string; subject: string | null; state: MessageState; at: string }[]; suppressed: boolean; by: FoundBy[] }>;
+  config: DatabasesPart<{ version: number; parameters: { key: string; value: unknown; defaultValue: unknown; condition: string | null }[] }> & { country: string | null; computedAt: string };
+};
+export type PartName = keyof ContextParts;
+/** Past this a request is given up: the browser has six connections to a server, and the inbox needs some of them. */
+const PART_MS = 10_000;
+const within = (signal: AbortSignal) => AbortSignal.any([signal, AbortSignal.timeout(PART_MS)]);
 
 // --- Whose page this is ----------------------------------------------------------------------------
 
@@ -149,6 +182,25 @@ export const inboxApi = {
   },
   change: (databaseId: string, id: string, body: SupportChange) => request<void>(at(databaseId, id), { method: 'PATCH', body }),
   changeMany: (databaseId: string, ids: string[], change: SupportBulkChange & { spam?: true }) => request<{ changed: number; refused: { id: string; code: string }[] }>(`${base(databaseId)}/conversations/bulk`, { method: 'POST', body: { ids, change } }),
+  links: (databaseId: string, id: string, signal?: AbortSignal) => request<{ links: CrashLink[] }>(`${at(databaseId, id)}/links`, signal ? { signal: within(signal) } : {}),
+  link: (databaseId: string, id: string, body: { crashDatabaseId: string; groupId: string }) => request<{ links: CrashLink[] }>(`${at(databaseId, id)}/links`, { method: 'POST', body }),
+  unlink: (databaseId: string, id: string, groupId: string) => request<void>(`${at(databaseId, id)}/links/${encodeURIComponent(groupId)}`, { method: 'DELETE' }),
+  context: <Name extends PartName>(databaseId: string, id: string, part: Name, country: string | undefined, signal: AbortSignal) =>
+    request<ContextParts[Name]>(`${at(databaseId, id)}/context/${part}?${query({ country })}`, { signal: within(signal) }),
+  /**
+   * The crash databases of a project, and the groups of one, for whoever links. Their routes do not read `Inlet-As`: what
+   * they answered is given only once a route that does has said, afterwards, that this member is still the one signed in.
+   */
+  crashDatabases: async (databaseId: string, id: string, projectId: string, signal: AbortSignal) => {
+    const databases = await fetchApi<CrashDatabase[]>(`/v1/projects/${projectId}/crash-databases`, { signal });
+    await inboxApi.links(databaseId, id, signal);
+    return databases;
+  },
+  crashGroups: async (databaseId: string, id: string, crashDatabaseId: string, page: { q?: string | undefined; limit: number }, signal: AbortSignal) => {
+    const found = await fetchApi<{ groups: CrashGroup[]; total: number }>(`/v1/crash-databases/${crashDatabaseId}/groups?${query(page)}`, { signal });
+    await inboxApi.links(databaseId, id, signal);
+    return found;
+  },
   merge: (databaseId: string, id: string, into: string) => request<void>(`${at(databaseId, id)}/merge`, { method: 'POST', body: { into } }),
   remove: (databaseId: string, id: string, confirm: string) => request<void>(at(databaseId, id), { method: 'DELETE', body: { confirm } }),
   spam: (databaseId: string, id: string) => request<unknown>(`${at(databaseId, id)}/spam`, { method: 'POST' }),

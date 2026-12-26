@@ -353,6 +353,19 @@ describe('reading the inbox', () => {
       expect(errorCode(await ana.call('POST', '/conversations/cnv_none/read', { position: 1 }))).toBe('conversation_not_found');
     });
 
+    it('is marked by the number of the conversation as by its ID, and one that was merged marks nothing of the other', async () => {
+      const a = await open('Alpha');
+      const b = await open('Bravo', {}, a.proof);
+      await markRead('1', 1);
+      expect((await read(a.id)).readTo).toBe(1);
+      await ok(ana.call('POST', `/conversations/${a.id}/merge`, { into: b.id }), 204);
+      const before = (await read(b.id, ben.call)).readTo;
+      for (const merged of [a.id, '1']) await markRead(merged, 2, ben.call);
+      expect((await read(b.id, ben.call)).readTo).toBe(before);
+      await markRead('2', 2, ben.call);
+      expect((await read(b.id, ben.call)).readTo).toBe(2);
+    });
+
     it('stays so through a merge: what they had seen of both is not new, and what they had not is', async () => {
       const a = await open('Alpha');
       const b = await open('Bravo', {}, a.proof);
@@ -534,6 +547,8 @@ describe('reading the inbox', () => {
                case when i % 50 = 7 then 'spam' end, case when i % 50 = 7 then now() end,
                now() - i * interval '1 minute'
           from generate_series(1, 20000) i`);
+      // Those that have waited the longest, for a crash group: To answer would read them all first if its index held them.
+      await h.ctx.db.execute(sql`update support_conversations set snoozed_group = 'cgr_1' where number between 1800 and 2000 and snoozed_until is null`);
       await h.ctx.db.execute(sql`insert into support_entries (id, support_database_id, conversation_id, position, kind, text) select 'ent_p' || i, ${s.databaseId}, 'cnv_p' || i, 1, 'note', 'x' from generate_series(1, 20000) i`);
       await h.ctx.db.execute(sql`insert into support_mentions (entry_id, user_id) select 'ent_p' || i * 60, ${ana.id} from generate_series(1, 30) i`);
       await h.ctx.db.execute(sql`insert into support_mentions (entry_id, user_id, seen_at) select 'ent_p' || i, ${ben.id}, now() from generate_series(1, 20000) i`);

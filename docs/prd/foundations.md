@@ -1,11 +1,11 @@
 # Inlet — Foundations PRD
 
 ## Document Status
-**Status:** Shipped: the platform every capability builds on, with Feedback Collection, Crash Reports, UX Analytics and Remote Config. The first release of Email is built, with the changes it needed here, FD-034, FD-035 and the amendments that name it, and is not released yet. The first stage of Customer Support is built, with user tokens, FD-036, and is not released yet. In-App Messages and Experiments are specified, not built, with the amendments that name them (section 28).
+**Status:** Shipped: the platform every capability builds on, with Feedback Collection, Crash Reports, UX Analytics and Remote Config. The first release of Email is built, with the changes it needed here, FD-034, FD-035 and the amendments that name it, and is not released yet. The first two stages of Customer Support are built, with user tokens, FD-036, and are not released yet. In-App Messages and Experiments are specified, not built, with the amendments that name them (section 28).
 **Product:** Inlet, the self-hosted place your applications report to
 **Language:** English
 **Notion page:** https://app.notion.com/p/3ddd33dfffca813c87daf018eec9aeb4
-**Last revised:** December 25, 2026
+**Last revised:** December 26, 2026
 **Capability PRDs:** Feedback Collection · Crash Reports · UX Analytics · Remote Config · Email · Customer Support · In-App Messages · Experiments — subpages of this page
 **Repository mirror:** `docs/prd/foundations.md`
 
@@ -568,7 +568,7 @@ Beyond Release 4: notification destinations other than Slack, a digest instead o
 | 10 — Email | Email + Foundations | Email databases, contacts, lists and consent, suppressions, segments, templates, transactional messages, the message queue and log, the Amazon SES, Resend and test connections, domains, tracking, deliverability, outbound webhooks (FD-034), stored credentials (FD-035), MCP. See the Email PRD | Built December 24, 2026, not released yet |
 | 11 — Newsletters and Campaigns | Email | Newsletters with public pages, campaigns in waves, tests, holdouts, custom events and goals. See the Email PRD | Specified |
 | 12 — Flows and Signals | Email + Feedback + Crash + Analytics | Flows, product events as triggers, audiences from crashes and feedback, replies and questions that become submissions. See the Email PRD | Specified |
-| 13 — Support | Support + Foundations + Email + Feedback + Crash + Analytics | Support databases, conversations from the application and by email, the inbox, context, notes, saved replies, figures, ratings, webhooks, MCP; user tokens (FD-036); `inlet-sdk/support` with browser, node, electron and react-native entries. See the Customer Support PRD | Stage A built December 25, 2026, not released yet: the application channel, the inbox, user tokens, MCP, the SDK module |
+| 13 — Support | Support + Foundations + Email + Feedback + Crash + Analytics | Support databases, conversations from the application and by email, the inbox, context, notes, saved replies, figures, ratings, webhooks, MCP; user tokens (FD-036); `inlet-sdk/support` with browser, node, electron and react-native entries. See the Customer Support PRD | Two stages built December 26, 2026, not released yet: the application channel, the inbox, user tokens, MCP, the SDK module; the context panel and links to crash groups |
 | 14 — In-App Messages | In-App + Foundations + Feedback + Crash + Analytics | In-app databases, prompts and a feed, audiences from context, crashes, feedback and usage, triggers, frequency and pacing, question prompts, goals and holdouts, MCP; `inlet-sdk/inapp` with browser, node, electron and react-native entries. See the In-App Messages PRD | Specified |
 | 15 — Experiments | Analytics + Config | Experiments that measure a split: enrolment, metrics, planning, the balance check, verdicts true at every look, guardrails, decisions, MCP. No SDK change. See the Experiments PRD | Specified |
 

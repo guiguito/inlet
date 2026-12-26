@@ -51,7 +51,7 @@ const blockBodySchema = z.discriminatedUnion('kind', [
 ]);
 const blockParams = databaseIdParam.extend({ blockId: z.string().min(1) });
 
-const conversationParams = databaseIdParam.extend({ conversationId: z.string().min(1) });
+export const conversationParams = databaseIdParam.extend({ conversationId: z.string().min(1) });
 const filteredSchema = z.object({
   id: z.string().describe('The conversation asked for, or the one it was merged into.'),
   state: z.enum(['new', 'open', 'waiting', 'solved']),
@@ -101,6 +101,7 @@ const conversationRowSchema = z.object({
   appVersion: z.string().nullable().describe('Of the latest message that gave one.'),
   snoozedUntil: z.date().nullable(),
   snoozedUntilReply: z.boolean(),
+  snoozedGroup: z.string().nullable().describe('SU-015: the crash group whose resolution it waits for. What it is, `/links` says to who can read it.'),
   awaitingSince: z.date().nullable().describe('SU-124: since when the person waits for an answer.'),
   filteredReason: z.string().nullable().describe('`held`, `spam` or `blocked`; null in the inbox.'),
   filteredAt: z.date().nullable().describe('It is deleted 30 days later.'),
@@ -164,6 +165,8 @@ const listQuery = z.object({
   appVersion: z.string().min(1).max(64).optional(),
   from: instant.describe('Created at this instant or after.'),
   to: instant.describe('Created before this instant.'),
+  crashGroupId: z.string().min(1).max(64).optional().describe('CR-122: those linked to this crash group. It matches the links that every reader of a conversation sees, and does not say whether the group exists.'),
+  waits: z.enum(['true', 'false']).transform((value) => value === 'true').optional().describe('With `crashGroupId`: only those that wait for its resolution.'),
   cursor: pageCursor,
   limit: pageLimit,
 });
@@ -172,7 +175,7 @@ const exportQuery = listQuery
   .omit({ view: true, cursor: true, limit: true })
   .extend({ view: z.enum(SUPPORT_VIEWS).exclude(['mine', 'mentions']).default('all').describe('SU-110. `all` is the whole inbox, and `filtered` what is not in it.'), format: z.enum(['csv', 'json']).default('csv') })
   .strict();
-const exportPageBody = exportQuery.omit({ format: true }).extend({ cursor: pageCursor, limit: z.int().min(1).max(100).default(20).describe('A page also ends before the conversation that would take it past 200,000 characters. It holds one at least, however long.') });
+const exportPageBody = exportQuery.omit({ format: true }).extend({ waits: z.boolean().optional().describe('With `crashGroupId`: only those that wait for its resolution.'), cursor: pageCursor, limit: z.int().min(1).max(100).default(20).describe('A page also ends before the conversation that would take it past 200,000 characters. It holds one at least, however long.') });
 const personBodySchema = z.strictObject({
   kind: z.enum(['user', 'installation', 'address']).describe('What `id` is, as for an erasure.'),
   id: z.string().min(1).max(1_000).describe('The user ID or the installation ID as the application sent it, or the address in any letter case.'),
@@ -203,6 +206,7 @@ const personConversationSchema = personHeldSchema.extend({
         deviceId: z.string().nullable(),
         installationId: z.string().nullable(),
         sessionId: z.string().nullable(),
+        sessionIds: z.array(z.string()).describe('The latest ten, that one included.'),
         createdAt: z.date(),
       }),
     )
@@ -299,10 +303,10 @@ const bulkChange = {
   assigneeId: z.string().max(64).nullable().optional().describe('SU-014: the user ID of a Creator or Admin of the database; null for nobody. A new conversation becomes `open`.'),
   tags: z.strictObject({ add: tagNames, remove: tagNames }).optional().describe('SU-087: by name, whatever its case. One that does not exist is created. A name in both is added.'),
   snooze: z
-    .union([z.strictObject({ until: z.iso.datetime({ offset: true }) }), z.strictObject({ untilReply: z.literal(true) })])
+    .union([z.strictObject({ until: z.iso.datetime({ offset: true }) }), z.strictObject({ untilReply: z.literal(true) }), z.strictObject({ crashGroupId: z.string().min(1).max(64) })])
     .nullable()
     .optional()
-    .describe('SU-015: until a time to come, or until the person writes, which ends either. Null ends it. Refused for a solved conversation.'),
+    .describe('SU-015: until a time to come, until the person writes, or until a crash group is resolved, ignored or deleted: one that is open, that the conversation is linked to and that you can read. A message of the person ends any of them, and so does null. Refused for a solved conversation.'),
 };
 const something = (patch: object) => Object.values(patch).some((value) => value !== undefined);
 const patchBodySchema = z
@@ -317,25 +321,30 @@ const bulkBodySchema = z.object({
   change: z.strictObject({ ...bulkChange, spam: z.literal(true).optional().describe('SU-063: to Filtered.') }).refine(something, 'Send at least one change.'),
 });
 
+/**
+ * SU-085: a page that was opened by one member may still be there when another has signed in, in another tab of the
+ * browser. It says whose it is, in the request itself, so that nothing is read, saved or sent under the other's name.
+ * For every route of the plugin that calls it, before its first.
+ */
+export function readInletAs(ctx: AppContext, app: Parameters<FastifyPluginAsyncZod>[0]): void {
+  app.addHook('onRequest', async (request) => {
+    const as = request.headers['inlet-as'];
+    if (as === undefined) return;
+    const principal = await requireManagementPrincipal(ctx, request);
+    if (principal.kind === 'user' && principal.userId !== as) throw apiError('signed_in_as_another', 'Somebody else is signed in now in this browser. Sign in again to go on.');
+  });
+  // Said of every route there, since the hook above is of every one.
+  app.addHook('onRoute', ({ schema }) => {
+    if (!schema) return;
+    schema.headers = ((schema.headers as z.ZodObject | undefined) ?? z.looseObject({})).extend(asHeader);
+    if (schema.response) schema.response = { ...errorsFor(409), ...schema.response };
+  });
+}
+
 export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZod {
   return async (app) => {
     const tags = ['Support conversations'];
-    /**
-     * SU-085: a page that was opened by one member may still be there when another has signed in, in another tab of the
-     * browser. It says whose it is, in the request itself, so that nothing is read, saved or sent under the other's name.
-     */
-    app.addHook('onRequest', async (request) => {
-      const as = request.headers['inlet-as'];
-      if (as === undefined) return;
-      const principal = await requireManagementPrincipal(ctx, request);
-      if (principal.kind === 'user' && principal.userId !== as) throw apiError('signed_in_as_another', 'Somebody else is signed in now in this browser. Sign in again to go on.');
-    });
-    // Said of every route here, since the hook above is of every one.
-    app.addHook('onRoute', ({ schema }) => {
-      if (!schema) return;
-      schema.headers = ((schema.headers as z.ZodObject | undefined) ?? z.looseObject({})).extend(asHeader);
-      if (schema.response) schema.response = { ...errorsFor(409), ...schema.response };
-    });
+    readInletAs(ctx, app);
     const presentBlock = (row: SupportBlockRow) => ({
       id: row.id,
       kind: row.kind,

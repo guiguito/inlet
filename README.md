@@ -204,7 +204,7 @@ runtime, and [docs/API.md](docs/API.md) to call the HTTP API directly instead.
 | Remote config and flags | Reviewed versions, rollouts, splits | Yes | Feature flags | LaunchDarkly, Unleash |
 | One identity across all of it | Yes | Partly | Yes | No |
 | Electron and Node | Yes | No | Node | Varies |
-| An agent that reads and acts | MCP, 225 tools | — | MCP | Varies |
+| An agent that reads and acts | MCP, 228 tools | — | MCP | Varies |
 | What you run | One container, PostgreSQL, S3; ClickHouse for analytics | Nothing | Nothing, or ClickHouse, Kafka, Redis and PostgreSQL | Several products |
 | Price | Free, MIT | Free | Free tier, then usage | Several bills |
 

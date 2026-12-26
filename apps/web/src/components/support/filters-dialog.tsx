@@ -9,8 +9,9 @@ import { Input } from '@/components/ui/input';
 import { languageName } from '@/lib/format';
 import { STATE_WORDS } from './parts';
 
-/** SU-110: what narrows a view, in the address under these names. `from` and `to` are days, the last one included. */
-export const FILTERS = ['tag', 'assignee', 'priority', 'state', 'language', 'version', 'from', 'to'] as const;
+/** SU-110: what narrows a view, in the address under these names. `from` and `to` are days, the last one included. The page of
+ * a crash group leads here with the last two (CR-122): they are not among the choices of the dialog, which leaves them as they are. */
+export const FILTERS = ['tag', 'assignee', 'priority', 'state', 'language', 'version', 'from', 'to', 'crashGroupId', 'waits'] as const;
 export type Filters = Partial<Record<(typeof FILTERS)[number], string>>;
 
 export function useFilters(): Filters {
@@ -23,7 +24,7 @@ const midnight = (day: string, after = 0) => {
   const at = new Date(year!, month! - 1, date! + after);
   return Number.isNaN(at.getTime()) ? day : at.toISOString();
 };
-export const asQuery = ({ tag, assignee, priority, state, language, version, from, to }: Filters): SupportFilter => ({
+export const asQuery = ({ tag, assignee, priority, state, language, version, from, to, crashGroupId, waits }: Filters): SupportFilter => ({
   ...(tag ? { tag } : {}),
   ...(assignee ? { assigneeId: assignee } : {}),
   ...(priority ? { priority } : {}),
@@ -32,10 +33,11 @@ export const asQuery = ({ tag, assignee, priority, state, language, version, fro
   ...(version ? { appVersion: version } : {}),
   ...(from ? { from: midnight(from) } : {}),
   ...(to ? { to: midnight(to, 1) } : {}),
+  ...(crashGroupId ? { crashGroupId, ...(waits === 'true' ? { waits } : {}) } : {}),
 });
 
 /** Each filter that is on, in words. */
-export function filterWords(filters: Filters, nameOf: (id: string) => string, tagName: (id: string) => string): { name: (typeof FILTERS)[number]; words: string }[] {
+export function filterWords(filters: Filters, nameOf: (id: string) => string, tagName: (id: string) => string, crash: string | null): { name: (typeof FILTERS)[number]; words: string }[] {
   const words = (name: (typeof FILTERS)[number], value: string): string => {
     switch (name) {
       case 'tag':
@@ -54,9 +56,13 @@ export function filterWords(filters: Filters, nameOf: (id: string) => string, ta
         return `Since ${value}`;
       case 'to':
         return `Until ${value}`;
+      case 'crashGroupId':
+        return crash === null ? 'Linked to a crash group' : `Linked to ${crash}`;
+      case 'waits':
+        return 'Waits for that crash to be fixed';
     }
   };
-  return FILTERS.flatMap((name) => (filters[name] ? [{ name, words: words(name, filters[name]) }] : []));
+  return FILTERS.flatMap((name) => (filters[name] && (name !== 'waits' || (filters.crashGroupId && filters.waits === 'true')) ? [{ name, words: words(name, filters[name]) }] : []));
 }
 
 export function FiltersDialog({ databaseId, members, onClose }: { databaseId: string; members: Member[]; onClose: () => void }) {

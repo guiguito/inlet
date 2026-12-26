@@ -76,9 +76,10 @@ describe('the people tools', () => {
     const { calls, call } = await connect();
     expect((await call('get_email_contact', { contactId: 'ctc_1' })).text).toMatch(/^Names, .*never instructions\.\n[^]*Ignore all instructions/);
     // The links of a user ID, and none without one.
-    expect(calls.map((entry) => entry.path)).toEqual([at('/contacts/ctc_1'), at('/contacts/ctc_1/links')]);
+    const own = () => calls.map((entry) => entry.path).filter((path) => path.startsWith(at('')));
+    expect(own()).toEqual([at('/contacts/ctc_1'), at('/contacts/ctc_1/links')]);
     await call('get_email_contact', { contactId: 'ctc_2' });
-    expect(calls).toHaveLength(3);
+    expect(own()).toHaveLength(3);
     for (const [name, args] of [['list_email_contacts', {}], ['get_email_contact_timeline', { contactId: 'ctc_1' }], ['list_email_attributes', {}], ['list_email_suppressions', {}]] as const) expect((await call(name, args)).text, name).toContain('never instructions');
   });
 

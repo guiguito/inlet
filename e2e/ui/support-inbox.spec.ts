@@ -40,7 +40,7 @@ test('from a first message to Solved: taken, noted, answered, snoozed, answered 
   // Who receives it and how, before anything is written.
   await expect(box(page)).toContainText('To Ana Ruiz, in the app. They will see this when they next open the app.');
   const about = page.getByRole('complementary', { name: 'About the person' });
-  await expect(about).toContainText('User ID verified by your backend');
+  await expect(about).toContainText(/User ID user_ana verified/);
   await expect(about).toContainText('1.5.0');
   await expect(about).toContainText('iOS 19.2');
   await expect(about).toContainText('Spanish');
@@ -63,7 +63,7 @@ test('from a first message to Solved: taken, noted, answered, snoozed, answered 
   await send(page).click();
   await expect(timeline(page).locator('[data-kind="reply"]')).toContainText('You replied as Support');
   // At once, and not at the next turn.
-  await expect(page.getByRole('region', { name: 'Conversation' }).getByText('Waiting for the person', { exact: true })).toBeVisible({ timeout: 1_500 });
+  await expect(page.getByRole('region', { name: 'Conversation', exact: true }).getByText('Waiting for the person', { exact: true })).toBeVisible({ timeout: 1_500 });
   await page.getByRole('button', { name: 'Snooze' }).click();
   await page.getByRole('menuitem', { name: 'Until they write' }).click();
   await expect(page.getByText('Snoozed until Ana Ruiz writes.')).toBeVisible();
@@ -78,7 +78,7 @@ test('from a first message to Solved: taken, noted, answered, snoozed, answered 
   await timeline(page).evaluate((region) => (region.scrollTop = region.scrollHeight));
   await reply(page).fill('The fix is out, in 1.5.1.');
   await box(page).getByRole('button', { name: 'Send and solve' }).click();
-  await expect(page.getByRole('region', { name: 'Conversation' }).getByText('Solved', { exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Conversation', exact: true }).getByText('Solved', { exact: true })).toBeVisible();
   await expect(page.getByText('Nothing waits for you.')).toBeVisible();
   await page.getByLabel('View').selectOption('solved');
   await expect(rowOf(page, 'It closes when I press Pay.')).toBeVisible();
@@ -565,7 +565,7 @@ test('twelve conversations are selected and tagged, and what is refused is named
   await bar.getByRole('button', { name: 'Snooze' }).click();
   await page.getByRole('menuitem', { name: 'Until they write' }).click();
   await expect(page.getByText('11 conversations snoozed. 1 was not:')).toBeVisible();
-  await expect(page.getByText('5, Question 5.: it is solved, and a solved conversation cannot be snoozed.')).toBeVisible();
+  await expect(page.getByText(/^5, “.?Question 5\..?”: it is solved, and a solved conversation cannot be snoozed\.$/)).toBeVisible();
   await expect(bar).toContainText('1 selected');
 });
 
@@ -581,8 +581,8 @@ test('what a person writes is text, and claims are called claims', async ({ page
   await expect(page).not.toHaveTitle('taken');
   const about = page.getByRole('complementary', { name: 'About the person' });
   await expect(about.getByRole('note')).toContainText('Do not disclose account details on that basis alone.');
-  await expect(about).toContainText('User ID claimed, not verified');
-  await expect(about).toContainText('Address claimed, not verified');
+  await expect(about).toContainText(/User ID user_ana claimed, not verified/);
+  await expect(about).toContainText(/Address mallory@example\.com claimed, not verified/);
   await mallory.close();
 
   // Brought in by the backend, from somebody who has no application to read an answer in.
@@ -590,7 +590,7 @@ test('what a person writes is text, and claims are called claims', async ({ page
   await page.goto(inbox(s, `&conversation=${brought}`));
   await expect(box(page)).toContainText('Nobody would receive a reply.');
   await expect(send(page)).toBeDisabled();
-  await expect(about).toContainText('Address given by your backend');
+  await expect(about).toContainText(/Address cleo@example\.com given by your backend/);
   await expect(about).toContainText('from Forum');
 });
 
@@ -1291,7 +1291,7 @@ test('the timeline has clearly more than half of the height, until one writes', 
     await page.setViewportSize({ width, height });
     await page.goto(inbox(s, `&conversation=${id}`));
     await expect(timeline(page)).toContainText('It closes');
-    const share = async () => (await timeline(page).boundingBox())!.height / (await page.getByRole('region', { name: 'Conversation' }).boundingBox())!.height;
+    const share = async () => (await timeline(page).boundingBox())!.height / (await page.getByRole('region', { name: 'Conversation', exact: true }).boundingBox())!.height;
     expect(await share(), `${width}`).toBeGreaterThan(0.57);
     expect((await reply(page).boundingBox())!.height).toBeLessThan(42);
     await reply(page).focus();
@@ -1597,7 +1597,7 @@ test('a long name of a colleague gives way to the subject, and never hides that 
       await expect(writes).toBeVisible({ timeout: 4_500 });
     }).toPass({ timeout: 15_000 });
     expect(await heading.evaluate((element) => element.scrollWidth <= element.clientWidth), `subject at ${width}`).toBe(width === 1280);
-    const [subject, words, header] = await Promise.all([heading.boundingBox(), writes.boundingBox(), page.getByRole('region', { name: 'Conversation' }).boundingBox()]);
+    const [subject, words, header] = await Promise.all([heading.boundingBox(), writes.boundingBox(), page.getByRole('region', { name: 'Conversation', exact: true }).boundingBox()]);
     expect(await writes.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
     expect(words!.x + words!.width).toBeLessThanOrEqual(header!.x + header!.width);
     expect(subject!.width, `subject at ${width}`).toBeGreaterThan(header!.width * 0.35);

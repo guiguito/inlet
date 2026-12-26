@@ -1,13 +1,13 @@
-import { and, eq, isNull, lt, sql } from 'drizzle-orm';
+import { and, eq, lt, sql } from 'drizzle-orm';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { supportConversations, supportConversationTags, supportDrafts, supportEntries, supportParticipants, supportProposals, type ReplySituation, type SupportConversationRow, type SupportParticipantRow } from '../../db/schema.js';
+import { supportConversations, supportConversationTags, supportCrashLinks, supportDrafts, supportParticipants, supportProposals, type SupportConversationRow, type SupportParticipantRow } from '../../db/schema.js';
 import { apiError } from '../../lib/errors.js';
 import type { Principal, SupportDatabaseAccess } from '../access.js';
 import { invalidField } from '../email/databases.js';
-import { leavingOf } from './client.js';
+import { leavingOf, SESSIONS_KEPT } from './client.js';
 import { personSees } from './live.js';
-import { appendActivity, applyCause, endOf, endSnooze, joinEntries, keepUndo, lockForMerge, updateConversation } from './timeline.js';
+import { appendActivity, applyCause, endOf, endSnooze, endWait, forgetSnooze, joinEntries, lockForMerge, updateConversation } from './timeline.js';
 import { conversationActor, readersOf } from './triage.js';
 import { stateToTell } from './undo.js';
 
@@ -35,6 +35,17 @@ async function joinDrafts(tx: Db, fromId: string, intoId: string): Promise<void>
     on conflict (conversation_id, user_id) do update
       set markdown = d.markdown || E'\n\n' || excluded.markdown, kind = case when d.kind = excluded.kind then d.kind else 'note' end, updated_at = greatest(d.updated_at, excluded.updated_at)`);
   await tx.delete(d).where(eq(d.conversationId, fromId));
+}
+
+/** SU-017: past the ten of SU-072 too. Of a group that both had, what it had already told either stays told. */
+async function joinCrashLinks(tx: Db, fromId: string, intoId: string): Promise<void> {
+  const l = supportCrashLinks;
+  const moved = await tx.delete(l).where(eq(l.conversationId, fromId)).returning();
+  if (moved.length === 0) return;
+  await tx
+    .insert(l)
+    .values(moved.map((one) => ({ ...one, conversationId: intoId })))
+    .onConflictDoUpdate({ target: [l.conversationId, l.crashGroupId], set: { wokenAt: sql`greatest(${l.wokenAt}, excluded.woken_at)` } });
 }
 
 /**
@@ -89,20 +100,25 @@ export async function mergeConversation(ctx: AppContext, { database }: SupportDa
 
       const p = supportParticipants;
       await tx.update(p).set({ conversationId: into.id, isRequester: false }).where(eq(p.conversationId, from.id));
-      await tx.update(p).set({ readClientPosition: read }).where(eq(p.id, kept.id));
+      // SU-101: a crash of either is the person's. The target's last session stays the first, then come those of whoever wrote last.
+      const others = latest(from.lastPersonAt, into.lastPersonAt) === from.lastPersonAt ? [...gone.sessionIds, ...kept.sessionIds] : [...kept.sessionIds, ...gone.sessionIds];
+      const sessionIds = [...new Set([...kept.sessionIds.slice(0, 1), ...others])].slice(0, SESSIONS_KEPT);
+      await tx.update(p).set({ readClientPosition: read, sessionIds }).where(eq(p.id, kept.id));
       const t = supportConversationTags;
       // Of the tags that are there: one being deleted at this moment is waited for, and left out.
       await tx.execute(sql`
         insert into support_conversation_tags (conversation_id, tag_id)
         select ${into.id}, g.id from support_tags g where g.id in (select tag_id from support_conversation_tags where conversation_id = ${from.id}) order by g.id for key share on conflict do nothing`);
       await tx.delete(t).where(eq(t.conversationId, from.id));
+      await endWait(tx, from);
+      await joinCrashLinks(tx, from.id, into.id);
       await joinDrafts(tx, from.id, into.id);
       await joinProposals(tx, from.id, into.id);
 
       const { awaitingSince, firstRepliedAt, lastRepliedAt, lastPersonAt, latestContext, appVersion, attributes, number } = from;
       const newer = lastPersonAt !== null && (into.lastPersonAt === null || lastPersonAt > into.lastPersonAt);
       // Neither the team's nor anybody's any more: no view, count or reminder may find it.
-      await updateConversation(tx, from, { mergedInto: into.id, state: 'solved', stateSince: new Date(), assigneeId: null, awaitingSince: null, snoozedUntil: null, snoozedUntilReply: false });
+      await updateConversation(tx, from, { mergedInto: into.id, state: 'solved', stateSince: new Date(), assigneeId: null, awaitingSince: null, snoozedUntil: null, snoozedUntilReply: false, snoozedGroup: null });
       await updateConversation(tx, into, {
         ...positions,
         clientEpoch: Math.max(from.clientEpoch, into.clientEpoch) + 1,
@@ -128,14 +144,10 @@ export async function mergeConversation(ctx: AppContext, { database }: SupportDa
 
 /**
  * SU-012: `open`, without a snooze. So would it be without the replies of its own that are on their way:
- * to take one back must not give it the state or the snooze from before the merge (SU-082).
+ * to take one back must not give it the state (`applyCause`) or the snooze from before the merge (SU-082).
  */
 async function openForTeam(tx: Db, into: SupportConversationRow, actor: ReturnType<typeof conversationActor>): Promise<void> {
   await applyCause(tx, into, 'merged_for_team', actor);
   await endSnooze(tx, into, actor);
-  const opened = (of: ReplySituation): ReplySituation => ({ ...of, state: into.state, stateSince: into.stateSince.toISOString(), snoozedUntil: null, snoozedUntilReply: false });
-  const e = supportEntries;
-  for (const { id, undo } of await tx.select({ id: e.id, undo: e.undo }).from(e).where(and(eq(e.conversationId, into.id), eq(e.kind, 'reply'), isNull(e.releasedAt)))) {
-    if (undo?.conversationId === into.id) await keepUndo(tx, id, { ...undo, before: opened(undo.before), after: opened(undo.after) });
-  }
+  await forgetSnooze(tx, into.id);
 }

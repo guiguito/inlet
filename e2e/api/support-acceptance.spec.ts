@@ -22,14 +22,13 @@ import { startFakeSlack, type FakeSlack } from '../slack-fake';
 import { memberPage, seed, type Seeded } from '../ui/support-helpers';
 
 /**
- * Customer Support PRD section 12, the criteria of stage A (the application channel, the inbox, keys and MCP, the SDK), each as one
- * test named with its words, against the running server and its workers.
+ * Customer Support PRD section 12, the criteria of stages A (the application channel, the inbox, keys and MCP, the SDK) and B (the
+ * context panel, crash groups), each as one test named with its words, against the running server and its workers.
  *
  * What a criterion says of an application is played by the SDK as npm would publish it: `npm pack`, its tarball unpacked, its
  * browser entry in Chromium, on a site of its own origin whose backend gives user tokens, as an integrator's does.
  *
- * Not here, because stage A does not have them: the crash group and the context panel (B), email (C), figures, ratings, Late and
- * webhooks (D). The budgets of section 9.4 are measured apart.
+ * Not here, because they are not built: email (C), figures, ratings, Late and webhooks (D). The budgets of section 9.4 are measured apart.
  */
 
 // Chrome asks a person before a page may reach the loopback; in a deployment both sites are public. As in `sdk-browser.spec.ts`.
@@ -100,6 +99,42 @@ const reply = async (team: Team, id: string, markdown: string, more: object = {}
 const released = (team: Team, id: string, entryId: string) =>
   expect.poll(async () => (await view(team, id)).entries.find((entry: { id: string }) => entry.id === entryId)?.status, { timeout: 25_000 }).not.toBe('leaving');
 
+/** Another database of the project. */
+async function make(api: APIRequestContext, s: Seeded, kind: 'crash' | 'analytics' | 'feedback' | 'email' | 'config', name: string): Promise<string> {
+  const answer = await api.post(`/v1/projects/${s.projectId}/${kind}-databases`, { data: { name, ...(kind === 'analytics' ? { timezone: 'Europe/Paris' } : {}) } });
+  expect(answer.status(), await answer.text()).toBe(201);
+  return (await answer.json()).id;
+}
+/** A crash as an application sends it, where the SDK is not the point. A type of exception is a group. */
+async function report(s: Seeded, crashDatabaseId: string, type: string, more: object = {}, version = '1.5.0', origin = E2E.baseUrl): Promise<string> {
+  const { groupId } = await ok(ask('POST', `${origin}/v1/crash-databases/${crashDatabaseId}/reports`, s.publishable, { eventId: randomUUID(), timestamp: new Date().toISOString(), sdk: { name: 'inlet-sdk', version: '0.6.0' }, kind: 'exception', release: { version }, exception: { type, message: 'boom', handled: false, frames: [] }, ...more }));
+  return groupId;
+}
+const activities = (entries: { activity: { kind: string; details: object } | null }[], kind: string) => entries.flatMap(({ activity }) => (activity?.kind === kind ? [activity.details] : []));
+/** What four other databases, each with `name` in its own, hold of whoever has these IDs: a crash, a submission, a contact, a value of configuration. */
+async function knownElsewhere(api: APIRequestContext, s: Seeded, name: string, { address, ...ids }: { sessionId: string; userId?: string; address: string }, origin = E2E.baseUrl) {
+  const [crashDatabaseId, survey, letters, flags] = [await make(api, s, 'crash', `${name} crashes`), await make(api, s, 'feedback', `${name} survey`), await make(api, s, 'email', `${name} letters`), await make(api, s, 'config', `${name} flags`)];
+  const json = async (answer: Promise<{ status(): number; text(): Promise<string>; json(): Promise<any> }>) => {
+    const response = await answer;
+    expect(response.status(), await response.text()).toBeLessThan(300);
+    return response.json();
+  };
+  const groupId = await report(s, crashDatabaseId, `${name}Error`, { sessionId: ids.sessionId }, '1.5.0', origin);
+  const element = 'el_0123456789ab';
+  const draft = await json(api.put(`/v1/feedback-databases/${survey}/form/draft`, { data: { definition: { pages: [{ id: 'pg_0123456789ab', elements: [{ id: element, type: 'text', label: 'What went wrong?', required: true, multiline: true, maxLength: 500 }] }] } } }));
+  await json(api.post(`/v1/feedback-databases/${survey}/form/publish`, { data: { expectedRevision: draft.revision } }));
+  const app = { authorization: `Bearer ${s.publishable}` };
+  const intent = await json(api.post(`/v1/feedback-databases/${survey}/submission-intents`, { headers: app, data: {} }));
+  await json(api.post(`/v1/feedback-databases/${survey}/submission-intents/${intent.intentId}/submit`, { headers: { ...app, 'x-inlet-intent-token': intent.token }, data: { formVersion: 1, answers: { [element]: { value: `${name} answer` } }, ...ids } }));
+  await json(api.post(`/v1/email-databases/${letters}/contacts`, { data: { address, ...(ids.userId ? { userId: ids.userId } : {}) } }));
+  const template = { conditions: [{ id: 'cnd_app', name: 'Everybody', kind: 'match', rules: [{ attribute: 'platform', operator: 'in', value: ['web'] }] }], parameters: [{ key: 'checkout', type: 'string', default: 'old', conditional: [{ condition: 'cnd_app', value: `${name} checkout` }] }] };
+  const { revision } = await json(api.put(`/v1/config-databases/${flags}/draft`, { data: { template } }));
+  await json(api.post(`/v1/config-databases/${flags}/publish`, { data: { revision } }));
+  return { crashDatabaseId, groupId };
+}
+const PARTS = ['conversations', 'crashes', 'submissions', 'usage', 'email', 'config'] as const;
+const part = (team: Team, id: string, name: (typeof PARTS)[number]) => ok(team('GET', `/conversations/${id}/context/${name}`));
+
 async function sql<T = any>(text: string, values: unknown[] = [], database: string = E2E.database): Promise<T[]> {
   const client = new Postgres({ connectionString: `${PG}/${database}` });
   await client.connect();
@@ -144,7 +179,7 @@ test.beforeAll(async () => {
   packed = mkdtempSync(join(tmpdir(), 'inlet-support-pack-'));
   const tarball = execFileSync('npm', ['pack', '--ignore-scripts', '--pack-destination', packed], { cwd: SDK, encoding: 'utf8' }).trim().split('\n').pop()!;
   execFileSync('tar', ['-xzf', join(packed, tarball), '-C', packed]);
-  const bundle = readFileSync(entryOf('./support/browser'), 'utf8');
+  const bundles = Object.fromEntries(['support', 'crash', 'analytics'].map((module) => [`/inlet-${module}.js`, readFileSync(entryOf(`./${module}/browser`), 'utf8')]));
   const page = `<!doctype html><meta charset="utf-8"><title>An application</title><script type="module">
     import * as support from '/inlet-support.js';
     window.start = ({ signIn, ...options }) => {
@@ -156,13 +191,23 @@ test.beforeAll(async () => {
         return (await answer.json()).token;
       } }) });
     };
+    // The other modules are loaded by the tests that are about them, each from its own entry of the package.
+    window.startCrash = async ({ release, ...options }) => {
+      const crash = await import('/inlet-crash.js');
+      crash.init({ ...options, release });
+      crash.installBrowserHandlers();
+    };
+    window.startAnalytics = async (options) => {
+      window.analytics = await import('/inlet-analytics.js');
+      window.analytics.init(options);
+    };
     window.ready = true;
   </script>`;
   site = createServer(async (request, response) => {
     const url = new URL(request.url!, 'http://site');
     const send = (status: number, type: string, body = '', headers = {}) => void response.writeHead(status, { 'content-type': type, ...headers }).end(body);
     if (url.pathname === '/') return send(200, 'text/html', page);
-    if (url.pathname === '/inlet-support.js') return send(200, 'text/javascript', bundle);
+    if (bundles[url.pathname]) return send(200, 'text/javascript', bundles[url.pathname]);
     if (url.pathname === '/session') return send(204, 'text/plain', '', { 'set-cookie': `user=${url.searchParams.get('user') ?? ''}; HttpOnly; Path=/` });
     if (url.pathname === '/support-token') {
       const user = /user=([\w-]+)/.exec(request.headers.cookie ?? '')?.[1];
@@ -189,7 +234,7 @@ function entryOf(entry: string): string {
 
 type Sent = { method: string; path: string; body: string; token: string | null; secret: string | null };
 /** Somebody's browser, at the application. `sent` is all that it asks of Inlet. */
-async function application(browser: Browser, s: Seeded, { signIn = false, clock = false } = {}) {
+async function application(browser: Browser, s: Seeded, { signIn = false, clock = false, crashDatabaseId = '', analyticsDatabaseId = '' } = {}) {
   backend = s;
   const context = await browser.newContext();
   const sent: Sent[] = [];
@@ -203,7 +248,10 @@ async function application(browser: Browser, s: Seeded, { signIn = false, clock 
   const load = async () => {
     await page.goto(siteOrigin);
     await page.waitForFunction(() => (window as any).ready);
-    await page.evaluate((options) => (window as any).start(options), { baseUrl: E2E.baseUrl, publishableKey: s.publishable, databaseId: s.databaseId, signIn });
+    const inlet = { baseUrl: E2E.baseUrl, publishableKey: s.publishable };
+    if (analyticsDatabaseId) await page.evaluate((options) => (window as any).startAnalytics(options), { ...inlet, analyticsDatabaseId, app: { version: '1.5.0' }, enabled: true });
+    if (crashDatabaseId) await page.evaluate((options) => (window as any).startCrash(options), { ...inlet, crashDatabaseId, release: '1.5.0' });
+    await page.evaluate((options) => (window as any).start(options), { ...inlet, databaseId: s.databaseId, signIn });
   };
   await load();
   /** The site's own sign-in and sign-out, then what the README asks for. */
@@ -214,6 +262,13 @@ async function application(browser: Browser, s: Seeded, { signIn = false, clock 
     }, user);
   return { context, page, sent, load, signInAs };
 }
+/** Something in the application throws and nobody catches it: the crash module's own handler reports it. What it sent. */
+const crashes = async ({ page, sent }: { page: Page; sent: Sent[] }, type: string) => {
+  await page.evaluate((name) => void setTimeout(() => { throw Object.assign(new Error('boom'), { name }); }), type);
+  const report = () => sent.filter(({ path }) => path.endsWith('/reports')).map(({ body }) => JSON.parse(body)).find(({ exception }) => exception.type === type);
+  await expect.poll(report).toBeTruthy();
+  return report() as { sessionId?: string; installationId?: string; user?: { id: string } };
+};
 /** They write, and the conversation is shown from then on, as `window[name]`. */
 const write = (page: Page, text: string, name = 'conversation') =>
   page.evaluate(([words, key]) => {
@@ -509,6 +564,49 @@ test.describe('Conversations', () => {
     await context.close();
   });
 
+  test('a conversation snoozed on a crash group returns when the group is resolved, by a person and by a key, and when the group is deleted', async ({ request }) => {
+    test.setTimeout(120_000);
+    const s = await seed(request, 'snoozed on a crash');
+    const team = by(request, s);
+    const app = await make(request, s, 'crash', 'Shop app');
+    await report(s, app, 'SeenIn151', {}, '1.5.1');
+    const groupPath = (id: string) => `/v1/crash-databases/${app}/groups/${id}`;
+    const resolved = { state: 'resolved', resolvedInRelease: '1.5.1' };
+    const ends: [string, (group: string) => Promise<number>, string][] = [
+      ['a person', async (group) => (await request.post(`${groupPath(group)}/state`, { data: resolved })).status(), 'group_resolved'],
+      ['a key', async (group) => (await ask('POST', `${groupPath(group)}/state`, s.secret, resolved)).status, 'group_resolved'],
+      ['its deletion', async (group) => (await request.delete(groupPath(group))).status(), 'group_deleted'],
+    ];
+    const waiting = [];
+    for (const [who, end, reason] of ends) {
+      const groupId = await report(s, app, `Crash for ${who}`);
+      const { id } = await open(s, `Until ${who}`);
+      await ok(reply(team, id, 'We are fixing it.', { then: 'wait' }));
+      await ok(team('POST', `/conversations/${id}/links`, { crashDatabaseId: app, groupId }));
+      await ok(team('PATCH', `/conversations/${id}`, { snooze: { crashGroupId: groupId } }));
+      waiting.push({ who, end, reason, groupId, id });
+    }
+    const inView = async (name: string) => ((await ok(team('GET', `/conversations?view=${name}`))).conversations.map(({ id }: { id: string }) => id) as string[]).sort();
+    const all = waiting.map(({ id }) => id).sort();
+    // Longer than a pass of the worker: nothing comes back by itself.
+    await new Promise((resolve) => setTimeout(resolve, 7_000));
+    expect(await inView('snoozed')).toEqual(all);
+    expect(await inView('to_answer')).toEqual([]);
+
+    const back: string[] = [];
+    for (const { who, end, reason, groupId, id } of waiting) {
+      expect(await end(groupId), who).toBeLessThan(300);
+      await expect.poll(async () => (await view(team, id)).state, { message: who, timeout: 20_000 }).toBe('open');
+      const { snoozedGroup, entries } = await view(team, id);
+      expect(snoozedGroup).toBeNull();
+      expect(activities(entries, 'snooze_ended'), who).toEqual([{ reason, groupId }]);
+      // That one alone.
+      back.push(id);
+      expect(await inView('to_answer')).toEqual([...back].sort());
+      expect(await inView('snoozed')).toEqual(all.filter((one) => !back.includes(one)));
+    }
+  });
+
   test('merging conversations of two different people is refused', async ({ request }) => {
     const s = await seed(request, 'merging');
     const team = by(request, s);
@@ -572,13 +670,14 @@ test.describe('Conversations', () => {
 
 // --- Loop -------------------------------------------------------------------------------------------------------------------------
 
-/** In-app support from the first message to the erasure, on a server, with everything stage A offers a team. */
-async function wholeLoop(s: Seeded, admin: APIRequestContext, origin: string, alsoErase: string[] = []) {
+/** In-app support from the first message to the erasure, on a server, with everything stage A offers a team. `look` is at the conversation while it is there. */
+async function wholeLoop(s: Seeded, admin: APIRequestContext, origin: string, alsoErase: string[] = [], look?: (team: Team, id: string, sessionId: string) => Promise<void>) {
   const team = by(admin, s);
   const client = clientOf(s, origin);
   const upload = await ok(client('POST', '/uploads', {}, await image()));
   const proof = { secret: upload.participantSecret as string };
-  const { id, number } = await open(s, 'It closes when I press Pay', proof, { attachmentIds: [upload.attachment.id], email: 'ada@example.com' }, origin);
+  const sessionId = randomUUID();
+  const { id, number } = await open(s, 'It closes when I press Pay', proof, { attachmentIds: [upload.attachment.id], email: 'ada@example.com', sessionId, installationId: randomUUID(), context: { platform: 'web' } }, origin);
   expect((await ok(team('GET', '/conversations'))).conversations.map((one: { id: string }) => one.id)).toEqual([id]);
   await ok(team('POST', `/conversations/${id}/notes`, { markdown: 'Since 1.5.0' }));
   await ok(team('PATCH', `/conversations/${id}`, { tags: { add: ['payment'] }, priority: 'urgent' }));
@@ -592,6 +691,7 @@ async function wholeLoop(s: Seeded, admin: APIRequestContext, origin: string, al
   expect((await view(team, id)).entries.find((entry: { id: string }) => entry.id === answered.id)?.status).toBe('read');
   for (const query of ['Pay', 'ada@example.com', String(number)]) expect((await ok(team('POST', '/conversations/search', { query }))).conversations, query).toHaveLength(1);
   expect((await ask('POST', `${origin}${s.base}/export`, s.secret, {})).body.conversations).toHaveLength(1);
+  await look?.(team, id, sessionId);
   const erased = await admin.post(`/v1/projects/${s.projectId}/erasures`, { data: { kind: 'address', id: 'ada@example.com', confirm: 'ada@example.com', databases: [s.databaseId] } });
   expect(erased.status(), await erased.text()).toBe(200);
   expect(code(await client('GET', '/conversations', proof))).toBe('participant_invalid');
@@ -604,7 +704,107 @@ async function wholeLoop(s: Seeded, admin: APIRequestContext, origin: string, al
 }
 
 test.describe('Loop', () => {
-  test('with ClickHouse stopped, everything on this page works', async ({ playwright }) => {
+  test('the context panel shows the crash group of the conversation’s session first, and nothing from a database the reader cannot read', async ({ request, browser }) => {
+    test.setTimeout(120_000);
+    const s = await seed(request, 'panel');
+    const team = by(request, s);
+    const app = await make(request, s, 'crash', 'Shop app');
+    // The application's own crash and message, by the packed SDK: nothing here gives them an ID in common.
+    const at = await application(browser, s, { signIn: true, crashDatabaseId: app });
+    await at.signInAs('user-a');
+    const met = await crashes(at, 'PaymentError');
+    await write(at.page, 'It closes when I press Pay');
+    await expect.poll(() => statuses(at.page)).toEqual(['sent: It closes when I press Pay']);
+    const opening = at.sent.find(({ method, path }) => method === 'POST' && path.endsWith('/client/conversations'))!;
+    expect(met.sessionId).toBeTruthy();
+    expect(JSON.parse(opening.body).sessionId).toBe(met.sessionId);
+    // Started again it is another session. A later crash of the same person there comes second, though it is the latest.
+    await at.load();
+    await at.signInAs('user-a');
+    expect((await crashes(at, 'LaterError')).sessionId).not.toBe(met.sessionId);
+    const { id } = (await ok(team('GET', '/conversations'))).conversations[0];
+    await expect.poll(async () => (await part(team, id, 'crashes')).items.length).toBe(2);
+    const { items, claimed } = await part(team, id, 'crashes');
+    expect(items.map(({ title }: { title: string }) => title)).toEqual([expect.stringContaining('PaymentError'), expect.stringContaining('LaterError')]);
+    expect(Date.parse(items[1].lastReceivedAt)).toBeGreaterThan(Date.parse(items[0].lastReceivedAt));
+    expect(items[0].by).toEqual(expect.arrayContaining([{ kind: 'session', proof: 'claimed' }, { kind: 'user', proof: 'verified' }]));
+    expect(items[1].by).toEqual([{ kind: 'user', proof: 'verified' }]);
+    expect(claimed).toEqual([]);
+    await at.context.close();
+
+    // The same person in databases of every other kind. Whoever may read them sees them all; a member of the inbox and of one crash
+    // database sees that one, and nothing that says there are others.
+    const hidden = await knownElsewhere(request, s, 'Hidden', { sessionId: met.sessionId!, userId: 'user-a', address: 'ada@example.com' });
+    await make(request, s, 'analytics', 'Hidden usage');
+    await ok(team('POST', `/conversations/${id}/links`, { crashDatabaseId: hidden.crashDatabaseId, groupId: hidden.groupId }));
+    const member = (await memberPage(browser, request, s, 'viewer')).context();
+    const read = by(member.request, s);
+    const raw = async (as: Team) => (await Promise.all([...PARTS.map((name) => `context/${name}`), 'links', ''].map(async (path) => { const { status, raw: text } = await as('GET', `/conversations/${id}/${path}`.replace(/\/$/, '')); expect(status, path).toBe(200); return text; }))).join('\n');
+    const everything = await raw(team);
+    for (const word of ['Hidden crashes', 'HiddenError', 'Hidden survey', 'Hidden answer', 'Hidden letters', 'Hidden flags', 'Hidden checkout', 'Hidden usage']) expect(everything, word).toContain(word);
+    for (const name of PARTS) expect(await part(read, id, name), name).toMatchObject(['usage', 'email', 'config'].includes(name) ? { claimed: [], databases: [] } : { claimed: [], items: [] });
+    const { token } = await (await request.post(`/v1/crash-databases/${app}/invitations`, { data: { role: 'viewer' } })).json();
+    expect((await member.request.post(`/v1/invitations/${token}/redeem`)).status()).toBe(200);
+    expect((await part(read, id, 'crashes')).items.map(({ title }: { title: string }) => title)).toEqual([expect.stringContaining('PaymentError'), expect.stringContaining('LaterError')]);
+    const seen = await raw(read);
+    expect(seen).not.toMatch(/hidden/i);
+    expect(seen).not.toContain(hidden.crashDatabaseId);
+    // Of the link, that it exists.
+    expect((await ok(read('GET', `/conversations/${id}/links`))).links).toEqual([{ groupId: hidden.groupId, linkedAt: expect.any(String), readable: false, deleted: false }]);
+    await member.close();
+  });
+
+  test('journey 5.2: somebody who hit a crash writes, and is answered; the conversation waits for the crash, comes back when it is resolved in 1.5.1, and they read that the fix is out', async ({ request, browser }) => {
+    test.setTimeout(150_000);
+    const s = await seed(request, 'journey 5.2');
+    const team = by(request, s);
+    const [app, usage] = [await make(request, s, 'crash', 'Shop app'), await make(request, s, 'analytics', 'Shop usage')];
+    await report(s, app, 'SeenIn151', {}, '1.5.1');
+    // Nobody is signed in, and the application is opened again after the crash: usage analytics keeps the session and the installation.
+    const at = await application(browser, s, { crashDatabaseId: app, analyticsDatabaseId: usage });
+    await at.page.evaluate(() => void (window as any).analytics.screen('Checkout'));
+    const met = await crashes(at, 'PaymentError');
+    await at.load();
+    await write(at.page, 'It closes when I press Pay.');
+    await expect.poll(() => statuses(at.page)).toEqual(['sent: It closes when I press Pay.']);
+    const [{ id }] = (await ok(team('GET', '/conversations'))).conversations;
+    expect(JSON.parse(at.sent.find(({ method, path }) => method === 'POST' && path.endsWith('/client/conversations'))!.body)).toMatchObject({ sessionId: met.sessionId, installationId: met.installationId });
+
+    const [crash] = (await part(team, id, 'crashes')).items;
+    expect(crash).toMatchObject({ title: expect.stringContaining('PaymentError'), state: 'open', linked: false, by: expect.arrayContaining([{ kind: 'session', proof: 'claimed' }]) });
+    await at.page.evaluate(() => (window as any).analytics.flush());
+    await expect.poll(async () => (await part(team, id, 'usage')).databases[0]?.events.map(({ name, screen }: { name: string; screen: string | null }) => [name, screen]), { timeout: 20_000 }).toContainEqual(['screen_viewed', 'Checkout']);
+
+    const { userId } = (await ok(team('GET', '/members')))[0];
+    await ok(team('PATCH', `/conversations/${id}`, { assigneeId: userId }));
+    await ok(team('POST', `/conversations/${id}/notes`, { markdown: 'It is the payment sheet.' }));
+    const first = await ok(reply(team, id, 'Sorry about that. We found the fault and are fixing it now.'));
+    await ok(team('POST', `/conversations/${id}/links`, { crashDatabaseId: app, groupId: crash.groupId }));
+    await ok(team('PATCH', `/conversations/${id}`, { snooze: { crashGroupId: crash.groupId } }));
+    await released(team, id, first.id);
+    expect((await ok(team('GET', '/conversations?view=snoozed'))).conversations).toMatchObject([{ id, state: 'waiting', snoozedGroup: crash.groupId }]);
+    const group = async () => (await request.get(`/v1/crash-databases/${app}/groups/${crash.groupId}`)).json();
+    expect((await group()).support).toMatchObject([{ linked: 1, waiting: 1 }]);
+    await expect.poll(() => statuses(at.page), { timeout: 20_000 }).toContain('sent: Sorry about that. We found the fault and are fixing it now.');
+
+    expect((await request.post(`/v1/crash-databases/${app}/groups/${crash.groupId}/state`, { data: { state: 'resolved', resolvedInRelease: '1.5.1' } })).status()).toBe(200);
+    const mine = async () => (await ok(team('GET', '/conversations?view=mine'))).conversations;
+    await expect.poll(async () => (await mine())[0], { timeout: 20_000 }).toMatchObject({ id, state: 'open', snoozedGroup: null });
+    const { entries } = await view(team, id);
+    expect(activities(entries, 'snooze_ended')).toEqual([{ reason: 'group_resolved', groupId: crash.groupId }]);
+    expect((await ok(team('GET', `/conversations/${id}/links`))).links).toMatchObject([{ readable: true, state: 'resolved', resolvedIn: '1.5.1' }]);
+
+    const last = await ok(reply(team, id, 'The fix is out, in 1.5.1.', { then: 'solve' }));
+    await released(team, id, last.id);
+    await expect.poll(() => statuses(at.page), { timeout: 20_000 }).toContain('sent: The fix is out, in 1.5.1.');
+    expect(await view(team, id)).toMatchObject({ state: 'solved', assignee: { id: userId } });
+    // Nothing of the crash, the note or the wait was told to them (SU-039).
+    const told = await ok(clientOf(s)('GET', `/conversations/${id}`, { secret: at.sent.findLast(({ secret }) => secret)!.secret! }));
+    expect(JSON.stringify(told)).not.toMatch(/PaymentError|payment sheet|snooz|cgr_/i);
+    await at.context.close();
+  });
+
+  test('with ClickHouse stopped, everything on this page works but the profile’s part of the panel, which says so', async ({ playwright }) => {
     test.setTimeout(150_000);
     // Its way to ClickHouse is cut under a running server; the other runs of this machine keep theirs.
     const own = new URL(clickhouseUrl());
@@ -621,7 +821,23 @@ test.describe('Loop', () => {
         await proxy.cut();
         const { id: analyticsId } = await analytics.json();
         expect((await admin.get(`/v1/analytics-databases/${analyticsId}/overview`)).status()).toBe(503);
-        await wholeLoop(s, admin, origin, [analyticsId]);
+        await wholeLoop(s, admin, origin, [analyticsId], async (team, id, sessionId) => {
+          // Another conversation of theirs, and what the other databases know of them.
+          await knownElsewhere(admin, s, 'Shop', { sessionId, address: 'ada@example.com' }, origin);
+          await open(s, 'An earlier question', {}, { email: 'ada@example.com' }, origin);
+          const found = Object.fromEntries(await Promise.all(PARTS.map(async (name) => {
+            const since = Date.now();
+            const answer = await part(team, id, name);
+            expect(Date.now() - since, name).toBeLessThan(5_000);
+            return [name, answer];
+          })));
+          expect(found.usage.databases).toMatchObject([{ id: analyticsId, answer: 'unavailable', profile: null, events: [] }]);
+          expect(found.crashes.items).toMatchObject([{ title: expect.stringContaining('ShopError') }]);
+          expect(found.submissions.items).toMatchObject([{ firstTextAnswer: 'Shop answer' }]);
+          expect(found.conversations.items).toMatchObject([{ subject: 'An earlier question' }]);
+          expect(found.email.databases).toMatchObject([{ contact: { address: 'ada@example.com' } }]);
+          expect(found.config.databases).toMatchObject([{ parameters: [{ key: 'checkout', value: 'Shop checkout' }] }]);
+        });
         // Told while it is away, and by the module, which asks here first.
         expect(await capabilities()).toContain('support');
         await admin.dispose();
@@ -678,6 +894,8 @@ test.describe('Keys', () => {
     const tag = await ok(team('POST', '/tags', { name: 'x' }));
     const saved = await ok(team('POST', '/saved-replies', { name: 'x', shortcut: 'x', texts: { en: 'x' } }));
     const block = await ok(team('POST', '/blocks', { kind: 'user', value: 'nobody' }));
+    const crashDatabaseId = (await (await request.post(`/v1/projects/${s.projectId}/crash-databases`, { data: { name: 'App' } })).json()).id as string;
+    const { groupId } = await ok(ask('POST', `${E2E.baseUrl}/v1/crash-databases/${crashDatabaseId}/reports`, s.secret, { eventId: randomUUID(), timestamp: new Date().toISOString(), sdk: { name: 'inlet-sdk', version: '0.6.0' }, kind: 'exception', release: { version: '1.4.0' }, exception: { type: 'PayError', message: 'boom', handled: false, frames: [] } }));
     const at = { conversationId: id };
     /** Every support tool that is not annotated as reading, with what it is given; `false` where it must fail. */
     const tools: Record<string, [Record<string, unknown>, boolean?]> = {
@@ -685,6 +903,8 @@ test.describe('Keys', () => {
       update_support_database: [{ autoSolveDays: 30 }],
       update_conversation: [{ ...at, subject: 'BY-KEY' }, false],
       update_conversations: [{ conversationIds: [id], change: { state: 'waiting', tags: { add: ['BY-KEY'] } } }],
+      link_conversation: [{ ...at, crashDatabaseId, groupId }],
+      unlink_conversation: [{ ...at, groupId }],
       filter_conversation: [{ conversationId: spare.id, action: 'spam' }],
       add_conversation_note: [{ ...at, markdown: 'BY-KEY' }],
       propose_reply: [{ ...at, ...said }],

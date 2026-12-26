@@ -9,6 +9,7 @@ import { apiError } from '../lib/errors.js';
 import { toCsv } from '../lib/csv.js';
 import { requireCrashDatabase } from '../services/access.js';
 import { requireManagementPrincipal } from '../services/principal.js';
+import { supportOf } from '../services/support/links.js';
 import { databaseIdParam, errorsFor } from './schemas.js';
 
 /**
@@ -95,6 +96,10 @@ const groupDetailSchema = groupSchema.omit({ sparkline: true }).extend({
   byRelease: z.array(z.object({ version: z.string(), count: z.int() })),
   byOs: z.array(z.object({ os: z.string(), count: z.int() })),
   timeline: timelineSchema,
+  support: z
+    .array(z.object({ supportDatabaseId: z.string(), name: z.string(), linked: z.int().describe('Conversations linked to the group.'), waiting: z.int().describe('Of them, those that wait for its resolution.') }))
+    .nullable()
+    .describe('CR-122: the support databases you can read that have conversations linked to the group, those in Filtered left out. Null: it could not be told in time.'),
 });
 
 const reportSchema = z.object({
@@ -283,6 +288,8 @@ export function crashReadRoutes(ctx: AppContext): FastifyPluginAsyncZod {
         const principal = await requireManagementPrincipal(ctx, request);
         const { database } = await requireCrashDatabase(ctx.db, principal, request.params.databaseId, 'viewer');
         const group = await requireGroup(database.id, request.params.groupId);
+        // Beside the rest, which does not wait behind it.
+        const support = supportOf(ctx, principal, group.id);
         const names = await releaseNames(database.id);
         const { days, ...filters } = request.query;
         // CR-041: the same filters as the list reshape the breakdowns and the timeline. The
@@ -296,6 +303,7 @@ export function crashReadRoutes(ctx: AppContext): FastifyPluginAsyncZod {
           byRelease: byRelease.map((r) => ({ version: names.get(String(r.release_id)) ?? '?', count: Number(r.n) })),
           byOs: byOs.map((r) => ({ os: String(r.os_name), count: Number(r.n) })),
           timeline: await timeline(database.id, { release: filters.release, os: filters.os }, days, group.id),
+          support: await support,
         };
       },
     );

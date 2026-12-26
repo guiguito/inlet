@@ -15,6 +15,13 @@
       "when": 1798211069289,
       "tag": "0001_support",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798231129151,
+      "tag": "0002_support_links",
+      "breakpoints": true
     }
   ]
 }

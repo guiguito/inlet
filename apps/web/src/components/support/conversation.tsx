@@ -11,7 +11,9 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { formatDateTime } from '@/lib/format';
 import { ConversationDialog, blockOf, type Asking } from './conversation-dialogs';
 import { moveBox } from './drafts';
-import { FILTERED_WORDS, STATE_WORDS, ageWords, isClaimed, personName, useRefreshInbox } from './parts';
+import { backWords } from './entry-words';
+import { LinkDialog, crashWord, useCrashDatabases, mayLink, useCrashLinks, useFreshLinks, useStayed } from './link-dialog';
+import { FILTERED_WORDS, STATE_WORDS, ageWords, capital, isClaimed, personName, subjectOf, useRefreshInbox } from './parts';
 import { Proposal } from './proposal';
 import { ReplyBox } from './reply-box';
 import { useShortcuts } from './shortcuts';
@@ -86,7 +88,7 @@ export function Conversation({
   const region = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const [slot, setSlot] = useState<HTMLElement | null>(null);
-  const [asking, setAsking] = useState<Asking | null>(null);
+  const [asking, setAsking] = useState<Asking | 'link' | null>(null);
   const [snoozing, setSnoozing] = useState(false);
   const last = entries.at(-1)?.position ?? 0;
   const deleted = error instanceof ApiError && error.code === 'conversation_not_found';
@@ -202,13 +204,39 @@ export function Conversation({
   }, []);
   const others = whoElse(conversation.presence, userId, nameOf);
 
+  // --- Crashes (SU-015, SU-072) -------------------------------------------------------
+
+  const links = useCrashLinks(database.id, id);
+  useFreshLinks(database.id, conversation);
+  const crashDatabases = useCrashDatabases(database.id, id, database.projectId, useStayed() && editable);
+  const linkTo = (groupId: string | null) => links.data?.find((link) => link.groupId === groupId);
+  const crashOf = (groupId: string) => {
+    const link = linkTo(groupId);
+    return link?.readable ? link.title : null;
+  };
+  // A crash that was opened again by hand leaves no entry here: what may be waited for is read when it is asked.
+  useEffect(() => {
+    if (snoozing) void links.refetch();
+  }, [snoozing]);
+  const awaited = linkTo(conversation.snoozedGroup);
+  const open = links.data?.flatMap((link) => (link.readable && link.state === 'open' ? [link] : [])) ?? [];
+  const back = backWords(conversation, links.data);
+
   // --- Changes ----------------------------------------------------------------------
 
   const useChange = () => useAct({ mutationFn: (patch: SupportChange) => inboxApi.change(database.id, id, patch), onSuccess: refresh, onError: (error) => void toast.error(errorText(error)) });
   // One each: two quick presses on two things are two acts.
   const assign = useChange();
   const move = useChange();
-  const snooze = useChange();
+  // A crash that was fixed or unlinked meanwhile is no longer to be offered.
+  const snooze = useAct({
+    mutationFn: (value: Snooze) => inboxApi.change(database.id, id, { snooze: value }),
+    onSuccess: refresh,
+    onError: (error) => {
+      toast.error(errorText(error));
+      void links.refetch();
+    },
+  });
   const rank = useChange();
   const restore = useAct({
     mutationFn: () => inboxApi.restore(database.id, id),
@@ -232,9 +260,9 @@ export function Conversation({
 
   const { state, filteredReason } = conversation;
   const solved = state === 'solved';
-  const snoozed = conversation.snoozedUntil !== null || conversation.snoozedUntilReply;
+  const snoozed = conversation.snoozedUntil !== null || conversation.snoozedUntilReply || conversation.snoozedGroup !== null;
   const inbox = editable && !filteredReason;
-  const onSnooze = (value: Snooze) => snooze.mutate({ snooze: value });
+  const onSnooze = (value: Snooze) => snooze.mutate(value);
   useShortcuts({
     a: editable && conversation.assignee?.id !== userId ? () => assign.mutate({ assigneeId: userId }) : undefined,
     e: inbox && !solved ? () => move.mutate({ state: 'solved' }) : undefined,
@@ -254,7 +282,7 @@ export function Conversation({
               <ArrowLeftIcon />
             </Button>
             <h2 ref={heading} tabIndex={-1} dir="auto" className="min-w-0 grow truncate text-left text-base font-semibold tracking-tight outline-hidden focus-visible:outline-hidden" title={conversation.subject}>
-              {conversation.subject || 'No subject'}
+              {subjectOf(conversation.subject)}
             </h2>
             {others ? (
               // The names give way before the subject does, down to a few letters.
@@ -296,7 +324,7 @@ export function Conversation({
                   </Button>
                 ) : (
                   <>
-                    <SnoozeMenu snoozed={snoozed} open={snoozing} onOpenChange={setSnoozing} onSnooze={onSnooze} onDate={() => setAsking('snooze')} />
+                    <SnoozeMenu snoozed={snoozed} crashes={open} open={snoozing} onOpenChange={setSnoozing} onSnooze={onSnooze} onDate={() => setAsking('snooze')} />
                     <Button variant="outline" size="sm" className="px-2.5" title="Solve (e)" onClick={() => move.mutate({ state: 'solved' })}>
                       <CheckIcon />
                       Solve
@@ -316,6 +344,7 @@ export function Conversation({
                 {inbox && state !== 'open' && !solved ? <DropdownMenuItem onSelect={() => move.mutate({ state: 'open' })}>Mark as open</DropdownMenuItem> : null}
                 <DropdownMenuItem onSelect={() => rank.mutate({ priority: conversation.priority === 'urgent' ? 'normal' : 'urgent' })}>{conversation.priority === 'urgent' ? 'Mark as not urgent' : 'Mark as urgent'}</DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => setAsking('subject')}>Change the subject…</DropdownMenuItem>
+                {mayLink(crashDatabases) ? <DropdownMenuItem onSelect={() => setAsking('link')}>Link a crash…</DropdownMenuItem> : null}
                 {inbox ? <DropdownMenuItem onSelect={() => setAsking('merge')}>Merge into another…</DropdownMenuItem> : null}
                 <DropdownMenuSeparator />
                 {filteredReason ? <DropdownMenuItem onSelect={() => restore.mutate()}>Bring back to the inbox</DropdownMenuItem> : <DropdownMenuItem onSelect={() => setAsking('spam')}>Mark as spam…</DropdownMenuItem>}
@@ -334,12 +363,31 @@ export function Conversation({
         {error && !isSessionError(error) ? <Notice>{deleted ? 'This conversation was deleted meanwhile. What you see is what it was.' : 'Not up to date: Inlet does not answer. It is asked again every few seconds.'}</Notice> : null}
         {snoozed ? (
           <Notice>
-            <span className="numeric">Snoozed until {conversation.snoozedUntil ? formatDateTime(conversation.snoozedUntil) : `${name} writes`}.</span>
+            <span className="numeric">Snoozed until {conversation.snoozedGroup ? 'the crash is fixed' : conversation.snoozedUntil ? formatDateTime(conversation.snoozedUntil) : `${name} writes`}.</span>
             {editable ? (
               <button type="button" className="font-medium underline underline-offset-4" onClick={() => (onSnooze(null), heading.current?.focus())}>
                 End the snooze
               </button>
             ) : null}
+            {conversation.snoozedGroup ? (
+              // A line of its own, whose height is kept until the name is there.
+              <span dir="auto" className="h-5 w-full truncate text-left text-muted-foreground" title={awaited && capital(crashWord(awaited))}>
+                {awaited ? capital(crashWord(awaited)) : null}
+              </span>
+            ) : null}
+          </Notice>
+        ) : back ? (
+          <Notice>
+            <span>
+              The crash group you were waiting for {back.words}
+              {back.release ? (
+                <>
+                  {' '}
+                  in <bdi className="break-all font-medium">{back.release}</bdi>
+                </>
+              ) : null}
+              .
+            </span>
           </Notice>
         ) : null}
         {conversation.mergedFrom ? <Notice>Conversation {conversation.mergedFrom.number} was merged into this one.</Notice> : null}
@@ -365,6 +413,7 @@ export function Conversation({
         personName={name}
         claimed={isClaimed(requester)}
         nameOf={nameOf}
+        crashOf={crashOf}
         newAfter={newAfter}
         seen={seen}
         gap={gap}
@@ -397,7 +446,7 @@ export function Conversation({
         />
       ) : null}
 
-      {asking ? (
+      {asking === 'link' ? <LinkDialog databaseId={database.id} projectId={database.projectId} conversation={conversation} onClose={() => setAsking(null)} /> : asking ? (
         <ConversationDialog
           asking={asking}
           databaseId={database.id}

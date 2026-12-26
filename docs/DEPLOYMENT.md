@@ -991,7 +991,7 @@ Drop `--profile analytics` from both commands on a deployment without analytics.
 
 ### To the release with Customer Support
 
-A deployment of the release with Email upgrades itself when the new version starts, by an added migration. It keeps every row and changes none: it adds the tables of support, a few columns to `projects`, `invitations`,
+A deployment of the release with Email upgrades itself when the new version starts, by two added migrations. It keeps every row and changes none: it adds the tables of support, a few columns to `projects`, `invitations`,
 `notification_deliveries` and `analytics_pending_erasures`, and values to one type. It took 0.3 seconds with a million Slack announcements in the database. All of it happens in one transaction.
 
 Do not start it while a backup of PostgreSQL runs: [Upgrading](#upgrading) says what you see then.
@@ -1027,7 +1027,32 @@ as soon as the new version is back. In this order:
 3. Erase again whoever was erased meanwhile, and those you noted before. In a support database, nothing of them was erased.
 4. If you did delete a project with a support database, revoke its webhook in Slack: its address is still in the database.
 
-Replies that were on their way leave now, late, and snoozes end. No other conversation, reply or setting of support is touched by the previous version.
+Replies that were on their way leave now, late, and snoozes end. So does the wait for a crash that was resolved, ignored or deleted meanwhile. No other conversation, reply or setting of support is touched by the previous version.
+
+#### If you run the first part of support already
+
+Only if you installed Inlet between December 25, 2026 and the version that shows crashes beside a conversation. The upgrade keeps everything. It holds the tables of support while it runs: about ten seconds with 200,000 conversations, on a busy laptop.
+
+You can go back to that first part. It does not know that a conversation waits for a crash, and shows it in **Waiting** or **To answer**. **Once the new version is back, a conversation whose person wrote meanwhile is hidden in Snoozed, unanswered.** So run this in PostgreSQL as soon as it has started:
+
+```sql
+begin;
+-- Waits that the person, or a member, ended meanwhile.
+update support_conversations c set snoozed_group = null
+where snoozed_group is not null and (state = 'solved' or exists (
+  select 1 from support_entries e
+  where e.conversation_id = c.id and (e.kind = 'message' or e.activity_kind in ('snoozed', 'snooze_ended'))
+    and e.position > (select max(a.position) from support_entries a
+                      where a.conversation_id = c.id and a.activity_kind = 'snoozed' and a.details ? 'groupId')));
+-- The sessions of whoever wrote meanwhile, by which their crashes are found.
+update support_participants set session_ids = array[session_id]
+where session_id is not null and session_ids[1] is distinct from session_id;
+-- The links of conversations merged meanwhile.
+update support_crash_links l set conversation_id = c.merged_into from support_conversations c
+where c.id = l.conversation_id and c.merged_into is not null
+  and not exists (select 1 from support_crash_links o where o.conversation_id = c.merged_into and o.crash_group_id = l.crash_group_id);
+commit;
+```
 
 ### To the release with Email
 
@@ -1302,7 +1327,7 @@ closing the database pool. A call to a provider lasts 10 seconds at most, so giv
 of 10 seconds to stop: the Compose file sets `stop_grace_period: 30s`. If it is killed before, no message is lost: those whose answer was not
 written are `unknown` until the provider's events or a repeat under the same key settle them.
 
-One worker releases support replies, every second, once their ten seconds are over. It also ends snoozes, and deletes what is past its time: images nobody sent, filtered conversations after 30 days,
+One worker releases support replies, every second, once their ten seconds are over. It also ends snoozes, those that wait for a crash within five seconds of its resolution, and deletes what is past its time: images nobody sent, filtered conversations after 30 days,
 and each hour the conversations past their retention. A reply that was due while Inlet was stopped leaves when it starts.
 
 The answers of the support client routes and their limits are kept in memory, for one process: with a second API container, a person could wait up to ten minutes for a reply.

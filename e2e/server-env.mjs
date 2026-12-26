@@ -36,4 +36,6 @@ export const serverEnv = () => ({
   // The suite makes hundreds of requests in a minute; the limits themselves are
   // covered by the API integration tests.
   INLET_DISABLE_RATE_LIMITS: 'true',
+  // Both projects run on one server in CI, and make more databases than a deployment's default of 50. The limit has its own test.
+  INLET_ANALYTICS_DATABASES_MAX: '175',
 });

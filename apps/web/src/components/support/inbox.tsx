@@ -18,8 +18,9 @@ import { Conversation } from './conversation';
 import { ConversationList } from './conversation-list';
 import { ExportMenu } from './export-menu';
 import { FiltersDialog, asQuery, filterWords, useFilters } from './filters-dialog';
+import { crashWord } from './link-dialog';
 import { forgetStarted, resumeOpenings, useOpening } from './openings';
-import { VIEW_WORDS, canEdit, countWords, type SupportPanelProps } from './parts';
+import { VIEW_WORDS, canEdit, countWords, isSeen, quoted, type SupportPanelProps } from './parts';
 import { RequesterPanel } from './requester-panel';
 import { resumeSending } from './sending';
 import { SessionNotice } from './session-notice';
@@ -99,7 +100,17 @@ export default function InboxPanel({ database, role, members, userId }: SupportP
     if (strangers) void queryClient.invalidateQueries({ queryKey: ['members', 'supportDatabase', database.id] });
   }, [strangers]);
   const tags = useQuery({ queryKey: ['support-tags', database.id], queryFn: () => api.listSupportTags(database.id), enabled: filters.tag !== undefined });
-  const words = filterWords(filters, nameOf, (id) => tags.data?.find((tag) => tag.id === id)?.name ?? id);
+  // What the crash group of the filter is, by the rights of the reader: every row is linked to it, so the links of one say it.
+  const crashGroupId = filter.crashGroupId;
+  const linkedRow = crashGroupId && !search && !list.isPlaceholderData ? rows[0]?.id : undefined;
+  const crashRead = useQuery({
+    queryKey: ['support-filter-crash', database.id, crashGroupId],
+    queryFn: async ({ signal }) => (await inboxApi.links(database.id, linkedRow!, signal)).links.find(({ groupId }) => groupId === crashGroupId) ?? null,
+    enabled: linkedRow !== undefined,
+    staleTime: 60_000,
+  });
+  const crash = crashRead.data;
+  const words = filterWords(filters, nameOf, (id) => tags.data?.find((tag) => tag.id === id)?.name ?? id, crash ? crashWord(crash) : null);
 
   const anchor = useRef<string | null>(null);
   const onSelect = (row: SupportConversationRow, on: boolean, range: boolean) => {
@@ -308,7 +319,7 @@ export default function InboxPanel({ database, role, members, userId }: SupportP
                 {words.map(({ name, words: said }) => (
                   <li key={name} className="flex max-w-full items-center gap-1 rounded-full bg-secondary py-0.5 pl-2.5 pr-1 text-xs">
                     <span className="truncate">{said}</span>
-                    <button type="button" aria-label={`Remove the filter ${said}`} className="grid size-4 shrink-0 place-items-center rounded-full hover:bg-foreground/15" onClick={() => go({ [name]: null })}>
+                    <button type="button" aria-label={`Remove the filter ${said}`} className="grid size-4 shrink-0 place-items-center rounded-full hover:bg-foreground/15" onClick={() => go({ [name]: null, ...(name === 'crashGroupId' ? { waits: null } : {}) })}>
                       <XIcon className="size-3" />
                     </button>
                   </li>
@@ -320,6 +331,9 @@ export default function InboxPanel({ database, role, members, userId }: SupportP
           {selected.size > 0 ? (
             <BulkBar
               databaseId={database.id}
+              // What a search finds is of the whole inbox, and linked to anything.
+              crash={!search && crash?.readable && crash.state === 'open' ? crash : null}
+              onSnoozeOpen={() => linkedRow && void crashRead.refetch()}
               selected={selected}
               members={members}
               userId={userId}
@@ -348,7 +362,7 @@ export default function InboxPanel({ database, role, members, userId }: SupportP
                   {outcome.refused.map(({ id, row, why }) => (
                     <li key={id} className="break-words">
                       <span className="font-medium" dir="auto">
-                        {row ? `${row.number}, ${row.subject || 'no subject'}` : id}
+                        {row ? `${row.number}, ${isSeen(row.subject) ? quoted(row.subject) : 'no subject'}` : id}
                       </span>
                       : {why}.
                     </li>
@@ -463,7 +477,7 @@ export default function InboxPanel({ database, role, members, userId }: SupportP
 
         {conversation ? (
           <aside aria-label="About the person" className={cn('min-h-0 overflow-y-auto overscroll-contain @min-[60rem]/inbox:block @min-[60rem]/inbox:w-64 @min-[60rem]/inbox:flex-none @min-[60rem]/inbox:border-l @min-[84rem]/inbox:w-80', about ? 'min-w-0 flex-1' : 'hidden')}>
-            <RequesterPanel key={conversation.id} databaseId={database.id} conversation={conversation} />
+            <RequesterPanel key={conversation.id} databaseId={database.id} conversation={conversation} editable={editable} />
           </aside>
         ) : null}
       </div>

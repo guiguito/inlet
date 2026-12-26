@@ -1066,7 +1066,8 @@ GET  /v1/crash-databases/{id}/stats?days=30&by=day|release|os|kind (plus the lis
 
 The groups list returns `{groups, total}`; `sort` is `lastSeen` (default), `firstSeen`,
 `count` or `affectedUsers`; each group carries a `sparkline` of reports per day over
-`days`. A group detail adds `byRelease`, `byOs` and a `timeline`
+`days`. A group detail adds `byRelease`, `byOs`, `support` (the
+[conversations linked to it](#support-what-inlet-knows-of-the-person)) and a `timeline`
 (`{days: [{day, reports, newGroups}], releases: [{version, day}]}`). Stats return the
 same timeline for the whole database, reshaped by the filters, served from a daily rollup
 and never by scanning reports; with `by=release`, `os` or `kind` they also carry
@@ -3532,6 +3533,9 @@ POST              …/conversations/{conversationId}/merge                      
 POST              …/conversations/{conversationId}/spam, …/restore            to Filtered, and back
 POST              …/conversations/{conversationId}/read                       {position}, a member only
 POST|DELETE       …/conversations/{conversationId}/presence                   a member only
+GET               …/conversations/{conversationId}/context/{part}             conversations | crashes | submissions | usage | email | config
+GET|POST          …/conversations/{conversationId}/links                      to crash groups: {crashDatabaseId, groupId}
+DELETE            …/conversations/{conversationId}/links/{groupId}
 POST              /v1/support-databases/{id}/uploads                          an image for a reply or a note
 GET               /v1/support-databases/{id}/attachments/{attachmentId}
 GET|POST          /v1/support-databases/{id}/blocks, DELETE …/blocks/{blockId}
@@ -3541,13 +3545,14 @@ GET|PATCH         /v1/support-databases/{id}/members/me                       th
 GET               /v1/support-databases/{id}/export                           ?format=json|csv, a file
 POST              /v1/support-databases/{id}/export                           the JSON a page at a time
 POST              /v1/support-databases/{id}/export/person                    {kind: user | installation | address, id}
+POST              /v1/projects/{projectId}/support-conversations/find         {userIds?, installationIds?, sessionIds?, addresses?}
 ```
 
 Members, invitations and Slack settings are those of the other databases, under `/v1/support-databases/{id}`. The kinds of announcement are in `supportKinds`. `contentLevel` begins at
 `link_only`; `answers` adds the first 300 characters of what the person wrote, and `answers_with_email` is refused.
 
 **The list** takes `view`: `to_answer` when left out, `unassigned`, `waiting`, `snoozed`, `solved`, `filtered`, `all`, and for a member `mine` and `mentions`. It can be narrowed by `tag`, `assigneeId`, `priority`, `state`,
-`language`, `appVersion`, `from` and `to`. `counts` are of the whole views.
+`language`, `appVersion`, `from` and `to`, and by `crashGroupId`, for the conversations linked to a crash group, with `waits=true` for those that wait for it. The export takes the same. `counts` are of the whole views.
 
 **A reply** is Markdown: paragraphs, bold, italic, lists, quotes, links and code. `lastSeen` is the `position` of the last entry its author saw. When something was written since, the answer is
 `409 conversation_changed` and nothing was sent: `details` is an object with the `entries` since, at most 50, and `before`, which is not null when there are more to read. `then` says what the conversation becomes: `wait`, `solve` or `open`. The
@@ -3559,6 +3564,33 @@ Once it may, it sends one reply after each message the person wrote, and 100 an 
 
 **Opening a conversation** takes `from`. With `"team"`, a member writes first to a `userId`, with `subject` and `markdown`. With `"person"`, your backend brings in what somebody said elsewhere, with `text` and a `userId`, an `email` or both: the user
 ID is taken as proven, and the conversation is shown to that user, so never copy it from what somebody typed: leave it out and give the address, which is stored as vouched for by you. This one and `/messages` are for a secret key alone, and are the only ways a key writes in a person's name while key replies are off. The team sees which key it was.
+
+### Support: what Inlet knows of the person
+
+`GET …/context/{part}` answers one part, for a Viewer or above. Ask for the parts apart, at once: a slow one then delays no other. Each is looked for by the IDs of the person who writes, in the databases of the project that the
+caller can read. The others are not mentioned. [SUPPORT.md](SUPPORT.md#what-your-team-sees-beside-a-conversation) says which IDs an application must send.
+
+| Part | Holds |
+| --- | --- |
+| `conversations` | `items`: their latest 20 others in this support database, by a user ID verified on both sides, by device or by address |
+| `crashes` | `items`: 20 crash groups at most, those of the conversation's sessions first, then the latest. `state`, `resolvedIn`, `reports`, and `linked` |
+| `submissions` | `items`: the latest 20 |
+| `usage` | `databases`: for each analytics database, `profile` or null, and the last 20 `events` before the person's latest message: `name`, `at`, and `screen`, the screen of a `screen_viewed` as the application named it, null for any other. `answer` is `ok`; `partial` when the older events did not come in time; `unavailable` when the event store did not answer within a second. Only `ok` with a null `profile` says that there is none |
+| `email` | `databases`: `contact` or null, its last 5 `messages`, and `suppressed` |
+| `config` | `databases`: the parameters of the active version whose value for them is not the default, computed now. `?country=FR` computes with a country; without it none is used |
+
+`by`, or `foundBy`, says what found each: `{ "kind": "user" | "installation" | "session" | "address" | "device", "proof": "verified" | "vouched" | "claimed" }`. `claimed`, at the head of the part, names the kinds that may lead to
+somebody else's data. **Tell the person nothing that was found that way.**
+
+**Links.** `POST …/links` answers `201`, or `200` when the link was there, with all of them. A conversation has ten at most, to groups of its project. Whatever the reason a group cannot be linked, the answer is `404 crash_group_not_found`. A
+link whose group the caller cannot read is `{ "groupId", "linkedAt", "readable": false, "deleted" }`.
+
+**Waiting for a crash.** `PATCH …/conversations/{conversationId}` takes `{ "snooze": { "crashGroupId": "cgr_…" } }`, for a group that is linked, `open` and readable. The other two are `{ "until": "…" }` and `{ "untilReply": true }`, and `null` ends any. The
+conversation comes back within seconds once the group is resolved, ignored or deleted, or its link removed. Its activity `snooze_ended` holds the `reason` and the `groupId`. A later regression opens it again, once.
+
+**From an ID to the conversations.** `POST /v1/projects/{projectId}/support-conversations/find` takes 1 to 20 IDs in all, and answers `items`, the latest 20 conversations that carry one, without those in Filtered. The list is empty when the caller can read no support
+database there. `503 support_busy`, with `Retry-After`, says that it is not known whether there are any. The detail of a crash group has `support`: for each support database that the caller can read, how many conversations are `linked` and how many are
+`waiting`. It is `null` when that is not known.
 
 ### Support: sending again safely
 
@@ -3603,7 +3635,8 @@ The header is optional. It only ever refuses, and gives no right. It is not look
 | `signed_in_as_another` | 409 | `Inlet-As` names another member than the one who is signed in. |
 | `name_conflict` | 409 | Another tag has that name, or another saved reply that shortcut. |
 | `support_limit_reached` | 409 | One conversation, entry, tag, saved reply or block too many. The message names the limit. |
-| `support_busy` | 503 | The support database, or its project, is being deleted. Nothing was written. With `Retry-After`: send the same request again. Any request that writes may be answered so. |
+| `crash_group_not_found` | 404 | No such crash group that the caller can read in this project, or no such link. |
+| `support_busy` | 503 | The support database, or its project, is being deleted. Nothing was written. With `Retry-After`: send the same request again. Any request that writes may be answered so. `find` answers it too, when support did not answer within a second, and so do `links` and a part of the context that could not be read within five: nothing was asked to be written, and what they hold is not known. |
 | `confirmation_mismatch` | 400 | A deletion without the exact name of the database, or the number of the conversation. |
 | `rate_limit_exceeded` | 429 | Too many requests by one person. `Retry-After` says when. |
 
@@ -3929,6 +3962,8 @@ cross-origin request are all refused.
 | Obtain a user token | No | Yes | Not supported |
 | End every user token of a project | No | No | Project Admin |
 | List and read support databases, conversations, tags, saved replies, blocks and activity; search, export | No | Yes | Viewer or above |
+| Read what Inlet knows of the person of a conversation, and its links | No | Yes, from every database of the project | Viewer or above, and only from the databases they can read |
+| Link a conversation to a crash group, or snooze it on one | No | Yes | Creator or Admin, who can read the crash database |
 | Create, rename a support database | No | Yes | Creator or Admin |
 | Change a support database's language, automatic solving, retention, whether user tokens are required | No | Yes | Database or project Admin |
 | Change the public name or the name on key replies; turn key replies on | No | No | Database or project Admin |

@@ -1,13 +1,12 @@
 import { z } from 'zod';
 import type { FastifyPluginAsyncZod, ZodTypeProvider } from 'fastify-type-provider-zod';
-import { parseContext, type CompiledConfig } from '@inlet/shared';
 import type { AppContext } from '../context.js';
 import { createAddressCeiling } from '../lib/address-ceiling.js';
 import { createCountrySource } from '../lib/country.js';
 import { ApiError, apiError } from '../lib/errors.js';
 import { requireConfigDatabase } from '../services/access.js';
-import { answerFetch, CONFIG_FETCH_BODY_MAX_BYTES, compiledVersion, compileVersion, credentialFor, trackConfigCeiling } from '../services/config-delivery.js';
-import { templateOf } from '../services/config-draft.js';
+import { answerFetch, CONFIG_FETCH_BODY_MAX_BYTES, credentialFor, trackConfigCeiling } from '../services/config-delivery.js';
+import { previewConfig } from '../services/config-preview.js';
 import { readConfigReach } from '../services/config-reach.js';
 import { bearerToken, requireManagementPrincipal } from '../services/principal.js';
 import { databaseIdParam, errorsFor } from './schemas.js';
@@ -241,20 +240,7 @@ export function configFetchRoutes(ctx: AppContext): FastifyPluginAsyncZod {
       async (request) => {
         const principal = await requireManagementPrincipal(ctx, request);
         const { database } = await requireConfigDatabase(ctx.db, principal, request.params.databaseId, 'viewer');
-        const { context, warnings } = parseContext(request.body.context);
-        const asked = request.body.source;
-        const number = asked === 'draft' ? null : asked === 'active' ? database.activeVersionNumber : asked;
-        let compiledConfig: CompiledConfig | null = null;
-        if (asked === 'draft') {
-          compiledConfig = compileVersion(await templateOf(ctx, database, 'draft'), 0).config;
-        } else if (number !== null) {
-          // The compiled version the fetch path holds, so a preview of the active version is the fetch's evaluation.
-          compiledConfig = (await compiledVersion(ctx, database.id, number)).config;
-        }
-        const explained = compiledConfig
-          ? compiledConfig.explain(context, Date.now())
-          : { values: {}, experiments: {}, parameters: [], conditions: [], problems: [] };
-        return { source: asked, version: number, live: compiledConfig?.live ?? [], ...explained, warnings };
+        return previewConfig(ctx, database, request.body.source, request.body.context);
       },
     );
 

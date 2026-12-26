@@ -1,3 +1,4 @@
+import { nextState, type SupportCause } from '@inlet/shared/support-core';
 import type { ReplySituation, ReplyUndo, SupportConversationRow } from '../../db/schema.js';
 
 /** The ten seconds of a reply as values (SU-012, SU-082): what the conversation was before it, and is without it. Pure. */
@@ -13,6 +14,7 @@ export const situationOf = (row: SupportConversationRow): ReplySituation => ({
   assigneeId: row.assigneeId,
   snoozedUntil: iso(row.snoozedUntil),
   snoozedUntilReply: row.snoozedUntilReply,
+  snoozedGroup: row.snoozedGroup,
   awaitingSince: iso(row.awaitingSince),
 });
 
@@ -60,13 +62,38 @@ export function without(now: ReplySituation, { before, after }: ReplyUndo, { ans
   if (now.assigneeId === after.assigneeId) left.assigneeId = before.assigneeId;
   // One that is solved neither waits nor is snoozed (SU-015, SU-124).
   if (left.state === 'solved') return left;
-  if (!wrote && now.snoozedUntil === after.snoozedUntil && now.snoozedUntilReply === after.snoozedUntilReply) {
+  if (!wrote && now.snoozedUntil === after.snoozedUntil && now.snoozedUntilReply === after.snoozedUntilReply && now.snoozedGroup === after.snoozedGroup) {
     left.snoozedUntil = before.snoozedUntil;
     left.snoozedUntilReply = before.snoozedUntilReply;
+    left.snoozedGroup = before.snoozedGroup;
   }
   // Somebody who solved it since ended the wait there was.
   if (!answered && now.solvedAt === after.solvedAt) left.awaitingSince = earlier(before.awaitingSince, now.awaitingSince);
   return left;
+}
+
+/**
+ * SU-012: `cause` leaves the state `now`, and would not have without the replies on their way, the latest first: one of them had
+ * made it so already. Of that one, what it restores is what the cause would have made of it. Null when there is none. Only
+ * one: what an earlier reply restores is not the present state any more, once this one is taken back.
+ */
+export function reached<T extends { undo: ReplyUndo }>(now: ReplySituation, cause: SupportCause, leaving: T[]): T | null {
+  let told: Pick<ReplySituation, 'state' | 'stateSince'> = now;
+  for (const one of leaving) {
+    const { before, after } = one.undo;
+    if (!sameState(told, after)) continue;
+    const state = nextState(before.state, cause);
+    if (state !== before.state) return { ...one, undo: { ...one.undo, before: { ...before, state, stateSince: now.stateSince, timesReopened: before.timesReopened + (before.state === 'solved' ? 1 : 0) } } };
+    told = before;
+  }
+  return null;
+}
+
+/** SU-015: a snooze that ended since is not restored. Null when it held none. */
+export function unsnoozed(undo: ReplyUndo): ReplyUndo | null {
+  const awake = (of: ReplySituation): ReplySituation => ({ ...of, snoozedUntil: null, snoozedUntilReply: false, snoozedGroup: null });
+  const isAwake = (of: ReplySituation) => !of.snoozedUntil && !of.snoozedUntilReply && !of.snoozedGroup;
+  return isAwake(undo.before) && isAwake(undo.after) ? null : { ...undo, before: awake(undo.before), after: awake(undo.after) };
 }
 
 /**

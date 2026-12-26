@@ -16,15 +16,18 @@ import { TEST_DATABASE } from '../setup/config.js';
 /**
  * A database of Release 10, which is deployed, becomes one of the version with Support by the ordinary migration (DECISIONS 38.1):
  * the same as a new one, with its data in it. And going back is starting the version before again: it only adds.
+ * So does a database of stage A of Release 13, by the migration of stage B.
  */
 const SERVER = process.env.INLET_TEST_UPGRADE_URL ?? 'postgresql://inlet:inlet@127.0.0.1:5433';
 const DRIZZLE = fileURLToPath(new URL('../../drizzle', import.meta.url));
 const OLD = `${TEST_DATABASE}_release_10`;
+const STAGE_A = `${TEST_DATABASE}_stage_a`;
 const FRESH = `${TEST_DATABASE}_fresh_support`;
 
 const quiet = { info: () => undefined, warn: () => undefined };
 const admin = new Client({ connectionString: `${SERVER}/postgres` });
 const folder = mkdtempSync(path.join(tmpdir(), 'inlet-release-10-'));
+const folderA = mkdtempSync(path.join(tmpdir(), 'inlet-stage-a-'));
 
 const recreate = async (name: string): Promise<DbHandle> => {
   await admin.query(`drop database if exists ${name} with (force)`);
@@ -34,9 +37,12 @@ const recreate = async (name: string): Promise<DbHandle> => {
 
 const migrationFiles = () => readMigrationFiles({ migrationsFolder: DRIZZLE }).length;
 const release10 = (of: DbHandle) => migrate(of.db, { migrationsFolder: folder, migrationsTable: 'inlet_migrations' });
+const stageA = (of: DbHandle) => migrate(of.db, { migrationsFolder: folderA, migrationsTable: 'inlet_migrations' });
 
-/** The columns the migration adds to a table there was. */
+/** The columns the migrations add to a table there was. */
 const ADDED = ['support_database_id', 'user_token_secret', 'support_conversation_id', 'support_activity_id', 'support_assignee_id', 'support_database_ids'];
+/** And 0002 to the tables of 0001. */
+const ADDED_B = ['snoozed_group', 'session_ids'];
 
 /** A row in each table that the migration changes or refers to, and one of Email. */
 const ROWS = `
@@ -49,17 +55,26 @@ const ROWS = `
   insert into analytics_databases (id, project_id, name, timezone, max_age_days, max_events, lateness_days, installation_secret) values ('adb_1', 'prj_1', 'Usage', 'UTC', 395, 1000, 7, 's');
   insert into analytics_pending_erasures (database_key, kind, erased_id) select key, 'user', 'user-1' from analytics_databases;`;
 
+/** Two conversations of stage A, one of them snoozed, and somebody who gave no session. */
+const ROWS_A = `
+  insert into support_databases (id, project_id, name, public_name, default_language, secret) values ('sup_1', 'prj_1', 'Support', 'Harbour', 'en', 's');
+  insert into support_conversations (id, support_database_id, number, subject, source, awaiting_since, snoozed_until_reply) values ('cnv_1', 'sup_1', 1, 'It crashes', 'app', now(), false), ('cnv_2', 'sup_1', 2, 'Again', 'app', now(), true);
+  insert into support_participants (id, support_database_id, conversation_id, is_requester, session_id) values ('prt_1', 'sup_1', 'cnv_1', true, 'ses_1'), ('prt_2', 'sup_1', 'cnv_2', true, null);`;
+
 beforeAll(async () => {
   await admin.connect();
-  mkdirSync(path.join(folder, 'meta'));
-  cpSync(path.join(DRIZZLE, '0000_initial_schema.sql'), path.join(folder, '0000_initial_schema.sql'));
-  const journal = JSON.parse(readFileSync(path.join(DRIZZLE, 'meta', '_journal.json'), 'utf8')) as { entries: unknown[] };
-  writeFileSync(path.join(folder, 'meta', '_journal.json'), JSON.stringify({ ...journal, entries: journal.entries.slice(0, 1) }));
+  const journal = JSON.parse(readFileSync(path.join(DRIZZLE, 'meta', '_journal.json'), 'utf8')) as { entries: { tag: string }[] };
+  for (const [to, count] of [[folder, 1], [folderA, 2]] as const) {
+    const entries = journal.entries.slice(0, count);
+    mkdirSync(path.join(to, 'meta'));
+    for (const { tag } of entries) cpSync(path.join(DRIZZLE, `${tag}.sql`), path.join(to, `${tag}.sql`));
+    writeFileSync(path.join(to, 'meta', '_journal.json'), JSON.stringify({ ...journal, entries }));
+  }
 });
 afterAll(async () => {
-  for (const name of [OLD, FRESH]) await admin.query(`drop database if exists ${name} with (force)`);
+  for (const name of [OLD, STAGE_A, FRESH]) await admin.query(`drop database if exists ${name} with (force)`);
   await admin.end();
-  rmSync(folder, { recursive: true });
+  for (const one of [folder, folderA]) rmSync(one, { recursive: true });
 });
 
 /** Both databases below are made from the same files, so they are alike also when a file is behind the code: the files are compared with it here. */
@@ -74,9 +89,11 @@ describe('the migrations', () => {
     expect(await generateMigration(last, generateDrizzleJson({ ...schema, extra }))).toEqual([expect.stringContaining('CREATE TABLE "extra"')]);
   });
 
-  it('0001 says what its snapshot says', async () => {
-    const written = readFileSync(path.join(DRIZZLE, '0001_support.sql'), 'utf8').split('--> statement-breakpoint').map((one) => one.trim());
-    expect((await generateMigration(snapshot(names[0]!), snapshot(names[1]!))).map((one) => one.trim())).toEqual(written);
+  it.each([[1, '0001_support.sql', []], [2, '0002_support_links.sql', [expect.stringMatching(/^UPDATE "support_participants" SET "session_ids"/)]]])('%i says what its snapshot says, and what no snapshot can', async (at, file, more) => {
+    const written = readFileSync(path.join(DRIZZLE, file), 'utf8').split('--> statement-breakpoint').map((one) => one.trim());
+    const ofRows = (one: string) => one.startsWith('UPDATE');
+    expect((await generateMigration(snapshot(names[at - 1]!), snapshot(names[at]!))).map((one) => one.trim())).toEqual(written.filter((one) => !ofRows(one)));
+    expect(written.filter(ofRows)).toEqual(more);
   });
 });
 
@@ -101,6 +118,32 @@ it('a database of Release 10 becomes the same as a new one, keeps every row, and
     await release10(old);
     expect(await recorded(old)).toEqual(await recorded(fresh));
     expect(await catalog(old)).toEqual(await catalog(fresh));
+  } finally {
+    await old.pool.end();
+    await fresh.pool.end();
+  }
+});
+
+it('a database of stage A becomes the same as a new one, keeps every row and the session of each person, and stage A finds nothing to do on it', async () => {
+  const [old, fresh] = [await recreate(STAGE_A), await recreate(FRESH)];
+  try {
+    await stageA(old);
+    await old.pool.query(ROWS + ROWS_A);
+    await runMigrations(fresh.db, quiet);
+    const tables = await tablesOf(old);
+    const [before, schema] = [await contents(old, tables, ADDED_B), await catalog(old)];
+    expect(schema).not.toEqual(await catalog(fresh));
+
+    await runMigrations(old.db, quiet);
+    expect(await catalog(old)).toEqual(await catalog(fresh));
+    expect(await contents(old, tables, ADDED_B)).toEqual(before);
+    expect((await old.pool.query('select id, session_ids from support_participants order by id')).rows).toEqual([{ id: 'prt_1', session_ids: ['ses_1'] }, { id: 'prt_2', session_ids: [] }]);
+
+    // Two indexes leave out, or take in, what waits for a crash group. Nothing else of stage A has changed.
+    const now = new Set(await catalog(old));
+    expect(schema.filter((line) => !now.has(line)).map((line) => /^index CREATE INDEX (\w+)/.exec(line)?.[1] ?? line).toSorted()).toEqual(['support_conversations_snoozed_idx', 'support_conversations_to_answer_idx']);
+    await stageA(old);
+    expect(await recorded(old)).toEqual(await recorded(fresh));
   } finally {
     await old.pool.end();
     await fresh.pool.end();

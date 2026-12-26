@@ -5,7 +5,8 @@ import { requireEventStore, type QuerySettings } from '../db/clickhouse.js';
 import { analyticsDatabases, analyticsEventNames, type AnalyticsDatabaseRow } from '../db/schema.js';
 import { apiError } from '../lib/errors.js';
 import { listAccessibleAnalyticsDatabaseIds, type Principal } from './access.js';
-import { RANGE_BOUNDS, SqlParams, indexRecords, oldestKeptDay, querySettings, readSkip, resolveEventNames, runAnalyticsQuery, todayIn, type ReadSkip, type ReadStore } from './analytics-query.js';
+import { eventStoreTime, localDay } from './analytics-derive.js';
+import { RANGE_BOUNDS, SqlParams, addDays, indexRecords, oldestKeptDay, querySettings, readSkip, resolveEventNames, runAnalyticsQuery, todayIn, type ReadSkip, type ReadStore } from './analytics-query.js';
 import { findIdentityLinks, type IdentityLinks } from './identity-links.js';
 
 /**
@@ -16,6 +17,7 @@ import { findIdentityLinks, type IdentityLinks } from './identity-links.js';
  * - `installationProfile`, `userProfile`: a profile read by its exact ID (no slot, AN-205), with
  *   its links to crash groups and submissions (AN-124, through `findIdentityLinks`).
  * - `profileEvents`: a profile's events, newest first, 50 a page (a slot query).
+ * - `knownProfile`: what the context panel of a conversation says of a profile (Customer Support SU-101).
  * - `profileExportHead` and `profileEvents` in pages: the export (AN-125), one slot per page.
  * - `usageProfiles`: the analytics databases holding an installation, for the Usage profile
  *   link of a crash report or a submission (AN-154), never failing when the store is down.
@@ -563,6 +565,122 @@ export async function userProfile(ctx: AppContext, database: AnalyticsDatabaseRo
   return { kind: 'user', user: record, identity, counts, activeDays, window, links };
 }
 
+// --- What a conversation's panel says of it (Customer Support SU-101) ---------------------------------------
+
+/** Of a user ID: how many installations it was seen on, and the rest from the one seen last. */
+export type KnownProfile = Pick<InstallationSummary, 'installationId' | 'userId' | 'platform' | 'platformVersion' | 'appVersion' | 'country' | 'firstSeen' | 'lastSeen'> & { installations: number };
+
+/** Its name is asked for apart (`eventNames`): whoever reads PostgreSQL within a limit does it there. */
+export type KnownEvent = { nameId: number; at: string; /** Its param of that name, whatever the event. */ screen: string | null };
+
+/** Days before they were last here that the first look covers. The store has a partition for each week. */
+const LOOK_DAYS = 7;
+
+/** What an instant is before for whoever wrote at it: by the device's clock, which may be ahead, or because it had arrived. */
+const isBefore = (p: SqlParams, before: Date) => {
+  const at = p.add(eventStoreTime(before.getTime()), "DateTime64(3, 'UTC')");
+  return `(effective_time < ${at} OR received_time < ${at})`;
+};
+
+/** The last partition such an event may be in: a day more, for a clock that is ahead at midnight. */
+const lastDay = (database: AnalyticsDatabaseRow, before: Date) => addDays(localDay(before.getTime(), database.timezone), 1);
+
+type EventTuple = [time: string, eventId: string, nameId: number, screen: string];
+
+/** The latest events of a subject before an instant, as one array, the newest first. `params` are most of an event: they are taken
+ * out of the inner query as they are, so that ClickHouse reads them once it knows which events are left (lazy materialization). */
+const latestSql = (database: AnalyticsDatabaseRow, skip: ReadSkip, p: SqlParams, subject: ProfileSubject, before: Date, limit: number, where: string) =>
+  `(SELECT arrayReverseSort(groupArray((effective_time, event_id, event_name_id, params['screen']))) FROM (
+      SELECT effective_time, event_id, event_name_id, params FROM events
+      WHERE database_key = ${p.add(database.key, 'UInt32')} AND ${subjectOf(subject)(p)} AND ${skip.events(p)} AND ${where}
+        AND local_day <= ${p.add(lastDay(database, before), 'Date')} AND ${isBefore(p, before)}
+      ORDER BY effective_time DESC, event_id DESC LIMIT ${limit}))`;
+
+const knownEvents = (events: EventTuple[]): KnownEvent[] => events.map(([time, , nameId, screen]) => ({ nameId, at: rfc3339(time)!, screen: orNull(screen) }));
+
+/**
+ * One row or none: the profile of a subject without its counts, which read every event of it, as its page has it
+ * (`installationProfile`, `userProfile`). Nothing is read unless `wanted`, a condition whose value is known beforehand.
+ */
+function knownSql(database: AnalyticsDatabaseRow, skip: ReadSkip, p: SqlParams, subject: ProfileSubject, wanted: string): string {
+  const users = (who: string) => `FROM installation_users WHERE ${wanted} AND database_key = ${p.add(database.key, 'UInt32')} AND ${who} AND ${skip.users(p)}`;
+  const row = (userId: string, first: string, last: string, installations: string) =>
+    `CAST(tuple(installation_id, ${userId}, latest.platform, latest.platform_version, latest.app_version, latest.country, ${first}, ${last}, ${installations}),
+          'Tuple(installation_id UUID, user_id String, platform String, platform_version String, app_version String, country String, first_seen Nullable(DateTime64(3, \\'UTC\\')), last_seen Nullable(DateTime64(3, \\'UTC\\')), installations UInt32)') AS known`;
+  if ('installationId' in subject) {
+    const who = `installation_id = ${p.add(subject.installationId, 'UUID')}`;
+    // AN-031, as `latestUserIds`.
+    const userId = `(SELECT argMax(user_id, (at, user_id)) FROM (SELECT user_id, max(last_seen) AS at ${users(who)} GROUP BY user_id))`;
+    return `SELECT ${row(userId, 'first_seen_at', 'last_seen_at', '1')} FROM (${summarySql(database, skip, p, `${wanted} AND ${who}`)})`;
+  }
+  const userId = p.add(subject.userId, 'String');
+  // As `userRecord`: those seen last, or an ID that many share takes the memory of the statement.
+  const seenOn = `SELECT installation_id, min(first_seen) AS user_first, max(last_seen) AS user_last ${users(`user_id = ${userId}`)} AND ${skip.installations(p)}
+          GROUP BY installation_id ORDER BY user_last DESC, installation_id LIMIT ${USER_INSTALLATIONS_MAX}`;
+  return `SELECT ${row(userId, 'min(user_first) OVER ()', 'max(user_last) OVER ()', 'count() OVER ()')}
+          FROM (${summarySql(database, skip, p, `${wanted} AND installation_id IN (SELECT installation_id FROM (${seenOn}))`)}) AS seen_on
+          INNER JOIN (${seenOn}) AS of_user USING (installation_id)
+          ORDER BY user_last DESC, installation_id LIMIT 1`;
+}
+
+type KnownRow = { installation_id: string; user_id: string; platform: string; platform_version: string; app_version: string; country: string; first_seen: string | null; last_seen: string | null; installations: number };
+
+/**
+ * The first of the subjects that the database knows, and its events before an instant in the last week it was here, the newest
+ * first: in one statement, since each one more is a turn in the queue and a way to the store. `from` is the day they begin on.
+ * Null: it knows none (AN-126), which is an answer.
+ */
+export async function knownProfile(ctx: AppContext, database: AnalyticsDatabaseRow, principal: Principal, subjects: readonly ProfileSubject[], before: Date, limit: number, signal: AbortSignal, run = runAnalyticsQuery): Promise<{ subject: ProfileSubject; profile: KnownProfile; events: KnownEvent[]; from: string } | null> {
+  const skip = await readSkip(ctx, database.key);
+  const p = new SqlParams();
+  const at = p.add(eventStoreTime(before.getTime()), "DateTime64(3, 'UTC')");
+  const withs: string[] = [];
+  const columns: string[] = [];
+  subjects.forEach((subject, n) => {
+    const wanted = subjects.slice(0, n).map((_, earlier) => `empty(known_${earlier})`).join(' AND ') || '1';
+    // Scalars: ClickHouse has their values before it chooses the partitions to read.
+    withs.push(
+      `(SELECT groupArray(known) FROM (${knownSql(database, skip, p, subject, wanted)})) AS known_${n}`,
+      `toDate(least(${at}, ifNull(known_${n}[1].last_seen, ${at})), ${p.add(database.timezone, 'String')}) - ${LOOK_DAYS} AS from_${n}`,
+    );
+    columns.push(
+      `known_${n}`,
+      `toString(from_${n}) AS day_${n}`,
+      `${latestSql(database, skip, p, subject, before, limit, `notEmpty(known_${n}) AND local_day >= from_${n}`)} AS events_${n}`,
+    );
+  });
+  if (subjects.length === 0) return null;
+  const [row] = await run(ctx, principal, 'query', (store, settings) => store.query<Record<string, unknown>>(`WITH ${withs.join(',\n')}\nSELECT ${columns.join(',\n')}`, p.values, settings), signal);
+  const n = subjects.findIndex((_, index) => (row![`known_${index}`] as KnownRow[]).length > 0);
+  if (n === -1) return null;
+  const [known] = row![`known_${n}`] as [KnownRow];
+  return {
+    subject: subjects[n]!,
+    profile: {
+      installationId: known.installation_id,
+      userId: orNull(known.user_id),
+      installations: known.installations,
+      platform: orNull(known.platform),
+      platformVersion: orNull(known.platform_version),
+      appVersion: orNull(known.app_version),
+      country: orNull(known.country),
+      firstSeen: rfc3339(known.first_seen),
+      lastSeen: rfc3339(known.last_seen),
+    },
+    events: knownEvents(row![`events_${n}`] as EventTuple[]),
+    from: row![`day_${n}`] as string,
+  };
+}
+
+/** Its events from before the day that `knownProfile` began on. */
+export async function olderEvents(ctx: AppContext, database: AnalyticsDatabaseRow, principal: Principal, subject: ProfileSubject, from: string, before: Date, limit: number, signal: AbortSignal, run = runAnalyticsQuery): Promise<KnownEvent[]> {
+  const skip = await readSkip(ctx, database.key);
+  const p = new SqlParams();
+  const sql = `SELECT ${latestSql(database, skip, p, subject, before, limit, `local_day < ${p.add(from, 'Date')}`)} AS events`;
+  const [row] = await run(ctx, principal, 'query', (store, settings) => store.query<{ events: EventTuple[] }>(sql, p.values, settings), signal);
+  return knownEvents(row!.events);
+}
+
 // --- A profile's events (AN-123) -------------------------------------------------------------------------
 
 export type ProfileSubject = { installationId: string } | { userId: string };
@@ -600,6 +718,16 @@ function subjectOf(subject: ProfileSubject) {
   return 'installationId' in subject ? installationSubject(subject.installationId) : userSubject(subject.userId);
 }
 
+export async function eventNames(ctx: AppContext, database: AnalyticsDatabaseRow, ids: number[]): Promise<Map<number, string>> {
+  const nameIds = [...new Set(ids)];
+  if (nameIds.length === 0) return new Map();
+  const rows = await ctx.db
+    .select({ id: analyticsEventNames.id, name: analyticsEventNames.name })
+    .from(analyticsEventNames)
+    .where(and(eq(analyticsEventNames.databaseKey, database.key), inArray(analyticsEventNames.id, nameIds)));
+  return new Map(rows.map((row) => [Number(row.id), row.name]));
+}
+
 /** One page of a profile's events, read with the caller's slot already held or not (the export's pages each take one). */
 async function readEvents(ctx: AppContext, store: ReadStore, settings: QuerySettings, database: AnalyticsDatabaseRow, skip: ReadSkip, subject: ProfileSubject, query: ProfileEventsQuery & { nameId?: number }, limit: number) {
   const cursor = query.cursor ? decodeCursor(query.cursor, ['h', 't', 'i'] as const) : null;
@@ -631,16 +759,7 @@ async function readEvents(ctx: AppContext, store: ReadStore, settings: QuerySett
     settings,
   );
   const page = rows.slice(0, limit);
-  const nameIds = [...new Set(page.map((row) => Number(row.event_name_id)))];
-  const names = new Map(
-    (nameIds.length === 0
-      ? []
-      : await ctx.db
-          .select({ id: analyticsEventNames.id, name: analyticsEventNames.name })
-          .from(analyticsEventNames)
-          .where(and(eq(analyticsEventNames.databaseKey, database.key), inArray(analyticsEventNames.id, nameIds)))
-    ).map((row) => [Number(row.id), row.name]),
-  );
+  const names = await eventNames(ctx, database, page.map((row) => Number(row.event_name_id)));
   const last = page.at(-1);
   const events: ProfileEvent[] = page.map((row) => ({
     eventId: row.event_id,

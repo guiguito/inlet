@@ -312,15 +312,34 @@ async function lostDevice(tx: Db, databaseId: string, messageId: string, hash: s
 
 type Requester = NewConversation['requester'];
 
-/** SU-013: what is known of the person, for the conversation that continues theirs. */
-export const asRequester = ({ deviceId, userId, userIdVerified, email, emailCertainty, name, installationId, sessionId }: SupportParticipantRow): Requester => ({ deviceId, userId, userIdVerified, email, emailCertainty, name, installationId, sessionId });
+/** The sessions kept of a person in one conversation (`support_participants.session_ids`), the last one first. */
+export const SESSIONS_KEPT = 10;
+
+/**
+ * SU-013: what is known of the person, for the conversation that continues theirs. Of the sessions, the last one alone: the
+ * earlier may be, after a merge, of an installation that this conversation will not carry, and its erasure would miss them.
+ */
+export const asRequester = ({ deviceId, userId, userIdVerified, email, emailCertainty, name, installationId, sessionId }: SupportParticipantRow) =>
+  ({ deviceId, userId, userIdVerified, email, emailCertainty, name, installationId, sessionId, sessionIds: sessionId === null ? [] : [sessionId] }) satisfies Requester;
+
+/**
+ * SU-101: the new session before those the conversation has had, since an application that crashed is opened again in another one.
+ * Another installation begins them anew: one erased by its ID (SU-142) is not found in a conversation that carries another, and
+ * its sessions would stay there.
+ */
+function sessionsOf(body: ClientMessageBody, known: Pick<SupportParticipantRow, 'installationId' | 'sessionIds'>): Pick<Requester, 'sessionId' | 'sessionIds'> {
+  const moved = Boolean(body.installationId && known.installationId && body.installationId !== known.installationId);
+  if (!body.sessionId && !moved) return {};
+  const sessionIds = [...new Set([...(body.sessionId ? [body.sessionId] : []), ...(moved ? [] : known.sessionIds)])].slice(0, SESSIONS_KEPT);
+  return { sessionId: sessionIds[0] ?? null, sessionIds };
+}
 
 /**
  * What the request says of the person. A token's user ID is proven and its address and name are vouched
  * for, and those of the body are dropped. Without one, everything is claimed; the certainty goes with
  * the ID in one write, so that a claimed ID can never take the place of a proven one and be believed.
  */
-function said({ user }: SupportProof, body: ClientMessageBody): Requester {
+function said({ user }: SupportProof, body: ClientMessageBody, known: Pick<SupportParticipantRow, 'installationId' | 'sessionIds'> = { installationId: null, sessionIds: [] }): Requester {
   const userId = user?.userId ?? body.userId;
   const email = user?.email ?? body.email;
   const name = user?.name ?? body.name;
@@ -329,7 +348,7 @@ function said({ user }: SupportProof, body: ClientMessageBody): Requester {
     ...(email ? { email, emailCertainty: user?.email ? ('vouched' as const) : ('claimed' as const) } : {}),
     ...(name ? { name } : {}),
     ...(body.installationId ? { installationId: body.installationId } : {}),
-    ...(body.sessionId ? { sessionId: body.sessionId } : {}),
+    ...sessionsOf(body, known),
   };
 }
 
@@ -484,9 +503,9 @@ export async function sendMessage(ctx: AppContext, proof: SupportProof, conversa
 
       const { conversation, requester } = await lockOwn(tx, owner, conversationId);
       touched.push(conversation.id);
-      const news = said(proof, body);
       if (isClosed(stateToTell(conversation, await leavingOf(tx, conversation.id)), now) || (await isFull(tx, conversation, ctx.env.limits.supportEntriesMax))) {
-        const next = await begin(ctx, tx, { owner, proven, secretKeyId, address, counted }, body, hash, { ...asRequester(requester), ...news }, conversation);
+        const known = asRequester(requester);
+        const next = await begin(ctx, tx, { owner, proven, secretKeyId, address, counted }, body, hash, { ...known, ...said(proof, body, known) }, conversation);
         held = next.held;
         return { ...(await written(tx, owner, now, next.id)), continues: conversation.id };
       }
@@ -495,6 +514,7 @@ export async function sendMessage(ctx: AppContext, proof: SupportProof, conversa
       await write(ctx, tx, conversation, requester, { owner, proven, secretKeyId }, body, hash);
       await announceMessage(tx, conversation);
       await applyCause(tx, conversation, 'person_message', { kind: 'person', participantId: requester.id });
+      const news = said(proof, body, requester);
       if (Object.keys(news).length > 0) await tx.update(p).set(news).where(eq(p.id, requester.id));
       const latest = {
         ...(body.context ? { latestContext: body.context, ...(body.context.app?.version ? { appVersion: body.context.app.version } : {}) } : {}),

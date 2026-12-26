@@ -4,6 +4,7 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { InletError, type InletClient } from './client.js';
 import { content } from './email-content-tools.js';
 import { emailDatabaseId, guard, json } from './email-tools.js';
+import { CONVERSATIONS_ADDED, withConversations } from './support-tools.js';
 
 /**
  * Contacts, lists and suppressions (Email PRD 8.3, piece 3). An address goes in a request's body,
@@ -62,7 +63,7 @@ export function registerEmailPeopleTools(server: McpServer, client: InletClient)
 
   server.registerTool(
     'find_email_contact',
-    { title: 'Find one contact', description: 'The whole contact with this address or this user ID, as get_email_contact gives it. Pass one of the two. not_found when nobody has it.', inputSchema: { emailDatabaseId, address: who.address, userId: who.userId }, annotations: reads },
+    { title: 'Find one contact', description: 'The whole contact with this address or this user ID. get_email_contact adds what carries its IDs. Pass one of the two. not_found when nobody has it.', inputSchema: { emailDatabaseId, address: who.address, userId: who.userId }, annotations: reads },
     async ({ emailDatabaseId: id, ...body }) => guard(async () => data(await client.request('POST', at(id, '/contacts/find'), body))),
   );
 
@@ -94,14 +95,15 @@ export function registerEmailPeopleTools(server: McpServer, client: InletClient)
     'get_email_contact',
     {
       title: 'Read a contact',
-      description: 'Its fields, its lists with the state of each, the consent records behind them, its choice about individual tracking and every suppression in force. When it has a user ID, `links` holds the crash groups, submissions and analytics profiles that carry it.',
+      description: `Its fields, its lists with the state of each, the consent records behind them, its choice about individual tracking and every suppression in force. When it has a user ID, \`links\` holds the crash groups, submissions and analytics profiles that carry it. ${CONVERSATIONS_ADDED} They are looked for by its address too.`,
       inputSchema: { emailDatabaseId, contactId },
       annotations: reads,
     },
     async ({ emailDatabaseId: id, contactId: one }) =>
       guard(async () => {
-        const found = await client.request<{ userId: string | null }>('GET', at(id, `/contacts/${one}`));
-        return data(found.userId === null ? found : { ...found, links: await client.request('GET', at(id, `/contacts/${one}/links`)) });
+        const found = await client.request<{ userId: string | null; address: string }>('GET', at(id, `/contacts/${one}`));
+        const whole = found.userId === null ? found : { ...found, links: await client.request('GET', at(id, `/contacts/${one}/links`)) };
+        return withConversations(client, whole, { userIds: [found.userId], addresses: [found.address] }, data);
       }),
   );
 

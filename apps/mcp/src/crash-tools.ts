@@ -3,6 +3,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { BUILTIN_CRASH_KINDS, CRASH_LIMITS } from '@inlet/shared';
 import { InletClient, InletError } from './client.js';
+import { CONVERSATIONS_ADDED, withConversations } from './support-tools.js';
 
 /**
  * The Crash Reports tool surface (Crash Reports PRD section 8.3, CR-060, CR-061).
@@ -126,12 +127,15 @@ export function registerCrashTools(server: McpServer, client: InletClient): void
     {
       title: 'Read a crash group',
       description:
-        'Aggregates, state, breakdowns by release and operating system, and its daily timeline with release markers (CR-041, CR-049). The release and os filters narrow the breakdowns and the timeline.',
+        'Aggregates, state, breakdowns by release and operating system, and its daily timeline with release markers (CR-041, CR-049). The release and os filters narrow the breakdowns and the timeline. `supportConversations`, there only when some are linked to the group (link_conversation), counts them for each support database: `linked`, and `waiting` for its resolution; list_conversations with `view: "all"` and `crashGroupId` lists them. Null: they could not be counted, which is not none.',
       inputSchema: { crashDatabaseId, groupId, days: z.number().int().min(1).max(90).default(30), release: filters.release, os: filters.os },
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
     async ({ crashDatabaseId: id, groupId: group, ...rest }) =>
-      guard(async () => json(await client.request('GET', `/v1/crash-databases/${id}/groups/${group}${query(rest)}`))),
+      guard(async () => {
+        const { support, ...found } = await client.request<{ support?: unknown[] | null }>('GET', `/v1/crash-databases/${id}/groups/${group}${query(rest)}`);
+        return json(support === undefined || support?.length === 0 ? found : { ...found, supportConversations: support });
+      }),
   );
 
   server.registerTool(
@@ -160,11 +164,15 @@ export function registerCrashTools(server: McpServer, client: InletClient): void
     {
       title: 'Read one crash report',
       description:
-        'The report with its envelope, release and OS, and the SDK identity it carried (CR-118): `userId`, `installationId` and `sessionId` (the two IDs as UUIDs, lowercase and dashed), null when absent. Pass the installation ID to get_analytics_profile to see that installation’s usage, or to list_crash_groups as `installationId` (or the session ID as `sessionId`) for its other crashes.',
+        `The report with its envelope, release and OS, and the SDK identity it carried (CR-118): \`userId\`, \`installationId\` and \`sessionId\` (the two IDs as UUIDs, lowercase and dashed), null when absent. Pass the installation ID to get_analytics_profile to see that installation’s usage, or to list_crash_groups as \`installationId\` (or the session ID as \`sessionId\`) for its other crashes. ${CONVERSATIONS_ADDED}`,
       inputSchema: { crashDatabaseId, reportId },
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
-    async ({ crashDatabaseId: id, reportId: report }) => guard(async () => json(await client.request('GET', `/v1/crash-databases/${id}/reports/${report}`))),
+    async ({ crashDatabaseId: id, reportId: report }) => 
+      guard(async () => {
+        const found = await client.request<{ userId?: string | null; installationId?: string | null; sessionId?: string | null }>('GET', `/v1/crash-databases/${id}/reports/${report}`);
+        return withConversations(client, found, { userIds: [found.userId], installationIds: [found.installationId], sessionIds: [found.sessionId] }, json);
+      }),
   );
 
   server.registerTool(

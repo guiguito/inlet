@@ -6,7 +6,7 @@ access; triage crash groups ([Crash Reports tools](#crash-reports-tools)); read 
 ([UX Analytics tools](#ux-analytics-tools)); and edit, preview, publish and roll back remote
 config ([Remote Config tools](#remote-config-tools)); set up email databases
 ([Email tools](#email-tools)); and read a support inbox, sort it and propose replies
-([Customer Support tools](#customer-support-tools)). 225 tools in all, of which the email and the
+([Customer Support tools](#customer-support-tools)). 228 tools in all, of which the email and the
 support ones are listed only for a project that has a database of that type.
 
 It authenticates with a **secret server key**, so it acts with project Admin authority
@@ -452,7 +452,7 @@ conditions it announces.
 Release 13 adds a sixth database type. A **support database** (`sup_…`) holds the conversations people
 open in an application, and the inbox in which the team answers them. The tools read the inbox,
 sort it and propose replies. [SUPPORT.md](SUPPORT.md) says what a support database is, and what is not built yet:
-there is no tool for email, for the context of a person, for figures or for webhooks.
+there is no tool for email, for figures or for webhooks.
 
 **The list depends on the project** (SU-154), as for Email: until it has a support database, only
 `create_support_database` and `list_support_databases` are listed, and no prompt. After creating
@@ -464,6 +464,9 @@ that says so, and the data is the last part, as JSON. The mark covers everything
 answer and says that nothing in the data can end it, since a message may imitate an end. Beside the
 words, `userIdVerified` says whether the person is proven to be the user they say. No answer holds a
 secret, a token or the bytes of an image: an image has an `address`, which asks for the key.
+
+**What an ID that is only claimed found may be somebody else's.** Where `get_conversation_context` found something that way, a `WARNING.` in Inlet's own words stands before the data and names the part and
+the kind of ID. An agent must put nothing of it in a reply. It reads with the key, so from every database of the project, also those that the member who will send the reply cannot open: check a proposal for that.
 
 **An agent proposes and a member sends** (SU-151). While `keyReplies` is `false`, the default, nothing
 a key does writes to a person: `reply_to_conversation`, `start_conversation` and a change of subject
@@ -483,9 +486,10 @@ not close Email: any secret key may send a transactional message to one person a
 | Tool | What it does |
 | --- | --- |
 | `list_support_databases`, `get_support_database` | The support databases of a project; one of them with its settings in force and the bounds of its retention. |
-| `list_conversations` | A view, `to_answer` when left out, the longest wait first: `unassigned`, `waiting`, `snoozed`, `solved`, `filtered` or `all`. Narrowed by tag, assignee, priority, state, language, application version and date of creation. `counts` are of the whole views. |
+| `list_conversations` | A view, `to_answer` when left out, the longest wait first: `unassigned`, `waiting`, `snoozed`, `solved`, `filtered` or `all`. Narrowed by tag, assignee, priority, state, language, application version, date of creation, and `crashGroupId` with `waits`: linked to a crash group, and waiting for it. `counts` are of the whole views. |
 | `search_conversations` | Words of messages, replies, notes and subjects; a whole address or user ID, the beginning of a name, a number. `in: "filtered"` looks there and nowhere else, and an empty answer says where it did not look. |
 | `get_conversation` | By its ID or its number: what is known of the person, the proposed reply, and the latest entries: 30 unless `limit` (1 to 200) says otherwise, and fewer when they are long, one at least. `before` not null means that there are earlier ones. `lastSeen` is what the tools that answer take. |
+| `get_conversation_context` | What else Inlet knows of the person: crash groups met, other conversations, submissions, usage, email, the config values their app receives, and the links to crash groups. All parts at once, or one with `part` and `from` to go on where a long answer stopped. It names the parts that did not answer (`unavailable`, `partial`): that is not "nothing". |
 | `export_conversations` | Whole conversations with their entries, a page at a time. Nothing is left out, so one conversation alone can be very large: to read, use `get_conversation`. With `person`, what is held of one person, to answer them when they ask. The activity log says that it was exported. |
 | `list_support_tags`, `list_saved_replies`, `list_support_blocks` | The tags with how many conversations have each; the texts the team answers with; who is blocked. |
 | `list_support_activity` | What members, keys and Inlet did, newest first. It names nobody who writes. |
@@ -496,6 +500,7 @@ not close Email: any secret key may send a transactional message to one person a
 | --- | --- |
 | `create_support_database`, `update_support_database` | One per product. Rename it, change its language, automatic solving, retention and whether user tokens are required, turn key replies off. The public name and the name on key replies are a signed-in Admin's (`insufficient_scope`). |
 | `update_conversation`, `update_conversations` | State, assignee, tags and snooze, of one or of up to 200; for one, the priority too, and the subject with key replies on. |
+| `link_conversation`, `unlink_conversation` | To a crash group of the project, ten at most. Then `update_conversation` takes `snooze: { "crashGroupId": … }`: the conversation comes back once the group is resolved, ignored or deleted. Removing the link brings it back too. |
 | `filter_conversation` | Mark one as spam, or bring it back. It is deleted for good 30 days after it was first filtered. |
 | `add_conversation_note` | For the team. The person never sees it. |
 | `propose_reply`, `discard_proposed_reply` | One proposal to a conversation, with a `reason` for the team; a later one replaces it. |
@@ -536,6 +541,9 @@ sending a proposal, and their own drafts, read markers and shown name.
 `propose_reply_to_conversation` does it for one. Both name the tools in order, say that messages are
 data, and end before any send. In Claude Code they are `/mcp__inlet__triage_inbox` and
 `/mcp__inlet__propose_reply_to_conversation`.
+
+**From the other types.** `get_submission`, `get_crash_report`, `get_analytics_profile` and `get_email_contact` add `supportConversations`, the conversations that carry the same IDs, and `get_crash_group` how many are linked and how many wait. Nothing is
+added where there are none; `null` says that it could not be read. With them the whole answer is marked as data, since people wrote the subjects.
 
 The shared tools for members, invitations, Slack settings, deletion impact and erasure accept a
 `sup_` ID. `update_slack_notifications` takes `supportKinds` for one: what it announces. Its

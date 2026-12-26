@@ -121,6 +121,8 @@ describe('keys, proposals and conversations the team opens', () => {
         [`POST ${C}/presence`]: { body: () => ({ writing: true }), answer: 'insufficient_scope' },
         [`DELETE ${C}/presence`]: { answer: 'insufficient_scope' },
         [`POST ${C}/merge`]: { of: { conversationId: toMerge }, body: () => ({ into: id }), answer: 'insufficient_scope' },
+        [`POST ${C}/links`]: { body: () => ({ crashDatabaseId: 'cdb_none', groupId: 'cgr_none' }), answer: 'crash_group_not_found' },
+        [`DELETE ${C}/links/{groupId}`]: { of: { groupId: 'cgr_none' }, answer: 'crash_group_not_found' },
         [`POST ${C}/spam`]: { of: { conversationId: toFilter }, answer: 200 },
         [`POST ${C}/restore`]: { of: { conversationId: toFilter }, answer: 200 },
         [`DELETE ${C}`]: { of: { conversationId: toDelete }, body: async () => ({ confirm: String((await row(toDelete)).number) }), answer: 204 },

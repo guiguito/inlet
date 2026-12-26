@@ -4,10 +4,12 @@
  * stack held to 2 vCPU and 4 GB; DECISIONS 38.22 has the last figures.
  *
  *   node scripts/support-load.mjs setup       # a project, 20 members, a support database of 200,000 conversations and 1,500,000 entries
+ *   node scripts/support-load.mjs context     # after setup: what the other databases of the project hold of the same people, for the panel
  *   node scripts/support-load.mjs run         # 400 polls a second alone, their queries counted, then with members, messages, replies and searches
  *   node scripts/support-load.mjs crash [5]   # kills the server that many times while 20 clients write and 5 members reply
  *
- * `setup` writes the conversations straight into PostgreSQL: give it a deployment you can throw away. `crash` makes a database of
+ * With `context`, `run` asks for the parts of the panel (SU-100 to SU-103) with each conversation a member opens, all at once, as the page
+ * does. `setup` writes the conversations straight into PostgreSQL: give it a deployment you can throw away. `crash` makes a database of
  * its own and needs LOAD_CONTAINER, the container of Inlet, which it kills with SIGKILL and starts again. It exits with 1 when a
  * check fails, and `run` when a request was refused. A budget that is missed ends nothing: a loaded machine misses it by itself, so
  * read the load average beside it.
@@ -18,13 +20,15 @@
  * LOAD_WRITES (2 messages a second; the reference day of 1,000 conversations has 0.1), LOAD_OFFICE (1: the members share one address, as in
  * an office; 0: one each), LOAD_PROBE (http://127.0.0.1:9464: scripts/config-load-probe.mjs in the API with
  * LOAD_PROBE_MATCH='^GET .*\/client\/conversations', for the server's own time; empty for none),
+ * LOAD_CLICKHOUSE (for `context`: the event store Inlet writes to, with its writer's name and password, such as
+ * http://inlet:inletanalytics@127.0.0.1:58123; empty for no usage), LOAD_EVENTS (10000000 events of others, over ten days),
  * LOAD_SLACK (for `crash`: an address of this script that the server can reach, such as http://host.docker.internal:9470, listed in
  * its INLET_SLACK_WEBHOOK_ORIGINS; empty for no announcements).
  *
  * Every application has a public address of its own in `X-Forwarded-For`, which Inlet believes when it trusts this client as its proxy.
  * Queries are counted with pg_stat_statements, when PostgreSQL loads it.
  */
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
@@ -191,10 +195,84 @@ async function setup() {
   console.log(`seeded in ${Math.round((Date.now() - began) / 1000)} s:`, size, 'load average', loadNow());
 }
 
+// --- context -------------------------------------------------------------------------------------------
+
+/** 100,000 crash reports in two databases, 100,000 submissions, 60,000 contacts, a published config, and events. Everybody a member may open has some of each. */
+async function context() {
+  const s = readState();
+  const cookie = await signInAdmin();
+  const made = (url, body, method = 'POST') => ok(method, url, body, { cookie });
+  const database = async (kind, name, more = {}) => (await made(`/v1/projects/${s.project}/${kind}-databases`, { name, ...more })).id;
+  const [phones, web, survey, letters, flags] = [await database('crash', 'Phones'), await database('crash', 'Web'), await database('feedback', 'Survey'), await database('email', 'Letters'), await database('config', 'Flags')];
+  const element = 'el_0123456789ab';
+  const { revision: draft } = await made(`/v1/feedback-databases/${survey}/form/draft`, { definition: { pages: [{ id: 'pg_0123456789ab', elements: [{ id: element, type: 'text', label: 'What went wrong?', required: true, multiline: true, maxLength: 500 }] }] } }, 'PUT');
+  await made(`/v1/feedback-databases/${survey}/form/publish`, { expectedRevision: draft });
+  const conditions = ['web', 'ios', 'android'].map((platform) => ({ id: `cnd_${platform}`, name: `On ${platform}`, kind: 'match', rules: [{ attribute: 'platform', operator: 'in', value: [platform] }] }));
+  const { revision } = await made(`/v1/config-databases/${flags}/draft`, { template: { conditions, parameters: Array.from({ length: 60 }, (_, i) => ({ key: `flag_${i}`, type: 'boolean', default: false, conditional: conditions.slice(0, i % 4).map(({ id }) => ({ condition: id, value: true })) })) } }, 'PUT');
+  await made(`/v1/config-databases/${flags}/publish`, { revision });
+
+  await db.query("set session_replication_role = replica; set synchronous_commit = off");
+  const uuidOf = (what) => `md5(${what})::uuid`;
+  // Each person has had one to ten sessions. The latest is the last of them.
+  await db.query(`update support_participants p set session_ids = k.ids, session_id = k.ids[1] from support_conversations c, lateral (select array_agg((${uuidOf("c.id || 's' || g")})::text order by g) as ids from generate_series(1, 1 + c.number % 10) g) k where c.id = p.conversation_id and p.support_database_id = $1`, [s.id]);
+  // Who a report is of: any conversation, and the thousand latest twenty times more each.
+  await db.query(`create temp table t_people as
+    select row_number() over () as k, * from (
+      select p.user_id, p.installation_id::uuid, (p.session_ids[1 + g % cardinality(p.session_ids)])::uuid as session_id, c.last_entry_at - g * interval '3 hours' as at
+      from generate_series(1, 80000) g join support_conversations c on c.support_database_id = $1 and c.number = 1 + (g * 7919) % ${CONVERSATIONS} join support_participants p on p.conversation_id = c.id
+      union all
+      select p.user_id, p.installation_id::uuid, (p.session_ids[1 + g % cardinality(p.session_ids)])::uuid, c.last_entry_at - g * interval '3 hours'
+      from support_conversations c join support_participants p on p.conversation_id = c.id, generate_series(1, 20) g where c.support_database_id = $1 and c.number > ${CONVERSATIONS} - 1000) s`, [s.id]);
+  for (const [i, id] of [phones, web].entries()) {
+    await db.query(`insert into crash_releases (id, crash_database_id, version, "order") select 'crl_' || substr(md5($1 || r), 1, 12), $1, '1.' || r || '.0', r from generate_series(1, 30) r`, [id]);
+    await db.query(`insert into crash_groups (id, crash_database_id, fingerprint, kind, exception_type, top_frame, state, count, affected_users, first_seen_at, last_seen_at) select 'cgr_' || substr(md5($1 || g), 1, 12), $1, md5($1 || g), 'exception', 'Error' || g, 'frame' || g || ' main.js', (case when g % 3 = 0 then 'resolved' else 'open' end)::inlet_crash_group_state, 100, 80, now() - interval '90 days', now() from generate_series(1, 500) g`, [id]);
+    await db.query(`insert into crash_reports (id, crash_database_id, crash_group_id, event_id, received_at, effective_at, kind, release_id, os_name, user_id, installation_id, session_id, envelope)
+      select 'crp_' || substr(md5($1 || k), 1, 16), $1, 'cgr_' || substr(md5($1 || 1 + abs(hashtext('g' || k)) % 500), 1, 12), gen_random_uuid()::text, at, at, 'exception', 'crl_' || substr(md5($1 || 1 + k % 30), 1, 12), 'iOS', user_id, installation_id, session_id, jsonb_build_object('exception', jsonb_build_object('type', 'Error', 'message', 'boom', 'frames', (select jsonb_agg(jsonb_build_object('function', md5(k || 'f' || f), 'file', 'main.js', 'line', f)) from generate_series(1, 30) f)))
+      from t_people where k % 2 = ${i}`, [id]);
+  }
+  await db.query(`insert into submissions (id, feedback_database_id, form_version_id, form_version, submission_intent_id, answers, installation_id, session_id, user_id, created_at)
+    select 'sbm_' || substr(md5($1 || k), 1, 16), $1, (select id from form_versions where feedback_database_id = $1 limit 1), 1, 'int_' || substr(md5($1 || k), 1, 16), jsonb_build_object('${element}', jsonb_build_object('value', 'It broke again, number ' || k)), installation_id, session_id, user_id, at from t_people`, [survey]);
+  await db.query(`insert into email_contacts (id, email_database_id, address, address_normalized, address_hash, user_id, source) select 'ect_' || substr(md5($1 || i), 1, 16), $1, 'person' || i || '@example.com', 'person' || i || '@example.com', md5($1 || i), 'user-' || i, 'import' from generate_series(0, 59999) i`, [letters]);
+  await db.query('set session_replication_role = origin');
+
+  // Usage: thirty events of each of the thousand latest, by the way an application sends them, then those of everybody else.
+  const usage = process.env.LOAD_CLICKHOUSE ? await database('analytics', 'App', { timezone: 'UTC' }) : null;
+  if (usage) {
+    const names = JSON.parse(execFileSync('node', [path.join(repoRoot, 'scripts/analytics-seed.mjs'), 'names']).toString());
+    const send = async (events) => {
+      for (;;) {
+        const answer = await call('POST', `/v1/analytics-databases/${usage}/batch`, { sentAt: new Date().toISOString(), events }, { authorization: `Bearer ${s.key}` });
+        if (answer.status === 200) {
+          if (answer.json().accepted !== events.length) throw new Error(`a batch was taken in part: ${answer.text.slice(0, 400)}`);
+          return;
+        }
+        if (answer.status !== 503) throw new Error(`a batch answered ${answer.status}: ${answer.text.slice(0, 400)}`);
+        await sleep(1_000);
+      }
+    };
+    const event = (name, person, ago) => ({ eventId: randomUUID(), timestamp: new Date(Date.now() - ago).toISOString(), name, params: name === 'screen_viewed' ? { screen: `Screen ${Math.floor(Math.random() * 30)}` } : { plan: 'pro', items: 3 }, installationId: person.installation_id, ...(person.user_id ? { userId: person.user_id } : {}), sessionId: person.session_id, platform: 'web', app: { version: '1.4.0' }, sdk: { name: 'inlet-load', version: '1.0.0' } });
+    const people = await rows(`select p.user_id, p.installation_id, p.session_id from support_conversations c join support_participants p on p.conversation_id = c.id where c.support_database_id = $1 and c.number > ${CONVERSATIONS} - 1000`, [s.id]);
+    const store = new URL(process.env.LOAD_CLICKHOUSE);
+    const name = store.pathname.slice(1) || 'inlet';
+    // One of each name, whose place among them stands at the end of its ID: the catalog's IDs are read back by it.
+    await send(names.map((one, i) => ({ ...event(one, people[0], 1_000), eventId: `${randomUUID().slice(0, 24)}${String(i).padStart(12, '0')}` })));
+    const asked = await fetch(`${store.origin}/?database=${name}`, { method: 'POST', body: `select database_key as k, event_name_id as id from events where installation_id = '${people[0].installation_id}' order by substring(toString(event_id), 25) format JSONEachRow`, headers: { 'X-ClickHouse-User': store.username, 'X-ClickHouse-Key': decodeURIComponent(store.password) } });
+    if (!asked.ok) throw new Error(await asked.text());
+    const known = (await asked.text()).trim().split('\n').map((line) => JSON.parse(line));
+    if (known.length !== names.length) throw new Error(`${known.length} names in the event store, of ${names.length}`);
+    for (const person of people) await send(Array.from({ length: 30 }, (_, i) => event(i % 4 === 1 ? 'screen_viewed' : names[4 + i], person, i * 4 * 3_600_000 + 60_000)));
+    const [days, perPerson] = [10, 100];
+    execFileSync('node', [path.join(repoRoot, 'scripts/analytics-seed.mjs'), 'seed'], { stdio: 'inherit', env: { ...process.env, SEED_EXISTING: '1', SEED_DATABASE: name, SEED_DB_KEY: String(known[0].k), SEED_NAME_IDS: JSON.stringify(known.map(({ id }) => id)), SEED_DAYS: String(days), SEED_ACTIVE: String(Math.round(number('LOAD_EVENTS', 10_000_000) / days / perPerson)), SEED_EVENTS: String(perPerson), SEED_POOL: '30000', SEED_NEW: '500', SEED_START_DAY: new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10), SEED_MERGE: '0', CLICKHOUSE_HTTP: store.origin, CLICKHOUSE_USER: store.username, CLICKHOUSE_PASSWORD: decodeURIComponent(store.password) } });
+  }
+  await db.query('vacuum analyze');
+  writeFileSync(STATE, JSON.stringify({ ...s, parts: ['conversations', 'crashes', 'submissions', 'email', 'config', ...(usage ? ['usage'] : [])] }), { mode: 0o600 });
+  console.log('The other databases are filled.', (await rows('select pg_size_pretty(pg_database_size(current_database())) as size'))[0], 'load average', loadNow());
+}
+
 // --- run -----------------------------------------------------------------------------------------------
 
 /** What section 9.4 allows, at the 95th percentile, in milliseconds. */
-const BUDGETS = { 'nothing new': 10, 'message stored': 150, 'visible in an open inbox': 5_000, 'a view with its counts': 300, 'a conversation of 200 entries': 200, search: 1_000 };
+const BUDGETS = { 'nothing new': 10, 'message stored': 150, 'visible in an open inbox': 5_000, 'a view with its counts': 300, 'a conversation of 200 entries': 200, search: 1_000, panel: 1_000 };
 const VIEWS = ['mine', 'mentions', 'unassigned', 'to_answer', 'waiting', 'snoozed', 'solved', 'filtered'];
 
 const probe = async (method, route) => {
@@ -371,6 +449,20 @@ async function run() {
         const answer = await call('POST', `${base}/conversations/${one.conversation}/presence`, { writing: false }, one.headers);
         if (answer.status >= 300) refuse('presence', answer.status);
       };
+      /** The panel beside it: each part on its own, all at once, once the reader has stayed a quarter of a second. */
+      const panel = async (id) => {
+        if (!s.parts) return;
+        await sleep(250);
+        await Promise.all([...s.parts.map((part) => `context/${part}`), 'links'].map(async (what) => {
+          const answer = await call('GET', `${base}/conversations/${id}/${what}`, undefined, one.headers);
+          if (answer.status !== 200) return refuse(`panel, ${what}`, answer.status);
+          const { items, databases = [] } = answer.json();
+          note(`panel / ${what}`, answer.ms);
+          // How many found something: a panel with nothing in it would be fast.
+          if (items?.length > 0 || databases.some((each) => each.profile || each.contact || each.parameters?.length > 0)) note(`panel found something / ${what}`, answer.ms);
+          for (const { answer: how } of databases) if (how && how !== 'ok') note(`panel ${how} / ${what}`, answer.ms);
+        }));
+      };
       /** Every half minute, another conversation: it is read, marked as read, and left, as the page does. */
       const another = async () => {
         while (performance.now() < until - 30_000) {
@@ -383,15 +475,17 @@ async function run() {
             continue;
           }
           note('another conversation opened', opened.ms);
+          const beside = panel(id).catch(() => refuse('panel', 'no answer'));
           for (const [method, url, body] of [['POST', '/read', { position: opened.json().entries.at(-1).position }], ['POST', '/presence', { writing: false }], ['DELETE', '/presence']]) {
             const answer = await call(method, at + url, body, one.headers);
             if (answer.status >= 300) refuse(`another conversation, ${method} ${url}`, answer.status);
           }
           const waiting = await call('GET', `${base}/conversations?view=to_answer&limit=1`, undefined, one.headers);
           if (waiting.status !== 200) refuse('how many wait', waiting.status);
+          await beside;
         }
       };
-      await Promise.all([again(list), again(read), again(present), another()]);
+      await Promise.all([again(list), again(read), again(present), another(), panel(one.conversation).catch(() => refuse('panel', 'no answer'))]);
     }
 
     /** Three of four in a conversation there is, the fourth opens one. A member then sees its first line. */
@@ -704,9 +798,9 @@ async function crash() {
   if (failures.length > 0) process.exitCode = 1;
 }
 
-const step = { setup, run, crash }[process.argv[2]];
+const step = { setup, context, run, crash }[process.argv[2]];
 if (!step) {
-  console.error('Usage: node scripts/support-load.mjs setup|run|crash [times]');
+  console.error('Usage: node scripts/support-load.mjs setup|context|run|crash [times]');
   process.exit(2);
 }
 try {

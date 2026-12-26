@@ -48,6 +48,9 @@ export type InboxFilter = {
   /** When it was created: from this instant, and before that one. */
   from?: string | undefined;
   to?: string | undefined;
+  /** CR-122: those linked to this crash group, and with `waits` those of them that wait for it. */
+  crashGroupId?: string | undefined;
+  waits?: boolean | undefined;
 };
 type Page = { cursor?: string | undefined; limit: number };
 
@@ -57,7 +60,7 @@ type Page = { cursor?: string | undefined; limit: number };
 const held = sql`${c.filteredReason} is null and ${c.mergedInto} is null`;
 const filtered = sql`${c.filteredReason} is not null and ${c.mergedInto} is null`;
 /** SU-015: a snoozed one leaves the team's views. */
-const awake = sql`${c.snoozedUntil} is null and not ${c.snoozedUntilReply}`;
+const awake = sql`${c.snoozedUntil} is null and not ${c.snoozedUntilReply} and ${c.snoozedGroup} is null`;
 const unsolved = sql`${c.state} in ('new', 'open', 'waiting')`;
 
 type View = { where: (reader: string | null) => SQL; at: PgColumn; longest?: true };
@@ -75,7 +78,7 @@ const VIEWS: Record<SupportView, View> = {
   to_answer: { where: () => sql`${held} and ${awake} and ${c.state} in ('new', 'open')`, at: c.awaitingSince, longest: true },
   waiting: { where: () => sql`${held} and ${awake} and ${c.state} = 'waiting'`, at: c.lastEntryAt },
   // The next to come back first.
-  snoozed: { where: () => sql`${held} and (${c.snoozedUntil} is not null or ${c.snoozedUntilReply})`, at: c.snoozedUntil, longest: true },
+  snoozed: { where: () => sql`${held} and (${c.snoozedUntil} is not null or ${c.snoozedUntilReply} or ${c.snoozedGroup} is not null)`, at: c.snoozedUntil, longest: true },
   solved: { where: () => sql`${held} and ${c.state} = 'solved'`, at: c.lastEntryAt },
   filtered: { where: () => filtered, at: c.filteredAt },
   all: { where: () => held, at: c.lastEntryAt },
@@ -84,7 +87,8 @@ const VIEWS: Record<SupportView, View> = {
 const inView = (view: SupportView, databaseId: string, reader: string | null): SQL => sql`${c.supportDatabaseId} = ${databaseId} and ${VIEWS[view].where(reader)}`;
 
 /** `tag` is an ID here: how many conversations have a tag is known by its ID alone, and decides the plan. */
-function narrowed({ tag, assigneeId, channel, priority, state, language, appVersion, from, to }: InboxFilter): SQL | undefined {
+function narrowed({ tag, assigneeId, channel, priority, state, language, appVersion, from, to, crashGroupId, waits }: InboxFilter): SQL | undefined {
+  if (waits && crashGroupId === undefined) throw invalidField('waits', 'Say with `crashGroupId` which crash group they wait for.');
   return and(
     tag === undefined
       ? undefined
@@ -99,11 +103,26 @@ function narrowed({ tag, assigneeId, channel, priority, state, language, appVers
     // Nothing is written to a conversation before it is created, and the index is by what was written last.
     from === undefined ? undefined : sql`${c.createdAt} >= ${from}::timestamptz and ${c.lastEntryAt} >= ${from}::timestamptz`,
     to === undefined ? undefined : sql`${c.createdAt} < ${to}::timestamptz`,
+    waits ? eq(c.snoozedGroup, crashGroupId!) : undefined,
   );
 }
 
 /** What a view and its filter select, for an export too. `filter.tag` is an ID. */
-export const selected = (databaseId: string, reader: string | null, filter: InboxFilter): SQL => and(inView(filter.view, databaseId, reader), narrowed(filter))!;
+export const selected = (databaseId: string, reader: string | null, filter: InboxFilter): SQL =>
+  and(
+    inView(filter.view, databaseId, reader),
+    narrowed(filter),
+    filter.crashGroupId === undefined ? undefined : sql`${c.id} in (select k.conversation_id from support_crash_links k where k.crash_group_id = ${filter.crashGroupId} and k.support_database_id = ${databaseId})`,
+  )!;
+
+/**
+ * The conversations linked to a crash group, under the name of their table. Each is read by its ID, which the limit of 1 holds
+ * PostgreSQL to, as in `findConversations`: it would otherwise walk the view back from the latest, past everybody else's. The links
+ * are materialized, or it reads those of the other databases too when the conversations cost far more than either.
+ */
+const linkedTo = (databaseId: string, crashGroupId: string): SQL => sql`(
+  with k as materialized (select conversation_id from support_crash_links where crash_group_id = ${crashGroupId} and support_database_id = ${databaseId})
+  select o.* from k cross join lateral (select * from support_conversations w where w.id = k.conversation_id limit 1) o) support_conversations`;
 
 /** Of a tag given by its ID or its name: one that does not exist selects nothing. */
 export async function tagIdOf(db: Db, databaseId: string, tag: string | undefined): Promise<string | undefined> {
@@ -125,8 +144,8 @@ export function pageSql(databaseId: string, reader: string | null, filter: Inbox
     else after = sql`((${at}, ${c.id}) > (${time}::timestamptz, ${id}) or ${at} is null)`;
   }
   return sql`
-    select ${c.id} as id, ${at}::text as at from ${c}
-     where ${and(selected(databaseId, reader, filter), after)}
+    select ${c.id} as id, ${at}::text as at from ${filter.crashGroupId === undefined ? c : linkedTo(databaseId, filter.crashGroupId)}
+     where ${and(inView(filter.view, databaseId, reader), narrowed(filter), after)}
      order by ${longest ? sql`${at}, ${c.id}` : sql`${at} desc, ${c.id} desc`} limit ${page.limit + 1}`;
 }
 
@@ -154,7 +173,7 @@ type Requester = Pick<SupportParticipantRow, 'id' | 'name' | 'email' | 'emailCer
 
 export type ConversationRowView = Pick<
   SupportConversationRow,
-  | 'id' | 'number' | 'subject' | 'state' | 'stateSince' | 'priority' | 'source' | 'sourceLabel' | 'language' | 'appVersion' | 'snoozedUntil' | 'snoozedUntilReply'
+  | 'id' | 'number' | 'subject' | 'state' | 'stateSince' | 'priority' | 'source' | 'sourceLabel' | 'language' | 'appVersion' | 'snoozedUntil' | 'snoozedUntilReply' | 'snoozedGroup'
   | 'awaitingSince' | 'filteredReason' | 'filteredAt' | 'createdAt' | 'lastEntryAt' | 'lastPersonAt' | 'lastRepliedAt' | 'solvedAt'
 > & {
   assignee: { id: string; name: string } | null;
@@ -187,6 +206,7 @@ const rowColumns = (reader: string | null) => ({
   appVersion: c.appVersion,
   snoozedUntil: c.snoozedUntil,
   snoozedUntilReply: c.snoozedUntilReply,
+  snoozedGroup: c.snoozedGroup,
   awaitingSince: c.awaitingSince,
   filteredReason: c.filteredReason,
   filteredAt: c.filteredAt,
@@ -356,7 +376,10 @@ export function readConversation(ctx: AppContext, { database }: SupportDatabaseA
  * (SU-085). Under the ID of a conversation that was merged, the position is of a numbering that is no more,
  * and marks nothing.
  */
-export async function markReadByMember(ctx: AppContext, databaseId: string, userId: string, conversationId: string, position: number): Promise<void> {
+export async function markReadByMember(ctx: AppContext, databaseId: string, userId: string, idOrNumber: string, position: number): Promise<void> {
+  // Its own ID, and not that of the one it was merged into.
+  const conversationId = /^\d{1,9}$/.test(idOrNumber) ? (await named(ctx.db, databaseId, idOrNumber))?.id : idOrNumber;
+  if (conversationId === undefined) return;
   await inDatabase(ctx, databaseId, async (tx) => {
     // The conversation first, as `saveDraft` does: a marker would ask for it through its foreign key, while a merge holds it and waits for the marker.
     const [row] = await tx.select({ last: c.lastPosition }).from(c).where(and(eq(c.id, conversationId), isNull(c.mergedInto))).for('key share');

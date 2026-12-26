@@ -31,11 +31,34 @@ export const FILTERED_WORDS: Record<string, string> = { held: 'Held: too many at
 /** SU-110: exact up to 1,000. Above, the server counts once a minute, and a figure to the unit would claim more than it knows. */
 export const countWords = (count: number) => (count > 1_000 ? `about ${Number(count.toPrecision(2)).toLocaleString()}` : count.toLocaleString());
 
+/** What turns the direction of the words after it, which are Inlet's. */
+const withoutDirection = (text: string) => text.replace(/[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, '');
+/** Whether anybody can see something of it. A title or a subject of other characters alone would leave a link of nothing. */
+export const isSeen = (text: string) => /[^\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]/u.test(text);
+const QUOTED_MAX = 80;
+/**
+ * What others wrote (a crash title, a subject), where Inlet speaks: between quotation marks that it cannot close,
+ * in its own direction, and cut before it hides the rest of the sentence. Without them, a title is a statement of Inlet's.
+ */
+export function quoted(text: string): string {
+  const plain = withoutDirection(text).replace(/["\u00AB\u00BB\u201C-\u201F\u2033\u2036\u300C-\u300F\u301D-\u301F\uFF02]/g, '').replace(/\s+/g, ' ').trim();
+  if (!isSeen(plain)) return 'an empty text';
+  return `“\u2068${plain.length > QUOTED_MAX ? `${plain.slice(0, QUOTED_MAX - 1)}…` : plain}\u2069”`;
+}
+/** A crash within a sentence. Null: not known, or not to this reader. */
+export const crashWords = (title: string | null) => (title === null ? 'a crash group' : isSeen(title) ? `the crash ${quoted(title)}` : 'a crash without a name');
+/** The same where it stands alone, as a link or a row. */
+export const crashTitle = (title: string) => (isSeen(title) ? title : 'A crash without a name');
+export const subjectOf = (subject: string) => (isSeen(subject) ? subject : 'No subject');
+export const capital = (words: string) => words.replace(/^./, (first) => first.toUpperCase());
+
 type Who = Pick<SupportRequester, 'name' | 'email' | 'emailCertainty' | 'userId' | 'userIdVerified'>;
 /** Whoever wrote, by the best that is known of them: what a backend says goes before what anybody can type. */
-export const personName = ({ name, email, emailCertainty, userId, userIdVerified }: Who) =>
+export const personName = ({ name, email, emailCertainty, userId, userIdVerified }: Who) => {
   // Without what turns the direction of the words after it: `claimed, not verified` stands there, also in a title or a toast.
-  (name ?? (emailCertainty === 'vouched' ? email : null) ?? (userIdVerified ? userId : null) ?? email ?? userId ?? '').replace(/[\u202A-\u202E\u2066-\u2069]/g, '') || 'Somebody without a name';
+  const known = withoutDirection(name ?? (emailCertainty === 'vouched' ? email : null) ?? (userIdVerified ? userId : null) ?? email ?? userId ?? '');
+  return isSeen(known) ? known : 'Somebody without a name';
+};
 /** SU-103, journey 5.7: nothing but their own word says that they are who that name says. */
 export const isClaimed = ({ name, email, emailCertainty, userId, userIdVerified }: Who) => !userIdVerified && emailCertainty !== 'vouched' && (name ?? email ?? userId) !== null;
 export const CLAIMED = 'claimed, not verified';
