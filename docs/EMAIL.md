@@ -1022,7 +1022,7 @@ nothing leaves. A key does none of these while key sending is off: a person does
 | `failed` | No message was accepted | Back to a draft, duplicate |
 
 **What is scheduled does not change while you type.** The campaign says `changesNotInVersion`, and `updateAvailable` when its brand, its sender or the name of its list changed. `update-scheduled` puts what is
-written now in its place. If the time comes first, the scheduled version leaves, and your changes become a draft of their own.
+written now in its place. If the time comes first, the scheduled version leaves, and your changes become a draft of their own, which `changes` of the campaign names.
 
 **At its time everything is looked at again.** The campaign is held, and nothing leaves, when a check fails (`preflight_failed`) or when the audience has grown by more than a tenth or by more than ten people, whichever is
 larger (`audience_grew`). `held.details` has the checks, or both numbers. Confirm the present number and it leaves at once. Held for a week with nothing sent, it is a draft again.
@@ -1062,7 +1062,7 @@ curl -s -X POST "$API/sendings/cmp_…/release" -H "$AUTH" -H "$JSON" -d '{"perc
 It watches each campaign, and pauses it when at least 10 messages and more than 2% of those accepted bounced for good, or at least 5 and more than 0.1% of those delivered were reported as spam. The limits are those of the email database, or the campaign's own `guard`, which may only be
 stricter. `paused.figures` says which was passed, by how much, and names up to three domains and three imports whose own share passes the limit.
 
-Then **resume** it, and the guard judges only what is accepted from then on (a next wave you had put on hold stays on hold); **stop** it; or stop it and write to those it had not reached, without those sources: `/follow-up` with `{"what": "not_released", "excludeCause": true}`. `guardCause` of the campaign says beforehand which. `audience.exclude` takes `imports` and `domains` in any campaign.
+Then **resume** it, and the guard judges only what is accepted from then on (a next wave you had put on hold stays on hold); **stop** it; or stop it and write to those it had not reached, without those sources: `/follow-up` with `{"what": "not_released", "excludeCause": true}`. `guardCause` of the campaign says beforehand which, as the guard found it when it paused. `audience.exclude` takes `imports` and `domains` in any campaign.
 
 ### Not too often, and not at night
 

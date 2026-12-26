@@ -134,7 +134,7 @@ export function CampaignEditor({ sending, onUnsaved }: { /** As it was last read
     <div className="space-y-5" data-testid="campaign-page">
       <CampaignHeader
         sending={{ ...sending, name: value.name || saved.name }}
-        meta={canEdit ? <SaveStateLine draft={draft} ended={began ? { why: 'It began to leave while you were writing, so what you typed is on this page only.', label: 'Keep mine as a copy', act: keepMine } : null} /> : null}
+        meta={canEdit ? began && draft.state === 'saved' ? null : <SaveStateLine draft={draft} ended={began ? { why: 'It began to leave while you were writing, so what you typed is on this page only.', label: 'Keep mine as a copy', act: keepMine } : null} /> : null}
         acts={
           <CampaignActs
             sending={sending}

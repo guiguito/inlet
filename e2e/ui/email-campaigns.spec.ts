@@ -649,6 +649,7 @@ test('what a colleague did meanwhile is said, and not taken for what was asked',
   await s.api(`/sendings/${draft.id}/schedule`, { local: '2031-03-04T09:00', timezone: 'UTC', confirmRecipientCount: 10 }, 'PUT');
   await send.click();
   await expect(dialog(page).getByRole('alert')).toContainText('This campaign is now scheduled');
+  await expect(dialog(page)).not.toContainText('would receive it now');
   await expect(send).toHaveCount(0);
   await expect(toasts.filter({ hasText: 'on its way' })).toHaveCount(0);
   await dialog(page).getByRole('button', { name: 'Close', exact: true }).first().click();
@@ -737,6 +738,7 @@ test('one that begins to leave under somebody who writes keeps their words, and 
   await expect(page.getByLabel('Field')).toHaveValue('address');
   await note.getByRole('button', { name: 'Keep mine as a copy' }).click();
   await expect(note).toContainText('Finish the rules');
+  await expect(page.getByTestId('save-state')).toHaveCount(0);
   await page.getByLabel('Value').fill('p1@example.com');
   await note.getByRole('button', { name: 'Keep mine as a copy' }).click();
   await expect(page.getByRole('heading', { name: 'Half a rule (copy)', level: 2 })).toBeVisible();
@@ -873,7 +875,8 @@ test('once the quota of the day is used up, the page says when it expects to fin
   test.setTimeout(90_000);
   const s = await seed(request, 'Quota');
   await s.people(named('p', 60));
-  await sql(`update email_connections set capabilities = jsonb_set($2::jsonb, '{daily}', '{"messages": 30, "window": "utc_day"}') where email_database_id = $1`, [s.databaseId, JSON.stringify((await s.api('/connections')).connections[0].capabilities)]);
+  // The check by the clock would write the capabilities of the test connection again, which has no quota.
+  await sql(`update email_connections set capabilities = jsonb_set($2::jsonb, '{daily}', '{"messages": 30, "window": "utc_day"}'), last_check_at = now(), next_check_at = now() + interval '1 day' where email_database_id = $1`, [s.databaseId, JSON.stringify((await s.api('/connections')).connections[0].capabilities)]);
   const { id } = await s.write();
   await s.sendNow(id);
   await expect.poll(async () => (await s.read(id)).waves[0]?.figures.accepted, { timeout: 30_000 }).toBe(27);

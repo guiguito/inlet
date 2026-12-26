@@ -237,6 +237,8 @@ function Confirming({ sending: opened, act, onClose, winner = 'a', hadLeft, zone
   const failure = run.error;
   const stale = failure instanceof ApiError && failure.code === 'stale_revision';
   const moved = failure instanceof Elsewhere;
+  /** Not once what it says would happen may have happened, or can no longer. */
+  const asks = !moved && !unsure;
   const said =
     failure instanceof Unsure ? `${failure.yet ? 'No answer yet.' : 'No answer came.'} ${words.may} Look again before you do anything.`
     : failure instanceof Elsewhere ? `${act === 'choose' && failure.now.test?.winner ? `Version ${failure.now.test.winner.toUpperCase()} was chosen meanwhile` : act === 'release' && failure.now.waves.length > sending.waves.length ? `Wave ${failure.now.waves.length} was released meanwhile` : `This campaign is now ${STATES[failure.now.state].words.toLowerCase()}`}. Somebody changed it, or it went on by itself. Read its page before you do anything.`
@@ -250,7 +252,7 @@ function Confirming({ sending: opened, act, onClose, winner = 'a', hadLeft, zone
       <DialogContent className="max-w-xl" data-testid="send-dialog">
         <DialogHeader>
           <DialogTitle className="break-words pr-6">{words.title}</DialogTitle>
-          <DialogDescription>{words.explains}</DialogDescription>
+          <DialogDescription>{asks ? words.explains : moved ? 'It is not as it was when you opened this.' : 'You pressed, and nobody can tell yet what became of it.'}</DialogDescription>
         </DialogHeader>
         <div className="min-w-0 space-y-4 text-sm" aria-busy={counting}>
           {failure ? (
@@ -258,38 +260,42 @@ function Confirming({ sending: opened, act, onClose, winner = 'a', hadLeft, zone
               {said ? <p>{said}</p> : <ActProblem error={failure} />}
             </div>
           ) : null}
-          {act === 'schedule' ? <ScheduleField when={when} onChange={setWhen} zoneFixed={zone !== undefined} /> : null}
-          {act === 'release' ? <SizeField size={size} onSize={setSize} next={next} /> : null}
-          {act === 'retry' ? <Doubt sending={sending} twice={twice} onTwice={setTwice} /> : null}
+          {asks ? (
+            <>
+              {act === 'schedule' ? <ScheduleField when={when} onChange={setWhen} zoneFixed={zone !== undefined} /> : null}
+              {act === 'release' ? <SizeField size={size} onSize={setSize} next={next} /> : null}
+              {act === 'retry' ? <Doubt sending={sending} twice={twice} onTwice={setTwice} /> : null}
 
-          {counted.error && !counted.isFetching ? <Failed error={counted.error} retry={counted.refetch} /> : null}
-          {counts && !(counted.error && !counted.data) && (act !== 'schedule' || leaves !== undefined) ? (
-            <section aria-label="Who it is for" className="space-y-2 border-t pt-4">
-              <p className={`numeric text-[22px] font-semibold leading-none tracking-tight ${counting ? 'text-muted-foreground' : ''}`}>{count === null ? (counting ? 'Counting' : 'Nobody could be counted') : people(count)}</p>
-              {count !== null ? <p className="text-muted-foreground">{WHO[act](sending)}</p> : null}
-              {preflight?.audience ? <LeftOut leftOut={preflight.audience.leftOut} /> : null}
-              {preflight?.audience && tellsLanguages(preflight.audience.languages) ? <Languages languages={preflight.audience.languages} heldOut={preflight.audience.leftOut.held_out ?? 0} /> : null}
-            </section>
-          ) : null}
-
-          {count !== null && count > 0 && act !== 'choose' ? (
-            <section aria-label="How it leaves" className="space-y-2 border-t pt-4">
-              {act === 'send' || act === 'schedule' || act === 'update' || (act === 'confirm' && sending.waves.length === 0 && !sending.changesNotInVersion) ? <p className="numeric">{planSentence(plan, count)}</p> : null}
-              {tenth ? (
-                <Tick checked={!draft.skipFirstTenth} disabled={firstSteps.isPending || run.isPending} onChange={(on) => firstSteps.mutate(!on)} label="Begin with a first tenth" explains="The rest leaves 30 minutes after it, if nothing is wrong. Without it, everything has left before the first bounce is known. Complaints often come hours later still." />
+              {counted.error && !counted.isFetching ? <Failed error={counted.error} retry={counted.refetch} /> : null}
+              {counts && !(counted.error && !counted.data) && (act !== 'schedule' || leaves !== undefined) ? (
+                <section aria-label="Who it is for" className="space-y-2 border-t pt-4">
+                  <p className={`numeric text-[22px] font-semibold leading-none tracking-tight ${counting ? 'text-muted-foreground' : ''}`}>{count === null ? (counting ? 'Counting' : 'Nobody could be counted') : people(count)}</p>
+                  {count !== null ? <p className="text-muted-foreground">{WHO[act](sending)}</p> : null}
+                  {preflight?.audience ? <LeftOut leftOut={preflight.audience.leftOut} /> : null}
+                  {preflight?.audience && tellsLanguages(preflight.audience.languages) ? <Languages languages={preflight.audience.languages} heldOut={preflight.audience.leftOut.held_out ?? 0} /> : null}
+                </section>
               ) : null}
-              <ActProblem error={firstSteps.error} />
-              <Leaves sending={sending} count={count} plan={plan} act={act} />
-            </section>
-          ) : null}
 
-          {preflight && act !== 'choose' ? (
-            <section aria-label="Checks" className="space-y-2 border-t pt-4">
-              {preflight.sendable || !checked ? null : <p className="font-medium">It cannot leave until this is corrected.</p>}
-              <CheckList checks={preflight.checks} />
-            </section>
+              {count !== null && count > 0 && act !== 'choose' ? (
+                <section aria-label="How it leaves" className="space-y-2 border-t pt-4">
+                  {act === 'send' || act === 'schedule' || act === 'update' || (act === 'confirm' && sending.waves.length === 0 && !sending.changesNotInVersion) ? <p className="numeric">{planSentence(plan, count)}</p> : null}
+                  {tenth ? (
+                    <Tick checked={!draft.skipFirstTenth} disabled={firstSteps.isPending || run.isPending} onChange={(on) => firstSteps.mutate(!on)} label="Begin with a first tenth" explains="The rest leaves 30 minutes after it, if nothing is wrong. Without it, everything has left before the first bounce is known. Complaints often come hours later still." />
+                  ) : null}
+                  <ActProblem error={firstSteps.error} />
+                  <Leaves sending={sending} count={count} plan={plan} act={act} />
+                </section>
+              ) : null}
+
+              {preflight && act !== 'choose' ? (
+                <section aria-label="Checks" className="space-y-2 border-t pt-4">
+                  {preflight.sendable || !checked ? null : <p className="font-medium">It cannot leave until this is corrected.</p>}
+                  <CheckList checks={preflight.checks} />
+                </section>
+              ) : null}
+              {service ? <Tick checked={promised} onChange={setPromised} label={PROMOTES_NOTHING} /> : null}
+            </>
           ) : null}
-          {service ? <Tick checked={promised} onChange={setPromised} label={PROMOTES_NOTHING} /> : null}
         </div>
         {/* In sight whatever the length of the checks: the number and the act are read together. */}
         <DialogFooter className="sticky -bottom-6 -mx-6 -mb-6 border-t bg-popover px-6 pb-6 pt-4">
